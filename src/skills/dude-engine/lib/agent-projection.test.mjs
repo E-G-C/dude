@@ -255,6 +255,14 @@ const PACK_CATALOG = Object.freeze({
       },
     },
   },
+  shadcn: {
+    manifestAgents: ['dude-pack-shadcn-specialist'],
+    agents: {
+      'dude-pack-shadcn-specialist': {
+        modelClass: 'coding', tools: ['read', 'edit', 'search', 'execute'],
+      },
+    },
+  },
   strata: {
     manifestAgents: ['dude-pack-strata-stylist'],
     agents: {
@@ -782,7 +790,7 @@ test('preserves the T005 catalog manifests, source metadata, and local delegatio
     }
     assert.doesNotThrow(() => projection.validateAgentSet(records), `${pack} local source set`);
   }
-  assert.equal(sourceCount, 34, 'the complete catalog retains its 34 authoritative pack sources');
+  assert.equal(sourceCount, 35, 'the complete catalog retains its 35 authoritative pack sources');
 });
 
 test('keeps coding roles on stable leaf identities and canonical Copilot projections', async () => {

@@ -34,6 +34,7 @@ const EXPECTED_CATALOG_USE_CASES = new Map([
   ['release', ['release-management']],
   ['rubber-duck', ['retrospective']],
   ['rust', ['software-development']],
+  ['shadcn', ['ui']],
   ['strata', ['ui', 'visual-design']],
   ['technical-docs', ['documentation', 'writing']],
   ['web', ['api', 'ui', 'web-development']],

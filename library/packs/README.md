@@ -29,6 +29,7 @@ namespace, which the engine treats as a distinct ownership tier:
 | `docsy` | Docsy theme expert + theme skill + Docsy-specific prompts | you use the Docsy Hugo theme (pairs with `hugo`) |
 | `rust` | Rust specialist agent + Tauri development skill | you write Rust or build Tauri desktop/mobile apps |
 | `fluent-ui` | Fluent UI React v9 specialist agent | you build UIs with `@fluentui/react-components` |
+| `shadcn` | shadcn/ui component specialist agent + setup skill that installs the pinned upstream shadcn skill after asking | you choose shadcn/ui for an app or surface |
 | `copilot-sdk` | GitHub Copilot SDK specialist agent | you build apps on the Copilot SDK |
 | `a2a` | one read-only A2A JavaScript advisor + protocol and JavaScript knowledge skills in catalog source | after disposable Compose and actual-advice validation, you need source-backed A2A protocol or JavaScript SDK advice |
 | `newsroom` | newsroom writer + event deep-fetcher agents + article / calendar-event / static-safe-time skills | you publish news & events to a Hugo/Docsy site's News section |
