@@ -99,6 +99,16 @@ It is maintained by `dude-compose`. Do not hand-edit the `installed` map.
         "location": "/Users/eg/work/dude/library/packs"
       }
     },
+    "shadcn": {
+      "files": [
+        ".github/agents/dude-pack-shadcn-specialist.agent.md",
+        ".github/skills/dude-pack-shadcn-setup"
+      ],
+      "source": {
+        "type": "local",
+        "location": "/Users/eg/work/AI/ghc-app/dude/library/packs"
+      }
+    },
     "strata": {
       "files": [
         ".github/agents/dude-pack-strata-stylist.agent.md",
