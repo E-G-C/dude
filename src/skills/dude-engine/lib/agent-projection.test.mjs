@@ -10,7 +10,7 @@ import { listProvide } from './pack-manifest.mjs';
 import * as projection from './agent-projection.mjs';
 
 const CONFIG_PATH = fileURLToPath(new URL('../../../config/agent-models.json', import.meta.url));
-const PACKS_DIRECTORY = fileURLToPath(new URL('../../../../library/packs/', import.meta.url));
+const PACKS_DIRECTORY = fileURLToPath(new URL('../../../../packs/', import.meta.url));
 const CORE_AGENTS_DIRECTORY = fileURLToPath(new URL('../../../agents/', import.meta.url));
 const GENERATED_AGENTS_DIRECTORY = fileURLToPath(new URL('../../../../.github/agents/', import.meta.url));
 const CONFIG = loadAgentModelConfig(CONFIG_PATH);

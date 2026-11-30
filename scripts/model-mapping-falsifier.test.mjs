@@ -21,7 +21,7 @@ const PACKAGED_CONFIG = '.github/skills/dude-engine/config/agent-models.json';
 const REPRESENTATIVE_PACK = 'coding';
 const AGENT_SUFFIX = '.agent.md';
 const DROPPED_TARGETS = ['.claude', '.github/agents-sdk', '.github/config'];
-const AUTHORED_SCAN_ROOTS = ['README.md', 'src', 'scripts', 'docs', 'library/packs'];
+const AUTHORED_SCAN_ROOTS = ['README.md', 'src', 'scripts', 'docs', 'packs'];
 // Current independently authored text/code suffixes under AUTHORED_SCAN_ROOTS.
 const TEXT_EXTENSIONS = new Set([
   '.css',
@@ -435,7 +435,7 @@ function runGeneratedCompose(root, command, pack) {
     '--root',
     root,
     '--library',
-    at(root, 'library/packs'),
+    at(root, 'packs'),
     '--no-fetch',
     '--json',
   ];
@@ -582,7 +582,7 @@ test('model mapping changes regenerate only matching profiles in a disposable to
     resetTemporaryGeneratedBundle(workspace);
     assert.equal(fs.existsSync(at(workspace, CANONICAL_CONFIG)), true, 'copied canonical config is missing');
     assert.equal(
-      fs.existsSync(at(workspace, `library/packs/${REPRESENTATIVE_PACK}/pack.md`)),
+      fs.existsSync(at(workspace, `packs/${REPRESENTATIVE_PACK}/pack.md`)),
       true,
       'copied representative pack is missing',
     );
@@ -619,7 +619,7 @@ test('model mapping changes regenerate only matching profiles in a disposable to
     const coreBefore = readAgentRecords(workspace, 'src/agents', baselineConfig, sourceProjection);
     const packBefore = readAgentRecords(
       workspace,
-      `library/packs/${REPRESENTATIVE_PACK}/agents`,
+      `packs/${REPRESENTATIVE_PACK}/agents`,
       baselineConfig,
       sourceProjection,
     );
@@ -658,7 +658,7 @@ test('model mapping changes regenerate only matching profiles in a disposable to
     const coreAfter = readAgentRecords(workspace, 'src/agents', changedConfig, sourceProjection);
     const packAfter = readAgentRecords(
       workspace,
-      `library/packs/${REPRESENTATIVE_PACK}/agents`,
+      `packs/${REPRESENTATIVE_PACK}/agents`,
       changedConfig,
       sourceProjection,
     );

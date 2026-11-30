@@ -751,7 +751,7 @@ export function previewQualification(plan, options = {}) {
   const artifacts = planVersion === 2 ? { cli: null, runtimePayload: null, sdk: null } : { cli: null, sdk: null };
 
   const major = Number.parseInt(String(nodeVersion).split('.')[0], 10);
-  add('host.node', major >= 20 ? 'ok' : 'invalid', `Node ${nodeVersion} on ${platform}; this runner needs Node 20 or later`);
+  add('host.node', major >= 24 ? 'ok' : 'invalid', `Node ${nodeVersion} on ${platform}; this runner needs Node 24 or later`);
 
   /** @type {Map<string, Field>} */
   const fields = new Map();

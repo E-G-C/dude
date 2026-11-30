@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "submissionId": "dcd392f6-7ca7-42af-a945-cca3782d6d4a",
+  "scope": {
+    "kind": "feature",
+    "ideaPath": ".dude/ideas/096-configurable-pack-catalog.md",
+    "specPath": ".dude/specs/096-configurable-pack-catalog/spec.md"
+  },
+  "preview": {
+    "artifact": {
+      "path": ".dude/specs/096-configurable-pack-catalog/design/custom-pack-sources.html",
+      "revision": "sha256:b28b10de7b3d0c3775968e9ad6a7692ea3a4a737d8d06fff930622598e5eaadf"
+    },
+    "assets": [
+      {
+        "path": ".dude/specs/096-configurable-pack-catalog/design/screenshots/changes-full-1440x900-light.png",
+        "revision": "sha256:2822166ddd091072f61ac7b962f11c6dca11e1f0cc81e02bd388b9ff352782d6"
+      },
+      {
+        "path": ".dude/specs/096-configurable-pack-catalog/design/screenshots/sources-default-1440x900-light.png",
+        "revision": "sha256:6fb110ba4a22106109d4a2fc9410a99bcf4ff9205a27be9a0d04176f534c6e1d"
+      },
+      {
+        "path": ".dude/specs/096-configurable-pack-catalog/design/screenshots/sources-default-1440x900-dark.png",
+        "revision": "sha256:09d7d26aca320e148f4979747a0227a6edc5379b351a816d863bda1640b28ace"
+      },
+      {
+        "path": ".dude/specs/096-configurable-pack-catalog/design/screenshots/sources-invalid-1440x900-light.png",
+        "revision": "sha256:a4fe6622acf38723710e1cd2930055c6dbb7892a354d5e533d01c870faeb4aee"
+      },
+      {
+        "path": ".dude/specs/096-configurable-pack-catalog/design/screenshots/sources-github-folder-1440x900-light.png",
+        "revision": "sha256:ab79fd1edbec97aa1d903047422d29ce3f1ccbfe87cf638eec039a59b45bcd60"
+      },
+      {
+        "path": ".dude/specs/096-configurable-pack-catalog/design/screenshots/add-empty-1440x900-light.png",
+        "revision": "sha256:36386ce9ff8dae98c188b52c657647374d45a66a7a1e78716ebb5f5afe62267c"
+      },
+      {
+        "path": ".dude/specs/096-configurable-pack-catalog/design/screenshots/add-no-packs-1440x900-light.png",
+        "revision": "sha256:68a3bd738c591d2e6152d5b861eac18ca76ecb43f492ba053337a3f7cb79301a"
+      },
+      {
+        "path": ".dude/specs/096-configurable-pack-catalog/design/screenshots/rate-available-signed-out-1440x900-light.png",
+        "revision": "sha256:802b55637f6fc011ed5d3a0003f1728284521d67382f8372aded4915bb491a56"
+      },
+      {
+        "path": ".dude/specs/096-configurable-pack-catalog/design/screenshots/pack-installed-1440x900-light.png",
+        "revision": "sha256:973badcf206c9ed81523bca062fefa0058ecc4ad90127510044711319124e88d"
+      }
+    ]
+  },
+  "requestRef": "096-custom-source-wording-round-1",
+  "requestRevision": "sha256:fe48b4d545deaceace312683d6ef27375fc67c2e02bb423c57f5eb878aa4a63e",
+  "state": {
+    "annotations": [],
+    "notes": "",
+    "tool": "select",
+    "selectedId": null,
+    "caret": null,
+    "view": null,
+    "palette": null
+  }
+}

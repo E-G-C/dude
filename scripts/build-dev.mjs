@@ -26,7 +26,7 @@
  * change; CI runs it and fails if the output would change (the dev-bundle
  * drift check).
  *
- * Dependency-free ESM. Targets Node >= 20. Exit codes: 0 ok, 1 usage, 2 error.
+ * Dependency-free ESM. Targets Node >= 24. Exit codes: 0 ok, 1 usage, 2 error.
  */
 import fs from 'node:fs';
 import path from 'node:path';

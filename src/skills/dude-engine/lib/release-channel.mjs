@@ -8,7 +8,7 @@
  * `vX.Y.Z` tag on the source. Keeping this in one place stops the two callers
  * from drifting on what `latest` means.
  *
- * Dependency-free ESM (node:* only). Targets Node >= 20; git is required to
+ * Dependency-free ESM (node:* only). Targets Node >= 24; git is required to
  * enumerate tags on a source.
  */
 import fs from 'node:fs';

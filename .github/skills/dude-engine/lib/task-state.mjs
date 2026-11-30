@@ -13,7 +13,7 @@
  * Distinguishes legitimate absence from unreadable / malformed / wrong-schema /
  * symlinked corruption, and fails closed on a validated write: a corrupt store
  * blocks the mutation and is left byte-unchanged. Dependency-free ESM, Node
- * >= 20. `parseTaskState` is pure over already-read text; `readTaskState` and
+ * >= 24. `parseTaskState` is pure over already-read text; `readTaskState` and
  * `upsertTaskStateEntry` are the only filesystem-touching helpers.
  */
 

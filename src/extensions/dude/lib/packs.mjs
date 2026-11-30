@@ -83,6 +83,7 @@ import {
   describeBuiltinSources,
   describePackSources,
   matchesRecordedSource,
+  readBuiltinCatalog,
   readPackSources,
   serializePackSourcesDocument,
   validateNewSource,
@@ -145,7 +146,7 @@ const URL_SCHEME_RE = /^[A-Za-z][A-Za-z0-9+.-]+:/;
 /** @typedef {import('../../../skills/dude-engine/lib/pack-sources.mjs').PackSource} PackSource */
 /** @typedef {import('../../../skills/dude-engine/lib/pack-sources.mjs').DescribedSource} DescribedSource */
 /** What a reader reads, which alone decides its budget. @typedef {keyof typeof READER_BUDGET_MS} ReaderPurpose */
-/** @typedef {{ type: 'remote', repository: string, ref: string } | { type: 'local', location: string }} BoundSource */
+/** @typedef {{ type: 'remote', repository: string, ref: string, folder?: string } | { type: 'local', location: string }} BoundSource */
 /** The closed value a pack action binds for a source the project added. @typedef {{ key: string, sourcesRevision: string, source: BoundSource }} CatalogSource */
 /** @typedef {{ status: 'read' | 'unavailable', reason: string | null, message: string | null,
  *   result: { packs: any[], enabled_packs: string[], origin: string } | null }} SourceRead */
@@ -210,9 +211,31 @@ function sourcesInput(root) {
 }
 
 /**
+ * A file's exact bytes as one input to a revision: their SHA-256 (`absent` when
+ * missing), or, when the file cannot be read as a regular file, a stamp that
+ * still changes whenever it does. It never throws, so a revision stays bound to
+ * the file even while it is unreadable.
+ * @param {string} root
+ * @param {string} relative
+ */
+function fileInput(root, relative) {
+  let file;
+  try { file = resolveMutationPath(root, relative); }
+  catch { return 'unreadable:unsafe'; }
+  try {
+    const stat = fs.lstatSync(file);
+    if (stat.isFile()) return identity(fs.readFileSync(file));
+    return `unreadable:${identity(JSON.stringify([stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]))}`;
+  } catch (error) {
+    return error?.code === 'ENOENT' ? 'absent' : 'unreadable:unsafe';
+  }
+}
+
+/**
  * Local acquisition inputs, not an integrity claim about installed/source
- * bytes: the bundle manifest, the local library and the saved sources file, so
- * a saved-source change is an input change for every read of a catalog. This
+ * bytes: the bundle manifest, which holds the catalog setting, the local library
+ * at that setting's folder and the saved sources file, so a saved-source or
+ * setting change is an input change for every read of a catalog. This
  * synchronous check never fetches or scans a catalog.
  * @param {string} root
  */
@@ -230,7 +253,9 @@ function catalogInputsRevision(root) {
   };
   const manifest = inspect(resolveMutationPath(root, WORKSPACE_PATHS.BUNDLE_MANIFEST));
   if (manifest && !manifest.file) throw new Error('The bundle manifest must be a regular file.');
-  const library = inspect(resolveMutationPath(root, 'library/packs'));
+  // A setting that cannot be used names no folder; the manifest's bytes above still bind it.
+  const { packsPath } = readBuiltinCatalog(root);
+  const library = packsPath === null ? null : inspect(resolveMutationPath(root, packsPath));
   return identity(JSON.stringify([manifest, library, ['sources', sourcesInput(root)]]));
 }
 
@@ -913,26 +938,29 @@ function coverage(state, reason = null, message = null) {
 /* ------------------------------------------------------- saved and built-in sources */
 
 /**
- * The two derived built-ins: the workspace library and the recorded upstream.
- * They sit under the workspace root, so describing them never resolves a saved
- * local folder.
+ * The two derived built-ins: the workspace library and the recorded upstream,
+ * at the project's catalog folder (`catalog`, read from the bundle manifest when
+ * omitted). They sit under the workspace root, so describing them never
+ * resolves a saved local folder.
  * @param {string} root
+ * @param {import('../../../skills/dude-engine/lib/pack-sources.mjs').BuiltinCatalog} [catalog]
  */
-function readBuiltins(root) {
+function readBuiltins(root, catalog = readBuiltinCatalog(root)) {
   /** @type {ReturnType<typeof readManifestSource>} */
   let upstream = null;
   try { upstream = readManifestSource(root); } catch { /* an unreadable manifest names no upstream */ }
-  return describeBuiltinSources({ root, upstream });
+  return describeBuiltinSources({ root, upstream, catalog });
 }
 
 /**
- * The saved document and the two derived built-ins. Both are cheap and never
- * resolve a saved local folder: the built-ins sit under the workspace root, and
- * parsing is only text.
+ * The saved document, the project's catalog setting and the two derived
+ * built-ins. All are cheap and never resolve a saved local folder: the built-ins
+ * sit under the workspace root, and parsing is only text.
  * @param {string} root
  */
 function readConfiguration(root) {
-  return { saved: readPackSources(root), builtins: readBuiltins(root) };
+  const catalog = readBuiltinCatalog(root);
+  return { saved: readPackSources(root), builtins: readBuiltins(root, catalog), catalog };
 }
 
 /** @typedef {ReturnType<typeof readConfiguration>} Configuration */
@@ -1127,16 +1155,17 @@ function sameFolder(left, right) {
 }
 
 /**
- * Does an installed record come from this source? Compose's own matcher decides,
- * except that a saved folder that no longer resolves is still the source that a
- * recorded location names: it must not turn into "no match" and fall back to
- * another catalog.
+ * Does an installed record come from this source? Compose's own matcher decides:
+ * an unmarked record comes only from a built-in source, and one marked custom
+ * only from a saved source at its full location. A saved folder that no longer
+ * resolves is still the source that a custom record's location names: it must
+ * not turn into "no match" and fall back to another catalog.
  * @param {string} root @param {DescribedSource} source @param {any} recorded
  */
 function usesSource(root, source, recorded) {
   if (matchesRecordedSource(source, recorded)) return true;
-  return source.type === 'local' && !source.root && recorded?.type === 'local'
-    && typeof recorded.location === 'string' && path.isAbsolute(recorded.location)
+  return !source.builtin && source.type === 'local' && !source.root && recorded?.custom === true
+    && recorded?.type === 'local' && typeof recorded.location === 'string' && path.isAbsolute(recorded.location)
     && sameFolder(recorded.location, path.resolve(root, source.location));
 }
 
@@ -1145,60 +1174,61 @@ export function bindingFor(item, revision) {
   const source = /** @type {DescribedSource} */ (item.source);
   return { key: source.key, sourcesRevision: revision,
     source: source.type === 'remote'
-      ? { type: 'remote', repository: source.repository, ref: source.ref }
+      ? { type: 'remote', repository: source.repository, ref: source.ref, ...(source.folder === undefined ? {} : { folder: source.folder }) }
       : { type: 'local', location: /** @type {string} */ (source.root) } };
 }
 
 /**
- * The source a pack action reads. An install names a saved source by its key.
- * A refresh takes the saved source that matches its installed record, else the
- * default; it never takes a choice from the browser. A source that is gone,
+ * The saved source an install names by its key. A source that is gone,
  * unreadable or unresolved is a refusal, never a quiet use of another catalog.
+ * A refresh takes no saved source: Compose reads a pack marked custom from its
+ * recorded location and an unmarked one from the built-ins (see `runPackAction`),
+ * and it never takes a choice from the browser.
  * @param {string} root
  * @param {AbortSignal} signal
  * @param {number} until the operation's window end
  * @param {Configuration} configuration
- * @param {{ source: string } | { refresh: true }} select
- * @param {any} recorded the installed record's source, for a refresh
- * @returns {Promise<{ ok: true, selection: CatalogSource | null, item: SavedSource | null }
+ * @param {string} key
+ * @returns {Promise<{ ok: true, selection: CatalogSource, item: SavedSource }
  *   | { ok: false, state: 'stale' | 'unavailable', reason: string, message: string }>}
  */
-export async function chooseSource(root, signal, until, configuration, select, recorded) {
+export async function chooseSource(root, signal, until, configuration, key) {
   const { saved, builtins } = configuration;
   /** @param {'stale' | 'unavailable'} state @param {string} reason @param {string} message */
   const refuse = (state, reason, message) => ({ ok: /** @type {const} */ (false), state, reason, message });
   if (!saved.ok) return refuse('unavailable', 'sources_unavailable', saved.error);
-  if ('source' in select) {
-    if (builtins.some(builtin => builtin.key === select.source)) {
-      return refuse('unavailable', 'source_not_added', 'Built-in sources are the default catalog and take no source selection.');
-    }
-    const search = await findSavedSource(root, signal, until, configuration, select.source);
-    if (!search.ok) {
-      if (search.why === 'unreadable') return refuse('unavailable', 'sources_unavailable', search.error);
-      // A folder that did not answer might be the one this key names, so the key is not simply gone.
-      return search.why === 'unanswered'
-        ? refuse('unavailable', 'source_unavailable', 'A saved folder did not answer, so the selected source cannot be established.')
-        : refuse('stale', 'source_changed', 'The selected source is no longer in the saved sources.');
-    }
-    const found = search.item;
-    if (found.source?.type === 'local' && !found.source.root) {
-      return refuse('unavailable', 'source_unavailable', 'The saved folder is not available.');
-    }
-    return { ok: true, selection: bindingFor(found, saved.revision), item: found };
+  if (builtins.some(builtin => builtin.key === key)) {
+    return refuse('unavailable', 'source_not_added', 'Built-in sources are the default catalog and take no source selection.');
   }
-  if (!recorded) return { ok: true, selection: null, item: null };
-  const read = await readSavedSources(root, signal, until, configuration, { list: false, types: [recorded.type] });
-  if (!read.ok) return refuse('unavailable', 'sources_unavailable', read.error);
-  // An entry that could not be described might be the very source this was installed from.
-  if (read.items.some(item => item.described && item.problem)) {
-    return refuse('unavailable', 'source_unavailable', 'A saved source did not answer, so the source of this pack cannot be established.');
+  const search = await findSavedSource(root, signal, until, configuration, key);
+  if (!search.ok) {
+    if (search.why === 'unreadable') return refuse('unavailable', 'sources_unavailable', search.error);
+    // A folder that did not answer might be the one this key names, so the key is not simply gone.
+    return search.why === 'unanswered'
+      ? refuse('unavailable', 'source_unavailable', 'A saved folder did not answer, so the selected source cannot be established.')
+      : refuse('stale', 'source_changed', 'The selected source is no longer in the saved sources.');
   }
-  const match = read.items.find(item => item.source && usesSource(root, item.source, recorded));
-  if (!match?.source) return { ok: true, selection: null, item: null };
-  if (match.source.type === 'local' && !match.source.root) {
+  const found = search.item;
+  if (found.source?.type === 'local' && !found.source.root) {
     return refuse('unavailable', 'source_unavailable', 'The saved folder is not available.');
   }
-  return { ok: true, selection: bindingFor(match, saved.revision), item: match };
+  return { ok: true, selection: bindingFor(found, saved.revision), item: found };
+}
+
+/**
+ * The key a saved source at a custom record's full location has, from its text
+ * alone, as the shared module keys a folder it cannot resolve. A custom pack is
+ * never the bundle's, so its refresh is third-party whether or not a saved
+ * source still names that location, and naming it reads no folder.
+ * @param {string} root
+ * @param {any} recorded a source marked custom
+ * @returns {string | null}
+ */
+function recordedKey(root, recorded) {
+  if (recorded.type === 'local') return typeof recorded.location === 'string' ? unresolvedSourceKey(root, recorded.location) : null;
+  const described = describePackSources({ root, builtins: [], sources: [{ type: 'remote', repository: recorded.repository,
+    ref: recorded.requested_ref, ...(recorded.folder ? { folder: recorded.folder } : {}) }] });
+  return described.ok ? described.sources[0].key : null;
 }
 
 /* -------------------------------------------------------------- the joined projection */
@@ -1207,14 +1237,16 @@ export async function chooseSource(root, signal, until, configuration, select, r
  * @param {string} root
  * @param {Array<[string, any]>} installedEntries recorded installed packs, in profile order
  * @param {DescribedSource[]} candidates built-ins, then saved sources that could be described
- * @param {boolean} undecided true when a source this record might match could not be established
+ * @param {boolean} undecided true when a saved source that a custom record might match could not be established;
+ *   an unmarked record comes only from a built-in source, so it never waits on one
  * @returns {Map<string, { provenance: 'source' | 'unlisted' | 'unknown', sourceKey: string | null }>}
  */
 function matchInstalled(root, installedEntries, candidates, undecided) {
   return new Map(installedEntries.map(([name, record]) => {
     const match = candidates.find(source => usesSource(root, source, record.source));
     return [name, match ? { provenance: /** @type {const} */ ('source'), sourceKey: match.key }
-      : { provenance: undecided ? /** @type {const} */ ('unknown') : /** @type {const} */ ('unlisted'), sourceKey: null }];
+      : { provenance: undecided && record.source?.custom === true ? /** @type {const} */ ('unknown') : /** @type {const} */ ('unlisted'),
+        sourceKey: null }];
   }));
 }
 
@@ -1345,7 +1377,8 @@ function projectSources({ root, configuration, items, invalid, reads, defaultKey
   };
   /**
    * `known` is false for a folder that did not answer: what is installed from it
-   * cannot be counted, and "none" would claim more than is known.
+   * cannot be counted, and "none" would claim more than is known. A
+   * repository's `folder` is the folder below its root that it is read at.
    * @param {DescribedSource} source @param {boolean} [known]
    */
   const row = (source, known = true) => {
@@ -1353,13 +1386,17 @@ function projectSources({ root, configuration, items, invalid, reads, defaultKey
     return {
       key: source.key, type: source.type,
       repository: source.type === 'remote' ? source.repository : null, ref: source.type === 'remote' ? source.ref : null,
+      folder: source.type === 'remote' ? source.folder ?? null : null,
       location: source.type === 'local' ? source.location : null,
       default: source.key === defaultKey,
       installedNames: names, installedCount: names ? names.length : null,
     };
   };
+  // The built-ins name the project's catalog folder as the setting holds it: the
+  // selected folder, or a setting that cannot be used exactly as written.
   const builtinRows = builtins.map(source => ({
     ...row(source), scope: 'builtin', builtin: source.builtin ?? null,
+    ...(source.builtin === 'bundle-upstream' ? { folder: configuration.catalog.written } : {}),
     managedBy: source.builtin === 'bundle-upstream' ? 'bundle-upgrade' : null,
     name: source.builtin === 'local-library' ? 'Local library' : 'Bundle upstream',
     repositoryName: source.type === 'remote' ? repositoryName(source.repository) : null,
@@ -1370,10 +1407,12 @@ function projectSources({ root, configuration, items, invalid, reads, defaultKey
     // is described by its spelling, so its row keeps the key a request can name.
     const source = /** @type {DescribedSource} */ (item.source);
     const unanswered = item.problem;
+    // A repository is named owner/repo, and a folder in one owner/repo/folder, so two folders of one repository stay apart.
+    const named = source.type === 'remote' ? repositoryName(source.repository) : null;
     return { ...row(source, !unanswered), scope: 'project', builtin: null, managedBy: null,
-      name: source.type === 'remote' ? repositoryName(source.repository) ?? source.repository
+      name: source.type === 'remote' ? (named && source.folder !== undefined ? `${named}/${source.folder}` : named ?? source.repository)
         : path.basename(path.resolve(root, source.location)) || source.location,
-      repositoryName: source.type === 'remote' ? repositoryName(source.repository) : null,
+      repositoryName: named,
       ...(unanswered
         ? { status: /** @type {const} */ ('unavailable'), reason: unanswered.reason, message: unanswered.message,
           count: null, uninstalled: null }
@@ -1571,9 +1610,12 @@ export async function readPacks(root, signal, { catalog: includeCatalog = true, 
   if (discover && configuration && !discardedReads && !failedAcquisition) {
     const defaultRead = normalizeRead(catalog);
     // Without a built-in source there is no default to read: the empty list it
-    // returns is not a source, and it neither covers nor widens the catalog.
+    // returns is not a source, and it neither covers nor widens the catalog. A
+    // catalog setting that cannot be read lists no built-in either, but the default
+    // read's refusal of it is still this read's outcome, never a confirmed empty list.
     /** @type {Array<{ key: string | null, read: SourceRead }>} */
-    const all = defaultSource ? [{ key: defaultSource.key, read: defaultRead }] : [];
+    const all = defaultSource || configuration.catalog.packsPath === null
+      ? [{ key: defaultSource?.key ?? null, read: defaultRead }] : [];
     if (upstreamRead) all.push(upstreamRead);
     for (const item of savedItems ?? []) if (item.read) all.push({ key: item.source?.key ?? null, read: item.read });
     // Local wins: the upstream offers no name the local library listed in this read, because Compose installs that
@@ -1637,7 +1679,7 @@ const ADD_READ_REFUSALS = Object.freeze({
   catalog_cleanup_failed: ['cleanup_unconfirmed', 'The catalog reader could not confirm process cleanup, so nothing was saved.'],
   catalog_unavailable: ['unavailable', 'The catalog reader is unavailable. Try again.'],
   catalog_busy: ['unavailable', 'Too many catalog reads were waiting, so the source was not read. Try again.'],
-  catalog_missing: ['missing_catalog', 'The source has no library/packs catalog.'],
+  catalog_missing: ['missing_catalog', 'The location is not one pack or a folder of packs.'],
   catalog_unreachable: ['unreachable', 'The source could not be fetched. It may be private or missing, or its ref may not exist.'],
   rate_limited: ['rate_limited', 'GitHub refused the read because its rate limit was reached, so nothing was saved.'],
   credential_rejected: ['credential_rejected', 'GitHub rejected the sign-in this read used, so nothing was saved.'],
@@ -1856,8 +1898,10 @@ export async function removePackSource(root, signal, { key, sourcesRevision }, {
  */
 /**
  * What a preview binds for its one apply: the saved source it read (null for the
- * default catalog or a removal), the source identity Compose resolved (null for a
- * removal), and what its child reads, which decides how Cancel stops it.
+ * default catalog or a removal), or for a custom pack's refresh the key its
+ * recorded location has as a saved source, saved or not, since it is third-party
+ * either way; the source identity Compose resolved (null for a removal); and
+ * what its child reads, which decides how Cancel stops it.
  * @typedef {{ sourceKey: string | null, identity: any, purpose: ReaderPurpose }} PackBinding
  */
 
@@ -1867,14 +1911,16 @@ const ACTION_REJECTED = 'GitHub rejected the sign-in this pack action was given,
 
 /**
  * The workspace a pack action's token binds, as one revision: the root's
- * identity, and the exact bytes, or the absence, of the installed profile and of
- * the saved sources file.
+ * identity, and the exact bytes, or the absence, of the installed profile, of
+ * the saved sources file and of the bundle manifest, whose catalog setting
+ * selects the built-in catalogs a preview read.
  * @param {string} root
  */
 export function packActionRevision(root) {
   root = path.resolve(root);
   const rootIdentity = readRootIdentity(root);
-  return identity(JSON.stringify([rootIdentity, profilePreimage(root, rootIdentity).profileRevision, sourcesInput(root)]));
+  return identity(JSON.stringify([rootIdentity, profilePreimage(root, rootIdentity).profileRevision, sourcesInput(root),
+    ['manifest', fileInput(root, WORKSPACE_PATHS.BUNDLE_MANIFEST)]]));
 }
 
 /**
@@ -1883,16 +1929,20 @@ export function packActionRevision(root) {
  * environment and its own temporary root, and takes no reader slot. Compose
  * makes every check and every write; the child is told only a closed request.
  *
- * A preview chooses its source first: an install may name a saved source by its
- * key, a refresh takes the saved source its installed record matches, else the
- * default, and a removal reads none. It answers Compose's dry run and, when
- * Compose made one, the binding that its one apply must be given back.
+ * A preview chooses its source first. An install may name a saved source by its
+ * key, which Compose reads as a custom location, as given, so the pack is
+ * recorded custom with that full location; without one it reads the built-in
+ * catalogs. A refresh never takes a saved source: Compose reads a pack marked
+ * custom from its recorded location alone, and an unmarked pack from the
+ * built-in catalogs, whatever location it records. A removal reads none. It
+ * answers Compose's dry run and, when Compose made one, the binding that its one
+ * apply must be given back.
  *
- * An apply is pinned to that binding: a repository at the previewed commit, a
- * folder read in place, or the workspace library alone, never a fallback. An
- * install or a refresh asks `gate` once, after Compose staged it and before any
- * write, and writes only on `true`. A removal has no gate, so it may write from
- * its start.
+ * An apply is pinned to that binding: a repository at the previewed commit,
+ * still tracking the ref and folder it was read at, a folder read in place, or
+ * the workspace library alone, never a fallback. An install or a refresh asks
+ * `gate` once, after Compose staged it and before any write, and writes only on
+ * `true`. A removal has no gate, so it may write from its start.
  *
  * Until a child may write, `signal` stops one that reads a folder or GitHub at
  * once, while one that runs Git finishes Git and then hears no; and a child that
@@ -1903,11 +1953,12 @@ export function packActionRevision(root) {
  * `github` is this action's explicit access. Only an install or a refresh whose
  * child reads GitHub is given it, and that child releases it before it asks its
  * gate, so a write the gate allows runs without it. A preview's child reads what
- * Compose reads the pack from: its saved source, else the library while it holds
- * the pack, else the recorded upstream. An apply's reads the source its preview
- * resolved. Once `forgotten` aborts, a child given the access that may not write
- * yet is stopped as Cancel stops one, and answers `credential_rejected` with
- * mutation `none` while the action goes on; one its gate allowed finishes.
+ * Compose reads the pack from: its saved source, or a custom pack's recorded
+ * location, else the library while it holds the pack, else the recorded upstream.
+ * An apply's reads the source its preview resolved. Once `forgotten` aborts, a
+ * child given the access that may not write yet is stopped as Cancel stops one,
+ * and answers `credential_rejected` with mutation `none` while the action goes
+ * on; one its gate allowed finishes.
  * @param {string} root
  * @param {AbortSignal} signal
  * @param {{ op: 'preview', operation: PackOperation, name: string, source: string | null }
@@ -1921,73 +1972,86 @@ export async function runPackAction(root, signal, request, { gate, github = null
   const { operation, name } = request;
   if (request.op === 'apply') {
     const { binding } = request;
-    const outcome = await runActionChild(root, signal, { op: 'apply', operation, name, ...pinnedTo(root, binding.identity) },
-      binding.purpose, operation === 'remove', gate, readsGitHub(root, binding.identity) ? access : null);
+    const outcome = await runActionChild(root, signal, { op: 'apply', operation, name, ...pinnedTo(root, operation, binding.identity) },
+      binding.purpose, operation === 'remove', gate, recordedPurpose(root, binding.identity) === 'github' ? access : null);
     return { outcome, binding: null };
   }
   /** @type {string | null} */
   let sourceKey = null;
   /** @type {ReaderPurpose} */
   let purpose = 'local';
-  /** @type {{ source: string | null, ref: string | null }} */
-  let read = { source: null, ref: null };
-  /** @type {DescribedSource | null} */
-  let from = null;
+  /** @type {{ source: string | null, ref: string | null, custom: boolean, folder: string | null }} */
+  let read = { source: null, ref: null, custom: false, folder: null };
+  /** What the child reads the pack from, which alone decides whether it is given GitHub access. @type {ReaderPurpose} */
+  let reads = 'local';
   if (operation !== 'remove') {
     const configuration = readConfiguration(root);
     purpose = defaultPurpose(configuration.builtins);
-    const select = operation === 'refresh' ? { refresh: /** @type {const} */ (true) }
-      : request.source !== null ? { source: request.source } : null;
-    if (select) {
-      let recorded = null;
-      if (operation === 'refresh') {
-        const status = cmdStatus({ root });
-        if (status.ok && Object.hasOwn(status.result.installed, name)) recorded = status.result.installed[name].source;
-      }
-      const chosen = await chooseSource(root, signal, acquisitionWindow(), configuration, select, recorded);
+    const fallback = defaultPackSource(configuration.builtins, name);
+    reads = fallback ? purposeOf(fallback) : 'local';
+    if (operation === 'install' && request.source !== null) {
+      const chosen = await chooseSource(root, signal, acquisitionWindow(), configuration, request.source);
       if (!chosen.ok) return { outcome: { ok: false, error: chosen.message, mutation: 'none' }, binding: null };
-      if (chosen.selection && chosen.item?.source) {
-        const { key, source } = chosen.selection;
-        sourceKey = key;
-        from = chosen.item.source;
-        purpose = purposeOf(from);
-        read = source.type === 'remote' ? { source: source.repository, ref: source.ref } : { source: source.location, ref: null };
+      const { key, source } = chosen.selection;
+      sourceKey = key;
+      purpose = reads = purposeOf(/** @type {DescribedSource} */ (chosen.item.source));
+      read = source.type === 'remote'
+        ? { source: source.repository, ref: source.ref, custom: true, folder: source.folder ?? null }
+        : { source: source.location, ref: null, custom: true, folder: null };
+    } else if (operation === 'refresh') {
+      const status = cmdStatus({ root });
+      const recorded = status.ok && Object.hasOwn(status.result.installed, name) ? status.result.installed[name].source : null;
+      if (recorded?.custom === true) {
+        purpose = reads = recordedPurpose(root, recorded);
+        sourceKey = recordedKey(root, recorded);
       }
     }
-    from ??= defaultPackSource(configuration.builtins, name);
   }
-  const outcome = await runActionChild(root, signal, { op: 'preview', operation, name, ...read, fetch: true }, purpose, false,
-    undefined, from && purposeOf(from) === 'github' ? access : null);
+  const outcome = await runActionChild(root, signal, { op: 'preview', operation, name, ...read, trackedRef: null, fetch: true },
+    purpose, false, undefined, reads === 'github' ? access : null);
   return { outcome, binding: outcome.ok ? { sourceKey, identity: outcome.result?.source ?? null, purpose } : null };
 }
 
 /**
- * Compose's source arguments for an apply, pinned to what its preview resolved:
- * a repository at the previewed commit, a folder read in place, or the workspace
- * library alone, so that the apply can never fall back to another catalog.
+ * Compose's source arguments for an apply, pinned to what its preview resolved,
+ * so that the apply can never fall back to another catalog. A pack marked custom
+ * stays custom at its full location: an install reads that location as given,
+ * and a refresh reads the location its record names; a repository is read at the
+ * previewed commit, while its record keeps tracking the ref it was read at. An
+ * unmarked one is a repository at the previewed commit, a folder read in place,
+ * or the workspace library alone.
  * @param {string} root
+ * @param {PackOperation} operation
  * @param {any} resolved Compose's source identity, or null for a removal
- * @returns {{ source: string | null, ref: string | null, fetch: boolean }}
+ * @returns {Omit<import('./pack-action.mjs').PackActionRequest, 'op' | 'operation' | 'name'>}
  */
-function pinnedTo(root, resolved) {
-  if (!resolved) return { source: null, ref: null, fetch: false };
-  if (resolved.type === 'remote') return { source: resolved.repository, ref: resolved.resolved_commit, fetch: true };
+function pinnedTo(root, operation, resolved) {
+  const pinned = { source: null, ref: null, custom: false, folder: null, trackedRef: null, fetch: false };
+  if (!resolved) return pinned;
+  if (resolved.custom === true) {
+    const commit = resolved.type === 'remote' ? { ref: resolved.resolved_commit, trackedRef: resolved.requested_ref } : {};
+    return operation === 'refresh' ? { ...pinned, ...commit, fetch: true }
+      : { ...pinned, ...commit, source: resolved.type === 'remote' ? resolved.repository : resolved.location, custom: true,
+        folder: resolved.type === 'remote' ? resolved.folder ?? null : null, fetch: true };
+  }
+  if (resolved.type === 'remote') return { ...pinned, source: resolved.repository, ref: resolved.resolved_commit, fetch: true };
   const library = readBuiltins(root).find(source => source.builtin === 'local-library');
-  return library && matchesRecordedSource(library, resolved) ? { source: null, ref: null, fetch: false }
-    : { source: resolved.location, ref: null, fetch: true };
+  return library && matchesRecordedSource(library, resolved) ? pinned : { ...pinned, source: resolved.location, fetch: true };
 }
 
 /**
- * Whether an apply pinned to what its preview resolved reads GitHub (see
- * `pinnedTo`): a repository is classified as a saved source at its address is.
+ * What reading a recorded source takes (see `purposeOf`): a folder, a public
+ * GitHub repository, or another host's whole clone. A repository is classified
+ * as a saved source at its address is.
  * @param {string} root
- * @param {any} resolved Compose's source identity, or null for a removal
+ * @param {any} recorded a profile source, or null
+ * @returns {ReaderPurpose}
  */
-function readsGitHub(root, resolved) {
-  if (resolved?.type !== 'remote' || typeof resolved.repository !== 'string') return false;
+function recordedPurpose(root, recorded) {
+  if (recorded?.type !== 'remote' || typeof recorded.repository !== 'string') return 'local';
   const described = describePackSources({ root, builtins: [],
-    sources: [{ type: 'remote', repository: resolved.repository, ref: resolved.requested_ref }] });
-  return described.ok && purposeOf(described.sources[0]) === 'github';
+    sources: [{ type: 'remote', repository: recorded.repository, ref: recorded.requested_ref }] });
+  return described.ok ? purposeOf(described.sources[0]) : 'git';
 }
 
 /**

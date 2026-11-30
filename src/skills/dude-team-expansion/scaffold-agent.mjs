@@ -4,8 +4,11 @@
  * scaffold-agent.mjs — emit a lint-clean `.agent.md` skeleton.
  *
  * Local (default): `.github/agents/dude-local-<slug>.agent.md`.
- * Pack:            `library/packs/<pack>/agents/dude-pack-<pack>-<slug>.agent.md`
+ * Pack:            `<catalog>/<pack>/agents/dude-pack-<pack>-<slug>.agent.md`
  *                  and the id is added to that pack's `pack.md` provides.agents.
+ *                  The catalog is the bundle manifest's `packs_path`, or `packs`
+ *                  when the field is absent, and the pack must already exist
+ *                  there. Only a pack scaffold reads that setting.
  *
  * A pack skeleton is an authoritative projected source, so it declares
  * `model-class` (default `balanced`) and `user-invocable: false`. Local
@@ -29,11 +32,40 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizeString } from '../dude-engine/lib/text.mjs';
 import { addProvide } from '../dude-engine/lib/pack-manifest.mjs';
-import { resolveMutationPath } from '../dude-engine/lib/workspace-paths.mjs';
+import { WORKSPACE_PATHS, resolveMutationPath } from '../dude-engine/lib/workspace-paths.mjs';
 import { loadAgentModelConfig } from '../dude-engine/lib/agent-model-map.mjs';
+import {
+  DEFAULT_PACKS_PATH,
+  PACKS_PATH_FIELD,
+  readProjectPacksPath,
+  resolvePackCatalog,
+} from '../dude-engine/lib/pack-catalog.mjs';
 
 const SLUG_RE = /^[a-z][a-z0-9-]*[a-z0-9]$/;
 const DEFAULT_MODEL_CLASS = 'balanced';
+
+/**
+ * The directory of an existing pack in the project's catalog, which is the
+ * bundle manifest's `packs_path` or `packs` when the field is absent. No other
+ * folder is searched. An invalid or unreadable setting, a link or non-directory
+ * on the way to the catalog, a missing catalog, and a missing pack each stop
+ * the scaffold before it writes anything.
+ * @param {string} root
+ * @param {string} pack a validated pack name
+ * @returns {string}
+ */
+function catalogPackDir(root, pack) {
+  const packsPath = readProjectPacksPath(root);
+  const catalogDir = resolvePackCatalog(root, packsPath);
+  if (!fs.statSync(catalogDir, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error(
+      `no pack catalog found at ${packsPath} (selected by ${PACKS_PATH_FIELD} in ${WORKSPACE_PATHS.BUNDLE_MANIFEST}; ${DEFAULT_PACKS_PATH} when absent)`,
+    );
+  }
+  const packDir = path.join(catalogDir, pack);
+  if (!fs.existsSync(path.join(packDir, 'pack.md'))) throw new Error(`pack not found: ${packsPath}/${pack}/pack.md`);
+  return packDir;
+}
 
 /** @param {string} slug @returns {string} Title Case display name */
 function titleCase(slug) {
@@ -122,9 +154,8 @@ export function scaffoldAgent(opts) {
   let provideId;
   if (opts.pack) {
     if (!SLUG_RE.test(opts.pack)) throw new Error(`invalid pack name: ${opts.pack}`);
-    const packDir = path.join(root, 'library', 'packs', opts.pack);
+    const packDir = catalogPackDir(root, opts.pack);
     packMd = path.join(packDir, 'pack.md');
-    if (!fs.existsSync(packMd)) throw new Error(`pack not found: ${path.relative(root, packMd)}`);
     provideId = `dude-pack-${opts.pack}-${slug}`;
     destAbs = path.join(packDir, 'agents', `${provideId}.agent.md`);
   } else {

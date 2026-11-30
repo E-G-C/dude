@@ -20,13 +20,14 @@ import {
   parseDevelopmentBaseRelease,
 } from '../../../skills/dude-engine/lib/development-base-release.mjs';
 import { parseProfilePayload } from '../../../skills/dude-engine/lib/profile.mjs';
+import { PACKS_PATH_FIELD, manifestPacksPathProblem } from '../../../skills/dude-engine/lib/pack-catalog.mjs';
 import { resolveMutationPath, WORKSPACE_PATHS } from '../../../skills/dude-engine/lib/workspace-paths.mjs';
 
 /**
  * @typedef {{ installedRef: string | null, sourceRef: string | null, baseRelease: string | null }} InstallationRecord
  */
 
-const MANIFEST_FIELDS = Object.freeze(['source_repo', 'source_ref', 'installed_ref']);
+const MANIFEST_FIELDS = Object.freeze(['source_repo', 'source_ref', 'installed_ref', PACKS_PATH_FIELD]);
 // Branch, tag or commit-shaped refs only: no URL, path, whitespace, control or
 // credential syntax. An accepted value is returned exactly as recorded.
 const REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/+-]*$/;
@@ -49,7 +50,10 @@ function usableRef(value) {
  * Apply the closed manifest shape. A nonblank `source_repo` establishes the
  * record's provenance; it is kept only to associate the optional base record
  * and is never returned. Each ref stands alone: an absent, empty, non-string
- * or unsafe value is null, never a default or the other ref.
+ * or unsafe value is null, never a default or the other ref. The optional
+ * `packs_path` is never returned either, but an invalid one makes the whole
+ * manifest unusable, as it is for the upgrade engine and lint, so an
+ * installation that cannot be upgraded is never shown as one.
  * @param {unknown} payload
  * @returns {{ installedRef: string | null, sourceRef: string | null, repository: string } | null}
  */
@@ -57,6 +61,7 @@ function manifestRecord(payload) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
   const record = /** @type {Record<string, unknown>} */ (payload);
   if (Object.keys(record).some(key => !MANIFEST_FIELDS.includes(key))) return null;
+  if (Object.hasOwn(record, PACKS_PATH_FIELD) && manifestPacksPathProblem(record) !== null) return null;
   /** @param {string} key */
   const field = key => (Object.hasOwn(record, key) ? record[key] : undefined);
   const repository = field('source_repo');
@@ -107,8 +112,8 @@ async function recordedBaseRelease(root, repository) {
 
 /**
  * Read the recorded installation once, uncached. Missing, linked, non-file,
- * unreadable, non-UTF-8, malformed, multi-payload, unsupported or
- * unprovenanced manifests are unavailable: all three values are null. Only an
+ * unreadable, non-UTF-8, malformed, multi-payload, unsupported, invalid-catalog
+ * or unprovenanced manifests are unavailable: all three values are null. Only an
  * installed development ref reads the base record, and an unusable record
  * nulls only `baseRelease`. No document, source, path or error detail leaves
  * this module.

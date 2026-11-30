@@ -393,7 +393,7 @@ function addSettingsPackFixture(workspace, source, { bulkInstalled = 0, bulkAvai
   workspace.write('.github/agents/dude-pack-constructor-residue.agent.md', 'Unrecorded residue.\n');
   const catalogRoot = source === 'local' ? workspace.root : path.join(workspace.directory, 'remote-catalog');
   for (const name of names) {
-    const directory = path.join(catalogRoot, 'library', 'packs', name);
+    const directory = path.join(catalogRoot, 'packs', name);
     fs.mkdirSync(directory, { recursive: true });
     fs.writeFileSync(path.join(directory, 'pack.md'), [
       '---', `name: ${name}`, `description: ${JSON.stringify(description(name))}`,
@@ -412,7 +412,7 @@ function addSettingsPackFixture(workspace, source, { bulkInstalled = 0, bulkAvai
       return result.stdout.trim();
     };
     git('init', '-q', '-b', 'main');
-    git('add', 'library');
+    git('add', 'packs');
     git('-c', 'user.email=fixture@example.test', '-c', 'user.name=Canvas Fixture',
       'commit', '-qm', 'Disposable pack catalog');
     const repository = pathToFileURL(catalogRoot).href;
@@ -453,8 +453,8 @@ const packKeys = names => names.map(packKey);
 const bareKeys = keys => keys.map(key => key.replace(/@src_[0-9a-f]{32}$/, ''));
 
 /**
- * A folder in the supported source layout, outside the workspace: the packs of
- * a source are `<folder>/library/packs/<name>/pack.md`. Each pack is a name or
+ * A folder of packs outside the workspace, which a saved source reads as given:
+ * its packs are `<folder>/<name>/pack.md`. Each pack is a name or
  * `{ name, description, tags }`.
  * @param {ReturnType<typeof createReviewWorkspaceFixture>} workspace
  * @param {string} folder
@@ -462,11 +462,11 @@ const bareKeys = keys => keys.map(key => key.replace(/@src_[0-9a-f]{32}$/, ''));
  */
 function addLocalSource(workspace, folder, packs) {
   const directory = path.join(workspace.directory, folder);
-  fs.mkdirSync(path.join(directory, 'library', 'packs'), { recursive: true });
+  fs.mkdirSync(directory, { recursive: true });
   for (const entry of packs) {
     const { name, description = `${folder} ${typeof entry === 'string' ? entry : entry.name} description`, tags = ['ui'] }
       = typeof entry === 'string' ? { name: entry } : entry;
-    const pack = path.join(directory, 'library', 'packs', name);
+    const pack = path.join(directory, name);
     fs.mkdirSync(pack, { recursive: true });
     fs.writeFileSync(path.join(pack, 'pack.md'), ['---', `name: ${name}`, `description: ${JSON.stringify(description)}`,
       `use-cases: ${JSON.stringify(tags)}`, '---', '', `# ${name}`, ''].join('\n'));
@@ -658,9 +658,13 @@ function offlineGitHub(workspace) {
   const stall = (repository, mode) => world.repositories.set(repository.toLowerCase(), { mode });
   let sequence = 0;
   return {
-    /** Publish a repository whose catalog holds `packs`; it is what https://github.com/<repository> serves. */
-    publish(/** @type {string} */ repository, /** @type {Parameters<typeof addLocalSource>[2]} */ packs) {
-      const directory = addLocalSource({ ...workspace, directory: path.join(base, `repository-${++sequence}`) }, '.', packs);
+    /**
+     * Publish a repository that holds `packs`; it is what https://github.com/<repository> serves. They are at its
+     * root, where a saved source reads them as given, or in `folder`, such as the `packs` folder a bundle upstream is read at.
+     */
+    publish(/** @type {string} */ repository, /** @type {Parameters<typeof addLocalSource>[2]} */ packs, { folder = '' } = {}) {
+      const directory = path.join(base, `repository-${++sequence}`);
+      addLocalSource({ ...workspace, directory }, folder || '.', packs);
       const git = (/** @type {string[]} */ ...args) => {
         const result = spawnSync('git', ['--no-pager', '-c', 'commit.gpgsign=false', ...args], { cwd: directory, encoding: 'utf8', windowsHide: true });
         assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -3378,7 +3382,7 @@ test('T012 anchoring regression: nested-scroll Open comment clips then recovers 
         )));
         assert.equal(
           productAppSha256,
-          '31ea3e3fe766c70536e296e04532095726ab507a35fc3e83d2bd1000284cc923',
+          '6da49c77d504189117107c5d590cab971c5dc9a5b9e5ac1530d57c04968c102c',
           'the exact-source regression executes the current published product UI',
         );
         const exactHarnessOptions = {
@@ -12569,7 +12573,7 @@ test('T002 Settings reads real local and configured-remote pack authorities only
       await ready();
 
       const manifestPath = path.join(workspace.root, '.dude/metadata/bundle-manifest.md');
-      const catalogPath = path.join(packs.catalogRoot, 'library/packs/alpha/pack.md');
+      const catalogPath = path.join(packs.catalogRoot, 'packs/alpha/pack.md');
       const originalCatalog = fs.readFileSync(catalogPath);
       const originalManifest = source === 'remote' ? fs.readFileSync(manifestPath) : null;
       if (source === 'local') fs.writeFileSync(catalogPath, '---\nname: alpha\nuse-cases: invalid scalar\n---\n');
@@ -12614,7 +12618,7 @@ test('T002 Settings reads real local and configured-remote pack authorities only
       await ready();
       if (source === 'local') {
         workspace.write('.dude/metadata/profile.md', '# Install Profile\n\n```json\n{"installed":{}}\n```\n');
-        const library = path.join(workspace.root, 'library/packs');
+        const library = path.join(workspace.root, 'packs');
         fs.renameSync(library, `${library}-held`);
         fs.mkdirSync(library);
         await click('[aria-label="Reload packs"]');
@@ -13323,7 +13327,7 @@ async function writeAboutBase(workspace, baseRelease, sourceRepo = ABOUT_RECORDE
  */
 function serveRecordedUpstream(workspace) {
   const directory = path.join(workspace.directory, 'recorded-upstream');
-  fs.cpSync(path.join(workspace.root, 'library'), path.join(directory, 'library'), { recursive: true });
+  fs.cpSync(path.join(workspace.root, 'packs'), path.join(directory, 'packs'), { recursive: true });
   const git = (/** @type {string[]} */ ...args) => {
     const result = spawnSync('git', ['--no-pager', '-c', 'commit.gpgsign=false', ...args], { cwd: directory, encoding: 'utf8', windowsHide: true });
     assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -15772,7 +15776,7 @@ test('073 Packs: both themes at four sizes and the 200% reflow variants keep eve
   if (!t010BrowserReady(context)) return;
   await runAboutCase(context, '073-visual-matrix', { packs: { bulkAvailable: 15 }, prepare: workspace => {
     addProjectArtifacts(workspace, [...T073_PROJECT, T073_LONG, ...t073Fill(14)]);
-    workspace.write('library/packs/zzz-long-tag/pack.md',
+    workspace.write('packs/zzz-long-tag/pack.md',
       `---\nname: zzz-long-tag\ndescription: "Long use-case fixture."\nuse-cases: ${JSON.stringify([T073_LONG_TAG])}\n---\n# zzz\n`);
   } }, async canvas => {
     const { page, output } = canvas;
@@ -16216,7 +16220,7 @@ const T080_GITHUB_NOTE = 'Member READMEs are not read from GitHub before install
 /** Copy real packs from this checkout into a case's local library. @param {ReturnType<typeof createReviewWorkspaceFixture>} workspace @param {string[]} names */
 function t080Library(workspace, names) {
   for (const name of names) {
-    fs.cpSync(path.join(ROOT, 'library', 'packs', name), path.join(workspace.root, 'library', 'packs', name), { recursive: true });
+    fs.cpSync(path.join(ROOT, 'packs', name), path.join(workspace.root, 'packs', name), { recursive: true });
   }
 }
 
@@ -16441,13 +16445,13 @@ function t083Engine(workspace) {
 }
 
 /**
- * An installable pack at `<catalog>/library/packs/<name>`: an agent, a skill, and
- * an instructions file, or at `version` 2 the agent and skill changed, a prompt
- * added, and the instructions gone.
+ * An installable pack at `<catalog>/<name>`, in a folder of packs: an agent, a
+ * skill, and an instructions file, or at `version` 2 the agent and skill
+ * changed, a prompt added, and the instructions gone.
  * @param {string} catalog @param {string} name @param {{ tools?: string[], version?: 1 | 2 }} [options]
  */
 function t083Pack(catalog, name, { tools = [], version = 1 } = {}) {
-  const pack = path.join(catalog, 'library', 'packs', name);
+  const pack = path.join(catalog, name);
   fs.rmSync(pack, { recursive: true, force: true });
   const write = (relative, text) => {
     const file = path.join(pack, ...relative.split('/'));
@@ -16575,8 +16579,8 @@ test('083 Pack actions: Install previews items and tools, installs with one clic
   if (!t010BrowserReady(context)) return;
   await runAboutCase(context, '083-install', { packs: {}, prepare: workspace => {
     t083Engine(workspace);
-    t083Pack(workspace.root, 'kit', { tools: ['git'] });
-    t083Pack(workspace.root, 'needy', { tools: ['dude-fixture-missing-tool'] });
+    t083Pack(path.join(workspace.root, 'packs'), 'kit', { tools: ['git'] });
+    t083Pack(path.join(workspace.root, 'packs'), 'needy', { tools: ['dude-fixture-missing-tool'] });
   } }, async canvas => {
     const { page, output, workspace } = canvas;
     const p = await t083Driver(canvas);
@@ -16684,16 +16688,16 @@ test('083 Pack actions: Remove lists every recorded file with no Cancel, and Ref
   if (!t010BrowserReady(context)) return;
   await runAboutCase(context, '083-remove-refresh', { packs: {}, prepare: workspace => {
     t083Engine(workspace);
-    t083Pack(workspace.root, 'kit');
+    t083Pack(path.join(workspace.root, 'packs'), 'kit');
     const added = spawnSync(process.execPath, [path.join(ROOT, 'src', 'skills', 'dude-compose', 'compose.mjs'), 'add', 'kit', '--json'],
       { cwd: workspace.root, encoding: 'utf8', windowsHide: true });
     assert.equal(added.status, 0, added.stderr || added.stdout);
     // The record names a folder that matches no source, so Refresh reads the default catalog and says so.
     const file = path.join(workspace.root, '.dude', 'metadata', 'profile.md'), recorded = fs.readFileSync(file, 'utf8');
-    const moved = recorded.replace(JSON.stringify(path.join(workspace.root, 'library', 'packs')), JSON.stringify('/recorded/elsewhere/library/packs'));
+    const moved = recorded.replace(JSON.stringify(fs.realpathSync(path.join(workspace.root, 'packs'))), JSON.stringify('/recorded/elsewhere/packs'));
     assert.notEqual(moved, recorded, 'the record names the local library before it is moved');
     fs.writeFileSync(file, moved);
-    t083Pack(workspace.root, 'kit', { version: 2 });
+    t083Pack(path.join(workspace.root, 'packs'), 'kit', { version: 2 });
   } }, async canvas => {
     const { page, output, workspace } = canvas;
     const p = await t083Driver(canvas);
@@ -16704,7 +16708,7 @@ test('083 Pack actions: Remove lists every recorded file with no Cancel, and Ref
     await p.phase('ready');
     let dialog = await p.dialog();
     assert.deepEqual([dialog.title, dialog.buttons, dialog.focus], ['Refresh kit', [['Cancel', false], ['Refresh', false]], 'cancel']);
-    assert.match(dialog.body, /^Source Local library - Local folder Source changes \/recorded\/elsewhere\/library\/packs -> Local library \(.+\) Local edits are overwritten /);
+    assert.match(dialog.body, /^Source Local library - Local folder Source changes \/recorded\/elsewhere\/packs -> Local library \(.+\) Local edits are overwritten /);
     for (const text of ["Refresh replaces the files below with the source's copies. Keep lasting changes in dude-local-* files.",
       'Replaced (2) .github/agents/dude-pack-kit-writer.agent.md .github/skills/dude-pack-kit-helper',
       'Added (1) .github/prompts/dude-pack-kit-start.prompt.md', 'Removed (1) .github/instructions/dude-pack-kit-style.instructions.md', T083_NEW_SESSION]) {
@@ -16816,7 +16820,7 @@ test('083 Pack actions: a saved folder and GitHub warn as third-party sources, a
     // A pack folder gone after its preview: Compose refuses before writing, and says why.
     await p.click('[data-pack-action-primary]');
     await p.phase('ready');
-    fs.renameSync(path.join(team, 'library', 'packs', 'teamkit'), path.join(team, 'teamkit-away'));
+    fs.renameSync(path.join(team, 'teamkit'), path.join(team, 'teamkit-away'));
     await p.click('[data-pack-action-primary]');
     await p.phase('failed');
     dialog = await p.dialog();
@@ -16825,7 +16829,7 @@ test('083 Pack actions: a saved folder and GitHub warn as third-party sources, a
     assert.deepEqual(fs.readFileSync(profileFile), profile);
     await aboutScreenshot(page, output, 'install-failed-none-1440x900-light');
     await p.click('[data-pack-action-cancel]');
-    fs.renameSync(path.join(team, 'teamkit-away'), path.join(team, 'library', 'packs', 'teamkit'));
+    fs.renameSync(path.join(team, 'teamkit-away'), path.join(team, 'teamkit'));
 
     // Restored and unconfirmed failures arrive as the route answers them; each has its own sentence.
     for (const [mutation, body] of [['restored', 'Install failed Failed; your files were restored'],
@@ -16972,7 +16976,7 @@ test('073 Sources: built-ins then added sources show every status before and aft
         ['acme/dude-packs GitHub', 'Not read', 'This project'],
         ['team-packs Local folder', 'Not read', 'This project'],
         ['vanished Local folder', 'Not read', 'This project']], 'built-ins first, then the added sources in saved order, with no count before Reload');
-      assert.equal(state.rows[0].cells[1], 'library/packs');
+      assert.equal(state.rows[0].cells[1], 'packs');
       assert.equal(state.rows[2].cells[1], 'https://github.com/acme/dude-packs Ref main');
       assert.deepEqual([state.count, state.footer, state.addDisabled], ['5 sources · 2 built in · 3 of 8 added', 'Sources · Catalog: not read', false],
         'Add and Remove are governed by their normal guards, not by an unread catalog');
@@ -17034,7 +17038,7 @@ test('073 Sources: built-ins then added sources show every status before and aft
       };
       const library = await detailsFor('Local library');
       assert.deepEqual(library.outline, ['description', 'actions', 'facts']);
-      assert.match(library.description, /^The folder library\/packs in this development bundle\. It is derived from this installation each time, so it cannot be edited here\.$/);
+      assert.match(library.description, /^The folder packs in this development bundle\. It is derived from this installation each time, so it cannot be edited here\.$/);
       assert.deepEqual(library.facts, ['Status', 'Read - 18 packs', 'Packs found', '18 (11 not installed) Counts include names you already have installed. Available lists only names that are not installed.',
         'Installed from this source', '0 8 installed packs record an unlisted source.',
         'Saved in', 'Not saved. Derived from this installation each time. Default catalog.']);
@@ -17131,10 +17135,12 @@ test('073 Sources: Add opens on Location, validates inline, and dismisses only b
       assert.equal(await p.q(`document.querySelector('[data-source-add-dialog] h2').textContent`), 'Add source');
       assert.deepEqual(await p.q(`[...document.querySelectorAll('[data-source-add-dialog] label')].map(node => node.textContent)`), ['Location', 'Ref (optional)']);
       assert.deepEqual(await p.q(`[...document.querySelectorAll('[data-source-add-dialog] dl dt, [data-source-add-dialog] dl dd')].map(node => node.textContent)`),
-        ['GitHub repository', 'https://github.com/<owner>/<repo>', 'Local folder', '<path to a folder that contains library/packs>']);
+        ['GitHub repository', 'https://github.com/<owner>/<repo>', 'GitHub folder', 'https://github.com/<owner>/<repo>/tree/<ref>/<folder>',
+          'Local folder', '<path to one pack or a folder of packs>']);
       const dialogText = await p.q(`document.querySelector('[data-source-add-dialog]').innerText.replace(/\\s+/g, ' ')`);
-      for (const note of ['A public GitHub repository, or a folder on this computer, whose root contains library/packs.',
-        'A branch or tag of a GitHub repository. Defaults to main. A local folder has no ref.',
+      for (const note of ['A public GitHub repository or GitHub folder, or a folder on this computer, that is one pack or a folder of packs.',
+        'A branch or tag of a GitHub repository. Defaults to main, or to the ref in a GitHub folder URL. A local folder has no ref.',
+        'Dude reads the location exactly as entered. One pack is a folder with its own pack.md. A folder of packs has pack folders directly inside it.',
         'Public GitHub repositories only. Dude never asks for your GitHub password.',
         'Adding a source installs nothing. Installed packs can add agents and instructions, so add only sources you trust; every install asks for your permission first.',
         'Sources are saved with the project in .dude/metadata/pack-sources.md, so they can be committed and shared.',
@@ -17207,7 +17213,8 @@ test('073 Sources: Add opens on Location, validates inline, and dismisses only b
       await refuse('https://gitlab.com/acme/dude-packs', '', 'Use a github.com repository URL. Other hosts are not supported.');
       await refuse('http://github.com/acme/dude-packs', '', 'Use an https:// URL. http:// is not supported.');
       await refuse('https://github.com:443/acme/dude-packs', '', 'Remove the port number from the URL.');
-      await refuse('https://github.com/acme/dude-packs/tree/main/docs', '', 'Use the repository address only: https://github.com/<owner>/<repo>. A branch, file, or folder is not part of it.');
+      await refuse('https://github.com/acme/dude-packs/blob/main/docs/README.md', '',
+        'Use a repository URL, https://github.com/<owner>/<repo>, or a folder URL, https://github.com/<owner>/<repo>/tree/<ref>/<folder>.');
       await refuse('file:///C:/team-packs', '', 'Enter the folder path itself, without file://.');
       await refuse('https://github.com/acme/dude-packs', 'a..b', 'A ref cannot contain two periods in a row (..).', 'ref');
       await refuse('https://github.com/acme/dude-packs', '-main', 'Start the ref with a letter or digit, and use only letters, digits, periods, underscores, slashes, and hyphens.', 'ref');
@@ -17247,11 +17254,10 @@ test('073 Sources: every server refusal stays inside Add with the typed text, an
     // The slow repository's reader stops progressing, so only its 30-second GitHub deadline ends the read.
     const restore = await t073SourcesWorkspace(workspace, offline => { github = offline; offline.hang('acme/slow'); });
     addLocalSource(workspace, 'no-catalog-folder', []);
-    fs.rmSync(path.join(workspace.directory, 'no-catalog-folder', 'library'), { recursive: true });
     fs.mkdirSync(path.join(workspace.directory, 'no-catalog-folder', 'docs'));
     addLocalSource(workspace, 'broken-packs', []);
-    fs.mkdirSync(path.join(workspace.directory, 'broken-packs', 'library', 'packs', 'broken'), { recursive: true });
-    fs.writeFileSync(path.join(workspace.directory, 'broken-packs', 'library', 'packs', 'broken', 'pack.md'), '---\nuse-cases: ui\n---\n');
+    fs.mkdirSync(path.join(workspace.directory, 'broken-packs', 'broken'), { recursive: true });
+    fs.writeFileSync(path.join(workspace.directory, 'broken-packs', 'broken', 'pack.md'), '---\nuse-cases: ui\n---\n');
     return restore;
   } },
   async canvas => {
@@ -17266,13 +17272,12 @@ test('073 Sources: every server refusal stays inside Add with the typed text, an
       /** @type {Array<[string, string, string, string, string[]?]>} location, ref, title, text fragment */
       const cases = [
         ['https://github.com/nobody/never-published', '', 'Could not read the repository', 'It may be private, may not exist, or could not be reached. Dude reads public GitHub repositories only, even while you are signed in. Nothing was saved.'],
-        [path.join(workspace.directory, 'does-not-exist'), '', 'Folder not found', 'No folder was found at this location. Check the path, and choose the folder that contains library/packs. Nothing was saved.'],
-        [path.join(workspace.directory, 'no-catalog-folder'), '', 'No pack catalog found', 'This source has no library/packs folder. Choose a repository or folder whose root contains library/packs. Nothing was saved.'],
-        [path.join(team, 'library', 'packs'), '', 'No pack catalog found', 'Choose the folder that contains library/packs. This location is the packs folder itself, so choose its parent. Nothing was saved.'],
+        [path.join(workspace.directory, 'does-not-exist'), '', 'Folder not found', 'No folder was found at this location. Check the path to the pack or folder of packs. Nothing was saved.'],
+        [path.join(workspace.directory, 'no-catalog-folder'), '', 'No packs found', 'Dude found no pack.md at this location or in the folders directly inside it. Enter the pack\'s own folder, or the folder that holds the packs. Nothing was saved.'],
         [path.join(workspace.directory, 'broken-packs'), '', 'A pack\'s metadata could not be read', 'Nothing was saved.'],
         [team, '', 'Already listed', 'team-packs is already added to this project. A source is identified by its repository or folder, so a different ref is not a second source. Nothing was saved.'],
         ['https://github.com/ACME/Dude-Packs/', 'dev', 'Already listed', 'acme/dude-packs is already added to this project. A source is identified by its repository or folder, so a different ref is not a second source. Nothing was saved.'],
-        [workspace.root, '', 'Already listed', 'This is this workspace\'s own library, already listed as Local library. Built-in sources are not added twice.'],
+        [path.join(workspace.root, 'packs'), '', 'Already listed', 'This is this workspace\'s own library, already listed as Local library. Built-in sources are not added twice.'],
       ];
       for (const [location, ref, title, fragment] of cases) {
         await t073Submit(p, location, ref);
@@ -17513,12 +17518,16 @@ test('073 Sources: a changed saved list and a lost response each offer one expli
   });
 });
 
-/** Record an installed pack as installed from a saved folder (a path) or from an explicit recorded source, as the installer does. @param {{ root: string, write: Function }} workspace @param {string} name @param {string | Record<string, string>} source */
+/**
+ * Record an installed pack as installed from a saved folder (a path) or from an explicit recorded source, as the
+ * installer does: 096 records a pack installed from a saved source as custom, and a folder at its real location.
+ * @param {{ root: string, write: Function }} workspace @param {string} name @param {string | Record<string, unknown>} source
+ */
 function t073InstallFrom(workspace, name, source) {
   const file = path.join(workspace.root, '.dude/metadata/profile.md');
   const document = JSON.parse(/```json\s*([\s\S]*?)```/.exec(fs.readFileSync(file, 'utf8'))?.[1] ?? 'null');
   document.installed[name] = { files: [`.github/agents/dude-pack-${name}-recorded-1-worker.agent.md`],
-    source: typeof source === 'string' ? { type: 'local', location: source } : source };
+    source: typeof source === 'string' ? { type: 'local', location: fs.realpathSync(source), custom: true } : source };
   workspace.write('.dude/metadata/profile.md', `# Install Profile\n\n\`\`\`json\n${JSON.stringify(document, null, 2)}\n\`\`\`\n`);
 }
 /** Forget an installed record. @param {{ root: string, write: Function }} workspace @param {string} name */
@@ -17737,7 +17746,11 @@ test('073 Sources: an unreadable saved list is never treated as empty or reset, 
 }, async context => {
   if (!t010BrowserReady(context)) return;
   const broken = '# Pack Sources\n\n```json\n{ "sources": [ not json\n```\n';
-  await runAboutCase(context, '073-sources-unreadable', { packs: {}, prepare: workspace => { workspace.write('.dude/metadata/pack-sources.md', broken); } },
+  await runAboutCase(context, '073-sources-unreadable', { packs: {}, prepare: workspace => {
+    workspace.write('.dude/metadata/pack-sources.md', broken);
+    // 096: alpha was installed from a custom location, which only a saved source can name; the other records are unmarked.
+    t073InstallFrom(workspace, 'alpha', { type: 'local', location: '/recorded/catalog/independent-of-current-origin', custom: true });
+  } },
     async canvas => {
       const { page, output, workspace } = canvas;
       const p = await t073Driver(canvas);
@@ -17754,12 +17767,15 @@ test('073 Sources: an unreadable saved list is never treated as empty or reset, 
       assert.equal(await p.q(`document.querySelectorAll('[data-sources-no-added]').length`), 0, 'an unreadable list is never presented as having no added sources');
       await aboutScreenshot(page, output, 'sources-unreadable-1440x900-light');
 
-      // Installed rows do not claim a source they cannot know, and Reload keeps the file exactly as it was.
+      // Installed rows do not claim a source they cannot know, and Reload keeps the file exactly as it was. 096: an
+      // unmarked record comes only from a built-in source, so the unreadable list leaves it Unlisted.
       await p.chooseSub('installed');
       const installed = await p.q(`[...document.querySelectorAll('[data-pack-row]')].map(row => [...row.querySelectorAll('[role="gridcell"]')].map(cell => cell.innerText.trim()))`);
-      assert.deepEqual([...new Set(installed.map(row => row[2]))], ['Unknown'], 'every installed pack\'s source is Unknown, not Unlisted');
-      assert.deepEqual(await p.sourceOptions(), ['All sources', 'Local library - Local folder', 'Bundle upstream - GitHub', 'Unknown'],
-        'Unknown is offered because rows carry it, and Unlisted and This project are not because no row does');
+      assert.deepEqual(Object.fromEntries(installed.map(row => [row[0], row[2]])), { zulu: 'Unlisted - Git repository', alpha: 'Unknown',
+        retired: 'Unlisted - Local folder', delta: 'Unlisted - Local folder', golf: 'Unlisted - Local folder', juliet: 'Unlisted - Local folder',
+        mike: 'Unlisted - Local folder', papa: 'Unlisted - Local folder' }, 'the custom pack\'s source is Unknown, not Unlisted');
+      assert.deepEqual(await p.sourceOptions(), ['All sources', 'Local library - Local folder', 'Bundle upstream - GitHub',
+        'Unlisted - Git repository', 'Unlisted - Local folder', 'Unknown'], 'Unknown is offered because a row carries it, and This project is not because no row does');
       await p.chooseSub('sources');
       await p.reload();
       state = await t073SourcesState(p);
@@ -17769,8 +17785,8 @@ test('073 Sources: an unreadable saved list is never treated as empty or reset, 
       await p.click('[data-source-row]');
       const details = await t073SourceDetails(p);
       assert.deepEqual([details.facts['Installed from this source'], details.remove],
-        ['0 8 installed packs have a source record that could not be matched.', null],
-        'a built-in source is matched without the saved list, and the packs that could not be placed are named as unknown, not unlisted');
+        ['0 7 installed packs record an unlisted source. 1 installed pack has a source record that could not be matched.', null],
+        'a built-in source is matched without the saved list, and the pack that could not be placed is named as unknown, not unlisted');
 
       // Once the file is repaired, a read makes the list current and Add available.
       await saveSources(workspace, [localSource(path.join(workspace.directory, 'repaired'))]);
@@ -17820,7 +17836,7 @@ test('073 Packs: Source labels, the Source filter, and paging run over the compl
   concurrency: false,
 }, async context => {
   if (!t010BrowserReady(context)) return;
-  const recordedRust = { type: 'remote', repository: 'https://github.com/acme/dude-packs', requested_ref: 'main', resolved_commit: 'a'.repeat(40) };
+  const recordedRust = { type: 'remote', repository: 'https://github.com/acme/dude-packs', requested_ref: 'main', resolved_commit: 'a'.repeat(40), custom: true };
   await runAboutCase(context, '073-source-filter', { packs: { bulkAvailable: 14 }, prepare: async workspace => {
     const restore = await t073SourcesWorkspace(workspace);
     const big = addLocalSource(workspace, 'big-26', Array.from({ length: 26 }, (_, index) => ({ name: `big-${String(index + 1).padStart(2, '0')}`, tags: ['bulk'] })));
@@ -17935,7 +17951,7 @@ test('073 Packs: Source labels, the Source filter, and paging run over the compl
       assert.deepEqual([state.selected, state.detail], [[keys[index]], keys[index]]);
       assert.equal(await p.q(`document.querySelector('[data-pack-detail] h2').textContent`), `bravo - ${source}`);
       const facts = (await t073SourceDetails(p)).facts;
-      assert.deepEqual([facts.Source, facts.Location, facts['Tracked ref'] ?? null], [['Local library - Local folder', 'library/packs', null],
+      assert.deepEqual([facts.Source, facts.Location, facts['Tracked ref'] ?? null], [['Local library - Local folder', 'packs', null],
         ['acme/dude-packs - GitHub', 'https://github.com/acme/dude-packs', 'main'], ['team-packs - Local folder', path.join(workspace.directory, 'team-packs'), null]][index],
         'each same-named pack says which source it comes from, and where');
     }
@@ -18281,7 +18297,7 @@ test('073 Sources: both themes at four sizes and the 200% reflow variants keep S
         statuses: [...document.querySelectorAll('[data-source-row]')].map(row => row.querySelectorAll('[role="gridcell"]')[2].innerText.replace(/\\s+/g, ' ').trim()) }))()`);
       assert.equal(forcedTable.forced, true);
       assert.equal(forcedTable.glyphs, true, 'a status glyph is decoration; its words carry the meaning');
-      assert.ok(forcedTable.statuses.every(text => /^(Status )?(Read - \d+ packs?|Not read|Not read while library\/packs exists|Unavailable - .+)$/.test(text)), JSON.stringify(forcedTable.statuses));
+      assert.ok(forcedTable.statuses.every(text => /^(Status )?(Read - \d+ packs?|Not read|Unavailable - .+)$/.test(text)), JSON.stringify(forcedTable.statuses));
       await aboutScreenshot(page, output, `forced-colors-sources-${size.name}-${theme}`);
       await p.chooseSub('available');
       await p.click('[data-pack-source-filter]');
@@ -18388,8 +18404,8 @@ function t084Upstream(workspace, { publish = true } = {}) {
   const upstream = {
     github, directory: '', commit: '',
     publish() {
-      upstream.directory = github.publish(T084_REPOSITORY, ['bravo']).directory;
-      t083Pack(upstream.directory, 'fresh');
+      upstream.directory = github.publish(T084_REPOSITORY, ['bravo'], { folder: 'packs' }).directory;
+      t083Pack(path.join(upstream.directory, 'packs'), 'fresh');
       upstream.commit = t083Commit(upstream.directory, 'fresh v1');
     },
     /** How many requests reached the upstream. */
@@ -18541,7 +18557,7 @@ test('084 Upstream packs: before the first Reload, Available says Reload packs a
     await p.chooseSub('sources');
     const sources = await t073SourcesState(p);
     assert.deepEqual(sources.rows.map(row => row.cells), [
-      ['Local library Local folder', 'library/packs', 'Not read', 'Built in'],
+      ['Local library Local folder', 'packs', 'Not read', 'Built in'],
       ['Bundle upstream GitHub', `${T084_UPSTREAM} Ref main`, 'Not read', 'Built in']]);
     assert.equal(sources.rows[1].label, `Bundle upstream. GitHub. ${T084_UPSTREAM}, ref main. Not read. Built in.`);
     await p.click(`[data-source-row="${t073SourceKey(sources, 'Bundle upstream')}"]`);
@@ -18683,7 +18699,7 @@ test('084 Upstream packs: Reload lists the upstream-only pack once from Bundle u
     await t084DialogMatrix(canvas, p, 'install-ready');
 
     // The upstream branch moves on after the preview; one click installs what the preview read.
-    t083Pack(upstream.directory, 'fresh', { version: 2 });
+    t083Pack(path.join(upstream.directory, 'packs'), 'fresh', { version: 2 });
     assert.notEqual(t083Commit(upstream.directory, 'fresh v2'), previewed);
     await focus(page, '[data-pack-action-primary]');
     await key(page, 'Enter');
@@ -18784,12 +18800,12 @@ test('084 Upstream packs: Refresh names the source its preview read, Bundle upst
     assert.deepEqual([(await p.dialog()).open, (await p.dialog()).focus], [false, 'refresh'], 'Escape is Cancel, and focus returns to Refresh pack');
 
     // A pull adds fresh to Local library. The row still names Bundle upstream, and the ready view names what the preview read.
-    t083Pack(workspace.root, 'fresh', { version: 2 });
+    t083Pack(path.join(workspace.root, 'packs'), 'fresh', { version: 2 });
     assert.equal(await p.q(`document.querySelector('[data-pack-source]').textContent`), T084_LABEL);
     await p.open('refresh');
     await p.phase('ready');
     dialog = await p.dialog();
-    assert.ok(dialog.body.startsWith(`Source Local library - Local folder Source changes ${T084_UPSTREAM} @ ${installedCommit} -> Local library (library/packs) `
+    assert.ok(dialog.body.startsWith(`Source Local library - Local folder Source changes ${T084_UPSTREAM} @ ${installedCommit} -> Local library (packs) `
       + 'Local edits are overwritten '), dialog.body);
     assert.deepEqual([dialog.body.includes('Commit'), dialog.body.includes('Third-party source')], [false, false]);
     assert.ok(dialog.body.includes('Added (1) .github/prompts/dude-pack-fresh-start.prompt.md'), dialog.body);
@@ -18799,7 +18815,7 @@ test('084 Upstream packs: Refresh names the source its preview read, Bundle upst
     // One click refreshes from Local library; Installed names it, and later refreshes use the local copy.
     await p.click('[data-pack-action-primary]');
     await p.phase('success');
-    assert.deepEqual(t083Record(workspace, 'fresh').source, { type: 'local', location: fs.realpathSync(path.join(workspace.root, 'library', 'packs')) });
+    assert.deepEqual(t083Record(workspace, 'fresh').source, { type: 'local', location: fs.realpathSync(path.join(workspace.root, 'packs')) });
     await p.click('[data-pack-action-primary]');
     await until(async () => (await p.rows()).find(row => row[0] === 'pack:fresh')?.[3] === 'Local library - Local folder', 'Installed names Local library');
     assert.equal(await p.q(`document.querySelector('[data-pack-source]')?.textContent`), 'Local library - Local folder');
@@ -18882,7 +18898,7 @@ test('084 Upstream packs: a release install reads Bundle upstream as its default
     /** @type {ReturnType<typeof t084Upstream>} */
     let upstream;
     await runAboutCase(context, '084-release', { upstream: T084_UPSTREAM, prepare: workspace => {
-      fs.rmSync(path.join(workspace.root, 'library'), { recursive: true });
+      fs.rmSync(path.join(workspace.root, 'packs'), { recursive: true });
       upstream = t084Upstream(workspace);
       return upstream.github.restore;
     } }, async canvas => {
@@ -19009,7 +19025,7 @@ const T089_SAID = Object.freeze({
   rejected: ['Signed out: GitHub rejected the access. Pack reads are anonymous again.', 'alert'],
 });
 const T089_RATE_TITLE = 'GitHub rate limit reached';
-const T089_LOCAL_ROUTE = "To read packs without GitHub's limit, add a local folder whose root contains library/packs under Settings > Packs > Sources > Add source.";
+const T089_LOCAL_ROUTE = "To read packs without GitHub's limit, add a local folder under Settings > Packs > Sources > Add source. The folder can be one pack or a folder of packs.";
 /** The one text-only rate-limit guidance, for the allowance a read used. @param {string | null} login @param {string} [what] */
 const t089Rate = (login, what = 'these reads') => (login
   ? `The GitHub allowance for @${login} is used up, so GitHub refused ${what}. Your other GitHub tools share this allowance. Nothing was retried. To continue, try again later. ${T089_LOCAL_ROUTE}`
@@ -20756,6 +20772,252 @@ test('089 Accounts: every state and Sources\' line fit 180x450, 360x900, 768x900
 });
 
 // 089 cases end.
+
+// ---------------------------------------------------------------------------
+// 096 T006: Canvas's built-in sources follow the bundle manifest's packs_path,
+// and a saved source is read as given: one pack, a folder of packs, or a GitHub
+// folder URL. The words are the approved round 1
+// (.dude/specs/096-configurable-pack-catalog/design/custom-pack-sources.html).
+// ---------------------------------------------------------------------------
+const T096_UNUSABLE = ".dude/metadata/bundle-manifest.md: packs_path must not contain a parent-traversal ('..') component";
+
+/** Set the About harness's packs_path, beside its recorded upstream. @param {ReturnType<typeof createReviewWorkspaceFixture>} workspace @param {string} packsPath */
+function t096PacksPath(workspace, packsPath) {
+  workspace.write('.dude/metadata/bundle-manifest.md', aboutManifest({ source_repo: ABOUT_RECORDED_REPO, source_ref: 'main', installed_ref: 'main', packs_path: packsPath }));
+}
+
+/** A source row's description and facts, by the name it shows, read from its details, which are closed again. @param {Awaited<ReturnType<typeof t073Driver>>} p @param {Cdp} page @param {string} name */
+async function t096Source(p, page, name) {
+  const state = await t073SourcesState(p);
+  const row = state.rows.find(entry => entry.cells[0].startsWith(`${name} `)) ?? assert.fail(`no source row named ${name}`);
+  await p.click(`[data-source-row="${row.key}"]`);
+  const description = await p.q(`document.querySelector('[data-source-description]').innerText.replace(/\\s+/g, ' ').trim()`);
+  await key(page, 'Escape');
+  return { location: row.cells[1], status: row.cells[2], description };
+}
+
+test('096 T006 Sources and the pack facts show the approved words: built-ins name packs_path as written, nested or invalid, a saved folder or pack is read as given, and a GitHub folder is owner/repo/folder at its folder URL, with a Folder line where a record lists its parts', {
+  timeout: 420_000,
+  concurrency: false,
+}, async context => {
+  if (!t010BrowserReady(context)) return;
+  let team = '', single = '', commit = '';
+  await runAboutCase(context, '096-t006-words', { packs: {}, prepare: async workspace => {
+    t083Engine(workspace);
+    const github = offlineGitHub(workspace);
+    // The repository's packs folder, beside a pack at its root that the folder URL never reads.
+    const { directory } = github.publish('acme/dude-packs', ['saturn'], { folder: 'packs' });
+    t083Pack(path.join(directory, 'packs'), 'rocket');
+    t083Pack(directory, 'root-pack');
+    commit = t083Commit(directory, 'rocket v1');
+    team = addLocalSource(workspace, 'team-packs', ['onboarding']);
+    // One pack, named by its own pack.md, not by its folder.
+    single = addLocalSource(workspace, 'one-pack', []);
+    fs.writeFileSync(path.join(single, 'pack.md'), ['---', 'name: ci-review', 'description: "One pack, read as given"', 'use-cases: ["ui"]',
+      '---', '', '# ci-review', ''].join('\n'));
+    await saveSources(workspace, [localSource(team), localSource(single)]);
+    return github.restore;
+  } }, async canvas => {
+    const { page, workspace } = canvas;
+    const p = await t083Driver(canvas);
+    const upstreamSentence = folder => `The folder ${folder} in the public GitHub repository ${ABOUT_RECORDED_REPO} at ref main. It is derived from this `
+      + `installation each time and managed by bundle upgrade, so it cannot be edited here. ${T084_DESCRIPTION}`;
+    const librarySentence = folder => `The folder ${folder} in this development bundle. It is derived from this installation each time, so it cannot be edited here.`;
+    const added = ' Added to this project, so it is saved with the project and can be committed and shared.';
+    await p.enter();
+    await p.chooseSub('sources');
+
+    // Add source's approved words, then a folder with no pack.md at it or directly inside it, refused as No packs found.
+    await p.click('[data-sources-add]');
+    await t084Matrix(canvas, p, 'add-empty', '[data-source-add-dialog]', `document.querySelector('[data-source-location]')`);
+    const empty = addLocalSource(workspace, 'acme-dude-packs', []);
+    fs.mkdirSync(path.join(empty, 'docs'));
+    await t073Submit(p, empty);
+    const refused = await t073Refused(p);
+    assert.equal(refused.status.text, 'No packs found Dude found no pack.md at this location or in the folders directly inside it. '
+      + "Enter the pack's own folder, or the folder that holds the packs. Nothing was saved.");
+    await t084Matrix(canvas, p, 'add-no-packs', '[data-source-add-dialog]', `document.querySelector('[data-source-add-status]')`);
+
+    // Add source takes a GitHub folder URL: it is named owner/repo/folder, read at that folder and the URL's ref, and saved as given.
+    await t073Submit(p, 'https://github.com/acme/dude-packs/tree/main/packs');
+    await until(async () => !(await t073Add(p)).open && !(await p.busy()), 'the GitHub folder is saved and read');
+    assert.equal((await t073SourcesState(p)).status,
+      'Added acme/dude-packs/packs was saved with this project. Found 2 packs. Nothing was installed; its packs now appear under Available.');
+    assert.deepEqual(t073SavedEntries(workspace).at(-1), { type: 'remote', repository: 'https://github.com/acme/dude-packs', ref: 'main', folder: 'packs' });
+    await key(page, 'Escape');
+    await p.reload();
+    assert.deepEqual(await t096Source(p, page, 'Local library'), { location: 'packs', status: 'Read - 18 packs', description: librarySentence('packs') });
+    assert.deepEqual(await t096Source(p, page, 'Bundle upstream'),
+      { location: `${ABOUT_RECORDED_REPO} Ref main`, status: 'Read - 18 packs', description: upstreamSentence('packs') });
+    assert.deepEqual(await t096Source(p, page, 'team-packs'), { location: team, status: 'Read - 1 pack', description: `The folder ${team} on this computer.${added}` });
+    assert.deepEqual(await t096Source(p, page, 'one-pack'), { location: single, status: 'Read - 1 pack', description: `The folder ${single} on this computer.${added}` });
+    const folderUrl = 'https://github.com/acme/dude-packs/tree/main/packs';
+    assert.deepEqual(await t096Source(p, page, 'acme/dude-packs/packs'), { location: `${folderUrl} Ref main`, status: 'Read - 2 packs',
+      description: `The folder packs in the public GitHub repository https://github.com/acme/dude-packs, tracked at ref main.${added}` });
+    // The Remove dialog shows the one location string, the folder URL.
+    const githubKey = t073SourceKey(await t073SourcesState(p), 'acme/dude-packs/packs');
+    await p.click(`[data-source-row="${githubKey}"]`);
+    await t084Matrix(canvas, p, 'sources-github-folder', '[data-pack-detail]', `document.querySelector('[data-source-description]')`);
+    await p.click('[data-source-remove]');
+    assert.deepEqual(await p.q(`[...document.querySelectorAll('[data-source-remove-dialog] dl > *')].map(node => node.textContent)`),
+      ['Type', 'GitHub', 'Location', folderUrl, 'Ref', 'main']);
+    await p.click('[data-source-remove-cancel]');
+    await key(page, 'Escape');
+
+    // Available: the Source filter names each source; the pack.md names the single pack; the root pack is never read.
+    await p.chooseSub('available');
+    const options = await p.sourceOptions();
+    for (const label of ['team-packs - Local folder', 'one-pack - Local folder', 'acme/dude-packs/packs - GitHub']) assert.ok(options.includes(label), label);
+    const listed = (await p.rows()).map(row => [row[1], row[2]]);
+    for (const [name, source] of [['ci-review', 'one-pack'], ['onboarding', 'team-packs'], ['rocket', 'acme/dude-packs/packs'], ['saturn', 'acme/dude-packs/packs']]) {
+      assert.ok(listed.some(([shown, from]) => shown === name && from.startsWith(source)), `${name} from ${source}: ${JSON.stringify(listed)}`);
+    }
+    assert.equal(listed.some(([shown]) => shown === 'root-pack'), false, 'the repository root is not read');
+    await p.click('[data-pack-row^="pack:rocket@"]');
+    assert.equal(await p.q(`document.querySelector('[data-pack-origin]').textContent`), folderUrl, "a pack's Location fact is the folder URL");
+    await t084Matrix(canvas, p, 'pack-available', '[data-pack-detail]', `document.querySelector('[data-pack-origin]')`);
+
+    // Install: the third-party bar lists the record's parts, with the folder between the repository and the commit.
+    await p.open('install');
+    await p.phase('ready');
+    let dialog = await p.dialog();
+    assert.ok(dialog.body.startsWith('Third-party source This pack is not part of the Dude bundle. It can add agents and instructions to this project. '
+      + `Repository: https://github.com/acme/dude-packs Folder: packs Commit: ${commit} `), dialog.body);
+    await t084DialogMatrix(canvas, p, 'pack-install');
+    await p.click('[data-pack-action-primary]');
+    await p.phase('success');
+    assert.deepEqual(t083Record(workspace, 'rocket').source, { type: 'remote', repository: 'https://github.com/acme/dude-packs',
+      requested_ref: 'main', resolved_commit: commit, custom: true, folder: 'packs' }, 'the pack is recorded custom, with its folder and tracked ref');
+    await until(async () => (await p.dialog()).buttons.some(([text, disabled]) => text === 'Show in Installed' && !disabled), 'Installed lists rocket');
+    await p.click('[data-pack-action-show]');
+    // Installed: the recorded source lists its Folder after its Repository.
+    assert.deepEqual(await p.q(`(() => {
+      const heading = [...document.querySelectorAll('[data-pack-detail-body] h3')].find(node => node.textContent === 'Recorded installed source');
+      return [...heading.nextElementSibling.children].map(node => node.textContent);
+    })()`), ['Type', 'remote', 'Repository', 'https://github.com/acme/dude-packs', 'Folder', 'packs', 'Requested ref', 'main', 'Resolved commit', commit]);
+    await t084Matrix(canvas, p, 'pack-installed', '[data-pack-detail]',
+      `[...document.querySelectorAll('[data-pack-detail-body] h3')].find(node => node.textContent === 'Recorded installed source')`);
+    await key(page, 'Escape');
+
+    // A nested packs_path: Local library reads that folder and both built-ins name it; the upstream, which lacks it,
+    // shows Compose's own message.
+    fs.cpSync(path.join(workspace.root, 'packs'), path.join(workspace.root, 'resources', 'capabilities'), { recursive: true });
+    t096PacksPath(workspace, 'resources/capabilities');
+    await p.chooseSub('sources');
+    await p.reload();
+    assert.deepEqual(await t096Source(p, page, 'Local library'),
+      { location: 'resources/capabilities', status: 'Read - 18 packs', description: librarySentence('resources/capabilities') });
+    assert.deepEqual(await t096Source(p, page, 'Bundle upstream'), { location: `${ABOUT_RECORDED_REPO} Ref main`,
+      status: `Unavailable - no pack catalog found in ${ABOUT_RECORDED_REPO} @ main at resources/capabilities`,
+      description: upstreamSentence('resources/capabilities') });
+    await p.click(`[data-source-row="${t073SourceKey(await t073SourcesState(p), 'Local library')}"]`);
+    await t084Matrix(canvas, p, 'sources-nested', '[data-pack-detail]', `document.querySelector('[data-source-description]')`);
+    await key(page, 'Escape');
+
+    // An invalid packs_path is shown exactly as written, and every read stops at the setting's own refusal.
+    t096PacksPath(workspace, '../x');
+    await p.reload();
+    const state = await t073SourcesState(p);
+    assert.deepEqual(state.rows.map(row => row.cells[2]), Array(5).fill(`Unavailable - ${T096_UNUSABLE}`));
+    const library = await t096Source(p, page, 'Local library'), upstream = await t096Source(p, page, 'Bundle upstream');
+    assert.deepEqual([library.location, library.description, upstream.description], ['../x', librarySentence('../x'), upstreamSentence('../x')]);
+    await p.click(`[data-source-row="${t073SourceKey(state, 'Local library')}"]`);
+    await t084Matrix(canvas, p, 'sources-invalid', '[data-pack-detail]', `document.querySelector('[data-source-description]')`);
+    await key(page, 'Escape');
+    assert.deepEqual([canvas.provider.read().requests.length, canvas.sends.length], [0, 0]);
+  });
+});
+
+/** A rate-limit guidance line, or null for none. @param {string[] | null} lines */
+const t096RateLine = lines => lines?.find(line => line.endsWith(T089_LOCAL_ROUTE)) ?? null;
+
+test('096 T006 GitHub\'s rate-limit guidance is the same text-only guidance in Sources, Installed and Available, Add source, and the install and refresh dialog, signed out and signed in, and names no catalog folder', {
+  timeout: 600_000,
+  concurrency: false,
+}, async context => {
+  if (!t010BrowserReady(context)) return;
+  const signIn = await t089SignIn();
+  /** @type {ReturnType<typeof offlineGitHub>} */
+  let github;
+  try {
+    await runAboutCase(context, '096-t006-rate-guidance', { githubSession: signIn.session, prepare: async workspace => {
+      github = await t089GitHub(workspace);
+      github.publish('acme/extras', ['comet']);
+      return github.restore;
+    } }, async canvas => {
+      const { page, workspace } = canvas;
+      // A nested catalog folder, which no guidance names.
+      fs.cpSync(path.join(workspace.root, 'packs'), path.join(workspace.root, 'resources', 'capabilities'), { recursive: true });
+      t096PacksPath(workspace, 'resources/capabilities');
+      const p = await t083Driver(canvas);
+      const rateBar = () => p.q(`document.querySelector('[data-pack-action-rate]')?.innerText.replace(/\\s+/g, ' ').trim() ?? null`);
+      /** The dialog's guidance when GitHub refuses this preview's read. @param {'install' | 'refresh'} operation */
+      const refusedPreview = async operation => {
+        await p.open(operation);
+        await p.phase('blocked');
+        const text = await rateBar();
+        await key(page, 'Escape');
+        return text;
+      };
+      /** Every surface's guidance in one sign-in state. */
+      const surfaces = async () => {
+        github.refuse('acme/dude-packs', null);
+        await p.chooseSub('available');
+        await p.reload();
+        github.refuse('acme/dude-packs', 'rate');
+        await p.click('[data-pack-row^="pack:saturn@"]');
+        const install = await refusedPreview('install');
+        await p.chooseSub('installed');
+        await p.click('[data-pack-row="pack:rocket"]');
+        const refresh = await refusedPreview('refresh');
+        await p.reload();
+        const installed = t096RateLine(await t084Coverage(p));
+        await p.chooseSub('available');
+        const available = t096RateLine(await t084Coverage(p));
+        await p.chooseSub('sources');
+        const sources = (await t089Notes(p)).rate;
+        github.refuse('acme/extras', 'rate');
+        const add = (await t089Add(p, 'https://github.com/acme/extras')).status.text;
+        await p.click('[data-source-add-cancel]');
+        return { install, refresh, installed, available, sources, add };
+      };
+      /** @param {string | null} login */
+      const expected = login => ({
+        install: `${T089_RATE_TITLE} ${t089Rate(login, "this preview's read")}`, refresh: `${T089_RATE_TITLE} ${t089Rate(login, "this preview's read")}`,
+        installed: t089Rate(login), available: t089Rate(login), sources: `${T089_RATE_TITLE} ${t089Rate(login)}`,
+        add: `${T089_RATE_TITLE} ${t089Rate(login, 'the read')} Nothing was saved.` });
+      await p.enter();
+      // rocket is installed from acme/dude-packs while GitHub answers.
+      await p.chooseSub('available');
+      await p.reload();
+      await p.click('[data-pack-row^="pack:rocket@"]');
+      await p.open('install');
+      await p.phase('ready');
+      await p.click('[data-pack-action-primary]');
+      await p.phase('success');
+      await p.click('[data-pack-action-primary]');
+
+      const signedOut = await surfaces();
+      assert.deepEqual(signedOut, expected(null));
+      await p.click('[data-sources-accounts] > span');
+      await accountsSettled(page);
+      await p.click('[data-github-action]');
+      await t089Wait(p, 'signed in', s => s.state === 'signed_in');
+      await t089Packs(canvas, p);
+      const signedIn = await surfaces();
+      assert.deepEqual(signedIn, expected(T089_LOGIN));
+      for (const text of [...Object.values(signedOut), ...Object.values(signedIn)]) {
+        assert.ok(text.endsWith(T089_LOCAL_ROUTE) || text.endsWith(`${T089_LOCAL_ROUTE} Nothing was saved.`), text);
+        assert.doesNotMatch(text, /resources\/capabilities|library\/packs|packs_path/, 'the guidance names no catalog folder');
+      }
+      assert.deepEqual([canvas.provider.read().requests.length, canvas.sends.length], [0, 0]);
+    });
+  } finally {
+    signIn.restore();
+  }
+});
+
+// 096 cases end.
 
 // ---------------------------------------------------------------------------
 // 073 Add/import (T005): the closed import request, its Needs you permission, and
@@ -24826,7 +25088,7 @@ function t072Manifest(root, payload) {
 }
 /** One lint-clean catalog pack with one worker agent. @param {string} root @param {string} name @param {string} version */
 function t072Pack(root, name, version) {
-  const directory = `library/packs/${name}`;
+  const directory = `packs/${name}`;
   fs.rmSync(path.join(root, ...directory.split('/')), { recursive: true, force: true });
   t072Write(root, `${directory}/pack.md`, `---\nname: ${name}\ndescription: "Fixture ${name} pack."\n---\n\n# ${name}\n`);
   t072Write(root, `${directory}/agents/dude-pack-${name}-worker.agent.md`, [
@@ -24863,9 +25125,9 @@ const t072Fixture = () => (t072Shared ??= (async () => {
   // The consumer: v1.0.0 on the latest channel, with alpha installed from the same upstream.
   const template = path.join(root, 'tpl');
   fs.cpSync(upstream, template, { recursive: true,
-    filter: from => !['.git', 'library'].includes(path.relative(upstream, from).split(path.sep)[0]) });
+    filter: from => !['.git', 'packs'].includes(path.relative(upstream, from).split(path.sep)[0]) });
   t072Manifest(template, { source_repo: source, source_ref: 'latest', installed_ref: 'v1.0.0' });
-  const installed = await cmdAdd({ root: template, library: path.join(template, 'library', 'packs'), name: 'alpha', source, ref: 'v1.0.0', force: false });
+  const installed = await cmdAdd({ root: template, name: 'alpha', source, ref: 'v1.0.0', force: false });
   assert.equal(installed.ok, true, installed.error);
   t072Repository(template);
   t072Commit(template, 'consumer on v1.0.0');
@@ -25696,7 +25958,7 @@ test('072 Bundle upgrade: Cancel and Escape before writing change nothing, a cha
 
   // A selected pack that cannot be prepared blocks the combined result; unticking prepares core only.
   const packless = t072Upstream(fixture);
-  fs.rmSync(path.join(packless.path, 'library', 'packs', 'alpha'), { recursive: true });
+  fs.rmSync(path.join(packless.path, 'packs', 'alpha'), { recursive: true });
   t072Commit(packless.path, 'release v1.2.0 without alpha');
   t072Git(packless.path, 'tag', 'v1.2.0');
   const packRoot = t072Consumer(fixture, { source: packless.url, prepare: consumer => {

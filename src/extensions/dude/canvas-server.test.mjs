@@ -266,7 +266,8 @@ function packFixture() {
   for (const key of Object.keys(environment)) process.env[key] = scratch;
   const root = path.join(temporary, 'workspace');
   const profilePath = path.join(root, '.dude/metadata/profile.md');
-  const library = path.join(root, 'library/packs');
+  // The workspace catalog: the default `packs`, since the fixture's manifest names no packs_path.
+  const library = path.join(root, 'packs');
   fs.mkdirSync(path.dirname(profilePath), { recursive: true });
   fs.mkdirSync(library, { recursive: true });
   const entry = (name, source = { type: 'local', location: '/recorded/catalog' }) => ({
@@ -309,7 +310,7 @@ function remotePackCatalog(fixture, names) {
     return result.stdout.trim();
   };
   git('init', '-q', '-b', 'main');
-  fixture.catalog(names, path.join(repository, 'library/packs'));
+  fixture.catalog(names, path.join(repository, 'packs'));
   git('add', '-A');
   git('-c', 'user.email=fixture@example.test', '-c', 'user.name=Canvas Fixture', 'commit', '-qm', 'catalog fixture');
   const source = pathToFileURL(repository).href;
@@ -337,11 +338,11 @@ function packEngineFixture() {
   }
   write('.github/skills/dude-engine/config/agent-models.json',
     fs.readFileSync(path.resolve(ENGINE_SOURCE_ROOT, '../../config/agent-models.json')));
-  write('library/packs/alpha/agents/dude-pack-alpha-worker.agent.md',
+  write('packs/alpha/agents/dude-pack-alpha-worker.agent.md',
     '---\nname: Alpha Worker\ndescription: "Disposable worker"\ntools: [read, search]\nmodel-class: balanced\n---\nFixture v1.\n');
-  write('library/packs/alpha/skills/dude-pack-alpha-helper/SKILL.md',
+  write('packs/alpha/skills/dude-pack-alpha-helper/SKILL.md',
     '---\nname: dude-pack-alpha-helper\ndescription: "Fixture helper"\n---\n# Helper\n');
-  write('library/packs/alpha/instructions/dude-pack-alpha-old.instructions.md', '# Old instruction\n');
+  write('packs/alpha/instructions/dude-pack-alpha-old.instructions.md', '# Old instruction\n');
   write('.github/agents/dude-local-unrelated.agent.md', 'Unrelated fixture file.\n');
   write('.github/agents/dude-pack-alpha-residue.agent.md', 'Unrecorded residue; never removal authority.\n');
   return { ...fixture, write };
@@ -510,7 +511,7 @@ test('T001 import prepare/submit is root-bound, sends one fixed handoff, and rea
       assert.equal(feed.importRequests[0].applied, false);
       assert.equal(Object.hasOwn(feed, 'packRequests'), false, 'the feed holds no pack requests');
 
-      const marked = ['dude-local-demo', 'incoming', 'profile.md', 'library', 'bundle-manifest'];
+      const marked = ['dude-local-demo', 'incoming', 'profile.md', fixture.library, 'bundle-manifest'];
       const reads = inspected.flatMap(spy => spy.mock.calls.filter(call => call.arguments
         .some(argument => marked.some(marker => String(argument).includes(marker)))));
       assert.deepEqual(reads, [], 'no source, profile, catalog or workspace document is inspected');
@@ -1876,12 +1877,13 @@ for (const names of [['alpha'], []]) {
     fixture.profile(installed);
     fs.rmSync(fixture.library, { recursive: true });
     const source = path.join(fixture.temporary, 'configured-source');
-    const sourceLibrary = path.join(source, 'library');
-    const sourceCatalog = path.join(sourceLibrary, 'packs');
+    // A nested catalog setting, so the configured upstream folder has a catalog ancestor that can become a link.
+    const sourceLibrary = path.join(source, 'resources');
+    const sourceCatalog = path.join(sourceLibrary, 'capabilities');
     fs.mkdirSync(sourceCatalog, { recursive: true });
     fixture.catalog(names, sourceCatalog);
     fs.writeFileSync(path.join(fixture.root, '.dude/metadata/bundle-manifest.md'),
-      `# Bundle Manifest\n\n\`\`\`json\n${JSON.stringify({ source_repo: source, source_ref: 'main' })}\n\`\`\`\n`);
+      `# Bundle Manifest\n\n\`\`\`json\n${JSON.stringify({ source_repo: source, source_ref: 'main', packs_path: 'resources/capabilities' })}\n\`\`\`\n`);
     const before = snapshotFiles(fixture.root);
     const id = `packs-linked-source-${names.length}`;
     const instance = await openInstance(id, () => {}, { complete: true }, { root: fixture.root });
@@ -1895,7 +1897,7 @@ for (const names of [['alpha'], []]) {
 
       // Change only the library ancestor. The configured root, profile and all
       // catalog bytes remain valid, so no parser/installed guard can mask this.
-      const outside = path.join(fixture.temporary, 'outside-library');
+      const outside = path.join(fixture.temporary, 'outside-resources');
       fs.renameSync(sourceLibrary, outside);
       fs.symlinkSync(outside, sourceLibrary, process.platform === 'win32' ? 'junction' : 'dir');
       const outsideBefore = snapshotFiles(outside);
@@ -1903,7 +1905,7 @@ for (const names of [['alpha'], []]) {
       assert.equal(body.coverage.installed.state, 'current');
       assert.deepEqual(body.installed, valid.installed);
       assert.equal(body.coverage.catalog.state, 'unavailable');
-      assert.match(body.coverage.catalog.message, /symbolic link 'library'/);
+      assert.match(body.coverage.catalog.message, /symbolic link 'resources'/);
       assert.equal(body.catalog, null);
       assert.deepEqual(body.items, [installedRow('retired', installed.retired)]);
       assert.deepEqual(snapshotFiles(fixture.root), before);
@@ -4209,7 +4211,7 @@ test('074 About: the record adapter has no process, network, timer, write, catal
   const modules = [...graph.keys()].map(file => path.relative(path.resolve(EXTENSION_SOURCE_ROOT, '../..'), file)
     .replace(/\\/g, '/'));
   for (const reused of ['skills/dude-engine/lib/profile.mjs', 'skills/dude-engine/lib/workspace-paths.mjs',
-    'skills/dude-engine/lib/development-base-release.mjs']) {
+    'skills/dude-engine/lib/development-base-release.mjs', 'skills/dude-engine/lib/pack-catalog.mjs']) {
     assert.ok(modules.includes(reused), `About reuses ${reused}`);
   }
   assert.deepEqual(modules.filter(file => /dude-compose|dude-bundle-upgrade|release-channel|packs\.mjs|catalog-reader|projection\.mjs|needs-you\.mjs|review\.mjs/.test(file)), []);
@@ -4529,6 +4531,42 @@ test('075 About: reading a recorded base starts no process, opens no outside con
     t.mock.restoreAll();
     syncBuiltinESMExports();
     await closeInstance('about-base-effects');
+    f.cleanup();
+  }
+});
+
+test('096 About: an optional packs_path keeps the recorded refs and base, and an invalid one leaves the installation unavailable', async t => {
+  const f = aboutFixture();
+  f.writeRecord(BASE_RECORD);
+  const instance = await openAbout('about-packs-path', f.root);
+  const reads = aboutFileReads(t, f);
+  try {
+    // The project's catalog folder is a supported field. It is never returned or read as a catalog.
+    for (const packsPath of ['packs', 'resources/capabilities', './resources/capabilities/', 'resources\\capabilities']) {
+      f.write({ ...DEVELOPMENT_MANIFEST, packs_path: packsPath });
+      assert.equal((await readAboutRoute(instance)).text, aboutBody('main', 'main', 'v1.3.0'), JSON.stringify(packsPath));
+      f.write({ source_repo: ABOUT_REPOSITORY, source_ref: 'latest', installed_ref: 'v1.2.3', packs_path: packsPath });
+      assert.equal((await readAboutRoute(instance)).text, aboutBody('v1.2.3', 'latest'), JSON.stringify(packsPath));
+    }
+
+    // An invalid value makes the whole manifest unusable, as it is for upgrade and
+    // lint: no refs are shown, so no update is offered, and the base is not read.
+    const recordReads = reads.record;
+    for (const packsPath of ['', '  ', 7, null, true, [], { path: 'packs' }, '/srv/packs', 'C:\\packs', 'c:packs',
+      'https://example.com/packs', 'git@example.com:owner/repo', 'packs/../../outside', '..', 'packs//nested', './']) {
+      f.write({ ...DEVELOPMENT_MANIFEST, packs_path: packsPath });
+      const { status, text } = await readAboutRoute(instance);
+      assert.equal(status, 200, JSON.stringify(packsPath));
+      assert.equal(text, ABOUT_NULLS, JSON.stringify(packsPath));
+    }
+    assert.equal(reads.record, recordReads, 'an unusable manifest never reads the base record');
+
+    f.write({ ...DEVELOPMENT_MANIFEST, packs_path: 'packs' });
+    assert.equal((await readAboutRoute(instance)).text, aboutBody('main', 'main', 'v1.3.0'), 'a corrected setting reads at once');
+    assert.deepEqual(reads.other, [], 'About reads no catalog or other file');
+  } finally {
+    t.mock.restoreAll();
+    await closeInstance('about-packs-path');
     f.cleanup();
   }
 });
@@ -6552,14 +6590,16 @@ function offlineGitHub(t, fixture) {
     /** When each stalled request arrived and closed. */
     records: world.records,
     /**
-     * Publish a repository whose catalog holds `names`; it is what
-     * https://github.com/<repository> serves. `files` overrides or adds files
-     * before the one commit.
+     * Publish a repository that holds the packs `names`; it is what
+     * https://github.com/<repository> serves. They are at its root, where a saved
+     * source reads them as given, or in `folder`, such as the `packs` catalog
+     * folder a bundle upstream is read at. `files` overrides or adds files before
+     * the one commit.
      * @param {string} repository `owner/repo`
      * @param {string[]} names
-     * @param {{ branch?: string, files?: Record<string, string> }} [options]
+     * @param {{ branch?: string, files?: Record<string, string>, folder?: string }} [options]
      */
-    publish(repository, names, { branch = 'main', files = {} } = {}) {
+    publish(repository, names, { branch = 'main', files = {}, folder = '' } = {}) {
       const directory = path.join(base, `repository-${++sequence}`);
       fs.mkdirSync(directory);
       const git = (/** @type {string[]} */ ...args) => {
@@ -6568,7 +6608,7 @@ function offlineGitHub(t, fixture) {
         return result.stdout.trim();
       };
       git('init', '-q', '-b', branch);
-      fixture.catalog(names, path.join(directory, 'library/packs'));
+      fixture.catalog(names, path.join(directory, ...folder.split('/').filter(Boolean)));
       for (const [relative, content] of Object.entries({ 'README.md': 'A pack source fixture.\n', ...files })) {
         const target = path.join(directory, ...relative.split('/'));
         fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -6659,12 +6699,13 @@ const remoteEntry = (repository, ref = 'main') => ({ type: 'remote', repository:
 const localEntry = location => ({ type: 'local', location });
 
 /**
- * A folder in the supported source layout, outside the workspace.
+ * A folder of packs outside the workspace, which a saved source reads as given.
  * @param {ReturnType<typeof packFixture>} fixture @param {string} name @param {string[]} packs
  */
 function localSource(fixture, name, packs) {
   const directory = path.join(fixture.temporary, name);
-  fixture.catalog(packs, path.join(directory, 'library/packs'));
+  fs.mkdirSync(directory, { recursive: true });
+  fixture.catalog(packs, directory);
   return directory;
 }
 
@@ -6851,7 +6892,7 @@ test('T008 add records a non-default ref, and a valid empty catalog is zero pack
   fixture.catalog(['alpha']);
   const github = offlineGitHub(t, fixture);
   github.publish('acme/branchy', ['alpha'], { branch: 'release/2' });
-  github.publish('acme/hollow', [], { files: { 'library/packs/.gitkeep': '' } });
+  github.publish('acme/hollow', [], { files: { 'docs/.gitkeep': '' } });
   const f = await packHttpFixture(fixture);
   try {
     const branch = await addSource(f, fixture, 'https://github.com/acme/branchy', 'release/2');
@@ -6926,7 +6967,8 @@ test('T008 add refuses every unacceptable location, ref and folder before any re
     ['backslash', 'https://github.com\\acme\\dude-packs', undefined, 422, 'invalid_location', false],
     ['query', 'https://github.com/acme/dude-packs?tab=readme', undefined, 422, 'invalid_location', false],
     ['fragment', 'https://github.com/acme/dude-packs#readme', undefined, 422, 'invalid_location', false],
-    ['a folder inside the repository', 'https://github.com/acme/dude-packs/tree/main/library', undefined, 422, 'invalid_location', false],
+    ['a file inside the repository', 'https://github.com/acme/dude-packs/blob/main/packs/pack.md', undefined, 422, 'invalid_location', false],
+    ['a bare branch of the repository', 'https://github.com/acme/dude-packs/tree/main', undefined, 422, 'invalid_location', false],
     ['two lines', 'https://github.com/acme/dude-packs\nhttps://github.com/acme/other', undefined, 422, 'invalid_location', false],
     ['surrounding space', ' https://github.com/acme/dude-packs', undefined, 422, 'invalid_location', true],
     ['empty', '', undefined, 422, 'invalid_location', true],
@@ -6938,10 +6980,9 @@ test('T008 add refuses every unacceptable location, ref and folder before any re
     ['ref with a space', 'https://github.com/acme/dude-packs', 'a b', 422, 'invalid_ref', false],
     ['a ref on a local folder', team, 'main', 422, 'ref_not_applicable', true],
     ['a folder that does not exist', path.join(fixture.temporary, 'missing-folder'), undefined, 422, 'local_missing', true],
-    ['the bare packs folder', path.join(team, 'library', 'packs'), undefined, 422, 'bare_packs_folder', true],
-    ['a folder without library/packs', empty, undefined, 422, 'local_layout', true],
-    ['the workspace\'s own library', fixture.root, undefined, 422, 'own_library', true],
-    ['the workspace\'s own library, relative', '.', undefined, 422, 'own_library', true],
+    ['a folder that is not one pack or a folder of packs', empty, undefined, 422, 'local_layout', true],
+    ['the workspace\'s own library', fixture.library, undefined, 422, 'own_library', true],
+    ['the workspace\'s own library, relative', 'packs', undefined, 422, 'own_library', true],
   ];
   try {
     let helpers = 0;
@@ -6975,7 +7016,7 @@ test('T008 add reports an unreachable source, a missing catalog, bad metadata an
   const github = offlineGitHub(t, fixture);
   github.publish('acme/no-catalog', [], { files: { 'docs/notes.md': 'No packs here.\n' } });
   github.publish('acme/bad-metadata', ['alpha', 'broken'], { files: {
-    'library/packs/broken/pack.md': '---\nname: broken\nuse-cases: ui\n---\n',
+    'broken/pack.md': '---\nname: broken\nuse-cases: ui\n---\n',
   } });
   github.publish('acme/real', ['alpha']);
   const f = await packHttpFixture(fixture);
@@ -6983,7 +7024,8 @@ test('T008 add reports an unreachable source, a missing catalog, bad metadata an
     const cases = /** @type {Array<[string, string, string | undefined, number, string, RegExp | null]>} */ ([
       ['unpublished (private or missing) repository', 'https://github.com/acme/ghost', undefined, 422, 'unreachable', /could not be fetched/],
       ['a ref the repository does not have', 'https://github.com/acme/real', 'no-such-ref', 422, 'unreachable', /could not be fetched/],
-      ['a repository without library/packs', 'https://github.com/acme/no-catalog', undefined, 422, 'missing_catalog', null],
+      ['a folder the repository does not have', 'https://github.com/acme/no-catalog/tree/main/packs', undefined, 422, 'missing_catalog',
+        /^The location is not one pack or a folder of packs\.$/],
       ['a pack with invalid metadata', 'https://github.com/acme/bad-metadata', undefined, 422, 'bad_metadata', /invalid metadata.*use-cases/],
     ]);
     for (const [label, location, ref, status, code, message] of cases) {
@@ -7004,7 +7046,7 @@ test('T008 add refuses duplicates, the ninth source and a stale or unreadable do
   fixture.profile({});
   fixture.catalog(['alpha']);
   const github = offlineGitHub(t, fixture);
-  const upstream = github.publish('acme/upstream', ['alpha']);
+  const upstream = github.publish('acme/upstream', ['alpha'], { folder: 'packs' });
   github.publish('acme/dude-packs', ['alpha']);
   fs.writeFileSync(path.join(fixture.root, '.dude/metadata/bundle-manifest.md'),
     `# Bundle Manifest\n\n\`\`\`json\n${JSON.stringify({ source_repo: upstream.url, source_ref: 'main' })}\n\`\`\`\n`);
@@ -7027,8 +7069,8 @@ test('T008 add refuses duplicates, the ninth source and a stale or unreadable do
       assert.equal(/** @type {any} */ (refused.body).error, 'duplicate', location);
       assert.equal(/** @type {any} */ (refused.body).key, key, 'names the configured source it repeats');
     }
-    // The bundle's own upstream is a built-in, so it is a duplicate too.
-    const builtin = await addSource(f, fixture, upstream.url);
+    // The bundle upstream's own location, its repository at the catalog folder it is read at, is a built-in, so it is a duplicate too.
+    const builtin = await addSource(f, fixture, `${upstream.url}/tree/main/packs`);
     assert.equal(builtin.status, 409);
     assert.equal(/** @type {any} */ (builtin.body).error, 'duplicate');
     assert.equal(spy.readers().length, readers, 'duplicates are refused before any read');
@@ -7813,7 +7855,7 @@ test('T008 discovery reads the default and every saved source once, with source-
   const fixture = packFixture();
   fixture.catalog(['alpha', 'bravo', 'twin']);
   const github = offlineGitHub(t, fixture);
-  const upstream = github.publish('acme/upstream', ['alpha']);
+  const upstream = github.publish('acme/upstream', ['alpha'], { folder: 'packs' });
   const packs = github.publish('acme/dude-packs', ['twin', 'rust', 'zeta']);
   const team = localSource(fixture, 'team-packs', ['twin', 'ui']);
   // A development bundle: its library is the default, and its upstream is read beside it as a source of its own.
@@ -7822,8 +7864,8 @@ test('T008 discovery reads the default and every saved source once, with source-
   const commit = 'a'.repeat(40);
   fixture.profile({
     // A pinned install from a saved GitHub source: its ref is ignored, so it still matches that source.
-    rust: fixture.entry('rust', { type: 'remote', repository: packs.url, requested_ref: commit, resolved_commit: commit }),
-    ui: fixture.entry('ui', { type: 'local', location: fs.realpathSync(team) }),
+    rust: fixture.entry('rust', { type: 'remote', repository: packs.url, requested_ref: commit, resolved_commit: commit, custom: true }),
+    ui: fixture.entry('ui', { type: 'local', location: fs.realpathSync(team), custom: true }),
     bravo: fixture.entry('bravo', { type: 'local', location: fs.realpathSync(fixture.library) }),
     legacy: fixture.entry('legacy'),
     old: fixture.entry('old', { type: 'remote', repository: 'https://example.test/packs', requested_ref: 'v1', resolved_commit: 'b'.repeat(40) }),
@@ -7851,7 +7893,7 @@ test('T008 discovery reads the default and every saved source once, with source-
     assert.equal(body.sources.defaultKey, library.key);
     assert.deepEqual(rows.map(/** @param {any} row */ row => row.default), [true, false, false, false]);
     assert.deepEqual({ status: library.status, count: library.count, uninstalled: library.uninstalled, installed: library.installedNames, location: library.location },
-      { status: 'read', count: 3, uninstalled: 2, installed: ['bravo'], location: 'library/packs' });
+      { status: 'read', count: 3, uninstalled: 2, installed: ['bravo'], location: 'packs' });
     // The development upstream is read-only and managed by upgrade. It is read, and it lists no Available row for the
     // alpha that Local library also lists, so its count is its whole catalog and nothing of it is in Available.
     assert.deepEqual({ status: bundle.status, reason: bundle.reason, message: bundle.message, managedBy: bundle.managedBy,
@@ -7901,7 +7943,7 @@ test('T008 matched-but-unavailable metadata stays unavailable, and only an unmat
   const packs = github.publish('acme/dude-packs', ['rust']);
   const commit = 'c'.repeat(40);
   fixture.profile({
-    rust: fixture.entry('rust', { type: 'remote', repository: packs.url, requested_ref: commit, resolved_commit: commit }),
+    rust: fixture.entry('rust', { type: 'remote', repository: packs.url, requested_ref: commit, resolved_commit: commit, custom: true }),
     'unlisted-pack': fixture.entry('unlisted-pack'),
   });
   saveSources(fixture, [remoteEntry('acme/dude-packs')]);
@@ -7935,15 +7977,13 @@ test('T008 a failing source leaves the others\' results, with known coverage; ev
   github.publish('acme/good', ['rust']);
   github.hang('acme/slow');
   const hollow = localSource(fixture, 'hollow-packs', []);
-  fs.mkdirSync(path.join(hollow, 'library/packs'), { recursive: true });
   const broken = localSource(fixture, 'broken-packs', []);
-  fs.mkdirSync(path.join(broken, 'library/packs/broken'), { recursive: true });
-  fs.writeFileSync(path.join(broken, 'library/packs/broken/pack.md'), '---\nname: broken\nuse-cases: ui\n---\n');
+  fs.mkdirSync(path.join(broken, 'broken'), { recursive: true });
+  fs.writeFileSync(path.join(broken, 'broken/pack.md'), '---\nname: broken\nuse-cases: ui\n---\n');
   const team = localSource(fixture, 'team-packs', ['ui']);
   const vanished = localSource(fixture, 'vanished', ['gone']);
-  const nocat = path.join(fixture.temporary, 'nocat-packs');
-  fs.mkdirSync(path.join(nocat, 'docs'), { recursive: true });
-  saveSources(fixture, [remoteEntry('acme/good'), localEntry(nocat), localEntry(hollow), localEntry(broken),
+  // A saved folder is read as given, so only a folder a GitHub folder URL names can be missing from its repository.
+  saveSources(fixture, [remoteEntry('acme/good'), { ...remoteEntry('acme/good'), folder: 'nocat' }, localEntry(hollow), localEntry(broken),
     remoteEntry('acme/unpublished'), remoteEntry('acme/slow'), localEntry(team), localEntry(vanished)]);
   fs.rmSync(vanished, { recursive: true });
   const f = await packHttpFixture(fixture);
@@ -7955,7 +7995,7 @@ test('T008 a failing source leaves the others\' results, with known coverage; ev
     assert.deepEqual(summary(byName.get('acme/good')), { status: 'read', reason: null, count: 1, uninstalled: 1 });
     assert.deepEqual(summary(byName.get('hollow-packs')), { status: 'read', reason: null, count: 0, uninstalled: 0 }, 'a valid empty catalog is zero, not unavailable');
     assert.deepEqual(summary(byName.get('team-packs')), { status: 'read', reason: null, count: 1, uninstalled: 1 });
-    for (const [name, reason] of [['broken-packs', 'catalog_metadata'], ['nocat-packs', 'catalog_missing'],
+    for (const [name, reason] of [['broken-packs', 'catalog_metadata'], ['acme/good/nocat', 'catalog_missing'],
       ['acme/unpublished', 'catalog_unreachable'], ['acme/slow', 'catalog_timeout'], ['vanished', 'source_unavailable']]) {
       const row = byName.get(name);
       // A stalled read ends at its deadline, or as unconfirmed cleanup if its tree kill reported a failure.
@@ -7988,7 +8028,7 @@ test('T008 coverage is unavailable when no catalog could be read, and partial wh
     const none = await discover(f);
     assert.equal(none.coverage.catalog.state, 'unavailable');
     assert.equal(none.coverage.catalog.reason, 'catalog_unreachable');
-    assert.equal(none.catalog.packs.length, 0, 'the default catalog is an empty, readable list');
+    assert.equal(none.catalog, null, 'with no catalog folder and no upstream there is no default list: a missing catalog is never an empty one');
     // An unreadable sources document is unavailable, never an empty list, and the default read still stands.
     fixture.catalog(['alpha']);
     for (const unreadable of ['not a sources document', '# Sources\n\n```json\n{"sources":[]}\n```\n\n```json\n{"sources":[]}\n```\n']) {
@@ -8012,19 +8052,22 @@ test('T008 a recorded source is Unknown, not Unlisted, when the sources it might
   offlineGitHub(t, fixture);
   fixture.profile({
     alpha: fixture.entry('alpha', { type: 'local', location: fs.realpathSync(fixture.library) }),
-    other: fixture.entry('other', { type: 'remote', repository: 'https://github.com/acme/elsewhere', requested_ref: 'main', resolved_commit: null }),
+    other: fixture.entry('other', { type: 'remote', repository: 'https://github.com/acme/elsewhere', requested_ref: 'main', resolved_commit: null, custom: true }),
+    legacy: fixture.entry('legacy', { type: 'remote', repository: 'https://github.com/acme/elsewhere', requested_ref: 'main', resolved_commit: null }),
   });
   const f = await packHttpFixture(fixture);
   try {
     const items = async () => (await call(f.instance.url, { path: '/api/packs' })).json();
     const readable = await items();
-    assert.deepEqual(readable.items.map(/** @param {any} item */ item => [item.name, item.provenance]), [['alpha', 'source'], ['other', 'unlisted']]);
+    assert.deepEqual(readable.items.map(/** @param {any} item */ item => [item.name, item.provenance]),
+      [['alpha', 'source'], ['other', 'unlisted'], ['legacy', 'unlisted']]);
     fs.mkdirSync(path.dirname(sourcesFile(fixture)), { recursive: true });
     fs.writeFileSync(sourcesFile(fixture), 'broken');
     const unreadable = await items();
+    // 096: only a saved source can be what a custom record names; an unmarked record follows the built-ins.
     assert.deepEqual(unreadable.items.map(/** @param {any} item */ item => [item.name, item.provenance]),
-      [['alpha', 'source'], ['other', 'unknown']], 'a built-in match stands; the rest cannot be called unlisted');
-    assert.deepEqual(unreadable.sources.unmatched, { unlisted: 0, unknown: 1 });
+      [['alpha', 'source'], ['other', 'unknown'], ['legacy', 'unlisted']], 'a built-in match stands; a custom record cannot be called unlisted');
+    assert.deepEqual(unreadable.sources.unmatched, { unlisted: 1, unknown: 1 });
   } finally { await f.close(); fixture.cleanup(); }
 });
 
@@ -8033,7 +8076,7 @@ test('T008 in a released install the recorded upstream is the default and is the
   fixture.profile({});
   fs.rmSync(fixture.library, { recursive: true });
   const github = offlineGitHub(t, fixture);
-  const upstream = github.publish('acme/upstream', ['alpha', 'bravo']);
+  const upstream = github.publish('acme/upstream', ['alpha', 'bravo'], { folder: 'packs' });
   fs.writeFileSync(path.join(fixture.root, '.dude/metadata/bundle-manifest.md'),
     `# Bundle Manifest\n\n\`\`\`json\n${JSON.stringify({ source_repo: upstream.url, source_ref: 'main' })}\n\`\`\`\n`);
   const spy = spawnSpy(t);
@@ -8435,7 +8478,7 @@ test('T008 remove refuses a built-in, an unknown key, a stale revision and an un
   fixture.profile({});
   fixture.catalog(['alpha']);
   const github = offlineGitHub(t, fixture);
-  const upstream = github.publish('acme/upstream', ['alpha']);
+  const upstream = github.publish('acme/upstream', ['alpha'], { folder: 'packs' });
   fs.writeFileSync(path.join(fixture.root, '.dude/metadata/bundle-manifest.md'),
     `# Bundle Manifest\n\n\`\`\`json\n${JSON.stringify({ source_repo: upstream.url, source_ref: 'main' })}\n\`\`\`\n`);
   const team = localSource(fixture, 'team-packs', ['ui']);
@@ -8486,8 +8529,8 @@ test('T008 an installed pack from a source blocks its removal and is named; proj
   const commit = 'd'.repeat(40);
   fixture.profile({
     // Pinned at a commit and recorded without a ref match: a ref never changes which source it came from.
-    rust: fixture.entry('rust', { type: 'remote', repository: packs.url, requested_ref: commit, resolved_commit: commit }),
-    ui: fixture.entry('ui', { type: 'local', location: fs.realpathSync(team) }),
+    rust: fixture.entry('rust', { type: 'remote', repository: packs.url, requested_ref: commit, resolved_commit: commit, custom: true }),
+    ui: fixture.entry('ui', { type: 'local', location: fs.realpathSync(team), custom: true }),
     bravo: fixture.entry('bravo', { type: 'local', location: fs.realpathSync(fixture.library) }),
     legacy: fixture.entry('legacy'),
     old: fixture.entry('old', { type: 'remote', repository: 'https://example.test/packs', requested_ref: 'v1', resolved_commit: 'b'.repeat(40) }),
@@ -8659,7 +8702,7 @@ isolatedTest('T008 a saved folder that never answers delays no other source', { 
   });
 });
 
-test('T008 a saved folder that never answers keeps its key and row, refuses a refresh that might have come from it, and can be removed', { timeout: 150_000 }, async t => {
+test('T008 a saved folder that never answers keeps its key and row, never holds up a refresh of a built-in pack, and can be removed', { timeout: 150_000 }, async t => {
   const fixture = packFixture();
   fixture.catalog(['alpha']);
   const github = offlineGitHub(t, fixture);
@@ -8669,7 +8712,7 @@ test('T008 a saved folder that never answers keeps its key and row, refuses a re
   const later = fs.realpathSync(localSource(fixture, 'later-packs', ['delta']));
   // Beside the stalled folder: a good folder, a repository that nothing is installed from, and another good folder.
   const entries = [localEntry(team), localEntry(stalled), remoteEntry('acme/spare'), localEntry(later)];
-  // alpha was installed from some folder, so a refresh takes its source from the saved folders, and the stalled one might be it.
+  // alpha's unmarked record names some folder; 096: it refreshes from the built-in catalogs, so no saved folder can be its source.
   const profile = { alpha: fixture.entry('alpha', { type: 'local', location: path.join(fixture.temporary, 'recorded-catalog') }) };
   fixture.profile(profile);
   saveSources(fixture, entries);
@@ -8679,11 +8722,12 @@ test('T008 a saved folder that never answers keeps its key and row, refuses a re
   const kills = taskkillSpy(t);
   const f = await packHttpFixture(fixture);
   try {
-    const refresh = await postAction(f, { op: 'preview', operation: 'refresh', name: 'alpha' });
-    assert.equal(refresh.status, 200, JSON.stringify(refresh.body));
-    assert.deepEqual(refresh.body, { token: null, thirdParty: false, preview: null,
-      message: 'A saved source did not answer, so the source of this pack cannot be established.' },
-    'a refresh is blocked, never answered from the default catalog by guessing');
+    const refresh = await timed(() => postAction(f, { op: 'preview', operation: 'refresh', name: 'alpha' }));
+    assert.equal(refresh.value.status, 200, JSON.stringify(refresh.value.body));
+    assert.ok(refresh.ms < ISOLATED_MS, `a built-in refresh never waits for a saved folder: ${refresh.ms.toFixed(0)} ms`);
+    assert.equal(spy.readers().length, 0, 'it describes no saved folder');
+    assert.equal(/** @type {any} */ (refresh.value.body).thirdParty, false);
+    assert.notEqual(/** @type {any} */ (refresh.value.body).message, 'A saved source did not answer, so the source of this pack cannot be established.');
     // Its row: unavailable, with the key the shared module gives a folder it cannot resolve, and every saved folder in order.
     // A read that must describe every folder waits for the stalled one for exactly its reader deadline and stop window, once.
     // Each operation's own kills decide its reason; an earlier failed stop does not change a later clean one.
@@ -8697,7 +8741,7 @@ test('T008 a saved folder that never answers keeps its key and row, refuses a re
     assert.equal(row.installedCount, null, 'what is installed from a folder that did not answer is unknown, not none');
     assert.deepEqual(plain.sources.items.filter(/** @param {any} item */ item => item.scope === 'project').map(/** @param {any} item */ item => item.key),
       [key(0), key(1), key(2), key(3)]);
-    assert.deepEqual(plain.sources.unmatched, { unlisted: 0, unknown: 1 }, 'a record that names no answering folder is Unknown, not Unlisted');
+    assert.deepEqual(plain.sources.unmatched, { unlisted: 1, unknown: 0 }, 'an unmarked record is never a saved folder\'s, answering or not');
     if (process.platform === 'win32') await assertRetainedRoots({ t, fixture, spy, kills });
     // A discovery names it too, and its coverage is partial rather than a confirmed total.
     const discoveryKillStart = kills.calls.length;
@@ -8721,7 +8765,7 @@ test('T008 a saved folder that never answers keeps its key and row, refuses a re
     assert.deepEqual(fs.readFileSync(sourcesFile(fixture)), savedBytes);
     if (process.platform === 'win32') await assertRetainedRoots({ t, fixture, spy, kills });
     // An installed pack that records the spelled location of that folder still blocks its removal, and is named.
-    fixture.profile({ ...profile, stuck: fixture.entry('stuck', { type: 'local', location: stalled }) });
+    fixture.profile({ ...profile, stuck: fixture.entry('stuck', { type: 'local', location: stalled, custom: true }) });
     const saved = fs.readFileSync(sourcesFile(fixture));
     const blocked = await removeSource(f, fixture, key(1));
     assert.deepEqual([blocked.status, /** @type {any} */ (blocked.body).error], [409, 'source_in_use']);
@@ -8818,27 +8862,28 @@ test('T008 a folder saved through a link is named by its real path, and only one
  */
 function artifactSource(fixture, name = 'team-packs', marker = 'Team v1.') {
   const directory = path.join(fixture.temporary, name);
-  fs.cpSync(path.join(fixture.library, 'alpha'), path.join(directory, 'library/packs/alpha'), { recursive: true });
-  const agent = path.join(directory, 'library/packs/alpha/agents/dude-pack-alpha-worker.agent.md');
+  fs.cpSync(path.join(fixture.library, 'alpha'), path.join(directory, 'alpha'), { recursive: true });
+  const agent = path.join(directory, 'alpha/agents/dude-pack-alpha-worker.agent.md');
   fs.writeFileSync(agent, fs.readFileSync(agent, 'utf8').replace('Fixture v1.', marker));
   return directory;
 }
 
 /**
- * Publish a GitHub repository whose catalog holds the engine fixture's alpha.
+ * Publish a GitHub repository that holds the engine fixture's alpha, at its root or in `folder`.
  * @param {ReturnType<typeof offlineGitHub>} github @param {ReturnType<typeof packEngineFixture>} fixture @param {string} repository
+ * @param {string} [folder]
  */
-function publishAlpha(github, fixture, repository) {
+function publishAlpha(github, fixture, repository, folder = '') {
   /** @type {Record<string, Buffer>} */
   const files = {};
   for (const [relative, content] of snapshotFiles(path.join(fixture.library, 'alpha'))) {
-    files[`library/packs/alpha/${relative.split(path.sep).join('/')}`] = content;
+    files[`${folder ? `${folder}/` : ''}alpha/${relative.split(path.sep).join('/')}`] = content;
   }
   return github.publish(repository, [], { files });
 }
 
 /** The revision a local source's first permission target pins: the digest of its pack metadata file. @param {string} folder */
-const folderRevision = folder => packRevision(fs.readFileSync(path.join(folder, 'library/packs/alpha/pack.md')));
+const folderRevision = folder => packRevision(fs.readFileSync(path.join(folder, 'alpha/pack.md')));
 
 const LEGACY_HANDOFF_KEYS = ['name', 'operation', 'owner', 'providerGeneration', 'receiptId', 'sessionId', 'workspaceId'];
 
@@ -8846,7 +8891,7 @@ test('083 Pack actions: a preview from a missing, unavailable or unreadable save
   const fixture = packEngineFixture();
   const team = artifactSource(fixture);
   const bare = path.join(fixture.temporary, 'bare-packs');
-  fs.mkdirSync(path.join(bare, 'library/packs'), { recursive: true });
+  fs.mkdirSync(bare, { recursive: true });
   const gone = artifactSource(fixture, 'gone-packs');
   saveSources(fixture, [localEntry(team), localEntry(bare), localEntry(gone)]);
   fs.rmSync(gone, { recursive: true });
@@ -8910,11 +8955,10 @@ test('T008 discovery acquires each remote source exactly once: another host is c
     assert.equal(clones.length, 1, `one clone for the one other-host source, none for GitHub or a folder: ${clones.join(' | ')}`);
     assert.equal(clones[0].includes(upstream.source), true);
     // The GitHub source was read once, over HTTP, from its manifests alone: its commit twice, to refuse a moved ref,
-    // and its packs folder in one recursive listing.
+    // and the repository root it names, as given, in one recursive listing.
     assert.deepEqual(github.requests.map(request => request.path.replace(/[0-9a-f]{40}/g, '<id>')), [
-      '/api/repos/acme/good/commits/main', '/api/repos/acme/good/git/commits/<id>', '/api/repos/acme/good/git/trees/<id>',
-      '/api/repos/acme/good/git/trees/<id>', '/api/repos/acme/good/git/trees/<id>?recursive=1',
-      '/raw/acme/good/<id>/library/packs/rust/pack.md', '/api/repos/acme/good/commits/main']);
+      '/api/repos/acme/good/commits/main', '/api/repos/acme/good/git/commits/<id>', '/api/repos/acme/good/git/trees/<id>?recursive=1',
+      '/raw/acme/good/<id>/rust/pack.md', '/api/repos/acme/good/commits/main']);
   } finally { await f.close(); fixture.cleanup(); }
 });
 
@@ -9046,8 +9090,9 @@ test('T003 a GitHub catalog read runs within its own 30-second budget, past the 
   fixture.catalog(['alpha']);
   const github = offlineGitHub(t, fixture);
   github.publish('acme/slow-packs', ['rust', 'zeta']);
-  // Seven rounds of requests at 800 ms each: well past a folder's 5 seconds, and each one well within its own 15.
-  github.slow('acme/slow-packs', 800);
+  // Five rounds of requests at 1,200 ms each for a repository read at its root: well past a folder's 5 seconds, and each
+  // one well within its own 15.
+  github.slow('acme/slow-packs', 1_200);
   saveSources(fixture, [remoteEntry('acme/slow-packs')]);
   const f = await packHttpFixture(fixture);
   try {
@@ -9067,13 +9112,14 @@ test('T003 an upstream that names a folder is read within a folder\'s five secon
     const fixture = packFixture();
     fixture.profile({});
     const upstream = path.join(fixture.temporary, 'upstream-folder');
-    fixture.catalog(['alpha'], path.join(upstream, 'library', 'packs'));
+    fixture.catalog(['alpha'], path.join(upstream, 'packs'));
     fs.rmSync(fixture.library, { recursive: true });
     const source = spelling === 'absolute' ? upstream : path.relative(fixture.root, upstream);
     fs.writeFileSync(path.join(fixture.root, '.dude/metadata/bundle-manifest.md'),
       `# Bundle Manifest\n\n\`\`\`json\n${JSON.stringify({ source_repo: source, source_ref: 'main' })}\n\`\`\`\n`);
-    // Inside the reader the folder never answers, as a folder on an unreachable share does.
-    stallResolutionOf(t, fixture, upstream);
+    // Inside the reader the folder never answers, as a folder on an unreachable share does. A relative upstream is
+    // resolved against the reader's working directory, the workspace, which the system reports at its real location.
+    stallResolutionOf(t, fixture, spelling === 'absolute' ? upstream : fs.realpathSync(upstream));
     const kills = taskkillSpy(t);
     const roots = readerRootSpy(t);
     try {
@@ -9256,12 +9302,12 @@ isolatedTest('T003 a read admitted late in its window is stopped when the window
 test('080 Documents: an Available pack lists its pack.md text, then each member README, each whole up to 64 KiB', async () => {
   await withProject('documents-available', async (f, instance) => {
     f.catalog(['bravo', 'charlie']);
-    f.put('library/packs/alpha/skills/dude-pack-alpha-helper/README.md', '---\ntitle: Helper\n---\n# Helper\n');
-    f.put('library/packs/alpha/skills/dude-pack-alpha-quiet/SKILL.md', '---\nname: quiet\n---\n');
+    f.put('packs/alpha/skills/dude-pack-alpha-helper/README.md', '---\ntitle: Helper\n---\n# Helper\n');
+    f.put('packs/alpha/skills/dude-pack-alpha-quiet/SKILL.md', '---\nname: quiet\n---\n');
     // Nothing after the metadata header is no document.
-    f.put('library/packs/bravo/pack.md', '---\nname: bravo\ndescription: "Bravo"\n---\n\n');
-    f.put('library/packs/charlie/skills/dude-pack-charlie-max/README.md', 'm'.repeat(65_536));
-    f.put('library/packs/charlie/skills/dude-pack-charlie-over/README.md', 'o'.repeat(65_537));
+    f.put('packs/bravo/pack.md', '---\nname: bravo\ndescription: "Bravo"\n---\n\n');
+    f.put('packs/charlie/skills/dude-pack-charlie-max/README.md', 'm'.repeat(65_536));
+    f.put('packs/charlie/skills/dude-pack-charlie-over/README.md', 'o'.repeat(65_537));
     const body = await readPacksRoute(instance, DISCOVER);
     assert.deepEqual(Object.fromEntries(body.items.map(/** @param {any} item */ item => [item.name, item.documents])), {
       alpha: [fixturePackDocument('alpha'), { path: 'dude-pack-alpha-helper/README.md', text: '# Helper\n' }],
@@ -9279,14 +9325,15 @@ test('080 Documents: a GitHub catalog lists only each pack.md, marks its rows, a
   // A released install: no local library, so the GitHub upstream is the default catalog.
   fs.rmSync(fixture.library, { recursive: true });
   const github = offlineGitHub(t, fixture);
-  const readme = (/** @type {string} */ pack, /** @type {string} */ skill) => ({ [`library/packs/${pack}/skills/${skill}/README.md`]: '# Never requested\n' });
-  const upstream = github.publish('acme/upstream', ['alpha'], { files: readme('alpha', 'dude-pack-alpha-guide') });
-  github.publish('acme/dude-packs', ['rust'], { files: readme('rust', 'dude-pack-rust-guide') });
+  /** @param {string} folder @param {string} pack @param {string} skill */
+  const readme = (folder, pack, skill) => ({ [`${folder}${pack}/skills/${skill}/README.md`]: '# Never requested\n' });
+  const upstream = github.publish('acme/upstream', ['alpha'], { folder: 'packs', files: readme('packs/', 'alpha', 'dude-pack-alpha-guide') });
+  github.publish('acme/dude-packs', ['rust'], { files: readme('', 'rust', 'dude-pack-rust-guide') });
   fs.writeFileSync(path.join(fixture.root, '.dude/metadata/bundle-manifest.md'),
     `# Bundle Manifest\n\n\`\`\`json\n${JSON.stringify({ source_repo: upstream.url, source_ref: 'main' })}\n\`\`\`\n`);
   const team = localSource(fixture, 'team-packs', ['ui']);
-  fs.mkdirSync(path.join(team, 'library/packs/ui/skills/dude-pack-ui-kit'), { recursive: true });
-  fs.writeFileSync(path.join(team, 'library/packs/ui/skills/dude-pack-ui-kit/README.md'), '# Folder kit\n');
+  fs.mkdirSync(path.join(team, 'ui/skills/dude-pack-ui-kit'), { recursive: true });
+  fs.writeFileSync(path.join(team, 'ui/skills/dude-pack-ui-kit/README.md'), '# Folder kit\n');
   saveSources(fixture, [remoteEntry('acme/dude-packs'), localEntry(team)]);
   const instance = await openInstance('documents-github', () => {}, { complete: true }, { root: fixture.root });
   try {
@@ -9297,8 +9344,8 @@ test('080 Documents: a GitHub catalog lists only each pack.md, marks its rows, a
       ['rust', [fixturePackDocument('rust')], true],
       ['ui', [fixturePackDocument('ui'), { path: 'dude-pack-ui-kit/README.md', text: '# Folder kit\n' }], false],
     ], 'the GitHub upstream and a saved GitHub source are marked; a saved folder is not');
-    for (const pack of ['alpha', 'rust']) {
-      assert.ok(github.requests.some(request => request.path.endsWith(`/library/packs/${pack}/pack.md`)), `sensitivity: ${pack}'s pack.md was downloaded`);
+    for (const pack of ['packs/alpha', 'rust']) {
+      assert.ok(github.requests.some(request => request.path.endsWith(`/${pack}/pack.md`)), `sensitivity: ${pack}'s pack.md was downloaded`);
     }
     assert.deepEqual(github.requests.filter(request => /readme/i.test(request.path)), [], 'no README is requested from GitHub');
   } finally {
@@ -9322,7 +9369,7 @@ test('080 Documents: an installed pack lists its member READMEs from its install
   write('.github/skills/dude-pack-alpha-bare/SKILL.md', '---\nname: bare\n---\n');
   write('.github/skills/dude-pack-alpha-helper/README.md', '# Installed helper\n');
   // The catalog's own copy differs, and an installed row never shows it.
-  write('library/packs/alpha/skills/dude-pack-alpha-helper/README.md', '# Catalog helper\n');
+  write('packs/alpha/skills/dude-pack-alpha-helper/README.md', '# Catalog helper\n');
   const instance = await openInstance('documents-installed', () => {}, { complete: true }, { root: fixture.root });
   try {
     const readme = { path: 'dude-pack-alpha-helper/README.md', text: '# Installed helper\n' };
@@ -9492,7 +9539,7 @@ test('083 Pack actions: the route admits only the exact same-origin JSON POST wi
     const key = `src_${'a'.repeat(32)}`;
     for (const rejected of [
       {}, [], null, 'preview', { ...body, extra: 1 }, { ...body, root: fixture.root }, { ...body, operation: 'add' },
-      { ...body, name: '../alpha' }, { ...body, source: 'library/packs' },
+      { ...body, name: '../alpha' }, { ...body, source: 'packs' },
       { op: 'preview', operation: 'remove', name: 'alpha', source: key }, { op: 'preview', operation: 'refresh', name: 'alpha', source: key },
       { op: 'apply' }, { op: 'apply', token: 'not-a-token' }, { op: 'apply', token: randomUUID(), name: 'alpha' }, { op: 'cancel', token: 5 },
     ]) {
@@ -9660,7 +9707,7 @@ test('083 Pack actions: Cancel before the write gate stops a child that reads a 
   try {
     const preview = await previewAlpha(f, 'install', sharedKey(fixture, localEntry(team)));
     assert.equal(preview.thirdParty, true, 'a source the project added is third-party');
-    assert.deepEqual(preview.preview.source, { type: 'local', location: fs.realpathSync(team) });
+    assert.deepEqual(preview.preview.source, { type: 'local', location: fs.realpathSync(team), custom: true });
     // From here every child blocks while it resolves the folder, before Compose's write gate.
     stallResolutionOf(t, fixture, fs.realpathSync(team));
     const before = snapshotFiles(fixture.root);
@@ -9713,17 +9760,18 @@ test('083 Pack actions: an install from a repository records the commit its prev
     const preview = await previewAlpha(f, 'install', sharedKey(fixture, remoteEntry('acme/team-packs')));
     assert.equal(preview.thirdParty, true);
     assert.deepEqual(preview.preview.source,
-      { type: 'remote', repository: 'https://github.com/acme/team-packs', requested_ref: 'main', resolved_commit: previewed });
+      { type: 'remote', repository: 'https://github.com/acme/team-packs', requested_ref: 'main', resolved_commit: previewed, custom: true });
     // The branch moves on after the preview.
-    const agent = path.join(repository.directory, 'library/packs/alpha/agents/dude-pack-alpha-worker.agent.md');
+    const agent = path.join(repository.directory, 'alpha/agents/dude-pack-alpha-worker.agent.md');
     fs.writeFileSync(agent, fs.readFileSync(agent, 'utf8').replace('Fixture v1.', 'Fixture v2.'));
     repository.git('-c', 'user.email=fixture@example.test', '-c', 'user.name=Canvas Fixture', 'commit', '-qam', 'move main');
     assert.notEqual(repository.commit(), previewed);
     const applied = await postAction(f, { op: 'apply', token: preview.token });
     assert.deepEqual([applied.status, /** @type {any} */ (applied.body).ok], [200, true], JSON.stringify(applied.body));
     const status = cmdStatus({ root: fixture.root });
+    // 096: the pack is recorded custom, at the commit its preview showed, still tracking the ref the source names.
     assert.deepEqual(status.ok && status.result.installed.alpha.source,
-      { type: 'remote', repository: 'https://github.com/acme/team-packs', requested_ref: previewed, resolved_commit: previewed });
+      { type: 'remote', repository: 'https://github.com/acme/team-packs', requested_ref: 'main', resolved_commit: previewed, custom: true });
     assert.match(fs.readFileSync(path.join(fixture.root, '.github/agents/dude-pack-alpha-worker.agent.md'), 'utf8'), /Fixture v1\./);
     const next = await previewAlpha(f, 'refresh');
     assert.equal(next.thirdParty, true, 'the next preview from that source warns again');
@@ -9825,7 +9873,7 @@ test('083 Pack actions: a saved source is removed while a preview of it is open,
 const UPSTREAM_REPOSITORY = 'acme/bundle';
 const UPSTREAM_URL = `https://github.com/${UPSTREAM_REPOSITORY}`;
 /** The upstream-only pack's one agent, which makes it installable. */
-const FRESH_AGENT = 'library/packs/fresh/agents/dude-pack-fresh-worker.agent.md';
+const FRESH_AGENT = 'packs/fresh/agents/dude-pack-fresh-worker.agent.md';
 /** That agent's text; `copy` names the copy it is, so an installed file shows which copy was installed. @param {string} copy */
 const freshAgent = copy => `---\nname: Fresh Worker\ndescription: "Disposable worker"\ntools: [read, search]\nmodel-class: balanced\n---\nFresh ${copy}.\n`;
 const FRESH_DESCRIPTION = 'fresh full description <script>inert()</script>';
@@ -9842,7 +9890,7 @@ function upstreamCheckout(t) {
   const github = offlineGitHub(t, fixture);
   fs.writeFileSync(path.join(fixture.root, '.dude/metadata/bundle-manifest.md'),
     `# Bundle Manifest\n\n\`\`\`json\n${JSON.stringify({ source_repo: UPSTREAM_URL, source_ref: 'main' })}\n\`\`\`\n`);
-  const publish = () => github.publish(UPSTREAM_REPOSITORY, ['shared', 'fresh'], { files: { [FRESH_AGENT]: freshAgent('upstream v1') } });
+  const publish = () => github.publish(UPSTREAM_REPOSITORY, ['shared', 'fresh'], { folder: 'packs', files: { [FRESH_AGENT]: freshAgent('upstream v1') } });
   return { fixture, github, publish };
 }
 /** What a source row says about its read. @param {any} row */
@@ -10077,7 +10125,7 @@ test('084 Upstream packs: the reader takes exactly {"op":"upstream"}, and refuse
     for (const request of [
       { op: 'upstream', repository: 'https://github.com/acme/other' },
       { op: 'upstream', ref: 'release' },
-      { op: 'upstream', path: 'library/packs' },
+      { op: 'upstream', path: 'packs' },
       { op: 'upstream', location: fixture.library },
       { op: 'upstream', repository: UPSTREAM_URL, ref: 'main' },
     ]) {
@@ -10111,6 +10159,206 @@ test('084 Upstream packs: when Local library cannot be read, Available hides no 
   } finally { await f.close(); fixture.cleanup(); }
 });
 
+/* ----------------------------------------------------------------------------
+ * 096 T006: Canvas follows the project's packs_path for its built-in catalogs,
+ * reads each saved source as given (one pack, a folder of packs, or a GitHub
+ * folder), and records a pack installed from a saved source as custom, with its
+ * full location, which its refresh then reads.
+ * ------------------------------------------------------------------------- */
+
+/** Write the bundle manifest's JSON. @param {ReturnType<typeof packFixture>} fixture @param {Record<string, unknown>} data */
+function writeBundleManifest(fixture, data) {
+  fs.writeFileSync(path.join(fixture.root, '.dude/metadata/bundle-manifest.md'),
+    `# Bundle Manifest\n\n\`\`\`json\n${JSON.stringify(data)}\n\`\`\`\n`);
+}
+/** Copy the engine fixture's installable alpha to `directory`, marked as that copy. @param {ReturnType<typeof packEngineFixture>} fixture @param {string} directory @param {string} marker */
+function copyAlpha(fixture, directory, marker) {
+  fs.cpSync(path.join(fixture.library, 'alpha'), directory, { recursive: true });
+  const agent = path.join(directory, 'agents/dude-pack-alpha-worker.agent.md');
+  fs.writeFileSync(agent, fs.readFileSync(agent, 'utf8').replace('Fixture v1.', marker));
+}
+/** @param {ReturnType<typeof packFixture>} fixture */
+const installedAgent = fixture => fs.readFileSync(path.join(fixture.root, '.github/agents/dude-pack-alpha-worker.agent.md'), 'utf8');
+const UNUSABLE_SETTING = ".dude/metadata/bundle-manifest.md: packs_path must not contain a parent-traversal ('..') component";
+
+test('096 T006 Canvas built-ins follow a nested packs_path: Local library and Bundle upstream read and name that folder, an install records it, and the default and former folders are never read', { timeout: 120_000 }, async t => {
+  const fixture = packEngineFixture();
+  const nested = path.join(fixture.root, 'resources', 'capabilities');
+  copyAlpha(fixture, path.join(nested, 'alpha'), 'Nested v1.');
+  // Decoys: the default folder keeps its own alpha, and the former library/packs offers another pack.
+  fixture.catalog(['former'], path.join(fixture.root, 'library', 'packs'));
+  const github = offlineGitHub(t, fixture);
+  github.publish('acme/bundle', ['remote-only'], { folder: 'resources/capabilities' });
+  writeBundleManifest(fixture, { source_repo: 'https://github.com/acme/bundle', source_ref: 'main', packs_path: './resources/capabilities/' });
+  const f = await packHttpFixture(fixture);
+  try {
+    const body = await discover(f);
+    const rows = sourceRows(body);
+    const library = rows.get('Local library'), upstream = rows.get('Bundle upstream');
+    assert.deepEqual([library.location, library.default, library.status, library.count], ['resources/capabilities', true, 'read', 1],
+      'Local library names the selected folder, normalized, and reads only it');
+    assert.deepEqual([upstream.repository, upstream.folder, upstream.status, upstream.count], ['https://github.com/acme/bundle', 'resources/capabilities', 'read', 1]);
+    assert.deepEqual(availableRows(body), [['alpha', 'Local library'], ['remote-only', 'Bundle upstream']], 'no pack of packs or library/packs');
+    const preview = await previewAlpha(f, 'install');
+    const catalog = { type: 'local', location: fs.realpathSync(nested) };
+    assert.deepEqual([preview.thirdParty, preview.preview.source], [false, catalog]);
+    await applyPreview(f, preview);
+    assert.match(installedAgent(fixture), /Nested v1\./, 'the selected catalog\'s copy, not the default folder\'s');
+    const status = cmdStatus({ root: fixture.root });
+    assert.deepEqual(status.ok && status.result.installed.alpha.source, catalog, 'a built-in install stays unmarked');
+    const after = await plainRead(f);
+    assert.equal(after.items.find(/** @param {any} item */ item => item.name === 'alpha').sourceKey, sourceRows(after).get('Local library').key);
+  } finally { await f.close(); fixture.cleanup(); }
+});
+
+test('096 T006 saved sources are read as given: one pack named by its pack.md, a folder of packs, and a GitHub folder URL, and an install from one is recorded custom', { timeout: 120_000 }, async t => {
+  const fixture = packEngineFixture();
+  const github = offlineGitHub(t, fixture);
+  // One pack, whose folder name is not its name; a folder of packs; a repository folder beside a pack at the root.
+  const single = path.join(fixture.temporary, 'not-the-name');
+  copyAlpha(fixture, single, 'Single v1.');
+  const team = localSource(fixture, 'team-packs', ['ui', 'kit']);
+  github.publish('acme/kits', ['zeta'], { folder: 'packs', files: { 'root-pack/pack.md': '---\nname: root-pack\ndescription: "Root"\n---\n' } });
+  // An unmarked record at the folder's location follows the built-ins, so it is not that source's.
+  fixture.profile({ kit: fixture.entry('kit', { type: 'local', location: fs.realpathSync(team) }) });
+  const f = await packHttpFixture(fixture);
+  try {
+    const added = [];
+    for (const [location, count] of /** @type {Array<[string, number]>} */ ([[single, 1], [team, 2], ['https://github.com/acme/kits/tree/main/packs', 1]])) {
+      const response = await addSource(f, fixture, location);
+      assert.equal(response.status, 200, `${location}: ${JSON.stringify(response.body)}`);
+      assert.equal(/** @type {any} */ (response.body).count, count, location);
+      added.push(/** @type {any} */ (response.body).key);
+    }
+    const saved = readPackSources(fixture.root);
+    assert.deepEqual(saved.ok && saved.sources, [localEntry(single), localEntry(team),
+      { type: 'remote', repository: 'https://github.com/acme/kits', ref: 'main', folder: 'packs' }], 'each location is saved as given');
+    const body = await discover(f);
+    const rows = sourceRows(body);
+    assert.deepEqual(['not-the-name', 'team-packs', 'acme/kits/packs'].map(name => [rows.get(name)?.key, rows.get(name)?.status, rows.get(name)?.count]),
+      [[added[0], 'read', 1], [added[1], 'read', 2], [added[2], 'read', 1]]);
+    assert.deepEqual([rows.get('acme/kits/packs').repository, rows.get('acme/kits/packs').folder, rows.get('acme/kits/packs').ref],
+      ['https://github.com/acme/kits', 'packs', 'main']);
+    assert.deepEqual(availableRows(body).filter(([, source]) => source !== 'Local library'),
+      [['alpha', 'not-the-name'], ['ui', 'team-packs'], ['zeta', 'acme/kits/packs']], 'the pack.md names a single pack; the repository root is not read');
+    assert.deepEqual(body.items.filter(/** @param {any} item */ item => item.installed).map(/** @param {any} item */ item => [item.name, item.provenance]),
+      [['kit', 'unlisted']], 'an unmarked record is never a saved source\'s');
+    const preview = await previewAlpha(f, 'install', added[0]);
+    const recorded = { type: 'local', location: fs.realpathSync(single), custom: true };
+    assert.deepEqual([preview.thirdParty, preview.preview.source], [true, recorded]);
+    await applyPreview(f, preview);
+    assert.match(installedAgent(fixture), /Single v1\./);
+    const status = cmdStatus({ root: fixture.root });
+    assert.deepEqual(status.ok && status.result.installed.alpha.source, recorded, 'the pack is recorded custom, at the location read');
+    const after = await plainRead(f);
+    assert.equal(after.items.find(/** @param {any} item */ item => item.name === 'alpha').sourceKey, added[0]);
+    // Once no saved source names its location, it still refreshes from that location alone, and as third-party.
+    saveSources(fixture, [localEntry(team)]);
+    const refresh = await previewAlpha(f, 'refresh');
+    assert.deepEqual([refresh.thirdParty, refresh.preview.source], [true, recorded]);
+  } finally { await f.close(); fixture.cleanup(); }
+});
+
+test('096 T006 a pack installed from a GitHub folder keeps its folder and tracked ref through the pinned apply and a later refresh, never Local library\'s same-name pack', { timeout: 120_000 }, async t => {
+  const fixture = packEngineFixture();
+  const github = offlineGitHub(t, fixture);
+  const repository = publishAlpha(github, fixture, 'acme/kits', 'packs');
+  const agent = path.join(repository.directory, 'packs/alpha/agents/dude-pack-alpha-worker.agent.md');
+  /** Move main on with the agent's next version. @param {string} version */
+  const move = version => {
+    fs.writeFileSync(agent, fs.readFileSync(agent, 'utf8').replace(/Fixture v\d\./, `Fixture ${version}.`));
+    repository.git('-c', 'user.email=fixture@example.test', '-c', 'user.name=Canvas Fixture', 'commit', '-qam', `move main to ${version}`);
+    return repository.commit();
+  };
+  const entry = { ...remoteEntry('acme/kits'), folder: 'packs' };
+  saveSources(fixture, [entry]);
+  const f = await packHttpFixture(fixture);
+  /** @param {string} commit */
+  const recorded = commit => ({ type: 'remote', repository: 'https://github.com/acme/kits', requested_ref: 'main', resolved_commit: commit, custom: true, folder: 'packs' });
+  try {
+    const previewed = repository.commit();
+    const install = await previewAlpha(f, 'install', sharedKey(fixture, entry));
+    assert.deepEqual([install.thirdParty, install.preview.source], [true, recorded(previewed)]);
+    const moved = move('v2');
+    await applyPreview(f, install);
+    let status = cmdStatus({ root: fixture.root });
+    assert.deepEqual(status.ok && status.result.installed.alpha.source, recorded(previewed), 'the previewed commit, still tracking main at packs');
+    assert.match(installedAgent(fixture), /Fixture v1\./);
+    // Local library has an alpha too; the refresh reads the recorded folder at its tracked ref, now moved.
+    const refresh = await previewAlpha(f, 'refresh');
+    assert.deepEqual([refresh.thirdParty, refresh.preview.source], [true, recorded(moved)]);
+    move('v3');
+    await applyPreview(f, refresh);
+    status = cmdStatus({ root: fixture.root });
+    assert.deepEqual(status.ok && status.result.installed.alpha.source, recorded(moved), 'a refresh keeps the folder and the tracked ref');
+    assert.match(installedAgent(fixture), /Fixture v2\./, 'the refresh preview\'s commit, never Local library\'s copy');
+  } finally { await f.close(); fixture.cleanup(); }
+});
+
+test('096 T006 an unusable packs_path is shown exactly as written on both built-ins, and every read and pack action refuses it rather than use a default', { timeout: 60_000 }, async t => {
+  const fixture = packFixture();
+  fixture.profile({});
+  fixture.catalog(['alpha']);
+  const github = offlineGitHub(t, fixture);
+  github.publish('acme/bundle', ['alpha'], { folder: 'packs' });
+  saveSources(fixture, [localEntry(localSource(fixture, 'team-packs', ['ui']))]);
+  writeBundleManifest(fixture, { source_repo: 'https://github.com/acme/bundle', source_ref: 'main', packs_path: '../x' });
+  const f = await packHttpFixture(fixture);
+  try {
+    const plain = sourceRows(await plainRead(f));
+    assert.deepEqual([plain.get('Local library').location, plain.get('Local library').default, plain.get('Bundle upstream').folder],
+      ['../x', true, '../x'], 'never packs, and never a normalized value');
+    const body = await discover(f);
+    for (const [name, row] of sourceRows(body)) {
+      assert.deepEqual([row.status, row.message], ['unavailable', UNUSABLE_SETTING], name);
+    }
+    assert.deepEqual([body.coverage.catalog.state, body.items], ['unavailable', []]);
+    const preview = await postAction(f, { op: 'preview', operation: 'install', name: 'alpha' });
+    assert.deepEqual([/** @type {any} */ (preview.body).token, /** @type {any} */ (preview.body).message], [null, UNUSABLE_SETTING]);
+  } finally { await f.close(); fixture.cleanup(); }
+});
+
+test('096 T006 a bundle manifest whose JSON cannot be read lists neither built-in, and Reload reports its refusal, never an empty catalog', { timeout: 60_000 }, async () => {
+  const fixture = packFixture();
+  fixture.profile({});
+  fixture.catalog(['alpha']);
+  const manifest = path.join(fixture.root, '.dude/metadata/bundle-manifest.md');
+  const malformed = '.dude/metadata/bundle-manifest.md JSON is malformed, so packs_path cannot be read';
+  const f = await packHttpFixture(fixture);
+  try {
+    for (const [content, message] of [
+      ['# Bundle Manifest\n\n```json\n{ "packs_path": "packs",\n```\n', malformed],
+      ['# Bundle Manifest\n\n```json\n["packs"]\n```\n', malformed],
+      ['# Bundle Manifest\n\nNo fenced JSON.\n', '.dude/metadata/bundle-manifest.md has no fenced JSON block to read packs_path from'],
+    ]) {
+      fs.writeFileSync(manifest, content);
+      const body = await discover(f);
+      assert.deepEqual(body.sources.items, [], 'no built-in is listed at a default or guessed folder');
+      assert.deepEqual([body.coverage.catalog, body.catalog, body.items], [{ state: 'unavailable', reason: 'catalog_unavailable', message }, null, []],
+        'the configuration refusal, not a confirmed empty catalog, and nothing offered from the existing packs folder');
+    }
+  } finally { await f.close(); fixture.cleanup(); }
+});
+
+test('096 T006 a manifest-only change after a preview makes its apply stale, writing nothing, and a fresh preview reads the current packs_path', { timeout: 120_000 }, async () => {
+  const fixture = packEngineFixture();
+  const nested = path.join(fixture.root, 'resources', 'capabilities');
+  copyAlpha(fixture, path.join(nested, 'alpha'), 'Nested v1.');
+  writeBundleManifest(fixture, { packs_path: 'packs' });
+  const f = await packHttpFixture(fixture);
+  try {
+    const preview = await previewAlpha(f, 'install');
+    assert.deepEqual(preview.preview.source, { type: 'local', location: fs.realpathSync(fixture.library) });
+    writeBundleManifest(fixture, { packs_path: 'resources/capabilities' });
+    const before = snapshotFiles(fixture.root);
+    const applied = await postAction(f, { op: 'apply', token: preview.token });
+    assert.deepEqual([applied.status, applied.body], [409, { error: 'changed' }]);
+    assert.deepEqual(snapshotFiles(fixture.root), before, 'no pack, profile or other file changed');
+    const fresh = await previewAlpha(f, 'install');
+    assert.deepEqual(fresh.preview.source, { type: 'local', location: fs.realpathSync(nested) });
+  } finally { await f.close(); fixture.cleanup(); }
+});
+
 /*
  * 085 App theme and 072 update checks: the per-user Canvas preferences, one
  * document of two choices. Each case owns its preference home, so no case
@@ -10128,7 +10376,7 @@ const preferenceDocument = (followAppTheme, checkForUpdatesOnSessionStart = true
 /**
  * Each case's fixture folder is owned and project-relative: a uniquely named
  * folder at the repository root, outside the src, .github, .dude, scripts,
- * library and docs trees that builds, projections, lint and other tests read.
+ * packs and docs trees that builds, projections, lint and other tests read.
  */
 const PREFERENCE_FIXTURE_PREFIX = fileURLToPath(new URL('../../../.dude-canvas-test-085-', import.meta.url));
 
@@ -10725,7 +10973,7 @@ function updateManifest(root, payload) {
 }
 /** One lint-clean catalog pack with one worker agent. @param {string} root @param {string} name @param {string} version */
 function updatePack(root, name, version) {
-  const directory = `library/packs/${name}`;
+  const directory = `packs/${name}`;
   fs.rmSync(path.join(root, ...directory.split('/')), { recursive: true, force: true });
   updateWrite(root, `${directory}/pack.md`, `---\nname: ${name}\ndescription: "Fixture ${name} pack."\n---\n\n# ${name}\n`);
   updateWrite(root, `${directory}/agents/dude-pack-${name}-worker.agent.md`, [
@@ -10779,10 +11027,10 @@ async function buildUpdateFixture() {
   const template = path.join(root, 'tpl');
   fs.cpSync(upstream, template, {
     recursive: true,
-    filter: from => !['.git', 'library'].includes(path.relative(upstream, from).split(path.sep)[0]),
+    filter: from => !['.git', 'packs'].includes(path.relative(upstream, from).split(path.sep)[0]),
   });
   updateManifest(template, { source_repo: source, source_ref: 'latest', installed_ref: 'v1.0.0' });
-  const installed = await cmdAdd({ root: template, library: path.join(template, 'library', 'packs'), name: 'alpha', source, ref: 'v1.0.0', force: false });
+  const installed = await cmdAdd({ root: template, name: 'alpha', source, ref: 'v1.0.0', force: false });
   assert.equal(installed.ok, true, installed.error);
   updateRepository(template);
   updateCommit(template, 'consumer on v1.0.0');
@@ -11793,8 +12041,9 @@ test('072 Canvas update: a Canvas change admitted before OK that has not written
   // A pack the project's own library offers, and a folder source with another one.
   updatePack(root, 'beta', 'v1');
   const folder = fs.mkdtempSync(path.join(fixture.root, 'hold-'));
-  const team = path.join(folder, 'team');
-  updatePack(team, 'gamma', 'v1');
+  // A folder of packs, which the source reads as given.
+  const team = path.join(folder, 'team', 'packs');
+  updatePack(path.dirname(team), 'gamma', 'v1');
   const holds = holdCanvasChildren(t, folder);
   const held = heldCheck(root);
   const launches = updateLaunches(t);
@@ -12232,12 +12481,13 @@ test('089 T001 Reload gives explicit access only to the GitHub reader, which sen
       return [request.op === 'source' ? `source ${request.index}` : request.op, startedWith(reader, sentinel)];
     }));
     assert.deepEqual(started, { default: ['none'], 'source 0': ['access'], 'source 1': ['none'] });
-    // Every API request, and no raw download, carried it, and the read made the six API requests it makes anonymously.
+    // Every API request, and no raw download, carried it, and the read of the repository's root, as given, made the
+    // four API requests it makes anonymously, within the six of a catalog two folders down.
     assert.deepEqual(credentialed(github, 'acme/good', sentinel),
-      [...Array(5).fill('api access'), 'raw anonymous', 'raw anonymous', 'api access']);
+      [...Array(3).fill('api access'), 'raw anonymous', 'raw anonymous', 'api access']);
     assert.deepEqual(github.requests.filter(request => request.origin === 'api').map(request => request.path.replace(/[0-9a-f]{40}/g, '<id>')), [
-      '/api/repos/acme/good/commits/main', '/api/repos/acme/good/git/commits/<id>', '/api/repos/acme/good/git/trees/<id>',
-      '/api/repos/acme/good/git/trees/<id>', '/api/repos/acme/good/git/trees/<id>?recursive=1', '/api/repos/acme/good/commits/main']);
+      '/api/repos/acme/good/commits/main', '/api/repos/acme/good/git/commits/<id>', '/api/repos/acme/good/git/trees/<id>?recursive=1',
+      '/api/repos/acme/good/commits/main']);
     // No copy of the access anywhere it could leak.
     assert.ok(transient && transient.files >= 2, 'the acquired manifests were seen on disk while the reader still held them');
     assert.equal(transient?.found, 0, 'no file the reader wrote held the access');
@@ -12511,7 +12761,7 @@ test('089 T001 a child whose start message is missing or cannot arrive reads not
       [READER, { [CATALOG_REQUEST_ENV]: JSON.stringify({ op: 'source', index: 0, key: sharedKey(fixture, remoteEntry('acme/team-packs')),
         revision, document: 'configured', list: true }) }],
       [PACK_ACTION, { DUDE_CANVAS_PACK_ACTION: JSON.stringify({ op: 'preview', operation: 'install', name: 'alpha',
-        source: 'https://github.com/acme/team-packs', ref: 'main', fetch: true }) }],
+        source: 'https://github.com/acme/team-packs', ref: 'main', custom: true, folder: null, trackedRef: null, fetch: true }) }],
     ];
     try {
       for (const [script, request] of /** @type {Array<[string, Record<string, string>]>} */ (launches)) {
@@ -13742,7 +13992,7 @@ test('089 T002 a child told to release its access before its start message reads
   const reader = { [CATALOG_REQUEST_ENV]: JSON.stringify({ op: 'source', index: 0, key: sharedKey(fixture, remoteEntry('acme/team-packs')),
     revision, document: 'configured', list: true }) };
   const action = { DUDE_CANVAS_PACK_ACTION: JSON.stringify({ op: 'preview', operation: 'install', name: 'alpha',
-    source: 'https://github.com/acme/team-packs', ref: 'main', fetch: true }) };
+    source: 'https://github.com/acme/team-packs', ref: 'main', custom: true, folder: null, trackedRef: null, fetch: true }) };
   const token = sentinelToken();
   /**
    * Run `script` as `packs.mjs` launches it, send it `messages` in order, and wait for it to end. `between` runs after

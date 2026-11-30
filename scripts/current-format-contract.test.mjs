@@ -147,7 +147,7 @@ const T008_PROMPT_SOURCES = [
 const RECOVERY_POLICY_OWNER = 'src/skills/dude-work/SKILL.md';
 
 const RECOVERY_POLICY_CONSUMERS = [
-  'library/packs/beads/skills/dude-pack-beads-workflow/SKILL.md',
+  'packs/beads/skills/dude-pack-beads-workflow/SKILL.md',
   'src/agents/dude-spec-lead.agent.md',
   'src/agents/dude.agent.md',
   'src/instructions/dude.instructions.md',
@@ -369,7 +369,7 @@ function yamlTopLevelBlock(source, key) {
 }
 
 /** @param {string} source @param {string} jobName */
-function workflowJobSteps(source, jobName) {
+function workflowJobLines(source, jobName) {
   const lines = source.split('\n');
   const jobStarts = lines
     .map((line, index) => (line === `  ${jobName}:` ? index : -1))
@@ -384,14 +384,20 @@ function workflowJobSteps(source, jobName) {
       break;
     }
   }
+  return lines.slice(jobStart, jobEnd);
+}
+
+/** @param {string} source @param {string} jobName */
+function workflowJobSteps(source, jobName) {
+  const lines = workflowJobLines(source, jobName);
   const stepsStarts = lines
-    .map((line, index) => (index > jobStart && index < jobEnd && line === '    steps:' ? index : -1))
+    .map((line, index) => (line === '    steps:' ? index : -1))
     .filter((index) => index !== -1);
   assert.equal(stepsStarts.length, 1, `${jobName}: expected one steps block`);
 
   /** @type {string[][]} */
   const blocks = [];
-  for (let index = stepsStarts[0] + 1; index < jobEnd; index += 1) {
+  for (let index = stepsStarts[0] + 1; index < lines.length; index += 1) {
     if (/^      - /.test(lines[index])) blocks.push([]);
     if (blocks.length > 0) blocks.at(-1)?.push(lines[index]);
   }
@@ -1132,7 +1138,7 @@ test('generated dispatch guidance scopes applicable skills and the verdict cover
   const applicableSkills = markdownSection(read(routingRelative), '## Applicable Skills');
   for (const id of ['dude-pack-writing-avoid-ai-tropes', 'dude-pack-writing-style']) {
     assert.match(applicableSkills, new RegExp(`\`${id}\``), `${routingRelative} names ${id}`);
-    const packSkill = `library/packs/writing/skills/${id}/SKILL.md`;
+    const packSkill = `packs/writing/skills/${id}/SKILL.md`;
     assert.equal(fs.existsSync(path.join(ROOT, packSkill)), true, `${id} resolves to ${packSkill}`);
     assert.match(
       /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(read(packSkill))?.[1] ?? '',
@@ -1208,7 +1214,7 @@ test('persisted datetimes: shared instructions keep new agent values canonical a
 });
 
 test('plain-language writing reaches definitions and replies without replacing existing contracts', () => {
-  const writingSource = 'library/packs/writing/skills/dude-pack-writing-style/SKILL.md';
+  const writingSource = 'packs/writing/skills/dude-pack-writing-style/SKILL.md';
   const writingGenerated = '.github/skills/dude-pack-writing-style/SKILL.md';
   for (const [source, generated] of [
     [writingSource, writingGenerated],
@@ -1224,11 +1230,11 @@ test('plain-language writing reaches definitions and replies without replacing e
   }
 
   assert.deepEqual(
-    fs.readdirSync(path.join(ROOT, 'library/packs/writing/skills')).sort(),
+    fs.readdirSync(path.join(ROOT, 'packs/writing/skills')).sort(),
     ['dude-pack-writing-avoid-ai-tropes', 'dude-pack-writing-style'],
     'readability extends existing skills rather than importing a new skill',
   );
-  assert.match(read('library/packs/writing/pack.md'), /https:\/\/github\.com\/ayghri\/i-have-adhd\/blob\/main\/skills\/i-have-adhd\/SKILL\.md/);
+  assert.match(read('packs/writing/pack.md'), /https:\/\/github\.com\/ayghri\/i-have-adhd\/blob\/main\/skills\/i-have-adhd\/SKILL\.md/);
 
   const shared = normalizeMarkdownBlock(markdownSection(read('src/instructions/dude.instructions.md'), '## Human-facing Writing'));
   for (const pattern of [
@@ -2505,7 +2511,7 @@ test('T008 lint and public references resolve exact current heading names', () =
     ['`dude-skill-authoring` (`## Workflow`)', 'src/skills/dude-skill-authoring/SKILL.md', '## Workflow'],
     ['`dude-memory-ledger` (`## Verification`)', 'src/skills/dude-memory-ledger/SKILL.md', '## Verification'],
     ['`dude-lightweight-execution` (`## Lightweight Close Protocol`)', 'src/skills/dude-lightweight-execution/SKILL.md', '## Lightweight Close Protocol'],
-    ['`dude-pack-beads-spec-import` (`## Import Algorithm`)', 'library/packs/beads/skills/dude-pack-beads-spec-import/SKILL.md', '## Import Algorithm'],
+    ['`dude-pack-beads-spec-import` (`## Import Algorithm`)', 'packs/beads/skills/dude-pack-beads-spec-import/SKILL.md', '## Import Algorithm'],
     ['`dude-portability` (`## Deploy Or Import`)', 'src/skills/dude-portability/SKILL.md', '## Deploy Or Import'],
     ['`dude-bundle-import` (`## Workflow`)', 'src/skills/dude-bundle-import/SKILL.md', '## Workflow'],
     ['`dude-bundle-upgrade` (`## Workflow`)', 'src/skills/dude-bundle-upgrade/SKILL.md', '## Workflow'],
@@ -2765,15 +2771,15 @@ test('imported descriptions gain an appended trigger clause and are never rewrit
 });
 
 const OPTIONAL_PACK_ACTIVE_SOURCE_FILES = [
-  'library/packs/beads/skills/dude-pack-beads-spec-import/SKILL.md',
-  'library/packs/beads/skills/dude-pack-beads-workflow/SKILL.md',
-  'library/packs/beads/skills/dude-pack-beads-workflow/beads.mjs',
-  'library/packs/design/skills/dude-pack-design-workflow/SKILL.md',
+  'packs/beads/skills/dude-pack-beads-spec-import/SKILL.md',
+  'packs/beads/skills/dude-pack-beads-workflow/SKILL.md',
+  'packs/beads/skills/dude-pack-beads-workflow/beads.mjs',
+  'packs/design/skills/dude-pack-design-workflow/SKILL.md',
 ];
 
 const OPTIONAL_PACK_TEST_FILES = [
-  'library/packs/beads/skills/dude-pack-beads-workflow/beads.test.mjs',
-  'library/packs/design/skills/dude-pack-design-workflow/design-workflow.test.mjs',
+  'packs/beads/skills/dude-pack-beads-workflow/beads.test.mjs',
+  'packs/design/skills/dude-pack-design-workflow/design-workflow.test.mjs',
 ];
 
 const PUBLIC_DOC_FILES = [
@@ -2864,7 +2870,7 @@ test('T005 active optional-pack, documentation, and release consumers contain no
 });
 
 test('optional-pack contracts retain target safety, exact ownership, complete inventory, and ambiguity refusal', () => {
-  const helper = read('library/packs/beads/skills/dude-pack-beads-workflow/beads.mjs');
+  const helper = read('packs/beads/skills/dude-pack-beads-workflow/beads.mjs');
   assert.match(helper, /import\s+\{\s*resolveMutationPath\s*\}\s+from\s+'\.\.\/dude-engine\/lib\/workspace-paths\.mjs'/);
   assert.ok((helper.match(/resolveMutationPath\s*\(/g) || []).length >= 2, 'both canonical feature targets are resolved');
   assert.match(helper, /import \{ resolveFeatureOwner \} from '\.\.\/dude-engine\/lib\/feature\.mjs'/, 'shared feature resolver');
@@ -2873,7 +2879,7 @@ test('optional-pack contracts retain target safety, exact ownership, complete in
   assert.doesNotMatch(helper, /readdirSync\(ideasDir\)|parseFrontmatterScalars|resolveSpecIdentity/, 'no local ownership scan');
   assert.match(helper, /Object\.freeze\(\['list', '--all', '--limit', '0', '--json'\]\)/, 'complete Beads inventory');
 
-  const design = read('library/packs/design/skills/dude-pack-design-workflow/SKILL.md');
+  const design = read('packs/design/skills/dude-pack-design-workflow/SKILL.md');
   assert.match(design, /If zero or multiple ideas claim that exact path,[\s\S]{0,220}stop before any idea, spec, log, status, routing, or task mutation/);
   assert.match(design, /exact canonical `spec_path` equality is the only owner match/);
 });
@@ -3145,7 +3151,7 @@ test('T006 authority keeps one guarded Lightweight derived-artifact repair excep
 
 test('T006 Beads host supplies complete captured evidence to core recovery policy', () => {
   const section = markdownSection(
-    read('library/packs/beads/skills/dude-pack-beads-workflow/SKILL.md'),
+    read('packs/beads/skills/dude-pack-beads-workflow/SKILL.md'),
     '### Continuous Work',
   );
   assert.match(section, /^(?=[^\n]*capture)(?=[^\n]*complete[^\n]*list)(?=[^\n]*detail)(?=[^\n]*history).+$/im);
@@ -3803,6 +3809,20 @@ test('T001 release source uses canonical non-persisting full-history actions', (
   );
 });
 
+test('CI validates on a one-entry Node 24 matrix, and the browser job selects Node 24', () => {
+  const workflow = read(CI_WORKFLOW);
+  const matrices = workflowJobLines(workflow, 'validate')
+    .filter((line) => /^\s+node-version:\s*\[/.test(line))
+    .map((line) => line.trim());
+  assert.deepEqual(matrices, ["node-version: ['24']"], `${CI_WORKFLOW}: validate has one runtime matrix with one entry`);
+  for (const [jobName, selection] of [['validate', '${{ matrix.node-version }}'], ['canvas-browser', "'24'"]]) {
+    const setups = workflowJobSteps(workflow, jobName)
+      .filter((step) => workflowStepUses(step) === 'actions/setup-node@v7');
+    assert.equal(setups.length, 1, `${jobName}: one setup-node step`);
+    assert.deepEqual(workflowStepWithValues(setups[0], 'node-version'), [selection], `${jobName}: runtime selection`);
+  }
+});
+
 test('T001 CI source contract proves bounded policy/Git predicate coverage only, not future Spec Lead, Reviewer, or close behavior', () => {
   // Arrange
   const workflow = read(CI_WORKFLOW);
@@ -4115,7 +4135,7 @@ const SHIP_INVENTORY_ROOTS = [
   '.dude/metadata',
   '.dude/state',
   '.github',
-  'library/packs',
+  'packs',
   'scripts',
   'src',
 ];
@@ -4142,8 +4162,8 @@ const SHIP_PROHIBITED_SURFACE_PROBES = [
   ['duplicate Ship workflow', 'src/skills/dude-ship-workflow/SKILL.md'],
   ['alternate Work surface', 'src/skills/dude-ship-work/SKILL.md'],
   ['neutral alternate Work surface', 'src/skills/dude-checkpoint-work/SKILL.md'],
-  ['Ship-specific pack resolver', 'library/packs/example/skills/dude-pack-example-ship-resolver/SKILL.md'],
-  ['neutral checkpoint pack state', 'library/packs/example/skills/dude-pack-example-checkpoint-state.mjs'],
+  ['Ship-specific pack resolver', 'packs/example/skills/dude-pack-example-ship-resolver/SKILL.md'],
+  ['neutral checkpoint pack state', 'packs/example/skills/dude-pack-example-checkpoint-state.mjs'],
 ];
 const SHIP_PROHIBITED_PATH_CONCEPTS = [
   ['central resolver', 'resolver'],
@@ -4431,7 +4451,7 @@ function prohibitedShipArtifact(relative, source) {
     ['ship', 'checkpoint', 'answerability', 'autonomy'].includes(component)
   ));
   if (
-    (normalized.startsWith('library/packs/') || normalized.startsWith('.github/skills/dude-pack-'))
+    (normalized.startsWith('packs/') || normalized.startsWith('.github/skills/dude-pack-'))
     && !featureScoped
   ) {
     return null;
@@ -6426,7 +6446,7 @@ test('T002 Work guidance leads with simple sequential forms', () => {
 test('T002 [P] remains a candidate signal and generic fan-out remains internal', () => {
   const reference = visibleMarkdown(read('docs/reference.md'));
   const workflow = visibleMarkdown(read('docs/workflow.md'));
-  const beadsImport = visibleMarkdown(read('library/packs/beads/skills/dude-pack-beads-spec-import/SKILL.md'));
+  const beadsImport = visibleMarkdown(read('packs/beads/skills/dude-pack-beads-spec-import/SKILL.md'));
   const affirmativePClaim = /\[P\](?:(?!\b(?:never|neither|cannot|can't|(?:do|does|did)\s+not|doesn't)\b)[^.!?])*(?:\bauthoriz(?:e|es|ed|ing)\b[^.!?]*(?:\bdispatch\b|\bfan(?:\s*-\s*|\s+)out\b)|\bproves?\s+safety\b|\bis\s+(?:a\s+)?proof\s+of\s+safety\b)/i;
   const staleParallelLabel = /\bparallel(?:\s*-\s*|\s+)(?:safe|eligible)\b/i;
   const hasContradictoryParallelClaim = (content) => sentences(content).some((sentence) => (
@@ -6436,7 +6456,7 @@ test('T002 [P] remains a candidate signal and generic fan-out remains internal',
   for (const [relative, content] of [
     ['docs/reference.md', reference],
     ['docs/workflow.md', workflow],
-    ['library/packs/beads/skills/dude-pack-beads-spec-import/SKILL.md', beadsImport],
+    ['packs/beads/skills/dude-pack-beads-spec-import/SKILL.md', beadsImport],
   ]) {
     assert.equal(hasContradictoryParallelClaim(content), false, `${relative} has no contradictory parallel claim`);
     assert.match(content, /\[P\][^.!?]*(?:candidate|independence signal)/i, `${relative} defines [P] as a candidate signal`);
@@ -9878,7 +9898,7 @@ const GITHUB_ISSUE_INVENTORY_ROOTS = [
   '.dude/state',
   '.github',
   'docs',
-  'library/packs',
+  'packs',
   'scripts',
   'src',
 ];
@@ -10123,7 +10143,7 @@ test('GitHub issue intake rejects unsupported infrastructure and contradictory p
     'src/skills/dude-work-intake/issue-parser.mjs',
     'src/skills/dude-github-issue/SKILL.md',
     '.github/skills/dude-github-issue/poller.mjs',
-    'library/packs/example/skills/dude-pack-example-github-issue/SKILL.md',
+    'packs/example/skills/dude-pack-example-github-issue/SKILL.md',
     'scripts/github-issue-lane-runner.mjs',
     'scripts/github-issue-daemon.mjs',
     'scripts/multi-issue-orchestrator.mjs',
@@ -10918,8 +10938,8 @@ test('T002 Feature 050 Work and Lightweight consumers retain narrow coordinator-
 
 // --- Feature 051: optional Rubber Duck retrospective ------------------------
 
-const RUBBER_DUCK_MANIFEST = 'library/packs/rubber-duck/pack.md';
-const RUBBER_DUCK_AGENT = 'library/packs/rubber-duck/agents/dude-pack-rubber-duck-retrospective.agent.md';
+const RUBBER_DUCK_MANIFEST = 'packs/rubber-duck/pack.md';
+const RUBBER_DUCK_AGENT = 'packs/rubber-duck/agents/dude-pack-rubber-duck-retrospective.agent.md';
 const RUBBER_DUCK_COORDINATOR = 'src/agents/dude.agent.md';
 const RUBBER_DUCK_SECTION = '## Optional Rubber Duck Retrospective';
 
@@ -11491,7 +11511,7 @@ test('bounded verification dispatch keeps coordinator ownership and continuation
 });
 
 test('bounded verification dispatch keeps the catalog Tester runner-first and evidence-bounded', () => {
-  const catalogTester = read('library/packs/coding/agents/dude-pack-coding-tester.agent.md');
+  const catalogTester = read('packs/coding/agents/dude-pack-coding-tester.agent.md');
   const installedTester = read('.github/agents/dude-pack-coding-tester.agent.md');
   const dependencyHeading = '## Required shared standards';
   const fastPathHeading = '## Existing-runner fast path';
@@ -11526,7 +11546,7 @@ test('bounded verification dispatch keeps the catalog Tester runner-first and ev
   );
 
   const catalogStandards = read(
-    'library/packs/coding/instructions/dude-pack-coding-engineering-standards.instructions.md',
+    'packs/coding/instructions/dude-pack-coding-engineering-standards.instructions.md',
   );
   const installedStandards = read(
     '.github/instructions/dude-pack-coding-engineering-standards.instructions.md',
@@ -11550,7 +11570,7 @@ test('bounded verification dispatch keeps the catalog Tester runner-first and ev
 });
 
 test('release manager PR-first delivery requires integration and preserves operation authority', () => {
-  const source = read('library/packs/release/agents/dude-pack-release-manager.agent.md');
+  const source = read('packs/release/agents/dude-pack-release-manager.agent.md');
   const heading = '### PR-first change delivery';
   const requirements = [
     'For preflight-only work, name pending PR/base-integration steps rather than reporting overall release readiness.',
@@ -11591,7 +11611,7 @@ test('release manager PR-first delivery requires integration and preserves opera
 });
 
 test('release manager PR-first delivery keeps package write-back and documented CI scope separate', () => {
-  const source = read('library/packs/release/agents/dude-pack-release-manager.agent.md');
+  const source = read('packs/release/agents/dude-pack-release-manager.agent.md');
   const writeback = normalizeMarkdownBlock(markdownSection(source, '### Package-version write-back'));
   for (const requirement of [
     'package-version synchronization when repository policy requires a PR or a direct workflow push is blocked',

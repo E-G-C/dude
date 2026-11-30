@@ -11,7 +11,7 @@
  * route reads and acts on the extension's one session controller, whose access
  * every pack read that may read GitHub is given (see `GITHUB_SESSION_ROUTE`).
  *
- * Dependency-free ESM, Node >= 20. `stdout` belongs to JSON-RPC, so nothing
+ * Dependency-free ESM, Node >= 24. `stdout` belongs to JSON-RPC, so nothing
  * here writes to it — every user-visible line goes through the injected `log`.
  *
  * The relative import of the engine path helpers resolves identically from the

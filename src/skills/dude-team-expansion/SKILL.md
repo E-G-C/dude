@@ -39,8 +39,10 @@ node .github/skills/dude-team-expansion/scaffold-agent.mjs <slug> --pack <name> 
 ```
 
 Local (default) writes `dude-local-<slug>.agent.md`; `--pack` writes the pack
-artifact and inserts the id into that pack's `pack.md` `provides.agents`. Then
-fill in the scope/boundaries/rules content and update coordinator routing.
+artifact into that existing pack's source folder in the catalog that
+`packs_path` selects (`packs` when absent) and inserts the id into its
+`pack.md` `provides.agents`. Then fill in the scope/boundaries/rules content
+and update coordinator routing.
 
 A `--pack` skeleton is an authoritative projected source, so it also declares
 `user-invocable: false` and `model-class: balanced`. Pass `--model-class <class>`
@@ -55,10 +57,11 @@ no class to resolve and no visibility to project, and `--model-class` without
 ## Authoritative Agent Metadata
 
 - Core sources under `src/agents/` and pack sources under
-  `library/packs/*/agents/` are canonical. `src/config/agent-models.json` is
-  the sole authority for concrete models and class effort; its skill-local
-  packaged copy at `.github/skills/dude-engine/config/agent-models.json` is
-  byte-identical output.
+  `<catalog>/*/agents/` (the `packs_path` folder, `packs` by default) are
+  canonical. `src/config/agent-models.json` is the sole authority for concrete
+  models and class effort; its skill-local packaged copy at
+  `.github/skills/dude-engine/config/agent-models.json` is byte-identical
+  output.
 - A projected source declares one logical `model-class`, never a concrete model
   or effort value. Class effort is validated intent; the one Copilot output
   does not emit it.

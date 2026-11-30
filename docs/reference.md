@@ -524,11 +524,12 @@ closed-roster procedure for how routing adapts.
 ## Agent Records And Model Classes
 
 Agent sources live in `src/agents/` for the core roster and
-`library/packs/<pack>/agents/` for pack rosters. A source states intent and never
-a concrete model. It carries `name`, `description`, `tools`, and `model-class`,
-plus the optional `agents` delegation roster, `user-invocable`, and
-`argument-hint`. A source that declares `model`, `effort`, or `reasoningEffort`
-is rejected at build time.
+`<catalog>/<pack>/agents/` for pack rosters, where the catalog is the folder
+that `packs_path` in the bundle manifest names (`packs` by default). A source
+states intent and never a concrete model. It carries `name`, `description`,
+`tools`, and `model-class`, plus the optional `agents` delegation roster,
+`user-invocable`, and `argument-hint`. A source that declares `model`,
+`effort`, or `reasoningEffort` is rejected at build time.
 
 ### Model Classes
 
@@ -640,7 +641,7 @@ and Lightweight Execution lanes there is no dedicated service, daemon, or build
 step: drop the files into a repo and move through `brainstorm`, `define`, and
 optional execution from `tasks.md` with `@dude`.
 
-The bundle does ship a small set of **optional, dependency-free Node (>= 20 LTS)
+The bundle does ship a small set of **optional, dependency-free Node (>= 24 LTS)
 engine scripts** for the mechanical work that has to be exact — bundle hygiene
 (`dude-lint`), pack install/verify (`dude-compose`), core upgrades
 (`dude-bundle-upgrade`), the `tasks.md` board (`board.mjs`), agent/skill

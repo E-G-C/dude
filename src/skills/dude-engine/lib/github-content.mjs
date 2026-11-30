@@ -15,7 +15,7 @@
  * as a stream and stopped at its budget even when Content-Length is absent or
  * false.
  *
- * Dependency-free ESM (node:* only). Targets Node >= 20.
+ * Dependency-free ESM (node:* only). Targets Node >= 24.
  */
 import { isUtf8 } from 'node:buffer';
 import crypto from 'node:crypto';

@@ -77,7 +77,7 @@ const STEPS = Object.freeze(['fetching', 'staging-core', 'preparing-pack', 'comp
 const PREPARED_ID_RE = /^[0-9a-f]{32}$/;
 /** The phases before the write boundary: Cancel, a replacement and closing the Canvas dispose them. */
 const BEFORE_WRITE = Object.freeze(['preparing', 'ready', 'nothing_to_update', 'failed', 'nothing_changed']);
-const START_FAILED = 'The update could not start its helper. Canvas runs updates with Node.js 20 or later on PATH. Nothing changed.';
+const START_FAILED = 'The update could not start its helper. Canvas runs updates with Node.js 24 or later on PATH. Nothing changed.';
 /**
  * Why a root is kept: the clause an outcome's cleanup sentence gives after
  * "because", and the plain sentence the session's kept list gives beside it.

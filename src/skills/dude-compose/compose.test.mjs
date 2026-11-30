@@ -19,6 +19,7 @@ import {
   cmdRemove,
   cmdStatus,
   cmdVerify,
+  listResolvedCatalog,
   readProfile,
   resolveCatalogDir,
 } from './compose.mjs';
@@ -31,6 +32,7 @@ import {
   describePackSources,
   matchesRecordedSource,
   parsePackSourcesDocument,
+  readBuiltinCatalog,
   readPackSources,
   serializePackSourcesDocument,
   validateNewSource,
@@ -79,22 +81,26 @@ function packageDependencies(root) {
   fs.copyFileSync(MODEL_CONFIG_SOURCE, config);
 }
 
-/** @returns {string} */
+/**
+ * A bundle with its catalog at the default `packs` folder and no manifest, so
+ * no `packs_path` is configured.
+ * @returns {string}
+ */
 function createRoot() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-'));
   for (const location of INSTALL_LOCATIONS) {
     fs.mkdirSync(path.join(root, ...location.split('/')), { recursive: true });
   }
   fs.mkdirSync(path.join(root, '.dude', 'metadata'), { recursive: true });
-  fs.mkdirSync(path.join(root, 'library', 'packs'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'packs'), { recursive: true });
   packageDependencies(root);
   return root;
 }
 
-/** @returns {string} */
+/** A released core: no local catalog. @returns {string} */
 function createReleasedRoot() {
   const root = createRoot();
-  fs.rmSync(path.join(root, 'library'), { recursive: true, force: true });
+  fs.rmSync(path.join(root, 'packs'), { recursive: true, force: true });
   return root;
 }
 
@@ -118,7 +124,7 @@ function runGit(cwd, ...args) {
  * @param {{ useCases?: string[] }} [options]
  */
 function writeRemotePack(repo, name, version, { useCases } = {}) {
-  const pack = path.join(repo, 'library', 'packs', name);
+  const pack = path.join(repo, 'packs', name);
   fs.rmSync(pack, { recursive: true, force: true });
   fs.mkdirSync(path.join(pack, 'agents'), { recursive: true });
   const useCasesLine = useCases === undefined
@@ -156,8 +162,22 @@ function createRemoteCatalog() {
 
 /** @param {string} root @param {string} source @param {string} ref */
 function writeManifestSource(root, source, ref) {
+  writeManifest(root, { source_repo: source, source_ref: ref });
+}
+
+/**
+ * Write the bundle manifest with exactly `fields`, valid or not.
+ * @param {string} root
+ * @param {Record<string, unknown>} fields
+ */
+function writeManifest(root, fields) {
   const target = path.join(root, '.dude', 'metadata', 'bundle-manifest.md');
-  fs.writeFileSync(target, `# Bundle Manifest\n\n\`\`\`json\n${JSON.stringify({ source_repo: source, source_ref: ref })}\n\`\`\`\n`);
+  fs.writeFileSync(target, `# Bundle Manifest\n\n\`\`\`json\n${JSON.stringify(fields)}\n\`\`\`\n`);
+}
+
+/** @param {string} root @returns {Buffer} */
+function manifestBytes(root) {
+  return fs.readFileSync(path.join(root, '.dude', 'metadata', 'bundle-manifest.md'));
 }
 
 /** @param {Awaited<ReturnType<typeof cmdList>>} listed @param {string} name @param {string} description */
@@ -226,7 +246,7 @@ function writePack(root, name, agents, {
   prompt = false,
   useCases,
 } = {}) {
-  const pack = path.join(root, 'library', 'packs', name);
+  const pack = path.join(root, 'packs', name);
   fs.mkdirSync(pack, { recursive: true });
   const useCasesLine = useCases === undefined
     ? ''
@@ -281,7 +301,7 @@ function writePack(root, name, agents, {
  * @param {string} declaration
  */
 function appendUseCasesDeclaration(root, name, declaration) {
-  const manifest = path.join(root, 'library', 'packs', name, 'pack.md');
+  const manifest = path.join(root, 'packs', name, 'pack.md');
   const content = fs.readFileSync(manifest, 'utf8');
   const closingFence = content.indexOf('\n---\n', 4);
   assert.notEqual(closingFence, -1, 'fixture manifest must have a closing frontmatter fence');
@@ -460,14 +480,14 @@ function trackRefreshDirectories() {
   };
 }
 
-/** @param {string} root @param {string} name */
+/** Add through the selected catalog folder, as the command line does without --library. @param {string} root @param {string} name */
 function addPack(root, name) {
-  return cmdAdd({ root, library: path.join(root, 'library', 'packs'), name, force: false });
+  return cmdAdd({ root, name, force: false });
 }
 
 /** @param {string} root @param {string} name @param {{ fetch?: boolean }} [options] */
 function refreshPack(root, name, options = {}) {
-  return cmdRefresh({ root, library: path.join(root, 'library', 'packs'), name, ...options });
+  return cmdRefresh({ root, name, ...options });
 }
 
 /**
@@ -493,7 +513,7 @@ function writeCompletePredecessorProfile(root, name) {
   const inventory = {
     version: 1,
     pack: name,
-    source: { type: 'library', location: fs.realpathSync(path.join(root, 'library', 'packs')), ref: '' },
+    source: { type: 'library', location: fs.realpathSync(path.join(root, 'packs')), ref: '' },
     manifest_sha256: 'a'.repeat(64),
     artifacts: files.map((file) => {
       const kind = file.split('/')[1];
@@ -596,7 +616,7 @@ test('list adds declared and omitted use-cases without changing existing fields 
     assert.equal(added.ok, true, added.error);
 
     // Act.
-    const listed = await cmdList({ root, library: path.join(root, 'library', 'packs') });
+    const listed = await cmdList({ root, library: path.join(root, 'packs') });
 
     // Assert: pre-existing values and catalog order remain stable; discovery is additive.
     assert.equal(listed.ok, true, listed.error);
@@ -624,7 +644,7 @@ test('list adds declared and omitted use-cases without changing existing fields 
     writePack(root, 'broken', [], { skill: false });
     appendUseCasesDeclaration(root, 'broken', 'not-a-list');
     const beforeMalformedList = mutationSnapshot(root);
-    const malformed = await cmdList({ root, library: path.join(root, 'library', 'packs') });
+    const malformed = await cmdList({ root, library: path.join(root, 'packs') });
     assert.equal(malformed.ok, false);
     assert.equal(malformed.code, 2);
     assert.match(malformed.error || '', /pack "broken" has invalid metadata: .*use-cases.*must be a list/);
@@ -650,7 +670,7 @@ test('cmdList filters overlapping use cases by exact membership in catalog order
       skill: false,
       useCases: ['writing-tools'],
     });
-    const library = path.join(root, 'library', 'packs');
+    const library = path.join(root, 'packs');
 
     // Act.
     const filtered = await cmdList({ root, library, useCase: 'writing' });
@@ -677,8 +697,8 @@ test('cmdList rejects an invalid programmatic filter before resolving a released
   const root = createReleasedRoot();
   try {
     // Arrange: reaching catalog resolution would attempt this unavailable source.
-    const library = path.join(root, 'library', 'packs');
-    assert.equal(exists(path.join(root, 'library')), false);
+    const library = path.join(root, 'packs');
+    assert.equal(exists(path.join(root, 'packs')), false);
 
     // Act.
     const result = await cmdList({
@@ -812,14 +832,14 @@ test('source CLI rejects missing, repeated, invalid, flag-valued, and non-list u
 test('a file URL catalog on a released root lists declared and omitted metadata unfiltered and filtered', async () => {
   const remote = createRemoteCatalog();
   const root = createReleasedRoot();
-  const library = path.join(root, 'library', 'packs');
+  const library = path.join(root, 'packs');
   try {
     // Arrange: file:// takes the remote-clone source branch, not the local shortcut.
     writeRemotePack(remote.repo, 'declared', 'A', { useCases: ['writing', 'web-development'] });
     writeRemotePack(remote.repo, 'omitted', 'A');
     commitRemote(remote.repo, 'publish discovery fixtures');
     writeManifestSource(root, remote.source, 'main');
-    assert.equal(exists(path.join(root, 'library')), false, 'fixture must retain released-root shape');
+    assert.equal(exists(path.join(root, 'packs')), false, 'fixture must retain released-root shape');
 
     // Act.
     const unfiltered = await cmdList({ root, library });
@@ -848,7 +868,7 @@ test('a file URL catalog on a released root lists declared and omitted metadata 
     assert.equal(filtered.ok, true, filtered.error);
     assert.deepEqual(filtered.result?.packs.map((pack) => pack.name), ['declared']);
     assert.equal(filtered.result?.origin, `${remote.source} @ main`);
-    assert.equal(exists(path.join(root, 'library')), false, 'remote listing must not create a local catalog');
+    assert.equal(exists(path.join(root, 'packs')), false, 'remote listing must not create a local catalog');
   } finally {
     cleanup(root);
     cleanup(remote.parent);
@@ -882,7 +902,7 @@ test('lifecycle accepts omitted metadata, rejects malformed present metadata bef
     const added = await addPack(root, 'demo');
     assert.equal(added.ok, true, added.error);
     const previewBefore = mutationSnapshot(root);
-    const preview = await cmdPreviewRefresh({ root, library: path.join(root, 'library', 'packs'), name: 'demo' });
+    const preview = await cmdPreviewRefresh({ root, library: path.join(root, 'packs'), name: 'demo' });
     assert.equal(preview.ok, true, preview.error);
     assertMutationUnchanged(root, previewBefore);
     const refreshed = await refreshPack(root, 'demo');
@@ -898,7 +918,7 @@ test('lifecycle accepts omitted metadata, rejects malformed present metadata bef
     try {
       invalidPreview = await cmdPreviewRefresh({
         root,
-        library: path.join(root, 'library', 'packs'),
+        library: path.join(root, 'packs'),
         name: 'demo',
       });
       invalidRefresh = await refreshPack(root, 'demo');
@@ -914,7 +934,7 @@ test('lifecycle accepts omitted metadata, rejects malformed present metadata bef
     assertMutationUnchanged(root, invalidRefreshBefore);
 
     // Remove consults only installed-profile authority, even once the source is unavailable.
-    fs.rmSync(path.join(root, 'library', 'packs', 'demo'), { recursive: true, force: true });
+    fs.rmSync(path.join(root, 'packs', 'demo'), { recursive: true, force: true });
     const removed = cmdRemove({ root, name: 'demo' });
     assert.equal(removed.ok, true, removed.error);
     assertNoPackLeftovers(root, 'demo');
@@ -932,7 +952,7 @@ test('verify preserves source-lint results across discovery metadata and install
     );
     writeManifestSource(root, 'https://example.invalid/dude', 'main');
     writePack(root, 'good', [], { skill: true });
-    const library = path.join(root, 'library', 'packs');
+    const library = path.join(root, 'packs');
 
     async function verify() {
       const before = mutationSnapshot(root);
@@ -981,7 +1001,7 @@ test('verify retains its manifest-name check while ignoring discovery metadata',
   try {
     // Arrange: this was a pre-discovery staging failure, not metadata validation.
     writePack(root, 'good', [], { skill: true });
-    const manifest = path.join(root, 'library', 'packs', 'good', 'pack.md');
+    const manifest = path.join(root, 'packs', 'good', 'pack.md');
     fs.writeFileSync(
       manifest,
       fs.readFileSync(manifest, 'utf8').replace('name: good', 'name: other'),
@@ -1001,7 +1021,7 @@ test('verify retains its manifest-name check while ignoring discovery metadata',
         profile: { status: 'absent' },
       },
     };
-    const library = path.join(root, 'library', 'packs');
+    const library = path.join(root, 'packs');
 
     // Act: malformed discovery metadata must not mask verify's original name check.
     const omitted = await cmdVerify({ root, library });
@@ -1020,12 +1040,12 @@ test('verify retains its manifest-name check while ignoring discovery metadata',
 test('remote manifest branch re-fetches current bytes for released-bundle list, add, and refresh', async () => {
   const remote = createRemoteCatalog();
   const root = createReleasedRoot();
-  const library = path.join(root, 'library', 'packs');
+  const library = path.join(root, 'packs');
   try {
     writeRemotePack(remote.repo, 'demo', 'A');
     commitRemote(remote.repo, 'publish A');
     writeManifestSource(root, remote.source, 'main');
-    assert.equal(exists(path.join(root, 'library')), false, 'consumer must have the released-bundle shape');
+    assert.equal(exists(path.join(root, 'packs')), false, 'consumer must have the released-bundle shape');
 
     // Arrange: list creates the first remote checkout at A.
     assertListedDescription(await cmdList({ root, library }), 'demo', 'demo catalog A');
@@ -1080,7 +1100,7 @@ test('remote concrete tags and latest releases are resolved again after publicat
     runGit(tagRemote.repo, 'tag', 'catalog-fixture');
     writeManifestSource(tagRoot, tagRemote.source, 'catalog-fixture');
     assertListedDescription(
-      await cmdList({ root: tagRoot, library: path.join(tagRoot, 'library', 'packs') }),
+      await cmdList({ root: tagRoot, library: path.join(tagRoot, 'packs') }),
       'demo',
       'demo catalog tag-A',
     );
@@ -1089,7 +1109,7 @@ test('remote concrete tags and latest releases are resolved again after publicat
     runGit(tagRemote.repo, 'tag', '-f', 'catalog-fixture');
     const tagAdded = await cmdAdd({
       root: tagRoot,
-      library: path.join(tagRoot, 'library', 'packs'),
+      library: path.join(tagRoot, 'packs'),
       name: 'demo',
       force: false,
     });
@@ -1107,7 +1127,7 @@ test('remote concrete tags and latest releases are resolved again after publicat
     runGit(latestRemote.repo, 'tag', 'v1.0.0');
     writeManifestSource(latestRoot, latestRemote.source, 'latest');
     assertListedDescription(
-      await cmdList({ root: latestRoot, library: path.join(latestRoot, 'library', 'packs') }),
+      await cmdList({ root: latestRoot, library: path.join(latestRoot, 'packs') }),
       'demo',
       'demo catalog release-1',
     );
@@ -1115,13 +1135,13 @@ test('remote concrete tags and latest releases are resolved again after publicat
     const latestCommit = commitRemote(latestRemote.repo, 'publish release 2');
     runGit(latestRemote.repo, 'tag', 'v1.1.0');
     assertListedDescription(
-      await cmdList({ root: latestRoot, library: path.join(latestRoot, 'library', 'packs') }),
+      await cmdList({ root: latestRoot, library: path.join(latestRoot, 'packs') }),
       'demo',
       'demo catalog release-2',
     );
     const latestAdded = await cmdAdd({
       root: latestRoot,
-      library: path.join(latestRoot, 'library', 'packs'),
+      library: path.join(latestRoot, 'packs'),
       name: 'demo',
       force: false,
     });
@@ -1143,7 +1163,7 @@ test('remote concrete tags and latest releases are resolved again after publicat
 test('a full remote SHA remains exact but refuses when its prior remote becomes unavailable', async () => {
   const remote = createRemoteCatalog();
   const root = createReleasedRoot();
-  const library = path.join(root, 'library', 'packs');
+  const library = path.join(root, 'packs');
   try {
     writeRemotePack(remote.repo, 'demo', 'SHA-A');
     const pinned = commitRemote(remote.repo, 'publish SHA A');
@@ -1180,7 +1200,7 @@ test('a full remote SHA remains exact but refuses when its prior remote becomes 
 test('unavailable mutable remotes refuse list, add, and refresh without stale mutation', async () => {
   const remote = createRemoteCatalog();
   const root = createReleasedRoot();
-  const library = path.join(root, 'library', 'packs');
+  const library = path.join(root, 'packs');
   try {
     writeRemotePack(remote.repo, 'demo', 'online');
     writeRemotePack(remote.repo, 'other', 'online');
@@ -1233,7 +1253,7 @@ test('remote source selection preserves local authority, explicit inputs, manife
 
     writePack(root, 'local', [packAgent('local', 'worker', { name: 'Local Worker' })], { skill: false });
     writeManifestSource(root, remote.source, 'main');
-    const library = path.join(root, 'library', 'packs');
+    const library = path.join(root, 'packs');
 
     // A whole local catalog wins even with a configured remote.
     const localList = await cmdList({ root, library });
@@ -1263,7 +1283,7 @@ test('remote source selection preserves local authority, explicit inputs, manife
       type: 'local',
       location: fs.realpathSync(library),
     });
-    const localSource = path.join(root, 'library', 'packs', 'local', 'agents', 'dude-pack-local-worker.agent.md');
+    const localSource = path.join(root, 'packs', 'local', 'agents', 'dude-pack-local-worker.agent.md');
     fs.writeFileSync(
       localSource,
       fs.readFileSync(localSource, 'utf8').replace('You are Local Worker.', 'You are Local Worker refreshed.'),
@@ -1297,7 +1317,7 @@ test('remote source selection preserves local authority, explicit inputs, manife
     assertListedDescription(
       await cmdList({
         root: explicitRoot,
-        library: path.join(explicitRoot, 'library', 'packs'),
+        library: path.join(explicitRoot, 'packs'),
         source: remote.source,
         ref: 'explicit-fixture',
       }),
@@ -1311,7 +1331,7 @@ test('remote source selection preserves local authority, explicit inputs, manife
     assertListedDescription(
       await cmdList({
         root: explicitRoot,
-        library: path.join(explicitRoot, 'library', 'packs'),
+        library: path.join(explicitRoot, 'packs'),
         source: remote.source,
       }),
       'remote-only',
@@ -1323,33 +1343,33 @@ test('remote source selection preserves local authority, explicit inputs, manife
     assertListedDescription(
       await cmdList({
         root: explicitRoot,
-        library: path.join(explicitRoot, 'library', 'packs'),
+        library: path.join(explicitRoot, 'packs'),
         ref: 'explicit-fixture',
       }),
       'explicit-only',
       'explicit-only catalog explicit',
     );
 
-    // Local-only callers neither need nor contact the configured remote.
+    // Local-only callers neither need nor contact the configured remote, and a
+    // missing local catalog is refused, never listed as an empty one.
     writeManifestSource(noFetchRoot, 'file:///definitely-missing-no-fetch', 'main');
-    const noFetchList = await cmdList({
-      root: noFetchRoot,
-      library: path.join(noFetchRoot, 'library', 'packs'),
-      fetch: false,
-    });
-    assert.equal(noFetchList.ok, true, noFetchList.error);
-    assert.deepEqual(noFetchList.result?.packs, []);
     const noFetchBefore = mutationSnapshot(noFetchRoot);
+    const noFetchList = await cmdList({ root: noFetchRoot, fetch: false });
+    assert.deepEqual(noFetchList, {
+      ok: false,
+      code: 2,
+      error: `no pack catalog found in ${noFetchRoot} at packs; --no-fetch does not read the upstream source`,
+    });
     const noFetchAdd = await cmdAdd({
       root: noFetchRoot,
-      library: path.join(noFetchRoot, 'library', 'packs'),
       name: 'remote-only',
       force: false,
       fetch: false,
     });
     assert.equal(noFetchAdd.ok, false);
-    assert.match(noFetchAdd.error || '', /pack not found in catalog/);
+    assert.equal(noFetchAdd.error, `no pack catalog found in ${noFetchRoot} at packs; --no-fetch does not read the upstream source`);
     assertMutationUnchanged(noFetchRoot, noFetchBefore);
+    assert.equal(exists(path.join(noFetchRoot, 'packs')), false, 'a missing catalog is not created');
   } finally {
     cleanup(root);
     cleanup(explicitRoot);
@@ -1365,10 +1385,10 @@ test('direct local Git and non-Git catalogs record only their local locations', 
     for (const [root, name] of [[gitRoot, 'gitlocal'], [plainRoot, 'plainlocal']]) {
       writePack(root, name, [packAgent(name, 'worker', { name: `${name} Worker` })], { skill: false });
     }
-    const gitCatalog = path.join(gitRoot, 'library');
-    runGit(gitCatalog, 'init', '-q', '-b', 'main');
-    runGit(gitCatalog, 'add', '-A');
-    runGit(gitCatalog, '-c', 'user.email=fixture@example.test', '-c', 'user.name=Fixture', 'commit', '-qm', 'catalog');
+    // The bundle, catalog included, is a Git work tree.
+    runGit(gitRoot, 'init', '-q', '-b', 'main');
+    runGit(gitRoot, 'add', '-A');
+    runGit(gitRoot, '-c', 'user.email=fixture@example.test', '-c', 'user.name=Fixture', 'commit', '-qm', 'catalog');
 
     // Act
     const gitAdded = await addPack(gitRoot, 'gitlocal');
@@ -1381,7 +1401,7 @@ test('direct local Git and non-Git catalogs record only their local locations', 
       const source = readProfile(root).installed[name].source;
       assert.deepEqual(source, {
         type: 'local',
-        location: fs.realpathSync(path.join(root, 'library', 'packs')),
+        location: fs.realpathSync(path.join(root, 'packs')),
       });
       assert.equal(Object.hasOwn(source, 'resolved_commit'), false);
     }
@@ -1395,7 +1415,7 @@ test('add renders one Copilot destination per source and writes only exact files
   const root = scaffold();
   const stages = trackStageDirectories();
   try {
-    const library = path.join(root, 'library', 'packs');
+    const library = path.join(root, 'packs');
     const added = await cmdAdd({ root, library, name: 'demo', force: false });
 
     assert.equal(added.ok, true, added.error);
@@ -1417,7 +1437,7 @@ test('add renders one Copilot destination per source and writes only exact files
     ]);
     assert.deepEqual(entry.source, {
       type: 'local',
-      location: fs.realpathSync(path.join(root, 'library', 'packs')),
+      location: fs.realpathSync(path.join(root, 'packs')),
     });
     assert.deepEqual(Object.keys(entry).sort(), ['files', 'source']);
 
@@ -1445,7 +1465,7 @@ test('add validates a multi-source set exactly once and records each exact desti
 
     const added = await cmdAdd({
       root,
-      library: path.join(root, 'library', 'packs'),
+      library: path.join(root, 'packs'),
       name: 'team',
       force: false,
     });
@@ -1481,7 +1501,7 @@ test('agents omission is a leaf and a non-empty agents roster is the composite d
 
     const added = await cmdAdd({
       root,
-      library: path.join(root, 'library', 'packs'),
+      library: path.join(root, 'packs'),
       name: 'roster',
       force: false,
     });
@@ -1607,7 +1627,7 @@ for (const scenario of invalidAgentSetScenarios) {
 
       const result = await cmdAdd({
         root,
-        library: path.join(root, 'library', 'packs'),
+        library: path.join(root, 'packs'),
         name: 'roster',
         force: false,
       });
@@ -1628,7 +1648,7 @@ test('remove accepts changed source and installed bytes, missing listed paths, a
   try {
     const added = await cmdAdd({
       root,
-      library: path.join(root, 'library', 'packs'),
+      library: path.join(root, 'packs'),
       name: 'demo',
       force: false,
     });
@@ -1638,7 +1658,7 @@ test('remove accepts changed source and installed bytes, missing listed paths, a
     fs.writeFileSync(installedPath, 'hand-edited generated output\n');
     fs.writeFileSync(unlisted, 'must remain\n');
     fs.writeFileSync(
-      path.join(root, 'library', 'packs', 'demo', 'agents', 'dude-pack-demo-worker.agent.md'),
+      path.join(root, 'packs', 'demo', 'agents', 'dude-pack-demo-worker.agent.md'),
       `${agentSource({ name: 'Demo Worker' })}changed source\n`,
     );
     fs.rmSync(path.join(root, '.github', 'skills', 'dude-pack-demo-helper'), { recursive: true });
@@ -1828,7 +1848,7 @@ for (const scenario of dependencyFailureScenarios) {
     try {
       const installed = await cmdAdd({
         root: source,
-        library: path.join(source, 'library', 'packs'),
+        library: path.join(source, 'packs'),
         name: 'demo',
         force: false,
       });
@@ -1841,7 +1861,7 @@ for (const scenario of dependencyFailureScenarios) {
       try {
         const add = await cmdAdd({
           root,
-          library: path.join(root, 'library', 'packs'),
+          library: path.join(root, 'packs'),
           name: 'demo',
           force: false,
         });
@@ -1849,7 +1869,7 @@ for (const scenario of dependencyFailureScenarios) {
         assert.match(add.error || '', scenario.message);
         assertMutationUnchanged(root, before);
 
-        const verify = await cmdVerify({ root, library: path.join(root, 'library', 'packs') });
+        const verify = await cmdVerify({ root, library: path.join(root, 'packs') });
         assert.equal(verify.ok, false);
         assert.match(verify.error || '', scenario.message);
         assertMutationUnchanged(root, before);
@@ -1857,7 +1877,7 @@ for (const scenario of dependencyFailureScenarios) {
         assert.deepEqual(stages.directories, [], 'dependency failures must precede stage creation');
         assertNoSurvivingStageDirectories(stages.directories);
 
-        const listed = await cmdList({ root, library: path.join(root, 'library', 'packs') });
+        const listed = await cmdList({ root, library: path.join(root, 'packs') });
         const status = cmdStatus({ root });
         assert.equal(listed.ok, true, listed.error);
         assert.equal(status.ok, true, status.error);
@@ -1881,7 +1901,7 @@ test('remove, list, and status dispatch with every rendering dependency absent',
   try {
     const installed = await cmdAdd({
       root: source,
-      library: path.join(source, 'library', 'packs'),
+      library: path.join(source, 'packs'),
       name: 'demo',
       force: false,
     });
@@ -1891,7 +1911,7 @@ test('remove, list, and status dispatch with every rendering dependency absent',
     fs.rmSync(packagedPath(root, 'lib', 'agent-model-map.mjs'));
     fs.rmSync(packagedPath(root, 'lib', 'agent-projection.mjs'));
 
-    assert.equal((await cmdList({ root, library: path.join(root, 'library', 'packs') })).ok, true);
+    assert.equal((await cmdList({ root, library: path.join(root, 'packs') })).ok, true);
     assert.equal(cmdStatus({ root }).ok, true);
     const removed = cmdRemove({ root, name: 'demo' });
     assert.equal(removed.ok, true, removed.error);
@@ -1905,7 +1925,7 @@ test('remove, list, and status dispatch with every rendering dependency absent',
 test('a mapping change does not block removal and is used by the next add', async () => {
   const root = scaffold();
   try {
-    const library = path.join(root, 'library', 'packs');
+    const library = path.join(root, 'packs');
     const firstAdd = await cmdAdd({ root, library, name: 'demo', force: false });
     assert.equal(firstAdd.ok, true, firstAdd.error);
 
@@ -1944,7 +1964,7 @@ test('verify copies and sweeps exactly the four install locations', async () => 
     fs.writeFileSync(path.join(root, '.github', 'instructions', 'dude-pack-good-stale.instructions.md'), 'stale\n');
     fs.writeFileSync(path.join(root, '.github', 'prompts', 'dude-pack-good-stale.prompt.md'), 'stale\n');
 
-    const result = await cmdVerify({ root, library: path.join(root, 'library', 'packs') });
+    const result = await cmdVerify({ root, library: path.join(root, 'packs') });
     const verified = result.result?.verified.find((entry) => entry.name === 'good');
     assert.ok(verified);
     assert.equal(verified.leftovers, 4);
@@ -1982,7 +2002,7 @@ test('refresh rewrites all four artifact kinds and applies add, replace, and rem
       instruction: true,
       prompt: true,
     });
-    const packDir = path.join(root, 'library', 'packs', 'mixed');
+    const packDir = path.join(root, 'packs', 'mixed');
     // A second prompt that the edited source later drops (an old-only removal).
     fs.writeFileSync(path.join(packDir, 'prompts', 'dude-pack-mixed-legacy.prompt.md'), '# mixed legacy\n');
 
@@ -2077,7 +2097,7 @@ test('refresh reprojects a changed source over the same destination set', async 
     const beforeFiles = before.files.slice().sort();
 
     // Content-only change across the same destination set.
-    const packDir = path.join(root, 'library', 'packs', 'demo');
+    const packDir = path.join(root, 'packs', 'demo');
     fs.writeFileSync(
       path.join(packDir, 'agents', 'dude-pack-demo-worker.agent.md'),
       agentSource({ name: 'Demo Worker' }).replace('You are Demo Worker.', 'You are Demo Worker changed.'),
@@ -2126,7 +2146,7 @@ test('refresh preview has refresh parity, is byte-read-only, and cleans its stag
       instruction: true,
       prompt: true,
     });
-    const pack = path.join(root, 'library', 'packs', 'mixed');
+    const pack = path.join(root, 'packs', 'mixed');
     fs.writeFileSync(path.join(pack, 'prompts', 'dude-pack-mixed-legacy.prompt.md'), '# old prompt\n');
     assert.equal((await addPack(root, 'mixed')).ok, true);
 
@@ -2139,7 +2159,7 @@ test('refresh preview has refresh parity, is byte-read-only, and cleans its stag
     const before = mutationSnapshot(root);
 
     // Act
-    const preview = await cmdPreviewRefresh({ root, library: path.join(root, 'library', 'packs'), name: 'mixed' });
+    const preview = await cmdPreviewRefresh({ root, library: path.join(root, 'packs'), name: 'mixed' });
 
     // Assert
     assert.equal(preview.ok, true, preview.error);
@@ -2177,7 +2197,7 @@ test('refresh preview refuses an occupied addition without mutation or surviving
   try {
     writePack(root, 'demo', [packAgent('demo', 'worker', { name: 'Demo Worker' })], { skill: true });
     assert.equal((await addPack(root, 'demo')).ok, true);
-    const pack = path.join(root, 'library', 'packs', 'demo');
+    const pack = path.join(root, 'packs', 'demo');
     fs.mkdirSync(path.join(pack, 'instructions'), { recursive: true });
     fs.writeFileSync(path.join(pack, 'instructions', 'dude-pack-demo-guide.instructions.md'), '# new source\n');
     const occupied = path.join(root, '.github', 'instructions', 'dude-pack-demo-guide.instructions.md');
@@ -2185,7 +2205,7 @@ test('refresh preview refuses an occupied addition without mutation or surviving
     const before = mutationSnapshot(root);
 
     // Act
-    const preview = await cmdPreviewRefresh({ root, library: path.join(root, 'library', 'packs'), name: 'demo' });
+    const preview = await cmdPreviewRefresh({ root, library: path.join(root, 'packs'), name: 'demo' });
 
     // Assert
     assert.equal(preview.ok, false);
@@ -2209,7 +2229,7 @@ test('refresh overwrites a hand-edited installed artifact and follows the ordina
 
     // Change the source and hand-edit an installed destination. The recorded path
     // remains replaceable output rather than byte-evidence authority.
-    const packDir = path.join(root, 'library', 'packs', 'demo');
+    const packDir = path.join(root, 'packs', 'demo');
     fs.writeFileSync(path.join(packDir, 'skills', 'dude-pack-demo-helper', 'SKILL.md'), '---\nname: dude-pack-demo-helper\ndescription: "fixture helper"\n---\n# Helper changed\n');
     const installedAgent = path.join(root, '.github', 'agents', 'dude-pack-demo-worker.agent.md');
     const drifted = `${fs.readFileSync(installedAgent, 'utf8')}\nhand edit\n`;
@@ -2272,7 +2292,7 @@ test('refresh refuses an unresolvable source without mutating', async () => {
     writePack(root, 'demo', [packAgent('demo', 'worker', { name: 'Demo Worker' })], { skill: true });
     const added = await addPack(root, 'demo');
     assert.equal(added.ok, true, added.error);
-    fs.rmSync(path.join(root, 'library', 'packs', 'demo'), { recursive: true, force: true });
+    fs.rmSync(path.join(root, 'packs', 'demo'), { recursive: true, force: true });
 
     const before = mutationSnapshot(root);
     const result = await refreshPack(root, 'demo', { fetch: false });
@@ -2297,7 +2317,7 @@ test('refresh refuses a new destination occupied by a foreign artifact', async (
 
     // The edited source ships a would-be addition, but a foreign artifact already
     // occupies its destination.
-    const packDir = path.join(root, 'library', 'packs', 'demo');
+    const packDir = path.join(root, 'packs', 'demo');
     fs.mkdirSync(path.join(packDir, 'instructions'), { recursive: true });
     fs.writeFileSync(path.join(packDir, 'instructions', 'dude-pack-demo-guide.instructions.md'), '# demo guide\n');
     const occupied = path.join(root, '.github', 'instructions', 'dude-pack-demo-guide.instructions.md');
@@ -2325,7 +2345,7 @@ test('refresh refuses when the profile changes after authorization', async () =>
     assert.equal(added.ok, true, added.error);
 
     // A changed source keeps refresh on its success path up to the reread.
-    const packDir = path.join(root, 'library', 'packs', 'demo');
+    const packDir = path.join(root, 'packs', 'demo');
     fs.writeFileSync(path.join(packDir, 'skills', 'dude-pack-demo-helper', 'SKILL.md'), '---\nname: dude-pack-demo-helper\ndescription: "fixture helper"\n---\n# Helper changed\n');
 
     const profileAbs = path.join(root, '.dude', 'metadata', 'profile.md');
@@ -2369,7 +2389,7 @@ test('refresh rolls back every mutation and leaves no residue when a phase-2 wri
       instruction: true,
       prompt: true,
     });
-    const packDir = path.join(root, 'library', 'packs', 'mixed');
+    const packDir = path.join(root, 'packs', 'mixed');
     fs.writeFileSync(path.join(packDir, 'prompts', 'dude-pack-mixed-legacy.prompt.md'), '# mixed legacy\n');
     const added = await addPack(root, 'mixed');
     assert.equal(added.ok, true, added.error);
@@ -2506,17 +2526,17 @@ test('remove accepts changed source bytes while add retains force semantics', as
     writePack(overwrite, 'demo', [packAgent('demo', 'worker', { name: 'Demo Worker' })], { skill: true });
     const agentDest = path.join(overwrite, '.github', 'agents', 'dude-pack-demo-worker.agent.md');
     fs.writeFileSync(agentDest, '# foreign agent\n');
-    const denied = await cmdAdd({ root: overwrite, library: path.join(overwrite, 'library', 'packs'), name: 'demo', force: false });
+    const denied = await cmdAdd({ root: overwrite, library: path.join(overwrite, 'packs'), name: 'demo', force: false });
     assert.equal(denied.ok, false);
     assert.match(denied.error || '', /already exists as a core, project, or foreign artifact/);
-    const forced = await cmdAdd({ root: overwrite, library: path.join(overwrite, 'library', 'packs'), name: 'demo', force: true });
+    const forced = await cmdAdd({ root: overwrite, library: path.join(overwrite, 'packs'), name: 'demo', force: true });
     assert.equal(forced.ok, true, forced.error);
     assert.match(fs.readFileSync(agentDest, 'utf8'), /You are Demo Worker\./);
 
     writePack(protectedInstruction, 'demo', [packAgent('demo', 'worker', { name: 'Demo Worker' })], { skill: false, instruction: true });
     const instructionDest = path.join(protectedInstruction, '.github', 'instructions', 'dude-pack-demo-guide.instructions.md');
     fs.writeFileSync(instructionDest, '# foreign instruction\n');
-    const forcedInstruction = await cmdAdd({ root: protectedInstruction, library: path.join(protectedInstruction, 'library', 'packs'), name: 'demo', force: true });
+    const forcedInstruction = await cmdAdd({ root: protectedInstruction, library: path.join(protectedInstruction, 'packs'), name: 'demo', force: true });
     assert.equal(forcedInstruction.ok, false);
     assert.match(forcedInstruction.error || '', /already exists as a core, project, or foreign artifact/);
     assert.equal(fs.readFileSync(instructionDest, 'utf8'), '# foreign instruction\n', 'force must not overwrite an instruction');
@@ -2528,7 +2548,7 @@ test('remove accepts changed source bytes while add retains force semantics', as
 
     writePack(changed, 'demo', [packAgent('demo', 'worker', { name: 'Demo Worker' })], { skill: true });
     assert.equal((await addPack(changed, 'demo')).ok, true);
-    const sourceAgent = path.join(changed, 'library', 'packs', 'demo', 'agents', 'dude-pack-demo-worker.agent.md');
+    const sourceAgent = path.join(changed, 'packs', 'demo', 'agents', 'dude-pack-demo-worker.agent.md');
     fs.writeFileSync(
       sourceAgent,
       fs.readFileSync(sourceAgent, 'utf8').replace('You are Demo Worker.', 'You are Demo Worker changed.'),
@@ -2553,7 +2573,7 @@ test('T003 remote refresh preview is not an apply token; the owner must retain a
       writeManifestSource(root, remote.source, 'main');
       assert.equal((await addPack(root, 'demo')).ok, true);
     }
-    const args = root => ({ root, library: path.join(root, 'library/packs'), name: 'demo' });
+    const args = root => ({ root, library: path.join(root, 'packs'), name: 'demo' });
     const previews = [];
     for (const root of [moving, pinned]) {
       const before = mutationSnapshot(root);
@@ -2599,32 +2619,29 @@ test('T003 remote refresh preview is not an apply token; the owner must retain a
 /* ------------------------------------------------------ T007 saved pack sources */
 
 /**
- * A workspace with a library and a metadata folder, beside which other folders
- * can serve as sources.
+ * A workspace with a catalog at the default `packs` folder and a metadata
+ * folder, beside which other folders can serve as sources.
  */
 function createSourcesWorkspace() {
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-sources-'));
   const root = path.join(parent, 'workspace');
   fs.mkdirSync(path.join(root, '.dude', 'metadata'), { recursive: true });
-  fs.mkdirSync(path.join(root, 'library', 'packs'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'packs'), { recursive: true });
   return { parent, root, file: path.join(root, ...PACK_SOURCES_PATH.split('/')) };
 }
 
 /**
- * A folder in the supported source layout, with one metadata-only pack per name.
+ * A folder of packs, read as given, with one metadata-only pack per name.
  * @param {string} parent
  * @param {string} name
  * @param {string[]} [packs]
  */
 function createSourceFolder(parent, name, packs = ['one']) {
   const folder = path.join(parent, name);
-  fs.mkdirSync(path.join(folder, 'library', 'packs'), { recursive: true });
+  fs.mkdirSync(folder, { recursive: true });
   for (const pack of packs) {
-    fs.mkdirSync(path.join(folder, 'library', 'packs', pack), { recursive: true });
-    fs.writeFileSync(
-      path.join(folder, 'library', 'packs', pack, 'pack.md'),
-      `---\nname: ${pack}\ndescription: "${pack}"\n---\n`,
-    );
+    fs.mkdirSync(path.join(folder, pack), { recursive: true });
+    fs.writeFileSync(path.join(folder, pack, 'pack.md'), `---\nname: ${pack}\ndescription: "${pack}"\n---\n`);
   }
   return folder;
 }
@@ -2927,6 +2944,16 @@ test('T007 source validation: only a public https://github.com/<owner>/<repo> re
       assert.equal(accepted.source.key, canonical.source.key, spelling);
     }
 
+    // 096 T006: a GitHub folder URL names a folder in the repository at its ref, saved as given, never with a catalog folder added.
+    const folder = validate('https://github.com/Acme/Dude-Packs/tree/main/packs/');
+    assert.deepEqual(folder.entry, { type: 'remote', repository: 'https://github.com/Acme/Dude-Packs', ref: 'main', folder: 'packs' });
+    assert.deepEqual(validate('https://github.com/acme/dude-packs/tree/v2/catalogs/team', 'release').entry,
+      { type: 'remote', repository: 'https://github.com/acme/dude-packs', ref: 'release', folder: 'catalogs/team' },
+      'an explicit ref replaces the URL\'s');
+    assert.notEqual(folder.source.key, canonical.source.key, 'a folder is not its repository\'s root');
+    assert.equal(validate('https://github.com/acme/dude-packs/tree/v9/packs').source.key, folder.source.key, 'a ref is not identity');
+    assert.notEqual(validate('https://github.com/acme/dude-packs/tree/main/other').source.key, folder.source.key);
+
     const refused = [
       ['https://user:s3cr3t@github.com/acme/x', 'credentials'],
       ['https://s3cr3t@github.com/acme/x', 'credentials'],
@@ -2951,14 +2978,18 @@ test('T007 source validation: only a public https://github.com/<owner>/<repo> re
       ['https://github.com/acme%5Cx', 'invalid_location', /backslashes and encoded slashes/],
       ['https://github.com/acme/x?tab=readme', 'invalid_location', /query or fragment/],
       ['https://github.com/acme/x#readme', 'invalid_location', /query or fragment/],
-      ['https://github.com/acme/x/tree/main', 'invalid_location', /repository address only/],
-      ['https://github.com/acme', 'invalid_location', /repository address only/],
-      ['https://github.com/', 'invalid_location', /repository address only/],
-      ['https://github.com', 'invalid_location', /repository address only/],
-      ['https://github.com/acme/x//', 'invalid_location', /repository address only/],
-      ['https://github.com/acme/..', 'invalid_location', /repository address only/],
-      ['https://github.com/ac me/x', 'invalid_location', /repository address only/],
-      ['https://github.com/acme/x.git.git', 'invalid_location', /repository address only/],
+      // A file, a bare tree/<ref>, or a folder URL whose parts cannot be read names both forms.
+      ['https://github.com/acme/x/tree/main', 'invalid_location', /Use a repository URL, .* or a folder URL, /],
+      ['https://github.com/acme/x/blob/main/packs/pack.md', 'invalid_location', /Use a repository URL/],
+      ['https://github.com/acme/x/tree/-main/packs', 'invalid_location', /Use a repository URL/],
+      ['https://github.com/acme/x/tree/main/a/../b', 'invalid_location', /Use a repository URL/],
+      ['https://github.com/acme', 'invalid_location', /Use a repository URL/],
+      ['https://github.com/', 'invalid_location', /Use a repository URL/],
+      ['https://github.com', 'invalid_location', /Use a repository URL/],
+      ['https://github.com/acme/x//', 'invalid_location', /Use a repository URL/],
+      ['https://github.com/acme/..', 'invalid_location', /Use a repository URL/],
+      ['https://github.com/ac me/x', 'invalid_location', /Use a repository URL/],
+      ['https://github.com/acme/x.git.git', 'invalid_location', /Use a repository URL/],
       [' https://github.com/acme/x', 'invalid_location', /one line, without surrounding spaces/],
       ['https://github.com/acme/x\n', 'invalid_location', /one line, without surrounding spaces/],
       ['https://github.com/acme/x\u0000', 'invalid_location', /one line, without surrounding spaces/],
@@ -3042,13 +3073,16 @@ test('T007 source validation: a location is one trimmed line of at most 2,048 UT
   }
 });
 
-test('T007 source validation: a local source is an existing folder that contains library/packs, never the workspace library', () => {
+test('T007 source validation: a local source is an existing folder read as given, one pack or a folder of packs, never the workspace library', () => {
   const { parent, root } = createSourcesWorkspace();
   try {
     const builtins = describeBuiltinSources({ root, upstream: UPSTREAM });
     const validate = (/** @type {string} */ location) => validateNewSource({ root, sources: [], builtins, location });
     const team = createSourceFolder(parent, 'team-packs');
     createSourceFolder(parent, 'empty-packs', []);
+    const single = path.join(parent, 'single-pack');
+    fs.mkdirSync(single);
+    fs.writeFileSync(path.join(single, 'pack.md'), '---\nname: solo\ndescription: "solo"\n---\n');
 
     // Absolute and workspace-relative spellings are saved as typed and share one identity.
     const absolute = validate(team);
@@ -3057,17 +3091,23 @@ test('T007 source validation: a local source is an existing folder that contains
     assert.deepEqual(relative.entry, { type: 'local', location: '../team-packs' });
     assert.equal(absolute.source.type === 'local' && absolute.source.root, fs.realpathSync(team));
     assert.equal(relative.source.key, absolute.source.key);
-    assert.equal(validate('../empty-packs').entry.type, 'local', 'a valid empty catalog is accepted');
+    assert.deepEqual(validate('../single-pack').entry, { type: 'local', location: '../single-pack' }, 'one pack, its own pack.md');
+    // A folder of packs is valid whatever its name, even the old catalog folder of another checkout.
+    const named = createSourceFolder(path.join(parent, 'checkout', 'library'), 'packs');
+    assert.equal(validate(named).entry.type, 'local');
 
     assert.throws(() => validate('../does-not-exist'), refusal('local_missing'));
-    assert.throws(() => validate(path.join(team, 'library', 'packs', 'one', 'pack.md')), refusal('local_missing'), 'a file is not a folder');
+    assert.throws(() => validate(path.join(team, 'one', 'pack.md')), refusal('local_missing'), 'a file is not a folder');
     assert.throws(() => validate('C:\\definitely\\missing\\packs'), refusal('local_missing'), 'a Windows drive path is a folder, not a URL');
-    assert.throws(() => validate(parent), refusal('local_layout'), 'a folder without library/packs');
-    assert.throws(
-      () => validate(path.join(team, 'library', 'packs')),
-      (error) => refusal('bare_packs_folder')(error) && error.message === 'Choose the folder that contains library/packs.',
-    );
-    for (const own of ['.', root, '../workspace', `${root}${path.sep}`, path.join(root, 'library', '..')]) {
+    // No pack.md at the location or in a folder directly inside it: nothing deeper is searched, and no catalog folder is appended.
+    for (const location of ['../empty-packs', path.join(parent, 'checkout'), '.']) {
+      assert.throws(
+        () => validate(location),
+        (error) => refusal('local_layout')(error) && error.message === 'The location is not one pack or a folder of packs.',
+        location,
+      );
+    }
+    for (const own of ['packs', path.join(root, 'packs'), '../workspace/packs', `${path.join(root, 'packs')}${path.sep}`, path.join(root, 'packs', '..', 'packs')]) {
       assert.throws(() => validate(own), refusal('own_library'), own);
     }
   } finally {
@@ -3075,18 +3115,19 @@ test('T007 source validation: a local source is an existing folder that contains
   }
 });
 
-test('T007 source validation: a linked library folder is refused and a link to the workspace is still its own library', { skip: process.platform === 'win32' }, () => {
+test('T007 source validation: a local source is read at its real folder, so a link to the workspace catalog is still its own library', { skip: process.platform === 'win32' }, () => {
   const { parent, root } = createSourcesWorkspace();
   try {
     const builtins = describeBuiltinSources({ root, upstream: UPSTREAM });
     const validate = (/** @type {string} */ location) => validateNewSource({ root, sources: [], builtins, location });
     const team = createSourceFolder(parent, 'team-packs');
-    const linkedLibrary = path.join(parent, 'linked-library');
-    fs.mkdirSync(linkedLibrary);
-    fs.symlinkSync(path.join(team, 'library'), path.join(linkedLibrary, 'library'), 'dir');
-    assert.throws(() => validate(linkedLibrary), refusal('local_layout'));
-    const alias = path.join(parent, 'workspace-alias');
-    fs.symlinkSync(root, alias, 'dir');
+    const linked = path.join(parent, 'linked-team');
+    fs.symlinkSync(team, linked, 'dir');
+    const viaLink = validate(linked);
+    assert.equal(viaLink.source.type === 'local' && viaLink.source.root, fs.realpathSync(team));
+    assert.equal(viaLink.source.key, validate(team).source.key);
+    const alias = path.join(parent, 'catalog-alias');
+    fs.symlinkSync(path.join(root, 'packs'), alias, 'dir');
     assert.throws(() => validate(alias), refusal('own_library'));
   } finally {
     cleanup(parent);
@@ -3111,13 +3152,17 @@ test('T007 source validation: a repeated identity, even at another ref, and a ni
         location,
       );
     }
-    // The bundle upstream is already a source.
-    for (const [location, ref] of [['https://github.com/E-G-C/dude'], ['https://github.com/e-g-c/DUDE.git', 'v9']]) {
+    // The bundle upstream's own location, its repository at the catalog folder it is read at, is already a source;
+    // its repository root and its other folders are locations of their own.
+    for (const [location, ref] of [['https://github.com/E-G-C/dude/tree/main/packs'], ['https://github.com/e-g-c/DUDE/tree/v9/packs', 'v2']]) {
       assert.throws(
         () => validateNewSource({ root, sources: saved, builtins, location, ref }),
         (error) => refusal('duplicate')(error) && error.key === upstream?.key,
         location,
       );
+    }
+    for (const location of ['https://github.com/E-G-C/dude', 'https://github.com/E-G-C/dude/tree/main/docs']) {
+      assert.equal(validateNewSource({ root, sources: saved, builtins, location }).entry.type, 'remote', location);
     }
 
     // One folder spelled several ways is one source.
@@ -3155,8 +3200,8 @@ test('T007 source identity: keys are opaque, ignore the ref, cover the built-ins
     const builtins = describeBuiltinSources({ root, upstream: UPSTREAM });
     assert.deepEqual(builtins.map((builtin) => builtin.builtin), ['local-library', 'bundle-upstream']);
     const [library, upstream] = builtins;
-    assert.equal(library.type === 'local' && library.root, fs.realpathSync(path.join(root, 'library', 'packs')));
-    assert.deepEqual(upstream.type === 'remote' && [upstream.repository, upstream.ref], [UPSTREAM.source_repo, 'main']);
+    assert.equal(library.type === 'local' && library.root, fs.realpathSync(path.join(root, 'packs')));
+    assert.deepEqual(upstream.type === 'remote' && [upstream.repository, upstream.ref, upstream.folder], [UPSTREAM.source_repo, 'main', 'packs']);
     assert.deepEqual(
       describeBuiltinSources({ root, upstream: UPSTREAM }).map((builtin) => builtin.key),
       builtins.map((builtin) => builtin.key),
@@ -3175,8 +3220,13 @@ test('T007 source identity: keys are opaque, ignore the ref, cover the built-ins
     const [byRelative] = described([{ type: 'local', location: '../team-packs' }]);
     const [byAbsolute] = described([{ type: 'local', location: team }]);
     assert.equal(byRelative.key, byAbsolute.key);
-    const keys = [library.key, upstream.key, one.key, byAbsolute.key];
-    assert.equal(new Set(keys).size, 4, 'every source, built-in or added, has its own key');
+    // A folder of a repository is a source of its own; its ref is not identity either.
+    const [folderOne] = described([{ ...remoteEntry(1, 'main'), folder: 'packs' }]);
+    assert.equal(described([{ ...remoteEntry(1, 'v2'), folder: 'packs' }])[0].key, folderOne.key);
+    // The upstream's repository root, saved, is not the upstream itself, which is read at the catalog folder.
+    const [upstreamRoot] = described([{ type: 'remote', repository: UPSTREAM.source_repo, ref: 'main' }]);
+    const keys = [library.key, upstream.key, one.key, byAbsolute.key, folderOne.key, upstreamRoot.key];
+    assert.equal(new Set(keys).size, 6, 'every source, built-in or added, has its own key');
     for (const key of keys) assert.match(key, /^src_[0-9a-f]{32}$/);
 
     // A folder that cannot be resolved still has a key, so a saved entry is never dropped.
@@ -3185,10 +3235,10 @@ test('T007 source identity: keys are opaque, ignore the ref, cover the built-ins
     assert.match(gone.key, /^src_[0-9a-f]{32}$/);
     assert.equal(described([{ type: 'local', location: '../gone/' }])[0].key, gone.key);
 
-    // Two entries that are one source, or an entry that is a built-in, make the list unavailable.
+    // Two entries that are one source make the list unavailable.
     for (const sources of [
       [{ type: 'local', location: team }, { type: 'local', location: '../team-packs' }],
-      [{ type: 'remote', repository: 'https://github.com/E-G-C/dude', ref: 'v2' }],
+      [{ ...remoteEntry(1, 'main'), folder: 'packs' }, { ...remoteEntry(1, 'v2'), repository: 'https://github.com/ACME/Pack-1', folder: 'packs' }],
     ]) {
       const result = describePackSources({ root, sources: /** @type {any} */ (sources), builtins });
       assert.equal(result.ok, false);
@@ -3199,11 +3249,30 @@ test('T007 source identity: keys are opaque, ignore the ref, cover the built-ins
       );
     }
 
-    // The library exists only while library/packs does, and the upstream only while the manifest names one.
+    // The library exists only while its catalog folder does, and the upstream only while the manifest names one.
     assert.deepEqual(describeBuiltinSources({ root, upstream: null }).map((builtin) => builtin.builtin), ['local-library']);
-    fs.rmSync(path.join(root, 'library'), { recursive: true });
+    fs.rmSync(path.join(root, 'packs'), { recursive: true });
     assert.deepEqual(describeBuiltinSources({ root, upstream: { source_repo: 'https://github.com/E-G-C/dude' } }).map((builtin) => [builtin.builtin, builtin.type === 'remote' && builtin.ref]), [['bundle-upstream', 'main']]);
     assert.deepEqual(describeBuiltinSources({ root, upstream: null }), []);
+
+    // 096 T006: both built-ins follow packs_path. A setting that cannot be used still lists the library, unresolved and
+    // named exactly as written, and the upstream names no folder; a missing selected folder lists no library.
+    const manifest = (/** @type {unknown} */ packsPath) => fs.writeFileSync(path.join(root, '.dude', 'metadata', 'bundle-manifest.md'),
+      `# Bundle Manifest\n\n\`\`\`json\n${JSON.stringify({ source_repo: UPSTREAM.source_repo, packs_path: packsPath })}\n\`\`\`\n`);
+    manifest('./resources/capabilities/');
+    assert.deepEqual(readBuiltinCatalog(root), { packsPath: 'resources/capabilities', written: 'resources/capabilities' });
+    assert.deepEqual(describeBuiltinSources({ root, upstream: UPSTREAM }).map((builtin) => builtin.builtin), ['bundle-upstream']);
+    fs.mkdirSync(path.join(root, 'resources', 'capabilities'), { recursive: true });
+    const nested = describeBuiltinSources({ root, upstream: UPSTREAM });
+    assert.deepEqual(nested.map((builtin) => [builtin.builtin, builtin.type === 'local' ? [builtin.location, builtin.root] : builtin.folder]),
+      [['local-library', ['resources/capabilities', fs.realpathSync(path.join(root, 'resources', 'capabilities'))]], ['bundle-upstream', 'resources/capabilities']]);
+    for (const [value, written] of [['../x', '../x'], ['', ''], [5, '5']]) {
+      manifest(value);
+      const unusable = describeBuiltinSources({ root, upstream: UPSTREAM });
+      assert.deepEqual(unusable.map((builtin) => [builtin.builtin, builtin.type === 'local' ? [builtin.location, builtin.root] : builtin.folder]),
+        [['local-library', [written, null]], ['bundle-upstream', undefined]], String(value));
+      assert.deepEqual(readBuiltinCatalog(root), { packsPath: null, written });
+    }
   } finally {
     cleanup(parent);
   }
@@ -3228,21 +3297,26 @@ test('T007 source matching: recorded provenance matches by repository ignoring r
     const [acme, folder, gone] = result.ok ? result.sources : [];
     const realTeam = fs.realpathSync(team);
 
-    // What Compose records: the library's real library/packs, an added local source's containing root.
+    // What Compose records: the library's real catalog folder, unmarked, and an added source's full location, marked custom.
     const recorded = {
-      library: { type: 'local', location: fs.realpathSync(path.join(root, 'library', 'packs')) },
-      folder: { type: 'local', location: realTeam },
-      insideFolder: { type: 'local', location: path.join(realTeam, 'library', 'packs') },
-      acme: { type: 'remote', repository: 'https://github.com/ACME/Dude-Packs.git', requested_ref: 'a'.repeat(40), resolved_commit: 'a'.repeat(40) },
+      library: { type: 'local', location: fs.realpathSync(path.join(root, 'packs')) },
+      folder: { type: 'local', location: realTeam, custom: true },
+      insideFolder: { type: 'local', location: path.join(realTeam, 'one'), custom: true },
+      acme: { type: 'remote', repository: 'https://github.com/ACME/Dude-Packs.git', requested_ref: 'main', resolved_commit: 'a'.repeat(40), custom: true },
       upstream: { type: 'remote', repository: 'https://github.com/E-G-C/dude', requested_ref: 'latest', resolved_commit: 'b'.repeat(40) },
     };
     for (const [name, source] of [['library', library], ['folder', folder], ['acme', acme], ['upstream', upstream]]) {
       const matched = Object.entries(recorded)
         .filter(([, record]) => matchesRecordedSource(source, record))
         .map(([recordName]) => recordName);
-      assert.deepEqual(matched, [name], `${name} matches only its own record; library/packs inside an added root is not that source`);
+      assert.deepEqual(matched, [name], `${name} matches only its own record; a folder inside an added source is not that source`);
     }
     assert.equal(matchesRecordedSource(gone, recorded.folder), false, 'an unresolvable folder matches nothing');
+    // 096 T006: an unmarked record follows the built-ins, so it never comes from a saved source, whatever location it records.
+    const { custom: _folder, ...unmarkedFolder } = recorded.folder;
+    const { custom: _acme, ...unmarkedAcme } = recorded.acme;
+    assert.equal(matchesRecordedSource(folder, unmarkedFolder), false);
+    assert.equal(matchesRecordedSource(acme, unmarkedAcme), false);
 
     for (const garbage of [
       null, undefined, 'x', 5, {}, { type: 'local' }, { type: 'remote' },
@@ -3262,7 +3336,7 @@ test('T007 source matching: recorded provenance matches by repository ignoring r
 
     // Windows folders compare without regard to letter case.
     if (process.platform === 'win32') {
-      assert.equal(matchesRecordedSource(folder, { type: 'local', location: realTeam.toUpperCase() }), true);
+      assert.equal(matchesRecordedSource(folder, { type: 'local', location: realTeam.toUpperCase(), custom: true }), true);
     }
   } finally {
     cleanup(parent);
@@ -3490,7 +3564,7 @@ test('T007 an explicit remote source is exclusive for list, add, and refresh, an
     writeRemotePack(manifestRemote.repo, 'manifest-only', 'manifest');
     commitRemote(manifestRemote.repo, 'publish the manifest catalog');
     writeManifestSource(root, manifestRemote.source, 'main');
-    const library = path.join(root, 'library', 'packs');
+    const library = path.join(root, 'packs');
     const explicit = { root, library, source: remote.source, ref: 'main' };
     const unusable = { root, library, source: 'file:///definitely-missing-explicit-source', ref: 'main' };
 
@@ -3570,16 +3644,17 @@ test('T007 an explicit source without the catalog or pack, or under --no-fetch, 
     commitRemote(remote.repo, 'publish the explicit catalog');
     fs.writeFileSync(path.join(bare.repo, 'README.md'), '# A repository with no pack catalog\n');
     commitRemote(bare.repo, 'publish without a catalog');
-    const library = path.join(root, 'library', 'packs');
+    const library = path.join(root, 'packs');
     const before = mutationSnapshot(root);
 
-    // No catalog in the explicit source: nothing is answered from the library.
+    // No catalog in the explicit source: nothing is answered from the library,
+    // and the refusal names the source and the folder searched.
     const noCatalog = await cmdList({ root, library, source: bare.source, ref: 'main' });
     assert.equal(noCatalog.ok, false);
-    assert.match(noCatalog.error || '', /no pack catalog found in/);
+    assert.equal(noCatalog.error, `no pack catalog found in ${bare.source} @ main at packs`);
     const noPack = await cmdAdd({ root, library, name: 'shared', force: false, source: bare.source, ref: 'main' });
     assert.equal(noPack.ok, false);
-    assert.match(noPack.error || '', /pack "shared" not found in source/);
+    assert.equal(noPack.error, `no pack catalog found in ${bare.source} @ main at packs`);
     assertMutationUnchanged(root, before);
 
     // --no-fetch never fetches an explicit remote, and the library is not a fallback.
@@ -3600,7 +3675,7 @@ test('T007 an explicit source without the catalog or pack, or under --no-fetch, 
     assertMutationUnchanged(root, installed);
 
     // --library is not consulted when a source is explicit.
-    const ignored = await cmdList({ root, library: path.join(elsewhere, 'library', 'packs'), source: remote.source, ref: 'main' });
+    const ignored = await cmdList({ root, library: path.join(elsewhere, 'packs'), source: remote.source, ref: 'main' });
     assert.equal(ignored.ok, true, ignored.error);
     assert.deepEqual(ignored.result?.packs.map((pack) => pack.name), ['shared']);
   } finally {
@@ -3620,8 +3695,8 @@ test('T007 an explicit local source is read in place, records its containing roo
     writePack(root, 'local-only', [packAgent('local-only', 'worker', { name: 'local-only local' })], { skill: false });
     writePack(folder, 'shared', [packAgent('shared', 'worker', { name: 'shared folder' })], { skill: false });
     writePack(folder, 'folder-only', [packAgent('folder-only', 'worker', { name: 'folder-only folder' })], { skill: false });
-    fs.rmSync(path.join(noLayout, 'library'), { recursive: true });
-    const library = path.join(root, 'library', 'packs');
+    fs.rmSync(path.join(noLayout, 'packs'), { recursive: true });
+    const library = path.join(root, 'packs');
 
     const listed = await cmdList({ root, library, source: folder });
     assert.equal(listed.ok, true, listed.error);
@@ -3638,29 +3713,31 @@ test('T007 an explicit local source is read in place, records its containing roo
     const noFetch = await cmdAdd({ root, library, name: 'folder-only', force: false, fetch: false, source: folder });
     assert.equal(noFetch.ok, true, noFetch.error);
 
-    // A pack only the library has, or a folder with no library/packs, is a refusal.
+    // A pack only the library has, or a folder with no packs, is a refusal.
     const before = mutationSnapshot(root);
     const missing = await cmdAdd({ root, library, name: 'local-only', force: false, source: folder });
     assert.equal(missing.ok, false);
-    assert.match(missing.error || '', /pack "local-only" not found in source/);
+    assert.equal(missing.error, `pack "local-only" not found in source ${folder} at packs`);
     const noCatalog = await cmdList({ root, library, source: noLayout });
     assert.equal(noCatalog.ok, false);
-    assert.match(noCatalog.error || '', /no pack catalog found in/);
+    assert.equal(noCatalog.error, `no pack catalog found in ${noLayout} at packs`);
     assertMutationUnchanged(root, before);
 
     // refresh reads the same folder.
-    const packAgentFile = path.join(folder, 'library', 'packs', 'shared', 'agents', 'dude-pack-shared-worker.agent.md');
+    const packAgentFile = path.join(folder, 'packs', 'shared', 'agents', 'dude-pack-shared-worker.agent.md');
     fs.writeFileSync(packAgentFile, fs.readFileSync(packAgentFile, 'utf8').replace('You are shared folder.', 'You are shared folder refreshed.'));
     const refreshed = await cmdRefresh({ root, library, name: 'shared', source: folder });
     assert.equal(refreshed.ok, true, refreshed.error);
     assertInstalledVersion(root, 'shared', 'folder refreshed');
     assert.deepEqual(readProfile(root).installed.shared.source, { type: 'local', location: fs.realpathSync(folder) });
 
-    // The CLI passes --source straight through, with the same exclusivity.
-    const cliList = runCompose(root, 'list', '--source', folder, '--json');
+    // The command line reads --source as a custom source, as given: the folder of packs lists
+    // its packs, and the bundle folder above it lists none, since no catalog folder is appended.
+    const cliList = runCompose(root, 'list', '--source', path.join(folder, 'packs'), '--json');
     assert.equal(cliList.status, 0, cliList.stderr);
     assert.deepEqual(JSON.parse(cliList.stdout).packs.map((pack) => pack.name), ['folder-only', 'shared']);
-    const cliMissing = runCompose(root, 'add', 'local-only', '--source', folder);
+    assert.deepEqual(cliJson(runCompose(root, 'list', '--source', folder, '--json')).packs, [], 'nothing is appended to a custom source');
+    const cliMissing = runCompose(root, 'add', 'local-only', '--source', path.join(folder, 'packs'));
     assert.equal(cliMissing.status, 2);
     assert.match(cliMissing.stderr, /\[FAIL\] pack "local-only" not found in source/);
   } finally {
@@ -3702,13 +3779,17 @@ test('T007 Compose guidance documents the exclusive source and the catalog resol
 
   for (const requirement of [
     'an explicit `--source` is exclusive, see Catalog Resolution',
-    'a remote repository, or a local folder that contains `library/packs`',
+    'a custom location, a local folder or repository URL holding one pack or a folder of packs, read as given',
   ]) assert.ok(flags.includes(requirement), `missing --source documentation: ${requirement}`);
   for (const requirement of [
-    'An explicit `--source` replaces that order.',
-    'The local catalog is skipped, the manifest is not consulted, `--library` is ignored',
-    'a missing pack, a missing catalog, or a fetch failure is a refusal, never a reason to try another catalog',
+    'An explicit `--source` replaces that order with one custom location, read as given and never with the catalog folder appended',
+    '`--ref` replaces the URL\'s ref, and `--packs-path` replaces its folder',
+    'A location holding its own `pack.md` is one pack, named by that file',
+    'Any other location is a folder of direct pack folders, with no recursive search for another catalog',
+    'The local catalog is skipped, the manifest\'s upstream is not consulted, `--library` is ignored',
+    'a missing location, missing pack, or fetch failure is a refusal, never a reason to try another catalog',
     'With `--no-fetch`, an explicit remote source is refused rather than fetched',
+    'A pack added or refreshed this way is recorded as custom',
     'no Compose call reads or lists `.dude/metadata/pack-sources.md`',
   ]) assert.ok(catalog.includes(requirement), `missing catalog resolution rule: ${requirement}`);
 });
@@ -3737,21 +3818,25 @@ function fixtureGit(cwd, ...args) {
 /** @typedef {string | Buffer | { bytes: string, executable: true }} CatalogFile */
 
 /**
- * One published revision of a multi-pack catalog. `alpha` ships nested skill
- * companions, an executable script, a binary asset, and notices; `gamma` is a
- * folder without a manifest; everything outside `library/packs` is unrelated.
+ * One published revision of a multi-pack catalog at the default `packs` folder.
+ * `alpha` ships nested skill companions, an executable script, a binary asset,
+ * and notices; `gamma` is a folder without a manifest; everything outside
+ * `packs` is unrelated, including an `alpha` at the former `library/packs`
+ * location that no read may reach.
  * Revision `two` drops alpha's prompt, changes its agent, and adds an instruction.
  * @param {'one' | 'two'} revision
  * @returns {Record<string, CatalogFile>}
  */
 function catalogFiles(revision) {
-  const alpha = 'library/packs/alpha';
+  const alpha = 'packs/alpha';
   const skill = `${alpha}/skills/dude-pack-alpha-writer`;
   return {
     'README.md': '# Unrelated repository content\n',
     'docs/large.bin': Buffer.alloc(256 * 1024, 7),
     'library/README.md': '# Library\n',
-    'library/packs/notes.txt': 'not a pack\n',
+    'library/packs/alpha/pack.md': '---\nname: alpha\ndescription: "former location decoy"\n---\n# alpha\n',
+    'library/packs/legacy/pack.md': '---\nname: legacy\ndescription: "former location decoy"\n---\n# legacy\n',
+    'packs/notes.txt': 'not a pack\n',
     [`${alpha}/pack.md`]: '---\nname: alpha\ndescription: "alpha pack"\nuse-cases: [writing]\n---\n# alpha\n',
     [`${alpha}/LICENSE`]: 'MIT License (alpha)\n',
     [`${alpha}/NOTICE`]: 'alpha notice\n',
@@ -3766,9 +3851,9 @@ function catalogFiles(revision) {
     ...(revision === 'one'
       ? { [`${alpha}/prompts/dude-pack-alpha-ask.prompt.md`]: '# alpha ask\n' }
       : { [`${alpha}/instructions/dude-pack-alpha-guide.instructions.md`]: '# alpha guide\n' }),
-    'library/packs/beta/pack.md': '---\nname: beta\ndescription: "beta pack"\n---\n# beta\n',
-    'library/packs/beta/agents/dude-pack-beta-worker.agent.md': agentSource({ name: 'Beta Worker' }),
-    'library/packs/gamma/README.md': 'a folder without a manifest\n',
+    'packs/beta/pack.md': '---\nname: beta\ndescription: "beta pack"\n---\n# beta\n',
+    'packs/beta/agents/dude-pack-beta-worker.agent.md': agentSource({ name: 'Beta Worker' }),
+    'packs/gamma/README.md': 'a folder without a manifest\n',
   };
 }
 
@@ -4000,8 +4085,8 @@ test('T002 GitHub list, add, preview, and refresh read only manifests or the sel
   const githubRoot = createRoot();
   const localRoot = createRoot();
   const server = githubStandIn(catalog.repo);
-  const github = { root: githubRoot, library: path.join(githubRoot, 'library', 'packs'), source: GITHUB_SOURCE, ref: 'main' };
-  const local = { root: localRoot, library: path.join(localRoot, 'library', 'packs'), source: catalog.repo };
+  const github = { root: githubRoot, library: path.join(githubRoot, 'packs'), source: GITHUB_SOURCE, ref: 'main' };
+  const local = { root: localRoot, library: path.join(localRoot, 'packs'), source: catalog.repo };
   try {
     await withAcquisition(server, async ({ calls, temporary }) => {
       // list: only direct manifests, and the trees that find them, at one commit.
@@ -4018,12 +4103,12 @@ test('T002 GitHub list, add, preview, and refresh read only manifests or the sel
       assert.deepEqual((await cmdList(local)).result?.packs, listed.result.packs, 'the same commit lists the same packs locally');
       assert.deepEqual(
         server.of(GITHUB_RAW).sort(),
-        ['alpha', 'beta'].map((name) => `${GITHUB_RAW}/${catalog.first}/library/packs/${name}/pack.md`),
+        ['alpha', 'beta'].map((name) => `${GITHUB_RAW}/${catalog.first}/packs/${name}/pack.md`),
       );
-      const packsTree = fixtureGit(catalog.repo, 'rev-parse', `${catalog.first}:library/packs`);
+      const packsTree = fixtureGit(catalog.repo, 'rev-parse', `${catalog.first}:packs`);
       assert.deepEqual(server.requests.filter((url) => url.endsWith('?recursive=1')), [`${GITHUB_API}/git/trees/${packsTree}?recursive=1`],
         'one recursive listing of the packs folder finds the manifests, and no pack is read whole');
-      assert.equal(server.of(`${GITHUB_API}/`).length, 6, 'six API requests: the branch twice, the commit, and three trees');
+      assert.equal(server.of(`${GITHUB_API}/`).length, 5, 'five API requests: the branch twice, the commit, and two trees');
       assert.equal(server.of(`${GITHUB_API}/commits/`).length, 2, 'the branch is resolved, then rechecked');
       assert.deepEqual(fs.readdirSync(temporary), [], 'list removed its acquired catalog');
 
@@ -4032,12 +4117,12 @@ test('T002 GitHub list, add, preview, and refresh read only manifests or the sel
       const added = await cmdAdd({ ...github, name: 'alpha', force: false });
       assert.equal(added.ok, true, added.error);
       assert.equal(added.result.origin, `${GITHUB_SOURCE} @ main`);
-      const alphaTree = fixtureGit(catalog.repo, 'rev-parse', `${catalog.first}:library/packs/alpha`);
+      const alphaTree = fixtureGit(catalog.repo, 'rev-parse', `${catalog.first}:packs/alpha`);
       assert.deepEqual(server.requests.filter((url) => url.endsWith('?recursive=1')), [`${GITHUB_API}/git/trees/${alphaTree}?recursive=1`]);
       assert.deepEqual(
         server.of(GITHUB_RAW).sort(),
-        relativeFiles(path.join(catalog.repo, 'library', 'packs', 'alpha'))
-          .map((file) => `${GITHUB_RAW}/${catalog.first}/library/packs/alpha/${file}`),
+        relativeFiles(path.join(catalog.repo, 'packs', 'alpha'))
+          .map((file) => `${GITHUB_RAW}/${catalog.first}/packs/alpha/${file}`),
         'every file of alpha, notices included, and nothing else',
       );
       assert.deepEqual(readProfile(githubRoot).installed.alpha.source, {
@@ -4085,7 +4170,7 @@ test('T002 GitHub list, add, preview, and refresh read only manifests or the sel
       assert.deepEqual(refreshed.result, { refreshed: 'alpha', replaced, added, removed, files });
       assert.equal(exists(path.join(githubRoot, '.github', 'prompts', 'dude-pack-alpha-ask.prompt.md')), false, 'the dropped prompt is removed');
       assert.deepEqual(readProfile(githubRoot).installed.alpha.source, source);
-      assert.ok(server.of(GITHUB_RAW).every((url) => url.startsWith(`${GITHUB_RAW}/${second}/library/packs/alpha/`)), 'refresh reads only alpha at the new commit');
+      assert.ok(server.of(GITHUB_RAW).every((url) => url.startsWith(`${GITHUB_RAW}/${second}/packs/alpha/`)), 'refresh reads only alpha at the new commit');
       assert.deepEqual(fs.readdirSync(temporary), [], 'refresh removed its acquired pack, stage, and transaction');
       assert.deepEqual(calls, []);
     });
@@ -4116,8 +4201,8 @@ test('T002 an add refuses when its profile basis or a destination changed while 
     try {
       await prepare(root);
       await withAcquisition(server, async ({ calls, temporary }) => {
-        const hold = holdFirst(server, (url) => url.includes('/library/packs/alpha/'));
-        const pending = cmdAdd({ root, library: path.join(root, 'library', 'packs'), name: 'alpha', force: false, source: GITHUB_SOURCE, ref: 'main' });
+        const hold = holdFirst(server, (url) => url.includes('/packs/alpha/'));
+        const pending = cmdAdd({ root, library: path.join(root, 'packs'), name: 'alpha', force: false, source: GITHUB_SOURCE, ref: 'main' });
         await hold.arrived;
         await meanwhile(root);
         const between = mutationSnapshot(root);
@@ -4141,7 +4226,7 @@ test('T002 an add refuses when its profile basis or a destination changed while 
       async () => {},
       async (root) => {
         assert.equal(profileBytes(root), null, 'an absent profile authorized the held add');
-        const first = await cmdAdd({ root, library: path.join(root, 'library', 'packs'), name: 'beta', force: false, source: GITHUB_SOURCE, ref: 'main' });
+        const first = await cmdAdd({ root, library: path.join(root, 'packs'), name: 'beta', force: false, source: GITHUB_SOURCE, ref: 'main' });
         assert.equal(first.ok, true, first.error);
       },
       (result, root, between) => {
@@ -4192,7 +4277,7 @@ test('T002 a refresh refuses when a destination parent became a link while it ac
   fs.writeFileSync(path.join(outside, prompt), outsideBytes);
   const prompts = path.join(root, '.github', 'prompts');
   const server = githubStandIn(catalog.repo);
-  const github = { root, library: path.join(root, 'library', 'packs'), source: GITHUB_SOURCE, ref: 'main' };
+  const github = { root, library: path.join(root, 'packs'), source: GITHUB_SOURCE, ref: 'main' };
   try {
     await withAcquisition(server, async ({ calls, temporary }) => {
       assert.equal((await cmdAdd({ ...github, name: 'alpha', force: false })).ok, true);
@@ -4200,7 +4285,7 @@ test('T002 a refresh refuses when a destination parent became a link while it ac
       // Revision two drops alpha's only prompt, so the refresh removes that destination.
       publishCatalog(catalog.repo, catalogFiles('two'), 'revision two');
 
-      const hold = holdFirst(server, (url) => url.includes('/library/packs/alpha/'));
+      const hold = holdFirst(server, (url) => url.includes('/packs/alpha/'));
       const pending = cmdRefresh({ ...github, name: 'alpha' });
       await hold.arrived;
       // While the pack is acquired, the prompt's parent becomes a link to the outside folder
@@ -4237,7 +4322,7 @@ test('T002 a GitHub list refuses installed flags from a profile that changed whi
   const root = createRoot();
   writePack(root, 'zulu', [packAgent('zulu', 'worker')], { skill: false });
   const server = githubStandIn(catalog.repo);
-  const github = { root, library: path.join(root, 'library', 'packs'), source: GITHUB_SOURCE, ref: 'main' };
+  const github = { root, library: path.join(root, 'packs'), source: GITHUB_SOURCE, ref: 'main' };
   try {
     await withAcquisition(server, async ({ calls, temporary }) => {
       const hold = holdFirst(server, (url) => url.startsWith(`${GITHUB_RAW}/`));
@@ -4278,7 +4363,7 @@ test('T002 a core-only install reads its GitHub upstream by its configured spell
   const server = githubStandIn(catalog.repo);
   try {
     await withAcquisition(server, async ({ calls, temporary }) => {
-      const library = path.join(released, 'library', 'packs');
+      const library = path.join(released, 'packs');
       const listed = await cmdList({ root: released, library });
       assert.equal(listed.ok, true, listed.error);
       assert.equal(listed.result?.origin, `${spelling} @ latest`);
@@ -4298,13 +4383,13 @@ test('T002 a core-only install reads its GitHub upstream by its configured spell
       assert.equal(pinned.ok, true, pinned.error);
       assert.deepEqual(pinned.result.source, { type: 'remote', repository: spelling, requested_ref: catalog.first, resolved_commit: catalog.first });
       assert.deepEqual(server.of(`${GITHUB_API}/commits/`), [`${GITHUB_API}/commits/${catalog.first}`], 'a full commit needs no recheck');
-      assert.ok(server.of(GITHUB_RAW).every((url) => url.startsWith(`${GITHUB_RAW}/${catalog.first}/library/packs/alpha/`)));
+      assert.ok(server.of(GITHUB_RAW).every((url) => url.startsWith(`${GITHUB_RAW}/${catalog.first}/packs/alpha/`)));
       assert.deepEqual(server.of(`${GITHUB_API}/tags?`), []);
       assert.deepEqual(fs.readdirSync(temporary), []);
 
       // A local target stays authoritative for the same ref-only call.
       server.requests.length = 0;
-      const vendoredLibrary = path.join(vendored, 'library', 'packs');
+      const vendoredLibrary = path.join(vendored, 'packs');
       assert.equal((await cmdAdd({ root: vendored, library: vendoredLibrary, name: 'alpha', force: false })).ok, true);
       const localFirst = await cmdPreviewRefresh({ root: vendored, library: vendoredLibrary, name: 'alpha', ref: catalog.first });
       assert.equal(localFirst.ok, true, localFirst.error);
@@ -4326,13 +4411,13 @@ test('T002 GitHub failures, missing or invalid packs, and refused sources and re
   fixtureGit(catalog.repo, 'checkout', '-q', '-b', 'broken');
   publishCatalog(catalog.repo, {
     ...catalogFiles('one'),
-    'library/packs/broken/pack.md': '---\nname: broken\ndescription: "broken pack"\nuse-cases: not-a-list\n---\n# broken\n',
-    'library/packs/broken/agents/dude-pack-broken-worker.agent.md': agentSource({ name: 'Broken Worker' }),
+    'packs/broken/pack.md': '---\nname: broken\ndescription: "broken pack"\nuse-cases: not-a-list\n---\n# broken\n',
+    'packs/broken/agents/dude-pack-broken-worker.agent.md': agentSource({ name: 'Broken Worker' }),
   }, 'invalid pack');
   fixtureGit(catalog.repo, 'checkout', '-q', 'main');
   const root = createRoot();
   const server = githubStandIn(catalog.repo);
-  const github = { root, library: path.join(root, 'library', 'packs'), source: GITHUB_SOURCE, ref: 'main' };
+  const github = { root, library: path.join(root, 'packs'), source: GITHUB_SOURCE, ref: 'main' };
   try {
     await withAcquisition(server, async ({ calls, temporary }) => {
       assert.equal((await cmdAdd({ ...github, name: 'alpha', force: false })).ok, true);
@@ -4369,8 +4454,9 @@ test('T002 GitHub failures, missing or invalid packs, and refused sources and re
 
       await refused('missing ref', () => cmdAdd({ ...github, ref: 'no-such-branch', name: 'beta', force: false }),
         /^failed to fetch source https:\/\/github\.com\/acme\/catalog @ no-such-branch: .*HTTP 422/);
-      await refused('missing pack', () => cmdAdd({ ...github, name: 'omega', force: false }), `pack "omega" not found in source ${GITHUB_SOURCE} @ main`);
-      await refused('folder without a manifest', () => cmdAdd({ ...github, name: 'gamma', force: false }), `pack "gamma" not found in source ${GITHUB_SOURCE} @ main`);
+      await refused('missing pack', () => cmdAdd({ ...github, name: 'omega', force: false }), `pack "omega" not found in source ${GITHUB_SOURCE} @ main at packs`);
+      await refused('folder without a manifest', () => cmdAdd({ ...github, name: 'gamma', force: false }), `pack "gamma" not found in source ${GITHUB_SOURCE} @ main at packs`);
+      await refused('pack only at the former location', () => cmdAdd({ ...github, name: 'legacy', force: false }), `pack "legacy" not found in source ${GITHUB_SOURCE} @ main at packs`);
       await refused('invalid pack', () => cmdAdd({ ...github, ref: 'broken', name: 'broken', force: false }), /^pack "broken" has invalid metadata: .*use-cases/);
       await refused('invalid ref', () => cmdAdd({ ...github, ref: 'a..b', name: 'beta', force: false }),
         'A GitHub pack source ref must be a valid branch, tag or full commit name.', { requests: 0 });
@@ -4398,13 +4484,22 @@ test('T002 --no-fetch, local folders, and a local catalog never contact a GitHub
   const server = githubStandIn(catalog.repo);
   try {
     await withAcquisition(server, async ({ calls, temporary }) => {
-      const releasedLibrary = path.join(released, 'library', 'packs');
-      assert.deepEqual(await cmdList({ root: released, library: releasedLibrary, fetch: false }),
-        { ok: true, code: 0, result: { packs: [], enabled_packs: [], origin: 'local' } });
+      // A released core has no local catalog: without fetching, that is a refusal naming the
+      // folder searched, never an empty list, and the configured upstream is not read.
+      const releasedLibrary = path.join(released, 'packs');
+      const offline = `no pack catalog found at ${releasedLibrary}; --no-fetch does not read the upstream source`;
+      assert.deepEqual(await cmdList({ root: released, library: releasedLibrary, fetch: false }), { ok: false, code: 2, error: offline });
       const offlineAdd = await cmdAdd({ root: released, library: releasedLibrary, name: 'alpha', force: false, fetch: false });
-      assert.match(offlineAdd.error ?? '', /^pack not found in catalog: /);
+      assert.equal(offlineAdd.error, offline);
+      assert.deepEqual(await cmdList({ root: released, fetch: false }), {
+        ok: false, code: 2, error: `no pack catalog found in ${released} at packs; --no-fetch does not read the upstream source`,
+      });
+      assert.deepEqual(await cmdVerify({ root: released }), {
+        ok: false, code: 2, error: `no pack catalog found in ${released} at packs; verify reads only a local catalog`,
+      });
+      assert.equal(exists(releasedLibrary), false, 'a missing catalog is not created');
 
-      const vendoredLibrary = path.join(vendored, 'library', 'packs');
+      const vendoredLibrary = path.join(vendored, 'packs');
       const listed = await cmdList({ root: vendored, library: vendoredLibrary });
       assert.deepEqual([listed.result?.origin, listed.result?.packs.map((pack) => pack.name)], ['local', ['zulu']]);
       assert.equal((await cmdAdd({ root: vendored, library: vendoredLibrary, name: 'zulu', force: false })).ok, true);
@@ -4450,7 +4545,7 @@ test('T001 explicit access reaches only GitHub API requests through a catalog re
   const server = githubStandIn(catalog.repo);
   const sentinel = sentinelToken();
   const ambient = sentinelToken();
-  const github = { root, library: path.join(root, 'library', 'packs'), source: GITHUB_SOURCE, ref: 'main' };
+  const github = { root, library: path.join(root, 'packs'), source: GITHUB_SOURCE, ref: 'main' };
   /** The requests since the last look: API and raw counts, and how many carried which credential. */
   const take = () => {
     const taken = server.calls.splice(0);
@@ -4471,8 +4566,8 @@ test('T001 explicit access reaches only GitHub API requests through a catalog re
       const listed = await resolveCatalogDir({ ...github, fetch: true, access });
       assert.ok('dir' in listed, 'the catalog was read');
       await listed.dispose?.();
-      // The six-request Reload baseline holds with access: the branch twice, the commit and three trees.
-      assert.deepEqual(take(), { api: 6, raw: 2, apiWithAccess: 6, withAnyCredential: 6 });
+      // The five-request Reload baseline holds with access: the branch twice, the commit and two trees.
+      assert.deepEqual(take(), { api: 5, raw: 2, apiWithAccess: 5, withAnyCredential: 5 });
 
       const preview = await cmdPreviewAdd({ ...github, name: 'alpha', access });
       assert.equal(preview.ok, true, preview.error);
@@ -4531,7 +4626,7 @@ test('T001 Compose keeps the closed reason GitHub refused a read for, with no re
   const catalog = createGitHubCatalog();
   const root = createRoot();
   const sentinel = sentinelToken();
-  const github = { root, library: path.join(root, 'library', 'packs'), source: GITHUB_SOURCE, ref: 'main' };
+  const github = { root, library: path.join(root, 'packs'), source: GITHUB_SOURCE, ref: 'main' };
   try {
     // An installed beta gives a refresh something to read.
     await withAcquisition(githubStandIn(catalog.repo), async () => {
@@ -4588,7 +4683,7 @@ test('T002 an other-host clone whose stop is unconfirmed is reported with its ke
   const repository = 'https://git.example.invalid/acme/catalog';
   try {
     await withAcquisition(null, async ({ calls, temporary }) => {
-      const result = await cmdAdd({ root, library: path.join(root, 'library', 'packs'), name: 'alpha', force: false, source: repository, ref: 'main' });
+      const result = await cmdAdd({ root, library: path.join(root, 'packs'), name: 'alpha', force: false, source: repository, ref: 'main' });
       assert.equal(result.ok, false);
       assert.equal(result.code, 2);
       assert.match(result.error ?? '', new RegExp(`^failed to fetch source ${repository.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')} @ main: `
@@ -4622,7 +4717,7 @@ test('T002 Compose guidance describes targeted GitHub reads, other-host clones, 
   assert.ok(catalog, 'the shipped skill must contain the catalog resolution section');
   for (const requirement of [
     'is read over anonymous HTTPS and never cloned, not even after a failure',
-    '`list` downloads only each direct `library/packs/<name>/pack.md` and the tree listings that find them',
+    '`list` downloads only each direct `<name>/pack.md` in the selected folder, or a single pack\'s own `pack.md`, and the tree listings that find them',
     '`add` and `refresh` download only the selected pack\'s complete folder, including nested skill files, scripts, assets, and shipped notices',
     'a branch, tag, or `latest` that moves during the read is refused rather than mixed',
     '**Other hosts**, GitHub Enterprise included, are cloned whole with Git',
@@ -4648,7 +4743,7 @@ test('083 T001 add and remove dry runs write nothing, repeat identically, and ag
       instruction: true,
       prompt: true,
     });
-    const library = path.join(root, 'library', 'packs');
+    const library = path.join(root, 'packs');
     const before = mutationSnapshot(root);
 
     // Act
@@ -4711,11 +4806,11 @@ test('083 T001 a remote add dry run reports the resolved commit its add records,
   const root = createReleasedRoot();
   try {
     writeRemotePack(remote.repo, 'demo', 'v1');
-    const manifestPath = path.join(remote.repo, 'library', 'packs', 'demo', 'pack.md');
+    const manifestPath = path.join(remote.repo, 'packs', 'demo', 'pack.md');
     fs.writeFileSync(manifestPath, fs.readFileSync(manifestPath, 'utf8')
       .replace('---\n# demo v1', 'requires:\n  tools: [dude-fixture-missing-tool]\n---\n# demo v1'));
     const commit = commitRemote(remote.repo, 'v1');
-    const args = { root, library: path.join(root, 'library', 'packs'), name: 'demo', source: remote.source, ref: 'main' };
+    const args = { root, library: path.join(root, 'packs'), name: 'demo', source: remote.source, ref: 'main' };
     const before = mutationSnapshot(root);
 
     const preview = await cmdPreviewAdd(args);
@@ -4745,14 +4840,14 @@ test('083 T001 the add dry run reports each required tool as found or missing on
       fs.writeFileSync(path.join(bin, 'dude-fixture-tool'), '#!/bin/sh\n', { mode: 0o755 });
     }
     fs.writeFileSync(
-      path.join(root, 'library', 'packs', 'demo', 'pack.md'),
+      path.join(root, 'packs', 'demo', 'pack.md'),
       '---\nname: demo\ndescription: "demo fixture pack"\nrequires:\n  tools: [dude-fixture-tool, dude-fixture-missing-tool]\n---\n# demo\n',
     );
     process.env.PATH = `${bin}${path.delimiter}${savedPath ?? ''}`;
     const before = mutationSnapshot(root);
 
     // Act
-    const preview = await cmdPreviewAdd({ root, library: path.join(root, 'library', 'packs'), name: 'demo' });
+    const preview = await cmdPreviewAdd({ root, library: path.join(root, 'packs'), name: 'demo' });
 
     // Assert
     assert.equal(preview.ok, true, preview.error);
@@ -4776,7 +4871,7 @@ test('083 T001 a write gate that says no writes nothing for add or refresh, and 
   const root = scaffold();
   try {
     writePack(root, 'other', [packAgent('other', 'worker')], { skill: false });
-    const library = path.join(root, 'library', 'packs');
+    const library = path.join(root, 'packs');
     const no = async () => false;
 
     // Add: "no" writes nothing.
@@ -4875,7 +4970,7 @@ test('083 T001 source CLI accepts --dry-run for add and remove, and --json print
     const before = mutationSnapshot(root);
     const add = runCompose(root, 'add', 'demo', '--dry-run', '--json');
     assert.equal(add.status, 0, add.stderr);
-    const expected = await cmdPreviewAdd({ root, library: path.join(root, 'library', 'packs'), name: 'demo' });
+    const expected = await cmdPreviewAdd({ root, library: path.join(root, 'packs'), name: 'demo' });
     assert.deepEqual(JSON.parse(add.stdout), { ok: true, ...expected.result });
     const human = runCompose(root, 'add', 'demo', '--dry-run');
     assert.equal(human.status, 0, human.stderr);
@@ -4892,8 +4987,1669 @@ test('083 T001 source CLI accepts --dry-run for add and remove, and --json print
     // Other commands still answer --dry-run with usage, which names the new scope.
     const usage = runCompose(root, 'status', '--dry-run');
     assert.equal(usage.status, 0);
-    assert.match(usage.stdout, /--dry-run {9}preview add, remove, or refresh without writing/);
+    assert.match(usage.stdout, /--dry-run {11}preview add, remove, or refresh without writing/);
   } finally {
     cleanup(root);
+  }
+});
+
+/* ------------------------------------------ 096 T003 configurable pack catalog */
+
+/** A nested catalog folder, as a project might configure it. */
+const NESTED = 'resources/capabilities';
+
+/** @param {Record<string, unknown>} fields */
+const manifestDocument = (fields) => `# Bundle Manifest\n\n\`\`\`json\n${JSON.stringify(fields)}\n\`\`\`\n`;
+
+/** @param {string} directory @param {Record<string, string>} files repository-relative paths */
+function writeTree(directory, files) {
+  for (const [relative, bytes] of Object.entries(files)) {
+    const target = path.join(directory, ...relative.split('/'));
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, bytes);
+  }
+}
+
+/**
+ * One pack's files below `prefix`, whose description and rendered agent say
+ * which catalog it came from, so a read of the wrong folder cannot pass.
+ * @param {string} prefix a catalog folder, or '' for paths inside one
+ * @param {string} name
+ * @param {string} label
+ * @returns {Record<string, string>}
+ */
+function labeledPackFiles(prefix, name, label) {
+  const pack = prefix ? `${prefix}/${name}` : name;
+  return {
+    [`${pack}/pack.md`]: `---\nname: ${name}\ndescription: ${JSON.stringify(`${name} ${label}`)}\n---\n# ${name}\n`,
+    [`${pack}/agents/dude-pack-${name}-worker.agent.md`]: agentSource({ name: `${name} ${label}` }),
+  };
+}
+
+/** @param {string} catalogDir @param {string} name @param {string} label */
+function writeLabeledPack(catalogDir, name, label) {
+  writeTree(catalogDir, labeledPackFiles('', name, label));
+}
+
+/** @param {Awaited<ReturnType<typeof cmdList>>} listed @returns {string[][]} each listed pack's name and description */
+function listedPacks(listed) {
+  assert.equal(listed.ok, true, listed.error);
+  return listed.result.packs.map((/** @type {any} */ { name, description }) => [name, description]);
+}
+
+/** @param {ReturnType<typeof runCompose>} result */
+function cliJson(result) {
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+
+/**
+ * Run `act` while recording every synchronous filesystem call this process makes
+ * on a path under `directories`, as Compose and the shared resolvers read and
+ * write. A catalog that must not be consulted records nothing.
+ * @param {string[]} directories
+ * @param {() => Promise<void>} act
+ * @returns {Promise<string[]>}
+ */
+async function accessesUnder(directories, act) {
+  const watched = directories.map((directory) => path.resolve(directory));
+  /** @type {string[]} */
+  const touched = [];
+  /** @param {unknown} target */
+  const note = (target) => {
+    if (typeof target !== 'string' && !(target instanceof URL)) return;
+    const resolved = path.resolve(target instanceof URL ? fileURLToPath(target) : target);
+    if (watched.some((directory) => resolved === directory || resolved.startsWith(`${directory}${path.sep}`))) touched.push(resolved);
+  };
+  const names = ['accessSync', 'copyFileSync', 'cpSync', 'existsSync', 'lstatSync', 'mkdirSync', 'opendirSync',
+    'readFileSync', 'readdirSync', 'realpathSync', 'renameSync', 'rmSync', 'statSync', 'writeFileSync'];
+  const originals = Object.fromEntries(names.map((name) => [name, /** @type {any} */ (fs)[name]]));
+  for (const name of names) {
+    const original = originals[name];
+    /** @type {any} */
+    const recorded = function (/** @type {any[]} */ ...args) {
+      note(args[0]);
+      if (['copyFileSync', 'cpSync', 'renameSync'].includes(name)) note(args[1]);
+      // @ts-ignore -- forwarded with the caller's receiver
+      return original.apply(this, args);
+    };
+    if (name === 'realpathSync') recorded.native = original.native;
+    /** @type {any} */ (fs)[name] = recorded;
+  }
+  try {
+    await act();
+  } finally {
+    Object.assign(fs, originals);
+  }
+  return touched;
+}
+
+/**
+ * Run a verify and report where it copied files: for each disposable root it
+ * made, every file copied into it, relative to that root, with its source.
+ * @param {() => Promise<any>} verify
+ */
+async function verifyCopies(verify) {
+  const stages = trackStageDirectories();
+  const copyFileSync = fs.copyFileSync;
+  /** @type {Array<{ source: string, destination: string }>} */
+  const copies = [];
+  fs.copyFileSync = (source, destination, ...rest) => {
+    copies.push({ source: path.resolve(String(source)), destination: path.resolve(String(destination)) });
+    return copyFileSync(source, destination, ...rest);
+  };
+  try {
+    const result = await verify();
+    const roots = stages.directories.filter((directory) => path.basename(directory).startsWith('dude-verify-'));
+    const into = roots.map((root) => copies
+      .filter(({ destination }) => destination.startsWith(`${path.resolve(root)}${path.sep}`))
+      .map(({ source, destination }) => ({ source, relative: path.relative(path.resolve(root), destination).split(path.sep).join('/') }))
+      .filter(({ relative }) => !relative.startsWith('.github/') && !relative.startsWith('.dude/')));
+    return { result, roots, into };
+  } finally {
+    fs.copyFileSync = copyFileSync;
+    stages.restore();
+  }
+}
+
+/** The catalog files `verify` must copy for packs `names` at folder `packsPath`. @param {string} packsPath @param {string[]} names */
+const catalogCopiesOf = (packsPath, names) => names
+  .flatMap((name) => Object.keys(labeledPackFiles(packsPath, name, '')))
+  .sort();
+
+test('096 T003 a nested packs_path is the one catalog list, add, refresh, their previews, and verify read; decoys are never touched', async () => {
+  const root = createRoot();
+  try {
+    // Arrange: the configured catalog, and decoys at the default and the former location.
+    writeManifest(root, { packs_path: NESTED });
+    const selected = path.join(root, ...NESTED.split('/'));
+    writeLabeledPack(selected, 'alpha', 'nested');
+    writeLabeledPack(selected, 'bravo', 'nested');
+    for (const decoy of ['packs', 'library/packs']) {
+      writeLabeledPack(path.join(root, ...decoy.split('/')), 'alpha', `decoy at ${decoy}`);
+      writeLabeledPack(path.join(root, ...decoy.split('/')), 'decoy-only', `decoy at ${decoy}`);
+    }
+    const decoysBefore = snapshotTree(root, ['packs', 'library']);
+    const location = { type: 'local', location: fs.realpathSync(selected) };
+
+    // Act: every catalog-dependent operation, given no catalog argument.
+    /** @type {Record<string, any>} */
+    const results = {};
+    const touched = await accessesUnder([path.join(root, 'packs'), path.join(root, 'library')], async () => {
+      results.listed = await cmdList({ root });
+      results.addPreview = await cmdPreviewAdd({ root, name: 'alpha' });
+      results.added = await cmdAdd({ root, name: 'alpha', force: false });
+      writeLabeledPack(selected, 'alpha', 'nested v2');
+      results.refreshPreview = await cmdPreviewRefresh({ root, name: 'alpha' });
+      results.refreshed = await cmdRefresh({ root, name: 'alpha' });
+      results.verify = await verifyCopies(() => cmdVerify({ root }));
+    });
+
+    // Assert: only the configured folder was read, and nothing touched the decoys.
+    assert.deepEqual(touched, [], 'no decoy catalog was read or written');
+    assert.deepEqual(snapshotTree(root, ['packs', 'library']), decoysBefore);
+    assert.deepEqual(listedPacks(results.listed), [['alpha', 'alpha nested'], ['bravo', 'bravo nested']]);
+    assert.equal(results.listed.result.origin, 'local');
+    assert.equal(results.addPreview.ok, true, results.addPreview.error);
+    assert.deepEqual(results.addPreview.result.source, location);
+    assert.equal(results.added.ok, true, results.added.error);
+    assert.equal(results.refreshPreview.ok, true, results.refreshPreview.error);
+    assert.deepEqual(results.refreshPreview.result.source, location);
+    assert.equal(results.refreshed.ok, true, results.refreshed.error);
+    assertInstalledVersion(root, 'alpha', 'nested v2');
+    assert.deepEqual(readProfile(root).installed.alpha.source, location);
+
+    // verify installs each configured pack from a copy of that catalog at the same folder.
+    const { result: verified, roots, into } = results.verify;
+    assert.deepEqual(verified.result.verified.map((/** @type {any} */ entry) => [entry.name, entry.error]), [['alpha', undefined], ['bravo', undefined]]);
+    assert.equal(roots.length, 2);
+    for (const files of into) {
+      assert.deepEqual(files.map((/** @type {any} */ file) => file.relative).sort(), catalogCopiesOf(NESTED, ['alpha', 'bravo']));
+      assert.ok(files.every((/** @type {any} */ file) => file.source.startsWith(`${selected}${path.sep}`)), 'copied from the configured catalog');
+    }
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('096 T003 without packs_path the catalog is packs, and library/packs is never read or used as a fallback', async () => {
+  const root = createRoot();
+  const legacyOnly = createReleasedRoot();
+  try {
+    // A default catalog beside a decoy at the former location.
+    writeLabeledPack(path.join(root, 'packs'), 'alpha', 'default');
+    writeLabeledPack(path.join(root, 'library', 'packs'), 'alpha', 'former');
+    writeLabeledPack(path.join(root, 'library', 'packs'), 'legacy-only', 'former');
+    /** @type {Record<string, any>} */
+    const results = {};
+    const touched = await accessesUnder([path.join(root, 'library')], async () => {
+      results.listed = await cmdList({ root });
+      results.added = await addPack(root, 'alpha');
+      results.verified = await cmdVerify({ root });
+      results.legacy = await cmdAdd({ root, name: 'legacy-only', force: false, fetch: false });
+    });
+    assert.deepEqual(touched, [], 'library/packs was not read');
+    assert.deepEqual(listedPacks(results.listed), [['alpha', 'alpha default']]);
+    assert.equal(results.added.ok, true, results.added.error);
+    assertInstalledVersion(root, 'alpha', 'default');
+    assert.deepEqual(readProfile(root).installed.alpha.source, { type: 'local', location: fs.realpathSync(path.join(root, 'packs')) });
+    assert.deepEqual(results.verified.result.verified.map((/** @type {any} */ entry) => [entry.name, entry.error]), [['alpha', undefined]]);
+    assert.equal(results.legacy.error, `pack not found in catalog: ${path.join(root, 'packs', 'legacy-only').replace(/\\/g, '/')}`);
+
+    // Only library/packs exists and no upstream is configured: every operation names the folder it searched.
+    writeLabeledPack(path.join(legacyOnly, 'library', 'packs'), 'alpha', 'former');
+    const before = mutationSnapshot(legacyOnly);
+    const formerBefore = snapshotTree(legacyOnly, ['library']);
+    const missing = `no pack catalog found in ${legacyOnly} at packs`;
+    const noUpstream = 'and no upstream source is configured (seed .dude/metadata/bundle-manifest.md or pass --source)';
+    assert.deepEqual(await cmdList({ root: legacyOnly }), { ok: false, code: 2, error: `${missing} ${noUpstream}` });
+    assert.deepEqual(await cmdList({ root: legacyOnly, fetch: false }),
+      { ok: false, code: 2, error: `${missing}; --no-fetch does not read the upstream source` });
+    assert.deepEqual(await cmdAdd({ root: legacyOnly, name: 'alpha', force: false }),
+      { ok: false, code: 2, mutation: 'none', error: `${missing} ${noUpstream}` });
+    assert.deepEqual(await cmdVerify({ root: legacyOnly }), { ok: false, code: 2, error: `${missing}; verify reads only a local catalog` });
+    const cliList = runCompose(legacyOnly, 'list');
+    assert.deepEqual([cliList.status, cliList.stdout, cliList.stderr], [2, '', `[FAIL] ${missing} ${noUpstream}\n`]);
+    const cliVerify = runCompose(legacyOnly, 'verify', '--json');
+    assert.equal(cliVerify.status, 2);
+    assert.deepEqual(JSON.parse(cliVerify.stdout), { ok: false, error: `${missing}; verify reads only a local catalog` });
+    assertMutationUnchanged(legacyOnly, before);
+    assert.deepEqual(snapshotTree(legacyOnly, ['library']), formerBefore);
+    assert.equal(exists(path.join(legacyOnly, 'packs')), false, 'a missing catalog is not created');
+  } finally {
+    cleanup(root);
+    cleanup(legacyOnly);
+  }
+});
+
+test('096 T003 --packs-path selects another folder for one invocation, from the CLI and the API alike, and is never saved', async () => {
+  const root = createRoot();
+  try {
+    writeManifest(root, { packs_path: NESTED });
+    const configured = path.join(root, ...NESTED.split('/'));
+    const override = path.join(root, 'alt', 'catalog');
+    writeLabeledPack(configured, 'alpha', 'configured');
+    writeLabeledPack(override, 'alpha', 'override');
+    writeLabeledPack(override, 'charlie', 'override');
+    const manifest = manifestBytes(root);
+    const location = { type: 'local', location: fs.realpathSync(override) };
+
+    // list: the option and the flag select the override; without either, the setting applies.
+    assert.deepEqual(listedPacks(await cmdList({ root, packsPath: 'alt/catalog' })), [['alpha', 'alpha override'], ['charlie', 'charlie override']]);
+    assert.deepEqual(cliJson(runCompose(root, 'list', '--packs-path', 'alt/catalog', '--json')).packs.map((/** @type {any} */ pack) => pack.description),
+      ['alpha override', 'charlie override']);
+    assert.deepEqual(cliJson(runCompose(root, 'list', '--json')).packs.map((/** @type {any} */ pack) => pack.description), ['alpha configured']);
+
+    // add: its preview and the add read the override, in either spelling of the path.
+    assert.deepEqual(cliJson(runCompose(root, 'add', 'alpha', '--dry-run', '--packs-path', 'alt/catalog', '--json')).source, location);
+    assert.equal(cliJson(runCompose(root, 'add', 'alpha', '--packs-path', './alt/catalog/', '--json')).added, 'alpha');
+    assertInstalledVersion(root, 'alpha', 'override');
+    assert.deepEqual(readProfile(root).installed.alpha.source, location);
+
+    // refresh: its preview and the refresh read the override; without it, the configured folder.
+    writeLabeledPack(override, 'alpha', 'override v2');
+    assert.deepEqual(cliJson(runCompose(root, 'refresh', 'alpha', '--dry-run', '--packs-path', 'alt/catalog', '--json')).source, location);
+    assertInstalledVersion(root, 'alpha', 'override');
+    cliJson(runCompose(root, 'refresh', 'alpha', '--packs-path', 'alt/catalog', '--json'));
+    assertInstalledVersion(root, 'alpha', 'override v2');
+    const preview = await cmdPreviewRefresh({ root, name: 'alpha', packsPath: 'alt/catalog' });
+    assert.deepEqual(preview.result?.source, location);
+    cliJson(runCompose(root, 'refresh', 'alpha', '--json'));
+    assertInstalledVersion(root, 'alpha', 'configured');
+    assert.deepEqual(readProfile(root).installed.alpha.source, { type: 'local', location: fs.realpathSync(configured) });
+
+    // verify: the override's packs, through the option and the flag, copied at the override's folder.
+    const viaApi = await verifyCopies(() => cmdVerify({ root, packsPath: 'alt/catalog' }));
+    assert.deepEqual(viaApi.result.result.verified.map((/** @type {any} */ entry) => [entry.name, entry.error]), [['alpha', undefined], ['charlie', undefined]]);
+    for (const files of viaApi.into) assert.deepEqual(files.map((/** @type {any} */ file) => file.relative).sort(), catalogCopiesOf('alt/catalog', ['alpha', 'charlie']));
+    const viaCli = runCompose(root, 'verify', '--packs-path', 'alt/catalog', '--json');
+    assert.deepEqual(JSON.parse(viaCli.stdout).verified.map((/** @type {any} */ entry) => entry.name), ['alpha', 'charlie'], viaCli.stderr);
+
+    assert.deepEqual(manifestBytes(root), manifest, 'no invocation saved its catalog path');
+    assert.deepEqual(cliJson(runCompose(root, 'list', '--json')).packs.map((/** @type {any} */ pack) => pack.description), ['alpha configured']);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('096 T003 an invalid or unreadable catalog setting is refused before any catalog read or change, even with an override, while status and remove still work', async () => {
+  const root = scaffold();
+  try {
+    assert.equal((await addPack(root, 'demo')).ok, true);
+    writeLabeledPack(path.join(root, 'packs'), 'other', 'default');
+    const manifestPath = path.join(root, '.dude', 'metadata', 'bundle-manifest.md');
+    const cases = [
+      ['an empty value', manifestDocument({ packs_path: '' }), /packs_path must not be empty$/],
+      ['a blank value', manifestDocument({ packs_path: '   ' }), /packs_path must not be empty$/],
+      ['a number', manifestDocument({ packs_path: 7 }), /packs_path must be a string$/],
+      ['a list', manifestDocument({ packs_path: ['packs'] }), /packs_path must be a string$/],
+      ['an absolute path', manifestDocument({ packs_path: '/srv/packs' }), /packs_path must be relative to the repository root/],
+      ['a drive path', manifestDocument({ packs_path: 'C:/packs' }), /packs_path must be relative to the repository root/],
+      ['a URL', manifestDocument({ packs_path: 'https://example.com/packs' }), /packs_path must name a folder in the repository, not a URL/],
+      ['a remote address', manifestDocument({ packs_path: 'git@example.com:acme/packs' }), /packs_path must name a folder in the repository, not a URL/],
+      ['a parent traversal', manifestDocument({ packs_path: 'packs/../../outside' }), /packs_path must not contain a parent-traversal/],
+      ['no JSON block', '# Bundle Manifest\n\nNo settings here.\n', /has no fenced JSON block to read packs_path from$/],
+      ['malformed JSON', '# Bundle Manifest\n\n```json\n{ "packs_path": \n```\n', /JSON is malformed, so packs_path cannot be read$/],
+    ];
+    for (const [label, document, expected] of cases) {
+      fs.writeFileSync(manifestPath, /** @type {string} */ (document));
+      const before = mutationSnapshot(root);
+      const stages = trackStageDirectories();
+      /** @type {any[]} */
+      const results = [];
+      let touched;
+      try {
+        touched = await accessesUnder([path.join(root, 'packs')], async () => {
+          // An explicit override does not stand in for a setting that cannot be used.
+          for (const given of [{}, { packsPath: 'packs' }]) {
+            results.push(
+              await cmdList({ root, ...given }),
+              await cmdPreviewAdd({ root, name: 'other', ...given }),
+              await cmdAdd({ root, name: 'other', force: false, ...given }),
+              await cmdPreviewRefresh({ root, name: 'demo', ...given }),
+              await cmdRefresh({ root, name: 'demo', ...given }),
+              await cmdVerify({ root, ...given }),
+              await resolveCatalogDir({ root, fetch: false, ...given }),
+            );
+          }
+        });
+      } finally {
+        stages.restore();
+      }
+      for (const result of results) {
+        assert.equal(result.ok ?? false, false, String(label));
+        assert.match(result.error, /** @type {RegExp} */ (expected), String(label));
+        if ('code' in result) assert.equal(result.code, 2, String(label));
+        if ('mutation' in result) assert.equal(result.mutation, 'none', String(label));
+      }
+      assert.deepEqual(touched, [], `${label}: the catalog was not read`);
+      assert.deepEqual(stages.directories, [], `${label}: nothing was staged`);
+      assertMutationUnchanged(root, before);
+      // The catalog-free commands do not read the setting.
+      assert.equal(cmdStatus({ root }).ok, true, String(label));
+      assert.equal(cmdPreviewRemove({ root, name: 'demo' }).ok, true, String(label));
+    }
+    for (const args of [['status', '--json'], ['remove', 'demo', '--dry-run', '--json']]) {
+      assert.equal(runCompose(root, ...args).status, 0, args.join(' '));
+    }
+    const removed = cmdRemove({ root, name: 'demo' });
+    assert.equal(removed.ok, true, removed.error);
+    assertNoPackLeftovers(root, 'demo');
+
+    // An invalid catalog path argument is a usage error, before the catalog or the profile is read.
+    fs.writeFileSync(manifestPath, manifestDocument({ packs_path: 'packs' }));
+    const before = mutationSnapshot(root);
+    for (const packsPath of ['', '../packs', '/srv/packs', 'https://example.com/packs', 7]) {
+      const given = { packsPath: /** @type {any} */ (packsPath) };
+      /** @type {any[]} */
+      let results = [];
+      const touched = await accessesUnder([path.join(root, 'packs')], async () => {
+        results = [
+          await cmdList({ root, ...given }),
+          await cmdPreviewAdd({ root, name: 'other', ...given }),
+          await cmdAdd({ root, name: 'other', force: false, ...given }),
+          await cmdRefresh({ root, name: 'other', ...given }),
+          await cmdVerify({ root, ...given }),
+        ];
+      });
+      for (const result of results) assert.deepEqual([result.ok, result.code, /^packsPath must /.test(result.error)], [false, 1, true], String(packsPath));
+      assert.match((await resolveCatalogDir({ root, fetch: false, ...given })).error, /^packsPath must /);
+      assert.deepEqual(touched, []);
+    }
+    for (const [args, error] of [
+      [['list', '--packs-path', '../packs'], "--packs-path must not contain a parent-traversal ('..') component"],
+      [['add', 'other', '--packs-path', '/srv/packs'], '--packs-path must be relative to the repository root, not an absolute or drive-qualified path'],
+      [['verify', '--packs-path', 'https://example.com/packs'], '--packs-path must name a folder in the repository, not a URL or remote address'],
+      [['refresh', 'other', '--packs-path', ''], '--packs-path must not be empty'],
+      [['list', '--packs-path'], '--packs-path requires a path'],
+      [['list', '--packs-path', '--no-fetch'], '--packs-path requires a path'],
+      [['list', '--packs-path', 'packs', '--packs-path', 'packs'], '--packs-path may be specified only once'],
+      [['add', 'other', '--packs-path=packs'], '--packs-path requires a separate path'],
+      [['status', '--packs-path', 'packs'], '--packs-path is only supported by list, add, refresh, and verify'],
+      [['remove', 'other', '--packs-path', 'packs'], '--packs-path is only supported by list, add, refresh, and verify'],
+    ]) {
+      const result = runCompose(root, ...args);
+      assert.deepEqual([result.status, result.stdout, result.stderr], [1, '', `[FAIL] ${error}\n`], /** @type {string[]} */ (args).join(' '));
+    }
+    assertMutationUnchanged(root, before);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('096 T003 a missing local catalog is refused with the folder searched, an empty one lists and verifies no packs, and neither is created', async () => {
+  const empty = createRoot();
+  const missing = createReleasedRoot();
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-elsewhere-'));
+  try {
+    const noUpstream = 'and no upstream source is configured (seed .dude/metadata/bundle-manifest.md or pass --source)';
+    // Empty: an existing catalog folder with no packs is an empty list and an empty verify.
+    const emptyList = { ok: true, code: 0, result: { packs: [], enabled_packs: [], origin: 'local' } };
+    assert.deepEqual(await cmdList({ root: empty, fetch: false }), emptyList);
+    assert.deepEqual(await cmdList({ root: empty }), emptyList);
+    assert.deepEqual(await cmdVerify({ root: empty }), { ok: true, code: 0, result: { verified: [], profile: { status: 'absent' } } });
+    for (const command of ['list', 'verify']) {
+      const result = runCompose(empty, command);
+      assert.deepEqual([result.status, result.stdout, result.stderr], [0, 'No packs available in the catalog.\n', ''], command);
+    }
+    assert.equal((await cmdAdd({ root: empty, name: 'alpha', force: false, fetch: false })).error,
+      `pack not found in catalog: ${path.join(empty, 'packs', 'alpha').replace(/\\/g, '/')}`);
+    assert.equal((await cmdAdd({ root: empty, name: 'alpha', force: false })).error,
+      `pack "alpha" is not in the local catalog in ${empty} at packs ${noUpstream}`);
+
+    // Missing: no catalog folder at all is refused, never answered as empty.
+    const before = mutationSnapshot(missing);
+    const absent = `no pack catalog found in ${missing} at packs`;
+    assert.deepEqual(await cmdList({ root: missing, fetch: false }), { ok: false, code: 2, error: `${absent}; --no-fetch does not read the upstream source` });
+    assert.deepEqual(await cmdList({ root: missing }), { ok: false, code: 2, error: `${absent} ${noUpstream}` });
+    assert.deepEqual(await cmdVerify({ root: missing }), { ok: false, code: 2, error: `${absent}; verify reads only a local catalog` });
+    assert.equal((await cmdAdd({ root: missing, name: 'alpha', force: false, fetch: false })).error, `${absent}; --no-fetch does not read the upstream source`);
+    for (const [command, error] of [['list', `${absent} ${noUpstream}`], ['verify', `${absent}; verify reads only a local catalog`]]) {
+      const result = runCompose(missing, command);
+      assert.deepEqual([result.status, result.stdout, result.stderr], [2, '', `[FAIL] ${error}\n`], command);
+    }
+    assertMutationUnchanged(missing, before);
+    assert.equal(exists(path.join(missing, 'packs')), false, 'a missing catalog is not created');
+
+    // A missing explicit --library is named as given.
+    const library = path.join(elsewhere, 'absent');
+    assert.deepEqual(await cmdList({ root: empty, library, fetch: false }),
+      { ok: false, code: 2, error: `no pack catalog found at ${library}; --no-fetch does not read the upstream source` });
+    assert.deepEqual(await cmdVerify({ root: empty, library }), { ok: false, code: 2, error: `no pack catalog found at ${library}; verify reads only a local catalog` });
+    const cli = runCompose(empty, 'verify', '--library', library);
+    assert.deepEqual([cli.status, cli.stderr], [2, `[FAIL] no pack catalog found at ${library}; verify reads only a local catalog\n`]);
+    assert.equal(exists(library), false);
+  } finally {
+    cleanup(empty);
+    cleanup(missing);
+    cleanup(elsewhere);
+  }
+});
+
+test('096 T003 --library replaces only the local candidate: read in place, copied by verify into the selected folder, and ignored beside an explicit source', async () => {
+  const root = createRoot();
+  const external = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-external-'));
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-folder-'));
+  try {
+    writeManifest(root, { packs_path: NESTED });
+    writeLabeledPack(path.join(root, ...NESTED.split('/')), 'alpha', 'configured');
+    writeLabeledPack(path.join(root, 'library', 'packs'), 'alpha', 'former');
+    const library = path.join(external, 'catalog');
+    writeLabeledPack(library, 'alpha', 'library');
+    writeLabeledPack(library, 'delta', 'library');
+    writeLabeledPack(path.join(folder, ...NESTED.split('/')), 'alpha', 'folder');
+    const location = { type: 'local', location: fs.realpathSync(library) };
+
+    assert.deepEqual(listedPacks(await cmdList({ root, library })), [['alpha', 'alpha library'], ['delta', 'delta library']]);
+    assert.deepEqual(cliJson(runCompose(root, 'list', '--library', library, '--json')).packs.map((/** @type {any} */ pack) => pack.description),
+      ['alpha library', 'delta library']);
+    assert.deepEqual((await cmdPreviewAdd({ root, library, name: 'alpha' })).result?.source, location);
+    assert.equal((await cmdAdd({ root, library, name: 'alpha', force: false })).ok, true);
+    assertInstalledVersion(root, 'alpha', 'library');
+    assert.deepEqual(readProfile(root).installed.alpha.source, location);
+
+    // verify copies the explicit library, not library/ or the configured folder, to the selected folder of each disposable root.
+    const copied = await verifyCopies(() => cmdVerify({ root, library }));
+    assert.deepEqual(copied.result.result.verified.map((/** @type {any} */ entry) => [entry.name, entry.error]), [['alpha', undefined], ['delta', undefined]]);
+    assert.equal(copied.roots.length, 2);
+    for (const files of copied.into) {
+      assert.deepEqual(files.map((/** @type {any} */ file) => file.relative).sort(), catalogCopiesOf(NESTED, ['alpha', 'delta']));
+      assert.ok(files.every((/** @type {any} */ file) => file.source.startsWith(`${fs.realpathSync(library)}${path.sep}`)), 'copied from the explicit library, at its real location');
+    }
+
+    // Beside an explicit source, --library is not consulted: the source's configured folder is read.
+    assert.deepEqual(listedPacks(await cmdList({ root, library, source: folder })), [['alpha', 'alpha folder']]);
+  } finally {
+    cleanup(root);
+    cleanup(external);
+    cleanup(folder);
+  }
+});
+
+/**
+ * A bundle whose packs verify cleanly: the engine skill lint expects, and a
+ * manifest selecting the nested catalog folder.
+ * @param {string} root
+ */
+function writeVerifiableBundle(root) {
+  fs.writeFileSync(packagedPath(root, 'SKILL.md'), '---\nname: dude-engine\ndescription: fixture engine\n---\n# Engine\n');
+  writeManifest(root, { source_repo: 'https://example.invalid/dude', source_ref: 'main', packs_path: NESTED });
+}
+
+/**
+ * One skill-only pack's files below `prefix`, which lint passes once installed.
+ * @param {string} prefix a catalog folder, or '' for paths inside one
+ * @param {string} name
+ * @returns {Record<string, string>}
+ */
+function skillPackFiles(prefix, name) {
+  const pack = prefix ? `${prefix}/${name}` : name;
+  return {
+    [`${pack}/pack.md`]: `---\nname: ${name}\ndescription: ${JSON.stringify(`${name} fixture pack`)}\n---\n# ${name}\n`,
+    [`${pack}/skills/dude-pack-${name}-helper/SKILL.md`]: `---\nname: dude-pack-${name}-helper\ndescription: "fixture helper"\n---\n# Helper\n`,
+  };
+}
+
+test('096 T003 verify reads a linked explicit --library from its real folder, as that folder verifies, while a linked configured folder stays refused', { skip: process.platform === 'win32' }, async () => {
+  const root = createRoot();
+  const external = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-external-'));
+  try {
+    writeVerifiableBundle(root);
+    const library = path.join(external, 'catalog');
+    writeTree(library, { ...skillPackFiles('', 'alpha'), ...skillPackFiles('', 'delta') });
+    const link = path.join(external, 'linked-catalog');
+    fs.symlinkSync(library, link, 'dir');
+    // The same folder, linked where the setting selects the catalog.
+    fs.mkdirSync(path.join(root, 'resources'));
+    fs.symlinkSync(library, path.join(root, ...NESTED.split('/')), 'dir');
+    const before = mutationSnapshot(root);
+
+    // API: the link verifies exactly as its real folder does, copied from that folder.
+    const real = await cmdVerify({ root, library });
+    assert.equal(real.ok, true, JSON.stringify(real));
+    assert.deepEqual(real.result.verified.map((/** @type {any} */ entry) => [entry.name, entry.failures, entry.error]), [['alpha', 0, undefined], ['delta', 0, undefined]]);
+    const linked = await verifyCopies(() => cmdVerify({ root, library: link }));
+    assert.deepEqual(linked.result, real);
+    assert.equal(linked.roots.length, 2);
+    const copiedFiles = Object.keys({ ...skillPackFiles(NESTED, 'alpha'), ...skillPackFiles(NESTED, 'delta') }).sort();
+    for (const files of linked.into) {
+      assert.deepEqual(files.map((/** @type {any} */ file) => file.relative).sort(), copiedFiles);
+      assert.ok(files.every((/** @type {any} */ file) => file.source.startsWith(`${fs.realpathSync(library)}${path.sep}`)), 'copied from the real folder');
+    }
+    assertNoSurvivingStageDirectories(linked.roots);
+
+    // CLI: the same answer and exit status as the real folder, in both output forms.
+    for (const json of [['--json'], []]) {
+      const viaLink = runCompose(root, 'verify', '--library', link, ...json);
+      const viaReal = runCompose(root, 'verify', '--library', library, ...json);
+      assert.deepEqual([viaLink.status, viaLink.stdout, viaLink.stderr], [viaReal.status, viaReal.stdout, viaReal.stderr], json.join(' '));
+      assert.equal(viaLink.status, 0, viaLink.stderr);
+    }
+
+    // Only an explicit directory is followed: the configured folder through the same link is refused.
+    assert.deepEqual(await cmdVerify({ root }), {
+      ok: false,
+      code: 2,
+      error: `cannot read the pack catalog in ${root} at ${NESTED}: unsafe mutation target '${NESTED}' contains symbolic link '${NESTED}'`,
+    });
+    assertMutationUnchanged(root, before);
+  } finally {
+    cleanup(root);
+    cleanup(external);
+  }
+});
+
+test('096 T003 verify refuses a link inside the catalog or the copied bundle as an operation error and removes its throwaway roots', { skip: process.platform === 'win32' }, async () => {
+  const root = createRoot();
+  const external = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-external-'));
+  // The CLI's temporary folder, so its throwaway roots can be counted.
+  const cliTemporary = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-cli-tmp-'));
+  try {
+    writeVerifiableBundle(root);
+    const outside = path.join(external, 'outside.agent.md');
+    fs.writeFileSync(outside, 'outside\n');
+    const library = path.join(external, 'catalog');
+    const configured = path.join(root, ...NESTED.split('/'));
+    const inner = path.join('bravo', 'agents', 'dude-pack-bravo-linked.agent.md');
+    for (const catalog of [library, configured]) {
+      writeLabeledPack(catalog, 'alpha', 'clean');
+      writeLabeledPack(catalog, 'bravo', 'with a link');
+      fs.symlinkSync(outside, path.join(catalog, inner));
+    }
+    const link = path.join(external, 'linked-catalog');
+    fs.symlinkSync(library, link, 'dir');
+    const refusal = (/** @type {string} */ entry) => `verify cannot copy the bundle and its catalog into a throwaway root: refusing to copy symbolic link: ${entry}`;
+    const fromLibrary = refusal(path.join(fs.realpathSync(library), inner));
+    const fromConfigured = refusal(path.join(configured, inner));
+    /** @param {...string} args */
+    const runCli = (...args) => spawnSync(
+      process.execPath,
+      [COMPOSE_SOURCE, '--root', root, 'verify', ...args],
+      { encoding: 'utf8', env: { ...process.env, TMPDIR: cliTemporary } },
+    );
+    let before = mutationSnapshot(root);
+
+    // API: the explicit library as given or through a link, and the configured folder, refuse the link inside.
+    const stages = trackStageDirectories();
+    try {
+      assert.deepEqual(await cmdVerify({ root, library }), { ok: false, code: 2, error: fromLibrary });
+      assert.deepEqual(await cmdVerify({ root, library: link }), { ok: false, code: 2, error: fromLibrary });
+      assert.deepEqual(await cmdVerify({ root }), { ok: false, code: 2, error: fromConfigured });
+    } finally {
+      stages.restore();
+    }
+    // Every pack's copy would meet the link, so each verify stops at its first throwaway root.
+    assert.equal(stages.directories.length, 3);
+    assertNoSurvivingStageDirectories(stages.directories);
+
+    // CLI: an operation error (exit 2) in both output forms, never an uncaught failure.
+    const plain = runCli('--library', link);
+    assert.deepEqual([plain.status, plain.stdout, plain.stderr], [2, '', `[FAIL] ${fromLibrary}\n`]);
+    const json = runCli('--library', link, '--json');
+    assert.deepEqual([json.status, json.stderr], [2, '']);
+    assert.deepEqual(JSON.parse(json.stdout), { ok: false, error: fromLibrary });
+    const configuredCli = runCli();
+    assert.deepEqual([configuredCli.status, configuredCli.stdout, configuredCli.stderr], [2, '', `[FAIL] ${fromConfigured}\n`]);
+    assert.deepEqual(fs.readdirSync(cliTemporary), [], 'the CLI removed its throwaway roots');
+    assertMutationUnchanged(root, before);
+
+    // A link in the bundle each throwaway root copies is refused the same way, before the catalog is copied.
+    const bundleLink = path.join(root, '.github', 'skills', 'linked-skill');
+    fs.symlinkSync(external, bundleLink, 'dir');
+    before = mutationSnapshot(root);
+    const fromBundle = refusal(bundleLink);
+    const bundleStages = trackStageDirectories();
+    try {
+      assert.deepEqual(await cmdVerify({ root, library: link }), { ok: false, code: 2, error: fromBundle });
+    } finally {
+      bundleStages.restore();
+    }
+    assert.equal(bundleStages.directories.length, 1);
+    assertNoSurvivingStageDirectories(bundleStages.directories);
+    const bundleCli = runCli('--library', link);
+    assert.deepEqual([bundleCli.status, bundleCli.stdout, bundleCli.stderr], [2, '', `[FAIL] ${fromBundle}\n`]);
+    assert.deepEqual(fs.readdirSync(cliTemporary), [], 'the CLI removed its throwaway roots');
+    assertMutationUnchanged(root, before);
+  } finally {
+    cleanup(root);
+    cleanup(external);
+    cleanup(cliTemporary);
+  }
+});
+
+/**
+ * A source's layout: its own manifest names another folder, which must never be
+ * consulted, and each candidate folder holds a distinguishable alpha.
+ */
+const SOURCE_LAYOUT = Object.freeze({
+  '.dude/metadata/bundle-manifest.md': manifestDocument({ source_repo: 'https://github.com/acme/elsewhere', packs_path: 'their/catalog' }),
+  ...labeledPackFiles('their/catalog', 'alpha', 'their setting'),
+  ...labeledPackFiles(NESTED, 'alpha', 'source nested'),
+  ...labeledPackFiles('packs', 'alpha', 'source default'),
+  ...labeledPackFiles('alt/catalog', 'alpha', 'source alt'),
+  ...labeledPackFiles('library/packs', 'alpha', 'source former'),
+});
+
+test('096 T003 an explicit local folder or clone source is exclusive, read at --packs-path or the project setting, never at its own setting', async () => {
+  // These programmatic calls name no custom intent, so an explicit source is a built-in
+  // root, as a caller pinned to the upstream reads it; custom sources are the T014 cases.
+  const root = createRoot();
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-source-'));
+  const remote = createRemoteCatalog();
+  try {
+    writeManifest(root, { packs_path: NESTED });
+    writeLabeledPack(path.join(root, ...NESTED.split('/')), 'alpha', 'local');
+    writeTree(folder, SOURCE_LAYOUT);
+    writeTree(remote.repo, SOURCE_LAYOUT);
+    const commit = commitRemote(remote.repo, 'publish every candidate folder');
+    for (const [kind, source, display, identity] of [
+      ['folder', folder, folder, { type: 'local', location: fs.realpathSync(folder) }],
+      ['clone', remote.source, `${remote.source} @ main`, { type: 'remote', repository: remote.source, requested_ref: 'main', resolved_commit: commit }],
+    ]) {
+      const explicit = { root, source: /** @type {string} */ (source), ref: 'main' };
+      // The project's setting applies beneath the source; neither the local catalog nor the source's own setting is read.
+      assert.deepEqual(listedPacks(await cmdList(explicit)), [['alpha', 'alpha source nested']], String(kind));
+      // An explicit catalog path selects another folder of the same source.
+      assert.deepEqual(listedPacks(await cmdList({ ...explicit, packsPath: 'alt/catalog' })), [['alpha', 'alpha source alt']], String(kind));
+      const preview = await cmdPreviewAdd({ ...explicit, name: 'alpha', packsPath: 'alt/catalog' });
+      assert.deepEqual(preview.result?.source, identity, String(kind));
+      assert.equal((await cmdAdd({ ...explicit, name: 'alpha', force: false, packsPath: 'alt/catalog' })).ok, true, String(kind));
+      assertInstalledVersion(root, 'alpha', 'source alt');
+      assert.deepEqual(readProfile(root).installed.alpha.source, identity, String(kind));
+      assert.equal((await cmdRefresh({ ...explicit, name: 'alpha' })).ok, true, String(kind));
+      assertInstalledVersion(root, 'alpha', 'source nested');
+
+      // A folder the source lacks is refused with the source and the path, and nothing else is tried.
+      const before = mutationSnapshot(root);
+      const absent = `no pack catalog found in ${display} at nowhere`;
+      assert.deepEqual(await cmdList({ ...explicit, packsPath: 'nowhere' }), { ok: false, code: 2, error: absent }, String(kind));
+      assert.deepEqual(await cmdPreviewRefresh({ ...explicit, name: 'alpha', packsPath: 'nowhere' }), { ok: false, code: 2, mutation: 'none', error: absent });
+      assert.deepEqual(await cmdRefresh({ ...explicit, name: 'alpha', packsPath: 'nowhere' }), { ok: false, code: 2, mutation: 'none', error: absent });
+      assertMutationUnchanged(root, before);
+      assert.equal(cmdRemove({ root, name: 'alpha' }).ok, true);
+    }
+
+    // With no packs_path in the project, packs is read beneath an explicit source, still not the source's own setting.
+    writeManifest(root, {});
+    for (const source of [folder, remote.source]) {
+      assert.deepEqual(listedPacks(await cmdList({ root, source, ref: 'main' })), [['alpha', 'alpha source default']], source);
+    }
+    // The command line reads a custom --source, and an explicit --packs-path names a folder below it.
+    assert.deepEqual(cliJson(runCompose(root, 'list', '--source', folder, '--packs-path', 'their/catalog', '--json')).packs
+      .map((/** @type {any} */ pack) => pack.description), ['alpha their setting'], 'only an explicit path selects the folder the source names for itself');
+  } finally {
+    cleanup(root);
+    cleanup(folder);
+    cleanup(remote.parent);
+  }
+});
+
+test('096 T003 an explicit GitHub source walks one tree per segment to the selected folder, reads only it, and never its own settings', async () => {
+  // A built-in explicit source, as in the test above; T014 covers GitHub folder URLs.
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-github-layout-'));
+  const repo = path.join(parent, 'catalog');
+  fs.mkdirSync(repo);
+  fixtureGit(repo, 'init', '-q', '-b', 'main');
+  const commit = publishCatalog(repo, SOURCE_LAYOUT, 'every candidate folder');
+  const root = createRoot();
+  writeManifest(root, { packs_path: NESTED });
+  writeLabeledPack(path.join(root, ...NESTED.split('/')), 'alpha', 'local');
+  const server = githubStandIn(repo);
+  const tree = (/** @type {string} */ spec) => fixtureGit(repo, 'rev-parse', `${commit}${spec}`);
+  try {
+    await withAcquisition(server, async ({ calls, temporary }) => {
+      const github = { root, source: GITHUB_SOURCE, ref: 'main' };
+      const listed = await cmdList(github);
+      assert.deepEqual(listedPacks(listed), [['alpha', 'alpha source nested']]);
+      assert.equal(listed.result.origin, `${GITHUB_SOURCE} @ main`);
+      assert.deepEqual(server.of(`${GITHUB_API}/git/trees/`), [
+        `${GITHUB_API}/git/trees/${tree('^{tree}')}`,
+        `${GITHUB_API}/git/trees/${tree(':resources')}`,
+        `${GITHUB_API}/git/trees/${tree(`:${NESTED}`)}?recursive=1`,
+      ], 'one tree per path segment, then one listing of the selected folder');
+      assert.deepEqual(server.of(GITHUB_RAW), [`${GITHUB_RAW}/${commit}/${NESTED}/alpha/pack.md`]);
+
+      // The catalog root and the selected folder Compose returns for a containment check.
+      const resolved = await resolveCatalogDir({ ...github, fetch: true, packsPath: 'alt/catalog' });
+      assert.ok('dir' in resolved, resolved.error);
+      assert.equal(resolved.packsPath, 'alt/catalog');
+      assert.equal(resolved.dir, path.join(resolved.sourceRoot, 'alt', 'catalog'));
+      assert.deepEqual(fs.readdirSync(resolved.dir), ['alpha']);
+      await resolved.dispose?.();
+
+      const mark = server.requests.length;
+      assert.equal((await cmdAdd({ ...github, name: 'alpha', force: false, packsPath: 'alt/catalog' })).ok, true);
+      assertInstalledVersion(root, 'alpha', 'source alt');
+      const raw = server.requests.slice(mark).filter((url) => url.startsWith(GITHUB_RAW));
+      assert.deepEqual(raw.sort(), Object.keys(labeledPackFiles('alt/catalog', 'alpha', '')).map((file) => `${GITHUB_RAW}/${commit}/${file}`).sort());
+
+      const before = mutationSnapshot(root);
+      const absent = `no pack catalog found in ${GITHUB_SOURCE} @ main at nowhere`;
+      assert.deepEqual(await cmdList({ ...github, packsPath: 'nowhere' }), { ok: false, code: 2, error: absent });
+      assert.deepEqual(await cmdPreviewRefresh({ ...github, name: 'alpha', packsPath: 'nowhere' }), { ok: false, code: 2, mutation: 'none', error: absent });
+      assertMutationUnchanged(root, before);
+
+      // No request reached the source's own manifest or the folder it names for itself.
+      const theirs = [tree(':their'), tree(':their/catalog'), tree(':.dude')];
+      assert.deepEqual(server.requests.filter((url) => url.includes('/.dude/') || url.includes('/their/') || theirs.some((sha) => url.includes(sha))), []);
+      assert.deepEqual(fs.readdirSync(temporary), [], 'every acquired copy was removed');
+      assert.deepEqual(calls, [], 'GitHub is never cloned');
+    });
+  } finally {
+    cleanup(root);
+    cleanup(parent);
+  }
+});
+
+test('096 T003 the configured upstream is read at the selected folder; a missing one is reported with the source and folder, and an explicit path corrects it without changing the setting', async () => {
+  const remote = createRemoteCatalog();
+  const root = createReleasedRoot();
+  try {
+    writeTree(remote.repo, { ...labeledPackFiles('packs', 'alpha', 'upstream default'), ...labeledPackFiles('library/packs', 'alpha', 'upstream former') });
+    commitRemote(remote.repo, 'publish packs only');
+    writeManifest(root, { source_repo: remote.source, source_ref: 'main', packs_path: NESTED });
+    const manifest = manifestBytes(root);
+    const before = mutationSnapshot(root);
+
+    // The upstream lacks the configured folder: refused with the source and folder, never another folder.
+    const absent = `no pack catalog found in ${remote.source} @ main at ${NESTED}`;
+    assert.deepEqual(await cmdList({ root }), { ok: false, code: 2, error: absent });
+    assert.deepEqual(await cmdAdd({ root, name: 'alpha', force: false }), { ok: false, code: 2, mutation: 'none', error: absent });
+    assertMutationUnchanged(root, before);
+
+    // An explicit path selects the upstream's actual folder for that invocation alone.
+    const listed = await cmdList({ root, packsPath: 'packs' });
+    assert.deepEqual(listedPacks(listed), [['alpha', 'alpha upstream default']]);
+    assert.equal(listed.result.origin, `${remote.source} @ main`);
+    assert.equal((await cmdAdd({ root, name: 'alpha', force: false, packsPath: 'packs' })).ok, true);
+    assertInstalledVersion(root, 'alpha', 'upstream default');
+    assert.equal(cliJson(runCompose(root, 'refresh', 'alpha', '--dry-run', '--packs-path', 'packs', '--json')).previewed, 'alpha');
+    assert.deepEqual(manifestBytes(root), manifest, 'no override is saved');
+
+    // Once the upstream publishes the configured folder, the setting alone reads it.
+    writeTree(remote.repo, labeledPackFiles(NESTED, 'alpha', 'upstream nested'));
+    commitRemote(remote.repo, 'publish the configured folder');
+    assert.deepEqual(listedPacks(await cmdList({ root })), [['alpha', 'alpha upstream nested']]);
+    assert.equal((await cmdRefresh({ root, name: 'alpha' })).ok, true);
+    assertInstalledVersion(root, 'alpha', 'upstream nested');
+
+    // --no-fetch never reads the upstream: the missing local catalog is the answer.
+    await withAcquisition(null, async ({ calls }) => {
+      assert.deepEqual(await cmdList({ root, fetch: false }),
+        { ok: false, code: 2, error: `no pack catalog found in ${root} at ${NESTED}; --no-fetch does not read the upstream source` });
+      assert.deepEqual(calls, [], 'no Git ran');
+    });
+  } finally {
+    cleanup(root);
+    cleanup(remote.parent);
+  }
+});
+
+test('096 T003 a link or a file on the way to the selected catalog is refused, never followed or replaced by the upstream', { skip: process.platform === 'win32' }, async () => {
+  const root = createReleasedRoot();
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-outside-'));
+  try {
+    writeLabeledPack(path.join(outside, 'catalog'), 'alpha', 'outside');
+    // An unusable upstream: a fallback to it would fail to fetch, which these refusals must not be.
+    writeManifest(root, { source_repo: 'file:///definitely-missing-upstream', source_ref: 'main', packs_path: NESTED });
+    fs.mkdirSync(path.join(root, 'resources'));
+    fs.symlinkSync(path.join(outside, 'catalog'), path.join(root, 'resources', 'capabilities'), 'dir');
+    const before = mutationSnapshot(root);
+    const refusals = async () => [
+      await cmdList({ root }),
+      await cmdPreviewAdd({ root, name: 'alpha' }),
+      await cmdAdd({ root, name: 'alpha', force: false }),
+      await cmdVerify({ root }),
+    ];
+    for (const result of await refusals()) {
+      assert.equal(result.ok, false);
+      assert.equal(result.error, `cannot read the pack catalog in ${root} at ${NESTED}: `
+        + `unsafe mutation target '${NESTED}' contains symbolic link '${NESTED}'`);
+    }
+    fs.rmSync(path.join(root, 'resources'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'resources'), 'not a folder\n');
+    for (const result of await refusals()) {
+      assert.equal(result.ok, false);
+      assert.equal(result.error, `cannot read the pack catalog in ${root} at ${NESTED}: `
+        + `unsafe mutation target '${NESTED}' has non-directory parent 'resources'`);
+    }
+    assertMutationUnchanged(root, before);
+    assert.deepEqual(fs.readdirSync(path.join(outside, 'catalog')), ['alpha'], 'the linked folder is untouched');
+  } finally {
+    cleanup(root);
+    cleanup(outside);
+  }
+});
+
+test('096 T003 a nested catalog keeps preview parity and the caught-failure restoration of add and refresh', async () => {
+  const root = createRoot();
+  const originalWriteFileSync = fs.writeFileSync;
+  /** @param {any} file @param {...any} rest */
+  const failProfileWrite = (file, ...rest) => {
+    if (typeof file === 'string' && path.basename(file).startsWith('profile.md.tmp-')) throw new Error('injected profile write failure');
+    return originalWriteFileSync(file, ...rest);
+  };
+  try {
+    writeManifest(root, { packs_path: NESTED });
+    const selected = path.join(root, ...NESTED.split('/'));
+    writeLabeledPack(selected, 'alpha', 'nested');
+
+    const before = mutationSnapshot(root);
+    fs.writeFileSync = /** @type {any} */ (failProfileWrite);
+    const failedAdd = await cmdAdd({ root, name: 'alpha', force: false });
+    fs.writeFileSync = originalWriteFileSync;
+    assert.equal(failedAdd.mutation, 'restored', failedAdd.error);
+    assertMutationUnchanged(root, before);
+    assertNoPackLeftovers(root, 'alpha');
+
+    const preview = await cmdPreviewAdd({ root, name: 'alpha' });
+    assert.equal((await cmdAdd({ root, name: 'alpha', force: false })).ok, true);
+    assert.deepEqual(readProfile(root).installed.alpha, { files: preview.result.files, source: preview.result.source });
+
+    writeLabeledPack(selected, 'alpha', 'nested v2');
+    const installed = mutationSnapshot(root);
+    fs.writeFileSync = /** @type {any} */ (failProfileWrite);
+    const failedRefresh = await cmdRefresh({ root, name: 'alpha' });
+    fs.writeFileSync = originalWriteFileSync;
+    assert.equal(failedRefresh.mutation, 'restored', failedRefresh.error);
+    assertMutationUnchanged(root, installed);
+
+    const refreshPreview = await cmdPreviewRefresh({ root, name: 'alpha' });
+    const refreshed = await cmdRefresh({ root, name: 'alpha' });
+    assert.equal(refreshed.ok, true, refreshed.error);
+    for (const key of ['replaced', 'added', 'removed', 'files']) assert.deepEqual(refreshed.result[key], refreshPreview.result[key], key);
+    assertInstalledVersion(root, 'alpha', 'nested v2');
+  } finally {
+    fs.writeFileSync = originalWriteFileSync;
+    cleanup(root);
+  }
+});
+
+/* -------------------------------------------------- 096 T014 custom sources */
+
+/**
+ * The files of a location that is one pack: its pack.md at the location's own
+ * root names the pack, whatever the folder is called; `declared: false` leaves
+ * the name out.
+ * @param {string} name
+ * @param {string} label
+ * @param {{ declared?: boolean }} [options]
+ * @returns {Record<string, string>}
+ */
+function singlePackFiles(name, label, { declared = true } = {}) {
+  return {
+    'pack.md': `---\n${declared ? `name: ${name}\n` : ''}description: ${JSON.stringify(`${name} ${label}`)}\n---\n# ${name}\n`,
+    [`agents/dude-pack-${name}-worker.agent.md`]: agentSource({ name: `${name} ${label}` }),
+  };
+}
+
+/** @param {string} prefix @param {Record<string, string>} files @returns {Record<string, string>} */
+function under(prefix, files) {
+  return Object.fromEntries(Object.entries(files).map(([relative, bytes]) => [`${prefix}/${relative}`, bytes]));
+}
+
+/**
+ * A repository with a folder of packs at `catalogs/team`, one pack at `solo`, and
+ * an `alt` folder, beside decoys only an appended folder or the repository's own
+ * setting would reach: `packs` at its root and below the team folder, and `their`.
+ */
+const CUSTOM_LAYOUT = Object.freeze({
+  '.dude/metadata/bundle-manifest.md': manifestDocument({ source_repo: 'https://github.com/acme/elsewhere', packs_path: 'their' }),
+  ...labeledPackFiles('catalogs/team', 'alpha', 'team'),
+  ...labeledPackFiles('catalogs/team', 'beta', 'team'),
+  ...labeledPackFiles('catalogs/team/packs', 'alpha', 'appended default'),
+  ...labeledPackFiles(`catalogs/team/${NESTED}`, 'alpha', 'appended setting'),
+  ...under('solo', singlePackFiles('alpha', 'solo')),
+  ...labeledPackFiles('alt', 'alpha', 'alt'),
+  ...labeledPackFiles('packs', 'alpha', 'default decoy'),
+  ...labeledPackFiles('their', 'alpha', 'their setting'),
+});
+
+test('096 T014 a custom local --source is read as given, a folder of packs or one pack, with no catalog folder appended and no fallback', async () => {
+  const root = createRoot();
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-custom-'));
+  try {
+    // The project names its own catalog, which holds a same-named alpha.
+    writeManifest(root, { packs_path: NESTED });
+    writeLabeledPack(path.join(root, ...NESTED.split('/')), 'alpha', 'project');
+    const team = path.join(parent, 'team');
+    writeTree(team, {
+      ...labeledPackFiles('', 'alpha', 'team'),
+      ...labeledPackFiles('', 'beta', 'team'),
+      ...labeledPackFiles('packs', 'zulu', 'appended default'),
+      ...labeledPackFiles(NESTED, 'alpha', 'appended setting'),
+    });
+    const solo = path.join(parent, 'solo-checkout');
+    writeTree(solo, singlePackFiles('alpha', 'solo'));
+    writeTree(parent, labeledPackFiles('', 'beta', 'sibling of the single pack'));
+    const empty = path.join(parent, 'empty');
+    fs.mkdirSync(empty);
+    const missing = path.join(parent, 'missing');
+    /** @param {ReturnType<typeof runCompose>} result */
+    const named = (result) => cliJson(result).packs.map((/** @type {any} */ pack) => [pack.name, pack.description]);
+
+    // A folder of packs lists its direct packs, never a catalog folder below it.
+    assert.deepEqual(named(runCompose(root, 'list', '--source', team, '--json')), [['alpha', 'alpha team'], ['beta', 'beta team']]);
+    assert.deepEqual(named(runCompose(root, 'list', '--source', team, '--no-fetch', '--json')), [['alpha', 'alpha team'], ['beta', 'beta team']],
+      'a local folder needs no fetch');
+    // An explicit --packs-path names a folder below the source, recorded as the folder read.
+    const below = cliJson(runCompose(root, 'add', 'beta', '--source', parent, '--packs-path', 'team', '--dry-run', '--json'));
+    assert.deepEqual(below.source, { type: 'local', location: fs.realpathSync(team), custom: true });
+
+    // add installs the folder's pack, not the project's same-named one, and records the full custom location.
+    assert.equal(runCompose(root, 'add', 'alpha', '--source', team).status, 0);
+    assertInstalledVersion(root, 'alpha', 'team');
+    assert.deepEqual(readProfile(root).installed.alpha.source, { type: 'local', location: fs.realpathSync(team), custom: true });
+    const installed = mutationSnapshot(root);
+    // A pack only an appended folder would hold, a missing folder, and an empty one are refusals, and nothing else is tried.
+    for (const [args, error] of [
+      [['add', 'zulu', '--source', team], `pack "zulu" not found in source ${team}`],
+      [['add', 'zulu', '--source', missing], `source ${missing} is not an existing folder`],
+      [['add', 'zulu', '--source', missing, '--no-fetch'], `source ${missing} is not an existing folder`],
+      [['add', 'zulu', '--source', empty], `pack "zulu" not found in source ${empty}`],
+      [['list', '--source', missing], `source ${missing} is not an existing folder`],
+    ]) {
+      const refused = runCompose(root, ...args);
+      assert.equal(refused.status, 2, args.join(' '));
+      assert.equal(refused.stderr, `[FAIL] ${error}\n`, args.join(' '));
+    }
+    assert.deepEqual(cliJson(runCompose(root, 'list', '--source', empty, '--json')).packs, [], 'an existing empty folder lists no packs');
+    assertMutationUnchanged(root, installed);
+    assert.equal(cmdRemove({ root, name: 'alpha' }).ok, true);
+
+    // A folder holding pack.md is one pack, named by that manifest, whatever the folder is called.
+    assert.deepEqual(named(runCompose(root, 'list', '--source', solo, '--json')), [['alpha', 'alpha solo']]);
+    const preview = cliJson(runCompose(root, 'add', 'alpha', '--source', solo, '--dry-run', '--json'));
+    assert.deepEqual(preview.source, { type: 'local', location: fs.realpathSync(solo), custom: true });
+    assert.equal(runCompose(root, 'add', 'alpha', '--source', solo).status, 0);
+    assertInstalledVersion(root, 'alpha', 'solo');
+    assert.deepEqual(readProfile(root).installed.alpha.source, preview.source);
+    // Another name is refused: neither a sibling nor the parent is read for it.
+    const single = mutationSnapshot(root);
+    const other = runCompose(root, 'add', 'beta', '--source', solo);
+    assert.equal(other.status, 2);
+    assert.equal(other.stderr, `[FAIL] pack "beta" not found in source ${solo}, which holds only pack "alpha"\n`);
+    assertMutationUnchanged(root, single);
+  } finally {
+    cleanup(root);
+    cleanup(parent);
+  }
+});
+
+test('096 T014 a single-pack location must name itself in pack.md before it is listed or added', async () => {
+  const root = createRoot();
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-custom-'));
+  try {
+    const unnamed = path.join(parent, 'alpha');
+    writeTree(unnamed, singlePackFiles('alpha', 'unnamed', { declared: false }));
+    const before = mutationSnapshot(root);
+    assert.deepEqual(await cmdList({ root, source: unnamed, custom: true }),
+      { ok: false, code: 2, error: `the pack in source ${unnamed} must declare its name in pack.md` });
+    assert.deepEqual(await cmdAdd({ root, name: 'alpha', force: false, source: unnamed, custom: true }),
+      { ok: false, code: 2, mutation: 'none', error: `the pack in source ${unnamed} must declare its name in pack.md` });
+    assertMutationUnchanged(root, before);
+  } finally {
+    cleanup(root);
+    cleanup(parent);
+  }
+});
+
+test('096 T014 a GitHub folder URL is read at its folder and ref, an explicit ref or path wins, and the add records the full custom location', async () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-github-custom-'));
+  const repo = path.join(parent, 'catalog');
+  fs.mkdirSync(repo);
+  fixtureGit(repo, 'init', '-q', '-b', 'main');
+  const commit = publishCatalog(repo, CUSTOM_LAYOUT, 'custom layout');
+  fixtureGit(repo, 'checkout', '-q', '-b', 'next');
+  const next = publishCatalog(repo, { ...CUSTOM_LAYOUT, ...labeledPackFiles('catalogs/team', 'alpha', 'team next') }, 'next revision');
+  fixtureGit(repo, 'checkout', '-q', 'main');
+  const root = createRoot();
+  writeManifest(root, { packs_path: NESTED });
+  writeLabeledPack(path.join(root, ...NESTED.split('/')), 'alpha', 'project');
+  const server = githubStandIn(repo);
+  const tree = (/** @type {string} */ spec) => fixtureGit(repo, 'rev-parse', `${commit}${spec}`);
+  const teamUrl = `${GITHUB_SOURCE}/tree/main/catalogs/team`;
+  const soloUrl = `${GITHUB_SOURCE}/tree/main/solo`;
+  try {
+    await withAcquisition(server, async ({ calls, temporary }) => {
+      // list walks one tree per segment of the URL's folder and downloads only its direct manifests.
+      const listed = await cmdList({ root, source: teamUrl, custom: true });
+      assert.deepEqual(listedPacks(listed), [['alpha', 'alpha team'], ['beta', 'beta team']]);
+      assert.equal(listed.result.origin, `${GITHUB_SOURCE} @ main at catalogs/team`);
+      assert.deepEqual(server.of(`${GITHUB_API}/git/trees/`), [
+        `${GITHUB_API}/git/trees/${tree('^{tree}')}`,
+        `${GITHUB_API}/git/trees/${tree(':catalogs')}`,
+        `${GITHUB_API}/git/trees/${tree(':catalogs/team')}?recursive=1`,
+      ]);
+      assert.deepEqual(server.of(GITHUB_RAW).sort(), ['alpha', 'beta'].map((name) => `${GITHUB_RAW}/${commit}/catalogs/team/${name}/pack.md`));
+
+      // add reads only that pack there, and records the repository, its folder, and the URL's ref.
+      server.requests.length = 0;
+      const added = await cmdAdd({ root, name: 'alpha', force: false, source: teamUrl, custom: true });
+      assert.equal(added.ok, true, added.error);
+      assert.equal(added.result.origin, `${GITHUB_SOURCE} @ main at catalogs/team`);
+      assertInstalledVersion(root, 'alpha', 'team');
+      const teamSource = { type: 'remote', repository: GITHUB_SOURCE, requested_ref: 'main', resolved_commit: commit, custom: true, folder: 'catalogs/team' };
+      assert.deepEqual(readProfile(root).installed.alpha.source, teamSource);
+      assert.ok(server.of(GITHUB_RAW).every((url) => url.startsWith(`${GITHUB_RAW}/${commit}/catalogs/team/alpha/`)));
+
+      // An explicit ref wins over the URL's ref, and an explicit path replaces the URL's folder.
+      const atNext = await cmdList({ root, source: teamUrl, ref: 'next', custom: true });
+      assert.deepEqual(listedPacks(atNext), [['alpha', 'alpha team next'], ['beta', 'beta team']]);
+      assert.equal(atNext.result.origin, `${GITHUB_SOURCE} @ next at catalogs/team`);
+      assert.deepEqual(listedPacks(await cmdList({ root, source: teamUrl, packsPath: 'alt', custom: true })), [['alpha', 'alpha alt']]);
+      const explicit = await cmdPreviewAdd({ root, name: 'beta', source: GITHUB_SOURCE, ref: 'next', packsPath: 'catalogs/team', custom: true });
+      assert.deepEqual(explicit.result?.source, { ...teamSource, requested_ref: 'next', resolved_commit: next });
+
+      // A folder URL naming one pack lists and adds that pack alone, under its declared name.
+      server.requests.length = 0;
+      assert.deepEqual(listedPacks(await cmdList({ root, source: soloUrl, custom: true })), [['alpha', 'alpha solo']]);
+      assert.deepEqual(server.of(GITHUB_RAW), [`${GITHUB_RAW}/${commit}/solo/pack.md`]);
+      const before = mutationSnapshot(root);
+      assert.deepEqual(await cmdAdd({ root, name: 'beta', force: false, source: soloUrl, custom: true }), {
+        ok: false, code: 2, mutation: 'none',
+        error: `pack "beta" not found in source ${GITHUB_SOURCE} @ main at solo, which holds only pack "alpha"`,
+      });
+      assertMutationUnchanged(root, before);
+      assert.equal(cmdRemove({ root, name: 'alpha' }).ok, true);
+      assert.equal((await cmdAdd({ root, name: 'alpha', force: false, source: soloUrl, custom: true })).ok, true);
+      assertInstalledVersion(root, 'alpha', 'solo');
+      assert.deepEqual(readProfile(root).installed.alpha.source, { ...teamSource, folder: 'solo' });
+
+      // Nothing appended a catalog folder or read the repository's own setting or manifest.
+      const appended = [tree(':catalogs/team/packs'), tree(`:catalogs/team/${NESTED}`), tree(':their'), tree(':.dude'), tree(':packs')];
+      const everyUrl = server.calls.map(({ url }) => url);
+      assert.ok(everyUrl.length > 0);
+      assert.deepEqual(everyUrl.filter((url) => appended.some((sha) => url.includes(sha))
+        || /\/(?:their|\.dude|packs)\//.test(url.replace(`${GITHUB_API}/`, ''))), []);
+      assert.deepEqual(fs.readdirSync(temporary), [], 'every acquired copy was removed');
+      assert.deepEqual(calls, [], 'GitHub is never cloned');
+    });
+  } finally {
+    cleanup(root);
+    cleanup(parent);
+  }
+});
+
+test('096 T014 a clone --source is read as given at its root or an explicit folder, one pack or direct packs, at --ref', async () => {
+  const remote = createRemoteCatalog();
+  const root = createRoot();
+  try {
+    writeManifest(root, { packs_path: NESTED });
+    writeTree(remote.repo, {
+      ...labeledPackFiles('', 'alpha', 'clone root'),
+      ...labeledPackFiles('', 'beta', 'clone root'),
+      ...labeledPackFiles('packs', 'alpha', 'appended default'),
+      ...under('bundles/solo', singlePackFiles('gamma', 'clone solo')),
+    });
+    const commit = commitRemote(remote.repo, 'packs at the repository root');
+    runGit(remote.repo, 'checkout', '-qb', 'next');
+    writeTree(remote.repo, labeledPackFiles('', 'beta', 'clone next'));
+    const next = commitRemote(remote.repo, 'next revision');
+    runGit(remote.repo, 'checkout', '-q', 'main');
+    const custom = { type: 'remote', repository: remote.source, custom: true };
+
+    // The repository root holds the packs; its own packs folder is never appended.
+    assert.deepEqual(cliJson(runCompose(root, 'list', '--source', remote.source, '--json')).packs
+      .map((/** @type {any} */ pack) => [pack.name, pack.description]), [['alpha', 'alpha clone root'], ['beta', 'beta clone root']]);
+    assert.equal(runCompose(root, 'add', 'alpha', '--source', remote.source).status, 0);
+    assertInstalledVersion(root, 'alpha', 'clone root');
+    assert.deepEqual(readProfile(root).installed.alpha.source, { ...custom, requested_ref: 'main', resolved_commit: commit });
+    // --ref selects the revision of the same location.
+    assert.equal(runCompose(root, 'add', 'beta', '--source', remote.source, '--ref', 'next').status, 0);
+    assertInstalledVersion(root, 'beta', 'clone next');
+    assert.deepEqual(readProfile(root).installed.beta.source, { ...custom, requested_ref: 'next', resolved_commit: next });
+    // An explicit --packs-path names a folder in the clone, here one pack.
+    assert.deepEqual(cliJson(runCompose(root, 'list', '--source', remote.source, '--packs-path', 'bundles/solo', '--json')).packs
+      .map((/** @type {any} */ pack) => pack.name), ['gamma']);
+    assert.equal(runCompose(root, 'add', 'gamma', '--source', remote.source, '--packs-path', 'bundles/solo').status, 0);
+    assert.deepEqual(readProfile(root).installed.gamma.source,
+      { ...custom, requested_ref: 'main', resolved_commit: commit, folder: 'bundles/solo' });
+    // A folder the clone lacks is refused with the source and folder, and nothing else is tried.
+    const before = mutationSnapshot(root);
+    const absent = runCompose(root, 'add', 'delta', '--source', remote.source, '--packs-path', 'nowhere');
+    assert.equal(absent.status, 2);
+    assert.equal(absent.stderr, `[FAIL] no pack catalog found in ${remote.source} @ main at nowhere\n`);
+    assertMutationUnchanged(root, before);
+  } finally {
+    cleanup(root);
+    cleanup(remote.parent);
+  }
+});
+
+test('096 T014 programmatic calls keep built-in intent unless told custom, and a pinned custom apply keeps its folder and tracked ref', async () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-github-intent-'));
+  const repo = path.join(parent, 'catalog');
+  fs.mkdirSync(repo);
+  fixtureGit(repo, 'init', '-q', '-b', 'main');
+  const first = publishCatalog(repo, CUSTOM_LAYOUT, 'first');
+  const root = createReleasedRoot();
+  const server = githubStandIn(repo);
+  try {
+    await withAcquisition(server, async ({ calls, temporary }) => {
+      // Without custom intent, an explicit source is a built-in root, pinned and recorded unmarked.
+      assert.equal((await cmdAdd({ root, name: 'alpha', force: false, source: GITHUB_SOURCE, ref: first })).ok, true);
+      assertInstalledVersion(root, 'alpha', 'default decoy');
+      assert.deepEqual(readProfile(root).installed.alpha.source,
+        { type: 'remote', repository: GITHUB_SOURCE, requested_ref: first, resolved_commit: first });
+      assert.equal(cmdRemove({ root, name: 'alpha' }).ok, true);
+      assert.equal((await cmdAdd({ root, name: 'alpha', force: false, source: GITHUB_SOURCE, ref: first, trackedRef: 'main' })).ok, true);
+      assert.deepEqual(readProfile(root).installed.alpha.source,
+        { type: 'remote', repository: GITHUB_SOURCE, requested_ref: 'main', resolved_commit: first }, 'a tracked ref marks nothing custom');
+      assert.equal(cmdRemove({ root, name: 'alpha' }).ok, true);
+
+      // A custom preview, then an apply pinned to its commit after the repository moved on.
+      const preview = await cmdPreviewAdd({ root, name: 'alpha', source: GITHUB_SOURCE, packsPath: 'catalogs/team', custom: true });
+      const reviewed = preview.result?.source;
+      assert.deepEqual(reviewed, { type: 'remote', repository: GITHUB_SOURCE, requested_ref: 'main', resolved_commit: first, custom: true, folder: 'catalogs/team' });
+      const second = publishCatalog(repo, { ...CUSTOM_LAYOUT, ...labeledPackFiles('catalogs/team', 'alpha', 'team v2') }, 'second');
+      const pinned = { source: reviewed.repository, packsPath: reviewed.folder, trackedRef: reviewed.requested_ref, custom: true };
+      assert.equal((await cmdAdd({ root, name: 'alpha', force: false, ...pinned, ref: reviewed.resolved_commit })).ok, true);
+      assertInstalledVersion(root, 'alpha', 'team');
+      assert.deepEqual(readProfile(root).installed.alpha.source, reviewed, 'the tracked ref, not the pinned commit, is recorded');
+      // A pinned custom refresh keeps the record custom, at its folder and tracked ref.
+      const refreshed = await cmdRefresh({ root, name: 'alpha', ...pinned, ref: second });
+      assert.equal(refreshed.ok, true, refreshed.error);
+      assertInstalledVersion(root, 'alpha', 'team v2');
+      assert.deepEqual(readProfile(root).installed.alpha.source, { ...reviewed, resolved_commit: second });
+
+      // Custom intent without a source, or an unusable tracked ref, is refused before anything is read.
+      const before = mutationSnapshot(root);
+      server.requests.length = 0;
+      assert.deepEqual(await cmdAdd({ root, name: 'beta', force: false, custom: true }),
+        { ok: false, code: 2, mutation: 'none', error: 'a custom source needs an explicit location' });
+      assert.deepEqual(await cmdAdd({ root, name: 'beta', force: false, source: GITHUB_SOURCE, custom: true, trackedRef: 'a..b' }),
+        { ok: false, code: 2, mutation: 'none', error: 'A GitHub pack source ref must be a valid branch, tag or full commit name.' });
+      assert.deepEqual(server.requests, []);
+      assertMutationUnchanged(root, before);
+      assert.deepEqual(fs.readdirSync(temporary), []);
+      assert.deepEqual(calls, []);
+    });
+  } finally {
+    cleanup(root);
+    cleanup(parent);
+  }
+});
+
+test('096 T014 resolveCatalogDir answers the resolved location and source, and listResolvedCatalog lists it without another read', async () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-github-resolved-'));
+  const repo = path.join(parent, 'catalog');
+  fs.mkdirSync(repo);
+  fixtureGit(repo, 'init', '-q', '-b', 'main');
+  const commit = publishCatalog(repo, CUSTOM_LAYOUT, 'custom layout');
+  const solo = path.join(parent, 'solo');
+  writeTree(solo, singlePackFiles('alpha', 'local solo'));
+  const root = createRoot();
+  writeLabeledPack(path.join(root, 'packs'), 'beta', 'built-in');
+  const server = githubStandIn(repo);
+  try {
+    assert.equal((await cmdAdd({ root, name: 'beta', force: false })).ok, true);
+    await withAcquisition(server, async ({ temporary }) => {
+      // A folder of packs: the folder beneath its acquisition root, its layout, and the custom source.
+      const team = await resolveCatalogDir({ root, fetch: true, source: `${GITHUB_SOURCE}/tree/main/catalogs/team`, custom: true });
+      assert.ok('dir' in team, team.error);
+      assert.equal(team.dir, path.join(team.sourceRoot, 'catalogs', 'team'));
+      assert.equal(team.layout, 'catalog');
+      assert.deepEqual(team.sourceIdentity,
+        { type: 'remote', repository: GITHUB_SOURCE, requested_ref: 'main', resolved_commit: commit, custom: true, folder: 'catalogs/team' });
+      const mark = server.requests.length;
+      assert.deepEqual(listResolvedCatalog({ root, catalog: team }), {
+        ok: true,
+        code: 0,
+        result: {
+          packs: [
+            { name: 'alpha', installed: false, description: 'alpha team', use_cases: [] },
+            { name: 'beta', installed: true, description: 'beta team', use_cases: [] },
+          ],
+          enabled_packs: ['beta'],
+          origin: `${GITHUB_SOURCE} @ main at catalogs/team`,
+        },
+      });
+      assert.equal(server.requests.length, mark, 'listing a resolved catalog reads nothing again');
+      await team.dispose?.();
+
+      // One pack: its own folder.
+      const single = await resolveCatalogDir({ root, fetch: true, source: `${GITHUB_SOURCE}/tree/main/solo`, custom: true });
+      assert.ok('dir' in single, single.error);
+      assert.equal(single.dir, path.join(single.sourceRoot, 'solo'));
+      assert.equal(single.layout, 'pack');
+      assert.deepEqual(listResolvedCatalog({ root, catalog: single }).result?.packs,
+        [{ name: 'alpha', installed: false, description: 'alpha solo', use_cases: [] }]);
+      await single.dispose?.();
+      assert.deepEqual(fs.readdirSync(temporary), []);
+    });
+
+    // A local folder is read in place: nothing to release.
+    const local = await resolveCatalogDir({ root, fetch: false, source: solo, custom: true });
+    assert.ok('dir' in local, local.error);
+    assert.deepEqual([local.dir, local.sourceRoot, local.layout, local.dispose], [fs.realpathSync(solo), fs.realpathSync(solo), 'pack', undefined]);
+    assert.deepEqual(local.sourceIdentity, { type: 'local', location: fs.realpathSync(solo), custom: true });
+    assert.deepEqual(listResolvedCatalog({ root, catalog: local }).result?.packs.map((/** @type {any} */ pack) => pack.name), ['alpha']);
+
+    // A built-in catalog is a folder of packs with its unmarked source, listed exactly as cmdList lists it.
+    const builtin = await resolveCatalogDir({ root, fetch: false });
+    assert.ok('dir' in builtin, builtin.error);
+    assert.equal(builtin.layout, 'catalog');
+    assert.deepEqual(builtin.sourceIdentity, { type: 'local', location: fs.realpathSync(path.join(root, 'packs')) });
+    assert.deepEqual(listResolvedCatalog({ root, catalog: builtin }), await cmdList({ root, fetch: false }));
+  } finally {
+    cleanup(root);
+    cleanup(parent);
+  }
+});
+
+test('096 T014 an invalid setting refuses a custom source before it is read, and a refused or unreadable custom source changes nothing', async () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-github-refused-'));
+  const repo = path.join(parent, 'catalog');
+  fs.mkdirSync(repo);
+  fixtureGit(repo, 'init', '-q', '-b', 'main');
+  publishCatalog(repo, CUSTOM_LAYOUT, 'custom layout');
+  const team = path.join(parent, 'team');
+  writeTree(team, labeledPackFiles('', 'alpha', 'team'));
+  const root = createRoot();
+  const server = githubStandIn(repo);
+  const teamUrl = `${GITHUB_SOURCE}/tree/main/catalogs/team`;
+  try {
+    await withAcquisition(server, async ({ calls, temporary }) => {
+      // An invalid project setting is refused even though a custom source never uses it.
+      writeManifest(root, { packs_path: '../outside' });
+      const before = mutationSnapshot(root);
+      const invalid = "packs_path must not contain a parent-traversal ('..') component";
+      for (const source of [teamUrl, team]) {
+        const listed = await cmdList({ root, source, custom: true });
+        assert.equal(listed.ok, false, source);
+        assert.match(listed.error ?? '', new RegExp(invalid.replace(/[.()]/g, '\\$&')), source);
+        const added = await cmdAdd({ root, name: 'alpha', force: false, source, custom: true });
+        assert.equal(added.mutation, 'none', source);
+        assert.match(added.error ?? '', new RegExp(invalid.replace(/[.()]/g, '\\$&')), source);
+      }
+      writeManifest(root, {});
+
+      // Addresses that cannot be read are refused without a request, a process, or an echo of a credential.
+      const missing = path.join(parent, 'missing');
+      for (const [source, error, options] of [
+        [missing, `source ${missing} is not an existing folder`, {}],
+        [`${GITHUB_SOURCE}/tree/main/../x`, "The folder in a GitHub folder URL must not contain a parent-traversal ('..') component", {}],
+        [`${GITHUB_SOURCE}/tree/a..b/x`, /^A ref has 1-128 letters/, {}],
+        [`${GITHUB_SOURCE}/tree`, 'A GitHub folder URL has the form https://github.com/<owner>/<repo>/tree/<ref>/<folder>.', {}],
+        ['https://reader:hunter2@github.com/acme/catalog/tree/main/x', /^A pack source address must not contain a user name or password;/, {}],
+        [teamUrl, `pack "alpha" cannot be read from explicit source ${teamUrl}: --no-fetch does not fetch it`, { fetch: false }],
+      ]) {
+        const result = await cmdAdd({ root, name: 'alpha', force: false, source: /** @type {string} */ (source), custom: true, ...options });
+        assert.equal(result.ok, false, String(source));
+        if (typeof error === 'string') assert.equal(result.error, error, String(source));
+        else assert.match(result.error ?? '', /** @type {RegExp} */ (error), String(source));
+        assert.doesNotMatch(result.error ?? '', /hunter2/);
+      }
+      assert.deepEqual(await cmdList({ root, source: teamUrl, custom: true, fetch: false }),
+        { ok: false, code: 2, error: `explicit source ${teamUrl} cannot be listed: --no-fetch does not fetch it` });
+      assert.deepEqual(server.requests, [], 'nothing reached GitHub');
+
+      // A folder the repository lacks is named with its source and folder, never answered from another.
+      assert.deepEqual(await cmdList({ root, source: `${GITHUB_SOURCE}/tree/main/nowhere`, custom: true }),
+        { ok: false, code: 2, error: `no pack catalog found in ${GITHUB_SOURCE} @ main at nowhere` });
+      assertMutationUnchanged(root, before);
+      assert.deepEqual(fs.readdirSync(temporary), []);
+      assert.deepEqual(calls, [], 'no local path is handed to Git');
+    });
+  } finally {
+    cleanup(root);
+    cleanup(parent);
+  }
+});
+
+/* ---------------------------------------- 096 T015 recorded-location refresh */
+
+test('096 T015 a custom local pack refreshes from its recorded folder, one pack or a folder of packs, never a same-named built-in, and an explicit path changes that read', async () => {
+  const root = createRoot();
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-custom-refresh-'));
+  try {
+    // The project's own catalog holds same-named decoys.
+    writeManifest(root, { packs_path: NESTED });
+    const builtin = path.join(root, ...NESTED.split('/'));
+    writeLabeledPack(builtin, 'alpha', 'built-in decoy');
+    writeLabeledPack(builtin, 'gamma', 'built-in decoy');
+    const team = path.join(parent, 'team');
+    writeTree(team, { ...labeledPackFiles('', 'alpha', 'team v1'), ...labeledPackFiles('next', 'alpha', 'team next') });
+    const solo = path.join(parent, 'solo');
+    writeTree(solo, singlePackFiles('gamma', 'solo v1'));
+    assert.equal(runCompose(root, 'add', 'alpha', '--source', team).status, 0);
+    assert.equal(runCompose(root, 'add', 'gamma', '--source', solo).status, 0);
+    const teamRecord = { type: 'local', location: fs.realpathSync(team), custom: true };
+    const soloRecord = { type: 'local', location: fs.realpathSync(solo), custom: true };
+    assert.deepEqual(readProfile(root).installed.alpha.source, teamRecord);
+    assert.deepEqual(readProfile(root).installed.gamma.source, soloRecord);
+
+    // Both locations move on. A refresh without --source reads them, never the project's same-named packs.
+    writeTree(team, labeledPackFiles('', 'alpha', 'team v2'));
+    writeTree(solo, singlePackFiles('gamma', 'solo v2'));
+    const before = mutationSnapshot(root);
+    const preview = cliJson(runCompose(root, 'refresh', 'alpha', '--dry-run', '--json'));
+    assert.deepEqual([preview.previewed, preview.replaced, preview.source], ['alpha', ['.github/agents/dude-pack-alpha-worker.agent.md'], teamRecord]);
+    assertMutationUnchanged(root, before);
+    const refreshed = runCompose(root, 'refresh', 'alpha');
+    assert.equal(refreshed.status, 0, refreshed.stderr);
+    assertInstalledVersion(root, 'alpha', 'team v2');
+    assert.deepEqual(readProfile(root).installed.alpha.source, teamRecord);
+    // A folder needs no fetch, and --library names a catalog that a custom pack's refresh never reads.
+    const touched = await accessesUnder([builtin], async () => {
+      const result = await cmdRefresh({ root, name: 'gamma', fetch: false, library: builtin });
+      assert.equal(result.ok, true, result.error);
+    });
+    assert.deepEqual(touched, [], 'the project catalog is not read for a custom pack');
+    assertInstalledVersion(root, 'gamma', 'solo v2');
+    assert.deepEqual(readProfile(root).installed.gamma.source, soloRecord);
+
+    // An explicit --packs-path reads a folder below the recorded one, and the record then names the folder read.
+    const below = { ...teamRecord, location: fs.realpathSync(path.join(team, 'next')) };
+    assert.deepEqual(cliJson(runCompose(root, 'refresh', 'alpha', '--packs-path', 'next', '--dry-run', '--json')).source, below);
+    assert.equal(runCompose(root, 'refresh', 'alpha', '--packs-path', 'next').status, 0);
+    assertInstalledVersion(root, 'alpha', 'team next');
+    assert.deepEqual(readProfile(root).installed.alpha.source, below);
+  } finally {
+    cleanup(root);
+    cleanup(parent);
+  }
+});
+
+test('096 T015 a custom GitHub folder pack refreshes at its recorded folder and tracked ref, never its last commit or the configured upstream', async () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-github-refresh-'));
+  const repo = path.join(parent, 'catalog');
+  fs.mkdirSync(repo);
+  fixtureGit(repo, 'init', '-q', '-b', 'main');
+  const first = publishCatalog(repo, CUSTOM_LAYOUT, 'first');
+  fixtureGit(repo, 'checkout', '-q', '-b', 'next');
+  const next = publishCatalog(repo, { ...CUSTOM_LAYOUT, ...labeledPackFiles('catalogs/team', 'alpha', 'team next') }, 'next revision');
+  fixtureGit(repo, 'checkout', '-q', 'main');
+  // The same repository is the configured upstream, whose catalog holds a same-named alpha.
+  const root = createReleasedRoot();
+  writeManifest(root, { source_repo: GITHUB_SOURCE, source_ref: 'main' });
+  const server = githubStandIn(repo);
+  try {
+    await withAcquisition(server, async ({ calls, temporary }) => {
+      assert.equal((await cmdAdd({ root, name: 'alpha', force: false, source: `${GITHUB_SOURCE}/tree/main/catalogs/team`, custom: true })).ok, true);
+      const recorded = { type: 'remote', repository: GITHUB_SOURCE, requested_ref: 'main', resolved_commit: first, custom: true, folder: 'catalogs/team' };
+      assert.deepEqual(readProfile(root).installed.alpha.source, recorded);
+
+      // The tracked branch moves on, and the upstream catalog's own alpha with it.
+      const second = publishCatalog(repo, {
+        ...CUSTOM_LAYOUT,
+        ...labeledPackFiles('catalogs/team', 'alpha', 'team v2'),
+        ...labeledPackFiles('packs', 'alpha', 'default decoy v2'),
+      }, 'second revision');
+      server.requests.length = 0;
+      const before = mutationSnapshot(root);
+      const preview = await cmdPreviewRefresh({ root, name: 'alpha' });
+      assert.equal(preview.ok, true, preview.error);
+      assert.deepEqual(preview.result.source, { ...recorded, resolved_commit: second });
+      assertMutationUnchanged(root, before);
+      const refreshed = await cmdRefresh({ root, name: 'alpha' });
+      assert.equal(refreshed.ok, true, refreshed.error);
+      assertInstalledVersion(root, 'alpha', 'team v2');
+      assert.deepEqual(readProfile(root).installed.alpha.source, { ...recorded, resolved_commit: second });
+      // Every read resolved the tracked branch, never the commit last recorded, and read only the recorded folder.
+      assert.deepEqual([...new Set(server.of(`${GITHUB_API}/commits/`))], [`${GITHUB_API}/commits/main`]);
+      assert.ok(server.of(GITHUB_RAW).length > 0);
+      assert.ok(server.of(GITHUB_RAW).every((url) => url.startsWith(`${GITHUB_RAW}/${second}/catalogs/team/alpha/`)));
+
+      // An explicit ref or path replaces the recorded one for that read alone; a preview records nothing.
+      const atNext = await cmdPreviewRefresh({ root, name: 'alpha', ref: 'next' });
+      assert.deepEqual(atNext.result?.source, { ...recorded, requested_ref: 'next', resolved_commit: next });
+      const atAlt = await cmdPreviewRefresh({ root, name: 'alpha', packsPath: 'alt' });
+      assert.deepEqual(atAlt.result?.source, { ...recorded, resolved_commit: second, folder: 'alt' });
+      assert.deepEqual(readProfile(root).installed.alpha.source, { ...recorded, resolved_commit: second });
+
+      // A folder URL naming one pack refreshes that pack at its folder.
+      assert.equal(cmdRemove({ root, name: 'alpha' }).ok, true);
+      assert.equal((await cmdAdd({ root, name: 'alpha', force: false, source: `${GITHUB_SOURCE}/tree/main/solo`, custom: true })).ok, true);
+      const third = publishCatalog(repo, { ...CUSTOM_LAYOUT, ...under('solo', singlePackFiles('alpha', 'solo v2')) }, 'third revision');
+      const single = await cmdRefresh({ root, name: 'alpha' });
+      assert.equal(single.ok, true, single.error);
+      assertInstalledVersion(root, 'alpha', 'solo v2');
+      assert.deepEqual(readProfile(root).installed.alpha.source, { ...recorded, resolved_commit: third, folder: 'solo' });
+      assert.deepEqual(fs.readdirSync(temporary), [], 'every acquired copy was removed');
+      assert.deepEqual(calls, [], 'GitHub is never cloned');
+    });
+  } finally {
+    cleanup(root);
+    cleanup(parent);
+  }
+});
+
+test('096 T015 a custom folder that cannot supply the pack refuses the refresh, names that folder, and changes no byte', async () => {
+  const root = createRoot();
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-custom-gone-'));
+  const upstream = createRemoteCatalog();
+  const refreshes = trackRefreshDirectories();
+  try {
+    // Every built-in read would find a same-named pack: the project catalog and its configured upstream.
+    writeLabeledPack(path.join(root, 'packs'), 'alpha', 'built-in decoy');
+    writeLabeledPack(path.join(root, 'packs'), 'gamma', 'built-in decoy');
+    writeTree(upstream.repo, { ...labeledPackFiles('packs', 'alpha', 'upstream decoy'), ...labeledPackFiles('packs', 'gamma', 'upstream decoy') });
+    commitRemote(upstream.repo, 'upstream decoys');
+    writeManifest(root, { source_repo: upstream.source, source_ref: 'main' });
+    const team = path.join(parent, 'team');
+    writeTree(team, labeledPackFiles('', 'alpha', 'team'));
+    const solo = path.join(parent, 'solo');
+    writeTree(solo, singlePackFiles('gamma', 'solo'));
+    assert.equal((await cmdAdd({ root, name: 'alpha', force: false, source: team, custom: true })).ok, true);
+    assert.equal((await cmdAdd({ root, name: 'gamma', force: false, source: solo, custom: true })).ok, true);
+    const realTeam = fs.realpathSync(team);
+    const realSolo = fs.realpathSync(solo);
+    const before = mutationSnapshot(root);
+    /** @param {string} name @param {string} where @param {string} detail */
+    const refusal = (name, where, detail) => `pack "${name}" could not be refreshed from its custom source ${where}: ${detail}`;
+    /** @param {string} name @param {string} error */
+    const refused = async (name, error) => {
+      assert.deepEqual(await cmdPreviewRefresh({ root, name }), { ok: false, code: 2, mutation: 'none', error });
+      assert.deepEqual(await cmdRefresh({ root, name }), { ok: false, code: 2, mutation: 'none', error });
+      const cli = runCompose(root, 'refresh', name);
+      assert.deepEqual([cli.status, cli.stderr], [2, `[FAIL] ${error}\n`]);
+      assertMutationUnchanged(root, before);
+    };
+
+    // The folder no longer holds the pack, or holds another pack.
+    fs.rmSync(path.join(team, 'alpha'), { recursive: true });
+    await refused('alpha', refusal('alpha', realTeam, `pack "alpha" not found in source ${realTeam}`));
+    writeTree(solo, singlePackFiles('delta', 'solo'));
+    await refused('gamma', refusal('gamma', realSolo, `pack "gamma" not found in source ${realSolo}, which holds only pack "delta"`));
+    // The folder itself is gone.
+    fs.rmSync(team, { recursive: true });
+    await refused('alpha', refusal('alpha', realTeam, 'it is not an existing folder'));
+    assertNoSurvivingStageDirectories(refreshes.directories);
+  } finally {
+    refreshes.restore();
+    cleanup(root);
+    cleanup(parent);
+    cleanup(upstream.parent);
+  }
+});
+
+test('096 T015 a custom GitHub folder that is gone, refused, or not fetched refuses the refresh with its full location and reason, and changes no byte', async () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-github-gone-'));
+  const repo = path.join(parent, 'catalog');
+  fs.mkdirSync(repo);
+  fixtureGit(repo, 'init', '-q', '-b', 'main');
+  publishCatalog(repo, CUSTOM_LAYOUT, 'first');
+  // The project catalog and the configured upstream both hold an alpha.
+  const root = createRoot();
+  writeLabeledPack(path.join(root, 'packs'), 'alpha', 'built-in decoy');
+  writeManifest(root, { source_repo: GITHUB_SOURCE, source_ref: 'main' });
+  /** @param {string} detail */
+  const refusal = (detail) => `pack "alpha" could not be refreshed from its custom source ${GITHUB_SOURCE} @ main at catalogs/team: ${detail}`;
+  try {
+    await withAcquisition(githubStandIn(repo), async () => {
+      assert.equal((await cmdAdd({ root, name: 'alpha', force: false, source: `${GITHUB_SOURCE}/tree/main/catalogs/team`, custom: true })).ok, true);
+    });
+    const before = mutationSnapshot(root);
+    publishCatalog(repo, Object.fromEntries(Object.entries(CUSTOM_LAYOUT).filter(([relative]) => !relative.startsWith('catalogs/'))), 'folder removed');
+    const server = githubStandIn(repo);
+    await withAcquisition(server, async ({ calls, temporary }) => {
+      // The folder is gone at the tracked branch.
+      const gone = refusal(`no pack catalog found in ${GITHUB_SOURCE} @ main at catalogs/team`);
+      assert.deepEqual(await cmdPreviewRefresh({ root, name: 'alpha' }), { ok: false, code: 2, mutation: 'none', error: gone });
+      assert.deepEqual(await cmdRefresh({ root, name: 'alpha' }), { ok: false, code: 2, mutation: 'none', error: gone });
+
+      // --no-fetch never reaches the recorded repository.
+      server.requests.length = 0;
+      assert.deepEqual(await cmdRefresh({ root, name: 'alpha', fetch: false }),
+        { ok: false, code: 2, mutation: 'none', error: refusal('--no-fetch does not fetch it') });
+      assert.deepEqual(server.requests, []);
+
+      // GitHub refuses the read: the refusal keeps both the location and the closed reason.
+      server.intercept(async (url) => (url.startsWith(`${GITHUB_API}/`)
+        ? new Response('{"message":"planted provider text"}', { status: 403, headers: { 'x-ratelimit-remaining': '0' } }) : undefined));
+      const limited = await cmdRefresh({ root, name: 'alpha' });
+      assert.deepEqual([limited.ok, limited.code, limited.mutation, limited.reason], [false, 2, 'none', 'rate_limited']);
+      assert.ok(limited.error?.startsWith(refusal(`failed to fetch source ${GITHUB_SOURCE} @ main: `)), limited.error);
+      assertMutationUnchanged(root, before);
+      assert.deepEqual(fs.readdirSync(temporary), []);
+      assert.deepEqual(calls, []);
+    });
+  } finally {
+    cleanup(root);
+    cleanup(parent);
+  }
+});
+
+test('096 T015 an explicit --source replaces the recorded location and records it as custom, and a source that fails keeps the record and files', async () => {
+  const root = createRoot();
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-custom-replace-'));
+  const remote = createRemoteCatalog();
+  try {
+    writeLabeledPack(path.join(root, 'packs'), 'alpha', 'built-in');
+    assert.equal((await addPack(root, 'alpha')).ok, true);
+    assert.deepEqual(readProfile(root).installed.alpha.source, { type: 'local', location: fs.realpathSync(path.join(root, 'packs')) });
+    const team = path.join(parent, 'team');
+    writeTree(team, labeledPackFiles('', 'alpha', 'team'));
+    writeTree(remote.repo, { ...labeledPackFiles('bundles', 'alpha', 'clone v1'), ...labeledPackFiles('packs', 'alpha', 'appended default') });
+    const first = commitRemote(remote.repo, 'first');
+
+    // An unmarked pack refreshed from an explicit folder is read there as given, and becomes custom.
+    const teamRecord = { type: 'local', location: fs.realpathSync(team), custom: true };
+    assert.deepEqual(cliJson(runCompose(root, 'refresh', 'alpha', '--source', team, '--dry-run', '--json')).source, teamRecord);
+    assert.equal(runCompose(root, 'refresh', 'alpha', '--source', team).status, 0);
+    assertInstalledVersion(root, 'alpha', 'team');
+    assert.deepEqual(readProfile(root).installed.alpha.source, teamRecord);
+
+    // Once that folder is gone a plain refresh is refused, and an explicit repository folder replaces it.
+    fs.rmSync(team, { recursive: true });
+    const gone = runCompose(root, 'refresh', 'alpha');
+    assert.deepEqual([gone.status, gone.stderr],
+      [2, `[FAIL] pack "alpha" could not be refreshed from its custom source ${teamRecord.location}: it is not an existing folder\n`]);
+    assert.equal(runCompose(root, 'refresh', 'alpha', '--source', remote.source, '--packs-path', 'bundles').status, 0);
+    assertInstalledVersion(root, 'alpha', 'clone v1');
+    const cloneRecord = { type: 'remote', repository: remote.source, requested_ref: 'main', resolved_commit: first, custom: true, folder: 'bundles' };
+    assert.deepEqual(readProfile(root).installed.alpha.source, cloneRecord);
+
+    // A plain refresh now reads that repository folder at its tracked branch.
+    writeTree(remote.repo, labeledPackFiles('bundles', 'alpha', 'clone v2'));
+    const second = commitRemote(remote.repo, 'second');
+    assert.equal(runCompose(root, 'refresh', 'alpha').status, 0);
+    assertInstalledVersion(root, 'alpha', 'clone v2');
+    assert.deepEqual(readProfile(root).installed.alpha.source, { ...cloneRecord, resolved_commit: second });
+
+    // An explicit source that cannot supply the pack is refused; the record and files stay as they were.
+    const before = mutationSnapshot(root);
+    const missing = path.join(parent, 'missing');
+    for (const [args, error] of [
+      [['--source', missing], `source ${missing} is not an existing folder`],
+      [['--source', remote.source, '--packs-path', 'nowhere'], `no pack catalog found in ${remote.source} @ main at nowhere`],
+      // Read as given: the repository root, never its packs folder.
+      [['--source', remote.source], `pack "alpha" not found in source ${remote.source} @ main`],
+    ]) {
+      const refused = runCompose(root, 'refresh', 'alpha', ...args);
+      assert.deepEqual([refused.status, refused.stderr], [2, `[FAIL] ${error}\n`], args.join(' '));
+      assertMutationUnchanged(root, before);
+    }
+  } finally {
+    cleanup(root);
+    cleanup(parent);
+    cleanup(remote.parent);
+  }
+});
+
+test('096 T015 an unmarked pack refreshes from the configured catalog, whatever stale or custom-looking location its record names', async () => {
+  const root = createRoot();
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-compose-unmarked-'));
+  const remote = createRemoteCatalog();
+  try {
+    writeManifest(root, { packs_path: NESTED });
+    const builtin = path.join(root, ...NESTED.split('/'));
+    writeLabeledPack(builtin, 'alpha', 'built-in v1');
+    writeLabeledPack(builtin, 'beta', 'built-in v1');
+    assert.equal((await addPack(root, 'alpha')).ok, true);
+    assert.equal((await addPack(root, 'beta')).ok, true);
+    // Records from before custom packs: alpha names another checkout's former library, which still holds
+    // an alpha, and beta names a repository holding a beta, as a saved source would.
+    const stale = path.join(parent, 'old-checkout', 'library', 'packs');
+    writeLabeledPack(stale, 'alpha', 'stale checkout');
+    writeTree(remote.repo, labeledPackFiles('', 'beta', 'saved-looking source'));
+    commitRemote(remote.repo, 'beta elsewhere');
+    rewriteProfileJson(root, (payload) => {
+      payload.installed.alpha.source = { type: 'local', location: stale };
+      payload.installed.beta.source = { type: 'remote', repository: remote.source, requested_ref: 'main', resolved_commit: null };
+    });
+    writeLabeledPack(builtin, 'alpha', 'built-in v2');
+    writeLabeledPack(builtin, 'beta', 'built-in v2');
+    const unmarked = { type: 'local', location: fs.realpathSync(builtin) };
+
+    const touched = await accessesUnder([stale, remote.parent], async () => {
+      for (const name of ['alpha', 'beta']) {
+        const preview = await cmdPreviewRefresh({ root, name });
+        assert.deepEqual(preview.result?.source, unmarked, name);
+        const refreshed = await cmdRefresh({ root, name });
+        assert.equal(refreshed.ok, true, refreshed.error);
+      }
+    });
+    assert.deepEqual(touched, [], 'no recorded location is read');
+    for (const name of ['alpha', 'beta']) {
+      assertInstalledVersion(root, name, 'built-in v2');
+      assert.deepEqual(readProfile(root).installed[name].source, unmarked, `${name} stays unmarked`);
+    }
+  } finally {
+    cleanup(root);
+    cleanup(parent);
+    cleanup(remote.parent);
+  }
+});
+
+test('096 T015 record matching: a custom record matches only its full location and never a built-in, while an unmarked record matches the upstream at any ref and catalog folder', () => {
+  const { parent, root } = createSourcesWorkspace();
+  try {
+    const team = createSourceFolder(parent, 'team-packs');
+    const builtins = describeBuiltinSources({ root, upstream: UPSTREAM });
+    const [library, upstream] = builtins;
+    const described = describePackSources({
+      root,
+      builtins,
+      sources: [{ type: 'remote', repository: 'https://github.com/acme/dude-packs', ref: 'main' }, { type: 'local', location: '../team-packs' }],
+    });
+    assert.equal(described.ok, true);
+    const [acme, folder] = described.ok ? described.sources : [];
+    const commit = 'c'.repeat(40);
+
+    // An unmarked upstream record needs no folder: it matches the upstream at any ref.
+    const unmarked = { type: 'remote', repository: UPSTREAM.source_repo, requested_ref: commit, resolved_commit: commit };
+    assert.equal(matchesRecordedSource(upstream, unmarked), true);
+    assert.equal(matchesRecordedSource(upstream, { ...unmarked, requested_ref: 'latest' }), true);
+    // A custom record from the upstream repository, at its root or in its catalog folder, is never the built-in upstream.
+    for (const location of [{}, { folder: 'packs' }]) {
+      assert.equal(matchesRecordedSource(upstream, { ...unmarked, custom: true, ...location }), false, JSON.stringify(location));
+    }
+
+    // A custom repository record matches a source at its repository root, but not another folder or repository.
+    const custom = { type: 'remote', repository: 'https://github.com/ACME/dude-packs', requested_ref: 'main', resolved_commit: commit, custom: true };
+    assert.equal(matchesRecordedSource(acme, custom), true);
+    assert.equal(matchesRecordedSource(acme, { ...custom, folder: 'catalogs/team' }), false);
+    assert.equal(matchesRecordedSource(acme, { ...custom, repository: 'https://github.com/acme/other' }), false);
+
+    // A custom folder record matches that folder, and never the library, even at the library's own folder.
+    const realLibrary = fs.realpathSync(path.join(root, 'packs'));
+    assert.equal(matchesRecordedSource(folder, { type: 'local', location: fs.realpathSync(team), custom: true }), true);
+    assert.equal(matchesRecordedSource(library, { type: 'local', location: realLibrary, custom: true }), false);
+    assert.equal(matchesRecordedSource(library, { type: 'local', location: realLibrary }), true, 'the unmarked library record still matches');
+  } finally {
+    cleanup(parent);
   }
 });

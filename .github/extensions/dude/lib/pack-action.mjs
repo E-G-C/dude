@@ -7,8 +7,11 @@
  *
  * It is told only a closed request in `PACK_ACTION_REQUEST_ENV`, which
  * `packs.mjs` builds from a validated route body or from a preview's own
- * binding: the operation, the pack, and the source Compose reads (a saved
- * source, a repository at the previewed commit, or the workspace library alone).
+ * binding: the operation, the pack, and the source Compose reads. That is a
+ * saved source, read as a custom location; a repository at the previewed
+ * commit, still tracking the ref and folder its record names; a folder; or no
+ * source at all, when Compose reads the built-in catalogs at the project's
+ * catalog folder, or a custom pack's recorded location for its refresh.
  * Before it does anything, it waits for the one start message `packs.mjs` sends
  * over IPC, as a catalog reader does (see `awaitStart` in catalog-reader.mjs). An
  * install or a refresh that `packs.mjs` classified as reading GitHub gets its
@@ -45,8 +48,13 @@ const SELF = fileURLToPath(import.meta.url);
 export const PACK_ACTION_REQUEST_ENV = 'DUDE_CANVAS_PACK_ACTION';
 
 /**
+ * `custom` reads `source` as a custom location, as given, with `folder` the
+ * folder within it; a pack added or refreshed that way is recorded custom.
+ * `trackedRef` is the ref the record tracks when `ref` pins the read to a
+ * previewed commit.
  * @typedef {{ op: 'preview' | 'apply', operation: 'install' | 'remove' | 'refresh', name: string,
- *   source: string | null, ref: string | null, fetch: boolean }} PackActionRequest
+ *   source: string | null, ref: string | null, custom: boolean, folder: string | null, trackedRef: string | null,
+ *   fetch: boolean }} PackActionRequest
  */
 
 /**
@@ -56,12 +64,15 @@ export const PACK_ACTION_REQUEST_ENV = 'DUDE_CANVAS_PACK_ACTION';
  */
 function parseRequest(text) {
   const value = text === undefined ? null : JSON.parse(text);
-  const keys = ['op', 'operation', 'name', 'source', 'ref', 'fetch'];
+  const keys = ['op', 'operation', 'name', 'source', 'ref', 'custom', 'folder', 'trackedRef', 'fetch'];
+  const nullOrText = (/** @type {unknown} */ field) => field === null || typeof field === 'string';
   if (!value || typeof value !== 'object' || Array.isArray(value)
     || Object.keys(value).length !== keys.length || !keys.every(key => Object.hasOwn(value, key))
     || (value.op !== 'preview' && value.op !== 'apply') || !['install', 'remove', 'refresh'].includes(value.operation)
-    || typeof value.name !== 'string' || (value.source !== null && typeof value.source !== 'string')
-    || (value.ref !== null && typeof value.ref !== 'string') || typeof value.fetch !== 'boolean') {
+    || typeof value.name !== 'string' || !nullOrText(value.source) || !nullOrText(value.ref) || !nullOrText(value.folder)
+    || !nullOrText(value.trackedRef) || typeof value.custom !== 'boolean' || typeof value.fetch !== 'boolean'
+    // A custom read names its location, and only a custom location has a folder within it.
+    || (value.custom && value.source === null) || (value.folder !== null && !value.custom)) {
     throw new Error('The pack action request is not one of the fixed operations.');
   }
   return value;
@@ -110,9 +121,12 @@ async function handle(root) {
       return request.op === 'preview' ? cmdPreviewRemove({ root, name }) : cmdRemove({ root, name });
     }
     const args = {
-      root, library: path.join(root, 'library', 'packs'), name, fetch: request.fetch,
+      root, name, fetch: request.fetch,
       ...(request.source === null ? {} : { source: request.source }),
       ...(request.ref === null ? {} : { ref: request.ref }),
+      ...(request.custom ? { custom: true } : {}),
+      ...(request.folder === null ? {} : { packsPath: request.folder }),
+      ...(request.trackedRef === null ? {} : { trackedRef: request.trackedRef }),
       ...(access ? { access } : {}),
     };
     if (request.op === 'preview') {

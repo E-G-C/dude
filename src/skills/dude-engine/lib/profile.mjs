@@ -6,6 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 
 import { belongsToPack } from './ownership.mjs';
+import { normalizePacksPath } from './pack-catalog.mjs';
 
 export const PACK_NAME_RE = /^[a-z][a-z0-9-]*[a-z0-9]$/;
 
@@ -14,7 +15,16 @@ const PREDECESSOR_SOURCE_FIELDS = Object.freeze(['location', 'ref', 'type']);
 const PREDECESSOR_ARTIFACT_FIELDS = Object.freeze(['installed_sha256', 'kind', 'path', 'source', 'source_sha256']);
 const PREDECESSOR_KINDS = Object.freeze(['agents', 'skills', 'instructions', 'prompts']);
 
-/** @typedef {{ type: 'local', location: string } | { type: 'remote', repository: string, requested_ref: string, resolved_commit: string | null }} ProfileSource */
+/**
+ * A pack's recorded install source. Only the literal `custom: true` marks a pack
+ * added from a custom location; an unmarked source is a built-in install,
+ * whatever location it records. A custom local `location` is the absolute folder
+ * that was read, holding one pack or a folder of packs. A custom remote's
+ * optional `folder` is the folder read below the repository root; without it,
+ * the root itself was read. Only a custom remote records a folder.
+ * @typedef {{ type: 'local', location: string, custom?: true }
+ *   | { type: 'remote', repository: string, requested_ref: string, resolved_commit: string | null, custom?: true, folder?: string }} ProfileSource
+ */
 /** @typedef {{ files: string[], source: ProfileSource }} ProfileEntry */
 /** @typedef {{ installed: Record<string, ProfileEntry> }} Profile */
 
@@ -129,33 +139,53 @@ export function resolveProfileArtifact(root, relPath, packName) {
   return absolutePath;
 }
 
-/** @param {unknown} value @param {string} packName @returns {ProfileSource} */
+/**
+ * Validate one recorded source and return it in its canonical field order. Only
+ * the literal `custom: true` marks a custom source; no recorded location implies
+ * it, however old or familiar.
+ * @param {unknown} value @param {string} packName @returns {ProfileSource}
+ */
 function validateCanonicalSource(value, packName) {
+  const where = `profile.md installed.${packName}.source`;
   if (!isObject(value) || typeof value.type !== 'string') {
-    throw new Error(`profile.md installed.${packName}.source must be an object`);
+    throw new Error(`${where} must be an object`);
   }
+  if (value.type !== 'local' && value.type !== 'remote') {
+    throw new Error(`${where} has unsupported type '${value.type}'`);
+  }
+  if ('custom' in value && value.custom !== true) {
+    throw new Error(`${where}.custom must be true, or absent for a built-in source`);
+  }
+  const custom = value.custom === true;
+  const hasFolder = 'folder' in value;
+  if (hasFolder && (value.type === 'local' || !custom)) {
+    throw new Error(`${where}.folder is supported only on a custom remote source`);
+  }
+  const customFields = [...(custom ? ['custom'] : []), ...(hasFolder ? ['folder'] : [])];
   if (value.type === 'local') {
-    if (!hasExactFields(value, ['location', 'type']) || typeof value.location !== 'string' || !value.location) {
-      throw new Error(`profile.md installed.${packName}.source must be an exact local identity`);
+    if (!hasExactFields(value, ['location', 'type', ...customFields]) || typeof value.location !== 'string' || !value.location) {
+      throw new Error(`${where} must be an exact local identity`);
     }
-    return { type: 'local', location: value.location };
-  }
-  if (value.type === 'remote') {
-    const resolvedCommit = value.resolved_commit === null ? null : normalizeGitObjectId(value.resolved_commit);
-    if (!hasExactFields(value, ['repository', 'requested_ref', 'resolved_commit', 'type'])
-      || typeof value.repository !== 'string' || !value.repository
-      || typeof value.requested_ref !== 'string' || !value.requested_ref
-      || (value.resolved_commit !== null && !resolvedCommit)) {
-      throw new Error(`profile.md installed.${packName}.source must be an exact remote identity`);
+    if (!custom) return { type: 'local', location: value.location };
+    // Either platform's absolute form, so a profile shared across platforms stays readable.
+    if (!path.isAbsolute(value.location) && !path.win32.isAbsolute(value.location)) {
+      throw new Error(`${where}.location must be an absolute folder for a custom source`);
     }
-    return {
-      type: 'remote',
-      repository: value.repository,
-      requested_ref: value.requested_ref,
-      resolved_commit: resolvedCommit,
-    };
+    return { type: 'local', location: value.location, custom: true };
   }
-  throw new Error(`profile.md installed.${packName}.source has unsupported type '${value.type}'`);
+  const resolvedCommit = value.resolved_commit === null ? null : normalizeGitObjectId(value.resolved_commit);
+  if (!hasExactFields(value, ['repository', 'requested_ref', 'resolved_commit', 'type', ...customFields])
+    || typeof value.repository !== 'string' || !value.repository
+    || typeof value.requested_ref !== 'string' || !value.requested_ref
+    || (value.resolved_commit !== null && !resolvedCommit)) {
+    throw new Error(`${where} must be an exact remote identity`);
+  }
+  const remote = { repository: value.repository, requested_ref: value.requested_ref, resolved_commit: resolvedCommit };
+  if (!custom) return { type: 'remote', ...remote };
+  if (!hasFolder) return { type: 'remote', ...remote, custom: true };
+  // A folder below the repository root follows the catalog-path rules and is
+  // kept in their normalized spelling.
+  return { type: 'remote', ...remote, custom: true, folder: normalizePacksPath(value.folder, `${where}.folder`) };
 }
 
 /**
@@ -422,14 +452,8 @@ export function serializeProfileDocument(profile, options = {}) {
     const entry = validated.installed[name];
     installed[name] = {
       files: [...entry.files].sort(),
-      source: entry.source.type === 'local'
-        ? { type: 'local', location: entry.source.location }
-        : {
-            type: 'remote',
-            repository: entry.source.repository,
-            requested_ref: entry.source.requested_ref,
-            resolved_commit: entry.source.resolved_commit,
-          },
+      // Validation returned a fresh source with only its variant's fields, in canonical order.
+      source: entry.source,
     };
   }
   return `# Install Profile

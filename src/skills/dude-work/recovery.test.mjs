@@ -6773,7 +6773,7 @@ test('the recovery runtime may host JSON commands but has no write, spawn, model
   assert.equal(typeof authorizeAttempt, 'function');
   assert.equal(typeof completeAttempt, 'function');
   assert.doesNotMatch(source, /node:child_process|\bspawn\s*\(|\bexecFile\s*\(|fs\.(?:write|append|rename|rm|unlink|mkdir)|\bbd\s|modelCall/);
-  assert.doesNotMatch(source, /dude-pack-beads|library\/packs\/beads|normalizeRecoveryEvidence/);
+  assert.doesNotMatch(source, /dude-pack-beads|packs\/beads|normalizeRecoveryEvidence/);
   assert.doesNotMatch(source, /normalizeCapturedBeads/);
   assert.doesNotMatch(source, /dude-memory-ledger|dude-learning-promotion|dude-skill-authoring|scaffold-skill/);
 });

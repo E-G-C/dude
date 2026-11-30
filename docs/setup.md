@@ -10,7 +10,10 @@ and workflow boundaries.
 ## Prerequisites
 
 - GitHub Copilot (VS Code or CLI)
-- Node.js >= 20 for the bundle-maintenance scripts (lint, upgrade, pack compose)
+- Node.js >= 24 for both the runtime that hosts Dude's extension and the `node`
+  on `PATH` that runs the bundle-maintenance scripts (lint, upgrade, pack
+  compose). These are separate: the Copilot CLI can host extensions on a runtime
+  embedded in its own executable, and updating one does not update the other.
 - Beads only if you install the **beads pack** for tracked execution:
   `go install github.com/steveyegge/beads/cmd/bd@latest`
 - On Windows, if you use the beads pack, keep the manual Dolt server-mode steps from [Workflow modes and lifecycle](workflow.md)
@@ -27,7 +30,7 @@ The minimum useful setup is:
 
 - download the latest `dude-bundle-*.zip` from [GitHub Releases](https://github.com/E-G-C/dude/releases/latest), then unpack it at the repository root so `.github/` engine files and seeded `.dude/metadata/` both land in place
 - install the packs needed for the work; software implementation normally starts with `@dude add pack coding`
-- copy `library/` only when you want a vendored or offline pack catalog
+- copy the Dude repository's `packs/` folder (the default `packs_path`) into your repository root only when you want a vendored or offline pack catalog; the release zip does not include it
 - optionally remember one to three durable constraints
 
 Then start your first feature by writing the idea down and handing it over:

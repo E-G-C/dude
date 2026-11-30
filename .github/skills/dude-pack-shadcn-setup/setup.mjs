@@ -246,7 +246,7 @@ function locate(root) {
  * @returns {Promise<Status>}
  */
 export async function install(root, { replace = false, expect, fetchImpl, manifest = MANIFEST }) {
-  if (typeof fetchImpl !== 'function') throw new SetupError('fetch is unavailable; use Node.js 20 or later');
+  if (typeof fetchImpl !== 'function') throw new SetupError('fetch is unavailable; use Node.js 24 or later');
   if (replace !== (expect !== undefined)) throw new SetupError('replace and expect must be used together');
   const { parent, destination } = locate(root);
   const current = status(root, { manifest });

@@ -18,10 +18,19 @@ const ADD_REASONS = {
 };
 const ADD_FIELD_NOTES = [
   'Public GitHub repositories only. Dude never asks for your GitHub password.',
-  'The source must be a folder that contains library/packs, the layout Dude reads.',
+  'Dude reads the location exactly as entered. One pack is a folder with its own pack.md. A folder of packs has pack folders directly inside it.',
   'Adding a source installs nothing. Installed packs can add agents and instructions, so add only sources you trust; every install asks for your permission first.',
   'Sources are saved with the project in .dude/metadata/pack-sources.md, so they can be committed and shared.',
 ];
+// 096: what Add source's Location and Ref accept, in the approved mock's words.
+const LOCATION_HINT = 'A public GitHub repository or GitHub folder, or a folder on this computer, that is one pack or a folder of packs.';
+const REF_HINT = 'A branch or tag of a GitHub repository. Defaults to main, or to the ref in a GitHub folder URL. A local folder has no ref.';
+const SOURCE_FORMS = [
+  ['GitHub repository', 'https://github.com/<owner>/<repo>'],
+  ['GitHub folder', 'https://github.com/<owner>/<repo>/tree/<ref>/<folder>'],
+  ['Local folder', '<path to one pack or a folder of packs>'],
+];
+const URL_FORMS = 'Use a repository URL, https://github.com/<owner>/<repo>, or a folder URL, https://github.com/<owner>/<repo>/tree/<ref>/<folder>.';
 const SHOW_NOTE = 'Show packs in Available lists this source\'s packs that are not installed.';
 const REMOVE_NOTE = 'Remove takes this entry out of the saved list. It installs and uninstalls nothing.';
 const READ_ONLY_NOTE = 'Read only. Built-in sources are derived from this installation and cannot be removed or edited here.';
@@ -45,7 +54,13 @@ export const sourcePlace = item => item.builtin === 'bundle-upstream' && item.re
   ? `GitHub ${item.repositoryName}` : sourceType(item);
 /** `Local library - Local folder`, `owner/repo - GitHub`, `Bundle upstream - GitHub E-G-C/dude`. */
 export const sourceLabel = item => `${item.name} - ${sourcePlace(item)}`;
-const whereOf = item => item.type === 'remote' ? item.repository : item.location;
+/**
+ * Where a source is, as one string: a folder's path, a repository's address, or
+ * a GitHub folder's URL. Bundle upstream's folder is the catalog folder it is
+ * read at, not part of its address.
+ */
+export const whereOf = item => item.type !== 'remote' ? item.location
+  : item.folder && !item.builtin ? `${item.repository}/tree/${item.ref}/${item.folder}` : item.repository;
 const scopeOf = item => item.scope === 'builtin' ? 'Built in' : 'This project';
 /**
  * Bundle upstream beside a local library, which stays the default catalog (084):
@@ -88,7 +103,7 @@ const SIGN_IN_REJECTED_TITLE = 'GitHub rejected the sign-in';
 const SIGN_IN_REJECTED_REASON = "GitHub rejected Dude's sign-in.";
 const SIGN_IN_REJECTED_NOTE = 'GitHub rejected the sign-in Dude was using, so Dude signed out. Choose Reload packs to read these sources anonymously.';
 // The local-folder route every rate-limit refusal names in full, in both sign-in states.
-const LOCAL_ROUTE = "To read packs without GitHub's limit, add a local folder whose root contains library/packs under Settings > Packs > Sources > Add source.";
+const LOCAL_ROUTE = "To read packs without GitHub's limit, add a local folder under Settings > Packs > Sources > Add source. The folder can be one pack or a folder of packs.";
 const REFUSED = new Set(['rate_limited', 'credential_rejected']);
 const refusedAs = (item, reason) => item.status === 'unavailable' && item.reason === reason;
 
@@ -134,10 +149,12 @@ export function sourceWriteReason(data, packs, loading) {
   return packs.sources.state === 'current' ? null : ADD_REASONS.config;
 }
 
-/** The name a person would give the location they typed, for the announcement. */
+/** The name a person would give the location they typed, for the announcement: a GitHub folder is owner/repo/folder. */
 function typedName(location) {
   const repository = /^https:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(location);
   if (repository) return `${repository[1]}/${repository[2]}`;
+  const folder = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/tree\/[^/]+\/(.+?)\/?$/i.exec(location);
+  if (folder) return `${folder[1]}/${folder[2]}/${folder[3]}`;
   return location.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1) || location;
 }
 
@@ -196,8 +213,9 @@ function locationProblem(raw) {
   if (value.includes('?')) return 'Remove the query, the part that starts with ?.';
   if (value.includes('#')) return 'Remove the fragment, the part that starts with #.';
   const path = rest.slice(2 + authority.length).split('/').filter(Boolean);
-  if (path.length !== 2) return 'Use the repository address only: https://github.com/<owner>/<repo>. A branch, file, or folder is not part of it.';
-  return '';
+  // A repository, or a folder in one at a ref. A file link or a bare tree/<ref> is refused.
+  if (path.length === 2 || (path.length >= 5 && path[2] === 'tree')) return '';
+  return URL_FORMS;
 }
 function refProblem(ref, location) {
   if (!ref) return '';
@@ -220,11 +238,9 @@ function refusalOf({ code, message }, sources, key, location, login = null) {
     case 'invalid_location': case 'credentials': return { field: 'location', message };
     case 'invalid_ref': case 'ref_not_applicable': return { field: 'ref', message };
     case 'local_missing': return { intent: 'error', title: 'Folder not found',
-      text: `No folder was found at this location. Check the path, and choose the folder that contains library/packs. ${nothing}` };
-    case 'bare_packs_folder': return { intent: 'error', title: 'No pack catalog found',
-      text: `Choose the folder that contains library/packs. This location is the packs folder itself, so choose its parent. ${nothing}` };
-    case 'local_layout': case 'missing_catalog': return { intent: 'error', title: 'No pack catalog found',
-      text: `This source has no library/packs folder. Choose a repository or folder whose root contains library/packs. ${nothing}` };
+      text: `No folder was found at this location. Check the path to the pack or folder of packs. ${nothing}` };
+    case 'local_layout': case 'missing_catalog': return { intent: 'error', title: 'No packs found',
+      text: `Dude found no pack.md at this location or in the folders directly inside it. Enter the pack's own folder, or the folder that holds the packs. ${nothing}` };
     case 'bad_metadata': return { intent: 'error', title: 'A pack\'s metadata could not be read', text: `${message} ${nothing}` };
     case 'unreachable': return { intent: 'error', title: 'Could not read the repository',
       text: `It may be private, may not exist, or could not be reached. Dude reads public GitHub repositories only, even while you are signed in. ${nothing}` };
@@ -425,18 +441,17 @@ function AddSourceForm({ data, packs, reason, onReading, onSaved, onReload, loca
       actions={actions} data-source-add-status data-source-add-phase={status.phase} />}
     <Field label={{ children: 'Location', weight: 'semibold' }} validationState={errors.location ? 'error' : 'none'}
       validationMessage={errors.location || undefined}
-      hint="A public GitHub repository, or a folder on this computer, whose root contains library/packs.">
+      hint={LOCATION_HINT}>
       <Input ref={locationRef} className={s.control} value={location} placeholder="GitHub repository URL or local folder" autoComplete="off"
         autoCapitalize="off" spellCheck={false} readOnly={reading} data-source-location
         onChange={(_, next) => { setLocation(next.value); clear('location'); }} />
     </Field>
     <dl className={s.sourceForms} aria-label="Accepted source forms">
-      <dt>GitHub repository</dt><dd>https://github.com/&lt;owner&gt;/&lt;repo&gt;</dd>
-      <dt>Local folder</dt><dd>&lt;path to a folder that contains library/packs&gt;</dd>
+      {SOURCE_FORMS.map(([term, form]) => <React.Fragment key={term}><dt>{term}</dt><dd><Breakable text={form} /></dd></React.Fragment>)}
     </dl>
     <Field label={{ children: 'Ref (optional)', weight: 'semibold' }} validationState={errors.ref ? 'error' : 'none'}
       validationMessage={errors.ref || undefined}
-      hint="A branch or tag of a GitHub repository. Defaults to main. A local folder has no ref.">
+      hint={REF_HINT}>
       <Input ref={refInput} className={mergeClasses(s.control, s.shortControl)} value={ref} placeholder="main" autoComplete="off"
         autoCapitalize="off" spellCheck={false} readOnly={reading} data-source-ref
         onChange={(_, next) => { setRef(next.value); clear('ref'); }} />
@@ -643,13 +658,13 @@ export function SourceBody({ item, sources, shown, uses, reason: writeReason, on
     </div>}
     <p className={s.prose} data-source-description>
       {item.builtin === 'local-library' ? <>The folder <code className={s.code}>{item.location}</code> in this development bundle. It is derived from this installation each time, so it cannot be edited here.</>
-        : builtin ? <>The public GitHub repository <code className={s.code}>{item.repository}</code> at ref <code className={s.code}>{ref}</code>. It is derived from this
+        : builtin ? <>{item.folder ? <>The folder <code className={s.code}>{item.folder}</code> in the public GitHub repository </> : 'The public GitHub repository '}<code className={s.code}>{item.repository}</code> at ref <code className={s.code}>{ref}</code>. It is derived from this
           installation each time and managed by bundle upgrade, so it cannot be edited here.{item.default
             ? ' This installation has no local library, so Bundle upstream supplies the default catalog.'
             : UPSTREAM_DESCRIPTION}</>
-          : item.type === 'remote' ? <>The public GitHub repository <code className={s.code}>{item.repository}</code>, tracked at ref <code className={s.code}>{ref}</code>.
+          : item.type === 'remote' ? <>{item.folder ? <>The folder <code className={s.code}>{item.folder}</code> in the public GitHub repository </> : 'The public GitHub repository '}<code className={s.code}>{item.repository}</code>, tracked at ref <code className={s.code}>{ref}</code>.
             Added to this project, so it is saved with the project and can be committed and shared.</>
-            : <>The folder <code className={s.code}>{item.location}</code> on this computer, whose root contains <code className={s.code}>library/packs</code>.
+            : <>The folder <code className={s.code}>{item.location}</code> on this computer.
               Added to this project, so it is saved with the project and can be committed and shared.</>}
     </p>
     <div className={s.tight}>

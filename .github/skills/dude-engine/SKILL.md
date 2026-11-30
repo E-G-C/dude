@@ -41,9 +41,9 @@ directly; the CLI adds argument parsing and JSON output only.
 
 ## Runtime
 
-These scripts target Node.js (>= 20 LTS). Node is a documented maintenance-time
-dependency: it is only required to run `dude-lint` and `dude-bundle-upgrade`,
-not for normal project work.
+These scripts target Node.js (>= 24 LTS). The `node` on `PATH` is a documented
+maintenance-time dependency: it is only required to run `dude-lint` and
+`dude-bundle-upgrade`, not for normal project work.
 
 ## Tests
 

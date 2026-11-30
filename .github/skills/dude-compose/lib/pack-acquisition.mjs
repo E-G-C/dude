@@ -4,13 +4,27 @@
  * GitHub repository, read over anonymous HTTPS, or another Git remote, cloned
  * whole. Local folders never reach this module: Compose reads them in place.
  *
+ * The catalog is the folder Compose selects (`packsPath`, relative to the
+ * source's root; `packs` when a caller passes none). This module validates that
+ * path before anything is created or requested and reads that folder alone: the
+ * source's own configuration is never consulted, and no other folder is tried
+ * when it is missing.
+ *
+ * A custom location (`custom`) is read as given instead: the folder `packsPath`
+ * names, or with none the repository root itself, never with a catalog folder
+ * appended. It holds one pack, its own `pack.md`, or direct pack folders. A
+ * GitHub folder URL, `https://github.com/<owner>/<repo>/tree/<ref>/<folder>`, is
+ * read into its repository, ref and folder by `readCustomRemote` before any
+ * classifier sees it. Its record is marked custom and keeps that folder.
+ *
  * GitHub. One commit is resolved before any content is read; every tree is then
- * addressed by its object ID and every file by that commit. Discovery reads the
- * nonrecursive root and `library` trees and one recursive `packs` tree, then
- * downloads only each direct `pack.md`; its API request count, which GitHub
- * limits to 60 an hour for an anonymous address, does not grow with the number
- * of packs. A selected pack reads one recursive tree for
- * `library/packs/<name>` and downloads that subtree's regular files. Each file is
+ * addressed by its object ID and every file by that commit. Discovery walks the
+ * nonrecursive trees from the root to the catalog folder, one per path segment,
+ * reads one recursive listing of that folder, then downloads only each direct
+ * `pack.md`. Its API request count, which GitHub limits to 60 an hour for an
+ * anonymous address, grows with the catalog path's depth but not with the number
+ * of packs. A selected pack walks the same trees, reads one recursive tree for
+ * `<catalog>/<name>`, and downloads that subtree's regular files. Each file is
  * checked against its tree size and Git blob ID before it is written. A mutable
  * selector (a branch, tag or `latest`) is resolved again before the material is
  * returned, and a different answer is refused as ref drift. This path never runs
@@ -32,13 +46,15 @@
  * catalog helper's stop gate also holds a fallback clone. A cancellation between
  * the shallow attempt and the fallback ends the acquisition before the fallback.
  * When the deadline or output bound stops Git, a descendant may still be writing,
- * so that material is kept and reported instead of removed.
+ * so that material is kept and reported instead of removed. The catalog folder
+ * is resolved inside the checkout with the shared path-safety checks, so a
+ * symbolic link or a non-directory on the way to it is refused, not followed.
  *
  * Each acquisition owns one new temporary root under `os.tmpdir()` until the
  * caller awaits `dispose()`. A failed acquisition removes its root before it
  * rejects, except in the kept case above.
  *
- * Dependency-free ESM (node:* only). Targets Node >= 20.
+ * Dependency-free ESM (node:* only). Targets Node >= 24.
  */
 import fs from 'node:fs';
 import { isIP } from 'node:net';
@@ -56,6 +72,8 @@ import {
   validateGitTree,
 } from '../../dude-engine/lib/github-content.mjs';
 import { PACK_NAME_RE, normalizeGitObjectId } from '../../dude-engine/lib/profile.mjs';
+import { DEFAULT_PACKS_PATH, normalizePacksPath, resolvePackCatalog } from '../../dude-engine/lib/pack-catalog.mjs';
+import { readGitHubFolderUrl } from '../../dude-engine/lib/pack-sources.mjs';
 import { RELEASE_CHANNEL, pickLatestReleaseTag } from '../../dude-engine/lib/release-channel.mjs';
 
 const KIB = 1_024;
@@ -64,7 +82,10 @@ const MIB = 1_048_576;
 // Chosen safety bounds. They leave headroom over the current catalog; exceeding
 // one fails the acquisition without truncation, fallback or workspace change.
 // The request budgets cover the largest walk the other bounds admit, so those
-// bounds, checked before anything is scheduled, also reserve the requests.
+// bounds, checked before anything is scheduled, also reserve the requests. That
+// holds for a catalog folder up to 21 path segments deep, each segment adding one
+// tree read; a deeper folder can exceed a metadata budget, which then refuses
+// the read rather than cutting it short.
 const CATALOG_LIMITS = Object.freeze({
   label: 'catalog',
   totalMs: 30_000,
@@ -125,6 +146,7 @@ const REMOTE_HELPER_ADDRESS = 'A remote pack source must not use Git\'s "<transp
   + 'Dude does not hand a source to a Git remote helper.';
 const BRACKETED_HOST_ADDRESS = 'A remote pack source may enclose only an IPv6 address in brackets, as in [2001:db8::1]; '
   + 'Git would connect to any other bracketed name as the host.';
+const LOCAL_PATH_ADDRESS = 'A custom pack source that is not a local folder must be a remote address, not a local path.';
 
 /** A failure whose message already names its source, so it is reported unchanged. */
 class ReportedError extends Error {}
@@ -133,8 +155,11 @@ class ReportedError extends Error {}
 const keptFailures = new WeakSet();
 
 /**
- * @typedef {{ type: 'remote', repository: string, requested_ref: string, resolved_commit: string }} RemoteSourceIdentity
- * @typedef {{ kind: 'github', owner: string, repository: string } | { kind: 'git' }} RemoteKind
+ * What a read records. Only a custom location carries `custom: true`, and,
+ * when it is below the repository root, its `folder`.
+ * @typedef {{ type: 'remote', repository: string, requested_ref: string, resolved_commit: string, custom?: true, folder?: string }} RemoteSourceIdentity
+ * @typedef {{ kind: 'github', owner: string, repository: string } | { kind: 'git' } | { kind: 'path' }} RemoteKind
+ * @typedef {'pack' | 'catalog'} Layout one pack at the location, or a folder of direct pack folders
  * @typedef {import('../../dude-engine/lib/github-content.mjs').GitTreeRecord} GitTreeRecord
  * @typedef {import('../../dude-engine/lib/github-content.mjs').ReadBudget} ReadBudget
  */
@@ -182,7 +207,8 @@ function bracketsIPv6(pattern, text) {
 
 /**
  * Decide how a remote source is read. A refusal never repeats the address, so a
- * credential typed into it cannot reach a message.
+ * credential typed into it cannot reach a message. `path` is a spelling Git
+ * reads as a local path, which it clones like any other repository.
  * @param {unknown} location
  * @returns {RemoteKind}
  */
@@ -244,7 +270,7 @@ function classifyRemote(location) {
 
   // Git would read this as a missing local path; it is a GitHub address without its scheme.
   if (/^(?:www\.)?github\.com[/\\]/i.test(location)) throw new Error(UNSUPPORTED_GITHUB_ADDRESS);
-  return { kind: 'git' };
+  return { kind: 'path' };
 }
 
 /** @param {unknown} ref */
@@ -496,22 +522,36 @@ async function recheckRevision(context, ref, opening) {
 }
 
 /**
- * The `packs` tree records of the catalog at `rootTree`: its direct entries, or
- * with `recursive` every entry below it.
+ * The tree of the selected folder at `rootTree`, or the root tree itself when a
+ * custom location is the repository root. One nonrecursive tree is read for each
+ * segment of the folder's path, so the walk grows with that path's depth and
+ * never with the packs. A missing folder is reported with the source and path;
+ * no other folder is tried.
  * @param {GitHubContext} context
  * @param {string} rootTree
- * @param {boolean} recursive
+ * @param {string | null} folder the validated folder, or null for the repository root
+ * @returns {Promise<string>}
  */
-async function readPacksTree(context, rootTree, recursive) {
+async function walkToFolder(context, rootTree, folder) {
   let treeSha = rootTree;
-  for (const name of ['library', 'packs']) {
+  for (const segment of folder === null ? [] : folder.split('/')) {
     const records = await readTree(context, treeSha, false, validateTreePath);
-    const child = records.find((record) => record.path === name);
-    if (!child) throw new ReportedError(`no pack catalog found in ${context.display}`);
-    if (child.entryType !== 'directory') throw new Error(`the catalog's ${name} entry is not a directory`);
+    const child = records.find((record) => record.path === segment);
+    if (!child) throw new ReportedError(`no pack catalog found in ${context.display} at ${folder}`);
+    if (child.entryType !== 'directory') throw new Error(`the catalog's ${segment} entry is not a directory`);
     treeSha = child.sha;
   }
-  return readTree(context, treeSha, recursive, validateTreePath);
+  return treeSha;
+}
+
+/**
+ * How a report names a read's location: its source and ref, and its folder
+ * unless it is the repository root.
+ * @param {string} display
+ * @param {string | null} folder
+ */
+function placeOf(display, folder) {
+  return folder === null ? display : `${display} at ${folder}`;
 }
 
 /**
@@ -544,53 +584,71 @@ function fileMode(record) {
 }
 
 /**
+ * Discovery: the location's direct manifests, written at the location's own
+ * path below the acquisition root. A custom location that lists its own
+ * `pack.md` is one pack, and that manifest alone is downloaded: its siblings and
+ * parent are never listed. Any other location is a folder of direct packs.
  * @param {GitHubContext} context
  * @param {string} ref
+ * @param {string | null} folder the validated folder, or null for the repository root
  * @param {string} root
+ * @param {boolean} custom
+ * @returns {Promise<{ catalogDir: string, sourceRoot: string, resolvedCommit: string, layout: Layout }>}
  */
-async function readGitHubCatalog(context, ref, root) {
+async function readGitHubCatalog(context, ref, folder, root, custom) {
   const opening = await resolveRevision(context, ref);
   const rootTree = await readRootTree(context, opening.commit);
   // One listing finds every direct manifest, so the API request count does not grow with the packs.
-  const records = await readPacksTree(context, rootTree, true);
-  const catalogDir = path.join(root, 'library', 'packs');
+  const records = await readTree(context, await walkToFolder(context, rootTree, folder), true, validateTreePath);
+  const segments = folder === null ? [] : folder.split('/');
+  const catalogDir = path.join(root, ...segments);
   await fs.promises.mkdir(catalogDir, { recursive: true });
 
   const byPath = new Map(records.map((record) => [record.path, record]));
-  const directories = records.filter((record) => record.entryType === 'directory' && !record.path.includes('/'));
-  if (directories.length > CATALOG_LIMITS.directories) {
-    throw new Error(`the catalog has more than ${CATALOG_LIMITS.directories} direct pack directories`);
-  }
-
-  /** @type {{ name: string, record: GitTreeRecord }[]} */
+  /** @type {{ name: string | null, record: GitTreeRecord }[]} */
   const manifests = [];
   let declaredBytes = 0;
-  for (const directory of directories) {
-    const manifest = byPath.get(`${directory.path}/pack.md`);
-    if (!manifest) continue;
-    checkPortableSegment(directory.path, directory.path);
+  /** @param {string | null} name the pack directory, or null for the location's own manifest @param {GitTreeRecord} manifest */
+  const admit = (name, manifest) => {
+    const label = name === null ? 'the location' : `pack ${JSON.stringify(name)}`;
     if (manifest.entryType !== 'regular-file') {
-      throw new Error(`pack ${JSON.stringify(directory.path)} has a pack.md that is not a regular file`);
+      throw new Error(`${label} has a pack.md that is not a regular file`);
     }
     const size = /** @type {number} */ (manifest.size);
     if (size > CATALOG_LIMITS.rawResponseBytes) {
-      throw new Error(`pack ${JSON.stringify(directory.path)} has a pack.md over the ${byteLimit(CATALOG_LIMITS.rawResponseBytes)} manifest limit`);
+      throw new Error(`${label} has a pack.md over the ${byteLimit(CATALOG_LIMITS.rawResponseBytes)} manifest limit`);
     }
     declaredBytes += size;
     if (declaredBytes > CATALOG_LIMITS.rawTotalBytes) {
       throw new Error(`the catalog manifests exceed the ${byteLimit(CATALOG_LIMITS.rawTotalBytes)} aggregate limit`);
     }
-    manifests.push({ name: directory.path, record: manifest });
+    manifests.push({ name, record: manifest });
+  };
+  const own = custom ? byPath.get('pack.md') : undefined;
+  if (own) {
+    admit(null, own);
+  } else {
+    const directories = records.filter((record) => record.entryType === 'directory' && !record.path.includes('/'));
+    if (directories.length > CATALOG_LIMITS.directories) {
+      throw new Error(`the catalog has more than ${CATALOG_LIMITS.directories} direct pack directories`);
+    }
+    for (const directory of directories) {
+      const manifest = byPath.get(`${directory.path}/pack.md`);
+      if (!manifest) continue;
+      checkPortableSegment(directory.path, directory.path);
+      admit(directory.path, manifest);
+    }
   }
 
   await mapBounded(context, manifests, ({ name, record }) => step(context, async () => {
-    const bytes = await fetchVerifiedBlob(context, opening.commit, ['library', 'packs', name, 'pack.md'], record);
-    await fs.promises.mkdir(path.join(catalogDir, name));
-    await fs.promises.writeFile(path.join(catalogDir, name, 'pack.md'), bytes, { flag: 'wx', mode: fileMode(record) });
+    const at = name === null ? [] : [name];
+    const bytes = await fetchVerifiedBlob(context, opening.commit, [...segments, ...at, 'pack.md'], record);
+    if (name !== null) await fs.promises.mkdir(path.join(catalogDir, name));
+    await fs.promises.writeFile(path.join(catalogDir, ...at, 'pack.md'), bytes, { flag: 'wx', mode: fileMode(record) });
   }));
 
   await recheckRevision(context, ref, opening);
-  return { catalogDir, resolvedCommit: opening.commit };
+  return { catalogDir, sourceRoot: root, resolvedCommit: opening.commit, layout: own ? 'pack' : 'catalog' };
 }
 
 /**
@@ -637,25 +695,43 @@ function checkPackInventory(records, name) {
 }
 
 /**
+ * One selected pack's complete subtree, written at its own path below the
+ * acquisition root: the pack's directory in a folder of packs, or a custom
+ * location that holds its own `pack.md` and so is that one pack. Its siblings
+ * and parent are never read, and whether it is the requested pack is the
+ * caller's check of its manifest.
  * @param {GitHubContext} context
  * @param {string} ref
  * @param {string} name
+ * @param {string | null} folder the validated folder, or null for the repository root
  * @param {string} root
+ * @param {boolean} custom
+ * @returns {Promise<{ packDir: string, resolvedCommit: string, layout: Layout }>}
  */
-async function readGitHubPack(context, ref, name, root) {
+async function readGitHubPack(context, ref, name, folder, root, custom) {
   const opening = await resolveRevision(context, ref);
   const rootTree = await readRootTree(context, opening.commit);
-  const packs = await readPacksTree(context, rootTree, false);
-  const entry = packs.find((record) => record.path === name);
-  if (!entry) throw new ReportedError(`pack "${name}" not found in source ${context.display}`);
-  if (entry.entryType !== 'directory') throw new Error(`pack ${JSON.stringify(name)} is not a directory in the catalog`);
+  const locationTree = await walkToFolder(context, rootTree, folder);
+  const entries = await readTree(context, locationTree, false, validateTreePath);
+  const notFound = `pack "${name}" not found in source ${placeOf(context.display, folder)}`;
+  const segments = folder === null ? [] : folder.split('/');
+  const single = custom && entries.some((record) => record.path === 'pack.md');
+  let packTree = locationTree;
+  let packSegments = segments;
+  if (!single) {
+    const entry = entries.find((record) => record.path === name);
+    if (!entry) throw new ReportedError(notFound);
+    if (entry.entryType !== 'directory') throw new Error(`pack ${JSON.stringify(name)} is not a directory in the catalog`);
+    packTree = entry.sha;
+    packSegments = [...segments, name];
+  }
 
-  const records = await readTree(context, entry.sha, true, validatePackPath);
+  const records = await readTree(context, packTree, true, validatePackPath);
   const manifest = records.find((record) => record.path === 'pack.md');
-  if (manifest?.entryType !== 'regular-file') throw new ReportedError(`pack "${name}" not found in source ${context.display}`);
+  if (manifest?.entryType !== 'regular-file') throw new ReportedError(notFound);
   checkPackInventory(records, name);
 
-  const packDir = path.join(root, 'library', 'packs', name);
+  const packDir = path.join(root, ...packSegments);
   await fs.promises.mkdir(packDir, { recursive: true });
   // Sorted paths put every directory before its contents.
   for (const record of records) {
@@ -663,13 +739,13 @@ async function readGitHubPack(context, ref, name, root) {
   }
   const files = records.filter((record) => record.entryType === 'regular-file');
   await mapBounded(context, files, (record) => step(context, async () => {
-    const segments = record.path.split('/');
-    const bytes = await fetchVerifiedBlob(context, opening.commit, ['library', 'packs', name, ...segments], record);
-    await fs.promises.writeFile(path.join(packDir, ...segments), bytes, { flag: 'wx', mode: fileMode(record) });
+    const fileSegments = record.path.split('/');
+    const bytes = await fetchVerifiedBlob(context, opening.commit, [...packSegments, ...fileSegments], record);
+    await fs.promises.writeFile(path.join(packDir, ...fileSegments), bytes, { flag: 'wx', mode: fileMode(record) });
   }));
 
   await recheckRevision(context, ref, opening);
-  return { packDir, resolvedCommit: opening.commit };
+  return { packDir, resolvedCommit: opening.commit, layout: single ? 'pack' : 'catalog' };
 }
 
 /**
@@ -911,77 +987,189 @@ function checkAccess(access) {
 }
 
 /**
- * Classify the source and check its ref before anything is created or requested.
- * @param {unknown} repository
- * @param {unknown} ref
- * @param {unknown} signal
- * @param {unknown} access
+ * The validated catalog folder. A GitHub catalog is written below the
+ * acquisition root at that same path, so there each segment must also be a name
+ * every supported platform can hold.
+ * @param {unknown} packsPath
+ * @param {RemoteKind} kind
  */
-function prepare(repository, ref, signal, access) {
+function checkCatalogPath(packsPath, kind) {
+  const catalogPath = normalizePacksPath(packsPath, 'packsPath');
+  if (kind.kind === 'github') {
+    for (const segment of catalogPath.split('/')) checkPortableSegment(segment, catalogPath);
+  }
+  return catalogPath;
+}
+
+/**
+ * Classify the source and check its refs and folder before anything is created
+ * or requested. A built-in read selects a catalog folder, `packs` when it names
+ * none. A custom location is the folder it names below the repository root, or
+ * that root itself, and must name a remote: a spelling Git would read as a
+ * local path is refused rather than cloned.
+ * @param {{ repository: unknown, ref: unknown, signal: unknown, access: unknown, packsPath: unknown, custom: boolean, trackedRef?: unknown }} input
+ */
+function prepare({ repository, ref, signal, access, packsPath, custom, trackedRef }) {
   const kind = classifyRemote(repository);
-  if (kind.kind === 'github') checkGitHubRef(ref);
-  else checkGitRef(ref);
-  return { kind, signal: checkSignal(signal), access: checkAccess(access), display: `${repository} @ ${ref}` };
+  if (custom && kind.kind === 'path') throw new Error(LOCAL_PATH_ADDRESS);
+  const checkRef = kind.kind === 'github' ? checkGitHubRef : checkGitRef;
+  checkRef(ref);
+  if (trackedRef !== undefined) checkRef(trackedRef);
+  const folder = custom && (packsPath === undefined || packsPath === null)
+    ? null
+    : checkCatalogPath(packsPath === undefined ? DEFAULT_PACKS_PATH : packsPath, kind);
+  return {
+    kind,
+    signal: checkSignal(signal),
+    access: checkAccess(access),
+    display: `${repository} @ ${ref}`,
+    folder,
+  };
+}
+
+/**
+ * The selected folder in a whole clone, resolved with the shared path-safety
+ * checks: a symbolic link or a non-directory on the way to it is refused, never
+ * followed out of the checkout. A custom location without a folder is the
+ * checkout itself.
+ * @param {string} checkout
+ * @param {string | null} folder
+ * @param {string} display
+ */
+function cloneLocation(checkout, folder, display) {
+  if (folder === null) return checkout;
+  const location = resolvePackCatalog(checkout, folder);
+  if (!isDirectory(location)) throw new ReportedError(`no pack catalog found in ${display} at ${folder}`);
+  return location;
+}
+
+/**
+ * A custom location that holds its own `pack.md` is one pack. Anything else,
+ * and every built-in catalog, is a folder of direct pack folders.
+ * @param {string} directory
+ * @param {boolean} custom
+ * @returns {Layout}
+ */
+function layoutOf(directory, custom) {
+  return custom && fs.existsSync(path.join(directory, 'pack.md')) ? 'pack' : 'catalog';
+}
+
+/**
+ * The source a read records. `requested_ref` is the ref the record tracks:
+ * `trackedRef` when a caller pinned the read itself to another, such as a
+ * commit it previewed. A custom location also carries its marker and, unless it
+ * is the repository root, its folder.
+ * @param {{ repository: string, ref: string, trackedRef?: string, resolvedCommit: string, custom: boolean, folder: string | null }} read
+ * @returns {RemoteSourceIdentity}
+ */
+function remoteIdentity({ repository, ref, trackedRef, resolvedCommit, custom, folder }) {
+  /** @type {RemoteSourceIdentity} */
+  const identity = { type: 'remote', repository, requested_ref: trackedRef ?? ref, resolved_commit: resolvedCommit };
+  if (!custom) return identity;
+  return folder === null ? { ...identity, custom: true } : { ...identity, custom: true, folder };
 }
 
 /* ------------------------------------------------------------------- API */
 
 /**
- * Acquire a remote source's catalog. `catalogDir` is a `library/packs` folder: at
- * one commit, the source's direct manifests (GitHub) or the catalog of a whole
- * clone (other hosts). The caller must await `dispose()` after reading it.
- * Explicit `access` reaches only GitHub's API requests; another host's clone
- * never receives it.
- * @param {{ repository: string, ref: string, signal?: AbortSignal, access?: GitHubAccess | null }} input
- * @returns {Promise<{ catalogDir: string, sourceIdentity: RemoteSourceIdentity, dispose: () => Promise<void> }>}
+ * Read a custom source that is not an existing local folder as the remote it
+ * names. A GitHub folder URL is read first, by the shared location parser, so
+ * it is never handed to the classifier as a repository to clone: it names its
+ * repository, ref and folder. Any other address names its repository alone,
+ * judged as every remote source is. Null means Git would read the spelling as
+ * a local path, which the caller reports as a missing folder rather than
+ * guessing at a remote. Nothing is created, requested or run.
+ * @param {string} location
+ * @returns {{ repository: string, ref: string | null, folder: string | null } | null}
+ * @throws {Error} for an address that cannot be read, without repeating it
  */
-export async function acquireRemoteCatalog({ repository, ref, signal, access }) {
-  const { kind, signal: callerSignal, access: github, display } = prepare(repository, ref, signal, access);
+export function readCustomRemote(location) {
+  const folderUrl = readGitHubFolderUrl(location);
+  if (folderUrl && 'code' in folderUrl) throw new Error(folderUrl.message);
+  if (folderUrl) return { repository: folderUrl.repository, ref: folderUrl.ref, folder: folderUrl.folder };
+  return classifyRemote(location).kind === 'path' ? null : { repository: location, ref: null, folder: null };
+}
+
+/**
+ * Acquire a remote source's catalog. A built-in read (the default) selects the
+ * folder at `packsPath` beneath the repository root, `packs` when omitted;
+ * Compose passes the folder it selected. A `custom` read is the location as
+ * given: the folder at `packsPath`, or the repository root itself when there is
+ * none, holding one pack (`layout: 'pack'`, its own `pack.md`) or direct pack
+ * folders (`layout: 'catalog'`); its record is marked custom.
+ *
+ * At one commit, `catalogDir` holds the location's direct manifests (GitHub) or
+ * is the location in a whole clone (other hosts). `sourceRoot` is the root that
+ * folder lies beneath: the GitHub acquisition's temporary root, which mirrors the
+ * folder's path, or the clone's checkout. The caller must await `dispose()`
+ * after reading it. Explicit `access` reaches only GitHub's API requests;
+ * another host's clone never receives it.
+ * @param {{ repository: string, ref: string, packsPath?: string | null, custom?: boolean, signal?: AbortSignal, access?: GitHubAccess | null }} input
+ * @returns {Promise<{ catalogDir: string, sourceRoot: string, layout: Layout, sourceIdentity: RemoteSourceIdentity, dispose: () => Promise<void> }>}
+ */
+export async function acquireRemoteCatalog({ repository, ref, packsPath, custom = false, signal, access }) {
+  const { kind, signal: callerSignal, access: github, display, folder } = prepare({ repository, ref, signal, access, packsPath, custom });
   const acquired = await acquireInOwnedRoot(display, github !== null, async (root) => {
     if (kind.kind === 'github') {
       return withGitHubOperation(kind, repository, display, CATALOG_LIMITS, callerSignal, github,
-        (context) => readGitHubCatalog(context, ref, root));
+        (context) => readGitHubCatalog(context, ref, folder, root, custom));
     }
     const { checkout, resolvedCommit } = cloneWithGit(repository, ref, root, callerSignal);
-    const catalogDir = path.join(checkout, 'library', 'packs');
-    if (!isDirectory(catalogDir)) throw new ReportedError(`no pack catalog found in ${display}`);
-    return { catalogDir, resolvedCommit };
+    const catalogDir = cloneLocation(checkout, folder, display);
+    return { catalogDir, sourceRoot: checkout, resolvedCommit, layout: layoutOf(catalogDir, custom) };
   });
   return {
     catalogDir: acquired.catalogDir,
-    sourceIdentity: { type: 'remote', repository, requested_ref: ref, resolved_commit: acquired.resolvedCommit },
+    sourceRoot: acquired.sourceRoot,
+    layout: acquired.layout,
+    sourceIdentity: remoteIdentity({ repository, ref, resolvedCommit: acquired.resolvedCommit, custom, folder }),
     dispose: acquired.dispose,
   };
 }
 
 /**
- * Acquire one pack from a remote source. `packDir` holds the selected pack's
- * complete subtree at one commit (GitHub) or lies in a whole clone (other hosts).
- * The caller must await `dispose()` after reading it. Explicit `access` reaches
- * only GitHub's API requests; another host's clone never receives it.
- * @param {{ repository: string, ref: string, name: string, signal?: AbortSignal, access?: GitHubAccess | null }} input
- * @returns {Promise<{ packDir: string, sourceIdentity: RemoteSourceIdentity, dispose: () => Promise<void> }>}
+ * Acquire one pack. A built-in read takes it from the catalog at `packsPath`
+ * (`packs` when omitted; Compose passes the folder it selected). A `custom`
+ * read takes it from the location as given (see `acquireRemoteCatalog`): a
+ * location that holds its own `pack.md` is that one pack (`layout: 'pack'`),
+ * whose declared name the caller checks, and otherwise the pack is the
+ * location's direct folder `name`. `packDir` holds the pack's complete subtree
+ * at one commit (GitHub) or lies in a whole clone (other hosts). A missing
+ * location and a missing pack are reported apart, each with the source and
+ * folder searched. `trackedRef` is the ref the record tracks when `ref` pins the
+ * read to another. The caller must await `dispose()` after reading it. Explicit
+ * `access` reaches only GitHub's API requests; another host's clone never
+ * receives it.
+ * @param {{ repository: string, ref: string, name: string, packsPath?: string | null, custom?: boolean, trackedRef?: string, signal?: AbortSignal, access?: GitHubAccess | null }} input
+ * @returns {Promise<{ packDir: string, layout: Layout, sourceIdentity: RemoteSourceIdentity, dispose: () => Promise<void> }>}
  */
-export async function acquireRemotePack({ repository, ref, name, signal, access }) {
+export async function acquireRemotePack({ repository, ref, name, packsPath, custom = false, trackedRef, signal, access }) {
   if (typeof name !== 'string' || !PACK_NAME_RE.test(name)) throw new Error('A pack name must be a valid pack identifier.');
-  const { kind, signal: callerSignal, access: github, display } = prepare(repository, ref, signal, access);
+  const { kind, signal: callerSignal, access: github, display, folder } = prepare({
+    repository, ref, signal, access, packsPath, custom, trackedRef,
+  });
   // A GitHub pack is written under its own name, which discovery also requires to be portable.
   if (kind.kind === 'github') checkPortableSegment(name, name);
   const acquired = await acquireInOwnedRoot(display, github !== null, async (root) => {
     if (kind.kind === 'github') {
       return withGitHubOperation(kind, repository, display, PACK_LIMITS, callerSignal, github,
-        (context) => readGitHubPack(context, ref, name, root));
+        (context) => readGitHubPack(context, ref, name, folder, root, custom));
     }
     const { checkout, resolvedCommit } = cloneWithGit(repository, ref, root, callerSignal);
-    const packDir = path.join(checkout, 'library', 'packs', name);
+    const location = cloneLocation(checkout, folder, display);
+    /** @type {Layout} */
+    const layout = layoutOf(location, custom);
+    if (layout === 'pack') return { packDir: location, resolvedCommit, layout };
+    const packDir = path.join(location, name);
     if (!isDirectory(packDir) || !fs.existsSync(path.join(packDir, 'pack.md'))) {
-      throw new ReportedError(`pack "${name}" not found in source ${display}`);
+      throw new ReportedError(`pack "${name}" not found in source ${placeOf(display, folder)}`);
     }
-    return { packDir, resolvedCommit };
+    return { packDir, resolvedCommit, layout };
   });
   return {
     packDir: acquired.packDir,
-    sourceIdentity: { type: 'remote', repository, requested_ref: ref, resolved_commit: acquired.resolvedCommit },
+    layout: acquired.layout,
+    sourceIdentity: remoteIdentity({ repository, ref, trackedRef, resolvedCommit: acquired.resolvedCommit, custom, folder }),
     dispose: acquired.dispose,
   };
 }

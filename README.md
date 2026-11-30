@@ -13,8 +13,11 @@ service or hidden project state. The core stays small; optional packs add domain
 specialists, visual systems, release tooling, tracked work, and other
 capabilities when a project needs them.
 
-Dude requires GitHub Copilot in VS Code or the Copilot CLI. Node.js 20 or later
-is needed for the bundle's maintenance scripts.
+Dude requires GitHub Copilot in VS Code or the Copilot CLI. Node.js 24 or later
+is needed for two separate runtimes: the `node` on `PATH`, which runs the
+bundle's maintenance scripts, and the runtime that hosts Dude's extension. The
+Copilot CLI can embed that host runtime in its own executable, so updating one
+does not update the other.
 
 ## Install
 
@@ -36,10 +39,9 @@ pack so Dude has a coder, tester, architect, and code reviewer:
 @dude add pack coding
 ```
 
-Pack commands fetch from the bundle's configured catalog source. Copy
-`library/` from this repository only when you want a vendored or offline
-catalog. [docs/setup.md](docs/setup.md) covers prerequisites and first-run
-details.
+Pack commands fetch from the bundle's configured catalog source. Copy `packs/`
+from this repository only when you want a vendored or offline catalog.
+[docs/setup.md](docs/setup.md) covers prerequisites and first-run details.
 
 ## Your First Feature
 
@@ -155,8 +157,11 @@ idea -> spec -> plan -> tasks -> code -> verification
 
 The core owns the spec-driven workflow. Packs add capabilities without loading
 every project with every specialist, instruction, or tool. The catalog lives at
-[library/packs/](library/packs/README.md), and each pack is installed only where
-it is useful.
+[packs/](packs/README.md), and each pack is installed only where it is useful.
+`packs_path` in `.dude/metadata/bundle-manifest.md` can name another catalog
+folder, and Compose can also install a pack from a folder or repository you
+name, including a GitHub folder URL; see
+[Pack discovery](docs/commands.md#pack-discovery).
 
 | Pack | Adds | Install when |
 |---|---|---|
@@ -412,7 +417,7 @@ decides what is ready and done. After it, the tracked board decides and
 .
 ├── .github/   # VS Code/Copilot-discovered Dude engine and configuration
 ├── .dude/     # project work, memory, state, and bundle metadata
-├── library/   # optional pack catalog (install with @dude add pack)
+├── packs/     # optional pack catalog (install with @dude add pack)
 ├── docs/      # detailed guides and reference material
 └── README.md  # this file
 ```
@@ -422,7 +427,7 @@ dogfood and release bundles do not generate a manifest under `.github/`.
 
 - `.github/` contains only engine/configuration artifacts that VS Code or Copilot discovers: agents, skills, instructions, and workflows where applicable.
 - `.dude/` is the canonical project workspace: `ideas/`, `specs/`, `memory/`, `state/`, and `metadata/`.
-- `library/packs/` is the catalog of optional packs you install on demand.
+- `packs/` is the catalog of optional packs you install on demand. The bundle manifest's `packs_path` names this folder; without it, Dude uses `packs`.
 - `docs/` is the repo-local documentation set for deeper workflow details.
 
 ## Updating Dude
@@ -440,7 +445,9 @@ Preview first, then reply `confirm upgrade` to apply exactly that preview;
 uncommitted on your current branch for you to review and commit, and a new
 session loads them. Git cannot recover uncommitted edits that an update
 overwrites in Dude-owned files. Manifest metadata and the namespace convention
-for base ownership are described in [docs/upgrading.md](docs/upgrading.md).
+for base ownership are described in [docs/upgrading.md](docs/upgrading.md). An
+install on v1.12.0 or older updates to v1.14.0 first; see
+[Upgrading from v1.12.0 or older](docs/upgrading.md#upgrading-from-v1120-or-older).
 
 ## Detailed Docs
 
@@ -453,7 +460,7 @@ Read these when you need more than the first-feature path:
 - [Detailed walkthrough](docs/walkthrough.md) — one feature end to end.
 - [Starting from a PRD draft](docs/prd-drafts.md) — use a longer product draft as input.
 - [Definition and execution reference](docs/reference.md) — advanced details and ownership rules.
-- [Pack catalog](library/packs/README.md) — optional expansions and how to install them.
+- [Pack catalog](packs/README.md) — optional expansions and how to install them.
 - [Agent-to-agent communication](docs/agent-to-agent-communication.md) — `dude_a2a_propose`, complete native-result review, and local approval for opt-in questions, named verification, and nonblocking two-Dude number advice; real host use remains unqualified.
 - [Upgrading the bundle](docs/upgrading.md) — update Dude itself safely.
 - [Repository development workflow](docs/commands.md#repository-development-workflow) — core, pack, project-local, and docs-only changes.

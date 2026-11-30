@@ -8,7 +8,7 @@ import { isUtf8 } from 'node:buffer';
  *
  * This is the single source of truth for the `tasks.md` grammar. The CLI wrapper
  * `dude-lightweight-execution/board.mjs` is a thin shell over these functions.
- * Dependency-free ESM, Node >= 20. All logic functions are pure (operate on
+ * Dependency-free ESM, Node >= 24. All logic functions are pure (operate on
  * strings/objects); only the snapshot helpers touch the filesystem.
  *
  * Grammar (see dude-lightweight-execution/SKILL.md):

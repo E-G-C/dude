@@ -5,10 +5,11 @@ description: "Use when installing, removing, refreshing, previewing a refresh fo
 
 # Pack Compose
 
-Install and remove optional **capability packs** from the local catalog
-(`library/packs/<name>/`) into a project's `.github/`. Packs are how the lean
-Dude core gains domain- or workflow-specific powers (tracked execution, release
-tooling, web specialists, TDD) without bloating every install.
+Install and remove optional **capability packs** from the pack catalog
+(`packs/<name>/` by default; see Catalog Resolution) or a custom location into
+a project's `.github/`. Packs are how the lean Dude core gains domain- or
+workflow-specific powers (tracked execution, release tooling, web specialists,
+TDD) without bloating every install.
 
 Installed pack artifacts use the reserved `dude-pack-<name>-*` namespace, which
 the engine treats as a distinct ownership tier and **preserves across
@@ -34,7 +35,7 @@ carry the `dude-pack-<name>-` prefix.
 ## Engine
 
 The deterministic file work is done by a dependency-free Node script. Targets
-Node >= 20.
+Node >= 24.
 
 ```bash
 node .github/skills/dude-compose/compose.mjs list            # catalog (local or fetched) + installed flag
@@ -49,15 +50,17 @@ node .github/skills/dude-compose/compose.mjs refresh <name> --dry-run  # read-on
 node .github/skills/dude-compose/compose.mjs verify          # temp-install + lint every pack
 ```
 
-Flags: `--root <dir>` (bundle root, default cwd), `--library <dir>` (catalog,
-default `<root>/library/packs`), `--source <repo>` / `--ref <ref>` (the one
-source for `add`/`list`/`refresh`: a remote repository, or a local folder that
-contains `library/packs`; default the bundle manifest's `source_repo` /
-`source_ref`; an explicit `--source` is exclusive, see Catalog Resolution),
-`--no-fetch` (never fetch — require the pack locally), `--json`
-(machine output), `--use-case <id>` (exact discovery filter for `list` only),
-`--dry-run` (read-only preview for `add`, `remove`, and `refresh`), `--force`
-(overwrite existing destinations on add).
+Flags: `--root <dir>` (bundle root, default cwd), `--packs-path <path>` (the
+catalog folder for `list`, `add`, `refresh`, and `verify`, relative to a
+repository root, for this invocation only; default the bundle manifest's
+`packs_path`, else `packs`), `--library <dir>` (local catalog directory, in
+place of `<root>/<catalog folder>`), `--source <location>` / `--ref <ref>` (for
+`list`, `add`, and `refresh`: a custom location, a local folder or repository
+URL holding one pack or a folder of packs, read as given; an explicit
+`--source` is exclusive, see Catalog Resolution), `--no-fetch` (never fetch —
+require the pack locally), `--json` (machine output), `--use-case <id>` (exact
+discovery filter for `list` only), `--dry-run` (read-only preview for `add`,
+`remove`, and `refresh`), `--force` (overwrite existing destinations on add).
 Exit codes: `0` ok, `1` usage, `2` operation error.
 
 `add <name> --dry-run` runs the add's own source resolution, staging, namespace,
@@ -99,7 +102,9 @@ lifecycle behavior is unchanged.
 1. Run `node .github/skills/dude-compose/compose.mjs list --json` to confirm the
    pack is not already installed. If it is not in the local catalog, `add` will
    fetch it from the bundle's configured upstream source (see Catalog
-   Resolution) — tell the user it will be fetched.
+   Resolution) — tell the user it will be fetched. When the user names a custom
+   location, pass the same `--source <location>` to `list`, the preview, and
+   `add`.
 2. **Preview, then confirm.** Run
    `node .github/skills/dude-compose/compose.mjs add <name> --dry-run --json`
    and show its output: the items it adds by kind and name, its files, source,
@@ -145,6 +150,17 @@ re-project the installed pack in one transaction instead of a manual
 remove-then-add. Ordinary `refresh <name>` remains the canonical mutation path;
 `--dry-run` prepares and reports that same refresh without applying it.
 
+Refresh reads the source that the installed record selects. A pack marked
+custom (see Profile Authority) is read only from its recorded location: a
+folder in place, or a repository at its recorded folder and tracked ref, never
+at the commit it last resolved. `--ref` and `--packs-path` apply to that
+location as they would with `--source`. If the location is unavailable or no
+longer holds the pack, refresh refuses, names the location, and changes
+nothing; it never takes a same-name pack from the catalog instead. Every other
+pack is read from the built-in catalog, whatever location its record names. An
+explicit `--source <location>` replaces either selection, and a successful
+refresh records it as the pack's custom location.
+
 1. Run `status --json` to confirm the pack is installed. Refresh updates an
    installed pack; it does not install a new one.
 2. Preview the change with
@@ -176,8 +192,14 @@ and each entry contains only its sorted exact safe `files` list and source
 identity. A direct local source records `{ type, location }`; it does not claim
 a Git commit. A remote source records its configured repository, its requested
 ref (including `latest`), and the concrete commit fetched for that operation,
-never the temporary folder it was read from. Source identity identifies where the
-projection came from. It does not attest installed bytes.
+never the temporary folder it was read from. A pack added or refreshed with
+`--source` also records `custom: true` and its full location: the absolute
+folder that was read, or the repository, its tracked ref, and, for a folder
+below the repository root, `folder`. Only that literal marker makes a pack
+custom. An unmarked record, including every install made before the marker
+existed, follows the built-in catalog whatever location it names. Source
+identity identifies where the projection came from. It does not attest
+installed bytes.
 
 An existing complete predecessor profile can make one in-memory transition to
 this shape. The next successful add, remove, or refresh writes the canonical
@@ -193,21 +215,35 @@ source.
 
 ## Catalog Resolution
 
-`list` prefers a whole local catalog. `add` and `refresh` prefer the requested
-local target pack, but fetch that target when it is absent locally and fetching
-is enabled, even if other local packs exist.
+Compose reads packs from the built-in catalog or, with `--source`, from one
+custom location.
 
-1. **Local catalog** — `<root>/library/packs/`. Present in the Dude
+The built-in catalog is the folder that `packs_path` in
+`.dude/metadata/bundle-manifest.md` names, relative to a repository root, or
+`packs` when the field is absent. `--packs-path <path>` selects another folder
+for one command and is never saved. A `packs_path` that does not name a folder
+below the repository root, such as a blank value, an absolute path, a URL, or a
+path containing `..`, is refused before any catalog is read, even when the
+command overrides it or names a custom source. No other folder is tried.
+
+`list` prefers a whole local catalog. `add`, and `refresh` of a pack that is not
+marked custom, prefer the requested local target pack, but fetch that target
+when it is absent locally and fetching is enabled, even if other local packs
+exist.
+
+1. **Local catalog** — the catalog folder beneath `<root>` (`<root>/packs/` by
+   default), or the directory `--library` names. Present in the Dude
    source/dogfood repo and in any install that vendors the catalog. It supplies
    `list` and any requested target it contains (it is the copy you can edit).
 2. **Remote catalog** — when `list` has no local catalog, or `add` or `refresh`
-   needs a missing local target, `compose.mjs` fetches from the bundle's upstream
-   source. The source is read from `.dude/metadata/bundle-manifest.md`
-   (`source_repo` / `source_ref`) — the same trusted pin
-   `dude-bundle-upgrade` already uses — or overridden with `--source` / `--ref`.
-   Local-path sources are read in place. Every remote request resolves the ref
-   to one commit and gets current upstream bytes for that invocation in a new
-   temporary folder under the OS temp dir, which Compose removes before it
+   needs a missing local target, `compose.mjs` fetches the same catalog folder
+   from the bundle's upstream source. The source is read from
+   `.dude/metadata/bundle-manifest.md` (`source_repo` / `source_ref`) — the same
+   trusted pin `dude-bundle-upgrade` already uses — and `--ref` overrides its
+   ref. An upstream without that folder is refused, naming the source and the
+   folder. Local-path sources are read in place. Every remote request resolves
+   the ref to one commit and gets current upstream bytes for that invocation in
+   a new temporary folder under the OS temp dir, which Compose removes before it
    answers or writes, including after a failure. The one exception is a Git
    clone whose process tree cannot be confirmed stopped: because a process may
    still write to that folder, Compose keeps it and reports the unconfirmed
@@ -220,12 +256,12 @@ How a remote source is fetched depends on its host:
 - **GitHub.** A public GitHub repository (`https://github.com/<owner>/<repo>`,
   `ssh://git@github.com/<owner>/<repo>`, or `git@github.com:<owner>/<repo>`) is
   read over anonymous HTTPS and never cloned, not even after a failure. `list`
-  downloads only each direct `library/packs/<name>/pack.md` and the tree
-  listings that find them. `add` and `refresh` download only the selected
-  pack's complete folder, including nested skill files, scripts, assets, and
-  shipped notices. Each file is checked against its Git object ID at the
-  resolved commit, and a branch, tag, or `latest` that moves during the read is
-  refused rather than mixed.
+  downloads only each direct `<name>/pack.md` in the selected folder, or a
+  single pack's own `pack.md`, and the tree listings that find them. `add` and
+  `refresh` download only the selected pack's complete folder, including nested
+  skill files, scripts, assets, and shipped notices. Each file is checked
+  against its Git object ID at the resolved commit, and a branch, tag, or
+  `latest` that moves during the read is refused rather than mixed.
 - **Other hosts**, GitHub Enterprise included, are cloned whole with Git, as
   before.
 
@@ -239,36 +275,54 @@ GitHub reads are anonymous: Compose sends no token and uses none of Git's
 credential helpers, `.netrc`, SSH keys, or proxy settings for them. A private
 GitHub repository, or one reachable only through Git's sign-in or proxy
 configuration, therefore fails visibly, and Compose never retries it through
-Git. Use a local folder source (`--source <folder>`) or a vendored `library/`
-for such a catalog.
+Git. Use a local folder source (`--source <folder>`) or a vendored catalog
+folder for such a catalog.
 
 `--no-fetch` disables step 2 (require the pack locally; `list` then shows only
 the local catalog, which may be empty). Remote selection uses only the manifest
-source pin unless `--source` / `--ref` overrides it; it does not invent
+source pin unless `--ref` or `--source` overrides it; it does not invent
 arbitrary URLs. Git is required only for remote sources on other hosts. For a
 fully offline/vendored install, use `dude-portability` to vendor the whole
-`library/` once.
+catalog folder once.
 
-An explicit `--source` replaces that order. Only the named source is consulted:
-a remote repository at `--ref` (default `main`), or a local folder read in place
-as `<folder>/library/packs`. The local catalog is skipped, the manifest is not
-consulted, `--library` is ignored, and a missing pack, a missing catalog, or a
-fetch failure is a refusal, never a reason to try another catalog. With
-`--no-fetch`, an explicit remote source is refused rather than fetched; an
-explicit local folder needs no fetch. Calls without `--source` behave exactly as
-above, and no Compose call reads or lists `.dude/metadata/pack-sources.md`:
-Canvas reads that file and passes exactly one saved source to Compose.
+An explicit `--source` replaces that order with one custom location, read as
+given and never with the catalog folder appended:
+
+- a local folder, read in place, or a repository URL, read at its root and at
+  `--ref` (default `main`);
+- a GitHub folder URL, `https://github.com/<owner>/<repo>/tree/<ref>/<folder>`,
+  read at that folder and ref. `--ref` replaces the URL's ref, and
+  `--packs-path` replaces its folder. `tree/<ref>` alone names the repository
+  root. The ref is the one path segment after `tree`, so give a ref that
+  contains `/` as the repository URL with `--ref` and `--packs-path` instead.
+
+With `--packs-path`, a local folder or repository is read at that folder below
+its root instead. A location holding its own `pack.md` is one pack, named by
+that file; `add` and `refresh` refuse a different requested name, and its
+siblings and parent are never read. Any other location is a folder of direct
+pack folders, with no recursive search for another catalog. The local catalog
+is skipped, the manifest's upstream is not consulted, `--library` is ignored,
+and a missing location, missing pack, or fetch failure is a refusal, never a
+reason to try another catalog. A local path that does not exist is refused as a
+missing folder, not tried as a remote. With `--no-fetch`, an explicit remote
+source is refused rather than fetched; an explicit local folder needs no fetch.
+A pack added or refreshed this way is recorded as custom (see Profile
+Authority). Calls without `--source` behave exactly as above, and no Compose
+call reads or lists `.dude/metadata/pack-sources.md`: Canvas reads that file
+and passes exactly one saved source to Compose.
 
 ## Verify (pack-source lint)
 
 `node .github/skills/dude-compose/compose.mjs verify` diagnoses the current
-profile without rewriting it, then validates every catalog
-pack by temp-installing it into a throwaway copy of the current bundle, running
-`dude-lint` against the result, then removing it and checking for leftovers. Use
-it before publishing a pack or in CI. Exit code `2` if any pack lints with a
-failure or leaves artifacts behind. The throwaway copy and the leftover sweep
-cover every install location: `.github/agents`, `.github/skills`,
-`.github/instructions`, and `.github/prompts`.
+profile without rewriting it, then validates every pack in the local catalog
+(the selected catalog folder, or `--library`) by temp-installing it into a
+throwaway copy of the current bundle, running `dude-lint` against the result,
+then removing it and checking for leftovers. It never fetches, and a missing
+catalog fails rather than passing over zero packs. Use it before publishing a
+pack or in CI. Exit code `2` if any pack lints with a failure or leaves
+artifacts behind. The throwaway copy and the leftover sweep cover every install
+location: `.github/agents`, `.github/skills`, `.github/instructions`, and
+`.github/prompts`.
 
 Expected sibling-pack **warnings** (not failures) when a pack references another
 pack not installed alongside it: `hugo` -> docsy and `fluent-ui` ->

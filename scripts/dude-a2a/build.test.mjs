@@ -60,7 +60,7 @@ test('the scoped manifest and lock pin SDK 1.2.0, Express 5.2.1, and esbuild 0.2
     name: '@dude/a2a-runtime',
     private: true,
     scripts: { build: 'node build.mjs', test: 'node --test build.test.mjs' },
-    engines: { node: '>=20' },
+    engines: { node: '>=24' },
     dependencies: { '@a2a-js/sdk': '1.2.0', express: '5.2.1' },
     devDependencies: { esbuild: '0.28.2' },
   });
@@ -68,6 +68,7 @@ test('the scoped manifest and lock pin SDK 1.2.0, Express 5.2.1, and esbuild 0.2
   assert.equal(lock.lockfileVersion, 3);
   assert.deepEqual(packages[''].dependencies, manifest.dependencies);
   assert.deepEqual(packages[''].devDependencies, manifest.devDependencies);
+  assert.deepEqual(packages[''].engines, manifest.engines);
   assert.equal(packages['node_modules/@a2a-js/sdk'].version, '1.2.0');
   assert.equal(packages['node_modules/@a2a-js/sdk'].license, 'Apache-2.0');
   assert.equal(packages['node_modules/express'].version, '5.2.1');

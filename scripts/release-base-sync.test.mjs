@@ -685,7 +685,7 @@ test('release workflow orders stable metadata sync after successful publication'
   assert.match(source, /permissions:\n  contents: read/);
   assert.match(release, /permissions:\n      contents: write/);
   assert.match(release, /actions\/checkout@v7[\s\S]*?fetch-depth: 0[\s\S]*?persist-credentials: false/);
-  assert.match(release, /actions\/setup-node@v7[\s\S]*?node-version: '22'/);
+  assert.match(release, /actions\/setup-node@v7[\s\S]*?node-version: '24'/);
   assert.match(
     release,
     /id: release-channel[\s\S]*?release-base-sync\.mjs classify --tag "\$RELEASE_TAG" --github-output "\$GITHUB_OUTPUT"/,
@@ -709,6 +709,7 @@ test('release workflow orders stable metadata sync after successful publication'
     sync,
     /actions\/checkout@v7[\s\S]*?ref: \$\{\{ github\.event\.repository\.default_branch \}\}[\s\S]*?fetch-depth: 0[\s\S]*?fetch-tags: true[\s\S]*?persist-credentials: true/,
   );
+  assert.match(sync, /actions\/setup-node@v7[\s\S]*?node-version: '24'/);
   assert.match(
     sync,
     /release-base-sync\.mjs sync --repo \. --event-tag "\$RELEASE_TAG" --branch "\$DEFAULT_BRANCH" --remote origin/,

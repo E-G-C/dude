@@ -4,7 +4,7 @@
  * Static linter for the Dude bundle (Node port of lint.sh / lint.ps1).
  *
  * Validates structural conventions across `.dude/` and `.github/`.
- * Read-only. Dependency-free (Node >= 20 stdlib only).
+ * Read-only. Dependency-free (Node >= 24 stdlib only).
  *
  * Usage:
  *   node .github/skills/dude-lint/lint.mjs
@@ -34,6 +34,7 @@ import {
 } from '../dude-engine/lib/tasks.mjs';
 import { parseProfileDocument } from '../dude-engine/lib/profile.mjs';
 import { PACK_SOURCES_PATH, parsePackSourcesDocument } from '../dude-engine/lib/pack-sources.mjs';
+import { PACKS_PATH_FIELD, manifestPacksPathProblem } from '../dude-engine/lib/pack-catalog.mjs';
 import { WORKSPACE_PATHS } from '../dude-engine/lib/workspace-paths.mjs';
 import { parseTaskState } from '../dude-engine/lib/task-state.mjs';
 import { scanObjectiveRegistry } from '../dude-work/recovery.mjs';
@@ -868,7 +869,7 @@ for (const file of listFiles(path.join(ROOT, '.github/agents'), '.agent.md')) {
 // --- Check 3b: bundle manifest ----------------------------------------------
 const canonicalManifest = path.join(ROOT, ...WORKSPACE_PATHS.BUNDLE_MANIFEST.split('/'));
 const MANIFEST = canonicalManifest;
-const ALLOWED_MANIFEST_KEYS = new Set(['source_repo', 'source_ref', 'installed_ref']);
+const ALLOWED_MANIFEST_KEYS = new Set(['source_repo', 'source_ref', 'installed_ref', PACKS_PATH_FIELD]);
 const manifestIssue = unsafeRegularFileDetail(WORKSPACE_PATHS.BUNDLE_MANIFEST);
 if (manifestIssue?.startsWith('is missing')) {
   fail(`${WORKSPACE_PATHS.BUNDLE_MANIFEST}  missing seeded bundle manifest`);
@@ -901,6 +902,10 @@ if (manifestIssue?.startsWith('is missing')) {
       if (parsed.installed_ref !== undefined && typeof parsed.installed_ref !== 'string') {
         fail(`${manifestRel}  installed_ref must be a string`);
       }
+      // The catalog setting is checked as a value only: a release or project
+      // without a local catalog folder is still valid.
+      const packsPathIssue = manifestPacksPathProblem(parsed);
+      if (packsPathIssue) fail(`${manifestRel}  ${packsPathIssue}`);
     }
   }
 }

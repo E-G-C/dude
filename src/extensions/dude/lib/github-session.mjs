@@ -36,7 +36,7 @@
  * The relative import resolves identically from the authored source tree and
  * from the projected runtime tree, as canvas-server.mjs explains.
  *
- * Dependency-free ESM (node:* only). Targets Node >= 20.
+ * Dependency-free ESM (node:* only). Targets Node >= 24.
  */
 
 import { setTimeout as delay } from 'node:timers/promises';

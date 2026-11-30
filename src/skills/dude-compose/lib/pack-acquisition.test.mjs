@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { acquireRemoteCatalog, acquireRemotePack } from './pack-acquisition.mjs';
+import { acquireRemoteCatalog, acquireRemotePack, readCustomRemote } from './pack-acquisition.mjs';
 import { GitHubAccess } from '../../dude-engine/lib/github-content.mjs';
 
 // Captured before any test patches the module, for fixture Git only.
@@ -493,31 +493,36 @@ function commitAll(dir, files, message) {
 /* --------------------------------------------------------------- catalogs */
 
 const ALPHA_FILES = Object.freeze({
-  'library/packs/alpha/pack.md': manifest('alpha'),
-  'library/packs/alpha/LICENSE': 'MIT License\n\nCopyright (c) fixture\n',
-  'library/packs/alpha/NOTICE': 'Alpha fixture notice\n',
-  'library/packs/alpha/agents/dude-pack-alpha-worker.agent.md': '---\nname: "Alpha Worker"\n---\nYou are Alpha.\n',
-  'library/packs/alpha/skills/dude-pack-alpha-writer/SKILL.md': '---\nname: dude-pack-alpha-writer\n---\n# Writer\n',
-  'library/packs/alpha/skills/dude-pack-alpha-writer/assets/logo.png': Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xfe]),
-  'library/packs/alpha/skills/dude-pack-alpha-writer/scripts/run.sh': { bytes: '#!/bin/sh\necho alpha\n', mode: '100755' },
-  'library/packs/alpha/skills/dude-pack-alpha-writer/scripts/vendor.js': 'export const vendor = 1;\n',
-  'library/packs/alpha/skills/dude-pack-alpha-writer/scripts/vendor.js.LEGAL.txt': 'vendor: MIT\n',
-  'library/packs/alpha/skills/dude-pack-alpha-writer/references/deep/er/notes.md': 'nested notes\n',
+  'packs/alpha/pack.md': manifest('alpha'),
+  'packs/alpha/LICENSE': 'MIT License\n\nCopyright (c) fixture\n',
+  'packs/alpha/NOTICE': 'Alpha fixture notice\n',
+  'packs/alpha/agents/dude-pack-alpha-worker.agent.md': '---\nname: "Alpha Worker"\n---\nYou are Alpha.\n',
+  'packs/alpha/skills/dude-pack-alpha-writer/SKILL.md': '---\nname: dude-pack-alpha-writer\n---\n# Writer\n',
+  'packs/alpha/skills/dude-pack-alpha-writer/assets/logo.png': Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xfe]),
+  'packs/alpha/skills/dude-pack-alpha-writer/scripts/run.sh': { bytes: '#!/bin/sh\necho alpha\n', mode: '100755' },
+  'packs/alpha/skills/dude-pack-alpha-writer/scripts/vendor.js': 'export const vendor = 1;\n',
+  'packs/alpha/skills/dude-pack-alpha-writer/scripts/vendor.js.LEGAL.txt': 'vendor: MIT\n',
+  'packs/alpha/skills/dude-pack-alpha-writer/references/deep/er/notes.md': 'nested notes\n',
 });
 
-/** A catalog with nested companions, a directory without a manifest, a non-directory entry and unrelated content. */
+/**
+ * A catalog at the default `packs` folder with nested companions, a directory
+ * without a manifest, a non-directory entry and unrelated content, including a
+ * pack at the former `library/packs` location that no read may reach.
+ */
 const CATALOG_FILES = Object.freeze({
   'README.md': 'unrelated repository readme\n',
   'docs/guide.md': 'unrelated documentation\n',
   'library/README.md': 'library readme\n',
-  'library/packs/notes.txt': 'not a pack\n',
+  'library/packs/legacy/pack.md': manifest('legacy', 'former catalog location'),
+  'packs/notes.txt': 'not a pack\n',
   ...ALPHA_FILES,
-  'library/packs/beta/pack.md': { bytes: manifest('beta'), mode: '100755' },
-  'library/packs/beta/agents/dude-pack-beta-worker.agent.md': '---\nname: "Beta Worker"\n---\nYou are Beta.\n',
-  'library/packs/gamma/README.md': 'a directory without a manifest\n',
-  'library/packs/delta/pack.md': manifest('delta'),
-  'library/packs/epsilon/pack.md': manifest('epsilon'),
-  'library/packs/zeta/pack.md': manifest('zeta'),
+  'packs/beta/pack.md': { bytes: manifest('beta'), mode: '100755' },
+  'packs/beta/agents/dude-pack-beta-worker.agent.md': '---\nname: "Beta Worker"\n---\nYou are Beta.\n',
+  'packs/gamma/README.md': 'a directory without a manifest\n',
+  'packs/delta/pack.md': manifest('delta'),
+  'packs/epsilon/pack.md': manifest('epsilon'),
+  'packs/zeta/pack.md': manifest('zeta'),
 });
 const CATALOG_MANIFESTS = ['alpha', 'beta', 'delta', 'epsilon', 'zeta'];
 
@@ -538,36 +543,37 @@ test('GitHub discovery reads only direct manifests and the metadata that finds t
     const acquired = await acquireRemoteCatalog({ repository: SOURCE, ref: 'main' });
     try {
       assert.deepEqual(acquired.sourceIdentity, { type: 'remote', repository: SOURCE, requested_ref: 'main', resolved_commit: commit });
-      const root = path.resolve(acquired.catalogDir, '..', '..');
+      // The acquisition root mirrors the catalog's path, and is returned for a caller's containment check.
+      const root = acquired.sourceRoot;
+      assert.equal(acquired.catalogDir, path.join(root, 'packs'));
       assert.equal(path.dirname(root), base);
       assert.match(path.basename(root), /^dude-pack-/);
-      assert.deepEqual(listFiles(acquired.catalogDir), CATALOG_MANIFESTS.map((name) => `${name}/pack.md`));
+      assert.deepEqual(listFiles(root), CATALOG_MANIFESTS.map((name) => `packs/${name}/pack.md`), 'nothing outside the catalog is written');
       for (const name of CATALOG_MANIFESTS) {
         assert.deepEqual(
           fs.readFileSync(path.join(acquired.catalogDir, name, 'pack.md')),
-          bytesOf(CATALOG_FILES[/** @type {keyof typeof CATALOG_FILES} */ (`library/packs/${name}/pack.md`)]),
+          bytesOf(CATALOG_FILES[/** @type {keyof typeof CATALOG_FILES} */ (`packs/${name}/pack.md`)]),
         );
       }
       if (!IS_WINDOWS) {
         assert.notEqual(fs.statSync(path.join(acquired.catalogDir, 'beta', 'pack.md')).mode & 0o111, 0, 'an executable manifest keeps its mode');
       }
 
-      // One commit lookup each side of the content, the root and library trees, one
-      // recursive packs listing, and the manifests only.
+      // One commit lookup each side of the content, the root tree, one recursive
+      // packs listing, and the manifests only: never the former library/packs.
       assert.equal(server.requests[0].url, `${API}/commits/main`);
       assert.equal(server.requests.at(-1)?.url, `${API}/commits/main`);
       assert.equal(server.of('commit-sha').length, 2);
       assert.deepEqual(server.of('git-commit').map(({ url }) => url), [`${API}/git/commits/${commit}`]);
-      const libraryTree = /** @type {FixtureEntry} */ (entryAt(repo, rootTree, 'library')).sha;
-      const packsTree = /** @type {FixtureEntry} */ (entryAt(repo, rootTree, 'library/packs')).sha;
-      assert.deepEqual(server.of('tree').map(({ url }) => url), [`${API}/git/trees/${rootTree}`, `${API}/git/trees/${libraryTree}`]);
+      const packsTree = /** @type {FixtureEntry} */ (entryAt(repo, rootTree, 'packs')).sha;
+      assert.deepEqual(server.of('tree').map(({ url }) => url), [`${API}/git/trees/${rootTree}`]);
       assert.deepEqual(server.of('tree-recursive').map(({ url }) => url), [`${API}/git/trees/${packsTree}?recursive=1`]);
       assert.deepEqual(
         server.of('raw').map(({ url }) => url).sort(),
-        CATALOG_MANIFESTS.map((name) => `${RAW}/${commit}/library/packs/${name}/pack.md`).sort(),
+        CATALOG_MANIFESTS.map((name) => `${RAW}/${commit}/packs/${name}/pack.md`).sort(),
       );
       assert.equal(server.of('tags').length + server.of('other').length, 0);
-      assert.equal(server.requests.length, 2 + 1 + 3 + CATALOG_MANIFESTS.length, 'no companion, unrelated blob or archive is read');
+      assert.equal(server.requests.length, 2 + 1 + 2 + CATALOG_MANIFESTS.length, 'no companion, unrelated blob or archive is read');
       assert.ok(server.peak() > 1 && server.peak() <= 4, `requests overlap within the four-request bound (peak ${server.peak()})`);
     } finally {
       await acquired.dispose();
@@ -579,7 +585,7 @@ test('GitHub discovery reads only direct manifests and the metadata that finds t
 
 test('GitHub discovery returns a verified empty catalog but never substitutes empty for a missing one', async (t) => {
   await t.test('a packs folder with no manifests is an empty catalog', async () => {
-    const { repo } = repositoryWith({ 'library/packs/gamma/README.md': 'no manifest\n', 'library/packs/x.txt': 'file\n' });
+    const { repo } = repositoryWith({ 'packs/gamma/README.md': 'no manifest\n', 'packs/x.txt': 'file\n' });
     await withGitHub(repo, async ({ server }) => {
       const acquired = await acquireRemoteCatalog({ repository: SOURCE, ref: 'main' });
       try {
@@ -592,10 +598,13 @@ test('GitHub discovery returns a verified empty catalog but never substitutes em
   });
 
   const missing = [
-    ['no library folder', { 'README.md': 'x\n' }, /^no pack catalog found in https:\/\/github\.com\/acme\/catalog @ main$/],
-    ['no packs folder', { 'library/README.md': 'x\n' }, /^no pack catalog found in https:\/\/github\.com\/acme\/catalog @ main$/],
-    ['a library file', { library: 'not a folder\n' }, /failed to fetch source .* the catalog's library entry is not a directory/],
-    ['a packs submodule', { 'library/packs': { gitlink: '7'.repeat(40) } }, /failed to fetch source .* the catalog's packs entry is not a directory/],
+    ['no packs folder', { 'README.md': 'x\n' }, /^no pack catalog found in https:\/\/github\.com\/acme\/catalog @ main at packs$/],
+    ['only the former library/packs', { 'library/packs/alpha/pack.md': manifest('alpha') },
+      /^no pack catalog found in https:\/\/github\.com\/acme\/catalog @ main at packs$/],
+    ['a packs file', { packs: 'not a folder\n' }, /failed to fetch source .* the catalog's packs entry is not a directory/],
+    ['a packs submodule', { packs: { gitlink: '7'.repeat(40) } }, /failed to fetch source .* the catalog's packs entry is not a directory/],
+    ['a packs symbolic link', { packs: { symlink: 'library/packs' }, 'library/packs/alpha/pack.md': manifest('alpha') },
+      /failed to fetch source .* the catalog's packs entry is not a directory/],
   ];
   for (const [name, files, expected] of missing) {
     await t.test(String(name), async () => {
@@ -604,6 +613,7 @@ test('GitHub discovery returns a verified empty catalog but never substitutes em
         const error = await rejection(acquireRemoteCatalog({ repository: SOURCE, ref: 'main' }));
         assert.match(error.message, /** @type {RegExp} */ (expected));
         assert.equal(server.of('raw').length, 0);
+        assert.equal(server.of('tree-recursive').length, 0, 'no listing of any other folder is read in its place');
         assert.deepEqual(acquisitionRoots(base), []);
       });
     });
@@ -622,8 +632,8 @@ test('GitHub pack acquisition matches the local checkout of the same commit, nes
       const acquired = await withWriteModes(writes, () => acquireRemotePack({ repository: SOURCE, ref: 'main', name: 'alpha' }));
       try {
         assert.deepEqual(acquired.sourceIdentity, { type: 'remote', repository: SOURCE, requested_ref: 'main', resolved_commit: commit });
-        assert.equal(acquired.packDir, path.join(path.resolve(acquired.packDir, '..', '..', '..'), 'library', 'packs', 'alpha'));
-        const localPack = path.join(local.dir, 'library', 'packs', 'alpha');
+        assert.equal(acquired.packDir, path.join(path.resolve(acquired.packDir, '..', '..'), 'packs', 'alpha'));
+        const localPack = path.join(local.dir, 'packs', 'alpha');
         const expectedFiles = listFiles(localPack);
         assert.deepEqual(listFiles(acquired.packDir), expectedFiles);
         assert.ok(expectedFiles.includes('LICENSE') && expectedFiles.includes('NOTICE')
@@ -645,16 +655,16 @@ test('GitHub pack acquisition matches the local checkout of the same commit, nes
         }
 
         // Ancestors, one recursive tree for the selected pack, and only its files.
-        const alphaTree = /** @type {FixtureEntry} */ (entryAt(repo, rootTree, 'library/packs/alpha')).sha;
-        assert.deepEqual(server.of('tree').map(({ url }) => url), ['', 'library', 'library/packs']
+        const alphaTree = /** @type {FixtureEntry} */ (entryAt(repo, rootTree, 'packs/alpha')).sha;
+        assert.deepEqual(server.of('tree').map(({ url }) => url), ['', 'packs']
           .map((dir) => `${API}/git/trees/${dir ? /** @type {FixtureEntry} */ (entryAt(repo, rootTree, dir)).sha : rootTree}`));
         assert.deepEqual(server.of('tree-recursive').map(({ url }) => url), [`${API}/git/trees/${alphaTree}?recursive=1`]);
         assert.deepEqual(
           server.of('raw').map(({ url }) => url).sort(),
-          expectedFiles.map((file) => `${RAW}/${commit}/library/packs/alpha/${file}`).sort(),
+          expectedFiles.map((file) => `${RAW}/${commit}/packs/alpha/${file}`).sort(),
         );
         assert.equal(server.of('commit-sha').length, 2);
-        assert.equal(server.requests.length, 2 + 1 + 3 + 1 + expectedFiles.length);
+        assert.equal(server.requests.length, 2 + 1 + 2 + 1 + expectedFiles.length);
         assert.ok(server.peak() <= 4);
       } finally {
         await acquired.dispose();
@@ -669,8 +679,8 @@ test('GitHub pack acquisition matches the local checkout of the same commit, nes
 /** Two published states of one small catalog, so content shows which commit was read. */
 function twoRevisions() {
   const repo = createRepository();
-  const first = addCommit(repo, { 'library/packs/alpha/pack.md': manifest('alpha', 'first'), 'library/packs/alpha/agents/a.agent.md': 'a\n' }, 'first');
-  const second = addCommit(repo, { 'library/packs/alpha/pack.md': manifest('alpha', 'second'), 'library/packs/alpha/agents/a.agent.md': 'b\n' }, 'second');
+  const first = addCommit(repo, { 'packs/alpha/pack.md': manifest('alpha', 'first'), 'packs/alpha/agents/a.agent.md': 'a\n' }, 'first');
+  const second = addCommit(repo, { 'packs/alpha/pack.md': manifest('alpha', 'second'), 'packs/alpha/agents/a.agent.md': 'b\n' }, 'second');
   return { repo, first: first.commit, second: second.commit };
 }
 
@@ -880,7 +890,7 @@ test('every ordinary public GitHub spelling is read over HTTPS and keeps its con
     `git@GitHub.com:${OWNER}/${REPOSITORY}`,
   ]) {
     await t.test(spelling, async () => {
-      const { repo, commit } = repositoryWith({ 'library/packs/alpha/pack.md': manifest('alpha') });
+      const { repo, commit } = repositoryWith({ 'packs/alpha/pack.md': manifest('alpha') });
       await withGitHub(repo, async ({ server }) => {
         const acquired = await acquireRemoteCatalog({ repository: spelling, ref: 'main' });
         try {
@@ -1327,16 +1337,16 @@ test('explicit access must be GitHubAccess, and another host\'s clone never rece
 
 test('selected-pack entries that cannot be materialized faithfully are refused before any file is read', async (t) => {
   const unsafe = [
-    ['a symbolic link', { 'library/packs/alpha/skills/link': { symlink: '../../../../README.md' } }, /symbolic link at "skills\/link", which is not followed/],
-    ['a submodule', { 'library/packs/alpha/vendor': { gitlink: '5'.repeat(40) } }, /submodule at "vendor", which is not read/],
-    ['a Windows device name', { 'library/packs/alpha/aux.md': 'x\n' }, /not representable on Windows: "aux\.md"/],
-    ['a Windows device folder', { 'library/packs/alpha/con/notes.md': 'x\n' }, /not representable on Windows: "con"/],
-    ['a trailing dot', { 'library/packs/alpha/notes.': 'x\n' }, /not representable on Windows/],
-    ['a trailing space', { 'library/packs/alpha/notes ': 'x\n' }, /not representable on Windows/],
-    ['a colon', { 'library/packs/alpha/a:b.md': 'x\n' }, /not representable on Windows/],
-    ['a pipe', { 'library/packs/alpha/a|b.md': 'x\n' }, /not representable on Windows/],
-    ['a backslash', { 'library/packs/alpha/a\\b.md': 'x\n' }, /backslash/],
-    ['a case collision', { 'library/packs/alpha/Notes.md': 'x\n', 'library/packs/alpha/notes.md': 'y\n' }, /case collision/],
+    ['a symbolic link', { 'packs/alpha/skills/link': { symlink: '../../../../README.md' } }, /symbolic link at "skills\/link", which is not followed/],
+    ['a submodule', { 'packs/alpha/vendor': { gitlink: '5'.repeat(40) } }, /submodule at "vendor", which is not read/],
+    ['a Windows device name', { 'packs/alpha/aux.md': 'x\n' }, /not representable on Windows: "aux\.md"/],
+    ['a Windows device folder', { 'packs/alpha/con/notes.md': 'x\n' }, /not representable on Windows: "con"/],
+    ['a trailing dot', { 'packs/alpha/notes.': 'x\n' }, /not representable on Windows/],
+    ['a trailing space', { 'packs/alpha/notes ': 'x\n' }, /not representable on Windows/],
+    ['a colon', { 'packs/alpha/a:b.md': 'x\n' }, /not representable on Windows/],
+    ['a pipe', { 'packs/alpha/a|b.md': 'x\n' }, /not representable on Windows/],
+    ['a backslash', { 'packs/alpha/a\\b.md': 'x\n' }, /backslash/],
+    ['a case collision', { 'packs/alpha/Notes.md': 'x\n', 'packs/alpha/notes.md': 'y\n' }, /case collision/],
   ];
   for (const [name, extra, expected] of unsafe) {
     await t.test(String(name), async () => {
@@ -1347,10 +1357,11 @@ test('selected-pack entries that cannot be materialized faithfully are refused b
   }
 
   await t.test('a pack with no manifest, a missing pack and a non-directory pack are not found or refused', async () => {
-    const files = { ...ALPHA_FILES, 'library/packs/beta/README.md': 'no manifest\n', 'library/packs/gamma': 'a file\n' };
+    const files = { ...ALPHA_FILES, 'packs/beta/README.md': 'no manifest\n', 'packs/gamma': 'a file\n', 'library/packs/omega/pack.md': manifest('omega') };
     for (const [name, expected] of [
-      ['beta', /^pack "beta" not found in source https:\/\/github\.com\/acme\/catalog @ main$/],
-      ['omega', /^pack "omega" not found in source https:\/\/github\.com\/acme\/catalog @ main$/],
+      ['beta', /^pack "beta" not found in source https:\/\/github\.com\/acme\/catalog @ main at packs$/],
+      // A pack only the former library/packs holds is not found there either.
+      ['omega', /^pack "omega" not found in source https:\/\/github\.com\/acme\/catalog @ main at packs$/],
       ['gamma', /pack "gamma" is not a directory in the catalog/],
     ]) {
       const { repo } = repositoryWith(files);
@@ -1361,8 +1372,8 @@ test('selected-pack entries that cannot be materialized faithfully are refused b
 
   await t.test('discovery refuses a manifest that is not a regular file and a pack name it cannot write', async () => {
     for (const [extra, expected] of [
-      [{ 'library/packs/beta/pack.md': { symlink: '../alpha/pack.md' } }, /pack "beta" has a pack\.md that is not a regular file/],
-      [{ 'library/packs/aux/pack.md': manifest('aux') }, /not representable on Windows: "aux"/],
+      [{ 'packs/beta/pack.md': { symlink: '../alpha/pack.md' } }, /pack "beta" has a pack\.md that is not a regular file/],
+      [{ 'packs/aux/pack.md': manifest('aux') }, /not representable on Windows: "aux"/],
     ]) {
       const { repo } = repositoryWith({ ...ALPHA_FILES, .../** @type {object} */ (extra) });
       await assertRefusedGitHub(repo, catalog, /** @type {RegExp} */ (expected), undefined, (server) => assert.equal(server.of('raw').length, 0));
@@ -1373,8 +1384,8 @@ test('selected-pack entries that cannot be materialized faithfully are refused b
     for (const name of ['aux', 'con']) {
       // The alpha fixture, which is acquired normally, under a device name.
       const renamed = Object.fromEntries(Object.entries(ALPHA_FILES).map(([filePath, value]) => [
-        filePath.replace('library/packs/alpha/', `library/packs/${name}/`),
-        filePath === 'library/packs/alpha/pack.md' ? manifest(name) : value,
+        filePath.replace('packs/alpha/', `packs/${name}/`),
+        filePath === 'packs/alpha/pack.md' ? manifest(name) : value,
       ]));
       const { repo } = repositoryWith({ ...ALPHA_FILES, ...renamed });
       await withGitHub(repo, async ({ server, base }) => {
@@ -1394,16 +1405,16 @@ test('selected-pack entries that cannot be materialized faithfully are refused b
 
 test('downloaded bytes are bound to the tree size and Git blob ID before they are kept', async (t) => {
   const cases = [
-    ['one extra byte', (/** @type {Buffer} */ bytes) => Buffer.concat([bytes, Buffer.from('x')]), /raw file size does not match Git tree metadata for "library\/packs\/alpha\/NOTICE"/],
+    ['one extra byte', (/** @type {Buffer} */ bytes) => Buffer.concat([bytes, Buffer.from('x')]), /raw file size does not match Git tree metadata for "packs\/alpha\/NOTICE"/],
     ['one missing byte', (/** @type {Buffer} */ bytes) => bytes.subarray(1), /raw file size does not match/],
-    ['same-length different bytes', (/** @type {Buffer} */ bytes) => Buffer.from(bytes.toString('utf8').toUpperCase()), /Git blob SHA-1 integrity mismatch for "library\/packs\/alpha\/NOTICE"/],
+    ['same-length different bytes', (/** @type {Buffer} */ bytes) => Buffer.from(bytes.toString('utf8').toUpperCase()), /Git blob SHA-1 integrity mismatch for "packs\/alpha\/NOTICE"/],
   ];
   for (const [name, change, expected] of cases) {
     await t.test(String(name), async () => {
       const { repo } = repositoryWith(ALPHA_FILES);
-      const original = bytesOf(ALPHA_FILES['library/packs/alpha/NOTICE']);
+      const original = bytesOf(ALPHA_FILES['packs/alpha/NOTICE']);
       await assertRefusedGitHub(repo, alpha, /** @type {RegExp} */ (expected),
-        (request) => (request.url.endsWith('/library/packs/alpha/NOTICE') ? response(/** @type {Function} */ (change)(original)) : undefined));
+        (request) => (request.url.endsWith('/packs/alpha/NOTICE') ? response(/** @type {Function} */ (change)(original)) : undefined));
     });
   }
 
@@ -1420,7 +1431,7 @@ function catalogWithDirectories(count) {
   const files = {};
   for (let index = 0; index < count; index += 1) {
     const name = `p${String(index).padStart(3, '0')}`;
-    files[`library/packs/${name}/pack.md`] = manifest(name);
+    files[`packs/${name}/pack.md`] = manifest(name);
   }
   return files;
 }
@@ -1439,11 +1450,11 @@ function manifestOfSize(name, byteCount) {
  */
 function packAtEntryBounds({ deeperFirstChain = false } = {}) {
   /** @type {Record<string, FixtureFile>} */
-  const files = { 'library/packs/alpha/pack.md': manifest('alpha') };
+  const files = { 'packs/alpha/pack.md': manifest('alpha') };
   let remaining = 511;
   for (let group = 0; group < 64; group += 1) {
     const levels = Array.from({ length: group === 0 && deeperFirstChain ? 8 : 7 }, (_, level) => `l${level + 1}`);
-    const dir = ['library/packs/alpha', `g${String(group).padStart(2, '0')}`, ...levels].join('/');
+    const dir = ['packs/alpha', `g${String(group).padStart(2, '0')}`, ...levels].join('/');
     const count = Math.min(8, remaining);
     for (let file = 0; file < count; file += 1) files[`${dir}/f${file}.txt`] = `${group}:${file}\n`;
     remaining -= count;
@@ -1459,18 +1470,18 @@ test('catalog bounds accept their limits and refuse one more before the extra re
       try {
         assert.equal(fs.readdirSync(acquired.catalogDir).length, 128);
         assert.equal(server.of('raw').length, 128);
-        assert.deepEqual([server.of('tree').length, server.of('tree-recursive').length], [2, 1]);
+        assert.deepEqual([server.of('tree').length, server.of('tree-recursive').length], [1, 1]);
       } finally {
         await acquired.dispose();
       }
     });
     const over = repositoryWith(catalogWithDirectories(129));
     await assertRefusedGitHub(over.repo, catalog, /more than 128 direct pack directories/, undefined,
-      (server) => assert.deepEqual([server.of('tree').length, server.of('tree-recursive').length, server.of('raw').length], [2, 1, 0]));
+      (server) => assert.deepEqual([server.of('tree').length, server.of('tree-recursive').length, server.of('raw').length], [1, 1, 0]));
   });
 
   await t.test('a 64 KiB manifest is read; one byte more is refused before any download', async () => {
-    const exact = repositoryWith({ 'library/packs/alpha/pack.md': manifestOfSize('alpha', 64 * KIB) });
+    const exact = repositoryWith({ 'packs/alpha/pack.md': manifestOfSize('alpha', 64 * KIB) });
     await withGitHub(exact.repo, async () => {
       const acquired = await catalog();
       try {
@@ -1479,7 +1490,7 @@ test('catalog bounds accept their limits and refuse one more before the extra re
         await acquired.dispose();
       }
     });
-    const over = repositoryWith({ 'library/packs/alpha/pack.md': manifestOfSize('alpha', 64 * KIB + 1) });
+    const over = repositoryWith({ 'packs/alpha/pack.md': manifestOfSize('alpha', 64 * KIB + 1) });
     await assertRefusedGitHub(over.repo, catalog, /pack\.md over the 65536-byte \(64 KiB\) manifest limit/, undefined,
       (server) => assert.equal(server.of('raw').length, 0));
   });
@@ -1487,7 +1498,7 @@ test('catalog bounds accept their limits and refuse one more before the extra re
   await t.test('1 MiB of manifests is read; one byte more is refused before any download', async () => {
     /** @type {Record<string, FixtureFile>} */
     const files = {};
-    for (let index = 0; index < 16; index += 1) files[`library/packs/p${index}/pack.md`] = manifestOfSize(`p${index}`, 64 * KIB);
+    for (let index = 0; index < 16; index += 1) files[`packs/p${index}/pack.md`] = manifestOfSize(`p${index}`, 64 * KIB);
     const exact = repositoryWith(files);
     await withGitHub(exact.repo, async () => {
       const acquired = await catalog();
@@ -1497,7 +1508,7 @@ test('catalog bounds accept their limits and refuse one more before the extra re
         await acquired.dispose();
       }
     });
-    const over = repositoryWith({ ...files, 'library/packs/q/pack.md': 'x' });
+    const over = repositoryWith({ ...files, 'packs/q/pack.md': 'x' });
     await assertRefusedGitHub(over.repo, catalog, /manifests exceed the 1048576-byte \(1 MiB\) aggregate limit/, undefined,
       (server) => assert.equal(server.of('raw').length, 0));
   });
@@ -1509,12 +1520,38 @@ test('catalog bounds accept their limits and refuse one more before the extra re
       const acquired = await acquireRemoteCatalog({ repository: SOURCE, ref: 'latest' });
       try {
         const metadata = server.requests.filter(({ kind }) => kind !== 'raw').length;
-        assert.equal(metadata, 20 + 1 + 3 + 20);
+        assert.equal(metadata, 20 + 1 + 2 + 20);
         assert.ok(metadata <= 176);
       } finally {
         await acquired.dispose();
       }
     });
+  });
+
+  await t.test('a latest-channel pack read fits its 64-request budget at a 21-segment catalog path; one segment more is refused by it', async () => {
+    const deepPath = (/** @type {number} */ depth) => Array.from({ length: depth }, (_, index) => `c${index}`).join('/');
+    for (const [depth, refused] of [[21, false], [22, true]]) {
+      const catalogPath = deepPath(/** @type {number} */ (depth));
+      const { repo, commit } = repositoryWith({ [`${catalogPath}/alpha/pack.md`]: manifest('alpha'), [`${catalogPath}/alpha/agents/a.agent.md`]: 'a\n' });
+      repo.tags.push({ name: 'v1.0.0', commit }, ...buildTags(1_949, commit));
+      await withGitHub(repo, async ({ server, base }) => {
+        const pending = acquireRemotePack({ repository: SOURCE, ref: 'latest', name: 'alpha', packsPath: catalogPath });
+        if (refused) {
+          const error = await rejection(pending);
+          assert.match(error.message, /^failed to fetch source https:\/\/github\.com\/acme\/catalog @ latest: GitHub metadata request limit of 64 exceeded$/);
+          assert.equal(server.requests.filter(({ kind }) => kind !== 'raw').length, 64, 'the request over the budget is never sent');
+          assert.deepEqual(acquisitionRoots(base), []);
+          return;
+        }
+        const acquired = await pending;
+        try {
+          assert.equal(server.requests.filter(({ kind }) => kind !== 'raw').length, 20 + 1 + 22 + 1 + 20);
+          assert.deepEqual(listFiles(acquired.packDir), ['agents/a.agent.md', 'pack.md']);
+        } finally {
+          await acquired.dispose();
+        }
+      });
+    }
   });
 });
 
@@ -1544,7 +1581,7 @@ function catalogWithCompanions(count) {
   return files;
 }
 
-test('Catalog listing: a branch read makes six metadata requests whatever the pack count', async (t) => {
+test('Catalog listing: a branch read makes five metadata requests whatever the pack count', async (t) => {
   for (const count of [1, 19, 128]) {
     await t.test(`${count} packs`, async () => {
       const { repo, commit, rootTree } = repositoryWith(catalogWithCompanions(count));
@@ -1557,8 +1594,7 @@ test('Catalog listing: a branch read makes six metadata requests whatever the pa
             `${API}/commits/main`,
             `${API}/git/commits/${commit}`,
             `${API}/git/trees/${rootTree}`,
-            `${API}/git/trees/${tree('library')}`,
-            `${API}/git/trees/${tree('library/packs')}?recursive=1`,
+            `${API}/git/trees/${tree('packs')}?recursive=1`,
             `${API}/commits/main`,
           ]);
           assert.equal(server.of('raw').length, count, 'one download per manifest');
@@ -1570,7 +1606,127 @@ test('Catalog listing: a branch read makes six metadata requests whatever the pa
   }
 });
 
-test('Catalog listing: a full-commit read makes five metadata requests, with no recheck', async () => {
+/**
+ * `files` with every path under the default `packs/` moved below `folder`.
+ * @param {Record<string, FixtureFile>} files
+ * @param {string} folder
+ */
+function movedCatalog(files, folder) {
+  return Object.fromEntries(Object.entries(files)
+    .map(([filePath, value]) => [filePath.startsWith('packs/') ? `${folder}/${filePath.slice('packs/'.length)}` : filePath, value]));
+}
+
+test('Catalog listing at a nested folder walks one tree per path segment, reads only that folder, and ignores the others', async (t) => {
+  const nested = 'resources/capabilities';
+  // Distinguishable decoys at the default and the former location, which no read may reach.
+  const decoys = {
+    'packs/alpha/pack.md': manifest('alpha', 'default decoy'),
+    'packs/decoy/pack.md': manifest('decoy'),
+    'library/packs/alpha/pack.md': manifest('alpha', 'former decoy'),
+    'library/packs/legacy/pack.md': manifest('legacy'),
+  };
+  for (const count of [1, 19]) {
+    await t.test(`${count} packs`, async () => {
+      const { repo, commit, rootTree } = repositoryWith({ ...movedCatalog(catalogWithCompanions(count), nested), ...decoys });
+      const tree = (/** @type {string} */ dir) => /** @type {FixtureEntry} */ (entryAt(repo, rootTree, dir)).sha;
+      await withGitHub(repo, async ({ server }) => {
+        const acquired = await acquireRemoteCatalog({ repository: SOURCE, ref: 'main', packsPath: nested });
+        try {
+          assert.equal(acquired.catalogDir, path.join(acquired.sourceRoot, 'resources', 'capabilities'));
+          assert.equal(fs.readdirSync(acquired.catalogDir).length, count);
+          assert.ok(listFiles(acquired.sourceRoot).every((file) => file.startsWith(`${nested}/`)), 'nothing else is written');
+          assert.deepEqual(metadataRequests(server), [
+            `${API}/commits/main`,
+            `${API}/git/commits/${commit}`,
+            `${API}/git/trees/${rootTree}`,
+            `${API}/git/trees/${tree('resources')}`,
+            `${API}/git/trees/${tree(nested)}?recursive=1`,
+            `${API}/commits/main`,
+          ], 'one more tree read for the second segment, and still none per pack');
+          assert.equal(server.of('raw').length, count, 'one download per manifest');
+          assert.ok(server.of('raw').every(({ url }) => url.startsWith(`${RAW}/${commit}/${nested}/`)), 'only the selected folder is downloaded');
+        } finally {
+          await acquired.dispose();
+        }
+      });
+    });
+  }
+
+  await t.test('a pack is read whole from the nested folder, by its raw path there', async () => {
+    const { repo, commit, rootTree } = repositoryWith({ ...movedCatalog(ALPHA_FILES, nested), ...decoys });
+    const tree = (/** @type {string} */ dir) => /** @type {FixtureEntry} */ (entryAt(repo, rootTree, dir)).sha;
+    await withGitHub(repo, async ({ server, base }) => {
+      const acquired = await acquireRemotePack({ repository: SOURCE, ref: 'main', name: 'alpha', packsPath: `./${nested}/` });
+      try {
+        assert.equal(path.relative(base, acquired.packDir).split(path.sep).slice(1).join('/'), `${nested}/alpha`);
+        assert.deepEqual(listFiles(acquired.packDir),
+          Object.keys(ALPHA_FILES).map((filePath) => filePath.slice('packs/alpha/'.length)).sort());
+        assert.match(fs.readFileSync(path.join(acquired.packDir, 'pack.md'), 'utf8'), /description: "alpha fixture pack"/);
+        assert.deepEqual(server.of('tree').map(({ url }) => url),
+          [rootTree, tree('resources'), tree(nested)].map((sha) => `${API}/git/trees/${sha}`));
+        assert.deepEqual(server.of('tree-recursive').map(({ url }) => url), [`${API}/git/trees/${tree(`${nested}/alpha`)}?recursive=1`]);
+        assert.ok(server.of('raw').every(({ url }) => url.startsWith(`${RAW}/${commit}/${nested}/alpha/`)));
+      } finally {
+        await acquired.dispose();
+      }
+    });
+  });
+
+  for (const [name, files, expected] of [
+    ['a missing first segment', decoys, /^no pack catalog found in https:\/\/github\.com\/acme\/catalog @ main at resources\/capabilities$/],
+    ['a missing last segment', { 'resources/README.md': 'x\n', ...decoys }, /^no pack catalog found in https:\/\/github\.com\/acme\/catalog @ main at resources\/capabilities$/],
+    ['a file on the way', { resources: 'not a folder\n', ...decoys }, /failed to fetch source .* the catalog's resources entry is not a directory$/],
+    ['a link on the way', { resources: { symlink: 'packs' }, ...decoys }, /failed to fetch source .* the catalog's resources entry is not a directory$/],
+  ]) {
+    await t.test(`${name} is refused for a catalog and a pack, with nothing read in its place`, async () => {
+      const { repo } = repositoryWith(/** @type {Record<string, FixtureFile>} */ (files));
+      for (const acquire of [
+        () => acquireRemoteCatalog({ repository: SOURCE, ref: 'main', packsPath: nested }),
+        () => acquireRemotePack({ repository: SOURCE, ref: 'main', name: 'alpha', packsPath: nested }),
+      ]) {
+        await assertRefusedGitHub(repo, acquire, /** @type {RegExp} */ (expected), undefined, (server) => {
+          assert.equal(server.of('raw').length, 0);
+          assert.equal(server.of('tree-recursive').length, 0);
+        });
+      }
+    });
+  }
+});
+
+test('an invalid or unwritable catalog folder is refused before any request, process or root', async (t) => {
+  for (const [name, packsPath, expected] of [
+    ['an empty path', '', /^packsPath must not be empty$/],
+    ['a non-string path', 7, /^packsPath must be a string$/],
+    ['an absolute path', '/packs', /^packsPath must be relative to the repository root/],
+    ['a URL', 'https://github.com/acme/other', /^packsPath must name a folder in the repository, not a URL/],
+    ['a parent traversal', 'packs/../../outside', /^packsPath must not contain a parent-traversal/],
+    ['a Windows device segment', 'resources/aux', /not representable on Windows: "resources\/aux"/],
+  ]) {
+    await t.test(String(name), async () => {
+      await withGitHub(createRepository(), async ({ server, base }) => {
+        for (const acquire of [
+          () => acquireRemoteCatalog({ repository: SOURCE, ref: 'main', packsPath: /** @type {any} */ (packsPath) }),
+          () => acquireRemotePack({ repository: SOURCE, ref: 'main', name: 'alpha', packsPath: /** @type {any} */ (packsPath) }),
+        ]) {
+          const error = await rejection(acquire());
+          assert.match(error.message, /** @type {RegExp} */ (expected));
+        }
+        assert.equal(server.requests.length, 0);
+        assert.deepEqual(acquisitionRoots(base), []);
+      });
+    });
+  }
+  await t.test('another host refuses an invalid path before Git', async () => {
+    await withTemp((base) => withProcessRecorder(async (calls) => {
+      const error = await rejection(acquireRemoteCatalog({ repository: 'https://gitlab.example.invalid/acme/catalog.git', ref: 'main', packsPath: '../up' }));
+      assert.match(error.message, /^packsPath must not contain a parent-traversal/);
+      assert.deepEqual(calls, []);
+      assert.deepEqual(acquisitionRoots(base), []);
+    }));
+  });
+});
+
+test('Catalog listing: a full-commit read makes four metadata requests, with no recheck', async () => {
   const { repo, commit, rootTree } = repositoryWith(catalogWithCompanions(19));
   const tree = (/** @type {string} */ dir) => /** @type {FixtureEntry} */ (entryAt(repo, rootTree, dir)).sha;
   await withGitHub(repo, async ({ server }) => {
@@ -1582,8 +1738,7 @@ test('Catalog listing: a full-commit read makes five metadata requests, with no 
         `${API}/commits/${commit}`,
         `${API}/git/commits/${commit}`,
         `${API}/git/trees/${rootTree}`,
-        `${API}/git/trees/${tree('library')}`,
-        `${API}/git/trees/${tree('library/packs')}?recursive=1`,
+        `${API}/git/trees/${tree('packs')}?recursive=1`,
       ]);
     } finally {
       await acquired.dispose();
@@ -1593,17 +1748,17 @@ test('Catalog listing: a full-commit read makes five metadata requests, with no 
 
 test('Catalog listing: only direct manifests are read; nested files and folders without a manifest are skipped', async () => {
   const { repo, commit } = repositoryWith({
-    'library/packs/alpha/pack.md': manifest('alpha'),
+    'packs/alpha/pack.md': manifest('alpha'),
     // A manifest inside a pack, and nested companions of every kind, are not catalog entries.
-    'library/packs/alpha/skills/inner/pack.md': manifest('inner'),
-    'library/packs/alpha/skills/inner/link': { symlink: '../../pack.md' },
-    'library/packs/alpha/references/deep/er/notes.md': 'nested notes\n',
-    'library/packs/alpha/vendor': { gitlink: '5'.repeat(40) },
+    'packs/alpha/skills/inner/pack.md': manifest('inner'),
+    'packs/alpha/skills/inner/link': { symlink: '../../pack.md' },
+    'packs/alpha/references/deep/er/notes.md': 'nested notes\n',
+    'packs/alpha/vendor': { gitlink: '5'.repeat(40) },
     // A folder without its own manifest is skipped, even with one deeper inside.
-    'library/packs/gamma/README.md': 'no manifest\n',
-    'library/packs/gamma/nested/pack.md': manifest('nested'),
-    'library/packs/notes.txt': 'not a pack\n',
-    'library/packs/zeta/pack.md': manifest('zeta'),
+    'packs/gamma/README.md': 'no manifest\n',
+    'packs/gamma/nested/pack.md': manifest('nested'),
+    'packs/notes.txt': 'not a pack\n',
+    'packs/zeta/pack.md': manifest('zeta'),
   });
   await withGitHub(repo, async ({ server }) => {
     const acquired = await catalog();
@@ -1611,7 +1766,7 @@ test('Catalog listing: only direct manifests are read; nested files and folders 
       assert.deepEqual(listFiles(acquired.catalogDir), ['alpha/pack.md', 'zeta/pack.md']);
       assert.deepEqual(
         server.of('raw').map(({ url }) => url).sort(),
-        ['alpha', 'zeta'].map((name) => `${RAW}/${commit}/library/packs/${name}/pack.md`),
+        ['alpha', 'zeta'].map((name) => `${RAW}/${commit}/packs/${name}/pack.md`),
       );
     } finally {
       await acquired.dispose();
@@ -1621,12 +1776,12 @@ test('Catalog listing: only direct manifests are read; nested files and folders 
 
 test('Catalog listing: a direct pack.md that is not a regular file is refused before any download', async (t) => {
   for (const [name, extra] of [
-    ['a symbolic link', { 'library/packs/beta/pack.md': { symlink: '../alpha/pack.md' } }],
-    ['a submodule', { 'library/packs/beta/pack.md': { gitlink: '6'.repeat(40) } }],
-    ['a folder', { 'library/packs/beta/pack.md/inner.md': 'not a manifest\n' }],
+    ['a symbolic link', { 'packs/beta/pack.md': { symlink: '../alpha/pack.md' } }],
+    ['a submodule', { 'packs/beta/pack.md': { gitlink: '6'.repeat(40) } }],
+    ['a folder', { 'packs/beta/pack.md/inner.md': 'not a manifest\n' }],
   ]) {
     await t.test(String(name), async () => {
-      const { repo } = repositoryWith({ 'library/packs/alpha/pack.md': manifest('alpha'), .../** @type {object} */ (extra) });
+      const { repo } = repositoryWith({ 'packs/alpha/pack.md': manifest('alpha'), .../** @type {object} */ (extra) });
       await assertRefusedGitHub(repo, catalog,
         /^failed to fetch source https:\/\/github\.com\/acme\/catalog @ main: pack "beta" has a pack\.md that is not a regular file$/,
         undefined, (server) => assert.equal(server.of('raw').length, 0));
@@ -1637,8 +1792,8 @@ test('Catalog listing: a direct pack.md that is not a regular file is refused be
 test('Catalog listing: a truncated or oversized packs listing is refused, with no other read in its place', async (t) => {
   /** @param {ReturnType<typeof githubServer>} server */
   const noFallback = (server) => {
-    assert.deepEqual([server.of('tree').length, server.of('tree-recursive').length, server.of('raw').length], [2, 1, 0]);
-    assert.equal(server.requests.length, 5, 'nothing is read after the listing');
+    assert.deepEqual([server.of('tree').length, server.of('tree-recursive').length, server.of('raw').length], [1, 1, 0]);
+    assert.equal(server.requests.length, 4, 'nothing is read after the listing');
   };
 
   await t.test('a truncated listing', async () => {
@@ -1655,10 +1810,10 @@ test('Catalog listing: a truncated or oversized packs listing is refused, with n
 
   await t.test('a listing over the 2 MiB metadata response limit', async () => {
     /** @type {Record<string, FixtureFile>} */
-    const files = { 'library/packs/alpha/pack.md': manifest('alpha') };
-    for (let index = 0; index < 14_000; index += 1) files[`library/packs/alpha/files/f${String(index).padStart(5, '0')}.txt`] = `${index}\n`;
+    const files = { 'packs/alpha/pack.md': manifest('alpha') };
+    for (let index = 0; index < 14_000; index += 1) files[`packs/alpha/files/f${String(index).padStart(5, '0')}.txt`] = `${index}\n`;
     const { repo, rootTree } = repositoryWith(files);
-    const packsTree = /** @type {FixtureEntry} */ (entryAt(repo, rootTree, 'library/packs')).sha;
+    const packsTree = /** @type {FixtureEntry} */ (entryAt(repo, rootTree, 'packs')).sha;
     assert.ok(Buffer.byteLength(JSON.stringify(treeJson(repo, packsTree, true))) > 2 * MIB, 'the listing really is over the limit');
     await assertRefusedGitHub(repo, catalog,
       /^failed to fetch source https:\/\/github\.com\/acme\/catalog @ main: GitHub metadata fetch failed: GitHub metadata response body exceeds the 2097152-byte \(2 MiB\) limit$/,
@@ -1667,17 +1822,17 @@ test('Catalog listing: a truncated or oversized packs listing is refused, with n
 });
 
 test('Catalog listing: a manifest is still bound to its listed size and Git blob ID', async (t) => {
-  const original = bytesOf(CATALOG_FILES['library/packs/beta/pack.md']);
+  const original = bytesOf(CATALOG_FILES['packs/beta/pack.md']);
   for (const [name, change, expected] of [
     ['same-length different bytes', (/** @type {Buffer} */ bytes) => Buffer.from(bytes.toString('utf8').toUpperCase()),
-      /: raw file Git blob SHA-1 integrity mismatch for "library\/packs\/beta\/pack\.md"$/],
+      /: raw file Git blob SHA-1 integrity mismatch for "packs\/beta\/pack\.md"$/],
     ['one extra byte', (/** @type {Buffer} */ bytes) => Buffer.concat([bytes, Buffer.from('x')]),
-      /: raw file size does not match Git tree metadata for "library\/packs\/beta\/pack\.md"$/],
+      /: raw file size does not match Git tree metadata for "packs\/beta\/pack\.md"$/],
   ]) {
     await t.test(String(name), async () => {
       const { repo } = repositoryWith(CATALOG_FILES);
       await assertRefusedGitHub(repo, catalog, /** @type {RegExp} */ (expected),
-        (request) => (request.url.endsWith('/library/packs/beta/pack.md') ? response(/** @type {Function} */ (change)(original)) : undefined));
+        (request) => (request.url.endsWith('/packs/beta/pack.md') ? response(/** @type {Function} */ (change)(original)) : undefined));
     });
   }
 });
@@ -1702,8 +1857,8 @@ test('selected-pack bounds accept their limits and refuse one more before any do
 
   await t.test('a 513th regular file is refused', async () => {
     /** @type {Record<string, FixtureFile>} */
-    const files = { 'library/packs/alpha/pack.md': manifest('alpha') };
-    for (let index = 0; index < 512; index += 1) files[`library/packs/alpha/f${index}.txt`] = '';
+    const files = { 'packs/alpha/pack.md': manifest('alpha') };
+    for (let index = 0; index < 512; index += 1) files[`packs/alpha/f${index}.txt`] = '';
     await assertRefusedGitHub(repositoryWith(files).repo, alpha, /more than 512 regular files/, undefined,
       (server) => assert.equal(server.of('raw').length, 0));
   });
@@ -1711,8 +1866,8 @@ test('selected-pack bounds accept their limits and refuse one more before any do
   await t.test('depth 16 is read; depth 17 is refused', async () => {
     /** @param {number} depth */
     const deep = (depth) => ({
-      'library/packs/alpha/pack.md': manifest('alpha'),
-      [`library/packs/alpha/${Array.from({ length: depth - 1 }, (_, index) => `d${index}`).join('/')}/leaf.txt`]: 'deep\n',
+      'packs/alpha/pack.md': manifest('alpha'),
+      [`packs/alpha/${Array.from({ length: depth - 1 }, (_, index) => `d${index}`).join('/')}/leaf.txt`]: 'deep\n',
     });
     const exact = repositoryWith(deep(16));
     await withGitHub(exact.repo, async () => {
@@ -1728,7 +1883,7 @@ test('selected-pack bounds accept their limits and refuse one more before any do
   });
 
   await t.test('an 8 MiB file is read; one byte more is refused', async () => {
-    const exact = repositoryWith({ 'library/packs/alpha/pack.md': manifest('alpha'), 'library/packs/alpha/big.bin': Buffer.alloc(8 * MIB, 1) });
+    const exact = repositoryWith({ 'packs/alpha/pack.md': manifest('alpha'), 'packs/alpha/big.bin': Buffer.alloc(8 * MIB, 1) });
     await withGitHub(exact.repo, async () => {
       const acquired = await alpha();
       try {
@@ -1737,7 +1892,7 @@ test('selected-pack bounds accept their limits and refuse one more before any do
         await acquired.dispose();
       }
     });
-    const over = repositoryWith({ 'library/packs/alpha/pack.md': manifest('alpha'), 'library/packs/alpha/big.bin': Buffer.alloc(8 * MIB + 1, 1) });
+    const over = repositoryWith({ 'packs/alpha/pack.md': manifest('alpha'), 'packs/alpha/big.bin': Buffer.alloc(8 * MIB + 1, 1) });
     await assertRefusedGitHub(over.repo, alpha, /file "big\.bin" exceeds the 8388608-byte \(8 MiB\) per-file limit/, undefined,
       (server) => assert.equal(server.of('raw').length, 0));
   });
@@ -1748,9 +1903,9 @@ test('selected-pack bounds accept their limits and refuse one more before any do
     /** @param {number} extra */
     const files = (extra) => {
       /** @type {Record<string, FixtureFile>} */
-      const value = { 'library/packs/alpha/pack.md': head };
-      for (let index = 0; index < 7; index += 1) value[`library/packs/alpha/b${index}.bin`] = block;
-      value['library/packs/alpha/last.bin'] = Buffer.alloc(8 * MIB - head.length + extra, 3);
+      const value = { 'packs/alpha/pack.md': head };
+      for (let index = 0; index < 7; index += 1) value[`packs/alpha/b${index}.bin`] = block;
+      value['packs/alpha/last.bin'] = Buffer.alloc(8 * MIB - head.length + extra, 3);
       return value;
     };
     await withGitHub(repositoryWith(files(0)).repo, async () => {
@@ -1892,9 +2047,9 @@ test('every acquisition owns a unique temporary root until its own disposal', as
   await withGitHub(repo, async ({ base }) => {
     const [first, second, third] = await Promise.all([catalog(), alpha(), catalog()]);
     const roots = [
-      path.resolve(first.catalogDir, '..', '..'),
-      path.resolve(second.packDir, '..', '..', '..'),
-      path.resolve(third.catalogDir, '..', '..'),
+      first.sourceRoot,
+      path.resolve(second.packDir, '..', '..'),
+      third.sourceRoot,
     ];
     assert.equal(new Set(roots).size, 3);
     assert.deepEqual(acquisitionRoots(base).sort(), roots.map((root) => path.basename(root)).sort());
@@ -1940,14 +2095,14 @@ const stoppedGit = (/** @type {string} */ code) => ({
 test('another host is cloned whole with its ref behavior, inside the Git deadline and output bounds', async (t) => {
   const remote = createGitRepository({
     'docs/unrelated.md': 'whole repository content\n',
-    'library/packs/alpha/pack.md': manifest('alpha', 'one'),
-    'library/packs/alpha/agents/a.agent.md': 'one\n',
+    'packs/alpha/pack.md': manifest('alpha', 'one'),
+    'packs/alpha/agents/a.agent.md': 'one\n',
   });
   const commits = { one: runGit(remote.dir, 'rev-parse', 'HEAD') };
   runGit(remote.dir, 'tag', 'v1.0.0');
   runGit(remote.dir, 'tag', 'v2.0.0-rc1');
   for (const [label, tag] of [['two', 'v1.2.0'], ['three', 'v1.10.0']]) {
-    fs.writeFileSync(path.join(remote.dir, 'library', 'packs', 'alpha', 'pack.md'), manifest('alpha', label));
+    fs.writeFileSync(path.join(remote.dir, 'packs', 'alpha', 'pack.md'), manifest('alpha', label));
     commitAll(remote.dir, {}, label);
     commits[/** @type {'one'} */ (label)] = runGit(remote.dir, 'rev-parse', 'HEAD');
     runGit(remote.dir, 'tag', tag);
@@ -1959,7 +2114,8 @@ test('another host is cloned whole with its ref behavior, inside the Git deadlin
         const acquired = await acquireRemoteCatalog({ repository: remote.url, ref: 'main' });
         try {
           assert.deepEqual(acquired.sourceIdentity, { type: 'remote', repository: remote.url, requested_ref: 'main', resolved_commit: head });
-          const checkout = path.resolve(acquired.catalogDir, '..', '..');
+          const checkout = acquired.sourceRoot;
+          assert.equal(acquired.catalogDir, path.join(checkout, 'packs'));
           assert.equal(path.basename(checkout), 'repo');
           assert.equal(path.dirname(path.dirname(checkout)), base);
           // Git applies the user's checkout settings (such as core.autocrlf), as the clone always has.
@@ -1986,7 +2142,7 @@ test('another host is cloned whole with its ref behavior, inside the Git deadlin
         try {
           assert.equal(tagged.sourceIdentity.resolved_commit, commits.one);
           assert.match(fs.readFileSync(path.join(tagged.packDir, 'pack.md'), 'utf8'), /description: "one"/);
-          assert.equal(path.basename(path.resolve(tagged.packDir, '..', '..', '..')), 'repo');
+          assert.equal(path.basename(path.resolve(tagged.packDir, '..', '..')), 'repo');
         } finally {
           await tagged.dispose();
         }
@@ -2021,14 +2177,71 @@ test('another host is cloned whole with its ref behavior, inside the Git deadlin
       });
     });
 
+    await t.test('a nested catalog folder is read in the clone, at that folder alone', async () => {
+      const nested = createGitRepository({
+        'resources/capabilities/alpha/pack.md': manifest('alpha', 'nested'),
+        'resources/capabilities/alpha/agents/a.agent.md': 'nested\n',
+        'packs/alpha/pack.md': manifest('alpha', 'default decoy'),
+        'packs/decoy/pack.md': manifest('decoy'),
+        'library/packs/alpha/pack.md': manifest('alpha', 'former decoy'),
+      });
+      try {
+        await withGitAcquisition(async ({ base }) => {
+          const listed = await acquireRemoteCatalog({ repository: nested.url, ref: 'main', packsPath: 'resources/capabilities' });
+          try {
+            assert.equal(listed.catalogDir, path.join(listed.sourceRoot, 'resources', 'capabilities'));
+            assert.equal(path.basename(listed.sourceRoot), 'repo');
+            assert.deepEqual(fs.readdirSync(listed.catalogDir), ['alpha']);
+            assert.match(fs.readFileSync(path.join(listed.catalogDir, 'alpha', 'pack.md'), 'utf8'), /description: "nested"/);
+          } finally {
+            await listed.dispose();
+          }
+          const pack = await acquireRemotePack({ repository: nested.url, ref: 'main', name: 'alpha', packsPath: 'resources/capabilities' });
+          try {
+            assert.match(fs.readFileSync(path.join(pack.packDir, 'pack.md'), 'utf8'), /description: "nested"/);
+            assert.equal(path.basename(path.resolve(pack.packDir, '..', '..', '..')), 'repo');
+          } finally {
+            await pack.dispose();
+          }
+          assert.deepEqual(acquisitionRoots(base), []);
+        });
+      } finally {
+        fs.rmSync(nested.parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      }
+    });
+
+    await t.test('a catalog folder reached through a symbolic link in the clone is refused, not followed', { skip: IS_WINDOWS }, async () => {
+      const linked = createGitRepository({ 'elsewhere/alpha/pack.md': manifest('alpha', 'through a link') });
+      fs.symlinkSync('elsewhere', path.join(linked.dir, 'packs'), 'dir');
+      commitAll(linked.dir, {}, 'link the catalog');
+      try {
+        for (const acquire of [
+          () => acquireRemoteCatalog({ repository: linked.url, ref: 'main' }),
+          () => acquireRemotePack({ repository: linked.url, ref: 'main', name: 'alpha' }),
+        ]) {
+          await withGitAcquisition(async ({ base }) => {
+            const error = await rejection(acquire());
+            assert.match(error.message, new RegExp(`^failed to fetch source ${escape(linked.url)} @ main: .*symbolic link 'packs'`));
+            assert.deepEqual(acquisitionRoots(base), []);
+          });
+        }
+      } finally {
+        fs.rmSync(linked.parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      }
+    });
+
     await t.test('missing packs, catalogs, releases and remotes are explicit and remove the root', async () => {
-      const bare = createGitRepository({ 'README.md': 'no catalog\n' });
+      const bare = createGitRepository({ 'README.md': 'no catalog\n', 'library/packs/alpha/pack.md': manifest('alpha', 'former') });
       runGit(bare.dir, 'tag', 'v3.0.0-rc1');
       try {
         const missingRemote = pathToFileURL(path.join(remote.parent, 'missing')).href;
         for (const [acquire, expected] of [
-          [() => acquireRemotePack({ repository: remote.url, ref: 'main', name: 'omega' }), `pack "omega" not found in source ${remote.url} @ main`],
-          [() => acquireRemoteCatalog({ repository: bare.url, ref: 'main' }), `no pack catalog found in ${bare.url} @ main`],
+          [() => acquireRemotePack({ repository: remote.url, ref: 'main', name: 'omega' }), `pack "omega" not found in source ${remote.url} @ main at packs`],
+          // Only the former library/packs: neither the catalog nor its pack is found there.
+          [() => acquireRemoteCatalog({ repository: bare.url, ref: 'main' }), `no pack catalog found in ${bare.url} @ main at packs`],
+          [() => acquireRemotePack({ repository: bare.url, ref: 'main', name: 'alpha' }), `no pack catalog found in ${bare.url} @ main at packs`],
+          [() => acquireRemoteCatalog({ repository: remote.url, ref: 'main', packsPath: 'resources/capabilities' }),
+            `no pack catalog found in ${remote.url} @ main at resources/capabilities`],
           [() => acquireRemoteCatalog({ repository: bare.url, ref: 'latest' }), `no releases published yet at ${bare.url} (channel: latest)`],
           [() => acquireRemoteCatalog({ repository: missingRemote, ref: 'main' }), `failed to fetch source ${missingRemote} @ main`],
         ]) {
@@ -2101,6 +2314,241 @@ test('another host is cloned whole with its ref behavior, inside the Git deadlin
         assert.equal(error.message, 'git is required to fetch a pack from a remote source');
         assert.deepEqual(acquisitionRoots(base), []);
       }, () => ({ pid: 0, status: null, signal: null, error: Object.assign(new Error('spawnSync git ENOENT'), { code: 'ENOENT' }), output: null, stdout: null, stderr: null }));
+    });
+  } finally {
+    fs.rmSync(remote.parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+/* ------------------------------------------------- 096 T014 custom locations */
+
+/**
+ * `files` with every path below `from` moved below `to`, or to the repository
+ * root when `to` is empty.
+ * @param {Record<string, FixtureFile>} files
+ * @param {string} from
+ * @param {string} to
+ * @returns {Record<string, FixtureFile>}
+ */
+function relocated(files, from, to) {
+  return Object.fromEntries(Object.entries(files).map(([filePath, value]) => [
+    filePath.startsWith(`${from}/`) ? `${to ? `${to}/` : ''}${filePath.slice(from.length + 1)}` : filePath,
+    value,
+  ]));
+}
+
+/** The relative paths of alpha's files, as its own folder holds them. */
+const ALPHA_PACK_FILES = Object.keys(ALPHA_FILES).map((filePath) => filePath.slice('packs/alpha/'.length)).sort();
+
+test('096 T014 readCustomRemote reads a GitHub folder URL before the classifier, keeps any other remote whole, and reports a local path', async () => {
+  await withTemp((base) => withProcessRecorder(async (calls) => {
+    assert.deepEqual(readCustomRemote(`${SOURCE}/tree/main/catalogs/team`), { repository: SOURCE, ref: 'main', folder: 'catalogs/team' });
+    assert.deepEqual(readCustomRemote(`${SOURCE}/tree/v1.2.0/solo/`), { repository: SOURCE, ref: 'v1.2.0', folder: 'solo' });
+    assert.deepEqual(readCustomRemote(`${SOURCE}/tree/main`), { repository: SOURCE, ref: 'main', folder: null }, 'a ref alone names the root');
+    assert.deepEqual(readCustomRemote('https://github.com/Acme/Catalog.git/tree/main/x'),
+      { repository: 'https://github.com/Acme/Catalog', ref: 'main', folder: 'x' }, 'the repository is rebuilt from its validated parts');
+    // Every other remote names its repository alone, exactly as written.
+    for (const address of [
+      SOURCE, `${SOURCE}.git`, 'git@github.com:acme/catalog.git', 'ssh://git@github.com/acme/catalog',
+      'https://gitlab.example.invalid/acme/catalog/-/tree/main/x', 'file:///srv/catalog.git', 'host:catalog.git',
+    ]) assert.deepEqual(readCustomRemote(address), { repository: address, ref: null, folder: null }, address);
+    // A spelling Git would read as a local path is no remote.
+    for (const local of ['/srv/catalog', './catalog', 'catalog', 'C:\\packs', '..\\packs']) assert.equal(readCustomRemote(local), null, local);
+    // A malformed folder URL, and any address the classifier refuses, are refused without an echo.
+    for (const [address, expected] of [
+      [`${SOURCE}/tree`, /^A GitHub folder URL has the form https:\/\/github\.com\/<owner>\/<repo>\/tree\/<ref>\/<folder>\.$/],
+      [`${SOURCE}/tree/a..b/x`, /^A ref has 1-128 letters/],
+      [`${SOURCE}/tree/main/../x`, /^The folder in a GitHub folder URL must not contain a parent-traversal/],
+      [`${SOURCE}/tree/main/x?y=1`, /^Remove the query or fragment from the URL\.$/],
+      [`${SOURCE}/tree/main/a%2Fb`, /encoded slashes/],
+      ['https://github.com/acme', UNSUPPORTED],
+      ['https://reader:s3cret@github.com/acme/catalog/tree/main/x', /^A pack source address must not contain a user name or password;/],
+    ]) {
+      assert.throws(() => readCustomRemote(/** @type {string} */ (address)),
+        (error) => error instanceof Error && /** @type {RegExp} */ (expected).test(error.message) && !error.message.includes('s3cret'), String(address));
+    }
+    assert.deepEqual(calls, [], 'reading an address runs nothing');
+    assert.deepEqual(acquisitionRoots(base), []);
+  }));
+});
+
+test('096 T014 a custom GitHub location lists one pack or direct packs, at its folder or the repository root, and is recorded as custom', async (t) => {
+  await t.test('a folder holding pack.md is one pack, whose manifest alone is downloaded', async () => {
+    const { repo, commit, rootTree } = repositoryWith({ ...CATALOG_FILES, ...relocated(ALPHA_FILES, 'packs/alpha', 'solo') });
+    await withGitHub(repo, async ({ server, base }) => {
+      const acquired = await acquireRemoteCatalog({ repository: SOURCE, ref: 'main', packsPath: 'solo', custom: true });
+      try {
+        assert.equal(acquired.layout, 'pack');
+        assert.equal(acquired.catalogDir, path.join(acquired.sourceRoot, 'solo'));
+        assert.deepEqual(listFiles(acquired.sourceRoot), ['solo/pack.md'], 'neither siblings nor companions are written');
+        assert.deepEqual(acquired.sourceIdentity,
+          { type: 'remote', repository: SOURCE, requested_ref: 'main', resolved_commit: commit, custom: true, folder: 'solo' });
+        const solo = /** @type {FixtureEntry} */ (entryAt(repo, rootTree, 'solo')).sha;
+        assert.deepEqual(metadataRequests(server), [
+          `${API}/commits/main`, `${API}/git/commits/${commit}`, `${API}/git/trees/${rootTree}`, `${API}/git/trees/${solo}?recursive=1`, `${API}/commits/main`,
+        ]);
+        assert.deepEqual(server.of('raw').map(({ url }) => url), [`${RAW}/${commit}/solo/pack.md`]);
+      } finally {
+        await acquired.dispose();
+      }
+      assert.deepEqual(acquisitionRoots(base), []);
+    });
+  });
+
+  await t.test('a repository root holding pack.md is one pack, read with no tree walk', async () => {
+    const { repo, commit, rootTree } = repositoryWith({ ...relocated(ALPHA_FILES, 'packs/alpha', ''), 'packs/beta/pack.md': manifest('beta') });
+    await withGitHub(repo, async ({ server }) => {
+      const acquired = await acquireRemoteCatalog({ repository: SOURCE, ref: 'main', custom: true });
+      try {
+        assert.deepEqual([acquired.layout, acquired.catalogDir], ['pack', acquired.sourceRoot]);
+        assert.deepEqual(listFiles(acquired.sourceRoot), ['pack.md']);
+        assert.deepEqual(acquired.sourceIdentity, { type: 'remote', repository: SOURCE, requested_ref: 'main', resolved_commit: commit, custom: true });
+        assert.deepEqual(metadataRequests(server), [
+          `${API}/commits/main`, `${API}/git/commits/${commit}`, `${API}/git/trees/${rootTree}?recursive=1`, `${API}/commits/main`,
+        ]);
+        assert.deepEqual(server.of('raw').map(({ url }) => url), [`${RAW}/${commit}/pack.md`]);
+      } finally {
+        await acquired.dispose();
+      }
+    });
+  });
+
+  await t.test('a repository root of direct pack folders lists those packs, never a catalog folder below it', async () => {
+    const { repo } = repositoryWith({ ...relocated(CATALOG_FILES, 'packs', ''), 'packs/decoy/pack.md': manifest('decoy') });
+    await withGitHub(repo, async ({ server }) => {
+      const acquired = await acquireRemoteCatalog({ repository: SOURCE, ref: 'main', custom: true });
+      try {
+        assert.deepEqual([acquired.layout, acquired.catalogDir], ['catalog', acquired.sourceRoot]);
+        assert.deepEqual(fs.readdirSync(acquired.catalogDir).sort(), CATALOG_MANIFESTS);
+        assert.ok(server.of('raw').every(({ url }) => !url.includes('/packs/')), 'the appended packs folder is never read');
+      } finally {
+        await acquired.dispose();
+      }
+    });
+  });
+
+  await t.test('a built-in catalog stays a folder of packs even when it holds a pack.md', async () => {
+    const { repo, commit } = repositoryWith({ 'packs/pack.md': manifest('outer'), 'packs/beta/pack.md': manifest('beta') });
+    await withGitHub(repo, async () => {
+      const acquired = await acquireRemoteCatalog({ repository: SOURCE, ref: 'main' });
+      try {
+        assert.equal(acquired.layout, 'catalog');
+        assert.deepEqual(fs.readdirSync(acquired.catalogDir), ['beta']);
+        assert.deepEqual(acquired.sourceIdentity, { type: 'remote', repository: SOURCE, requested_ref: 'main', resolved_commit: commit });
+      } finally {
+        await acquired.dispose();
+      }
+    });
+  });
+
+  await t.test('a missing custom folder is named with its source, and nothing else is read', async () => {
+    const { repo } = repositoryWith(CATALOG_FILES);
+    await assertRefusedGitHub(repo, () => acquireRemoteCatalog({ repository: SOURCE, ref: 'main', packsPath: 'nowhere', custom: true }),
+      /^no pack catalog found in https:\/\/github\.com\/acme\/catalog @ main at nowhere$/, undefined, (server) => {
+        assert.equal(server.of('raw').length, 0);
+        assert.equal(server.of('tree-recursive').length, 0);
+      });
+  });
+});
+
+test('096 T014 a custom GitHub pack is the location itself when it holds pack.md, else its direct folder, read alone', async (t) => {
+  await t.test('one pack at a folder, pinned to a commit while recording its tracked ref', async () => {
+    const { repo, commit, rootTree } = repositoryWith({ ...CATALOG_FILES, ...relocated(ALPHA_FILES, 'packs/alpha', 'solo') });
+    await withGitHub(repo, async ({ server, base }) => {
+      const acquired = await acquireRemotePack({ repository: SOURCE, ref: commit, trackedRef: 'main', name: 'alpha', packsPath: 'solo', custom: true });
+      try {
+        assert.equal(acquired.layout, 'pack');
+        assert.equal(path.relative(base, acquired.packDir).split(path.sep).slice(1).join('/'), 'solo');
+        assert.deepEqual(listFiles(acquired.packDir), ALPHA_PACK_FILES);
+        assert.deepEqual(acquired.sourceIdentity,
+          { type: 'remote', repository: SOURCE, requested_ref: 'main', resolved_commit: commit, custom: true, folder: 'solo' });
+        const solo = /** @type {FixtureEntry} */ (entryAt(repo, rootTree, 'solo')).sha;
+        assert.deepEqual(server.of('tree').map(({ url }) => url), [`${API}/git/trees/${rootTree}`, `${API}/git/trees/${solo}`]);
+        assert.deepEqual(server.of('tree-recursive').map(({ url }) => url), [`${API}/git/trees/${solo}?recursive=1`]);
+        assert.ok(server.of('raw').every(({ url }) => url.startsWith(`${RAW}/${commit}/solo/`)), 'only the location is downloaded');
+        assert.equal(server.of('raw').length, ALPHA_PACK_FILES.length);
+      } finally {
+        await acquired.dispose();
+      }
+      assert.deepEqual(acquisitionRoots(base), []);
+    });
+  });
+
+  await t.test('a direct pack folder of a custom location, and a missing one named with that location', async () => {
+    const { repo, commit } = repositoryWith(relocated(CATALOG_FILES, 'packs', 'catalogs/team'));
+    await withGitHub(repo, async ({ base }) => {
+      const acquired = await acquireRemotePack({ repository: SOURCE, ref: 'main', name: 'alpha', packsPath: 'catalogs/team', custom: true });
+      try {
+        assert.equal(acquired.layout, 'catalog');
+        assert.equal(path.relative(base, acquired.packDir).split(path.sep).slice(1).join('/'), 'catalogs/team/alpha');
+        assert.deepEqual(listFiles(acquired.packDir), ALPHA_PACK_FILES);
+        assert.deepEqual(acquired.sourceIdentity,
+          { type: 'remote', repository: SOURCE, requested_ref: 'main', resolved_commit: commit, custom: true, folder: 'catalogs/team' });
+      } finally {
+        await acquired.dispose();
+      }
+    });
+    await assertRefusedGitHub(repo, () => acquireRemotePack({ repository: SOURCE, ref: 'main', name: 'omega', packsPath: 'catalogs/team', custom: true }),
+      /^pack "omega" not found in source https:\/\/github\.com\/acme\/catalog @ main at catalogs\/team$/);
+    const atRoot = repositoryWith(relocated(CATALOG_FILES, 'packs', ''));
+    await assertRefusedGitHub(atRoot.repo, () => acquireRemotePack({ repository: SOURCE, ref: 'main', name: 'omega', custom: true }),
+      /^pack "omega" not found in source https:\/\/github\.com\/acme\/catalog @ main$/);
+  });
+
+  await t.test('an unusable tracked ref is refused before any request or root', async () => {
+    await withGitHub(createRepository(), async ({ server, base }) => {
+      const error = await rejection(acquireRemotePack({ repository: SOURCE, ref: 'main', trackedRef: 'a..b', name: 'alpha', custom: true }));
+      assert.equal(error.message, 'A GitHub pack source ref must be a valid branch, tag or full commit name.');
+      assert.equal(server.requests.length, 0);
+      assert.deepEqual(acquisitionRoots(base), []);
+    });
+  });
+});
+
+test('096 T014 a custom clone location is its checkout or a folder in it, one pack or direct packs, and a local path is never cloned', async (t) => {
+  const remote = createGitRepository({ ...relocated(CATALOG_FILES, 'packs', ''), ...relocated(ALPHA_FILES, 'packs/alpha', 'bundles/solo') });
+  const head = runGit(remote.dir, 'rev-parse', 'HEAD');
+  try {
+    await t.test('the checkout itself is a folder of packs', async () => {
+      await withGitAcquisition(async ({ base }) => {
+        const acquired = await acquireRemoteCatalog({ repository: remote.url, ref: 'main', custom: true });
+        try {
+          assert.deepEqual([acquired.layout, acquired.catalogDir, path.basename(acquired.sourceRoot)], ['catalog', acquired.sourceRoot, 'repo']);
+          assert.deepEqual(acquired.sourceIdentity, { type: 'remote', repository: remote.url, requested_ref: 'main', resolved_commit: head, custom: true });
+        } finally {
+          await acquired.dispose();
+        }
+        assert.deepEqual(acquisitionRoots(base), []);
+      });
+    });
+
+    await t.test('a folder in the checkout is one pack', async () => {
+      await withGitAcquisition(async () => {
+        const acquired = await acquireRemotePack({ repository: remote.url, ref: 'main', name: 'alpha', packsPath: 'bundles/solo', custom: true });
+        try {
+          assert.equal(acquired.layout, 'pack');
+          assert.equal(path.relative(path.resolve(acquired.packDir, '..', '..'), acquired.packDir).split(path.sep).join('/'), 'bundles/solo');
+          assert.equal(path.basename(path.resolve(acquired.packDir, '..', '..')), 'repo');
+          assert.deepEqual(acquired.sourceIdentity,
+            { type: 'remote', repository: remote.url, requested_ref: 'main', resolved_commit: head, custom: true, folder: 'bundles/solo' });
+        } finally {
+          await acquired.dispose();
+        }
+      });
+    });
+
+    await t.test('a local path is refused before any process or root', async () => {
+      await withGitAcquisition(async ({ base, calls }) => {
+        for (const acquire of [
+          () => acquireRemoteCatalog({ repository: path.join(remote.parent, 'missing'), ref: 'main', custom: true }),
+          () => acquireRemotePack({ repository: path.join(remote.parent, 'missing'), ref: 'main', name: 'alpha', custom: true }),
+        ]) {
+          const error = await rejection(acquire());
+          assert.equal(error.message, 'A custom pack source that is not a local folder must be a remote address, not a local path.');
+        }
+        assert.deepEqual(calls, []);
+        assert.deepEqual(acquisitionRoots(base), []);
+      });
     });
   } finally {
     fs.rmSync(remote.parent, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

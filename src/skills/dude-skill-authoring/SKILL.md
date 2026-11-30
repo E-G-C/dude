@@ -41,8 +41,9 @@ node .github/skills/dude-skill-authoring/scaffold-skill.mjs <slug> --pack <name>
 ```
 
 Local (default) writes `.github/skills/dude-local-<slug>/SKILL.md`; `--pack`
-writes the pack skill and inserts the id into that pack's `pack.md`
-`provides.skills`. Then write the purpose/procedure content.
+writes the pack skill into that existing pack's source folder in the catalog
+that `packs_path` selects (`packs` when absent) and inserts the id into its
+`pack.md` `provides.skills`. Then write the purpose/procedure content.
 
 ## Description Rules
 

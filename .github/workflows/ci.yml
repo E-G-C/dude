@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: ['20', '22']
+        node-version: ['24']
     name: validate (node ${{ matrix.node-version }})
     steps:
       - uses: actions/checkout@v7
@@ -86,7 +86,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Install scoped canvas build dependencies
         run: npm ci --prefix scripts/dude-canvas-ui

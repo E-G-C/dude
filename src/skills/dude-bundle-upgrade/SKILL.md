@@ -74,6 +74,8 @@ Accepted invocation forms:
   and apply it after `confirm upgrade`.
 - `@dude upgrade --all` — the same, plus the eligible out-of-the-box packs (see
   [Packs](#packs)) in the same prepared result and the same confirmation.
+- `@dude upgrade --all --packs-path <path>` — read those packs from another
+  catalog folder of the source for this upgrade only (see [Packs](#packs)).
 - `@dude upgrade --dry-run` — show the prepared core changes and keep nothing.
 - `@dude upgrade --all --dry-run` — show the combined core and pack changes and
   keep nothing.
@@ -87,13 +89,13 @@ requires a clean working tree.
 
 ### Release channel
 
-The manifest `source_ref` is an upgrade channel. For remote sources, released bundles use the sentinel `latest`, which resolves to the newest **stable** `vX.Y.Z` tag (pre-releases like `v1.0.0-rc1` are ignored) on every run. A concrete `vX.Y.Z` pins to one release, and a branch name such as `main` tracks that branch. A local-path source must use an explicit branch or tag; `latest` is rejected with that guidance. Use `--ref` to override the channel for a single run. A `latest` channel never offers a release older than the installed one.
+The manifest `source_ref` is an upgrade channel. For remote sources, released bundles use the sentinel `latest`, which resolves to the newest **stable** `vX.Y.Z` tag (pre-releases like `v1.0.0-rc1` are ignored) on every run. A concrete `vX.Y.Z` pins to one release, and a branch name such as `main` tracks that branch. A local-path source must use an explicit branch or tag; `latest` is rejected with that guidance. Use `--ref` to override the channel for a single run; an applied update records that ref as the channel. A `latest` channel never offers a release older than the installed one.
 
 ## Script Contract
 
 The `upgrade.mjs` engine does all acquisition, comparison, validation,
 writing, and reporting; the LLM never re-derives this work. It runs on Node
-(>= 20 LTS) with Git, and shares the namespace/ownership classifier in
+(>= 24 LTS) with Git, and shares the namespace/ownership classifier in
 `.github/skills/dude-engine/lib/ownership.mjs` with `dude-lint`.
 
 Here, `status` means the upgrade workflow's internal `upgrade.mjs status`
@@ -110,11 +112,11 @@ lane-orientation command; global status does not check upgrade availability.
 | `discard` | Release a prepared result that will not be applied. | No project file |
 | `help`    | Print usage. | No |
 
-Invocation (Node >= 20 LTS):
+Invocation (Node >= 24 LTS):
 
 ```bash
 node .github/skills/dude-bundle-upgrade/upgrade.mjs status  [--source <s>] [--ref <r>] --format json
-node .github/skills/dude-bundle-upgrade/upgrade.mjs plan    [--all] [--dry-run] [--source <s>] [--ref <r>] --format json
+node .github/skills/dude-bundle-upgrade/upgrade.mjs plan    [--all [--packs-path <path>]] [--dry-run] [--source <s>] [--ref <r>] --format json
 node .github/skills/dude-bundle-upgrade/upgrade.mjs apply   --plan <id> --confirm confirm-upgrade --format json
 node .github/skills/dude-bundle-upgrade/upgrade.mjs discard --plan <id> --format json
 ```
@@ -296,11 +298,19 @@ Never repeat an apply automatically after any outcome other than `applied`.
 ### Packs
 
 `--all` adds the eligible out-of-the-box packs to the same prepared result. A
-pack is eligible only when the installed profile lists it and its recorded
-source matches the bundle upstream selected for this upgrade; a matching
-catalog name is not enough. Packs from another repository or from the
-project's `library/packs` stay untouched; refresh them in Settings > Packs or
-with Compose.
+pack is eligible only when the installed profile lists it, its record is not
+marked custom, and its recorded source matches the bundle upstream selected for
+this upgrade; a matching catalog name is not enough. A pack added from a custom
+location is neither read nor changed, even when its repository is the bundle
+upstream, and packs from another repository or the project's own catalog stay
+untouched; refresh them in Settings > Packs or with Compose.
+
+Eligible packs are read from the catalog folder that the project's
+`packs_path` names, or `packs` when the field is absent, in the selected
+source. `--packs-path <path>` replaces that folder for this plan only and is
+never saved. `plan` refuses it without `--all` (`invalid-input`), and no other
+subcommand accepts it. The project's `packs_path`, or its absence, stays as
+written.
 
 `--all` needs the source as a Git address, such as an HTTPS or `file:` URL.
 Compose reads a local folder path as its current working tree, not the exact
@@ -310,9 +320,10 @@ folder is unaffected.
 
 The target release's Compose refreshes each eligible pack in the staging copy
 with the selected source given explicitly at the exact target commit, so the
-project's own `library/` never takes precedence. Packs are prepared one at a
-time within one finite deadline: the core acquisition window plus 130 seconds
-for each pack, while each fetch keeps Compose's own smaller bound. Compose runs
+project's own catalog never takes precedence, and the pack keeps its unmarked
+upstream record. Packs are prepared one at a time within one finite deadline:
+the core acquisition window plus 130 seconds for each pack, while each fetch
+keeps Compose's own smaller bound. Compose runs
 for each pack as a child process the engine owns, with the same noninteractive
 Git environment as core acquisition and its temporary folders inside the
 prepared folder, which is observed against the same 1 GiB / 65,536-entry bound.
@@ -368,9 +379,10 @@ check is never needed before a preview.
 ### Step 2 — Preview (`plan`)
 
 Run `upgrade.mjs plan --format json`, adding `--all`, `--dry-run`, `--ref`, or
-`--source` as the user asked. Summarize from the JSON: the installed and target
-versions, the grouped counts, the affected packs, the files and their
-operations, any base release record change, and any dirty touched paths.
+`--source` as the user asked, and `--packs-path` only together with `--all`.
+Summarize from the JSON: the installed and target versions, the grouped counts,
+the affected packs, the files and their operations, any base release record
+change, and any dirty touched paths.
 
 - Exit 0 (`nothing_to_update`): report that the exact target is already
   installed and stop without an apply.
@@ -478,7 +490,7 @@ before changing output and package the same bytes under the engine skill.
 
 - Never stage, commit, push, merge, tag, switch branches, or modify remote state. The uncommitted changes on the current branch are the deliverable; committing is the user's action.
 - Never project or repair an agent profile. Upgrade copies upstream bytes for core paths; installed pack profiles refresh only through `compose refresh <pack>`.
-- With `--all`, refresh only eligible packs, through the target release's Compose, from the selected source at the exact target commit. Never install or enable a pack, and never refresh a foreign-source or project-library pack.
+- With `--all`, refresh only eligible packs, through the target release's Compose, from the selected source at the exact target commit. Never install or enable a pack, and never read or refresh a custom, foreign-source, or project-catalog pack.
 - A core-only upgrade never deletes or modifies `.dude/` project state except
   the upgrade-owned `.dude/metadata/bundle-manifest.md`,
   `.dude/metadata/upgrade-log.md`, and optional
@@ -501,7 +513,7 @@ before changing output and package the same bytes under the engine skill.
 The script enforces these; the LLM does not need to re-check:
 
 - `git` is installed and the project root is inside a Git working tree. The engine fetches with Git and reads the current branch and dirty paths without writing; non-git projects must run `git init` before upgrading. A clean working tree is not required.
-- `.dude/metadata/bundle-manifest.md` is the sole manifest; it exists locally, parses, and uses the exact metadata shape (`source_repo`, `source_ref`, `installed_ref`). An installed `.dude/metadata/profile.md` must be valid.
+- `.dude/metadata/bundle-manifest.md` is the sole manifest; it exists locally, parses, and uses the exact metadata shape (`source_repo`, `source_ref`, `installed_ref`, and an optional valid `packs_path`). An installed `.dude/metadata/profile.md` must be valid.
 - The target release must contain `.github/agents/`, `.github/skills/dude-lint/lint.mjs`, `.github/instructions/dude.instructions.md`, a valid `.dude/metadata/bundle-manifest.md`, and the staging contract in its `upgrade.mjs`.
 - A local-path source must use an explicit branch or tag.
 
@@ -510,17 +522,30 @@ directly. Recovery is to install or copy a current bundle engine, or reinstall
 the current bundle while preserving project data. Older project state requires
 external or manual recovery; there is no in-bundle migration workflow.
 
+An upgrade engine from v1.12.0 or older checks the target's manifest itself and
+refuses a target that records the `packs_path` field. Such an install
+updates in two reviewed steps: `@dude upgrade --ref v1.14.0`, then, in a new
+session, `@dude upgrade --ref latest` (or the ref the install should track).
+The first step records v1.14.0 as the install's channel, so the second step
+names its own ref. Once a release that records `packs_path` exists,
+`--ref latest` selects it. Each step has its own preview and `confirm upgrade`.
+
 ## Manifest Shape
 
-`.dude/metadata/bundle-manifest.md` contains a single fenced JSON block. The manifest is **metadata only**: it carries the upstream source pin and the installed version, and nothing else. Base release provenance lives in the separate optional [base release record](#base-release-record), so the manifest's closed shape stays readable by older engines.
+`.dude/metadata/bundle-manifest.md` contains a single fenced JSON block. The manifest is **metadata only**: it carries the upstream source pin, the installed version, and the optional pack catalog folder, and nothing else. Base release provenance lives in the separate optional [base release record](#base-release-record), not in the manifest.
 
 ```json
 {
   "source_repo": "https://github.com/<owner>/<repo>",
   "source_ref": "latest",
-  "installed_ref": "<tag-or-branch>"
+  "installed_ref": "<tag-or-branch>",
+  "packs_path": "packs"
 }
 ```
+
+`packs_path` names the project's pack catalog folder, relative to the
+repository root; without it, Dude uses `packs`. An upgrade keeps the local
+value, or its absence, as written and never takes the target release's value.
 
 The manifest does not register file ownership. On each run, the engine derives
 the exact core set from these categories:

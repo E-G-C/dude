@@ -12,7 +12,7 @@ How to author a Dude pack: the `pack.md` manifest, the `dude-pack-<pack>-<slug>`
 
 ## Procedure
 
-1. Create `library/packs/<pack>/pack.md` with `name`, `description`, `use-cases`, `provides` (agents / skills), `requires` (tools), and `hooks`.
+1. Create `<catalog>/<pack>/pack.md`, where the catalog is the folder the bundle manifest's `packs_path` names (`packs` when absent), with `name`, `description`, `use-cases`, `provides` (agents / skills), `requires` (tools), and `hooks`.
 2. For a maintained catalog pack, `use-cases` is required discovery metadata: declare a non-empty, unique lowercase kebab-case list, reuse a current catalog value where accurate, and add a value only for a real present use case.
 3. Add artifacts under the pack's `agents/`, `skills/`, `instructions/`, and `prompts/` directories using the `dude-pack-<pack>-<slug>` namespace; let the `--pack` mode of the scaffolders keep `provides` in sync.
 4. Keep `use-cases` separate from `routing_hints`: use cases support discovery, while routing hints map request keywords to agent handles. Keep authoring-only files such as tests out of what ships, and reference sibling packs only as optional (orphan `dude-pack-*` references are warnings, not failures).

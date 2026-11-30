@@ -16,7 +16,7 @@
  * Excluded: `*.test.mjs`, packs (`dude-pack-*`), project-local customizations
  * (`dude-local-*`), and everything outside the core namespace.
  *
- * Dependency-free ESM. Targets Node >= 20. Run `node build-release.mjs --help`.
+ * Dependency-free ESM. Targets Node >= 24. Run `node build-release.mjs --help`.
  *
  * Exit codes: 0 ok, 1 usage error, 2 build error.
  */
@@ -33,7 +33,9 @@ import {
   validateAgentSet,
 } from '../src/skills/dude-engine/lib/agent-projection.mjs';
 import { WORKSPACE_PATHS } from '../src/skills/dude-engine/lib/workspace-paths.mjs';
+import { PACKS_PATH_FIELD, manifestPacksPathProblem } from '../src/skills/dude-engine/lib/pack-catalog.mjs';
 
+const MANIFEST_FIELDS = Object.freeze(['source_repo', 'source_ref', 'installed_ref', PACKS_PATH_FIELD]);
 const AGENT_MODEL_CONFIG_SOURCE = ['src', 'config', 'agent-models.json'];
 const AGENT_MODEL_CONFIG_DESTINATION = '.github/skills/dude-engine/config/agent-models.json';
 const DUDE_EXTENSION_DEPLOY_ROOT = '.github/extensions/dude';
@@ -119,7 +121,8 @@ export function isReleaseFile(relPath) {
  * Prepare the manifest for a release artifact: force `source_ref` to the
  * release channel (`latest`) so the deployed bundle upgrades between release
  * tags, and stamp `installed_ref` with the release tag so the install
- * self-documents its version.
+ * self-documents its version. A configured `packs_path` is kept as written and
+ * an absent one stays absent; the release still ships no catalog.
  * @param {string} manifest source manifest markdown
  * @param {string} [ref] the release tag, e.g. v1.2.0
  * @returns {string}
@@ -161,7 +164,7 @@ export function parseManifestDocument(content, label = 'bundle-manifest') {
     throw new Error(`${label} JSON must be an object`);
   }
   for (const key of Object.keys(data)) {
-    if (!['source_repo', 'source_ref', 'installed_ref'].includes(key)) {
+    if (!MANIFEST_FIELDS.includes(key)) {
       throw new Error(`${label} has unsupported field '${key}'`);
     }
   }
@@ -174,6 +177,9 @@ export function parseManifestDocument(content, label = 'bundle-manifest') {
   if (data.installed_ref !== undefined && typeof data.installed_ref !== 'string') {
     throw new Error(`${label} installed_ref must be a string`);
   }
+  // A value check only: the catalog folder itself is never required here.
+  const packsPathIssue = manifestPacksPathProblem(data);
+  if (packsPathIssue) throw new Error(`${label} ${packsPathIssue}`);
   const index = block.index ?? 0;
   return {
     data,

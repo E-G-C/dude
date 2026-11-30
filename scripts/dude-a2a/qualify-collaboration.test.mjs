@@ -373,6 +373,15 @@ test('missing, incomplete, or expired scope refuses and still grants nothing', (
   assert.equal(fs.existsSync(f.marker), false);
 });
 
+test('the runner\'s Node check refuses Node 20 and 22, accepts 24 and 26, and names 24 as the minimum', () => {
+  const f = fixture();
+  for (const [nodeVersion, status] of [['20.0.0', 'invalid'], ['22.0.0', 'invalid'], ['24.0.0', 'ok'], ['26.0.0', 'ok']]) {
+    const check = only(preview(f, f.plan, { nodeVersion }).report, 'host.node');
+    assert.equal(check.status, status, nodeVersion);
+    assert.equal(check.detail, `Node ${nodeVersion} on ${process.platform}; this runner needs Node 24 or later`, nodeVersion);
+  }
+});
+
 test('SDK overrides that would silently fall back or be ignored refuse before anything could launch', () => {
   const f = fixture();
   const empty = path.join(f.tools, 'empty-sdk');

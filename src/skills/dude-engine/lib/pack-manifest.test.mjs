@@ -243,7 +243,7 @@ test('parsePackManifestMetadata rejects invalid use-cases declarations with acti
 });
 
 test('maintained catalog manifests declare the required discovery use-cases', () => {
-  const catalogDir = path.join(REPOSITORY_ROOT, 'library', 'packs');
+  const catalogDir = path.join(REPOSITORY_ROOT, 'packs');
   const manifests = fs.readdirSync(catalogDir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => ({
@@ -313,7 +313,7 @@ test('parseRequiredTools reads requires.tools as an inline or block list, and on
   assert.throws(() => parseRequiredTools(manifest('requires:\n  tools: cargo')), /requires\.tools must be a list/);
 
   // Every maintained manifest parses, including the two packs the approved design draws.
-  const catalogDir = path.join(REPOSITORY_ROOT, 'library', 'packs');
+  const catalogDir = path.join(REPOSITORY_ROOT, 'packs');
   /** @type {Map<string, string[]>} */
   const required = new Map();
   for (const entry of fs.readdirSync(catalogDir, { withFileTypes: true })) {

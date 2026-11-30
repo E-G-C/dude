@@ -29,6 +29,7 @@ import {
   renderCopilotAgent,
 } from '../src/skills/dude-engine/lib/agent-projection.mjs';
 import { renderDevelopmentBaseRelease } from '../src/skills/dude-engine/lib/development-base-release.mjs';
+import { DEFAULT_PACKS_PATH } from '../src/skills/dude-engine/lib/pack-catalog.mjs';
 import { buildDev } from './build-dev.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -37,6 +38,37 @@ const PRE_FEATURE_UPGRADE_REVISION = '4cd37d635fb6d446cfd1c52dedda47b775607dea';
 // The last upgrade engine on the default branch before the optional
 // development base release record existed.
 const PRE_BASE_RELEASE_UPGRADE_REVISION = 'fea6efd4f187b44976a9634b8b9538928dcd03bb';
+// v1.14.0. Engines through v1.12.0 validate the upstream manifest themselves
+// and refuse a field they do not know, such as packs_path. From v1.13.0 an
+// installed engine reads only the local manifest and hands the target's to the
+// target release's own staging, so an older install pins v1.14.0 first.
+const STAGED_UPGRADE_REVISION = '2a09474f25a9470076232fe23b22c58468256218';
+/** What an installed engine from before staged upgrades runs. */
+const PRE_STAGING_ENGINE = Object.freeze({
+  marker: /enumerateCorePaths/,
+  files: Object.freeze([
+    'src/skills/dude-bundle-upgrade/upgrade.mjs',
+    'src/skills/dude-bundle-upgrade/SKILL.md',
+    'src/skills/dude-engine/lib/ownership.mjs',
+    'src/skills/dude-engine/lib/release-channel.mjs',
+    'src/skills/dude-engine/lib/workspace-paths.mjs',
+  ]),
+});
+/** What the v1.14.0 installed engine runs to prepare and apply through its target's staging. */
+const STAGING_ENGINE = Object.freeze({
+  marker: /^export const UPGRADE_STAGING_CONTRACT = 1;$/m,
+  files: Object.freeze([
+    'src/skills/dude-bundle-upgrade/upgrade.mjs',
+    'src/skills/dude-bundle-upgrade/SKILL.md',
+    'src/skills/dude-bundle-upgrade/lib/release-source.mjs',
+    'src/skills/dude-engine/lib/development-base-release.mjs',
+    'src/skills/dude-engine/lib/ownership.mjs',
+    'src/skills/dude-engine/lib/profile.mjs',
+    'src/skills/dude-engine/lib/release-channel.mjs',
+    'src/skills/dude-engine/lib/workspace-paths.mjs',
+  ]),
+});
+const UPGRADE_LOG_PATH = '.dude/metadata/upgrade-log.md';
 const BASE_RELEASE_PATH = '.dude/metadata/development-base-release.md';
 const MANIFEST_DOCUMENT = '# Bundle Manifest\n\n```json\n{\n  "source_repo": "owner/repo",\n  "source_ref": "main",\n  "installed_ref": "main"\n}\n```\n';
 const MODEL_CONFIG = Buffer.from([
@@ -231,28 +263,67 @@ function historicalSource(sourcePath, revision = PRE_FEATURE_UPGRADE_REVISION) {
   return /** @type {Buffer} */ (result.stdout);
 }
 
-/** @param {string} root @param {string} [revision] */
-function writeHistoricalUpgradeInstall(root, revision = PRE_FEATURE_UPGRADE_REVISION) {
-  const historicalFiles = [
-    'src/skills/dude-bundle-upgrade/upgrade.mjs',
-    'src/skills/dude-bundle-upgrade/SKILL.md',
-    'src/skills/dude-engine/lib/ownership.mjs',
-    'src/skills/dude-engine/lib/release-channel.mjs',
-    'src/skills/dude-engine/lib/workspace-paths.mjs',
-  ];
-  const upgrade = historicalSource(historicalFiles[0], revision);
-  assert.match(upgrade.toString('utf8'), /enumerateCorePaths/);
-  for (const sourcePath of historicalFiles) {
+/**
+ * Install the exact upgrade engine of a historical revision. The fixture
+ * executes these bytes; it does not recreate the historic outcome in test code.
+ * @param {string} root
+ * @param {string} [revision]
+ * @param {{ marker: RegExp, files: readonly string[] }} [engine] the engine's kind and the files it runs
+ */
+function writeHistoricalUpgradeInstall(root, revision = PRE_FEATURE_UPGRADE_REVISION, engine = PRE_STAGING_ENGINE) {
+  const upgrade = historicalSource(engine.files[0], revision);
+  assert.match(upgrade.toString('utf8'), engine.marker);
+  for (const sourcePath of engine.files) {
     w(root, sourcePath.replace(/^src\/skills\//, '.github/skills/'), historicalSource(sourcePath, revision));
   }
 }
 
+/** Every file outside Git's own folder, with its bytes. @param {string} root */
+function worktreeFiles(root) {
+  return new Map([...snapshotFiles(root)].filter(([rel]) => !rel.startsWith('.git/')));
+}
+
+/** The fenced fields of a bundle manifest file. @param {string} root */
+function manifestFields(root) {
+  return parseManifestDocument(fs.readFileSync(path.join(root, '.dude/metadata/bundle-manifest.md')), 'fixture manifest').data;
+}
+
+/**
+ * An engine from before staged upgrades validates the upstream manifest itself:
+ * both its release check and its plan refuse the unknown `packs_path`, name
+ * it, and write nothing to the workspace, its Git state, or the plan file.
+ * @param {{ workspace: string, candidate: string, ref: string, env: NodeJS.ProcessEnv, planPath: string }} input
+ */
+function assertHistoricalRefusal({ workspace, candidate, ref, env, planPath }) {
+  const engine = path.join(workspace, '.github/skills/dude-bundle-upgrade/upgrade.mjs');
+  /** @param {string[]} args */
+  const run = (args) => spawnSync(process.execPath, [engine, ...args, '--source', candidate, '--ref', ref], {
+    cwd: workspace,
+    encoding: 'utf8',
+    env,
+  });
+  const before = worktreeFiles(workspace);
+  const head = git(workspace, ['rev-parse', 'HEAD']).stdout;
+
+  const status = run(['status', '--format', 'json']);
+  assert.equal(status.status, 40, `${status.stdout}${status.stderr}`);
+  const reported = JSON.parse(status.stdout);
+  assert.deepEqual([reported.status, reported.detail], ['error', "upstream manifest has unsupported field 'packs_path'"]);
+  const planned = run(['plan', '--format', 'json', '--out', planPath]);
+  assert.equal(planned.status, 40, `${planned.stdout}${planned.stderr}`);
+  assert.match(planned.stderr, /upstream manifest invalid:\n\s+upstream manifest has unsupported field 'packs_path'\n/);
+  assert.equal(fs.existsSync(planPath), false, 'no plan was written');
+  assert.deepEqual(worktreeFiles(workspace), before, 'the workspace is unchanged');
+  assert.equal(git(workspace, ['rev-parse', 'HEAD']).stdout, head);
+  assert.equal(git(workspace, ['status', '--porcelain', '--untracked-files=all']).stdout, '');
+}
+
 /** @param {string} root */
 function writeBootstrapPack(root) {
-  w(root, 'library/packs/bootstrap/pack.md', '---\nname: bootstrap\ndescription: "bootstrap fixture"\n---\n# Bootstrap\n');
+  w(root, `${DEFAULT_PACKS_PATH}/bootstrap/pack.md`, '---\nname: bootstrap\ndescription: "bootstrap fixture"\n---\n# Bootstrap\n');
   w(
     root,
-    'library/packs/bootstrap/agents/dude-pack-bootstrap-worker.agent.md',
+    `${DEFAULT_PACKS_PATH}/bootstrap/agents/dude-pack-bootstrap-worker.agent.md`,
     '---\n'
       + 'name: "Bootstrap Worker"\n'
       + 'description: "Fixture pack worker."\n'
@@ -410,6 +481,113 @@ test('seedManifest forces the release channel and safely preserves the manifest 
     () => seedManifest('# Bundle Manifest\n\n```json\n{"source_repo":\n```\n'),
     /JSON is malformed/,
   );
+});
+
+/** @param {Record<string, unknown>} data @returns {string} */
+function manifestDocumentFor(data) {
+  return `# Bundle Manifest\n\n\`\`\`json\n${JSON.stringify(data, null, 2)}\n\`\`\`\n`;
+}
+
+test('parseManifestDocument accepts an optional packs_path as written and keeps rejecting other unsupported fields', () => {
+  const base = { source_repo: 'owner/repo', source_ref: 'main', installed_ref: 'main' };
+  assert.deepEqual(parseManifestDocument(manifestDocumentFor(base)).data, base, 'the field stays optional');
+  for (const packsPath of ['packs', 'resources/capabilities', './resources/capabilities/']) {
+    assert.deepEqual(
+      parseManifestDocument(manifestDocumentFor({ ...base, packs_path: packsPath })).data,
+      { ...base, packs_path: packsPath },
+      packsPath,
+    );
+  }
+
+  for (const [packsPath, rule] of [
+    [7, 'must be a string'],
+    [null, 'must be a string'],
+    ['', 'must not be empty'],
+    ['/srv/packs', 'must be relative to the repository root, not an absolute or drive-qualified path'],
+    ['C:\\packs', 'must be relative to the repository root, not an absolute or drive-qualified path'],
+    ['https://example.com/packs', 'must name a folder in the repository, not a URL or remote address'],
+    ['packs/../../outside', "must not contain a parent-traversal ('..') component"],
+  ]) {
+    assert.throws(
+      () => parseManifestDocument(manifestDocumentFor({ ...base, packs_path: packsPath }), 'test manifest'),
+      { message: `test manifest packs_path ${rule}` },
+      JSON.stringify(packsPath),
+    );
+  }
+  assert.throws(
+    () => parseManifestDocument(manifestDocumentFor({ ...base, packs_path: 'packs', extra: true }), 'test manifest'),
+    { message: "test manifest has unsupported field 'extra'" },
+  );
+});
+
+test('seedManifest preserves a configured packs_path as written and leaves an absent one absent', () => {
+  const configured = manifestDocumentFor({
+    source_repo: 'owner/repo',
+    source_ref: 'main',
+    installed_ref: 'main',
+    packs_path: './resources/capabilities/',
+  });
+
+  const tagged = parseManifestDocument(seedManifest(configured, 'v1.2.0'), 'seeded manifest').data;
+  const untagged = parseManifestDocument(seedManifest(configured), 'seeded manifest').data;
+  const absent = parseManifestDocument(seedManifest(MANIFEST_DOCUMENT, 'v1.2.0'), 'seeded manifest').data;
+
+  assert.deepEqual(tagged, {
+    source_repo: 'owner/repo',
+    source_ref: 'latest',
+    installed_ref: 'v1.2.0',
+    packs_path: './resources/capabilities/',
+  });
+  assert.equal(untagged.packs_path, './resources/capabilities/');
+  assert.equal(untagged.installed_ref, 'main');
+  assert.equal(Object.hasOwn(absent, 'packs_path'), false, 'seeding never adds the default');
+  assert.throws(
+    () => seedManifest(manifestDocumentFor({ source_repo: 'owner/repo', source_ref: 'main', packs_path: '../outside' })),
+    { message: "canonical bundle-manifest packs_path must not contain a parent-traversal ('..') component" },
+  );
+});
+
+test('buildRelease seeds a configured packs_path without any local catalog and refuses an invalid one before altering output', () => {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-rel-packs-path-'));
+  const root = path.join(sandbox, 'repo');
+  const output = path.join(sandbox, 'release');
+  const manifestFor = (/** @type {unknown} */ packsPath) => manifestDocumentFor({
+    source_repo: 'owner/repo',
+    source_ref: 'main',
+    installed_ref: 'main',
+    packs_path: packsPath,
+  });
+  try {
+    fs.mkdirSync(root);
+    writeReleaseFixture(root, manifestFor('resources/capabilities'));
+    for (const folder of ['resources', DEFAULT_PACKS_PATH]) {
+      assert.equal(fs.existsSync(path.join(root, folder)), false, `${folder}: the source has no local catalog`);
+    }
+
+    const result = buildRelease({ repoRoot: root, outDir: output, ref: 'v1.5.0' });
+
+    assert.deepEqual(
+      parseManifestDocument(fs.readFileSync(path.join(output, '.dude/metadata/bundle-manifest.md')), 'staged manifest').data,
+      { source_repo: 'owner/repo', source_ref: 'latest', installed_ref: 'v1.5.0', packs_path: 'resources/capabilities' },
+    );
+    assert.deepEqual(
+      result.files.filter((relPath) => !relPath.startsWith('.github/')),
+      ['.dude/metadata/bundle-manifest.md', '.dude/metadata/profile.md'],
+      'the release seeds metadata and ships no catalog',
+    );
+    assert.deepEqual(fs.readdirSync(output).sort(), ['.dude', '.github']);
+
+    const previous = snapshotFiles(output);
+    w(root, '.dude/metadata/bundle-manifest.md', manifestFor('/srv/packs'));
+    assert.throws(
+      () => buildRelease({ repoRoot: root, outDir: output, ref: 'v1.5.1' }),
+      { message: 'canonical bundle-manifest packs_path must be relative to the repository root, not an absolute or drive-qualified path' },
+    );
+    assert.deepEqual(snapshotFiles(output), previous, 'the previous release output is untouched');
+    assert.deepEqual(fs.readdirSync(sandbox).sort(), ['release', 'repo'], 'no staging output is left behind');
+  } finally {
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  }
 });
 
 test('parseArgs flags unknown arguments and parses release options', () => {
@@ -1289,10 +1467,10 @@ test('buildRelease rejects repository inputs and symlinked ancestors but permits
   try {
     fs.mkdirSync(root);
     writeReleaseFixture(root);
-    for (const name of ['.github', 'library', 'scripts', 'docs']) {
+    for (const name of ['.github', DEFAULT_PACKS_PATH, 'scripts', 'docs']) {
       w(root, `${name}/keep.txt`, `${name}\n`);
     }
-    for (const name of ['.dude', 'src', '.github', 'library', 'scripts', 'docs']) {
+    for (const name of ['.dude', 'src', '.github', DEFAULT_PACKS_PATH, 'scripts', 'docs']) {
       assert.throws(
         () => buildRelease({ repoRoot: root, outDir: path.join(root, name) }),
         /unsafe release output/i,
@@ -1524,258 +1702,146 @@ test('buildRelease is byte-stable across repeated valid disposable outputs', () 
   }
 });
 
-test('the supported historical upgrade flow bootstraps every current extension byte in two reviewed invocations', async () => {
+test('a release recording packs_path is refused by an engine from before staged upgrades and gets every current core byte from a v1.14.0 engine in one reviewed invocation', async () => {
   const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-historical-bootstrap-'));
   const candidate = path.join(sandbox, 'candidate');
+  const historical = path.join(sandbox, 'historical');
   const workspace = path.join(sandbox, 'workspace');
   const cache = path.join(sandbox, 'cache');
-  const historicalPlanPath = path.join(sandbox, 'historical-plan.json');
   try {
     buildRelease({ repoRoot, outDir: candidate, ref: 'v9.9.9' });
     initializeRepository(candidate, 'bootstrap');
+    assert.equal(manifestFields(candidate).packs_path, DEFAULT_PACKS_PATH, "the release keeps this repository's catalog setting");
 
-    fs.mkdirSync(workspace);
-    writeHistoricalUpgradeInstall(workspace);
     const unrelatedExtensions = {
       '.github/extensions/other/deep/sentinel.txt': 'other extension bytes\n',
       '.github/extensions/dude-preview/extension.mjs': 'preview extension bytes\n',
       '.github/extensions/project-owned.txt': 'project extension root bytes\n',
     };
-    for (const [relPath, bytes] of Object.entries(unrelatedExtensions)) w(workspace, relPath, bytes);
+    /**
+     * An install running one revision's upgrade engine, with project content and
+     * a stale core profile, that records an older version.
+     * @param {string} root @param {string} revision @param {typeof PRE_STAGING_ENGINE} engine
+     */
+    const install = (root, revision, engine) => {
+      fs.mkdirSync(root);
+      writeHistoricalUpgradeInstall(root, revision, engine);
+      for (const [relPath, bytes] of Object.entries(unrelatedExtensions)) w(root, relPath, bytes);
+      w(root, '.github/agents/dude.agent.md', 'historical core profile\n');
+      w(root, '.github/skills/project/SKILL.md', fs.readFileSync(path.join(candidate, '.github/skills/project/SKILL.md')));
+      w(root, '.dude/metadata/profile.md', fs.readFileSync(path.join(candidate, '.dude/metadata/profile.md')));
+      w(
+        root,
+        '.dude/metadata/bundle-manifest.md',
+        '# Bundle Manifest\n\n```json\n{\n  "source_repo": "fixture/candidate",\n  "source_ref": "bootstrap",\n  "installed_ref": "v0.0.0"\n}\n```\n',
+      );
+      initializeRepository(root, 'main');
+    };
+    fs.mkdirSync(cache);
+    const env = { ...process.env, TMPDIR: cache, TEMP: cache, TMP: cache };
+
+    // An engine from before staged upgrades cannot take this release at all.
+    install(historical, PRE_FEATURE_UPGRADE_REVISION, PRE_STAGING_ENGINE);
+    assertHistoricalRefusal({ workspace: historical, candidate, ref: 'bootstrap', env, planPath: path.join(sandbox, 'historical-plan.json') });
+
+    // The supported path: the same install on v1.14.0, whose engine hands the
+    // target manifest to this release's own staging.
+    install(workspace, STAGED_UPGRADE_REVISION, STAGING_ENGINE);
     const unrelatedExtensionBytes = new Map(
       Object.keys(unrelatedExtensions).map((relPath) => [
         relPath,
         fs.readFileSync(path.join(workspace, ...relPath.split('/'))),
       ]),
     );
-    w(workspace, '.github/agents/dude.agent.md', 'historical core profile\n');
-    w(
-      workspace,
-      '.github/skills/project/SKILL.md',
-      fs.readFileSync(path.join(candidate, '.github/skills/project/SKILL.md')),
-    );
-    w(
-      workspace,
-      '.dude/metadata/profile.md',
-      fs.readFileSync(path.join(candidate, '.dude/metadata/profile.md')),
-    );
-    w(
-      workspace,
-      '.dude/metadata/bundle-manifest.md',
-      '# Bundle Manifest\n\n```json\n{\n  "source_repo": "fixture/candidate",\n  "source_ref": "bootstrap",\n  "installed_ref": "v0.0.0"\n}\n```\n',
-    );
-    initializeRepository(workspace, 'main');
-    fs.mkdirSync(cache);
+    const stagedUpgrade = path.join(workspace, '.github/skills/dude-bundle-upgrade/upgrade.mjs');
+    const selection = ['--source', candidate, '--ref', 'bootstrap'];
+    /** @param {string[]} args */
+    const upgrade = (args) => spawnSync(process.execPath, [stagedUpgrade, ...args], { cwd: workspace, encoding: 'utf8', env });
 
-    const historicalUpgrade = path.join(
-      workspace,
-      '.github/skills/dude-bundle-upgrade/upgrade.mjs',
-    );
-    const common = {
-      cwd: workspace,
-      encoding: 'utf8',
-      env: { ...process.env, TMPDIR: cache },
-    };
-
-    // First explicit @dude upgrade, using the exact historical installed
-    // procedure and engine: status -> reviewed plan -> literal confirmation.
-    const historicalStatus = spawnSync(process.execPath, [
-      historicalUpgrade,
-      'status',
-      '--source',
-      candidate,
-      '--ref',
-      'bootstrap',
-      '--format',
-      'json',
-    ], common);
-    assert.equal(
-      historicalStatus.status,
-      0,
-      (historicalStatus.stdout || '') + (historicalStatus.stderr || ''),
-    );
-    assert.equal(JSON.parse(historicalStatus.stdout).status, 'upgrade_available');
-
-    const planned = spawnSync(process.execPath, [
-      historicalUpgrade,
-      'plan',
-      '--source',
-      candidate,
-      '--ref',
-      'bootstrap',
-      '--format',
-      'json',
-      '--out',
-      historicalPlanPath,
-    ], common);
-    assert.equal(planned.status, 10, (planned.stdout || '') + (planned.stderr || ''));
-    const plan = JSON.parse(fs.readFileSync(historicalPlanPath, 'utf8'));
-    const expectedHistoricalAdds = [
-      '.github/skills/dude-engine/lib/agent-model-map.mjs',
-      '.github/skills/dude-engine/lib/agent-projection.mjs',
-      '.github/skills/dude-engine/config/agent-models.json',
-    ];
-    for (const relPath of expectedHistoricalAdds) {
-      assert.ok(
-        plan.buckets.add.some((entry) => entry.path === relPath),
-        `historical core enumerator did not plan ${relPath}`,
-      );
-    }
-
-    const applied = spawnSync(process.execPath, [
-      historicalUpgrade,
-      'apply',
-      '--plan',
-      historicalPlanPath,
-      '--confirm',
-      'confirm-upgrade',
-      '--format',
-      'json',
-    ], common);
-    assert.equal(applied.status, 0, (applied.stdout || '') + (applied.stderr || ''));
-    for (const relPath of expectedHistoricalAdds) {
-      assert.deepEqual(
-        fs.readFileSync(path.join(workspace, ...relPath.split('/'))),
-        fs.readFileSync(path.join(candidate, ...relPath.split('/'))),
-        `historical upgrader did not install candidate bytes for ${relPath}`,
-      );
-    }
-
-    // The historical engine has now atomically installed the candidate's
-    // current procedure/engine and advanced installed_ref, but its historical
-    // ownership scanner could not authorize the newly introduced extension.
-    const currentUpgrade = path.join(workspace, '.github/skills/dude-bundle-upgrade/upgrade.mjs');
-    const extensionPaths = listRelativeFiles(candidate)
-      .filter((relPath) => relPath.startsWith('.github/extensions/dude/'));
-    assert.ok(extensionPaths.length > 0, 'release candidate contains Dude runtime files');
-    assert.equal(fs.existsSync(path.join(workspace, '.github/extensions/dude')), false);
-    assert.deepEqual(
-      fs.readFileSync(currentUpgrade),
-      fs.readFileSync(path.join(candidate, '.github/skills/dude-bundle-upgrade/upgrade.mjs')),
-      'first apply installed the candidate current upgrade engine',
-    );
-    assert.deepEqual(
-      fs.readFileSync(path.join(workspace, '.github/skills/dude-bundle-upgrade/SKILL.md')),
-      fs.readFileSync(path.join(candidate, '.github/skills/dude-bundle-upgrade/SKILL.md')),
-      'first apply installed the candidate current upgrade procedure',
-    );
-
-    // Second explicit @dude upgrade, now following the installed current
-    // procedure. A branch channel makes no release lookup; the fresh, separately
-    // confirmed same-ref preview prepares what the historical engine could not
-    // see, and its result stays uncommitted on the current branch.
-    const current = { ...common, env: { ...common.env, TEMP: cache, TMP: cache } };
-    const bootstrapStatus = spawnSync(process.execPath, [
-      currentUpgrade,
-      'status',
-      '--source',
-      candidate,
-      '--ref',
-      'bootstrap',
-      '--format',
-      'json',
-    ], current);
-    assert.equal(
-      bootstrapStatus.status,
-      0,
-      (bootstrapStatus.stdout || '') + (bootstrapStatus.stderr || ''),
-    );
-    assert.equal(JSON.parse(bootstrapStatus.stdout).status, 'development');
+    // A branch channel makes no release lookup.
+    const stagedStatus = upgrade(['status', ...selection, '--format', 'json']);
+    assert.equal(stagedStatus.status, 0, (stagedStatus.stdout || '') + (stagedStatus.stderr || ''));
+    assert.equal(JSON.parse(stagedStatus.stdout).status, 'development');
 
     const headBefore = git(workspace, ['rev-parse', 'HEAD']).stdout.trim();
     const branchBefore = git(workspace, ['symbolic-ref', '--short', 'HEAD']).stdout.trim();
-    const currentPlanned = spawnSync(process.execPath, [
-      currentUpgrade,
-      'plan',
-      '--source',
-      candidate,
-      '--ref',
-      'bootstrap',
-      '--format',
-      'json',
-    ], current);
-    assert.equal(currentPlanned.status, 10, (currentPlanned.stdout || '') + (currentPlanned.stderr || ''));
-    const currentPlan = JSON.parse(currentPlanned.stdout);
-    assert.equal(currentPlan.from_ref, 'bootstrap');
-    assert.equal(currentPlan.to_ref, 'bootstrap');
-    const coreChanges = currentPlan.changes.filter((/** @type {{ group: string }} */ change) => change.group === 'core');
+    const planned = upgrade(['plan', ...selection, '--format', 'json']);
+    assert.equal(planned.status, 10, (planned.stdout || '') + (planned.stderr || ''));
+    const plan = JSON.parse(planned.stdout);
+    assert.deepEqual([plan.from_ref, plan.to_ref], ['v0.0.0', 'bootstrap']);
+    const candidateCore = listRelativeFiles(candidate)
+      .filter((relPath) => relPath.startsWith('.github/') && !relPath.startsWith('.github/skills/project/'));
+    const extensionPaths = candidateCore.filter((relPath) => relPath.startsWith('.github/extensions/dude/'));
+    assert.ok(extensionPaths.length > 0, 'release candidate contains Dude runtime files');
+    assert.equal(fs.existsSync(path.join(workspace, '.github/extensions/dude')), false);
+    const expectedCore = candidateCore.flatMap((relPath) => {
+      const installed = path.join(workspace, ...relPath.split('/'));
+      if (!fs.existsSync(installed)) return [[relPath, 'add']];
+      return fs.readFileSync(installed).equals(fs.readFileSync(path.join(candidate, ...relPath.split('/'))))
+        ? []
+        : [[relPath, 'replace']];
+    });
+    for (const relPath of ['.github/agents/dude.agent.md', '.github/skills/dude-bundle-upgrade/upgrade.mjs']) {
+      assert.ok(expectedCore.some(([changed, op]) => changed === relPath && op === 'replace'), relPath);
+    }
     assert.deepEqual(
-      coreChanges.map((/** @type {{ path: string }} */ change) => change.path),
-      extensionPaths,
-      'the fresh same-ref preview adds every and only candidate Dude runtime byte',
+      plan.changes
+        .filter((/** @type {{ group: string }} */ change) => change.group === 'core')
+        .map((/** @type {{ path: string, op: string }} */ change) => [change.path, change.op]),
+      expectedCore,
+      'one preview adds or replaces every differing candidate core byte, including the whole Dude runtime',
     );
-    assert.ok(coreChanges.every((/** @type {{ op: string }} */ change) => change.op === 'add'));
     assert.deepEqual(
-      currentPlan.changes
+      plan.changes
         .filter((/** @type {{ group: string }} */ change) => change.group !== 'core')
-        .map((/** @type {{ path: string }} */ change) => change.path),
-      ['.dude/metadata/upgrade-log.md'],
-      'only the upgrade log entry joins the missing runtime',
+        .map((/** @type {{ path: string, op: string }} */ change) => [change.path, change.op]),
+      [['.dude/metadata/bundle-manifest.md', 'replace'], [UPGRADE_LOG_PATH, 'add']],
+      'only the installation records join the core',
     );
     assert.doesNotMatch(
-      JSON.stringify(currentPlan),
+      JSON.stringify(plan),
       /\b(?:migration|installer|registry)\b/i,
       'extension bootstrap has no alternate migration or installer state',
     );
-    const currentApplied = spawnSync(process.execPath, [
-      currentUpgrade,
-      'apply',
-      '--plan',
-      currentPlan.id,
-      '--confirm',
-      'confirm-upgrade',
-      '--format',
-      'json',
-    ], current);
-    assert.equal(currentApplied.status, 0, (currentApplied.stdout || '') + (currentApplied.stderr || ''));
-    assert.equal(JSON.parse(currentApplied.stdout).outcome, 'applied');
+
+    const applied = upgrade(['apply', '--plan', plan.id, '--confirm', 'confirm-upgrade', '--format', 'json']);
+    assert.equal(applied.status, 0, (applied.stdout || '') + (applied.stderr || ''));
+    assert.equal(JSON.parse(applied.stdout).outcome, 'applied');
+    for (const relPath of candidateCore) {
+      assert.deepEqual(
+        fs.readFileSync(path.join(workspace, ...relPath.split('/'))),
+        fs.readFileSync(path.join(candidate, ...relPath.split('/'))),
+        `the v1.14.0 engine did not install candidate bytes for ${relPath}`,
+      );
+    }
     assert.deepEqual(
       listRelativeFiles(workspace)
         .filter((relPath) => relPath.startsWith('.github/extensions/dude/')),
       extensionPaths,
       'supported flow installs every and only candidate Dude extension runtime path',
     );
-    for (const relPath of extensionPaths) {
-      assert.deepEqual(
-        fs.readFileSync(path.join(workspace, ...relPath.split('/'))),
-        fs.readFileSync(path.join(candidate, ...relPath.split('/'))),
-        `current upgrader did not install candidate runtime bytes for ${relPath}`,
-      );
-    }
     for (const [relPath, bytes] of unrelatedExtensionBytes) {
       assert.deepEqual(fs.readFileSync(path.join(workspace, ...relPath.split('/'))), bytes, relPath);
     }
+    // The release records packs_path; the project's own setting stays absent.
+    assert.deepEqual(manifestFields(workspace), { source_repo: candidate, source_ref: 'bootstrap', installed_ref: 'bootstrap' });
     assert.equal(git(workspace, ['rev-parse', 'HEAD']).stdout.trim(), headBefore, 'the update made no commit');
     assert.equal(git(workspace, ['symbolic-ref', '--short', 'HEAD']).stdout.trim(), branchBefore, 'the branch is unchanged');
     assert.equal(git(workspace, ['diff', '--cached', '--name-only']).stdout, '', 'nothing is staged');
     const uncommitted = git(workspace, ['status', '--porcelain', '--untracked-files=all']).stdout;
-    for (const relPath of extensionPaths) assert.ok(uncommitted.includes(`?? ${relPath}\n`), relPath);
-    assert.ok(uncommitted.includes(' M .dude/metadata/upgrade-log.md\n'), uncommitted);
+    assert.deepEqual(
+      uncommitted.split('\n').filter(Boolean).map((line) => line.slice(3)).sort(),
+      plan.changes.map((/** @type {{ path: string }} */ change) => change.path).sort(),
+      'exactly the reviewed paths changed, and they stay uncommitted',
+    );
 
-    // A subsequent normal @dude upgrade prepares again from the full core
-    // inventory and stops at a true no-op without another apply.
-    const finalStatus = spawnSync(process.execPath, [
-      currentUpgrade,
-      'status',
-      '--source',
-      candidate,
-      '--ref',
-      'bootstrap',
-      '--format',
-      'json',
-    ], current);
+    // A subsequent normal @dude upgrade, now through the installed current
+    // engine, prepares again from the full core inventory and stops at a true
+    // no-op without another apply.
+    const finalStatus = upgrade(['status', ...selection, '--format', 'json']);
     assert.equal(finalStatus.status, 0, (finalStatus.stdout || '') + (finalStatus.stderr || ''));
     assert.equal(JSON.parse(finalStatus.stdout).status, 'development');
-    const finalPlan = spawnSync(process.execPath, [
-      currentUpgrade,
-      'plan',
-      '--source',
-      candidate,
-      '--ref',
-      'bootstrap',
-      '--format',
-      'json',
-    ], current);
+    const finalPlan = upgrade(['plan', ...selection, '--format', 'json']);
     assert.equal(finalPlan.status, 0, (finalPlan.stdout || '') + (finalPlan.stderr || ''));
     assert.equal(JSON.parse(finalPlan.stdout).status, 'nothing_to_update', 'the supported follow-up preview is a true no-op');
     assert.equal(git(workspace, ['status', '--porcelain', '--untracked-files=all']).stdout, uncommitted);
@@ -1785,7 +1851,7 @@ test('the supported historical upgrade flow bootstraps every current extension b
     const compose = await import(`${pathToFileURL(composePath).href}?historical-bootstrap`);
     const added = await compose.cmdAdd({
       root: workspace,
-      library: path.join(workspace, 'library', 'packs'),
+      library: path.join(workspace, DEFAULT_PACKS_PATH),
       name: 'bootstrap',
       force: false,
       fetch: false,
@@ -1793,7 +1859,7 @@ test('the supported historical upgrade flow bootstraps every current extension b
     assert.equal(added.ok, true, added.error);
 
     const packSource = fs.readFileSync(
-      path.join(workspace, 'library/packs/bootstrap/agents/dude-pack-bootstrap-worker.agent.md'),
+      path.join(workspace, DEFAULT_PACKS_PATH, 'bootstrap/agents/dude-pack-bootstrap-worker.agent.md'),
     );
     const modelLoader = await import(
       `${pathToFileURL(path.join(workspace, '.github/skills/dude-engine/lib/agent-model-map.mjs')).href}?historical-bootstrap`,
@@ -1822,15 +1888,14 @@ test('the supported historical upgrade flow bootstraps every current extension b
   }
 });
 
-test('an existing development install records its base release through a later explicit metadata-only upgrade', () => {
+test('a development build recording packs_path is refused by an engine from before the base release record, and a v1.14.0 development install records its base release in one reviewed upgrade', () => {
   // Arrange: a development candidate built by the real source builder from the
-  // current source, with its own release history, and an existing development
-  // install still running the engine from before the base release record.
+  // current source and this repository's manifest, with its own release history.
   const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-base-release-bootstrap-'));
   const candidate = path.join(sandbox, 'candidate');
+  const older = path.join(sandbox, 'older');
   const workspace = path.join(sandbox, 'workspace');
   const cache = path.join(sandbox, 'cache');
-  const olderPlanPath = path.join(sandbox, 'older-engine-plan.json');
   const recordPath = path.join(workspace, ...BASE_RELEASE_PATH.split('/'));
   try {
     fs.cpSync(path.join(repoRoot, 'src'), path.join(candidate, 'src'), { recursive: true });
@@ -1848,92 +1913,104 @@ test('an existing development install records its base release through a later e
     assert.deepEqual(built.baseRelease, { release: 'v1.3.0', reason: null });
     git(candidate, ['add', '--all']);
     git(candidate, ['commit', '--quiet', '-m', 'development build']);
+    assert.equal(manifestFields(candidate).packs_path, DEFAULT_PACKS_PATH, "the build keeps this repository's catalog setting");
 
-    fs.mkdirSync(workspace);
-    writeHistoricalUpgradeInstall(workspace, PRE_BASE_RELEASE_UPGRADE_REVISION);
-    w(workspace, '.github/skills/project/SKILL.md', PROJECT_STUB);
-    w(workspace, '.dude/metadata/profile.md', PROFILE_STUB);
-    w(
-      workspace,
-      '.dude/metadata/bundle-manifest.md',
-      '# Bundle Manifest\n\n```json\n{\n  "source_repo": "fixture/earlier-source",\n  "source_ref": "main",\n  "installed_ref": "main"\n}\n```\n',
-    );
-    initializeRepository(workspace, 'main');
+    /**
+     * An existing development install running one revision's upgrade engine.
+     * @param {string} root @param {string} revision @param {typeof PRE_STAGING_ENGINE} engine
+     */
+    const install = (root, revision, engine) => {
+      fs.mkdirSync(root);
+      writeHistoricalUpgradeInstall(root, revision, engine);
+      w(root, '.github/skills/project/SKILL.md', PROJECT_STUB);
+      w(root, '.dude/metadata/profile.md', PROFILE_STUB);
+      w(
+        root,
+        '.dude/metadata/bundle-manifest.md',
+        '# Bundle Manifest\n\n```json\n{\n  "source_repo": "fixture/earlier-source",\n  "source_ref": "main",\n  "installed_ref": "main"\n}\n```\n',
+      );
+      initializeRepository(root, 'main');
+    };
     fs.mkdirSync(cache);
-    const upgradeScript = path.join(workspace, '.github/skills/dude-bundle-upgrade/upgrade.mjs');
     const selection = ['--source', candidate, '--ref', 'main'];
     const env = {
       ...process.env,
       TMPDIR: cache,
+      TEMP: cache,
+      TMP: cache,
       GIT_CONFIG_COUNT: '1',
       GIT_CONFIG_KEY_0: 'core.autocrlf',
       GIT_CONFIG_VALUE_0: 'false',
     };
+
+    // Act + Assert: the engine from before the record cannot take this build at all.
+    install(older, PRE_BASE_RELEASE_UPGRADE_REVISION, PRE_STAGING_ENGINE);
+    assertHistoricalRefusal({ workspace: older, candidate, ref: 'main', env, planPath: path.join(sandbox, 'older-engine-plan.json') });
+
+    // The supported path: the same development install on v1.14.0. One reviewed
+    // preview brings the current core and the base release record, and nothing
+    // is written before its confirmation.
+    install(workspace, STAGED_UPGRADE_REVISION, STAGING_ENGINE);
+    const upgradeScript = path.join(workspace, '.github/skills/dude-bundle-upgrade/upgrade.mjs');
     /** @param {string[]} args */
     const upgrade = (args) => spawnSync(process.execPath, [upgradeScript, ...args], { cwd: workspace, encoding: 'utf8', env });
-
-    // Act + Assert: the first explicit upgrade runs the older engine, which
-    // installs the current engine but has no record transition to perform.
-    const olderPlan = upgrade(['plan', ...selection, '--format', 'json', '--out', olderPlanPath]);
-    assert.equal(olderPlan.status, 10, `${olderPlan.stdout}${olderPlan.stderr}`);
-    assert.equal(JSON.parse(fs.readFileSync(olderPlanPath, 'utf8')).schema_version, 1, 'the older engine reviews its own schema');
-    const olderApply = upgrade(['apply', '--plan', olderPlanPath, '--confirm', 'confirm-upgrade', '--format', 'json']);
-    assert.equal(olderApply.status, 0, `${olderApply.stdout}${olderApply.stderr}`);
-    assert.equal(fs.existsSync(recordPath), false, 'the older engine does not copy the record');
-    assert.deepEqual(
-      fs.readFileSync(upgradeScript),
-      fs.readFileSync(path.join(candidate, '.github/skills/dude-bundle-upgrade/upgrade.mjs')),
-      'the older engine installed the current upgrade engine',
-    );
-
-    // The second explicit upgrade, through the updated engine, previews only
-    // the metadata change and writes nothing before its fresh confirmation.
-    const currentEnv = { ...env, TEMP: cache, TMP: cache };
-    /** @param {string[]} args */
-    const current = (args) => spawnSync(process.execPath, [upgradeScript, ...args], { cwd: workspace, encoding: 'utf8', env: currentEnv });
     const headBefore = git(workspace, ['rev-parse', 'HEAD']).stdout.trim();
     const branchBefore = git(workspace, ['symbolic-ref', '--short', 'HEAD']).stdout.trim();
-    const preview = current(['plan', ...selection]);
+    const preview = upgrade(['plan', ...selection]);
     assert.equal(preview.status, 10, `${preview.stdout}${preview.stderr}`);
     assert.ok(preview.stdout.includes('Base release record: (none) -> v1.3.0\n'), preview.stdout);
-    const planned = current(['plan', ...selection, '--format', 'json']);
+    const planned = upgrade(['plan', ...selection, '--format', 'json']);
     assert.equal(planned.status, 10, `${planned.stdout}${planned.stderr}`);
     const recordPlan = JSON.parse(planned.stdout);
-    assert.deepEqual(recordPlan.counts.core, { added: 0, replaced: 0, removed: 0 }, 'the remaining difference is metadata only');
-    assert.deepEqual(
-      recordPlan.changes.map((/** @type {{ path: string, op: string }} */ change) => [change.path, change.op]),
-      [[BASE_RELEASE_PATH, 'add'], ['.dude/metadata/upgrade-log.md', 'replace']],
-    );
     assert.deepEqual(recordPlan.base_release, { from: null, to: 'v1.3.0', changed: true });
-    const unconfirmed = current(['apply', '--plan', recordPlan.id, '--format', 'json']);
+    assert.deepEqual(
+      recordPlan.changes
+        .filter((/** @type {{ group: string }} */ change) => change.group === 'metadata')
+        .map((/** @type {{ path: string, op: string }} */ change) => [change.path, change.op]),
+      [['.dude/metadata/bundle-manifest.md', 'replace'], [BASE_RELEASE_PATH, 'add'], [UPGRADE_LOG_PATH, 'add']],
+    );
+    assert.ok(
+      recordPlan.changes.some((/** @type {{ path: string, op: string }} */ change) => (
+        change.path === '.github/skills/dude-bundle-upgrade/upgrade.mjs' && change.op === 'replace')),
+      'the same preview replaces the v1.14.0 engine',
+    );
+    const unconfirmed = upgrade(['apply', '--plan', recordPlan.id, '--format', 'json']);
     assert.equal(unconfirmed.status, 40, `${unconfirmed.stdout}${unconfirmed.stderr}`);
     assert.equal(fs.existsSync(recordPath), false, 'the record was written before confirmation');
     assert.equal(git(workspace, ['rev-parse', 'HEAD']).stdout.trim(), headBefore);
     assert.equal(git(workspace, ['status', '--porcelain']).stdout, '');
 
-    const applied = current(['apply', '--plan', recordPlan.id, '--confirm', 'confirm-upgrade', '--format', 'json']);
+    const applied = upgrade(['apply', '--plan', recordPlan.id, '--confirm', 'confirm-upgrade', '--format', 'json']);
     assert.equal(applied.status, 0, `${applied.stdout}${applied.stderr}`);
     assert.equal(JSON.parse(applied.stdout).outcome, 'applied');
     assert.equal(
       fs.readFileSync(recordPath, 'utf8'),
       renderDevelopmentBaseRelease({ source_repo: candidate, base_release: 'v1.3.0' }),
     );
-    // The record and its log entry stay uncommitted on the same branch and commit.
+    // The build records packs_path; the install's own setting stays absent.
+    assert.deepEqual(manifestFields(workspace), { source_repo: candidate, source_ref: 'main', installed_ref: 'main' });
+    assert.deepEqual(
+      fs.readFileSync(upgradeScript),
+      fs.readFileSync(path.join(candidate, '.github/skills/dude-bundle-upgrade/upgrade.mjs')),
+      'the current upgrade engine is installed',
+    );
+    // The record, its log entry, and the core stay uncommitted on the same branch and commit.
     assert.equal(git(workspace, ['rev-parse', 'HEAD']).stdout.trim(), headBefore);
     assert.equal(git(workspace, ['symbolic-ref', '--short', 'HEAD']).stdout.trim(), branchBefore);
     assert.equal(git(workspace, ['diff', '--cached', '--name-only']).stdout, '');
+    const uncommitted = git(workspace, ['status', '--porcelain', '--untracked-files=all']).stdout;
     assert.deepEqual(
-      git(workspace, ['status', '--porcelain', '--untracked-files=all']).stdout.split('\n').filter(Boolean).sort(),
-      [' M .dude/metadata/upgrade-log.md', `?? ${BASE_RELEASE_PATH}`],
+      uncommitted.split('\n').filter(Boolean).map((line) => line.slice(3)).sort(),
+      recordPlan.changes.map((/** @type {{ path: string }} */ change) => change.path).sort(),
     );
 
-    // A later normal upgrade is a true no-op.
-    const finalPlan = current(['plan', ...selection, '--format', 'json']);
+    // A later normal upgrade, through the installed current engine, is a true no-op.
+    const finalPlan = upgrade(['plan', ...selection, '--format', 'json']);
     assert.equal(finalPlan.status, 0, `${finalPlan.stdout}${finalPlan.stderr}`);
     assert.equal(JSON.parse(finalPlan.stdout).status, 'nothing_to_update');
     assert.equal(
-      git(workspace, ['status', '--porcelain', '--untracked-files=all']).stdout.split('\n').filter(Boolean).length,
-      2,
+      git(workspace, ['status', '--porcelain', '--untracked-files=all']).stdout,
+      uncommitted,
       'the no-op preview wrote nothing',
     );
   } finally {

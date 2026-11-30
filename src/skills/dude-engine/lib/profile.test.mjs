@@ -10,6 +10,7 @@ import path from 'node:path';
 
 import {
   parseProfileDocument,
+  parseProfilePayload,
   resolveProfileArtifact,
   serializeProfileDocument,
   validateProfile,
@@ -307,5 +308,171 @@ test('only complete predecessor profiles convert and every refusal leaves profil
     const bytes = Buffer.from(document(candidate));
     assert.throws(() => parseProfileDocument(bytes), /profile\.md/);
     assert.deepEqual(bytes, Buffer.from(document(candidate)), `${label}: parser mutated its input bytes`);
+  }
+});
+
+// 096 T013: the explicit custom marker and a custom remote's folder.
+
+const CUSTOM_REPOSITORY = 'https://github.com/acme/tools';
+
+test('096 T013 marked local and remote sources round-trip their full locations beside unmarked built-ins', () => {
+  // Arrange: the custom remote shares its repository with an unmarked record, so
+  // only the marker distinguishes them.
+  const profile = {
+    installed: {
+      builtin: { files: [agentFor('builtin')], source: { type: 'local', location: '/catalog/packs' } },
+      folder: {
+        files: [agentFor('folder')],
+        source: {
+          type: 'remote',
+          repository: CUSTOM_REPOSITORY,
+          requested_ref: 'main',
+          resolved_commit: REMOTE_COMMIT,
+          custom: true,
+          folder: 'dude/packs',
+        },
+      },
+      root: {
+        files: [agentFor('root')],
+        source: { type: 'remote', repository: 'file:///srv/packs.git', requested_ref: 'release', resolved_commit: null, custom: true },
+      },
+      single: {
+        files: [agentFor('single'), '.github/skills/dude-pack-single-helper'],
+        source: { type: 'local', location: 'C:\\Work\\team\\single', custom: true },
+      },
+      team: { files: [agentFor('team')], source: { type: 'local', location: '/work/team-packs', custom: true } },
+      upstream: {
+        files: [agentFor('upstream')],
+        source: { type: 'remote', repository: CUSTOM_REPOSITORY, requested_ref: 'main', resolved_commit: REMOTE_COMMIT },
+      },
+    },
+  };
+  const spelled = structuredClone(profile);
+  spelled.installed.folder.source.folder = './dude\\packs/';
+
+  // Act
+  const serialized = serializeProfileDocument(profile);
+  const parsed = parseProfileDocument(serialized);
+  const payload = /** @type {any} */ (parseProfilePayload(serialized));
+  const normalized = parseProfileDocument(document(spelled));
+
+  // Assert
+  assert.deepEqual(parsed, profile, 'every marker, folder, location, ref, and file list survives');
+  assert.equal(serializeProfileDocument(parsed), serialized, 'canonical bytes are stable');
+  assert.deepEqual(Object.keys(payload.installed.team.source), ['type', 'location', 'custom']);
+  assert.deepEqual(
+    Object.keys(payload.installed.folder.source),
+    ['type', 'repository', 'requested_ref', 'resolved_commit', 'custom', 'folder'],
+  );
+  assert.deepEqual(Object.keys(payload.installed.root.source), ['type', 'repository', 'requested_ref', 'resolved_commit', 'custom']);
+  assert.deepEqual(Object.keys(payload.installed.builtin.source), ['type', 'location']);
+  assert.deepEqual(Object.keys(payload.installed.upstream.source), ['type', 'repository', 'requested_ref', 'resolved_commit']);
+  assert.deepEqual(normalized, profile, 'a folder is kept in its normalized catalog-path spelling');
+});
+
+test('096 T013 unmarked records stay built-in and byte-stable whatever location they record', () => {
+  // Arrange: pre-change shapes, including obsolete absolute catalogs from either
+  // platform and a repository that a saved custom source could also name.
+  const profile = {
+    installed: {
+      legacy: { files: [agentFor('legacy')], source: { type: 'local', location: '/Users/someone/work/dude/library/packs' } },
+      saved: {
+        files: [agentFor('saved')],
+        source: { type: 'remote', repository: CUSTOM_REPOSITORY, requested_ref: 'main', resolved_commit: null },
+      },
+      windows: { files: [agentFor('windows')], source: { type: 'local', location: 'C:\\Work\\dude\\library\\packs' } },
+    },
+  };
+  const predecessor = {
+    enabled_packs: ['old'],
+    installed: { old: predecessorEntry('old', { type: 'source', location: '/Users/someone/team-packs', ref: '' }) },
+  };
+
+  // Act
+  const serialized = serializeProfileDocument(profile);
+  const parsed = parseProfileDocument(serialized);
+  const converted = parseProfileDocument(document(predecessor));
+
+  // Assert
+  assert.equal(
+    /```json\n([\s\S]*?)\n```/.exec(serialized)?.[1],
+    JSON.stringify(profile, null, 2),
+    'unmarked records emit exactly the pre-change canonical JSON',
+  );
+  assert.deepEqual(parsed, profile, 'no marker or folder is added on read');
+  assert.equal(serializeProfileDocument(parsed), serialized);
+  assert.deepEqual(converted.installed.old.source, { type: 'local', location: '/Users/someone/team-packs' });
+  assert.doesNotMatch(serialized + serializeProfileDocument(converted), /"custom"|"folder"/);
+});
+
+test('096 T013 readers and writers accept only a literal true marker and a valid custom remote folder', () => {
+  // Arrange
+  const local = { type: 'local', location: '/work/team-packs' };
+  const remote = { type: 'remote', repository: CUSTOM_REPOSITORY, requested_ref: 'main', resolved_commit: REMOTE_COMMIT };
+  const invalidFolders = [
+    '', ' ', '/packs', 'C:\\packs', 'C:packs', `${CUSTOM_REPOSITORY}/tree/main/packs`, 'git@github.com:acme/tools',
+    '../packs', 'dude/../../packs', '.', './', 'dude//packs', 7, null, ['packs'],
+  ];
+  /** @type {Array<[Record<string, unknown>, RegExp]>} */
+  const cases = [
+    ...[false, 'true', 1, 0, null, {}, []].flatMap((custom) => /** @type {Array<[Record<string, unknown>, RegExp]>} */ ([
+      [{ ...local, custom }, /source\.custom must be true, or absent for a built-in source/],
+      [{ ...remote, custom }, /source\.custom must be true, or absent for a built-in source/],
+    ])),
+    [{ ...local, folder: 'packs' }, /source\.folder is supported only on a custom remote source/],
+    [{ ...local, custom: true, folder: 'packs' }, /source\.folder is supported only on a custom remote source/],
+    [{ ...remote, folder: 'packs' }, /source\.folder is supported only on a custom remote source/],
+    ...invalidFolders.map((folder) => /** @type {[Record<string, unknown>, RegExp]} */ (
+      [{ ...remote, custom: true, folder }, /source\.folder must /])),
+    ...['team-packs', './team-packs', 'file:///work/team-packs'].map((location) => /** @type {[Record<string, unknown>, RegExp]} */ (
+      [{ ...local, custom: true, location }, /source\.location must be an absolute folder for a custom source/])),
+    [{ ...local, custom: true, ref: 'main' }, /exact local identity/],
+    [{ ...remote, custom: true, ref: 'main' }, /exact remote identity/],
+    [{ ...remote, custom: true, folder: 'packs', packs_path: 'packs' }, /exact remote identity/],
+  ];
+
+  // Act + Assert
+  for (const [source, error] of cases) {
+    const candidate = { installed: { demo: { files: [AGENT], source } } };
+    const bytes = Buffer.from(document(candidate));
+    assert.throws(() => parseProfileDocument(bytes), error, `read ${JSON.stringify(source)}`);
+    assert.throws(() => serializeProfileDocument(/** @type {any} */ (candidate)), error, `write ${JSON.stringify(source)}`);
+    assert.deepEqual(bytes, Buffer.from(document(candidate)), 'a refusal changed its input bytes');
+  }
+  assert.throws(
+    () => serializeProfileDocument(/** @type {any} */ ({ installed: { demo: { files: [AGENT], source: { ...local, custom: undefined } } } })),
+    /source\.custom must be true, or absent for a built-in source/,
+    'a writer omits the marker rather than setting it to undefined',
+  );
+});
+
+test('096 T013 a marked source keeps the installed entry shape and its file ownership rules', () => {
+  // Arrange
+  const marked = {
+    type: 'remote',
+    repository: CUSTOM_REPOSITORY,
+    requested_ref: 'main',
+    resolved_commit: REMOTE_COMMIT,
+    custom: true,
+    folder: 'dude/packs',
+  };
+  const profile = { installed: { demo: { files: [AGENT, SKILL], source: marked } } };
+  const refused = [
+    [{ installed: { demo: { files: [AGENT], source: { type: 'local', location: '/work/team-packs' }, custom: true } } }, /unsupported or missing fields/],
+    [{ installed: { demo: { files: ['.github/agents/dude-pack-other-worker.agent.md'], source: marked } } }, /not owned by pack 'demo'/],
+    [{ installed: { demo: { files: [SKILL, AGENT], source: marked } } }, /must be sorted/],
+  ];
+  const root = makeRoot();
+  try {
+    // Act
+    const parsed = parseProfileDocument(serializeProfileDocument(profile, { root }), { root });
+
+    // Assert
+    assert.deepEqual(parsed.installed.demo, profile.installed.demo, 'a marked entry keeps exactly its files and source');
+    for (const [candidate, error] of refused) {
+      assert.throws(() => validateProfile(candidate, { root }), /** @type {RegExp} */ (error));
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

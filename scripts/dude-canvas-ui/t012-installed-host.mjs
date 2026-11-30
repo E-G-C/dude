@@ -38,7 +38,7 @@
  * one explicit Reload, and no catalog is acquired by anything else.
  *
  * A third disposable workspace drives 073 Phase B, a pack source. The browser
- * adds a local folder (library/packs/<name>/pack.md) through Settings > Packs >
+ * adds a local folder of packs (<name>/pack.md) through Settings > Packs >
  * Sources, shows its packs in Available, selects its source-qualified pack, and
  * installs it through the pack action dialog, whose preview names that folder
  * as a third-party source with no commit. The installed extension runs Compose
@@ -228,9 +228,9 @@ const TASK_CONTROL = Object.freeze({
   blockedTaskKey: 'T003@c012c003',
 });
 const PACK_NAME = 'installed-roundtrip';
-const PACK_MANIFEST_PATH = `library/packs/${PACK_NAME}/pack.md`;
+const PACK_MANIFEST_PATH = `packs/${PACK_NAME}/pack.md`;
 const PACK_SOURCE_PATH =
-  `library/packs/${PACK_NAME}/instructions/dude-pack-${PACK_NAME}-owner.instructions.md`;
+  `packs/${PACK_NAME}/instructions/dude-pack-${PACK_NAME}-owner.instructions.md`;
 const PACK_DESTINATION =
   `.github/instructions/dude-pack-${PACK_NAME}-owner.instructions.md`;
 const PACK_WORK_IDEA_PATH = '.dude/ideas/002-installed-pack-host.md';
@@ -278,7 +278,7 @@ const DEVELOPMENT_ABOUT = Object.freeze({
   rows: installedAboutRows('Development (main), based on v1.3.0', 'Development (main)'),
   footer: 'About · Development (main), based on v1.3.0',
 });
-const SOURCE_APP_SHA256 = '31ea3e3fe766c70536e296e04532095726ab507a35fc3e83d2bd1000284cc923';
+const SOURCE_APP_SHA256 = '6da49c77d504189117107c5d590cab971c5dc9a5b9e5ac1530d57c04968c102c';
 const TASKS_PATH = path.posix.join(path.posix.dirname(SPEC_PATH), 'tasks.md');
 const DONE_IDEA_PATH = '.dude/ideas/052-dude-canvas-ui.md';
 const DONE_SPEC_PATH = '.dude/specs/052-dude-canvas-ui/spec.md';
@@ -1261,7 +1261,7 @@ function packFixture(root) {
     'This inert fixture proves the actual installed Compose projection.',
     '',
   ].join('\n'));
-  const library = path.join(root, 'library', 'packs');
+  const library = path.join(root, 'packs');
   const profile = path.join(root, ...PROFILE_PATH.split('/'));
   const destination = path.join(root, ...PACK_DESTINATION.split('/'));
   const source = {
@@ -1512,12 +1512,12 @@ function sourceFixture(root) {
   const extraInstruction = lines(
     '---', 'applyTo: "**"', 'description: "Disposable second pack of the added source."', '---', '', '# Second pack',
   );
-  const catalog = 'library/packs';
+  // A folder of packs, which the saved source reads as given.
   const files = new Map([
-    [`${catalog}/${PACK_NAME}/pack.md`, manifest],
-    [`${catalog}/${PACK_NAME}/instructions/dude-pack-${PACK_NAME}-owner.instructions.md`, instruction],
-    [`${catalog}/${SOURCE_EXTRA_PACK}/pack.md`, extraManifest],
-    [`${catalog}/${SOURCE_EXTRA_PACK}/instructions/dude-pack-${SOURCE_EXTRA_PACK}-notes.instructions.md`, extraInstruction],
+    [`${PACK_NAME}/pack.md`, manifest],
+    [`${PACK_NAME}/instructions/dude-pack-${PACK_NAME}-owner.instructions.md`, instruction],
+    [`${SOURCE_EXTRA_PACK}/pack.md`, extraManifest],
+    [`${SOURCE_EXTRA_PACK}/instructions/dude-pack-${SOURCE_EXTRA_PACK}-notes.instructions.md`, extraInstruction],
   ]);
   assert.equal(instruction.equals(defaults.instruction), false, 'the added source offers different bytes than the default library');
   return {
@@ -4475,7 +4475,7 @@ async function probeRealHostPackRead(root) {
 async function probeRealHostPackStall() {
   const root = path.join(RUN, 'real-host-pack-stall');
   installRelease(root);
-  assert.equal(fs.existsSync(path.join(root, 'library', 'packs')), false);
+  assert.equal(fs.existsSync(path.join(root, 'packs')), false);
   // Git cannot create a checkout whose files exceed the Windows path limit, as
   // they would below this run's artifact root. Keep the host's temp root short.
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-t012-stall-'));
@@ -4691,19 +4691,20 @@ function stableRelease(repository) {
 
 /**
  * The packs of the catalog at `commit`, from this checkout's own Git objects
- * rather than from GitHub: each direct `library/packs/<name>` folder with a
- * direct regular `pack.md`, which is what discovery lists.
+ * rather than from GitHub: each direct `packs/<name>` folder, at the default
+ * catalog folder a release reads, with a direct regular `pack.md`, which is
+ * what discovery lists.
  * @param {string} commit
  */
 function catalogAtCommit(commit) {
   const present = command('git', ['-C', ROOT, 'cat-file', '-e', `${commit}^{commit}`]);
   assert.equal(present.exitCode, 0, `release commit ${commit} is not in this checkout; fetch its tag, then rerun`);
-  const listed = command('git', ['-C', ROOT, 'ls-tree', '-r', '--full-tree', commit, '--', 'library/packs'], {
+  const listed = command('git', ['-C', ROOT, 'ls-tree', '-r', '--full-tree', commit, '--', 'packs'], {
     maxBuffer: 16 * 1024 * 1024,
   });
   assert.equal(listed.exitCode, 0, listed.error ?? listed.stderr);
   return listed.stdout.split(/\r?\n/).flatMap((line) => {
-    const match = /^100(?:644|755) blob [0-9a-f]{40}\tlibrary\/packs\/([^/]+)\/pack\.md$/.exec(line);
+    const match = /^100(?:644|755) blob [0-9a-f]{40}\tpacks\/([^/]+)\/pack\.md$/.exec(line);
     return match ? [match[1]] : [];
   }).sort();
 }
@@ -4746,7 +4747,7 @@ async function driveDefaultSourceDiscovery() {
   const data = path.join(owned, 'h');
   const release = installRelease(root);
   const parity = installedParity(root);
-  assert.equal(fs.existsSync(path.join(root, 'library')), false, 'the release fixture is core-only');
+  assert.equal(fs.existsSync(path.join(root, 'packs')), false, 'the release fixture is core-only');
   const upstream = installedAboutMetadata(root);
   assert.deepEqual([upstream.sourceRepo, upstream.sourceRef], [INSTALLED_SOURCE_REPO, 'latest']);
   const expected = stableRelease(upstream.sourceRepo);
@@ -4792,7 +4793,7 @@ async function driveDefaultSourceDiscovery() {
     return match ? [match[1]] : [];
   });
   assert.ok(acquired.some((name) => name.endsWith('/pack.md')), 'the watch saw the acquired manifests');
-  assert.deepEqual(acquired.filter((name) => !/^library(?:\/packs(?:\/[^/]+(?:\/pack\.md)?)?)?$/.test(name)), [],
+  assert.deepEqual(acquired.filter((name) => !/^packs(?:\/[^/]+(?:\/pack\.md)?)?$/.test(name)), [],
     'the Reload acquired pack manifests only, with no clone');
   const readerRootsLeft = reload.roots.filter((name) => fs.existsSync(path.join(hostTemp, name)));
   assert.deepEqual(readerRootsLeft, [], 'the reader root was removed after the Reload');
@@ -4806,7 +4807,7 @@ async function driveDefaultSourceDiscovery() {
     parity,
     upstream: { repository: upstream.sourceRepo, ref: upstream.sourceRef },
     release: { ...expected, oracle: 'git ls-remote --tags, read before and after the Reload' },
-    packs: { count: expectedPacks.length, names: expectedPacks, oracle: `git ls-tree ${expected.commit} library/packs` },
+    packs: { count: expectedPacks.length, names: expectedPacks, oracle: `git ls-tree ${expected.commit} packs` },
     plain: { ...plain.result, readerRoots: plain.roots },
     reload: { ...reload.result, readerRoots: reload.roots, acquired },
     allowance: { before: allowanceBefore, after: allowanceAfter },
@@ -6558,7 +6559,7 @@ async function driveInstalledSourceRoundTrip(page, canvasUrl, fixture, sources) 
   const rowsOf = (selector) => evaluate(page, `[...document.querySelectorAll(${JSON.stringify(selector)})].map(row =>
     [row.getAttribute('data-pack-row'), ...[...row.querySelectorAll('[role="gridcell"]')].map(cell => cell.innerText.replace(/\\s+/g, ' ').trim())])`);
   // The built-in Local library names its folder relative to the workspace.
-  const libraryLocation = 'library/packs';
+  const libraryLocation = 'packs';
   const sourceLabel = `${fixture.label} - Local folder`;
   const before = workspaceFiles(fixture.root);
   const defaultBytes = {
@@ -6650,7 +6651,7 @@ async function driveInstalledSourceRoundTrip(page, canvasUrl, fixture, sources) 
     heading: fixture.label,
     scope: 'Pack source · This project',
     notice: null,
-    description: `The folder ${fixture.realTeam} on this computer, whose root contains library/packs. Added to this project, so it is saved with the project and can be committed and shared.`,
+    description: `The folder ${fixture.realTeam} on this computer. Added to this project, so it is saved with the project and can be committed and shared.`,
     show: { disabled: false },
     remove: { disabled: false, label: `Remove ${fixture.label}` },
     reason: 'Show packs in Available lists this source\'s packs that are not installed. Remove takes this entry out of the saved list. It installs and uninstalls nothing.',
@@ -6740,8 +6741,8 @@ async function driveInstalledSourceRoundTrip(page, canvasUrl, fixture, sources) 
 
   // ----- What landed: the recorded source, the installed bytes, and every same-name Available row gone.
   const profile = installedProfile(fixture.root);
-  assert.deepEqual(profile.value.installed[PACK_NAME], { files: fixture.written, source: { type: 'local', location: fixture.realTeam } },
-    'the profile records the added folder as the source');
+  assert.deepEqual(profile.value.installed[PACK_NAME], { files: fixture.written, source: { type: 'local', location: fixture.realTeam, custom: true } },
+    'the profile records the added folder as the source, marked custom');
   assert.deepEqual(Object.keys(profile.value.installed), [PACK_NAME]);
   assert.equal(fs.readFileSync(fixture.destination).equals(fixture.instruction), true);
   assert.equal(fs.readFileSync(fixture.sourcesFile).equals(savedBytes), true, 'installing changed no saved source');
@@ -9511,7 +9512,7 @@ try {
       'Open the visible bottom Settings destination; confirm the embedded panel keeps its left rail, toolbar, pager, and current-theme contrast without host-chrome clipping.',
       `Select ${PACK_NAME} under Available, choose Install, inspect the preview in the dialog, confirm with its one Install button, and confirm the success view; Show in Installed then selects the pack after the automatic reread.`,
       'Open Settings > Packs > Add/import, request one local skill import, consent in Needs you, and confirm Applied, then Show in Installed lists the new project skill; confirm the imported agent or skill needs a new session before the host loads it.',
-      'Open Settings > Packs > Sources, add one local folder that contains library/packs, choose Show packs in Available, choose Install on its pack, check that the preview names the folder as a third-party source, confirm with one Install click, and confirm the success view; confirm the source row then shows the pack as installed from it and its Remove names that use.',
+      'Open Settings > Packs > Sources, add one local folder of packs, choose Show packs in Available, choose Install on its pack, check that the preview names the folder as a third-party source, confirm with one Install click, and confirm the success view; confirm the source row then shows the pack as installed from it and its Remove names that use.',
       'With the work finder set to Closed, enter Review design and return; confirm the Closed finder context remains.',
       'Reload once, then close and reopen the panel; confirm the current Canvas reconnects.',
     ],

@@ -6,14 +6,16 @@ This file pins the upstream Dude bundle version associated with the current inst
 {
   "source_repo": "https://github.com/E-G-C/dude",
   "source_ref": "main",
-  "installed_ref": "main"
+  "installed_ref": "main",
+  "packs_path": "packs"
 }
 ```
 
 ## Notes
 
-- This is a **metadata-only** manifest containing the upstream source pin and
-  installed version. It has no `files` array or per-file hashes.
+- This is a **metadata-only** manifest containing the upstream source pin,
+  installed version, and optional pack catalog folder. It has no `files` array
+  or per-file hashes.
 - `installed_ref` is the release version this bundle was last installed from
   (for example, `v1.2.0`), or a branch name for a branch-tracking install. It is
   auto-maintained by `@dude upgrade` and may be empty on a fresh or unversioned
@@ -22,6 +24,12 @@ This file pins the upstream Dude bundle version associated with the current inst
   resolves to the newest stable `vX.Y.Z` tag and ignores prereleases. A concrete
   tag pins one release; `main` keeps this upstream source repository on its
   branch-tracking development channel.
+- `packs_path` is the pack catalog folder, relative to the repository root.
+  When it is absent, Dude uses `packs`. Pack commands look for packs in that
+  folder, both in this repository and in `source_repo` (including
+  `@dude upgrade --all`). A command's `--packs-path` option overrides it for
+  that command only. `@dude upgrade` keeps this value, or its absence, as
+  written.
 - The upgrade workflow's internal `upgrade.mjs status` phase compares refs for
   orientation only and may return `up_to_date` despite missing or different
   core content. That result does not establish byte completeness. The phase is

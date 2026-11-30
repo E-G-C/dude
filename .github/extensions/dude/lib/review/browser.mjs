@@ -1,6 +1,6 @@
 // @ts-check
 // Browser discovery/HTML capture patterns adapted from Sharpie (MIT; NOTICE.txt).
-// CDP pipe uses only Node >=20 APIs. No WebSocket, download, SDK install path,
+// CDP pipe uses only Node >=24 APIs. No WebSocket, download, SDK install path,
 // shared browser profile, foreground activation, or screenshot-only CLI.
 import fs from 'node:fs';
 import os from 'node:os';

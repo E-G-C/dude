@@ -71,7 +71,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { availablePacks, cmdList, readManifestSource, resolveCatalogDir } from '../../../skills/dude-compose/compose.mjs';
+import { availablePacks, listResolvedCatalog, readManifestSource, resolveCatalogDir } from '../../../skills/dude-compose/compose.mjs';
 import { GitHubAccess } from '../../../skills/dude-engine/lib/github-content.mjs';
 import {
   PackSourceError,
@@ -229,16 +229,18 @@ export function readDocument(base, relative, label) {
 
 /**
  * A catalog pack's documents: its own `pack.md`, then the root README of each
- * member skill folder, in folder-name order. A GitHub catalog holds each
- * `pack.md` alone, so its members are not looked for.
- * @param {string} catalogDir @param {string} name @param {boolean} fromGitHub
+ * member skill folder, in folder-name order. `name` is the pack's folder in a
+ * folder of packs, or null for a location that is one pack itself. A GitHub
+ * catalog holds each `pack.md` alone, so its members are not looked for.
+ * @param {string} catalogDir @param {string | null} name @param {boolean} fromGitHub
  */
 function packDocuments(catalogDir, name, fromGitHub) {
-  const documents = [readDocument(catalogDir, `${name}/pack.md`, 'pack.md')];
+  const at = name === null ? '' : `${name}/`;
+  const documents = [readDocument(catalogDir, `${at}pack.md`, 'pack.md')];
   let skills = /** @type {string[]} */ ([]);
   if (!fromGitHub) {
     try {
-      skills = fs.readdirSync(resolveMutationPath(catalogDir, `${name}/skills`), { withFileTypes: true })
+      skills = fs.readdirSync(resolveMutationPath(catalogDir, `${at}skills`), { withFileTypes: true })
         .filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
     } catch (error) {
       // A missing or linked skills folder has no member READMEs.
@@ -246,33 +248,35 @@ function packDocuments(catalogDir, name, fromGitHub) {
     }
   }
   for (const skill of skills) {
-    documents.push(readDocument(catalogDir, `${name}/skills/${skill}/README.md`, `${skill}/README.md`));
+    documents.push(readDocument(catalogDir, `${at}skills/${skill}/README.md`, `${skill}/README.md`));
   }
   return documents.filter(document => document !== null);
 }
 
 /**
- * Validate the resolved catalog directory, then enumerate it once. This resolver
- * always returns <source-or-checkout>/library/packs. Validate from that source
- * root, not below a potentially linked library ancestor, before enumerating even
- * an empty catalog. The resolved directory is passed back as a local input only
- * to avoid a second acquisition; its actual origin remains the resolver's origin.
- * Each pack's documents are read here too, while an acquired copy still exists.
+ * Validate the resolved location, then enumerate it once. It is the folder the
+ * resolver chose: the selected catalog folder beneath a built-in root, or a
+ * custom location as given, one pack or a folder of packs. It is checked again
+ * from the resolver's source root, so no link below that root is followed, and
+ * each pack folder of a folder of packs is checked too, before even an empty
+ * catalog is enumerated. The location is then listed in place, without a
+ * second acquisition; its origin remains the resolver's. Each pack's documents
+ * are read here too, while an acquired copy still exists.
  * @param {string} root
- * @param {{ dir: string, origin: string }} catalog
+ * @param {{ dir: string, origin: string, layout?: 'pack' | 'catalog', sourceRoot?: string }} catalog
  * @param {boolean} fromGitHub whether GitHub discovery acquired the catalog
  */
 async function listCatalog(root, catalog, fromGitHub) {
-  const sourceRoot = fs.realpathSync(path.resolve(catalog.dir, '..', '..'));
-  const catalogDir = resolveMutationPath(sourceRoot, 'library/packs');
-  for (const name of availablePacks(catalogDir)) {
+  const below = catalog.sourceRoot ? path.relative(catalog.sourceRoot, catalog.dir) : '';
+  const catalogDir = below ? resolveMutationPath(/** @type {string} */ (catalog.sourceRoot), below) : catalog.dir;
+  const single = catalog.layout === 'pack';
+  for (const name of single ? [] : availablePacks(catalogDir)) {
     resolveMutationPath(catalogDir, `${name}/pack.md`);
   }
-  const result = await cmdList({ root, library: catalogDir, fetch: false });
+  const result = listResolvedCatalog({ root, catalog: { ...catalog, dir: catalogDir } });
   if (result.ok) {
-    result.result.origin = catalog.origin;
     for (const pack of result.result.packs) {
-      pack.documents = packDocuments(catalogDir, pack.name, fromGitHub);
+      pack.documents = packDocuments(catalogDir, single ? null : pack.name, fromGitHub);
       if (fromGitHub) pack.fromGitHub = true;
     }
   }
@@ -297,7 +301,8 @@ async function listAndRelease(root, catalog, fromGitHub) {
 
 /**
  * The default read: the local library, else the bundle upstream, which `access`
- * reaches only when it is a GitHub source.
+ * reaches only when it is a GitHub source. Compose reads both at the project's
+ * catalog folder, and refuses a setting it cannot use before it reads either.
  * @param {string} root
  * @param {GitHubAccess | null} access
  */
@@ -305,8 +310,7 @@ async function readCatalog(root, access) {
   try {
     resolveMutationPath(root, WORKSPACE_PATHS.PROFILE);
     resolveMutationPath(root, WORKSPACE_PATHS.BUNDLE_MANIFEST);
-    const library = resolveMutationPath(root, 'library/packs');
-    const catalog = await resolveCatalogDir({ root, library, fetch: true, access });
+    const catalog = await resolveCatalogDir({ root, fetch: true, access });
     if ('error' in catalog) {
       return keptMaterial(catalog.error) ? { ...failure('catalog_cleanup_failed', catalog.error), kept: true }
         : { ok: false, ...(catalog.reason ? { reason: catalog.reason } : {}), error: catalog.error };
@@ -403,12 +407,16 @@ async function readSource(root, request, access) {
 }
 
 /**
- * Resolve one described source once and enumerate its catalog once. An explicit
- * source is exclusive, and the resolved directory is passed on as a local input,
- * so this never acquires twice. A failure carries its reason: material Compose
- * kept, no catalog, GitHub's rate limit or its rejection of `access`, a source
- * that could not be fetched, or a catalog that could not be listed. Only a
- * repository is given `access`, which Compose sends to GitHub's API alone.
+ * Resolve one described source once and enumerate it once. An explicit source is
+ * exclusive, and the resolved location is listed in place, so this never
+ * acquires twice. The bundle upstream is a built-in root, read at the project's
+ * catalog folder. A saved source is a custom location, read as given: a folder
+ * in place, or a repository's root or the folder its entry names, holding one
+ * pack or a folder of packs. A failure carries its reason: material Compose
+ * kept, no such location, GitHub's rate limit or its rejection of `access`, a
+ * source that could not be fetched, pack metadata that could not be read, or a
+ * catalog that could not be listed. Only a repository is given `access`, which
+ * Compose sends to GitHub's API alone.
  * @param {string} root
  * @param {import('../../../skills/dude-engine/lib/pack-sources.mjs').DescribedSource} source
  * @param {GitHubAccess | null} access
@@ -421,10 +429,10 @@ async function listSource(root, source, access) {
   try {
     resolveMutationPath(root, WORKSPACE_PATHS.PROFILE);
     resolveMutationPath(root, WORKSPACE_PATHS.BUNDLE_MANIFEST);
-    const library = resolveMutationPath(root, 'library/packs');
-    const catalog = source.type === 'remote'
-      ? await resolveCatalogDir({ root, library, fetch: true, source: source.repository, ref: source.ref, access })
-      : await resolveCatalogDir({ root, library, fetch: true, source: /** @type {string} */ (source.root) });
+    const catalog = source.type === 'local'
+      ? await resolveCatalogDir({ root, fetch: true, source: /** @type {string} */ (source.root), custom: true })
+      : await resolveCatalogDir({ root, fetch: true, source: source.repository, ref: source.ref, access,
+        ...(source.builtin ? {} : { custom: true, ...(source.folder === undefined ? {} : { packsPath: source.folder }) }) });
     if ('error' in catalog) {
       if (keptMaterial(catalog.error)) return { ...failure('catalog_cleanup_failed', catalog.error), kept: true };
       return failure(catalog.reason
@@ -433,7 +441,7 @@ async function listSource(root, source, access) {
     const listed = await listAndRelease(root, catalog, source.type === 'remote' && source.identity.startsWith('github:'));
     if (!listed.ok) {
       const error = listed.error ?? 'The catalog could not be read.';
-      return failure(/ has invalid metadata/.test(error) ? 'catalog_metadata' : 'catalog_unavailable', error);
+      return failure(/ has invalid metadata| must declare its name in pack\.md/.test(error) ? 'catalog_metadata' : 'catalog_unavailable', error);
     }
     return { ok: true, result: listed.result };
   } catch (error) {

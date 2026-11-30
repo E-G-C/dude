@@ -5,10 +5,17 @@
  * is added, and the one-file writer. Dude Canvas and dude-lint share it, so both
  * judge the same document the same way.
  *
- * An added source is a public GitHub repository at a ref, or a local folder that
- * contains `library/packs`. The two built-in sources (the workspace library and
- * the bundle upstream) are derived on every read and never saved. The document
- * holds nothing else: no keys, counts, aliases, timestamps, versions or priorities.
+ * An added source is a custom location, read as given: a public GitHub
+ * repository at a ref, optionally with the folder in it that a GitHub folder URL,
+ * `https://github.com/<owner>/<repo>/tree/<ref>/<folder>`, names, or a local
+ * folder. Each holds one pack, its own `pack.md`, or direct pack folders; the
+ * project's catalog folder is never appended to it. The two built-in sources (the
+ * workspace library and the bundle upstream) follow the bundle manifest's
+ * `packs_path`, are derived on every read and are never saved. The document holds
+ * nothing else: no keys, counts, aliases, timestamps, versions or priorities.
+ *
+ * The same GitHub location parser reads a folder URL for Compose's custom sources
+ * too (`readGitHubFolderUrl`).
  *
  * Nothing here runs Git or contacts a remote repository. Parsing, writing and
  * lint's check never resolve a source folder, but describing or validating a local
@@ -19,6 +26,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { PACKS_PATH_FIELD, normalizePacksPath, readProjectPacksPath, resolvePackCatalog } from './pack-catalog.mjs';
 import { WORKSPACE_PATHS, resolveMutationPath } from './workspace-paths.mjs';
 
 export const PACK_SOURCES_PATH = `${WORKSPACE_PATHS.METADATA_DIR}/pack-sources.md`;
@@ -35,7 +43,14 @@ const REPO_RE = /^[A-Za-z0-9._-]{1,100}$/;
 // A lone letter before the colon is a Windows drive, so only longer schemes are URLs.
 const URL_SCHEME_RE = /^[A-Za-z][A-Za-z0-9+.-]+:/;
 const SCP_ADDRESS_RE = /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:/;
+// Exactly the documented folder URL spelling, whose parts are then validated.
+const FOLDER_URL_RE = /^https:\/\/github\.com\/[^/]+\/[^/]+\/tree(?:\/|$)/;
+const FOLDER_URL_FORM = 'A GitHub folder URL has the form https://github.com/<owner>/<repo>/tree/<ref>/<folder>.';
+// The two GitHub forms an added source can take, named together when a location is neither.
+const SOURCE_URL_FORMS = 'Use a repository URL, https://github.com/<owner>/<repo>, or a folder URL, https://github.com/<owner>/<repo>/tree/<ref>/<folder>.';
+const NOT_PACKS = 'The location is not one pack or a folder of packs.';
 const JSON_BLOCK_RE = /```json\s*\r?\n([\s\S]*?)\r?\n```/g;
+const MANIFEST_JSON_RE = /```json\s*\r?\n([\s\S]*?)\r?\n```/;
 const DOCUMENT_HEAD = `# Pack Sources
 
 This file lists the extra pack sources saved with this project, so a team can
@@ -46,20 +61,32 @@ sources are never saved here. Keep exactly one JSON block that holds only the
 
 `;
 
-/** @typedef {{ type: 'remote', repository: string, ref: string }} RemoteSource */
+/**
+ * A saved repository, at the ref it tracks. `folder` is the folder below the
+ * repository root that a GitHub folder URL named; without one the root itself is
+ * read.
+ * @typedef {{ type: 'remote', repository: string, ref: string, folder?: string }} RemoteSource
+ */
 /** @typedef {{ type: 'local', location: string }} LocalSource */
 /** @typedef {RemoteSource | LocalSource} PackSource The only two shapes a saved entry can take. */
 /**
  * A source with its derived identity. `root` is the real folder of a local source,
  * or null while it cannot be resolved. `builtin` is set only on the two derived
- * sources, which are never saved.
+ * sources, which are never saved; the bundle upstream's `folder` is the project's
+ * catalog folder, while that setting can be used.
  * @typedef {PackSource & { identity: string, key: string, root?: string | null, builtin?: 'local-library' | 'bundle-upstream' }} DescribedSource
  */
 /**
- * @typedef {'invalid_location' | 'credentials' | 'invalid_ref' | 'ref_not_applicable' | 'local_missing'
- *   | 'local_layout' | 'bare_packs_folder' | 'own_library' | 'duplicate' | 'limit' | 'stale'
- *   | 'unavailable'} PackSourceErrorCode
+ * The project's catalog setting, as the built-in sources use it (see
+ * `readBuiltinCatalog`): the selected folder, or null when the setting cannot be
+ * used, and how a display names it.
+ * @typedef {{ packsPath: string | null, written: string | null }} BuiltinCatalog
  */
+/**
+ * @typedef {'invalid_location' | 'credentials' | 'invalid_ref' | 'ref_not_applicable' | 'local_missing'
+ *   | 'local_layout' | 'own_library' | 'duplicate' | 'limit' | 'stale' | 'unavailable'} PackSourceErrorCode
+ */
+/** A location the parser refuses, and why. @typedef {{ code: PackSourceErrorCode, message: string }} LocationRefusal */
 
 /**
  * Every refusal this module makes. Messages never repeat rejected input, so a
@@ -115,51 +142,110 @@ function locationProblem(value) {
 }
 
 /**
- * Only a public `https://github.com/<owner>/<repo>` repository. The raw text is
- * judged before anything is parsed, because URL parsers forgive what Git or a
- * person would read differently: `user@` is credentials, and a default `:443` is
- * dropped. The result is rebuilt from the validated owner and repository, so no
- * parser's leniency can reach the value that is saved or handed to Compose.
- * A trailing `/` and `.git` are the only forms normalized away; the identity
- * ignores letter case.
- * @param {string} location
- * @returns {{ repository: string, identity: string } | { code: PackSourceErrorCode, message: string }}
+ * @param {PackSourceErrorCode} code
+ * @param {string} message
+ * @returns {LocationRefusal}
  */
-function readGitHubRepository(location) {
-  /** @param {PackSourceErrorCode} code @param {string} message */
-  const refuse = (code, message) => ({ code, message });
+function refused(code, message) {
+  return { code, message };
+}
+
+/**
+ * The checks every GitHub location shares, made on the raw text before anything
+ * is parsed, because URL parsers forgive what Git or a person would read
+ * differently: `user@` is credentials, and a default `:443` is dropped. Only
+ * `https://github.com` passes; its path is returned as segments, with one
+ * trailing `/` removed.
+ * @param {string} location
+ * @returns {{ parts: string[] } | LocationRefusal}
+ */
+function githubPath(location) {
   if (SCP_ADDRESS_RE.test(location)) {
-    return refuse('invalid_location', 'SSH addresses are not supported. Use an https://github.com/<owner>/<repo> URL.');
+    return refused('invalid_location', 'SSH addresses are not supported. Use an https://github.com/<owner>/<repo> URL.');
   }
   if (!/^https:/i.test(location)) {
-    return refuse('invalid_location', 'Use an https://github.com/<owner>/<repo> URL. Other transports are not supported.');
+    return refused('invalid_location', 'Use an https://github.com/<owner>/<repo> URL. Other transports are not supported.');
   }
   const match = /^https:\/\/([^/?#\\]*)(.*)$/i.exec(location);
-  if (!match) return refuse('invalid_location', 'Enter the complete https:// URL.');
+  if (!match) return refused('invalid_location', 'Enter the complete https:// URL.');
   const [, authority, rest] = match;
   if (authority.includes('@')) {
-    return refuse('credentials', 'Remove the user name or password from the URL. Dude never sends a user name or password taken from a source address.');
+    return refused('credentials', 'Remove the user name or password from the URL. Dude never sends a user name or password taken from a source address.');
   }
-  if (authority.includes(':')) return refuse('invalid_location', 'Remove the port number from the URL.');
+  if (authority.includes(':')) return refused('invalid_location', 'Remove the port number from the URL.');
   if (authority !== 'github.com') {
-    return refuse('invalid_location', 'Use a github.com repository URL. Other hosts are not supported.');
+    return refused('invalid_location', 'Use a github.com repository URL. Other hosts are not supported.');
   }
   if (/\\|%2f|%5c/i.test(rest)) {
-    return refuse('invalid_location', 'Remove backslashes and encoded slashes (%2F or %5C) from the URL.');
+    return refused('invalid_location', 'Remove backslashes and encoded slashes (%2F or %5C) from the URL.');
   }
-  if (/[?#]/.test(rest)) return refuse('invalid_location', 'Remove the query or fragment from the URL.');
-  const parts = rest.startsWith('/') ? rest.slice(1).replace(/\/$/, '').split('/') : [];
-  const addressOnly = 'Use the repository address only: https://github.com/<owner>/<repo>. A branch, file, or folder is not part of it.';
-  if (parts.length !== 2) return refuse('invalid_location', addressOnly);
-  const owner = parts[0];
-  const repo = parts[1].replace(/\.git$/i, '');
-  if (!OWNER_RE.test(owner) || !REPO_RE.test(repo) || /^\.+$/.test(repo) || /\.git$/i.test(repo)) {
-    return refuse('invalid_location', addressOnly);
-  }
+  if (/[?#]/.test(rest)) return refused('invalid_location', 'Remove the query or fragment from the URL.');
+  return { parts: rest.startsWith('/') ? rest.slice(1).replace(/\/$/, '').split('/') : [] };
+}
+
+/**
+ * A repository rebuilt from its validated owner and name, so no parser's
+ * leniency can reach the value that is saved or handed to Compose. A `.git`
+ * suffix is the only form normalized away; the identity ignores letter case.
+ * @param {string} owner
+ * @param {string} spelled
+ * @returns {{ repository: string, identity: string } | null}
+ */
+function githubRepository(owner, spelled) {
+  const repo = spelled.replace(/\.git$/i, '');
+  if (!OWNER_RE.test(owner) || !REPO_RE.test(repo) || /^\.+$/.test(repo) || /\.git$/i.test(repo)) return null;
   return {
     repository: `https://github.com/${owner}/${repo}`,
     identity: `github:${owner.toLowerCase()}/${repo.toLowerCase()}`,
   };
+}
+
+/**
+ * Only a public `https://github.com/<owner>/<repo>` repository, judged by
+ * `githubPath` and rebuilt by `githubRepository`. A trailing `/` and `.git` are
+ * the only forms normalized away. A branch, file or folder is refused here; only
+ * `readGitHubFolderUrl` reads one.
+ * @param {string} location
+ * @returns {{ repository: string, identity: string } | LocationRefusal}
+ */
+function readGitHubRepository(location) {
+  const read = githubPath(location);
+  if ('code' in read) return read;
+  const named = read.parts.length === 2 ? githubRepository(read.parts[0], read.parts[1]) : null;
+  return named ?? refused('invalid_location',
+    'Use the repository address only: https://github.com/<owner>/<repo>. A branch, file, or folder is not part of it.');
+}
+
+/**
+ * A GitHub folder URL, `https://github.com/<owner>/<repo>/tree/<ref>/<folder>`:
+ * the repository it is in, the ref it names, and the folder below that
+ * repository's root, or a null folder for `tree/<ref>` alone, which names the
+ * root. The ref is the one path segment after `tree`, so a ref that contains a
+ * `/` cannot be named this way. The folder is read as written, without
+ * percent-decoding, and follows the catalog-path rules.
+ *
+ * Only a location spelled in this form is judged here, so it is never taken
+ * for a repository to clone; for any other location the answer is null, and
+ * the caller reads it as the address it is. Messages never repeat the location.
+ * @param {string} location
+ * @returns {{ repository: string, identity: string, ref: string, folder: string | null } | LocationRefusal | null}
+ */
+export function readGitHubFolderUrl(location) {
+  if (typeof location !== 'string' || !FOLDER_URL_RE.test(location)) return null;
+  const read = githubPath(location);
+  if ('code' in read) return read;
+  const named = read.parts.length >= 4 ? githubRepository(read.parts[0], read.parts[1]) : null;
+  if (!named) return refused('invalid_location', FOLDER_URL_FORM);
+  const ref = read.parts[3];
+  const refIssue = refProblem(ref);
+  if (refIssue) return refused('invalid_ref', refIssue);
+  const spelled = read.parts.slice(4).join('/');
+  if (!spelled) return { ...named, ref, folder: null };
+  try {
+    return { ...named, ref, folder: normalizePacksPath(spelled, 'The folder in a GitHub folder URL') };
+  } catch (error) {
+    return refused('invalid_location', error instanceof Error ? error.message : FOLDER_URL_FORM);
+  }
 }
 
 /**
@@ -170,6 +256,54 @@ function refProblem(ref) {
   return typeof ref === 'string' && REF_RE.test(ref) && !ref.includes('..')
     ? null
     : 'A ref has 1-128 letters, digits, periods, underscores, slashes, or hyphens, starts with a letter or digit, and has no "..".';
+}
+
+/**
+ * The GitHub location an added source names: a public repository,
+ * `https://github.com/<owner>/<repo>`, or a folder in one at a ref, a GitHub
+ * folder URL as `readGitHubFolderUrl` reads it. Any other github.com address,
+ * such as a file, a bare `tree/<ref>` or a folder URL whose parts cannot be read,
+ * is refused with both forms. Messages never repeat the location.
+ * @param {string} location
+ * @returns {{ repository: string, identity: string, ref: string | null, folder: string | null } | LocationRefusal}
+ */
+function readSourceUrl(location) {
+  const read = githubPath(location);
+  if ('code' in read) return read;
+  if (read.parts.length === 2) {
+    const named = githubRepository(read.parts[0], read.parts[1]);
+    if (named) return { ...named, ref: null, folder: null };
+  } else if (read.parts.length >= 5 && read.parts[2] === 'tree') {
+    const named = readGitHubFolderUrl(location);
+    if (named && !('code' in named)) return named;
+  }
+  return refused('invalid_location', SOURCE_URL_FORMS);
+}
+
+/**
+ * A saved repository's identity: its repository's, and the folder below its root,
+ * empty for the root itself. The ref is not part of it. The bundle upstream is
+ * identified by its repository alone (see `describeBuiltinSources`), so no saved
+ * entry ever shares its key; `validateNewSource` refuses an actual repeat of the
+ * upstream's location instead.
+ * @param {string} repository a repository's identity
+ * @param {string | null | undefined} folder
+ */
+function savedRemoteIdentity(repository, folder) {
+  return `${repository}/${folder ?? ''}`;
+}
+
+/**
+ * Whether a saved folder is written as Dude saves it: a valid catalog path in
+ * its normalized form.
+ * @param {unknown} folder
+ */
+function savedFolderProblem(folder) {
+  try {
+    return typeof folder !== 'string' || normalizePacksPath(folder) !== folder;
+  } catch {
+    return true;
+  }
 }
 
 /** @param {string} location */
@@ -187,13 +321,20 @@ function isUrlShaped(location) {
 function readEntry(raw, label) {
   if (!isObject(raw)) throw unavailable(`${label} must be an object`);
   if (raw.type === 'remote') {
-    if (!hasExactKeys(raw, ['type', 'repository', 'ref'])) throw unavailable(`${label} has unsupported or missing fields`);
-    const { repository, ref } = raw;
+    const fields = Object.hasOwn(raw, 'folder') ? ['type', 'repository', 'ref', 'folder'] : ['type', 'repository', 'ref'];
+    if (!hasExactKeys(raw, fields)) throw unavailable(`${label} has unsupported or missing fields`);
+    const { repository, ref, folder } = raw;
     const read = typeof repository === 'string' ? readGitHubRepository(repository) : null;
     if (!read || 'code' in read) throw unavailable(`${label}.repository must be a public https://github.com/<owner>/<repo> repository`);
     if (read.repository !== repository) throw unavailable(`${label}.repository must be written ${read.repository}`);
     if (refProblem(ref)) throw unavailable(`${label}.ref is not a valid ref`);
-    return { entry: { type: 'remote', repository: read.repository, ref: /** @type {string} */ (ref) }, identity: read.identity };
+    if (folder !== undefined && savedFolderProblem(folder)) {
+      throw unavailable(`${label}.folder must be a folder below the repository root, written without a leading ./ or trailing /`);
+    }
+    /** @type {RemoteSource} */
+    const entry = { type: 'remote', repository: read.repository, ref: /** @type {string} */ (ref) };
+    if (folder !== undefined) entry.folder = /** @type {string} */ (folder);
+    return { entry, identity: savedRemoteIdentity(read.identity, entry.folder) };
   }
   if (raw.type === 'local') {
     if (!hasExactKeys(raw, ['type', 'location'])) throw unavailable(`${label} has unsupported or missing fields`);
@@ -439,31 +580,95 @@ function describe(entry, identity, root) {
 }
 
 /**
- * The two derived sources. The workspace library exists only while
- * `library/packs` does, and is identified by that real folder, not by the folder
- * that contains it. The bundle upstream is the manifest's `source_repo` and
- * `source_ref`, as read by Compose's `readManifestSource`.
- * @param {{ root: string, upstream: { source_repo: string, source_ref?: string } | null }} input
+ * The project's catalog setting, as the built-in sources read and show it.
+ * `packsPath` is the folder that the bundle manifest's `packs_path` selects,
+ * `packs` when it names none (see `readProjectPacksPath`), or null when that
+ * setting cannot be used. `written` is how a display names it: the selected
+ * folder, or, for a setting that cannot be used, the value exactly as the
+ * manifest holds it, a string as it is and any other value as its JSON text,
+ * never a default. It is null only when the manifest holds no such value.
+ * @param {string} root
+ * @returns {BuiltinCatalog}
+ */
+export function readBuiltinCatalog(root) {
+  try {
+    const packsPath = readProjectPacksPath(root);
+    return { packsPath, written: packsPath };
+  } catch {
+    return { packsPath: null, written: writtenPacksPath(root) };
+  }
+}
+
+/**
+ * The manifest's `packs_path` exactly as it is written, for a setting that
+ * cannot be used, or null when the manifest cannot be read or holds none.
+ * @param {string} root
+ * @returns {string | null}
+ */
+function writtenPacksPath(root) {
+  try {
+    const block = MANIFEST_JSON_RE.exec(fs.readFileSync(resolveMutationPath(root, WORKSPACE_PATHS.BUNDLE_MANIFEST), 'utf8'));
+    const data = block ? JSON.parse(block[1]) : null;
+    if (!isObject(data) || !Object.hasOwn(data, PACKS_PATH_FIELD)) return null;
+    const value = data[PACKS_PATH_FIELD];
+    return typeof value === 'string' ? value : JSON.stringify(value);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The workspace library as Compose's default resolution meets it: the real
+ * folder at the selected catalog path, null when that path cannot be safely
+ * resolved (a link or a non-folder on the way), which Compose refuses, or
+ * undefined when no folder is there, which leaves Compose to the upstream.
+ * @param {string} root
+ * @param {string} packsPath
+ * @returns {string | null | undefined}
+ */
+function libraryFolder(root, packsPath) {
+  let catalog;
+  try {
+    catalog = resolvePackCatalog(root, packsPath);
+  } catch {
+    return null;
+  }
+  return realFolder(catalog) ?? undefined;
+}
+
+/**
+ * The two derived sources, which follow the project's catalog setting
+ * (`catalog`, read from the bundle manifest when omitted). The workspace library
+ * is the selected catalog folder: it is listed while that folder exists and is
+ * identified by its real path. While the setting cannot be used, or its path
+ * cannot be safely resolved, it is still listed, unresolved and named by the
+ * setting as written, so that its read reports the refusal and no default or
+ * normalized replacement stands in. The bundle upstream is the manifest's
+ * `source_repo` and `source_ref`, as read by Compose's `readManifestSource`;
+ * its `folder` is the catalog folder it is read at, while the setting can be
+ * used. It is identified by its repository alone, whatever folder it is read
+ * at, so a change of the setting never makes it repeat a saved entry.
+ * @param {{ root: string, upstream: { source_repo: string, source_ref?: string } | null, catalog?: BuiltinCatalog }} input
  * @returns {DescribedSource[]}
  */
-export function describeBuiltinSources({ root, upstream }) {
+export function describeBuiltinSources({ root, upstream, catalog = readBuiltinCatalog(root) }) {
   /** @type {DescribedSource[]} */
   const builtins = [];
-  const library = realFolder(path.join(root, 'library', 'packs'));
+  const { packsPath, written } = catalog;
+  const library = packsPath === null ? null : libraryFolder(root, packsPath);
   if (library) {
     builtins.push({
       builtin: 'local-library',
-      ...describe({ type: 'local', location: 'library/packs' }, `library:${folderIdentity(library)}`, library),
+      ...describe({ type: 'local', location: /** @type {string} */ (packsPath) }, `library:${folderIdentity(library)}`, library),
     });
+  } else if (library === null && written !== null) {
+    builtins.push({ builtin: 'local-library', ...describe({ type: 'local', location: written }, `library:${written}`, null) });
   }
   if (upstream && typeof upstream.source_repo === 'string' && upstream.source_repo) {
-    builtins.push({
-      builtin: 'bundle-upstream',
-      ...describe(
-        { type: 'remote', repository: upstream.source_repo, ref: upstream.source_ref || DEFAULT_REF },
-        repositoryIdentity(upstream.source_repo),
-      ),
-    });
+    /** @type {RemoteSource} */
+    const entry = { type: 'remote', repository: upstream.source_repo, ref: upstream.source_ref || DEFAULT_REF };
+    if (packsPath !== null) entry.folder = packsPath;
+    builtins.push({ builtin: 'bundle-upstream', ...describe(entry, repositoryIdentity(upstream.source_repo)) });
   }
   return builtins;
 }
@@ -475,7 +680,7 @@ export function describeBuiltinSources({ root, upstream }) {
  */
 function describeEntry(root, entry) {
   if (entry.type === 'remote') {
-    return describe(entry, repositoryIdentity(entry.repository));
+    return describe(entry, savedRemoteIdentity(repositoryIdentity(entry.repository), entry.folder));
   }
   // A relative location is relative to the workspace. A folder that cannot be
   // resolved keeps a key from its spelling, so the saved entry is never dropped.
@@ -486,9 +691,10 @@ function describeEntry(root, entry) {
 
 /**
  * Identity and opaque key for each saved source. A key is a short hash of the
- * normalized repository, or of the real folder, so it ignores the ref and the
- * display name. Two sources, or a source and a built-in, that share an identity
- * make the list `ok: false`: rows are selected by key, so they must be distinct.
+ * normalized repository and folder, or of the real folder, so it ignores the ref
+ * and the display name. Two sources, or a source and a built-in, that share an
+ * identity make the list `ok: false`: rows are selected by key, so they must be
+ * distinct.
  * @param {{ root: string, sources: PackSource[], builtins: DescribedSource[] }} input
  * @returns {{ ok: true, sources: DescribedSource[] } | { ok: false, error: string }}
  */
@@ -508,19 +714,25 @@ export function describePackSources({ root, sources, builtins }) {
 }
 
 /**
- * Does a profile's recorded install source come from this source? A GitHub
- * source matches the same repository at any ref. A local source matches its real
- * folder: the library's `library/packs`, or an added source's containing root,
- * which is what Compose records for each.
+ * Does a profile's recorded install source come from this source? An unmarked
+ * record is a built-in install and comes only from a built-in source, never from
+ * a saved one, whatever location it records: the upstream at the same repository,
+ * at any ref and whatever catalog folder it was read from, or the library at its
+ * real folder. A record marked custom comes only from a saved source at the full
+ * location it names, never from a built-in one: a repository at the same
+ * repository and folder, or a folder at its real path, which is what Compose
+ * records for each.
  * @param {DescribedSource} source
  * @param {unknown} recorded `installed.<name>.source` from the profile
  * @returns {boolean}
  */
 export function matchesRecordedSource(source, recorded) {
   if (!isObject(recorded)) return false;
+  if ((recorded.custom === true) === Boolean(source.builtin)) return false;
   if (source.type === 'remote') {
     return recorded.type === 'remote' && typeof recorded.repository === 'string'
-      && repositoryIdentity(recorded.repository) === source.identity;
+      && repositoryIdentity(recorded.repository) === repositoryIdentity(source.repository)
+      && (Boolean(source.builtin) || (recorded.folder ?? null) === (source.folder ?? null));
   }
   return recorded.type === 'local' && typeof recorded.location === 'string'
     && path.isAbsolute(recorded.location) && Boolean(source.root)
@@ -530,6 +742,24 @@ export function matchesRecordedSource(source, recorded) {
 /* --------------------------------------------------------------- adding one */
 
 /**
+ * Whether a folder is read as one pack, its own `pack.md`, or as a folder of
+ * packs with at least one direct pack folder. Nothing deeper is looked at, and
+ * no pack metadata is read.
+ * @param {string} folder a real folder
+ */
+function holdsPacks(folder) {
+  if (fs.existsSync(path.join(folder, 'pack.md'))) return true;
+  try {
+    return fs.readdirSync(folder, { withFileTypes: true })
+      .some((entry) => entry.isDirectory() && fs.existsSync(path.join(folder, entry.name, 'pack.md')));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A new local source is the folder itself, read as given: an existing folder
+ * that is one pack or a folder of packs, and not the workspace library.
  * @param {string} root
  * @param {string} location one valid line
  * @param {DescribedSource[]} builtins
@@ -538,32 +768,23 @@ export function matchesRecordedSource(source, recorded) {
 function describeNewLocalSource(root, location, builtins) {
   const real = realFolder(path.resolve(root, location));
   if (!real) throw new PackSourceError('local_missing', 'The location is not an existing folder.');
-  let catalog;
-  try {
-    catalog = resolveMutationPath(real, 'library/packs');
-  } catch {
-    throw new PackSourceError('local_layout', 'The source\'s library/packs must be a real folder, not a link.');
-  }
-  const realCatalog = realFolder(catalog);
-  if (!realCatalog) {
-    const bare = path.basename(real).toLowerCase() === 'packs' && path.basename(path.dirname(real)).toLowerCase() === 'library';
-    throw bare
-      ? new PackSourceError('bare_packs_folder', 'Choose the folder that contains library/packs.')
-      : new PackSourceError('local_layout', 'The folder has no library/packs. A source must be a folder that contains library/packs.');
-  }
-  const own = builtins.find((builtin) => builtin.builtin === 'local-library'
-    && folderIdentity(/** @type {string} */ (builtin.root)) === folderIdentity(realCatalog));
+  const own = builtins.find((builtin) => builtin.builtin === 'local-library' && builtin.root
+    && folderIdentity(builtin.root) === folderIdentity(real));
   if (own) throw new PackSourceError('own_library', 'This is the workspace\'s own library, which is already a source.');
+  if (!holdsPacks(real)) throw new PackSourceError('local_layout', NOT_PACKS);
   return describe({ type: 'local', location }, `local:${folderIdentity(real)}`, real);
 }
 
 /**
  * Check one source before anything is read from it or saved: the limit, the
- * location and ref, the folder layout for a local source, and whether its
- * identity repeats a saved or built-in source (a different ref is still the same
- * source). Nothing is fetched, so reachability and pack metadata remain the
- * caller's candidate read. A remote ref defaults to `main`; a local source has
- * none, and a supplied one is refused.
+ * location and ref, the layout of a local folder, and whether it repeats a
+ * saved source, by identity (a different ref is still the same source), or the
+ * location of a built-in one: the workspace library's folder, or the upstream's
+ * repository at the catalog folder it is read at. Another folder of the
+ * upstream's repository is not a repeat. Nothing is fetched, so reachability and
+ * pack metadata remain the caller's candidate read. A remote ref is the one
+ * supplied, else a folder URL's own, else `main`; a local source has none, and a
+ * supplied one is refused.
  * @param {{ root: string, sources: PackSource[], builtins: DescribedSource[], location: unknown, ref?: unknown }} input
  * @returns {{ entry: PackSource, source: DescribedSource }}
  * @throws {PackSourceError}
@@ -581,13 +802,19 @@ export function validateNewSource({ root, sources, builtins, location, ref }) {
   /** @type {DescribedSource} */
   let source;
   if (isUrlShaped(text)) {
-    const read = readGitHubRepository(text);
+    const read = readSourceUrl(text);
     if ('code' in read) throw new PackSourceError(read.code, read.message);
-    const refText = omitted ? DEFAULT_REF : ref;
+    const refText = omitted ? read.ref ?? DEFAULT_REF : ref;
     const refIssue = refProblem(refText);
     if (refIssue) throw new PackSourceError('invalid_ref', refIssue);
     entry = { type: 'remote', repository: read.repository, ref: /** @type {string} */ (refText) };
-    source = describe(entry, read.identity);
+    if (read.folder !== null) entry.folder = read.folder;
+    source = describe(entry, savedRemoteIdentity(read.identity, read.folder));
+    const upstream = builtins.find((builtin) => builtin.builtin === 'bundle-upstream');
+    if (upstream?.type === 'remote' && upstream.folder !== undefined && upstream.folder === read.folder
+      && repositoryIdentity(upstream.repository) === read.identity) {
+      throw new PackSourceError('duplicate', 'This source is already configured.', upstream.key);
+    }
   } else {
     if (!omitted) throw new PackSourceError('ref_not_applicable', 'A local folder has no ref.');
     source = describeNewLocalSource(root, text, builtins);

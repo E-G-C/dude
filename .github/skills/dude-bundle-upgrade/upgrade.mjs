@@ -34,7 +34,7 @@
  *   10  plan ready, changes detected
  *   40  invalid input, a refusal, or an apply that did not succeed
  *
- * Dependency-free beyond Node.js (>= 20) and Git.
+ * Dependency-free beyond Node.js (>= 24) and Git.
  */
 
 import crypto from 'node:crypto';
@@ -51,6 +51,13 @@ import {
   renderDevelopmentBaseRelease,
 } from '../dude-engine/lib/development-base-release.mjs';
 import { WORKSPACE_PATHS, resolveMutationPath } from '../dude-engine/lib/workspace-paths.mjs';
+import {
+  DEFAULT_PACKS_PATH,
+  PACKS_PATH_FIELD,
+  manifestPacksPath,
+  manifestPacksPathProblem,
+  normalizePacksPath,
+} from '../dude-engine/lib/pack-catalog.mjs';
 import {
   ACQUISITION_DEADLINE_MS,
   ReleaseSourceError,
@@ -96,6 +103,8 @@ const LINT_OUTPUT_BYTES = 16 * MIB;
 const LOCAL_GIT_DEADLINE_MS = 30_000;
 const PACK_LOCATIONS = Object.freeze(['.github/agents', '.github/skills', '.github/instructions', '.github/prompts']);
 const MANIFEST = WORKSPACE_PATHS.BUNDLE_MANIFEST;
+// Every manifest field; `packs_path`, the project's catalog folder, is optional.
+const MANIFEST_FIELDS = Object.freeze(['source_repo', 'source_ref', 'installed_ref', PACKS_PATH_FIELD]);
 const BASE_RELEASE = WORKSPACE_PATHS.DEVELOPMENT_BASE_RELEASE;
 const UPGRADE_LOG = WORKSPACE_PATHS.UPGRADE_LOG;
 const PROFILE = WORKSPACE_PATHS.PROFILE;
@@ -106,6 +115,8 @@ const EXECUTABLE_MODE = 0o755;
 
 /**
  * @typedef {{ location: string, requested_ref: string, resolved_ref: string, commit: string }} SourceIdentity
+ * @typedef {{ source_repo: string, source_ref: string, installed_ref: string, packs_path?: string }} ManifestData
+ *   `packs_path` is present exactly when the manifest records it, as written.
  * @typedef {{ sha256: string, size: number }} FileState
  * @typedef {{ path: string, group: 'core' | 'metadata' | 'pack', pack: string | null,
  *   op: 'add' | 'replace' | 'remove', before: FileState | null, after: FileState | null,
@@ -276,13 +287,16 @@ function validateMetadataManifest(value) {
   /** @type {string[]} */
   const errors = [];
   for (const key of Object.keys(obj)) {
-    if (!['source_repo', 'source_ref', 'installed_ref'].includes(key)) errors.push(`unsupported field '${key}'`);
+    if (!MANIFEST_FIELDS.includes(key)) errors.push(`unsupported field '${key}'`);
   }
   if (typeof obj.source_repo !== 'string' || !obj.source_repo) errors.push('missing source_repo');
   if (typeof obj.source_ref !== 'string' || !obj.source_ref) errors.push('missing source_ref');
   // installed_ref may be empty on a fresh install but is always a string: a
   // version tag or a branch/ref name.
   if (obj.installed_ref !== undefined && typeof obj.installed_ref !== 'string') errors.push('installed_ref must be a string');
+  // The catalog setting is checked as a value only: no catalog folder is needed.
+  const packsPathIssue = manifestPacksPathProblem(obj);
+  if (packsPathIssue) errors.push(packsPathIssue);
   return errors;
 }
 
@@ -291,10 +305,11 @@ function localManifestError() {
 }
 
 /**
- * Read and validate the bundle manifest under `root`.
+ * Read and validate the bundle manifest under `root`. An invalid local
+ * `packs_path` is named, because only the project can correct it.
  * @param {string} root
  * @param {'local' | 'target'} label
- * @returns {{ bytes: Buffer, data: { source_repo: string, source_ref: string, installed_ref: string } }}
+ * @returns {{ bytes: Buffer, data: ManifestData }}
  */
 function readManifest(root, label) {
   let bytes = null;
@@ -308,9 +323,15 @@ function readManifest(root, label) {
   }
   const errors = validateMetadataManifest(parsed);
   if (!bytes || errors.length > 0) {
-    throw label === 'local'
-      ? refusal('invalid-manifest', localManifestError())
-      : refusal('invalid-target', `the target release has no valid ${MANIFEST}: ${errors[0] ?? 'missing'}`);
+    if (label === 'target') {
+      throw refusal('invalid-target', `the target release has no valid ${MANIFEST}: ${errors[0] ?? 'missing'}`);
+    }
+    const packsPathIssue = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? manifestPacksPathProblem(parsed)
+      : null;
+    throw refusal('invalid-manifest', packsPathIssue
+      ? `${MANIFEST}: ${packsPathIssue}; correct it, or remove ${PACKS_PATH_FIELD} to use ${DEFAULT_PACKS_PATH}`
+      : localManifestError());
   }
   return {
     bytes,
@@ -318,6 +339,7 @@ function readManifest(root, label) {
       source_repo: parsed.source_repo,
       source_ref: parsed.source_ref,
       installed_ref: typeof parsed.installed_ref === 'string' ? parsed.installed_ref : '',
+      ...(parsed.packs_path === undefined ? {} : { packs_path: parsed.packs_path }),
     },
   };
 }
@@ -325,7 +347,7 @@ function readManifest(root, label) {
 /**
  * Rewrite only the fenced ```json block, preserving the surrounding markdown.
  * @param {Buffer} originalBytes
- * @param {{ source_repo: string, source_ref: string, installed_ref: string }} data
+ * @param {ManifestData} data
  */
 function renderManifest(originalBytes, data) {
   const lines = originalBytes.toString('utf8').split('\n');
@@ -347,6 +369,20 @@ function renderManifest(originalBytes, data) {
     if (closed) after.push(lines[index]);
   }
   return Buffer.from([...before, JSON.stringify(data, null, 2), ...after].join('\n'));
+}
+
+/**
+ * The catalog folder a `--packs-path` choice names, normalized. It applies to
+ * one preparation and is never written to the manifest.
+ * @param {unknown} value
+ * @returns {string}
+ */
+function overridePacksPath(value) {
+  try {
+    return normalizePacksPath(value, '--packs-path');
+  } catch (error) {
+    throw refusal('invalid-input', errorMessage(error));
+  }
 }
 
 /* -------------------------------------------------- base release record */
@@ -679,12 +715,31 @@ function copyPackNamespace(workspace, stageRoot, name) {
 }
 
 /**
+ * The unmarked record of an upstream pack this upgrade refreshed. Its Compose
+ * child names the upstream as an explicit source, which Compose records as a
+ * custom location with its folder; an upgrade refreshes only built-in packs, so
+ * the record keeps just the repository, ref, and commit it was read at, as an
+ * upstream record always has.
+ * @param {import('../dude-engine/lib/profile.mjs').ProfileSource} source
+ * @returns {import('../dude-engine/lib/profile.mjs').ProfileSource}
+ */
+function unmarkedSource(source) {
+  return source.type === 'remote'
+    ? { type: 'remote', repository: source.repository, requested_ref: source.requested_ref, resolved_commit: source.resolved_commit }
+    : { type: 'local', location: source.location };
+}
+
+/**
  * Refresh one eligible pack in the staging copy through this release's own
- * Compose, run as a child process this one owns. Compose's other-host Git is
- * synchronous and its own deadline stops only Git's launcher, so a deadline, a
- * cancellation, or the observed folder bound stops the whole child process tree
- * from here, as for core acquisition. That stop ends Compose before its Git, so
- * a Git that ends first cannot release Compose into its full-clone fallback.
+ * Compose, run as a child process this one owns. The selected source at the
+ * exact target commit is explicit, so it is the only catalog Compose reads,
+ * at `packsPath` beneath its root, and Compose records it as a custom location
+ * that the caller returns to an unmarked record (see `unmarkedSource`).
+ * Compose's other-host Git is synchronous and its own deadline stops only
+ * Git's launcher, so a deadline, a cancellation, or the observed folder bound
+ * stops the whole child process tree from here, as for core acquisition. That
+ * stop ends Compose before its Git, so a Git that ends first cannot release
+ * Compose into its full-clone fallback.
  * Compose keeps its temporary roots in `temporary`; anything left there once
  * Compose ends by itself is material a process may still use, so it is kept
  * and reported rather than removed.
@@ -692,6 +747,7 @@ function copyPackNamespace(workspace, stageRoot, name) {
  *   name: string,
  *   stageRoot: string,
  *   source: SourceIdentity,
+ *   packsPath: string,
  *   temporary: string,
  *   env: NodeJS.ProcessEnv,
  *   windowMs: number,
@@ -702,7 +758,7 @@ function copyPackNamespace(workspace, stageRoot, name) {
  * }} input
  */
 async function refreshPackInChild({
-  name, stageRoot, source, temporary, env, windowMs, signal, cancelled, deadline, deadlineDetail,
+  name, stageRoot, source, packsPath, temporary, env, windowMs, signal, cancelled, deadline, deadlineDetail,
 }) {
   /** @param {string} detail @param {boolean} [cleanupConfirmed] */
   const failed = (detail, cleanupConfirmed = true) => refusal(
@@ -716,11 +772,10 @@ async function refreshPackInChild({
     result = await runOwned(process.execPath, [
       COMPOSE_CLI, 'refresh', name,
       '--root', stageRoot,
-      '--library', path.join(stageRoot, 'library', 'packs'),
-      // An explicit source at the exact target commit: the project's own
-      // `library/` cannot take precedence.
+      // An explicit source is exclusive: the project's own catalog is never read.
       '--source', source.location,
       '--ref', source.commit,
+      '--packs-path', packsPath,
       '--json',
     ], {
       name: 'Compose',
@@ -764,6 +819,12 @@ async function refreshPackInChild({
  * and the manifest, base release record, and one upgrade-log entry follow
  * from them. A result with no actual difference retains nothing.
  *
+ * Eligible packs are read from the catalog folder `packsPath` beneath the
+ * selected source. An installed engine that passes none gets the project's own
+ * `packs_path`, or `packs` when it has none. The project's setting is kept as
+ * written, or stays absent: neither this selection nor the target release's
+ * own setting replaces it.
+ *
  * The whole preparation, counted from `startedAt`, ends within the core
  * acquisition window plus one pack window for each pack it prepares. Packs are
  * prepared by Compose child processes whose temporary roots stay inside
@@ -775,13 +836,14 @@ async function refreshPackInChild({
  *   preparedRoot: string,
  *   source: SourceIdentity,
  *   includePacks: boolean,
+ *   packsPath?: string,
  *   startedAt?: number,
  *   signal?: AbortSignal,
  *   onProgress?: ProgressListener,
  * }} input
  */
 export async function stageUpgrade({
-  workspaceRoot, preparedRoot, source, includePacks, startedAt = Date.now(), signal, onProgress,
+  workspaceRoot, preparedRoot, source, includePacks, packsPath, startedAt = Date.now(), signal, onProgress,
 }) {
   /** @param {{ phase: string, pack?: string, completed?: number, total?: number }} event */
   const progress = (event) => onProgress?.(Object.freeze(event));
@@ -792,6 +854,7 @@ export async function stageUpgrade({
   requireWorkTree(workspace);
   const branch = currentBranch(workspace);
   const local = readManifest(workspace, 'local');
+  const catalogPath = packsPath === undefined ? manifestPacksPath(local.data) : overridePacksPath(packsPath);
   const target = readManifest(releaseRoot, 'target');
   for (const required of ['.github/agents', '.github/skills/dude-lint/lint.mjs', '.github/instructions/dude.instructions.md']) {
     if (!lstatOrNull(path.join(releaseRoot, ...required.split('/')))) {
@@ -817,7 +880,9 @@ export async function stageUpgrade({
   }
 
   // Eligible packs: installed membership whose recorded source matches the
-  // bundle upstream. A catalog name alone is neither.
+  // bundle upstream. A catalog name alone is neither, and a pack marked custom
+  // never is, even one from the upstream repository: it is neither read nor
+  // updated here, and refreshes from its own recorded location.
   const compose = await import('../dude-compose/compose.mjs');
   const status = compose.cmdStatus({ root: workspace });
   if (!status.ok) throw refusal('invalid-profile', `${PROFILE} is invalid: ${status.error}`);
@@ -826,9 +891,10 @@ export async function stageUpgrade({
     root: workspace,
     upstream: { source_repo: source.location, source_ref: source.requested_ref },
   }).find((builtin) => builtin.builtin === 'bundle-upstream');
-  /** @type {Record<string, { files: string[], source: unknown }>} */
+  /** @type {Record<string, import('../dude-engine/lib/profile.mjs').ProfileEntry>} */
   const installed = status.result.installed;
   const eligible = Object.keys(installed)
+    .filter((name) => installed[name].source.custom !== true)
     .filter((name) => upstream !== undefined && matchesRecordedSource(upstream, installed[name].source))
     .sort(codeUnitCompare);
   const refreshPacks = includePacks && eligible.length > 0;
@@ -848,6 +914,7 @@ export async function stageUpgrade({
   const unchanged = [];
   if (refreshPacks) {
     for (const name of eligible) copyPackNamespace(workspace, stageRoot, name);
+    const { serializeProfileDocument } = await import('../dude-engine/lib/profile.mjs');
     // Compose's temporary roots, inside this prepared folder; its Git gets the
     // same noninteractive environment as core acquisition.
     const temporary = path.join(preparedRoot, 'tmp');
@@ -866,6 +933,7 @@ export async function stageUpgrade({
           name,
           stageRoot,
           source,
+          packsPath: catalogPath,
           temporary,
           env,
           windowMs,
@@ -874,7 +942,8 @@ export async function stageUpgrade({
           deadline: deadline.signal,
           deadlineDetail,
         });
-        const recorded = [...installed[name].files, ...compose.readProfile(stageRoot).installed[name].files];
+        const staged = compose.readProfile(stageRoot);
+        const recorded = [...installed[name].files, ...staged.installed[name].files];
         /** @type {Set<string>} */
         const files = new Set();
         for (const entry of recorded) {
@@ -887,6 +956,10 @@ export async function stageUpgrade({
           writeFileUnder(stageRoot, PROFILE, profileBefore);
           unchanged.push(name);
         } else {
+          // Compose records the source its child was told explicitly as a custom
+          // location, but this is the upstream's built-in pack: keep it unmarked.
+          staged.installed[name].source = unmarkedSource(staged.installed[name].source);
+          writeFileUnder(stageRoot, PROFILE, serializeProfileDocument(staged, { root: stageRoot }));
           affected.push(name);
           packChanges.push(...changes);
         }
@@ -900,7 +973,13 @@ export async function stageUpgrade({
   checkStopped(signal, deadlineDetail, deadlineAt);
   progress({ phase: 'comparing' });
 
-  const nextManifest = { source_repo: source.location, source_ref: source.requested_ref, installed_ref: toRef };
+  /** @type {ManifestData} */
+  const nextManifest = {
+    source_repo: source.location,
+    source_ref: source.requested_ref,
+    installed_ref: toRef,
+    ...(local.data.packs_path === undefined ? {} : { packs_path: local.data.packs_path }),
+  };
   if (local.data.source_repo !== nextManifest.source_repo
     || local.data.source_ref !== nextManifest.source_ref
     || local.data.installed_ref !== nextManifest.installed_ref) {
@@ -1398,14 +1477,26 @@ export async function checkInstallation({ root = process.cwd(), source, ref, sig
  * A ready result stays retained under an ID that binds its description and
  * every retained release file; anything else retains nothing, except material
  * a process may still use, which is kept and named.
- * @param {{ root?: string, source?: string, ref?: string, includePacks?: boolean,
+ *
+ * With `includePacks`, eligible packs come from the selected source's catalog
+ * folder: `packsPath` for this preparation only, else the project's
+ * `packs_path`, else `packs`. `packsPath` needs `includePacks` and is never
+ * written to the manifest.
+ * @param {{ root?: string, source?: string, ref?: string, includePacks?: boolean, packsPath?: string,
  *   signal?: AbortSignal, onProgress?: ProgressListener }} [input]
  */
-export async function prepareUpgrade({ root = process.cwd(), source, ref, includePacks = false, signal, onProgress } = {}) {
+export async function prepareUpgrade({
+  root = process.cwd(), source, ref, includePacks = false, packsPath, signal, onProgress,
+} = {}) {
   const startedAt = Date.now();
   const workspace = fs.realpathSync.native(root);
+  if (packsPath !== undefined && !includePacks) {
+    throw refusal('invalid-input', '--packs-path names the catalog folder that --all refreshes packs from; add --all, or omit --packs-path');
+  }
+  const override = packsPath === undefined ? undefined : overridePacksPath(packsPath);
   requireWorkTree(workspace);
   const manifest = readManifest(workspace, 'local');
+  const catalogPath = override ?? manifestPacksPath(manifest.data);
   const location = source || manifest.data.source_repo;
   const requested = ref || manifest.data.source_ref;
   if (requested === RELEASE_CHANNEL && !isRemoteAddress(location)) {
@@ -1470,6 +1561,7 @@ export async function prepareUpgrade({ root = process.cwd(), source, ref, includ
         preparedRoot,
         source: { location, requested_ref: target.requestedRef, resolved_ref: target.resolvedRef, commit: target.commit },
         includePacks,
+        packsPath: catalogPath,
         startedAt,
         signal,
         onProgress,
@@ -1725,13 +1817,19 @@ async function cmdStatus(argv) {
 
 /** @param {string[]} argv */
 async function cmdPlan(argv) {
-  const parsed = readFlags(argv, ['source', 'ref'], ['all', 'dry-run']);
+  const parsed = readFlags(argv, ['source', 'ref', 'packs-path'], ['all', 'dry-run']);
   if (!parsed) return 40;
   const { flags, format } = parsed;
   const dryRun = Boolean(flags['dry-run']);
   let report;
   try {
-    report = await prepareUpgrade({ root: process.cwd(), source: flags.source, ref: flags.ref, includePacks: Boolean(flags.all) });
+    report = await prepareUpgrade({
+      root: process.cwd(),
+      source: flags.source,
+      ref: flags.ref,
+      includePacks: Boolean(flags.all),
+      packsPath: flags['packs-path'],
+    });
   } catch (error) {
     return reportRefusal(error, format);
   }
@@ -1811,7 +1909,10 @@ FLAGS (status, plan)
   --ref <r>             override the manifest source_ref (latest, tag, branch, or commit)
 
 FLAGS (plan)
-  --all                 also refresh installed packs whose recorded source is the bundle upstream
+  --all                 also refresh installed packs whose recorded source is the bundle upstream;
+                        packs added from a custom location are neither read nor changed
+  --packs-path <path>   with --all: the source's catalog folder for this plan only, relative to
+                        its root (default: the manifest's packs_path, else packs); never saved
   --dry-run             report the changes and retain nothing
 
 FLAGS (apply, discard)

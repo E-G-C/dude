@@ -26,7 +26,7 @@
  * table. Temporary material is removed only after its processes are confirmed
  * stopped; otherwise it is kept and its path is reported.
  *
- * Dependency-free ESM (node:* only). Targets Node >= 20; Git is required.
+ * Dependency-free ESM (node:* only). Targets Node >= 24; Git is required.
  */
 import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';

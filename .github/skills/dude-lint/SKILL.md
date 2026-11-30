@@ -11,7 +11,7 @@ Static validator for the bundle's structural conventions.
 
 Catch the structural mistakes that would otherwise surface as runtime drift: malformed numbered ideas, ambiguous feature ownership, invalid task audit breadcrumbs, fence imbalance, stale `spec_path:` pointers, duplicate task IDs, oversized memory files, skill frontmatter/name drift, bundle manifest shape violations, orphaned agent-handle references, orphaned skill-path references, and source-only `model-class` leaking into an owned generated Copilot profile.
 
-The linter is **read-only** and dependency-free beyond Node.js itself (Node >= 20 LTS, standard library only). It runs as a single Node script (`lint.mjs`). Node is a documented maintenance-time dependency: it is required only to run bundle tooling such as this linter and `@dude upgrade`, not for normal project work.
+The linter is **read-only** and dependency-free beyond Node.js itself (Node >= 24 LTS, standard library only). It runs as a single Node script (`lint.mjs`). The `node` on `PATH` is a documented maintenance-time dependency: it is required only to run bundle tooling such as this linter and `@dude upgrade`, not for normal project work.
 
 ## Agent Source And Configuration Boundary
 
@@ -47,7 +47,7 @@ Other skills also call this one as their final verification step. When loaded as
 
 ## Usage
 
-Node.js (>= 20 LTS; works on Windows, macOS, Linux):
+Node.js (>= 24 LTS; works on Windows, macOS, Linux):
 
 ```bash
 node .github/skills/dude-lint/lint.mjs

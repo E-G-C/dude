@@ -680,7 +680,7 @@ test('scoped manifest and lock have the exact minimal production build closure',
   assert.equal(manifest.name, '@dude/canvas-ui');
   assert.equal(manifest.private, true);
   assert.deepEqual(manifest.scripts, { build: 'node build.mjs' });
-  assert.equal(manifest.engines.node, '>=20');
+  assert.equal(manifest.engines.node, '>=24');
   assert.deepEqual(manifest.dependencies, {
     '@fluentui/react-components': '9.74.7',
     marked: '18.1.0',
@@ -832,10 +832,10 @@ test('built runtime is a committed ESM bundle with legal notice and no runtime d
   assert.ok(application.length > 100_000, 'the application bundle must contain the browser runtime');
   const gzip = gzipSync(applicationBytes, { level: 9 });
   const repeatedGzip = gzipSync(applicationBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_201_187, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_202_034, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    '31ea3e3fe766c70536e296e04532095726ab507a35fc3e83d2bd1000284cc923',
+    '6da49c77d504189117107c5d590cab971c5dc9a5b9e5ac1530d57c04968c102c',
     'committed app.js raw SHA-256',
   );
   assertPortableGzip(gzip, repeatedGzip, applicationBytes, 'Node zlib level-9 app.js');
@@ -1525,7 +1525,8 @@ test('080 Documentation: every library pack.md and member README renders as elem
   }
   // Arrange: each document's text after its metadata header, as the reads supply it.
   const header = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/;
-  const library = path.join(ROOT, 'library', 'packs');
+  // This repository's catalog, at its packs_path.
+  const library = path.join(ROOT, 'packs');
   const packs = fs.readdirSync(library).filter((name) => fs.existsSync(path.join(library, name, 'pack.md'))).sort();
   const documents = packs.flatMap((name) => {
     const skills = path.join(library, name, 'skills');

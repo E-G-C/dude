@@ -1,8 +1,35 @@
 #!/usr/bin/env node
 // @ts-check
 /**
- * dude-compose — install / remove optional capability packs from the local
- * pack catalog (`library/packs/<name>/`) into a bundle's `.github/`.
+ * dude-compose — install / remove optional capability packs from a pack
+ * catalog (`<catalog>/<name>/`) into a bundle's `.github/`.
+ *
+ * The catalog is a folder relative to a repository root: the bundle manifest's
+ * optional `packs_path`, or `packs` when the manifest has none. `--packs-path`
+ * replaces it for one invocation and is never saved. The same relative path is
+ * applied beneath every built-in root a catalog is read from: this bundle or its
+ * configured upstream. Catalog-dependent commands (`list`, `add`, `refresh`,
+ * `verify` and their previews) refuse an invalid or unreadable setting before
+ * they read a catalog, even when they read a custom source; `status` and
+ * `remove` never read it.
+ *
+ * A custom source (`--source` for `list`, `add`, and `refresh`) is read as
+ * given, never with the catalog folder appended: a local folder in place, or a
+ * repository's root or the folder a GitHub folder URL
+ * (`https://github.com/<owner>/<repo>/tree/<ref>/<folder>`) names. An explicit
+ * `--packs-path` names a folder below it instead, and an explicit `--ref`
+ * replaces the URL's ref. The location holds one pack, whose `pack.md` names it,
+ * or direct pack folders; its own configuration is never read. A pack added or
+ * refreshed from it records the full location, marked `custom: true`.
+ *
+ * A refresh without `--source` reads a pack marked custom from its recorded
+ * location alone, with an explicit `--ref` or `--packs-path` replacing the
+ * recorded ref or folder for that call; a location that cannot supply the pack
+ * is a refusal that names it, never a reason to take a same-named pack from a
+ * catalog. An unmarked pack refreshes from the catalog, whatever location it
+ * records. The programmatic calls read an explicit `source` as a built-in root
+ * unless their caller says `custom`, so a caller pinned to a previewed commit
+ * keeps its intent.
  *
  * This is core engine plumbing (the "lego baseplate"): it copies a pack's
  * `dude-pack-<name>-*` artifacts into `.github/`, records the install in
@@ -25,7 +52,7 @@
  * A read GitHub refused for a rate limit or a rejected access says so in its
  * failure's `reason`.
  *
- * Dependency-free ESM. Targets Node >= 20. Run `node compose.mjs --help`.
+ * Dependency-free ESM. Targets Node >= 24. Run `node compose.mjs --help`.
  *
  * Commands:
  *   list                 available packs (local catalog, or fetched from the
@@ -36,19 +63,30 @@
  *   remove <name>        uninstall pack <name> (delete what was installed)
  *   refresh <name>       update an installed pack's .github/ projection from its
  *                        current authoritative source in one transaction
- *   verify               temp-install + lint every catalog pack (source lint)
+ *   verify               temp-install + lint every local catalog pack (source lint)
  *
  * Flags:
- *   --root <dir>      bundle root (default: cwd). `.github` lives at <root>/.github
- *   --library <dir>   pack catalog dir (default: <root>/library/packs)
- *   --source <repo>   upstream source for add/list/refresh (default: the
- *                     bundle manifest's source_repo). An explicit source is
- *                     exclusive: the local catalog is skipped, and nothing else
- *                     is tried if it lacks the pack or cannot be fetched
- *   --ref <ref>       upstream ref for source resolution (default: manifest / main)
- *   --no-fetch        never fetch; require the pack in the local catalog
- *   --json            machine-readable output
- *   --force           overwrite existing destination files on add
+ *   --root <dir>        bundle root (default: cwd). `.github` lives at <root>/.github
+ *   --packs-path <path> catalog folder relative to a repository root, for this
+ *                       invocation only (default: the manifest's packs_path,
+ *                       else `packs`); for a custom source, or a custom pack's
+ *                       recorded location, the folder to read below that
+ *                       local folder or repository's root.
+ *                       list, add, refresh, and verify only
+ *   --library <dir>     local catalog directory, read as given in place of
+ *                       <root>/<catalog folder>; ignored with an explicit source
+ *                       and for a custom pack's refresh
+ *   --source <loc>      list, add, and refresh: a custom source, a folder or
+ *                       repository URL read as given (see above). An explicit
+ *                       source is exclusive: the local catalog is skipped,
+ *                       and nothing else is tried if it lacks the folder or
+ *                       the pack, or cannot be fetched
+ *   --ref <ref>         ref for source resolution (default: a folder URL's
+ *                       ref, a custom pack's recorded ref, the manifest's for
+ *                       its upstream, else main)
+ *   --no-fetch          never fetch; read only a local catalog or folder
+ *   --json              machine-readable output
+ *   --force             overwrite existing destination files on add
  *
  * Exit codes: 0 ok, 1 usage error, 2 operation error.
  */
@@ -67,6 +105,7 @@ import {
   serializeProfileDocument,
 } from '../dude-engine/lib/profile.mjs';
 import { parsePackManifestMetadata, parseRequiredTools, USE_CASE_ID_RE } from '../dude-engine/lib/pack-manifest.mjs';
+import { normalizePacksPath, readProjectPacksPath, resolvePackCatalog } from '../dude-engine/lib/pack-catalog.mjs';
 import { normalizePath } from '../dude-engine/lib/text.mjs';
 import {
   WORKSPACE_PATHS,
@@ -102,7 +141,8 @@ const PREVIEW_KINDS = Object.freeze({
 
 /** @typedef {{ kind: string, srcAbs: string, destRel: string, name: string }} PackArtifact */
 /** @typedef {{ artifact: PackArtifact, destRel: string, stagedAbs: string }} StagedArtifact */
-/** @typedef {{ type: 'local', location: string } | { type: 'remote', repository: string, requested_ref: string, resolved_commit: string | null }} SourceIdentity */
+/** A pack's recorded install source: built-in (unmarked) or custom (`custom: true`). @typedef {import('../dude-engine/lib/profile.mjs').ProfileSource} SourceIdentity */
+/** One pack at a custom location, or a folder of direct pack folders. @typedef {'pack' | 'catalog'} Layout */
 /** @typedef {{ files: string[], source: SourceIdentity }} ProfileEntry */
 /** @typedef {{ installed: Record<string, ProfileEntry> }} Profile */
 /** Explicit GitHub API access a caller may pass; the command line never does. @typedef {import('../dude-engine/lib/github-content.mjs').GitHubAccess} GitHubAccess */
@@ -309,6 +349,76 @@ function writeProfileDocument(root, body) {
 /* ------------------------------------------------------------------ catalog */
 
 /**
+ * The catalog folder one catalog-dependent call selects, relative to whichever
+ * built-in root it is read beneath: `packsPath` for this call alone, else the
+ * project's `packs_path`, else `packs`. The project's setting is read and
+ * checked even when the call overrides it or reads a custom source, so an
+ * invalid or unreadable setting is refused rather than replaced. `explicitPath`
+ * is the call's own `packsPath` alone, the only folder a custom source is ever
+ * read below. Nothing here reads a catalog. An invalid `packsPath` is a usage
+ * error (code 1); a project setting that cannot be used is an operation error
+ * (code 2).
+ * @param {string} root
+ * @param {string | undefined} packsPath
+ * @returns {{ packsPath: string, explicitPath: string | undefined } | { code: 1 | 2, error: string }}
+ */
+function selectPacksPath(root, packsPath) {
+  /** @type {string | undefined} */
+  let override;
+  if (packsPath !== undefined) {
+    try {
+      override = normalizePacksPath(packsPath, 'packsPath');
+    } catch (error) {
+      return { code: 1, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+  try {
+    const configured = readProjectPacksPath(root);
+    return { packsPath: override ?? configured, explicitPath: override };
+  } catch (error) {
+    return { code: 2, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * The local catalog a call without an explicit source tries first: an explicit
+ * `library` directory, read as given, or the selected catalog folder beneath the
+ * bundle root. The latter is resolved with the shared path-safety checks, which
+ * refuse a symbolic link or a non-directory on the way to it rather than follow
+ * it. `where` names the searched location for a report; `sourceRoot` is the root
+ * the catalog folder was resolved beneath, which an explicit directory lacks.
+ * @param {string} root
+ * @param {string | undefined} library
+ * @param {string} packsPath the selected catalog folder
+ * @returns {{ dir: string, where: string, sourceRoot?: string } | { error: string }}
+ */
+function localCatalog(root, library, packsPath) {
+  if (library) return { dir: library, where: `at ${library}` };
+  try {
+    return { dir: resolvePackCatalog(root, packsPath), where: `in ${root} at ${packsPath}`, sourceRoot: path.resolve(root) };
+  } catch (error) {
+    return { error: `cannot read the pack catalog in ${root} at ${packsPath}: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
+/**
+ * The selected catalog folder beneath an explicit or configured local source
+ * folder, which is read in place from its real location. Below that root the
+ * shared path-safety checks apply, as for the bundle's own catalog.
+ * @param {string} folder
+ * @param {string} packsPath the selected catalog folder
+ * @returns {{ dir: string, sourceRoot: string } | { error: string }}
+ */
+function sourceFolderCatalog(folder, packsPath) {
+  try {
+    const sourceRoot = fs.realpathSync(folder);
+    return { dir: resolvePackCatalog(sourceRoot, packsPath), sourceRoot };
+  } catch (error) {
+    return { error: `cannot read the pack catalog in ${folder} at ${packsPath}: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
+/**
  * List available pack names in the catalog (dirs containing pack.md).
  * @param {string} libraryDir
  * @returns {string[]}
@@ -426,13 +536,246 @@ function reasonOf(failure) {
   return failure.reason ? { reason: failure.reason } : {};
 }
 
+/* ----------------------------------------------------------- custom sources */
+
+/**
+ * A catalog a call resolved, read in place or acquired. `dir` is the folder to
+ * enumerate: one pack (`layout: 'pack'`, only at a custom location) or direct
+ * pack folders. `sourceRoot` is the root `dir` lies beneath (absent for an
+ * explicit `library`), `packsPath` the selected catalog folder below a built-in
+ * root, and `sourceIdentity` the source a pack added from it records. An
+ * acquired copy carries the `dispose()` its caller must await once it has read it.
+ * @typedef {{ dir: string, origin: string, layout: Layout, sourceIdentity: SourceIdentity, sourceRoot?: string, packsPath?: string, dispose?: () => Promise<void> }} ResolvedCatalog
+ */
+
+/**
+ * A custom source's local folder, read in place from its real location: the
+ * folder itself, or with an explicit catalog path the folder that path names
+ * below it, resolved with the shared path-safety checks. Neither the project's
+ * catalog folder nor its default is ever appended. `display` names the location
+ * in a report.
+ * @param {string} source an existing folder
+ * @param {string | undefined} explicitPath
+ * @returns {{ dir: string, sourceRoot: string, display: string } | { error: string }}
+ */
+function customFolder(source, explicitPath) {
+  if (explicitPath === undefined) {
+    try {
+      const dir = fs.realpathSync(source);
+      return { dir, sourceRoot: dir, display: source };
+    } catch (error) {
+      return { error: `cannot read source ${source}: ${error instanceof Error ? error.message : String(error)}` };
+    }
+  }
+  const folder = sourceFolderCatalog(source, explicitPath);
+  if ('error' in folder) return folder;
+  if (!isDir(folder.dir)) return { error: `no pack catalog found in ${source} at ${explicitPath}` };
+  return { ...folder, display: `${source} at ${explicitPath}` };
+}
+
+/**
+ * Whether a custom location is one pack, holding its own `pack.md`, or a folder
+ * of direct pack folders. A built-in catalog is always the latter.
+ * @param {string} dir
+ * @returns {Layout}
+ */
+function customLayout(dir) {
+  return exists(path.join(dir, 'pack.md')) ? 'pack' : 'catalog';
+}
+
+/**
+ * Check that a custom location holding one pack holds the requested pack. Its
+ * pack.md must declare the name, which is the pack's only name there: the
+ * folder's own name is never used, and neither siblings nor parent are read.
+ * @param {string} dir
+ * @param {string} name
+ * @param {string} display
+ * @returns {string} the refusal, or '' when it is the requested pack
+ */
+function singlePackRefusal(dir, name, display) {
+  let declared;
+  try {
+    declared = frontmatterName(fs.readFileSync(path.join(dir, 'pack.md'), 'utf8'));
+  } catch (error) {
+    return `cannot read pack.md in source ${display}: ${error instanceof Error ? error.message : String(error)}`;
+  }
+  if (!declared) return `the pack in source ${display} must declare its name in pack.md`;
+  return declared === name ? '' : `pack "${name}" not found in source ${display}, which holds only pack "${declared}"`;
+}
+
+/**
+ * The remote a custom source names, once the call's explicit choices apply: an
+ * explicit `ref` wins over a GitHub folder URL's ref, else `main`; an explicit
+ * catalog path replaces the URL's folder; with neither folder, the repository
+ * root is read. A local path that is not an existing folder is refused as
+ * missing, never handed to Git as a guessed remote. The acquisition module reads
+ * the address; nothing is requested here.
+ * @param {string} source a source that is not an existing folder
+ * @param {string | undefined} ref
+ * @param {string | undefined} explicitPath
+ * @returns {Promise<{ acquisition: Awaited<ReturnType<typeof loadRemoteAcquisition>>, repository: string, ref: string, folder: string | null, display: string } | { error: string }>}
+ */
+async function customRemote(source, ref, explicitPath) {
+  let acquisition;
+  let named;
+  try {
+    acquisition = await loadRemoteAcquisition();
+    named = acquisition.readCustomRemote(source);
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+  if (!named) return { error: `source ${source} is not an existing folder` };
+  const selected = ref || named.ref || 'main';
+  const folder = explicitPath ?? named.folder;
+  return {
+    acquisition,
+    repository: named.repository,
+    ref: selected,
+    folder,
+    display: `${named.repository} @ ${selected}${folder === null ? '' : ` at ${folder}`}`,
+  };
+}
+
+/**
+ * `resolveSelectedPackDir` for a custom source, which is exclusive and read as
+ * given (see `customFolder` and `customRemote`). A location holding one pack
+ * must be the requested pack; otherwise the pack is its direct folder `name`.
+ * A missing location, name or pack is a refusal, never a reason to read
+ * anything else. A pack read from it records the full location, marked custom.
+ * @param {{ source: string, explicitPath?: string, name: string, fetch: boolean, ref?: string, trackedRef?: string, access?: GitHubAccess | null }} a
+ * @returns {Promise<{ packDir: string, origin: string, sourceIdentity: SourceIdentity, dispose?: () => Promise<void> } | { error: string, reason?: RefusalReason }>}
+ */
+async function resolveCustomPackDir({ source, explicitPath, name, fetch, ref, trackedRef, access }) {
+  if (isDir(source)) {
+    const located = customFolder(source, explicitPath);
+    if ('error' in located) return located;
+    const origin = `source ${located.display}`;
+    /** @type {SourceIdentity} */
+    const sourceIdentity = { type: 'local', location: located.dir, custom: true };
+    if (customLayout(located.dir) === 'pack') {
+      const refusal = singlePackRefusal(located.dir, name, located.display);
+      return refusal ? { error: refusal } : { packDir: located.dir, origin, sourceIdentity };
+    }
+    const packDir = path.join(located.dir, name);
+    if (isDir(packDir) && exists(path.join(packDir, 'pack.md'))) return { packDir, origin, sourceIdentity };
+    return { error: `pack "${name}" not found in source ${located.display}` };
+  }
+  const remote = await customRemote(source, ref, explicitPath);
+  if ('error' in remote) return remote;
+  if (fetch === false) {
+    // --no-fetch never authorizes reaching a remote, even an explicit one.
+    return { error: `pack "${name}" cannot be read from explicit source ${source}: --no-fetch does not fetch it` };
+  }
+  let acquired;
+  try {
+    acquired = await remote.acquisition.acquireRemotePack({
+      repository: remote.repository, ref: remote.ref, packsPath: remote.folder, custom: true, name, trackedRef, access,
+    });
+  } catch (error) {
+    return failedAcquisition(error);
+  }
+  const resolved = { packDir: acquired.packDir, origin: remote.display, sourceIdentity: acquired.sourceIdentity, dispose: acquired.dispose };
+  const refusal = acquired.layout === 'pack' ? singlePackRefusal(acquired.packDir, name, remote.display) : '';
+  if (!refusal) return resolved;
+  const released = await releaseResolved(resolved);
+  return { error: released ? `${refusal}; ${released}` : refusal };
+}
+
+/**
+ * `resolveSelectedCatalogDir` for a custom source, read as given and exclusive:
+ * `dir` is the location itself.
+ * @param {{ source: string, explicitPath?: string, fetch: boolean, ref?: string, access?: GitHubAccess | null }} a
+ * @returns {Promise<ResolvedCatalog | { error: string, reason?: RefusalReason }>}
+ */
+async function resolveCustomCatalogDir({ source, explicitPath, fetch, ref, access }) {
+  if (isDir(source)) {
+    const located = customFolder(source, explicitPath);
+    if ('error' in located) return located;
+    return {
+      dir: located.dir,
+      origin: `source ${located.display}`,
+      sourceRoot: located.sourceRoot,
+      layout: customLayout(located.dir),
+      sourceIdentity: { type: 'local', location: located.dir, custom: true },
+    };
+  }
+  const remote = await customRemote(source, ref, explicitPath);
+  if ('error' in remote) return remote;
+  if (fetch === false) {
+    // --no-fetch never authorizes reaching a remote, even an explicit one.
+    return { error: `explicit source ${source} cannot be listed: --no-fetch does not fetch it` };
+  }
+  try {
+    const acquired = await remote.acquisition.acquireRemoteCatalog({
+      repository: remote.repository, ref: remote.ref, packsPath: remote.folder, custom: true, access,
+    });
+    return {
+      dir: acquired.catalogDir,
+      origin: remote.display,
+      sourceRoot: acquired.sourceRoot,
+      layout: acquired.layout,
+      sourceIdentity: acquired.sourceIdentity,
+      dispose: acquired.dispose,
+    };
+  } catch (error) {
+    return failedAcquisition(error);
+  }
+}
+
+/**
+ * The read a refresh makes for a pack marked custom when its caller names no
+ * source: the full location its record names, never a catalog. A folder is
+ * read in place, and a repository at its recorded folder (the root when it
+ * names none) and tracked ref, never at the commit it last resolved. The call's
+ * explicit `ref` and catalog path replace the recorded ones for this read, as
+ * they would beside that location given as `--source`. `where` names the
+ * location in a refusal, and `refusal` says why it cannot be read at all: a
+ * recorded folder that is gone is missing, never handed to Git as a guessed
+ * remote, and `--no-fetch` never reaches a remote.
+ * @param {SourceIdentity} recorded a source marked custom
+ * @param {{ ref?: string, explicitPath?: string, fetch: boolean }} call
+ * @returns {{ source: string, ref?: string, explicitPath?: string, where: string, refusal: string }}
+ */
+function recordedCustomRead(recorded, { ref, explicitPath, fetch }) {
+  if (recorded.type === 'local') {
+    return {
+      source: recorded.location,
+      explicitPath,
+      where: explicitPath === undefined ? recorded.location : `${recorded.location} at ${explicitPath}`,
+      refusal: isDir(recorded.location) ? '' : 'it is not an existing folder',
+    };
+  }
+  const selected = ref || recorded.requested_ref;
+  const folder = explicitPath ?? recorded.folder;
+  return {
+    source: recorded.repository,
+    ref: selected,
+    explicitPath: folder,
+    where: `${recorded.repository} @ ${selected}${folder === undefined ? '' : ` at ${folder}`}`,
+    refusal: fetch === false ? '--no-fetch does not fetch it' : '',
+  };
+}
+
+/* ---------------------------------------------------------------- resolving */
+
 /**
  * Resolve a pack's source directory. An explicit `source` is exclusive: only
  * that root and ref are consulted, so the local catalog never preempts it, and
- * nothing else is tried when it lacks the pack or cannot be fetched. Without
- * one, prefer the local catalog, then fall back to the bundle's configured
- * upstream source, so a pack can be installed even when `library/packs/` is not
- * vendored locally.
+ * nothing else is tried when it lacks the catalog or the pack, or cannot be
+ * fetched. Without one, prefer the local catalog, then fall back to the
+ * bundle's configured upstream source, so a pack can be installed even when the
+ * catalog is not vendored locally. `--no-fetch` (`fetch: false`) never reaches
+ * a remote, explicit or configured.
+ *
+ * Every built-in root is read at the same catalog folder: `packsPath` for this
+ * call, else the project's `packs_path`, else `packs` (see `selectPacksPath`).
+ * An explicit `library` replaces only the local candidate. Without `custom`, an
+ * explicit `source` is such a built-in root, as a caller pinned to the upstream
+ * at a previewed commit reads it. A `custom` source is read as given instead
+ * (see `resolveCustomPackDir`), and needs one. A missing catalog is reported
+ * with the source and folder that were searched, never answered from another
+ * folder. `trackedRef` is the ref a remote's record tracks when `ref` pins the
+ * read to another, such as a previewed commit.
  *
  * A local folder is read in place. A remote source is acquired anew for this
  * call, at one resolved commit, into a temporary folder that the caller must
@@ -440,21 +783,47 @@ function reasonOf(failure) {
  * nothing to release: its error is returned as it was reported, including one
  * that names material it had to keep, with the reason GitHub refused it, if any.
  * Explicit `access` reaches only a GitHub source's API requests.
- * @param {{ root: string, library: string, name: string, fetch: boolean, source?: string, ref?: string, access?: GitHubAccess | null }} a
+ * @param {{ root: string, library?: string, packsPath?: string, name: string, fetch: boolean, source?: string, ref?: string, custom?: boolean, trackedRef?: string, access?: GitHubAccess | null }} a
  * @returns {Promise<{ packDir: string, origin: string, sourceIdentity: SourceIdentity, dispose?: () => Promise<void> } | { error: string, reason?: RefusalReason }>}
  */
-async function resolvePackDir({ root, library, name, fetch, source, ref, access }) {
+async function resolvePackDir(a) {
+  const selection = selectPacksPath(a.root, a.packsPath);
+  if ('error' in selection) return { error: selection.error };
+  return resolveSelectedPackDir({ ...a, packsPath: selection.packsPath, explicitPath: selection.explicitPath });
+}
+
+/**
+ * `resolvePackDir` at a catalog folder the caller has already selected.
+ * `explicitPath` is the call's own catalog path alone (see `selectPacksPath`).
+ * @param {{ root: string, library?: string, packsPath: string, explicitPath?: string, name: string, fetch: boolean, source?: string, ref?: string, custom?: boolean, trackedRef?: string, access?: GitHubAccess | null }} a
+ * @returns {Promise<{ packDir: string, origin: string, sourceIdentity: SourceIdentity, dispose?: () => Promise<void> } | { error: string, reason?: RefusalReason }>}
+ */
+async function resolveSelectedPackDir({ root, library, packsPath, explicitPath, name, fetch, source, ref, custom, trackedRef, access }) {
+  if (custom) {
+    return source
+      ? resolveCustomPackDir({ source, explicitPath, name, fetch, ref, trackedRef, access })
+      : { error: 'a custom source needs an explicit location' };
+  }
+  /** @type {{ dir: string, where: string } | null} */
+  let local = null;
   if (!source) {
-    const localDir = path.join(library, name);
-    if (isDir(localDir) && exists(path.join(localDir, 'pack.md'))) {
-      return {
-        packDir: localDir,
-        origin: 'local',
-        sourceIdentity: { type: 'local', location: fs.realpathSync(library) },
-      };
-    }
-    if (fetch === false) {
-      return { error: `pack not found in catalog: ${rel(localDir)}` };
+    const candidate = localCatalog(root, library, packsPath);
+    if ('error' in candidate) return { error: candidate.error };
+    local = candidate;
+    if (isDir(local.dir)) {
+      const localDir = path.join(local.dir, name);
+      if (isDir(localDir) && exists(path.join(localDir, 'pack.md'))) {
+        return {
+          packDir: localDir,
+          origin: 'local',
+          sourceIdentity: { type: 'local', location: fs.realpathSync(local.dir) },
+        };
+      }
+      if (fetch === false) {
+        return { error: `pack not found in catalog: ${rel(localDir)}` };
+      }
+    } else if (fetch === false) {
+      return { error: `no pack catalog found ${local.where}; --no-fetch does not read the upstream source` };
     }
   } else if (fetch === false && !isDir(source)) {
     // --no-fetch never authorizes reaching a remote, even an explicit one.
@@ -470,21 +839,27 @@ async function resolvePackDir({ root, library, name, fetch, source, ref, access 
     }
   }
   if (!src) {
+    const searched = local && !isDir(local.dir)
+      ? `no pack catalog found ${local.where}`
+      : `pack "${name}" is not in the local catalog ${local?.where ?? ''}`;
     return {
-      error: `pack "${name}" is not in the local catalog and no upstream source is configured (seed ${WORKSPACE_PATHS.BUNDLE_MANIFEST} or pass --source)`,
+      error: `${searched} and no upstream source is configured (seed ${WORKSPACE_PATHS.BUNDLE_MANIFEST} or pass --source)`,
     };
   }
   if (!sref) sref = 'main';
   if (isDir(src)) {
-    const packDir = path.join(src, 'library', 'packs', name);
+    const folder = sourceFolderCatalog(src, packsPath);
+    if ('error' in folder) return { error: folder.error };
+    if (!isDir(folder.dir)) return { error: `no pack catalog found in ${src} at ${packsPath}` };
+    const packDir = path.join(folder.dir, name);
     if (isDir(packDir) && exists(path.join(packDir, 'pack.md'))) {
-      return { packDir, origin: `source ${src}`, sourceIdentity: { type: 'local', location: fs.realpathSync(src) } };
+      return { packDir, origin: `source ${src}`, sourceIdentity: { type: 'local', location: folder.sourceRoot } };
     }
-    return { error: `pack "${name}" not found in source ${src}` };
+    return { error: `pack "${name}" not found in source ${src} at ${packsPath}` };
   }
   try {
     const { acquireRemotePack } = await loadRemoteAcquisition();
-    const acquired = await acquireRemotePack({ repository: src, ref: sref, name, access });
+    const acquired = await acquireRemotePack({ repository: src, ref: sref, name, packsPath, trackedRef, access });
     return {
       packDir: acquired.packDir,
       origin: `${src} @ ${sref}`,
@@ -500,21 +875,73 @@ async function resolvePackDir({ root, library, name, fetch, source, ref, access 
  * Resolve the catalog directory to enumerate for `list`. An explicit `source`
  * is exclusive: the local catalog is skipped, and a fetch or missing-catalog
  * failure is returned to the caller rather than answered from anywhere else.
- * Without one, prefer a local `library/packs/` when the repo vendors one;
- * otherwise (a released core ships no local catalog) fall back to the bundle's
- * configured upstream source so `list` can still show installable packs.
+ * Without one, prefer the local catalog when the bundle vendors one; otherwise
+ * (a released core ships no catalog) fall back to the bundle's configured
+ * upstream source so `list` can still show installable packs. A catalog that no
+ * permitted read finds is reported with the source and folder searched, never
+ * answered as an empty list; an existing empty catalog is an empty list.
+ *
+ * Every built-in root is read at the same catalog folder, selected as
+ * `resolvePackDir` selects it, and an explicit `library` replaces only the
+ * local candidate. Except for that explicit directory, the answer names the
+ * root the catalog was resolved beneath as `sourceRoot`, with the selected
+ * `packsPath`: the bundle root, a local source folder's real location, a
+ * clone's checkout, or a GitHub acquisition's temporary root. `dir` is that
+ * folder beneath it. A `custom` source is read as given (see `resolvePackDir`):
+ * `dir` is the location itself, one pack or a folder of packs, beneath its
+ * `sourceRoot`. Every answer says which (`layout`) and carries the
+ * `sourceIdentity` a pack added from it records, so a caller can enumerate it
+ * with `listResolvedCatalog`, and match it, without reading it again.
  *
  * A remote catalog is acquired anew for this call into a temporary folder that
  * the caller must release with `dispose()` once it has read the catalog. A failed
  * acquisition answers its error and the reason GitHub refused it, if any.
  * Explicit `access` reaches only a GitHub source's API requests.
- * @param {{ root: string, library: string, fetch: boolean, source?: string, ref?: string, access?: GitHubAccess | null }} a
- * @returns {Promise<{ dir: string, origin: string, dispose?: () => Promise<void> } | { error: string, reason?: RefusalReason }>}
+ * @param {{ root: string, library?: string, packsPath?: string, fetch: boolean, source?: string, ref?: string, custom?: boolean, access?: GitHubAccess | null }} a
+ * @returns {Promise<ResolvedCatalog | { error: string, reason?: RefusalReason }>}
  */
-async function resolveCatalogDir({ root, library, fetch, source, ref, access }) {
+async function resolveCatalogDir(a) {
+  const selection = selectPacksPath(a.root, a.packsPath);
+  if ('error' in selection) return { error: selection.error };
+  return resolveSelectedCatalogDir({ ...a, packsPath: selection.packsPath, explicitPath: selection.explicitPath });
+}
+
+/**
+ * `resolveCatalogDir` at a catalog folder the caller has already selected.
+ * `explicitPath` is the call's own catalog path alone (see `selectPacksPath`).
+ * @param {{ root: string, library?: string, packsPath: string, explicitPath?: string, fetch: boolean, source?: string, ref?: string, custom?: boolean, access?: GitHubAccess | null }} a
+ * @returns {Promise<ResolvedCatalog | { error: string, reason?: RefusalReason }>}
+ */
+async function resolveSelectedCatalogDir({ root, library, packsPath, explicitPath, fetch, source, ref, custom, access }) {
+  if (custom) {
+    return source
+      ? resolveCustomCatalogDir({ source, explicitPath, fetch, ref, access })
+      : { error: 'a custom source needs an explicit location' };
+  }
+  /** @type {{ dir: string, where: string } | null} */
+  let local = null;
   if (!source) {
-    if (isDir(library)) return { dir: library, origin: 'local' };
-    if (fetch === false) return { dir: library, origin: 'local' };
+    const candidate = localCatalog(root, library, packsPath);
+    if ('error' in candidate) return { error: candidate.error };
+    local = candidate;
+    if (isDir(candidate.dir)) {
+      let location;
+      try {
+        location = fs.realpathSync(candidate.dir);
+      } catch (error) {
+        return { error: `cannot read the pack catalog ${candidate.where}: ${error instanceof Error ? error.message : String(error)}` };
+      }
+      return {
+        dir: candidate.dir,
+        origin: 'local',
+        layout: 'catalog',
+        sourceIdentity: { type: 'local', location },
+        ...(candidate.sourceRoot ? { sourceRoot: candidate.sourceRoot, packsPath } : {}),
+      };
+    }
+    if (fetch === false) {
+      return { error: `no pack catalog found ${candidate.where}; --no-fetch does not read the upstream source` };
+    }
   } else if (fetch === false && !isDir(source)) {
     // --no-fetch never authorizes reaching a remote, even an explicit one.
     return { error: `explicit source ${source} cannot be listed: --no-fetch does not fetch it` };
@@ -528,17 +955,37 @@ async function resolveCatalogDir({ root, library, fetch, source, ref, access }) 
       if (!sref) sref = man.source_ref;
     }
   }
-  if (!src) return { dir: library, origin: 'local' };
+  if (!src) {
+    return {
+      error: `no pack catalog found ${local?.where ?? ''} and no upstream source is configured (seed ${WORKSPACE_PATHS.BUNDLE_MANIFEST} or pass --source)`,
+    };
+  }
   if (!sref) sref = 'main';
   if (isDir(src)) {
-    const catalog = path.join(src, 'library', 'packs');
-    if (isDir(catalog)) return { dir: catalog, origin: `source ${src}` };
-    return { error: `no pack catalog found in ${src}` };
+    const folder = sourceFolderCatalog(src, packsPath);
+    if ('error' in folder) return { error: folder.error };
+    if (!isDir(folder.dir)) return { error: `no pack catalog found in ${src} at ${packsPath}` };
+    return {
+      dir: folder.dir,
+      origin: `source ${src}`,
+      sourceRoot: folder.sourceRoot,
+      packsPath,
+      layout: 'catalog',
+      sourceIdentity: { type: 'local', location: folder.sourceRoot },
+    };
   }
   try {
     const { acquireRemoteCatalog } = await loadRemoteAcquisition();
-    const acquired = await acquireRemoteCatalog({ repository: src, ref: sref, access });
-    return { dir: acquired.catalogDir, origin: `${src} @ ${sref}`, dispose: acquired.dispose };
+    const acquired = await acquireRemoteCatalog({ repository: src, ref: sref, packsPath, access });
+    return {
+      dir: acquired.catalogDir,
+      origin: `${src} @ ${sref}`,
+      sourceRoot: acquired.sourceRoot,
+      packsPath,
+      layout: 'catalog',
+      sourceIdentity: acquired.sourceIdentity,
+      dispose: acquired.dispose,
+    };
   } catch (error) {
     return failedAcquisition(error);
   }
@@ -634,22 +1081,31 @@ function artifactInNamespace(artifact, packName) {
  * The returned `manifest` is the pack's `pack.md` text, for a caller that reads
  * more of it after that copy is gone. Explicit `access` reaches only a GitHub
  * source's API requests, and a failed acquisition keeps its refusal reason.
- * @param {{ root: string, library: string, name: string, projection: any, stagePrefix: string, fetch?: boolean, source?: string, ref?: string, access?: GitHubAccess | null, validateDiscoveryMetadata?: boolean }} args
+ * `packsPath` is the catalog folder the caller already selected, and
+ * `explicitPath`, `custom` and `trackedRef` are as `resolveSelectedPackDir`
+ * reads them.
+ * @param {{ root: string, library?: string, packsPath: string, explicitPath?: string, name: string, projection: any, stagePrefix: string, fetch?: boolean, source?: string, ref?: string, custom?: boolean, trackedRef?: string, access?: GitHubAccess | null, validateDiscoveryMetadata?: boolean }} args
  * @returns {Promise<{ origin: string, sourceIdentity: SourceIdentity, staged: StagedArtifact[], stageRoot: string, manifest: string } | { error: string, reason?: RefusalReason }>}
  */
 async function stagePackFromSource({
   root,
   library,
+  packsPath,
+  explicitPath,
   name,
   projection,
   stagePrefix,
   fetch = true,
   source,
   ref,
+  custom,
+  trackedRef,
   access,
   validateDiscoveryMetadata = true,
 }) {
-  const resolved = await resolvePackDir({ root, library, name, fetch, source, ref, access });
+  const resolved = await resolveSelectedPackDir({
+    root, library, packsPath, explicitPath, name, fetch, source, ref, custom, trackedRef, access,
+  });
   if ('error' in resolved) {
     return { error: resolved.error, ...reasonOf(resolved) };
   }
@@ -759,26 +1215,35 @@ function stageResolvedPack({ packDir, origin, sourceIdentity }, { name, projecti
 }
 
 /**
- * Prepare an add up to its first write: the name, the projection dependencies,
- * the profile that authorizes it, the hyphen-prefix guard, and the staged pack.
- * `cmdAdd` and `cmdPreviewAdd` share it, so a preview resolves, stages, and
- * checks what its add would. The caller owns a returned `stageRoot`.
- * @param {{ root: string, library: string, name: string, fetch?: boolean, source?: string, ref?: string, access?: GitHubAccess | null, validateDiscoveryMetadata?: boolean }} args
+ * Prepare an add up to its first write: the name, the catalog folder, the
+ * projection dependencies, the profile that authorizes it, the hyphen-prefix
+ * guard, and the staged pack. `cmdAdd` and `cmdPreviewAdd` share it, so a
+ * preview resolves, stages, and checks what its add would, at the same catalog
+ * folder. The caller owns a returned `stageRoot`. A `custom` source is read as
+ * given, and the staged source records that full location, marked custom;
+ * `trackedRef` is the ref that record tracks when `ref` pins the read to a
+ * previewed commit (see `resolvePackDir`).
+ * @param {{ root: string, library?: string, packsPath?: string, name: string, fetch?: boolean, source?: string, ref?: string, custom?: boolean, trackedRef?: string, access?: GitHubAccess | null, validateDiscoveryMetadata?: boolean }} args
  * @returns {Promise<{ ok: boolean, code: number, mutation?: 'none', result?: any, error?: string, reason?: RefusalReason }>}
  */
 async function prepareAdd({
   root,
   library,
+  packsPath,
   name,
   fetch = true,
   source,
   ref,
+  custom,
+  trackedRef,
   access,
   validateDiscoveryMetadata = true,
 }) {
   if (!PACK_NAME_RE.test(name)) {
     return { ok: false, code: 1, mutation: 'none', error: `invalid pack name: ${name}` };
   }
+  const selection = selectPacksPath(root, packsPath);
+  if ('error' in selection) return { ok: false, code: selection.code, mutation: 'none', error: selection.error };
   let projection;
   try {
     projection = await loadProjectionDependencies(root);
@@ -810,12 +1275,16 @@ async function prepareAdd({
   const stagedResult = await stagePackFromSource({
     root,
     library,
+    packsPath: selection.packsPath,
+    explicitPath: selection.explicitPath,
     name,
     projection,
     stagePrefix: path.join(os.tmpdir(), `dude-compose-add-${name}-`),
     fetch,
     source,
     ref,
+    custom,
+    trackedRef,
     access,
     validateDiscoveryMetadata,
   });
@@ -873,18 +1342,22 @@ function addTargets({ root, name, profile, staged, force }) {
  * Install one pack as one transaction. An optional async `beforeWrite` is
  * awaited after staging and before the final recheck and writes; any answer
  * other than `true` writes nothing. Explicit `access` is used only while the pack
- * is acquired, which ends before `beforeWrite` is asked.
- * @param {{ root: string, library: string, name: string, force: boolean, fetch?: boolean, source?: string, ref?: string, access?: GitHubAccess | null, validateDiscoveryMetadata?: boolean, beforeWrite?: () => Promise<boolean> }} args
+ * is acquired, which ends before `beforeWrite` is asked. A `custom` source and
+ * `trackedRef` are as `prepareAdd` reads them.
+ * @param {{ root: string, library?: string, packsPath?: string, name: string, force: boolean, fetch?: boolean, source?: string, ref?: string, custom?: boolean, trackedRef?: string, access?: GitHubAccess | null, validateDiscoveryMetadata?: boolean, beforeWrite?: () => Promise<boolean> }} args
  * @returns {Promise<{ ok: boolean, code: number, mutation?: 'none' | 'restored' | 'uncertain', result?: any, error?: string, reason?: RefusalReason }>}
  */
 async function cmdAdd({
   root,
   library,
+  packsPath,
   name,
   force,
   fetch = true,
   source,
   ref,
+  custom,
+  trackedRef,
   access,
   validateDiscoveryMetadata = true,
   beforeWrite,
@@ -892,7 +1365,9 @@ async function cmdAdd({
   /** @type {string | null} */
   let stageRoot = null;
   try {
-    const prepared = await prepareAdd({ root, library, name, fetch, source, ref, access, validateDiscoveryMetadata });
+    const prepared = await prepareAdd({
+      root, library, packsPath, name, fetch, source, ref, custom, trackedRef, access, validateDiscoveryMetadata,
+    });
     if (!prepared.ok || prepared.result.alreadyInstalled) return prepared;
     stageRoot = prepared.result.stageRoot;
     const { origin, sourceIdentity, staged, profile, authorizedProfileBytes, files } = prepared.result;
@@ -989,14 +1464,14 @@ async function cmdAdd({
  * Preview an add without writing: `cmdAdd`'s own preparation, profile recheck,
  * and destination checks, reported instead of applied. Conflicts and required
  * tools are reported rather than refused, and the stage is always removed.
- * @param {{ root: string, library: string, name: string, force?: boolean, fetch?: boolean, source?: string, ref?: string, access?: GitHubAccess | null }} args
+ * @param {{ root: string, library?: string, packsPath?: string, name: string, force?: boolean, fetch?: boolean, source?: string, ref?: string, custom?: boolean, trackedRef?: string, access?: GitHubAccess | null }} args
  * @returns {Promise<{ ok: boolean, code: number, mutation?: 'none', result?: any, error?: string, reason?: RefusalReason }>}
  */
-async function cmdPreviewAdd({ root, library, name, force = false, fetch = true, source, ref, access }) {
+async function cmdPreviewAdd({ root, library, packsPath, name, force = false, fetch = true, source, ref, custom, trackedRef, access }) {
   /** @type {string | null} */
   let stageRoot = null;
   try {
-    const prepared = await prepareAdd({ root, library, name, fetch, source, ref, access });
+    const prepared = await prepareAdd({ root, library, packsPath, name, fetch, source, ref, custom, trackedRef, access });
     if (!prepared.ok) return prepared;
     if (prepared.result.alreadyInstalled) {
       return { ok: false, code: 2, mutation: 'none', error: `pack "${name}" is already installed` };
@@ -1220,10 +1695,24 @@ function cmdRemove({ root, name }) {
 /**
  * Prepare an installed pack's ordinary refresh projection. The caller owns the
  * successful stage directory and either previews it or runs the transaction.
- * @param {{ root: string, library: string, name: string, fetch?: boolean, source?: string, ref?: string, access?: GitHubAccess | null }} args
+ * The catalog folder is selected once here, so a preview and its refresh read
+ * the same folder for the same inputs.
+ *
+ * Without an explicit `source`, the installed record chooses where to read. A
+ * pack marked custom is read from the full location its record names and
+ * nowhere else (see `recordedCustomRead`), so a same-named pack in a catalog is
+ * never taken; a location that cannot supply the pack is refused, naming that
+ * location, before anything is written. An unmarked pack is read from the
+ * catalog, local first and then the configured upstream, whatever location its
+ * record names. An explicit `source` replaces either: read as given when the
+ * caller says `custom`, as the command line's `--source` does, and otherwise as
+ * a built-in root. The new record names what was read. `trackedRef` is the ref
+ * a remote record tracks when `ref` pins the read to a previewed commit (see
+ * `resolvePackDir`).
+ * @param {{ root: string, library?: string, packsPath?: string, name: string, fetch?: boolean, source?: string, ref?: string, custom?: boolean, trackedRef?: string, access?: GitHubAccess | null }} args
  * @returns {Promise<{ ok: boolean, code: number, result?: any, error?: string, reason?: RefusalReason }>}
  */
-async function prepareRefresh({ root, library, name, fetch = true, source, ref, access }) {
+async function prepareRefresh({ root, library, packsPath, name, fetch = true, source, ref, custom, trackedRef, access }) {
   const currentProfilePath = profilePath(root);
   try {
     resolveMutationPath(root, WORKSPACE_PATHS.PROFILE);
@@ -1233,6 +1722,8 @@ async function prepareRefresh({ root, library, name, fetch = true, source, ref, 
   if (!PACK_NAME_RE.test(name)) {
     return { ok: false, code: 1, mutation: 'none', error: `invalid pack name: ${name}` };
   }
+  const selection = selectPacksPath(root, packsPath);
+  if ('error' in selection) return { ok: false, code: selection.code, mutation: 'none', error: selection.error };
 
   /** @type {Buffer | null} */
   let authorizedProfileBytes = null;
@@ -1268,6 +1759,18 @@ async function prepareRefresh({ root, library, name, fetch = true, source, ref, 
     }
   }
 
+  // Where this refresh reads: the caller's explicit source, else the location
+  // a custom record names, else the catalog.
+  let read = { source, ref, custom, explicitPath: selection.explicitPath };
+  /** @param {string} detail @returns {string} */
+  let unreadable = (detail) => detail;
+  if (!source && entry.source.custom === true) {
+    const recorded = recordedCustomRead(entry.source, { ref, explicitPath: selection.explicitPath, fetch });
+    unreadable = (detail) => `pack "${name}" could not be refreshed from its custom source ${recorded.where}: ${detail}`;
+    if (recorded.refusal) return { ok: false, code: 2, mutation: 'none', error: unreadable(recorded.refusal) };
+    read = { source: recorded.source, ref: recorded.ref, custom: true, explicitPath: recorded.explicitPath };
+  }
+
   let projection;
   try {
     projection = await loadProjectionDependencies(root);
@@ -1284,16 +1787,20 @@ async function prepareRefresh({ root, library, name, fetch = true, source, ref, 
     const stagedResult = await stagePackFromSource({
       root,
       library,
+      packsPath: selection.packsPath,
+      explicitPath: read.explicitPath,
       name,
       projection,
       stagePrefix: path.join(os.tmpdir(), `dude-compose-refresh-${name}-`),
       fetch,
-      source,
-      ref,
+      source: read.source,
+      ref: read.ref,
+      custom: read.custom,
+      trackedRef,
       access,
     });
     if ('error' in stagedResult) {
-      return { ok: false, code: 2, mutation: 'none', error: stagedResult.error, ...reasonOf(stagedResult) };
+      return { ok: false, code: 2, mutation: 'none', error: unreadable(stagedResult.error), ...reasonOf(stagedResult) };
     }
     stageRoot = stagedResult.stageRoot;
     const { sourceIdentity, staged } = stagedResult;
@@ -1435,7 +1942,7 @@ function reauthorizeRefresh(prepared) {
 /**
  * Return the ordinary refresh projection without writing pack artifacts or the
  * profile. The caller receives only the public preview shape.
- * @param {{ root: string, library: string, name: string, fetch?: boolean, source?: string, ref?: string, access?: GitHubAccess | null }} args
+ * @param {{ root: string, library?: string, packsPath?: string, name: string, fetch?: boolean, source?: string, ref?: string, custom?: boolean, trackedRef?: string, access?: GitHubAccess | null }} args
  */
 async function cmdPreviewRefresh(args) {
   const prepared = await prepareRefresh(args);
@@ -1466,7 +1973,7 @@ async function cmdPreviewRefresh(args) {
  * is awaited after staging and before the final recheck and writes; any answer
  * other than `true` writes nothing. Explicit `access` is used only while the pack
  * is acquired, which ends before `beforeWrite` is asked.
- * @param {{ root: string, library: string, name: string, fetch?: boolean, source?: string, ref?: string, access?: GitHubAccess | null, beforeWrite?: () => Promise<boolean> }} args
+ * @param {{ root: string, library?: string, packsPath?: string, name: string, fetch?: boolean, source?: string, ref?: string, custom?: boolean, trackedRef?: string, access?: GitHubAccess | null, beforeWrite?: () => Promise<boolean> }} args
  */
 async function cmdRefresh(args) {
   const prepared = await prepareRefresh(args);
@@ -1594,24 +2101,31 @@ async function cmdRefresh(args) {
  * List one catalog's packs with their installed flags, in catalog order.
  * Installed flags come from the profile read before the catalog; reading a
  * remote catalog can wait, so the list is refused if that profile changed
- * meanwhile rather than answered from a stale membership.
- * @param {{ root: string, library: string, fetch?: boolean, source?: string, ref?: string, useCase?: string }} args
+ * meanwhile rather than answered from a stale membership. A catalog that no
+ * permitted read finds is refused with the source and folder searched; an
+ * existing empty catalog lists no packs. A `custom` source is read as given
+ * (see `resolveCatalogDir`), and a location holding one pack lists that pack.
+ * @param {{ root: string, library?: string, packsPath?: string, fetch?: boolean, source?: string, ref?: string, custom?: boolean, useCase?: string }} args
  * @returns {Promise<{ ok: boolean, code: number, result?: any, error?: string }>}
  */
-async function cmdList({ root, library, fetch = true, source, ref, useCase }) {
+async function cmdList({ root, library, packsPath, fetch = true, source, ref, custom, useCase }) {
   if (useCase !== undefined && (typeof useCase !== 'string' || !USE_CASE_ID_RE.test(useCase))) {
     return { ok: false, code: 1, error: `invalid use case: ${JSON.stringify(useCase)}` };
   }
+  const selection = selectPacksPath(root, packsPath);
+  if ('error' in selection) return { ok: false, code: selection.code, error: selection.error };
   const loadedProfile = loadProfile(root);
   if ('error' in loadedProfile) return { ok: false, code: 2, error: loadedProfile.error };
   const { profile, bytes: profileBytes } = loadedProfile;
   const installedSet = new Set(Object.keys(profile.installed));
-  const cat = await resolveCatalogDir({ root, library, fetch, source, ref });
+  const cat = await resolveSelectedCatalogDir({
+    root, library, packsPath: selection.packsPath, explicitPath: selection.explicitPath, fetch, source, ref, custom,
+  });
   if ('error' in cat) return { ok: false, code: 2, error: cat.error };
   /** @type {{ packs: { name: string, installed: boolean, description: string, use_cases: string[] }[] } | { error: string }} */
   let listed;
   try {
-    listed = listCatalogPacks(cat.dir, installedSet);
+    listed = listResolvedPacks(cat, installedSet);
   } catch (error) {
     listed = { error: error instanceof Error ? error.message : String(error) };
   }
@@ -1665,6 +2179,60 @@ function listCatalogPacks(dir, installedSet) {
 }
 
 /**
+ * The packs of one resolved catalog: every direct pack of a folder of packs,
+ * or the one pack a custom location holds, named by its pack.md alone. Invalid
+ * metadata, or a single pack without a declared name, fails the whole list.
+ * @param {{ dir: string, origin: string, layout?: Layout }} catalog
+ * @param {Set<string>} installedSet
+ * @returns {{ packs: { name: string, installed: boolean, description: string, use_cases: string[] }[] } | { error: string }}
+ */
+function listResolvedPacks(catalog, installedSet) {
+  if (catalog.layout !== 'pack') return listCatalogPacks(catalog.dir, installedSet);
+  let metadata;
+  try {
+    metadata = parsePackManifestMetadata(fs.readFileSync(path.join(catalog.dir, 'pack.md'), 'utf8'));
+  } catch (error) {
+    return { error: `the pack in ${catalog.origin} has invalid metadata: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  if (!metadata.name) return { error: `the pack in ${catalog.origin} must declare its name in pack.md` };
+  return {
+    packs: [{
+      name: metadata.name,
+      installed: installedSet.has(metadata.name),
+      description: metadata.description,
+      use_cases: metadata.useCases,
+    }],
+  };
+}
+
+/**
+ * List a catalog `resolveCatalogDir` already resolved, built-in or custom, one
+ * pack or a folder of packs, without reading or acquiring it again: its packs
+ * with installed flags from the profile read now, in `cmdList`'s answer shape.
+ * The caller still releases an acquired catalog with its `dispose()`.
+ * @param {{ root: string, catalog: { dir: string, origin: string, layout?: Layout } }} args
+ * @returns {{ ok: boolean, code: number, result?: any, error?: string }}
+ */
+function listResolvedCatalog({ root, catalog }) {
+  const loadedProfile = loadProfile(root);
+  if ('error' in loadedProfile) return { ok: false, code: 2, error: loadedProfile.error };
+  const installedSet = new Set(Object.keys(loadedProfile.profile.installed));
+  /** @type {ReturnType<typeof listResolvedPacks>} */
+  let listed;
+  try {
+    listed = listResolvedPacks(catalog, installedSet);
+  } catch (error) {
+    listed = { error: error instanceof Error ? error.message : String(error) };
+  }
+  if ('error' in listed) return { ok: false, code: 2, error: listed.error };
+  return {
+    ok: true,
+    code: 0,
+    result: { packs: listed.packs, enabled_packs: [...installedSet].sort(), origin: catalog.origin },
+  };
+}
+
+/**
  * @param {{ root: string }} args
  * @returns {{ ok: boolean, code: number, result: any }}
  */
@@ -1687,39 +2255,73 @@ function cmdStatus({ root }) {
  * current bundle and running dude-lint against it. Reports per-pack warning /
  * failure / leftover counts. This is the pack-source lint integration: it
  * surfaces issues (stale handles, malformed frontmatter, removal leftovers)
- * that the core linter cannot see while a pack still lives under library/packs/.
- * @param {{ root: string, library: string }} a
+ * that the core linter cannot see while a pack still lives in the catalog.
+ *
+ * Only a local catalog is verified: the selected catalog folder beneath the
+ * root, or an explicit `library`. Each throwaway copy receives that catalog at
+ * the selected folder, beside the copied manifest, and installs from it there.
+ * A missing catalog fails rather than passing over zero packs; an existing
+ * empty catalog verifies none.
+ *
+ * An explicit `library` is copied from its real location, so a link to a
+ * catalog verifies as `list` and `add` read it; the selected folder beneath the
+ * root is still resolved without following a link. A link or other unsupported
+ * entry inside the copied bundle or catalog is refused as an operation error
+ * that fails the whole verify, since every pack's copy would meet it.
+ * @param {{ root: string, library?: string, packsPath?: string }} a
  * @returns {Promise<{ ok: boolean, code: number, result?: any, error?: string }>}
  */
-async function cmdVerify({ root, library }) {
+async function cmdVerify({ root, library, packsPath }) {
+  const selection = selectPacksPath(root, packsPath);
+  if ('error' in selection) return { ok: false, code: selection.code, error: selection.error };
   try {
     await loadProjectionDependencies(root);
   } catch (error) {
     return { ok: false, code: 2, error: error instanceof Error ? error.message : String(error) };
   }
+  const catalog = localCatalog(root, library, selection.packsPath);
+  if ('error' in catalog) return { ok: false, code: 2, error: catalog.error };
+  if (!isDir(catalog.dir)) {
+    return { ok: false, code: 2, error: `no pack catalog found ${catalog.where}; verify reads only a local catalog` };
+  }
+  let catalogDir = catalog.dir;
+  if (library) {
+    try {
+      catalogDir = fs.realpathSync(catalog.dir);
+    } catch (error) {
+      return { ok: false, code: 2, error: `cannot read the pack catalog ${catalog.where}: ${error instanceof Error ? error.message : String(error)}` };
+    }
+  }
   const lintPath = fileURLToPath(new URL('../dude-lint/lint.mjs', import.meta.url));
   const profile = profileVerificationDiagnostic(root);
-  const names = availablePacks(library);
+  const names = availablePacks(catalogDir);
   /** @type {{ name: string, warnings: number, failures: number, leftovers: number, error?: string }[]} */
   const verified = [];
 
   for (const name of names) {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `dude-verify-${name}-`));
     try {
-      for (const location of PACK_INSTALL_LOCATIONS) {
-        const srcAbs = path.join(root, ...location.split('/'));
-        if (isDir(srcAbs)) copyRecursive(srcAbs, path.join(tmp, ...location.split('/')));
+      try {
+        for (const location of PACK_INSTALL_LOCATIONS) {
+          const srcAbs = path.join(root, ...location.split('/'));
+          if (isDir(srcAbs)) copyRecursive(srcAbs, path.join(tmp, ...location.split('/')));
+        }
+        const metadataSource = path.join(root, ...WORKSPACE_PATHS.METADATA_DIR.split('/'));
+        if (isDir(metadataSource)) {
+          copyRecursive(metadataSource, path.join(tmp, ...WORKSPACE_PATHS.METADATA_DIR.split('/')));
+        }
+        copyRecursive(catalogDir, path.join(tmp, ...selection.packsPath.split('/')));
+      } catch (error) {
+        return {
+          ok: false,
+          code: 2,
+          error: `verify cannot copy the bundle and its catalog into a throwaway root: ${error instanceof Error ? error.message : String(error)}`,
+        };
       }
-      const metadataSource = path.join(root, ...WORKSPACE_PATHS.METADATA_DIR.split('/'));
-      if (isDir(metadataSource)) {
-        copyRecursive(metadataSource, path.join(tmp, ...WORKSPACE_PATHS.METADATA_DIR.split('/')));
-      }
-      const libSrc = path.join(root, 'library');
-      if (isDir(libSrc)) copyRecursive(libSrc, path.join(tmp, 'library'));
 
       const add = await cmdAdd({
         root: tmp,
-        library: path.join(tmp, 'library', 'packs'),
+        packsPath: selection.packsPath,
         name,
         force: false,
         fetch: false,
@@ -1771,24 +2373,40 @@ Usage:
   node compose.mjs add <name>           install a pack into .github/
   node compose.mjs remove <name>        uninstall a pack
   node compose.mjs refresh <name>       update an installed pack from its current source
-  node compose.mjs verify               temp-install + lint every catalog pack
+  node compose.mjs verify               temp-install + lint every local catalog pack
 
 Flags:
-  --root <dir>      bundle root (default: cwd)
-  --library <dir>   pack catalog (default: <root>/library/packs)
-  --source <repo>   exclusive source for add/list/refresh: skips the local catalog
-                    and never falls back (default: manifest)
-  --ref <ref>       upstream ref for source resolution (default: manifest / main)
-  --no-fetch        never fetch; require the pack in the local catalog
-  --json            machine-readable output
-  --dry-run         preview add, remove, or refresh without writing
-  --force           overwrite existing files on add
-  --use-case <id>   exact discovery filter for list
+  --root <dir>        bundle root (default: cwd)
+  --packs-path <path> catalog folder relative to a repository root, for list, add,
+                      refresh, and verify; this invocation only
+                      (default: the manifest's packs_path, else packs);
+                      for a custom --source or a custom pack's recorded
+                      location, a folder below that local folder or
+                      repository's root
+  --library <dir>     local catalog directory, in place of <root>/<catalog folder>
+  --source <loc>      list, add, refresh: a custom source read as given, never
+                      with the catalog folder appended: a folder or repository
+                      URL holding one pack or pack folders; a GitHub folder URL
+                      https://github.com/<owner>/<repo>/tree/<ref>/<folder>
+                      names a folder. Exclusive: skips the local catalog and
+                      never falls back. Without it, refresh reads a custom
+                      pack's recorded location, and any other pack from the
+                      catalog
+  --ref <ref>         ref for source resolution (default: a folder URL's or a
+                      custom pack's recorded ref, else manifest / main)
+  --no-fetch          never fetch; read only a local catalog or folder
+  --json              machine-readable output
+  --dry-run           preview add, remove, or refresh without writing
+  --force             overwrite existing files on add
+  --use-case <id>     exact discovery filter for list
 `;
+
+/** Commands that read a catalog, and so accept `--packs-path`. */
+const CATALOG_COMMANDS = Object.freeze(['list', 'add', 'refresh', 'verify']);
 
 /**
  * @param {string[]} argv
- * @returns {{ cmd?: string, name?: string, root: string, library?: string, json: boolean, force: boolean, dryRun: boolean, help: boolean, useCase?: string, useCaseSeen?: boolean, usageError?: string }}
+ * @returns {{ cmd?: string, name?: string, root: string, library?: string, packsPath?: string, json: boolean, force: boolean, dryRun: boolean, help: boolean, useCase?: string, useCaseSeen?: boolean, packsPathSeen?: boolean, usageError?: string }}
  */
 function parseArgs(argv) {
   /** @type {any} */
@@ -1806,6 +2424,26 @@ function parseArgs(argv) {
     else if (a === '--library') out.library = argv[++i];
     else if (a === '--source') out.source = argv[++i];
     else if (a === '--ref') out.ref = argv[++i];
+    else if (a === '--packs-path') {
+      const repeated = out.packsPathSeen === true;
+      out.packsPathSeen = true;
+      if (repeated) out.usageError ||= '--packs-path may be specified only once';
+      const value = argv[i + 1];
+      if (value === undefined || value.startsWith('-')) {
+        out.usageError ||= '--packs-path requires a path';
+      } else {
+        i += 1;
+        // Checked here, before any command reads the manifest or a catalog.
+        try {
+          out.packsPath = normalizePacksPath(value, '--packs-path');
+        } catch (error) {
+          out.usageError ||= error instanceof Error ? error.message : String(error);
+        }
+      }
+    } else if (a.startsWith('--packs-path=')) {
+      out.packsPathSeen = true;
+      out.usageError ||= '--packs-path requires a separate path';
+    }
     else if (a === '--use-case') {
       const repeated = out.useCaseSeen === true;
       out.useCaseSeen = true;
@@ -1832,6 +2470,9 @@ function parseArgs(argv) {
   if (out.dryRun && !['add', 'remove', 'refresh'].includes(out.cmd)) out.help = true;
   if (out.useCaseSeen && out.cmd !== 'list') {
     out.usageError ||= '--use-case is only supported by list';
+  }
+  if (out.packsPathSeen && !CATALOG_COMMANDS.includes(out.cmd)) {
+    out.usageError ||= '--packs-path is only supported by list, add, refresh, and verify';
   }
   return out;
 }
@@ -1891,6 +2532,7 @@ function report(r, json, useCase) {
     if (res.profile.status === 'invalid') {
       process.stdout.write(`[FAIL] invalid profile: ${(res.profile.conflicts ?? []).join('; ')}\n`);
     }
+    if (res.verified.length === 0) process.stdout.write('No packs available in the catalog.\n');
     for (const v of res.verified) {
       const bad = v.failures > 0 || v.leftovers > 0 || v.error;
       const detail = v.error
@@ -1919,7 +2561,13 @@ async function main() {
     process.exit(args.help ? 0 : 1);
   }
   const root = path.resolve(args.root);
-  const library = args.library ? path.resolve(args.library) : path.join(root, 'library', 'packs');
+  // An explicit --library replaces only the local candidate; without one, the
+  // selected catalog folder beneath the root is tried.
+  const library = args.library ? path.resolve(args.library) : undefined;
+  const { packsPath } = args;
+  // A --source on the command line is a custom source, read as given, for list,
+  // add, and refresh alike.
+  const custom = Boolean(args.source);
 
   /** @type {{ ok: boolean, code: number, result?: any, error?: string }} */
   let r;
@@ -1928,9 +2576,11 @@ async function main() {
       r = await cmdList({
         root,
         library,
+        packsPath,
         fetch: args.fetch,
         source: args.source,
         ref: args.ref,
+        custom,
         useCase: args.useCase,
       });
       break;
@@ -1941,7 +2591,9 @@ async function main() {
       if (!args.name) {
         r = { ok: false, code: 1, error: 'add requires a pack name' };
       } else {
-        const addArgs = { root, library, name: args.name, force: args.force, fetch: args.fetch, source: args.source, ref: args.ref };
+        const addArgs = {
+          root, library, packsPath, name: args.name, force: args.force, fetch: args.fetch, source: args.source, ref: args.ref, custom,
+        };
         r = args.dryRun ? await cmdPreviewAdd(addArgs) : await cmdAdd(addArgs);
       }
       break;
@@ -1956,13 +2608,14 @@ async function main() {
       if (!args.name) {
         r = { ok: false, code: 1, error: 'refresh requires a pack name' };
       } else {
-        r = args.dryRun
-          ? await cmdPreviewRefresh({ root, library, name: args.name, fetch: args.fetch, source: args.source, ref: args.ref })
-          : await cmdRefresh({ root, library, name: args.name, fetch: args.fetch, source: args.source, ref: args.ref });
+        const refreshArgs = {
+          root, library, packsPath, name: args.name, fetch: args.fetch, source: args.source, ref: args.ref, custom,
+        };
+        r = args.dryRun ? await cmdPreviewRefresh(refreshArgs) : await cmdRefresh(refreshArgs);
       }
       break;
     case 'verify':
-      r = await cmdVerify({ root, library });
+      r = await cmdVerify({ root, library, packsPath });
       break;
     default:
       r = { ok: false, code: 1, error: `unknown command: ${args.cmd}` };
@@ -2010,6 +2663,7 @@ export {
   packArtifacts,
   resolvePackDir,
   resolveCatalogDir,
+  listResolvedCatalog,
   readManifestSource,
   isMainModule,
 };

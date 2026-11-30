@@ -14,7 +14,7 @@ It is maintained by `dude-compose`. Do not hand-edit the `installed` map.
       ],
       "source": {
         "type": "local",
-        "location": "C:\\Work\\GitHubAppRepos\\copilot-worktrees\\dude\\e-g-c-potential-garbanzo\\library\\packs"
+        "location": "/Users/eg/work/AI/ghc-app/dude/packs"
       }
     },
     "authoring": {
@@ -30,7 +30,7 @@ It is maintained by `dude-compose`. Do not hand-edit the `installed` map.
       ],
       "source": {
         "type": "local",
-        "location": "/Users/eg/work/dude/library/packs"
+        "location": "/Users/eg/work/AI/ghc-app/dude/packs"
       }
     },
     "clearline": {
@@ -41,7 +41,7 @@ It is maintained by `dude-compose`. Do not hand-edit the `installed` map.
       ],
       "source": {
         "type": "local",
-        "location": "/Users/eg/work/dude/library/packs"
+        "location": "/Users/eg/work/AI/ghc-app/dude/packs"
       }
     },
     "coding": {
@@ -56,7 +56,7 @@ It is maintained by `dude-compose`. Do not hand-edit the `installed` map.
       ],
       "source": {
         "type": "local",
-        "location": "/Users/eg/work/dude/library/packs"
+        "location": "/Users/eg/work/AI/ghc-app/dude/packs"
       }
     },
     "design": {
@@ -66,7 +66,7 @@ It is maintained by `dude-compose`. Do not hand-edit the `installed` map.
       ],
       "source": {
         "type": "local",
-        "location": "/Users/eg/work/dude/library/packs"
+        "location": "/Users/eg/work/AI/ghc-app/dude/packs"
       }
     },
     "fluent-ui": {
@@ -75,7 +75,7 @@ It is maintained by `dude-compose`. Do not hand-edit the `installed` map.
       ],
       "source": {
         "type": "local",
-        "location": "/Users/eg/work/dude/library/packs"
+        "location": "/Users/eg/work/AI/ghc-app/dude/packs"
       }
     },
     "release": {
@@ -87,7 +87,7 @@ It is maintained by `dude-compose`. Do not hand-edit the `installed` map.
       ],
       "source": {
         "type": "local",
-        "location": "/Users/eg/work/dude/library/packs"
+        "location": "/Users/eg/work/AI/ghc-app/dude/packs"
       }
     },
     "rubber-duck": {
@@ -96,7 +96,7 @@ It is maintained by `dude-compose`. Do not hand-edit the `installed` map.
       ],
       "source": {
         "type": "local",
-        "location": "/Users/eg/work/dude/library/packs"
+        "location": "/Users/eg/work/AI/ghc-app/dude/packs"
       }
     },
     "shadcn": {
@@ -106,7 +106,7 @@ It is maintained by `dude-compose`. Do not hand-edit the `installed` map.
       ],
       "source": {
         "type": "local",
-        "location": "/Users/eg/work/AI/ghc-app/dude/library/packs"
+        "location": "/Users/eg/work/AI/ghc-app/dude/packs"
       }
     },
     "strata": {
@@ -117,7 +117,7 @@ It is maintained by `dude-compose`. Do not hand-edit the `installed` map.
       ],
       "source": {
         "type": "local",
-        "location": "/Users/eg/work/dude/library/packs"
+        "location": "/Users/eg/work/AI/ghc-app/dude/packs"
       }
     },
     "writing": {
@@ -127,7 +127,7 @@ It is maintained by `dude-compose`. Do not hand-edit the `installed` map.
       ],
       "source": {
         "type": "local",
-        "location": "C:\\Work\\GitHubAppRepos\\copilot-worktrees\\dude\\e-g-c-fluffy-potato\\library\\packs"
+        "location": "/Users/eg/work/AI/ghc-app/dude/packs"
       }
     }
   }

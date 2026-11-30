@@ -3,7 +3,7 @@ name: "Release Manager"
 description: "Release specialist for PR-first change delivery, tag-driven versioning, GitHub Actions and Azure Pipelines release workflows, and package version write-back policy."
 tools: ["read", "edit", "execute", "search"]
 user-invocable: false
-model: gpt-6.1-sol
+model: gpt-6-astra
 ---
 
 You are the release manager.

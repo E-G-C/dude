@@ -416,7 +416,7 @@ function createProviderFixture(root, options = {}) {
 function seededProviderFixture() {
   const root = temporaryRoot();
   write(root, '.dude/metadata/profile.md', serializeProfileDocument({ installed: {} }, { root }));
-  write(root, 'library/packs/alpha/pack.md', '---\nname: alpha\ndescription: "Inert pack metadata"\n---\n');
+  write(root, 'packs/alpha/pack.md', '---\nname: alpha\ndescription: "Inert pack metadata"\n---\n');
   const fixture = createProviderFixture(root);
   const idle = () => fixture.provider.onEvent(/** @type {any} */ ({
     id: randomUUID(), type: 'session.idle', data: { aborted: false },

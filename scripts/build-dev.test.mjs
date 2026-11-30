@@ -559,7 +559,7 @@ test('T011 published Canvas runtime is byte-identical to source while frontend a
   }
   assert.equal(
     sha256(fs.readFileSync(path.join(repoRoot, 'src/extensions/dude/ui/assets/app.js'))),
-    '31ea3e3fe766c70536e296e04532095726ab507a35fc3e83d2bd1000284cc923',
+    '6da49c77d504189117107c5d590cab971c5dc9a5b9e5ac1530d57c04968c102c',
   );
   assert.equal(has(repoRoot, '.github/extensions/dude/frontend'), false);
   assert.equal(has(repoRoot, '.github/extensions/dude/needs-you.test.mjs'), false);

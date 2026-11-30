@@ -35,7 +35,7 @@ it with `@dude add pack beads`.
 | `@dude hire a <role>` | Add a new specialist to the active roster (creates `.github/agents/dude-local-<slug>.agent.md` for project-local agents). |
 | `@dude list the team` / `@dude show roster` | Read-only summary of the current specialists and their scopes. |
 | `@dude remove <role>` / `@dude modify <role>` | Remove or adjust an existing specialist. |
-| `@dude upgrade [--all] [--dry-run] [--ref <ref>] [--source <url-or-local-path>]` | Prepare an update of the installed Dude bundle from upstream, show the actual file changes, and apply exactly them after one `confirm upgrade`, preserving project memory and active work. `--all` adds the eligible out-of-the-box packs to the same preview and confirmation. The changes stay uncommitted on the current branch. |
+| `@dude upgrade [--all [--packs-path <path>]] [--dry-run] [--ref <ref>] [--source <url-or-local-path>]` | Prepare an update of the installed Dude bundle from upstream, show the actual file changes, and apply exactly them after one `confirm upgrade`, preserving project memory and active work. `--all` adds the eligible out-of-the-box packs to the same preview and confirmation, and `--packs-path`, allowed only with `--all`, reads them from another catalog folder of the source. The changes stay uncommitted on the current branch. |
 | `@dude import tasks from .dude/specs/<feature>/ into Beads` | Manually import a defined package into Beads when you do not want the normal automatic handoff. Requires the `beads` pack. |
 
 Preferred workflow verbs are `brainstorm`, `define`, `ship`, `status`, `track`, `work`, `flag`, `diff`, and `self-check`. `hire`, `remember`, `upgrade`, `sync Beads to tasks.md`, and the team-management verbs are coordinator-maintenance verbs and may be invoked any time.
@@ -52,6 +52,27 @@ existing pack fields and adds `use_cases`; a pack without a declaration returns
 see [Settings: optional packs](#settings-optional-packs). Without `--source`,
 `list` reads only the default catalog, and no Compose command reads the sources
 saved in Canvas Settings (see [Settings: pack sources](#settings-pack-sources)).
+
+The default catalog is the folder that `packs_path` in
+`.dude/metadata/bundle-manifest.md` names, relative to the repository root, or
+`packs` when the field is absent: the workspace's folder first, then the same
+folder in the bundle's upstream. `--packs-path <path>` reads another folder for
+one `list`, `add`, `refresh`, or `verify` and is never saved. An invalid
+`packs_path` is refused before any catalog is read.
+
+`--source <location>` reads one custom location as given and nothing else: a
+local folder, a repository URL, or a GitHub folder URL such as
+`https://github.com/<owner>/<repo>/tree/<ref>/<folder>`. The location holds
+one pack, with its own `pack.md`, or a folder of pack folders; Dude never
+appends `packs_path` to it. `--ref` replaces a folder URL's ref, and
+`--packs-path` names a folder below the location's root instead of the URL's
+folder. A pack added this way is recorded as custom, and
+`compose.mjs refresh <name>` later reads it from that recorded location, folder
+and tracked ref included. If the location is gone or no longer has the pack,
+refresh refuses, names the location, and changes nothing; it never takes a
+same-name pack from the default catalog. `refresh <name> --source <location>`
+replaces the recorded location. Every other pack refreshes from the default
+catalog.
 
 A public GitHub source, given with `--source https://github.com/<owner>/<repo>`
 or as the bundle manifest's upstream, is read over anonymous HTTPS at one
@@ -1318,13 +1339,15 @@ or finds 16 already waiting, is reported unavailable and never runs. A clone
 whose folder reaches 1 GiB or 65,536 files and folders is stopped. Canvas
 checks that size about every quarter second, one check at a time, so a clone
 can grow past it before a check sees it.
-The default catalog is the local `library/packs/` when present; otherwise it is
-the upstream source pinned in the bundle manifest. In a development checkout,
-which has that local library, a Reload also reads the upstream as its own
-source, Bundle upstream. Available adds only its packs that the local library
-does not have, and the local copy of a pack in both places stays the one listed
-and installed. Reading or reloading never requests a pack change. If a Reload
-fails or is slow, Settings reports it and does not show that read as current.
+The default catalog is the workspace's catalog folder, the one `packs_path`
+names (`packs` by default), when present; otherwise it is the upstream source
+pinned in the bundle manifest, read at that same folder. In a development
+checkout, which has that local library, a Reload also reads the upstream as its
+own source, Bundle upstream. Available adds only its packs that the local
+library does not have, and the local copy of a pack in both places stays the
+one listed and installed. Reading or reloading never requests a pack change. If
+a Reload fails or is slow, Settings reports it and does not show that read as
+current.
 
 Leaving Settings or closing Canvas cancels a Reload and stops its helpers.
 Canvas removes a helper's temporary files only after it has confirmed that the
@@ -1395,7 +1418,7 @@ Use cases; Available shows Name, Source, and Use cases.
 
 | Source shows | Meaning |
 | --- | --- |
-| `Local library - Local folder` | The workspace's `library/packs`. |
+| `Local library - Local folder` | The workspace's catalog folder, the one `packs_path` names (`packs` by default). |
 | `Bundle upstream - GitHub E-G-C/dude` | The repository in the bundle manifest, with its actual name. |
 | `owner/repo - GitHub` or `folder - Local folder` | A source this project added, named from its repository or folder. |
 | `Unlisted - Local folder` or `Unlisted - GitHub` | An installed pack whose recorded source matches no current source, with the recorded type. |
@@ -1406,9 +1429,10 @@ The Source filter lists every source, built-ins first. Unlisted, Unknown, and
 `This project` appear as options only while a row in that list carries them. An
 Available row shows the catalog it was read from. An installed pack shows the
 source recorded when it was installed, matched to a current source by repository
-or folder and never by pack name. Its description and use cases come from that
-source. An `Unlisted` pack falls back to the default catalog by name, and its
-details say so.
+or folder and never by pack name. A pack recorded as custom matches only a
+source this project added, and any other pack only a built-in source. The
+pack's description and use cases come from the matched source. An `Unlisted`
+pack falls back to the default catalog by name, and its details say so.
 
 The same pack name in two sources is two Available rows, and each row's details
 name both the pack and the source, such as `rust - acme/dude-packs`. Installed
@@ -1463,15 +1487,17 @@ the action itself uses:
   catalog.
 - Refresh shows the source it will use and groups the files as Replaced, Added,
   and Removed. It warns that local edits to those files are overwritten; keep
-  lasting changes in `dude-local-*` files. It uses the added source whose
-  repository or folder matches the pack's recorded source, and the default
-  catalog when none matches: in a development checkout, the local library's
-  copy when it has the pack, else Bundle upstream's. The dialog checks the
-  source the record matches and names the source its preview read, so a pack
-  installed from Bundle upstream refreshes from it, with its commit, until the
-  local library has the pack. When the source differs from the recorded source,
-  it shows `Source changes: A -> B`, such as
-  `https://github.com/E-G-C/dude @ <commit> -> Local library (library/packs)`.
+  lasting changes in `dude-local-*` files. A pack installed from a source this
+  project added is recorded as custom and refreshes from its recorded location,
+  with its folder and tracked ref, even when Local library has a pack with the
+  same name; if that location cannot supply the pack, nothing changes. Every
+  other pack refreshes from the default catalog: in a development checkout, the
+  local library's copy when it has the pack, else Bundle upstream's. The dialog
+  names the source its preview read, so a pack installed from Bundle upstream
+  refreshes from it, with its commit, until the local library has the pack.
+  When the source differs from the recorded source, it shows
+  `Source changes: A -> B`, such as
+  `https://github.com/E-G-C/dude @ <commit> -> Local library (packs)`.
   The same repository at a new commit is not a source change.
 
 The action button is disabled, with the reason beside it, when a required tool
@@ -1481,8 +1507,9 @@ Settings never installs a missing tool.
 
 An Install from a source this project added, or a Refresh of a pack recorded
 from one, shows a `Third-party source` warning: the pack is not part of the Dude
-bundle and can add agents and instructions. The warning names the repository
-and its full commit, or the folder with "no commit". It has no checkbox, and
+bundle and can add agents and instructions. The warning names the repository,
+its folder when the source names one, and its full commit, or the local folder
+with "no commit". It has no checkbox, and
 Canvas stores no trust decision, so every preview from that source shows it. The
 two built-in sources carry no warning.
 
@@ -1620,15 +1647,19 @@ Sources has no filters or pager. Add source sits at the top, and Reload packs
 reads every source again.
 
 Two built-in sources are derived from the installation each time they are read,
-and they are never saved. Local library is `library/packs` in the workspace, and
-it is listed only while that folder exists. Bundle upstream is the repository
-and ref in `.dude/metadata/bundle-manifest.md`. Its details say
-`Managed by bundle upgrade`, because only a bundle upgrade changes it. The local
-library is the default catalog when it exists. Otherwise Bundle upstream is the
-default, and Reload reads it. A development checkout has a local library, which
-stays the default catalog, and Reload packs also reads its Bundle upstream as
-one more source. Available then lists only the upstream's packs that the local
-library does not have. Built-in rows have no Remove and cannot be edited.
+and they are never saved. Local library is the workspace's catalog folder, the
+one `packs_path` names (`packs` by default). It is listed while that folder
+exists, and its location shows the `packs_path` value exactly as written. While
+that value is invalid, Local library is listed with the value as written, and
+reading it reports the refusal. Bundle upstream is the repository and ref in
+`.dude/metadata/bundle-manifest.md`, read at that same folder, which its
+details name. Its details say `Managed by bundle upgrade`, because only a
+bundle upgrade changes it. The local library is the default catalog when it
+exists. Otherwise Bundle upstream is the default, and Reload reads it. A
+development checkout has a local library, which stays the default catalog, and
+Reload packs also reads its Bundle upstream as one more source. Available then
+lists only the upstream's packs that the local library does not have. Built-in
+rows have no Remove and cannot be edited.
 
 A source's status is `Not read` until a Reload. After one it shows its pack
 count, such as `Read - 3 packs`, or `Unavailable` and the reason. A source that
@@ -1637,34 +1668,39 @@ missing packs as an empty catalog. Before the first Reload, no source shows a
 count.
 
 Choose Add source to open a dialog with focus on Location and an optional Ref. A
-location takes one of two forms:
+location takes one of three forms:
 
 - `https://github.com/<owner>/<repo>`, a public GitHub repository. The ref is a
   branch or tag and defaults to `main`.
-- A folder on this computer whose root contains `library/packs`, the layout Dude
-  reads. Give an absolute path or a path relative to the workspace. A folder has
-  no ref.
+- `https://github.com/<owner>/<repo>/tree/<ref>/<folder>`, a folder in a public
+  GitHub repository. The ref defaults to the one in the URL, and a Ref you enter
+  replaces it.
+- A folder on this computer that is one pack or a folder of packs. Give an
+  absolute path or a path relative to the workspace. A folder has no ref.
 
-Unlike Add/import, Add source takes only a repository address, never a `blob/`
-or `tree/` URL. Canvas checks the text before it reads anything, and it
+Dude reads a location exactly as entered. One pack is a folder with its own
+`pack.md`; a folder of packs has pack folders directly inside it. Unlike
+Add/import, Add source takes no `blob/` URL, and a `tree/` URL only with both a
+ref and a folder. Canvas checks the text before it reads anything, and it
 refuses:
 
 - a location that is empty, spans more than one line, contains control
   characters, or is longer than 2,048 UTF-8 bytes;
 - a GitHub address with a user name or password, a port (even `:443`), a query
-  or fragment, a backslash or encoded slash, a branch, file, or folder path, a
-  host other than `github.com`, or a scheme other than `https`, including SSH,
+  or fragment, a backslash or encoded slash, a path in neither GitHub form (a
+  file, for example, or a branch without a folder), a host other than
+  `github.com`, or a scheme other than `https`, including SSH,
   `git@github.com:`, `http:`, and `file:` forms;
 - a ref longer than 128 characters, one that does not start with a letter or
   digit, one with a character other than letters, digits, periods,
   underscores, slashes, and hyphens, or one that contains `..`, and any ref for
   a local folder;
-- a folder that does not exist, has no real `library/packs` folder (a link does
-  not count), is the workspace's own library, or is `library/packs` itself, for
-  which Canvas asks you to choose the folder that contains it;
-- a source that is already listed, which Canvas decides by repository (ignoring
-  letter case, a trailing `/`, `.git`, and the ref) or by the folder's real
-  location, so a second ref is not a second source;
+- a folder that does not exist, is the workspace's own library, or holds neither
+  its own `pack.md` nor a pack folder directly inside it;
+- a source that is already listed, which Canvas decides by repository and
+  folder (ignoring the repository's letter case, a trailing `/`, `.git`, and
+  the ref) or by the folder's real location, so a second ref is not a second
+  source, while another folder of the same repository is;
 - a ninth added source.
 
 Canvas reads a GitHub repository over HTTPS and runs no Git for it. It sends no
@@ -1722,20 +1758,20 @@ In a development checkout, frequent Reloads while signed out can use up the
 anonymous limit and leave Bundle upstream `Unavailable` for a while; the local
 library is unaffected. When GitHub refuses a read for its rate limit, Canvas
 says whose allowance is used up and retries nothing. Signing in, or adding a
-local folder whose root contains `library/packs`, avoids the anonymous limit. A
+local folder that is one pack or a folder of packs, avoids the anonymous limit. A
 source is third-party content: its packs can add agents and instructions, so add
 only sources you trust. Every install or refresh preview from it shows a
 `Third-party source` warning first.
 
 Add source reads the source's catalog once before it saves anything. It stops
 that read at 30 seconds for a GitHub repository, and each check and read of a
-folder at 5 seconds. Every pack's `pack.md` must parse. A valid catalog
-with no packs is accepted and reports 0 packs. If any check fails, nothing is
-saved, and the refusal stays in the dialog with what you typed. While Canvas
-reads, Cancel, Close, Escape, and the backdrop do nothing. Otherwise Cancel,
-Close, Escape, or a press and release on the backdrop closes the dialog and
-returns focus to Add source. A drag that starts inside the dialog and ends on the
-backdrop does not close it.
+folder at 5 seconds. Every pack's `pack.md` must parse. A GitHub repository or
+existing GitHub folder with no packs is accepted and reports 0 packs. If any
+check fails, nothing is saved, and the refusal stays in the dialog with what
+you typed. While Canvas reads, Cancel, Close, Escape, and the backdrop do
+nothing. Otherwise Cancel, Close, Escape, or a press and release on the
+backdrop closes the dialog and returns focus to Add source. A drag that starts
+inside the dialog and ends on the backdrop does not close it.
 
 When the source is saved, the dialog closes, Canvas announces `Added` with the
 pack count, and one read of the catalogs follows, so the new source's packs
@@ -1988,9 +2024,10 @@ restart or end your session.
 
 Canvas prepares and applies each update in a short-lived Node.js child
 process. When the Copilot CLI runs extensions in its own executable rather than
-Node.js, that child is the `node` on `PATH`, so Node.js 20 or later must be
-there, as for the other bundle-maintenance scripts. Unlike chat's
-`@dude upgrade`, a Canvas update gives Git the release check's closed
+Node.js, that child is the `node` on `PATH`, so Node.js 24 or later must be
+there, as for the other bundle-maintenance scripts. The `node` on `PATH` is
+separate from the CLI's embedded runtime, and both must be 24 or later. Unlike
+chat's `@dude upgrade`, a Canvas update gives Git the release check's closed
 environment: no Git configuration, credential helper, saved sign-in, proxy, or
 redirect of yours. A source that needs any of them can still be updated from
 chat. Each update has its own temporary folder, removed once the update is
@@ -2222,7 +2259,7 @@ Use the `dude-lint` skill to catch structural drift in the bundle itself:
 malformed ideas, fence imbalance, stale `spec_path:` pointers, duplicate
 or non-durable task IDs, oversized memory files, orphaned agent-handle
 references, and missing coordinator-only boundary blocks. The linter is
-read-only and runs on Node (>= 20 LTS).
+read-only and runs on Node (>= 24 LTS).
 
 ```bash
 node .github/skills/dude-lint/lint.mjs
@@ -2232,10 +2269,11 @@ Exit code is `0` when no failures are reported; warnings do not fail the run.
 Run it before `@dude track`, before exporting the bundle, or whenever you want
 a fast structural check of the bundle.
 
-Pack **sources** under `library/packs/` are not scanned by `dude-lint` directly
-(it validates installed `.github/` artifacts and `.dude/` workspace state). `dude-compose verify` closes that gap by temp-
-installing every catalog pack into a throwaway bundle, linting the result, then
-removing it and checking for leftovers:
+Pack **sources** in the catalog folder (`packs/` by default) are not scanned by
+`dude-lint` directly (it validates installed `.github/` artifacts and `.dude/`
+workspace state). `dude-compose verify` closes that gap by temp-installing
+every pack in the local catalog into a throwaway bundle, linting the result,
+then removing it and checking for leftovers:
 
 ```bash
 node .github/skills/dude-compose/compose.mjs verify
@@ -2332,7 +2370,7 @@ import handles one bounded selected subtree, not a bundle deployment.
 
 ### Engine scripts (deterministic helpers)
 
-The bundle ships small, dependency-free Node (>= 20 LTS) scripts that do the
+The bundle ships small, dependency-free Node (>= 24 LTS) scripts that do the
 mechanical, error-prone work — parsing, deriving, validating, normalizing — so
 agents keep the judgment (routing, “is it really done”, license/scope calls).
 The coordinator invokes them; they are not a background service.
@@ -2418,7 +2456,7 @@ workflow for each class.
 | Class | Authoritative edit surface | Output and ownership rule |
 |---|---|---|
 | Core | `src/**` | `node scripts/build-dev.mjs` writes the generated, committed `.github/**` core projection. Do not hand-edit generated core. |
-| Pack | `library/packs/<name>/**` | Use Compose to install or refresh here, or validate in a disposable root. Commit pack source only; do not promote it through the core build. |
+| Pack | `packs/<name>/**` | Use Compose to install or refresh here, or validate in a disposable root. Commit pack source only; do not promote it through the core build. |
 | Project-local | `.github/skills/project/**`, `.github/skills/dude-local-*/**`, `.github/workflows/**`, and `.dude/**` when the applicable workflow grants ownership | Edit project-owned files directly. They are not generated core. |
 | Docs-only | `README.md` and `docs/**` | Edit directly and run relevant documentation checks. Do not run `build-dev` unless `src/**` also changed. |
 
@@ -2484,7 +2522,7 @@ generated core output.
 
 #### Pack changes
 
-1. Edit `library/packs/<name>/**` and run that pack's focused tests.
+1. Edit `packs/<name>/**` and run that pack's focused tests.
 2. Verify the complete pack catalog:
 
   ```bash
@@ -2502,7 +2540,7 @@ generated core output.
 
   ```bash
   node scripts/build-release.mjs --out <tmp> --tag v0.0.0
-  node .github/skills/dude-compose/compose.mjs add <name> --root <tmp> --library "$PWD/library/packs" --no-fetch
+  node .github/skills/dude-compose/compose.mjs add <name> --root <tmp> --library "$PWD/packs" --no-fetch
   ```
 
   Replace `<name>` and `<tmp>` with the pack name and disposable root. Lint
@@ -2516,7 +2554,7 @@ generated core output.
 4. If you created a disposable root, remove it after the check, including after
   an interrupted attempt. It is temporary validation output and has no
   acceptance authority.
-5. Run fresh final checks and review, then commit `library/packs/<name>/**`
+5. Run fresh final checks and review, then commit `packs/<name>/**`
   source only. Do not run core `build-dev` to promote a pack.
 
 An installed pack does not update when its source or model mapping changes.
@@ -2530,21 +2568,21 @@ guarantee. `remove`, `list`, and `status` do not load model configuration or the
 renderer; `add`, `refresh`, and `verify` use the packaged engine copy.
 
 Worked pack example: for a Beads workflow change, run
-`node --test library/packs/beads/skills/dude-pack-beads-workflow/beads.test.mjs`
+`node --test packs/beads/skills/dude-pack-beads-workflow/beads.test.mjs`
 and compose verification. For an isolated check, install and lint it in a
 disposable root:
 
 ```bash
 PACK_ROOT="$(mktemp -d)"
 node scripts/build-release.mjs --out "$PACK_ROOT" --tag v0.0.0
-node .github/skills/dude-compose/compose.mjs add beads --root "$PACK_ROOT" --library "$PWD/library/packs" --no-fetch
+node .github/skills/dude-compose/compose.mjs add beads --root "$PACK_ROOT" --library "$PWD/packs" --no-fetch
 node .github/skills/dude-lint/lint.mjs "$PACK_ROOT"
 node "$PACK_ROOT/.github/skills/dude-pack-beads-workflow/beads.mjs" --help
 ```
 
 This names and exercises the behavior `the installed Beads helper prints its
 plan-import and mirror usage`. Reload that disposable session if needed, and
-run `rm -rf "$PACK_ROOT"` when finished. Commit the `library/packs/beads/**`
+run `rm -rf "$PACK_ROOT"` when finished. Commit the `packs/beads/**`
 source after fresh pack verification and review.
 
 #### Project-local and docs-only changes
@@ -2586,7 +2624,7 @@ find . -type d \( -name node_modules -o -name dist \) -prune -o -type f -name '*
 
 Required Canvas browser acceptance uses Node 22+ with its global WebSocket
 client and an installed Edge, Chrome, or Chromium executable. This is a
-maintenance harness requirement: production capture uses Node >=20 Chrome
+maintenance harness requirement: production capture uses Node >=24 Chrome
 DevTools Protocol (CDP) pipes in the host extension runtime, without a global
 WebSocket requirement.
 
@@ -3019,10 +3057,10 @@ basis, applies once, verifies, and acknowledges the separate import result. The
 browser only requests and consents, and the test writes nothing after seeding.
 Show in Installed then follows each Applied result without a Reload.
 
-The second drives Sources. The browser adds a local folder that contains
-`library/packs/<name>/pack.md` through Settings > Packs > Sources and observes
-the validated pack count and the save. It then uses Show packs in Available,
-selects the source-qualified pack, and installs it through the pack action
+The second drives Sources. The browser adds a local folder of packs, with
+`<name>/pack.md` directly inside it, through Settings > Packs > Sources and
+observes the validated pack count and the save. It then uses Show packs in
+Available, selects the source-qualified pack, and installs it through the pack action
 dialog. The preview shows the `Third-party source` warning with that folder and
 "no commit", and one click installs the pack from exactly that folder. The test
 saves and installs nothing itself after seeding, and it contacts no network
@@ -3134,9 +3172,9 @@ human smoke to replace failing automation.
 
 ### Releases and CI
 
-`.github/workflows/ci.yml` runs on every push and PR (Node 20 + 22): unit tests,
+`.github/workflows/ci.yml` runs on every push and PR (Node 24): unit tests,
 bundle lint, pack-source verify, a product build + lint, and the dev-bundle
-drift check. Its separate `canvas-browser` job uses Ubuntu 24.04, Node 22, and the
+drift check. Its separate `canvas-browser` job uses Ubuntu 24.04, Node 24, and the
 runner-installed `google-chrome`, resolved with `command -v`, checked for
 executability, and reported with `--version`. Missing Chrome fails the job.
 Only this job installs scoped dependencies and requires the explicit build and
@@ -3250,13 +3288,18 @@ Useful variants:
 @dude upgrade --source https://github.com/<owner>/<repo>
 @dude upgrade --all
 @dude upgrade --all --dry-run
+@dude upgrade --all --packs-path <path>
 ```
 
 `@dude upgrade --all` adds the out-of-the-box packs to the same preview and the
 same single confirmation: installed packs whose recorded source is the bundle
 upstream, refreshed by the target release's Compose from that source at the
-exact target commit. Packs from another repository or from the project's
-`library/packs` are left alone. Only packs whose files change appear; an
+exact target commit. Packs added from a custom location, even from the
+upstream's own repository, and packs from another repository or from the
+project's own catalog are left alone. The upstream is read at the catalog
+folder that the project's `packs_path` names (`packs` when absent);
+`--packs-path <path>`, accepted only with `--all`, reads another folder for
+that update and is never saved. Only packs whose files change appear; an
 unchanged pack keeps its record. If an included pack cannot be prepared, the
 combined preview is refused and plain `@dude upgrade` prepares the core alone.
 `--all` needs the source as a Git address, such as an HTTPS or `file:` URL; it
@@ -3315,6 +3358,13 @@ invocations. Complete the first invocation with its own preview and
 confirmation, then invoke `@dude upgrade` again, review its fresh preview, and
 provide a fresh `confirm upgrade`. There is no hidden follow-up or automatic
 second apply.
+
+An install on v1.12.0 or older cannot directly take a release that records
+`packs_path`: its engine refuses that field when it checks the release's
+bundle manifest. Update it with `@dude upgrade --ref v1.14.0`, then, in a new
+session, `@dude upgrade --ref latest`, each with its own preview and
+`confirm upgrade`. Once such a release exists, `--ref latest` selects it; see
+[Upgrading from v1.12.0 or older](upgrading.md#upgrading-from-v1120-or-older).
 
 A `main` refresh also records the selected bundle's base release when that
 target records `installed_ref: main` and a base release record for the same

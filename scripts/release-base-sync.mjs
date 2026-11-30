@@ -12,7 +12,7 @@
  * refreshed checkout's bytes, never modules loaded before the fast-forward.
  * This process keeps the input, drift, commit, and push guards.
  *
- * Dependency-free ESM. Targets Node >= 20.
+ * Dependency-free ESM. Targets Node >= 24.
  * Exit codes: 0 success/no-op, 1 usage, 2 operational refusal/failure.
  */
 import fs from 'node:fs';

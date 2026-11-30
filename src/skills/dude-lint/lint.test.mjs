@@ -7,16 +7,17 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { DEFAULT_PACKS_PATH, readProjectPacksPath, resolvePackCatalog } from '../dude-engine/lib/pack-catalog.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./lint.mjs', import.meta.url));
+const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const PACKAGED_CONFIG_REL = '.github/skills/dude-engine/config/agent-models.json';
 const PACKAGED_CONFIG_BYTES = fs.readFileSync(
   fileURLToPath(new URL('../../config/agent-models.json', import.meta.url)),
 );
 const ENGINE_SKILL_DOCUMENT = '---\nname: dude-engine\ndescription: "Fixture engine skill."\n---\n';
-const AGENT_SMITH_SOURCE = fileURLToPath(
-  new URL('../../../library/packs/authoring/agents/dude-pack-authoring-agent-smith.agent.md', import.meta.url),
-);
+/** Agent Smith's source, relative to this repository's configured pack catalog. */
+const AGENT_SMITH_IN_CATALOG = ['authoring', 'agents', 'dude-pack-authoring-agent-smith.agent.md'];
 const APPROVED_AGENT_SMITH_FRONTMATTER_SHA256 = 'd244e430c83596e6a0be64a09350e0ff682494e3072eb560f647921b88dd0a55';
 
 /** @returns {string} */
@@ -2482,6 +2483,100 @@ test('lint preserves canonical bundle-manifest schema diagnostics', () => {
   }
 });
 
+/** @param {Record<string, unknown>} data @returns {string} */
+function bundleManifestDocument(data) {
+  return `# Bundle Manifest\n\n\`\`\`json\n${JSON.stringify(data, null, 2)}\n\`\`\`\n`;
+}
+
+test('lint accepts an absent or valid packs_path without any local catalog folder', () => {
+  for (const packsPath of [undefined, 'packs', 'resources/capabilities', './resources\\capabilities/']) {
+    const label = String(packsPath);
+    const root = rootWithManifest();
+    try {
+      write(
+        root,
+        '.dude/metadata/bundle-manifest.md',
+        bundleManifestDocument({
+          source_repo: 'x',
+          source_ref: 'main',
+          installed_ref: 'main',
+          ...(packsPath === undefined ? {} : { packs_path: packsPath }),
+        }),
+      );
+
+      const result = lint(root);
+
+      assert.equal(result.code, 0, `${label}\n${result.output}`);
+      assert.match(result.output, /0 warning\(s\), 0 failure\(s\)/, label);
+      for (const folder of [DEFAULT_PACKS_PATH, 'resources']) {
+        assert.equal(fs.existsSync(path.join(root, folder)), false, `${label}: ${folder} is neither required nor created`);
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test('lint reports an invalid packs_path by name and still rejects other unsupported manifest fields', () => {
+  /** @param {string} text */
+  const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  /** @param {string} rule */
+  const field = (rule) => new RegExp(`\\.dude/metadata/bundle-manifest\\.md {2}packs_path ${escapeRegExp(rule)}$`, 'm');
+  const absolute = field('must be relative to the repository root, not an absolute or drive-qualified path');
+  const cases = [
+    [42, field('must be a string')],
+    [null, field('must be a string')],
+    [['packs'], field('must be a string')],
+    [' \t', field('must not be empty')],
+    ['/srv/packs', absolute],
+    ['C:\\packs', absolute],
+    ['resources/d:capabilities', absolute],
+    ['https://user:secret-token@example.com/packs', field('must name a folder in the repository, not a URL or remote address')],
+    ['git@github.com:owner/repo', field('must name a folder in the repository, not a URL or remote address')],
+    ['../packs', field("must not contain a parent-traversal ('..') component")],
+    ['packs/../../outside', field("must not contain a parent-traversal ('..') component")],
+    ['packs//nested', field("must name a folder below the repository root, without empty or '.' components")],
+  ];
+  for (const [value, expected] of cases) {
+    const label = JSON.stringify(value);
+    const root = rootWithManifest();
+    try {
+      write(
+        root,
+        '.dude/metadata/bundle-manifest.md',
+        bundleManifestDocument({ source_repo: 'x', source_ref: 'main', packs_path: value }),
+      );
+
+      const result = lint(root);
+
+      assert.equal(result.code, 1, `${label}\n${result.output}`);
+      assert.match(result.output, /** @type {RegExp} */ (expected), label);
+      assert.match(result.output, /0 warning\(s\), 1 failure\(s\)/, label);
+      assert.doesNotMatch(result.output, /secret-token|unsupported field/, label);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  const root = rootWithManifest();
+  try {
+    write(
+      root,
+      '.dude/metadata/bundle-manifest.md',
+      bundleManifestDocument({ source_repo: 'x', source_ref: 'main', packs_path: 'resources/capabilities', extra: true }),
+    );
+
+    const result = lint(root);
+
+    assert.equal(result.code, 1, result.output);
+    assert.match(result.output, /manifest has unsupported field 'extra'/);
+    assert.match(result.output, /0 warning\(s\), 1 failure\(s\)/);
+    assert.doesNotMatch(result.output, /packs_path/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('lint rejects a noncanonical task-state identity without migration guidance', () => {
   const root = rootWithManifest();
   try {
@@ -2793,7 +2888,8 @@ test('lint implementation has no dropped target branch imports or scans', () => 
 });
 
 test('Agent Smith preserves the T005-approved frontmatter bytes across its body rewrite', () => {
-  const bytes = fs.readFileSync(AGENT_SMITH_SOURCE);
+  const catalog = resolvePackCatalog(REPO_ROOT, readProjectPacksPath(REPO_ROOT));
+  const bytes = fs.readFileSync(path.join(catalog, ...AGENT_SMITH_IN_CATALOG));
   const delimiter = Buffer.from('\n---\n');
   const closing = bytes.indexOf(delimiter, Buffer.byteLength('---\n'));
   assert.ok(closing >= 0, 'Agent Smith has a leading frontmatter block');

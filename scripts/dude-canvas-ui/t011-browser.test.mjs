@@ -40,7 +40,7 @@ const BROWSER = process.env.DUDE_CANVAS_BROWSER
   ?? '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 const REQUIRED = process.env.DUDE_CANVAS_BROWSER_REQUIRED === '1';
 const DEADLINE = 20_000;
-const PUBLISHED_APP_SHA256 = '31ea3e3fe766c70536e296e04532095726ab507a35fc3e83d2bd1000284cc923';
+const PUBLISHED_APP_SHA256 = '6da49c77d504189117107c5d590cab971c5dc9a5b9e5ac1530d57c04968c102c';
 /*
  * 085 App theme: every Canvas server here serves `/` with the one Canvas
  * preference, read from this owned, project-relative home, never the real
@@ -3798,7 +3798,7 @@ async function reloadPacks(page) {
 
 async function withPackJourney(context, operation, options, run) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-t004-packs-'));
-  const root = path.join(directory, 'workspace'), library = path.join(root, 'library', 'packs');
+  const root = path.join(directory, 'workspace'), library = path.join(root, 'packs');
   const profilePath = path.join(root, '.dude', 'metadata', 'profile.md');
   const output = evidence(context, `t004-settings-${operation}-${options.name || 'journey'}`);
   const board = installEmptyBoard();
@@ -3812,13 +3812,13 @@ async function withPackJourney(context, operation, options, run) {
     }
     write(root, '.github/skills/dude-engine/config/agent-models.json',
       fs.readFileSync(path.join(ROOT, 'src', 'config', 'agent-models.json')));
-    write(root, 'library/packs/alpha/pack.md',
+    write(root, 'packs/alpha/pack.md',
       '---\nname: alpha\ndescription: "Actual disposable pack <script>inert()</script>"\nuse-cases: [ui]\nrequires:\n  tools: [node]\n---\n# Alpha\n');
-    write(root, 'library/packs/alpha/agents/dude-pack-alpha-worker.agent.md',
+    write(root, 'packs/alpha/agents/dude-pack-alpha-worker.agent.md',
       '---\nname: Alpha Worker\ndescription: "Disposable worker"\ntools: [read, search]\nmodel-class: balanced\n---\nFixture v1.\n');
-    write(root, 'library/packs/alpha/skills/dude-pack-alpha-helper/SKILL.md',
+    write(root, 'packs/alpha/skills/dude-pack-alpha-helper/SKILL.md',
       '---\nname: dude-pack-alpha-helper\ndescription: "Disposable helper"\n---\n# Helper\n');
-    write(root, 'library/packs/alpha/instructions/dude-pack-alpha-old.instructions.md', '# Old instruction\n');
+    write(root, 'packs/alpha/instructions/dude-pack-alpha-old.instructions.md', '# Old instruction\n');
     if (options.about) {
       // A checkout's Reload also reads the upstream its bundle manifest names (084), so this one names the
       // workspace itself: an owned stand-in whose catalog is the local library, read in place, never GitHub.
@@ -3827,7 +3827,7 @@ async function withPackJourney(context, operation, options, run) {
       // seven named ones and alpha, twenty-eight packs make a second page of three.
       const bulk = Array.from({ length: 20 }, (_, index) => `bulk-${String(index + 1).padStart(2, '0')}`);
       for (const name of ['bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel', ...bulk]) {
-        write(root, `library/packs/${name}/pack.md`, [
+        write(root, `packs/${name}/pack.md`, [
           '---',
           `name: ${name}`,
           `description: "Quiescent ${name} catalog fixture."`,
@@ -3913,7 +3913,7 @@ test('075 About: production provider shows the recorded base and retains work, d
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-074-about-provider-'));
     seedAboutManifest(root, 'main', 'main', 'v1.3.0');
     write(root, '.dude/metadata/profile.md', '# Install Profile\n\n```json\n{"installed":{}}\n```\n');
-    write(root, 'library/packs/observer/pack.md', [
+    write(root, 'packs/observer/pack.md', [
       '---',
       'name: observer',
       'description: "Quiescent About continuity catalog fixture."',
@@ -4588,6 +4588,47 @@ test('083 Pack actions: with the production provider, Refresh, Remove, and Insta
     assert.equal(cmdStatus({ root: fixture.root }).result.installed.alpha.files.length, 3);
     assert.deepEqual(network.filter(item => item.path === '/api/packs/action').map(item => item.body.op),
       ['preview', 'apply', 'preview', 'apply', 'preview', 'apply'], 'one preview and one apply per action, and nothing else');
+    assert.deepEqual([fixture.sends.length, fixture.provider.read().requests.length], [0, 0], 'no chat message and no Needs you request');
+  });
+});
+
+test('096 T006 with the production provider, a nested packs_path is the folder both built-ins read and name in Sources, and the install dialog installs from it', {
+  timeout: 240_000,
+  concurrency: false,
+}, async context => {
+  if (!browserReady(context)) return;
+  await withPackJourney(context, 'install', { name: '096-nested' }, async ({ fixture, page, output, network }) => {
+    // The catalog moves to a nested folder, which the manifest selects; its upstream is the workspace itself, read in place.
+    const nested = path.join(fixture.root, 'resources', 'capabilities');
+    fs.mkdirSync(path.dirname(nested), { recursive: true });
+    fs.renameSync(fixture.library, nested);
+    write(fixture.root, '.dude/metadata/bundle-manifest.md', `# Bundle Manifest\n\n\`\`\`json\n${JSON.stringify({ source_repo: fixture.root,
+      source_ref: 'main', installed_ref: 'main', packs_path: 'resources/capabilities' }, null, 2)}\n\`\`\`\n`);
+    const sources = () => evaluate(page, `[...document.querySelectorAll('[data-source-row]')].map(row =>
+      [...row.querySelectorAll('[role="gridcell"]')].slice(0, 3).map(cell => cell.innerText.replace(/\\s+/g, ' ').trim()))`);
+    await click(page, `document.querySelector('#dude-tab-settings')`);
+    await until(() => evaluate(page, `document.querySelector('[aria-label="Reload packs"]')?.getAttribute('aria-busy') === 'false'`), 'quiescent Packs');
+    await click(page, `document.querySelector('[data-pack-context="sources"]')`);
+    await reloadPacks(page);
+    assert.deepEqual(await sources(), [['Local library Local folder', 'resources/capabilities', 'Read - 1 pack'],
+      ['Bundle upstream GitHub', `${fixture.root} Ref main`, 'Read - 1 pack']]);
+    await click(page, `document.querySelector('[data-source-row]')`);
+    assert.equal(await evaluate(page, `document.querySelector('[data-source-description]').innerText.replace(/\\s+/g, ' ').trim()`),
+      'The folder resources/capabilities in this development bundle. It is derived from this installation each time, so it cannot be edited here.');
+    await audit(page, output, '096-sources-nested-1440-light');
+    await press(page, 'Escape');
+
+    await click(page, `document.querySelector('[data-pack-context="available"]')`);
+    await click(page, `document.querySelector('[data-pack-row^="pack:alpha@"]')`);
+    const phase = value => until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')
+      ?.getAttribute('data-pack-action-phase') === ${JSON.stringify(value)}`), `the pack action ${value} state`);
+    await click(page, `document.querySelector('[data-pack-operation="install"]')`);
+    await phase('ready');
+    await click(page, `document.querySelector('[data-pack-action-primary]')`);
+    await phase('success');
+    assert.deepEqual(cmdStatus({ root: fixture.root }).result.installed.alpha.source, { type: 'local', location: fs.realpathSync(nested) },
+      'installed from the nested folder, and recorded unmarked, as a built-in');
+    assert.deepEqual(network.filter(item => item.path === '/api/packs/action').map(item => item.body.op), ['preview', 'apply']);
     assert.deepEqual([fixture.sends.length, fixture.provider.read().requests.length], [0, 0], 'no chat message and no Needs you request');
   });
 });

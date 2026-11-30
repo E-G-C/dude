@@ -10,7 +10,8 @@ import { AboutPanel } from './about.jsx';
 import { AccountsPanel } from './accounts.jsx';
 import { ArtifactImport, NEW_SESSION } from './artifact-import.jsx';
 import { besideLibrary, catalogCoverageText, GITHUB_RATE_TITLE, rateLimitReason, rateLimitText, refusalNotes, RemoveSourceDialog,
-  removalRefusal, blockersOf, SourceBody, sourceLabel, sourcePlace, SourcesPanel, sourceStatus, sourceWriteReason, withRefusals } from './pack-sources.jsx';
+  removalRefusal, blockersOf, SourceBody, sourceLabel, sourcePlace, SourcesPanel, sourceStatus, sourceWriteReason, whereOf,
+  withRefusals } from './pack-sources.jsx';
 import { Markdown } from './markdown.jsx';
 import { mergeClasses, useCanvasStyles } from './styles.js';
 import { rereadPreference, retryPreferenceRead, toggleFollowAppTheme, useAppearanceSettings } from './theme.js';
@@ -202,9 +203,10 @@ function sourceExplanation(row, packs, sourcesByKey) {
 function RecordedSource({ source }) {
   const s = useCanvasStyles();
   if (!source) return <Text>Recorded source unavailable.</Text>;
+  // 096: a record read from a folder below its repository's root names that folder after the repository.
   const fields = source.type === 'local'
     ? [['Type', source.type], ['Location', source.location]]
-    : [['Type', source.type], ['Repository', source.repository],
+    : [['Type', source.type], ['Repository', source.repository], ...(source.folder ? [['Folder', source.folder]] : []),
       ['Requested ref', source.requested_ref], ['Resolved commit', source.resolved_commit]];
   return <dl className={s.packMetadata}>{fields.map(([label, value]) => <React.Fragment key={label}>
     <dt>{label}</dt><dd className={s.code}>{value || 'Unavailable'}</dd>
@@ -363,12 +365,14 @@ function ActionBar({ intent, title, lines = [], ...rest }) {
   </MessageBar>;
 }
 
-// FR-009: a source the project added, named in words with its commit, or its folder and "no commit".
+// FR-009: a source the project added, named in words with its commit, or its folder and "no commit". 096: a
+// repository read at a folder below its root names that folder between the repository and the commit.
 function ThirdPartyBar({ source }) {
   const s = useCanvasStyles();
   const remote = source?.type === 'remote';
   return <ActionBar intent="warning" title="Third-party source" lines={[THIRD_PARTY, ...(remote
     ? [<>Repository: <code className={s.code}>{source.repository}</code></>,
+      ...(source.folder ? [<>Folder: <code className={s.code}>{source.folder}</code></>] : []),
       <>Commit: <code className={s.code}>{source.resolved_commit}</code></>]
     : [<>Folder: <code className={s.code}>{source?.location}</code> (no commit)</>])]} />;
 }
@@ -893,21 +897,24 @@ export function Settings({ data, active, section, onSection, sub, onSub, onPermi
   // a removal, only the installed record. `changes` says when the refresh's source is not the recorded one, as
   // the server matched them by type and repository or folder, never by a ref. Without a source the project
   // added, `resolves` lets the ready view name the source the preview actually read (084 FR-026, FR-027).
+  // 096: a pack marked custom refreshes from its recorded location alone, so one that matches no source keeps
+  // its own Source label and never names the default catalog.
   const openAction = (operation, trigger) => {
     const pack = selected.pack;
-    const key = operation === 'install' ? pack.sourceKey : operation === 'remove' ? null
+    const custom = operation === 'refresh' && pack.source?.custom === true && !sourcesByKey.has(pack.sourceKey);
+    const key = operation === 'install' ? pack.sourceKey : operation === 'remove' || custom ? null
       : sourcesByKey.has(pack.sourceKey) ? pack.sourceKey : packs?.sources?.defaultKey ?? null;
     const source = key ? sourcesByKey.get(key) ?? null : null;
     const added = source?.scope === 'project';
     setAction({
       id: ++actionSequence.current, operation, name: selected.name, trigger,
       source: operation === 'install' && added ? key : null,
-      checking: operation === 'remove' ? 'Checking installed files...' : `Checking ${source?.name ?? 'the default catalog'}...`,
-      label: source ? sourceLabel(source) : operation === 'install' ? selected.label : 'Default catalog',
-      changes: operation === 'refresh' && key !== pack.sourceKey
+      checking: operation === 'remove' ? 'Checking installed files...' : `Checking ${source?.name ?? (custom ? selected.label : 'the default catalog')}...`,
+      label: source ? sourceLabel(source) : operation === 'install' || custom ? selected.label : 'Default catalog',
+      changes: operation === 'refresh' && !custom && key !== pack.sourceKey
         ? `${recordedText(pack.source)} -> ${source ? `${source.name} (${source.repository ?? source.location})` : 'the default catalog'}`
         : null,
-      resolves: operation === 'remove' || added ? null : {
+      resolves: operation === 'remove' || added || custom ? null : {
         upstream: sourceRows.find(item => item.builtin === 'bundle-upstream') ?? null,
         fallback: sourcesByKey.get(packs?.sources?.defaultKey) ?? null,
         recordedKey: pack.sourceKey ?? null, recorded: pack.source ?? null,
@@ -1406,8 +1413,7 @@ export function Settings({ data, active, section, onSection, sub, onSub, onPermi
             <dt>Source</dt><dd data-pack-source>{selected.label}</dd>
             {!selected.pack.installed && sourcesByKey.has(selected.pack.sourceKey) && <>
               <dt>Location</dt>
-              <dd className={s.code} data-pack-origin>{sourcesByKey.get(selected.pack.sourceKey).repository
-                ?? sourcesByKey.get(selected.pack.sourceKey).location}</dd>
+              <dd className={s.code} data-pack-origin>{whereOf(sourcesByKey.get(selected.pack.sourceKey))}</dd>
               {sourcesByKey.get(selected.pack.sourceKey).type === 'remote' && <>
                 <dt>Tracked ref</dt><dd className={s.code}>{sourcesByKey.get(selected.pack.sourceKey).ref}</dd></>}
             </>}

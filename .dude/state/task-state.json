@@ -801,5 +801,33 @@
       "T005@v7g2x4m8": "x"
     },
     "updated_at": "2026-11-12T02:13:46.000Z"
+  },
+  ".dude/specs/096-configurable-pack-catalog/tasks.md": {
+    "glyphs": {
+      "T001@c4p7m2v9": "x",
+      "T002@r8n3k6w1": "x",
+      "T013@k3r8d6p1": "x",
+      "T003@s5d1q8h4": "x",
+      "T004@u2g9b6f3": "x",
+      "T005@a7t4j1z8": "x",
+      "T014@f7m2v9s4": "x",
+      "T015@n6q1b8w3": "x",
+      "T006@v6e2x9c5": "x",
+      "T007@d3k8p5n2": "x",
+      "T008@m9f6r2b7": "x",
+      "T009@b4y1s7h6": "x",
+      "T010@p8c5w3j1": "x",
+      "T011@t2n7a4q9": "x",
+      "T012@h5v9e1k3": "x"
+    },
+    "updated_at": "2026-11-30T13:49:07.000Z"
+  },
+  ".dude/specs/097-raise-node-minimum/tasks.md": {
+    "glyphs": {
+      "T001@n4c8r2v6": "x",
+      "T002@g7p3m9s1": "x",
+      "T003@k6t2w8d4": "x"
+    },
+    "updated_at": "2026-11-30T19:49:37.000Z"
   }
 }

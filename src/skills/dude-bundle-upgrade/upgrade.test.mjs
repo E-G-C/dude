@@ -30,6 +30,8 @@ import {
   validateDevelopmentBaseRelease,
 } from '../dude-engine/lib/development-base-release.mjs';
 import { enumerateCorePaths } from '../dude-engine/lib/ownership.mjs';
+import { DEFAULT_PACKS_PATH } from '../dude-engine/lib/pack-catalog.mjs';
+import { serializeProfileDocument } from '../dude-engine/lib/profile.mjs';
 import { normalizeString } from '../dude-engine/lib/text.mjs';
 import { applyUpgrade, composeEnvironment, composeStopWindowMs, discardUpgrade, prepareUpgrade, scanCoreInventoryPaths } from './upgrade.mjs';
 import {
@@ -92,7 +94,9 @@ const CORE_SCRIPT = Object.freeze({
   existing: '.github/skills/dude-compose/scripts/existing.sh',
 });
 const PACK_SCRIPT = '.github/skills/dude-pack-alpha-notes/scripts/check.sh';
-const PACK_SCRIPT_SOURCE = 'library/packs/alpha/skills/dude-pack-alpha-notes/scripts/check.sh';
+const PACK_SCRIPT_SOURCE = `${DEFAULT_PACKS_PATH}/alpha/skills/dude-pack-alpha-notes/scripts/check.sh`;
+// Where the catalog-moved variant keeps its catalog, as its own manifest records.
+const MOVED_CATALOG = 'resources/capabilities';
 const MODE_ONLY = '.github/skills/dude-lint/SKILL.md';
 const POSIX_ONLY = process.platform === 'win32'
   && 'Windows has no POSIX file permissions, so the upgrade records and changes none there';
@@ -264,16 +268,24 @@ function commitAll(root, message) {
   return git(root, 'rev-parse', 'HEAD');
 }
 
-/** @param {string} root @param {string} sourceRepo @param {string} sourceRef @param {string} installedRef */
-function writeManifest(root, sourceRepo, sourceRef, installedRef) {
+/**
+ * @param {string} root @param {string} sourceRepo @param {string} sourceRef @param {string} installedRef
+ * @param {Record<string, unknown>} [extra] further fields, such as `packs_path`
+ */
+function writeManifest(root, sourceRepo, sourceRef, installedRef, extra = {}) {
   const current = read(root, MANIFEST).toString('utf8');
-  const json = JSON.stringify({ source_repo: sourceRepo, source_ref: sourceRef, installed_ref: installedRef }, null, 2);
+  const json = JSON.stringify({ source_repo: sourceRepo, source_ref: sourceRef, installed_ref: installedRef, ...extra }, null, 2);
   write(root, MANIFEST, current.replace(/```json\n[\s\S]*?\n```/, `\`\`\`json\n${json}\n\`\`\``));
 }
 
 /** @param {string} root */
 function manifestData(root) {
   return JSON.parse(/** @type {string[]} */ (/```json\n([\s\S]*?)\n```/.exec(read(root, MANIFEST).toString('utf8')))[1]);
+}
+
+/** A release's own manifest fields at one revision. @param {string} repository @param {string} revision */
+function manifestAt(repository, revision) {
+  return JSON.parse(/** @type {string[]} */ (/```json\n([\s\S]*?)\n```/.exec(gitBlob(repository, `${revision}:${MANIFEST}`).toString('utf8')))[1]);
 }
 
 /** @param {string} root @returns {Map<string, string>} every non-Git file and its SHA-256 */
@@ -668,14 +680,14 @@ function packAgent(name, role, version) {
 }
 
 /**
- * Write one catalog pack under `<root>/library/packs/<name>`.
+ * Write one catalog pack under `<root>/packs/<name>`.
  * @param {string} root
  * @param {string} name
  * @param {string} version
  * @param {{ helper?: boolean, legacy?: boolean, nested?: boolean }} [shape]
  */
 function writePack(root, name, version, shape = {}) {
-  const directory = `library/packs/${name}`;
+  const directory = `${DEFAULT_PACKS_PATH}/${name}`;
   fs.rmSync(path.join(root, ...directory.split('/')), { recursive: true, force: true });
   write(root, `${directory}/pack.md`, `---\nname: ${name}\ndescription: "Fixture ${name} pack."\n---\n\n# ${name}\n`);
   write(root, `${directory}/agents/dude-pack-${name}-worker.agent.md`, packAgent(name, 'worker', version));
@@ -732,7 +744,7 @@ async function buildFixture() {
   const template = path.join(root, 'template');
   fs.cpSync(upstream, template, {
     recursive: true,
-    filter: (from) => !['.git', 'library'].includes(path.relative(upstream, from).split(path.sep)[0]),
+    filter: (from) => !['.git', DEFAULT_PACKS_PATH].includes(path.relative(upstream, from).split(path.sep)[0]),
   });
   writeManifest(template, source, 'latest', 'v8.0.0');
   write(template, LOG, '# Upgrade Log\n');
@@ -747,12 +759,13 @@ async function buildFixture() {
   initRepository(foreign);
   commitAll(foreign, 'gamma');
   git(foreign, 'tag', 'v1.0.0');
-  const library = path.join(template, 'library', 'packs');
+  // The template has no catalog setting, so each pack comes from `packs`: in
+  // its explicit source, or in the project catalog for delta.
   for (const [name, packSource, ref] of [['alpha', source, 'v8.0.0'], ['beta', source, 'v8.0.0'], ['gamma', pathToFileURL(foreign).href, 'v1.0.0']]) {
-    const added = await cmdAdd({ root: template, library, name, source: packSource, ref, force: false });
+    const added = await cmdAdd({ root: template, name, source: packSource, ref, force: false });
     assert.equal(added.ok, true, `${name}: ${added.error}`);
   }
-  const delta = await cmdAdd({ root: template, library, name: 'delta', force: false });
+  const delta = await cmdAdd({ root: template, name: 'delta', force: false });
   assert.equal(delta.ok, true, delta.error);
   initRepository(template);
   commitAll(template, 'consumer on v8.0.0');
@@ -798,6 +811,14 @@ async function buildFixture() {
   variant('perm-lint', () => {
     permissionRelease();
     write(upstream, '.github/skills/dude-broken/SKILL.md', '---\nname: "dude-wrong"\ndescription: "Use when testing a fixture failure."\n---\n\n# Broken\n');
+  });
+  // A release that moved its catalog and records that folder in its own manifest.
+  variant('catalog-moved', () => {
+    const moved = path.join(upstream, ...MOVED_CATALOG.split('/'));
+    fs.mkdirSync(path.dirname(moved), { recursive: true });
+    fs.renameSync(path.join(upstream, DEFAULT_PACKS_PATH), moved);
+    const recorded = manifestData(upstream);
+    writeManifest(upstream, recorded.source_repo, recorded.source_ref, recorded.installed_ref, { packs_path: MOVED_CATALOG });
   });
   git(upstream, 'checkout', '-q', 'main');
   // The development branch after v9.0.0 records that release as its base.
@@ -900,7 +921,7 @@ test('release sources: remote addresses, safe release pages, numeric versions, d
     '.github/extensions/other/keep.txt',
     '.github/workflows/ci.yml',
     'src/extensions/dude/extension.mjs',
-    'library/packs/alpha/pack.md',
+    `${DEFAULT_PACKS_PATH}/alpha/pack.md`,
     PROFILE,
     LOG,
     '.dude/metadata/pack-sources.md',
@@ -1725,14 +1746,14 @@ test('combined: --all refreshes only eligible out-of-the-box packs from the targ
   // Alpha now holds the target commit's projection, not the project library's copy.
   const config = loadAgentModelConfig(path.join(REPO_ROOT, 'src', 'config', 'agent-models.json'));
   for (const [relativePath, role] of [[ALPHA.worker, 'worker'], [ALPHA.helper, 'helper']]) {
-    const sourceBytes = gitBlob(shared.upstream, `${shared.commits.v9}:library/packs/alpha/agents/dude-pack-alpha-${role}.agent.md`);
+    const sourceBytes = gitBlob(shared.upstream, `${shared.commits.v9}:${DEFAULT_PACKS_PATH}/alpha/agents/dude-pack-alpha-${role}.agent.md`);
     const rendered = renderCopilotAgent(parseAgentSource(sourceBytes, { stem: `dude-pack-alpha-${role}`, config }), config);
     assert.equal(read(root, relativePath).toString('utf8'), normalizeString(Buffer.from(rendered).toString('utf8')), relativePath);
     assert.match(read(root, relativePath).toString('utf8'), /\(v9\)/);
   }
   for (const [relativePath, sourcePath] of [
-    [ALPHA.notes, 'library/packs/alpha/skills/dude-pack-alpha-notes/SKILL.md'],
-    [ALPHA.detail, 'library/packs/alpha/skills/dude-pack-alpha-notes/reference/detail.md'],
+    [ALPHA.notes, `${DEFAULT_PACKS_PATH}/alpha/skills/dude-pack-alpha-notes/SKILL.md`],
+    [ALPHA.detail, `${DEFAULT_PACKS_PATH}/alpha/skills/dude-pack-alpha-notes/reference/detail.md`],
   ]) assert.deepEqual(read(root, relativePath), gitBlob(shared.upstream, `${shared.commits.v9}:${sourcePath}`), relativePath);
   assert.equal(exists(root, ALPHA.legacy), false);
   for (const relativePath of Object.values(ALPHA).filter((relativePath) => exists(root, relativePath))) {
@@ -1767,7 +1788,7 @@ test('with a local folder source, --all is refused before anything is prepared, 
   // A copy of the upstream whose working tree has a pack file in no commit.
   const folder = path.join(path.dirname(root), 'local-upstream');
   fs.cpSync(shared.upstream, folder, { recursive: true });
-  write(folder, 'library/packs/alpha/skills/dude-pack-alpha-notes/reference/uncommitted.md', '# In no commit\n');
+  write(folder, `${DEFAULT_PACKS_PATH}/alpha/skills/dude-pack-alpha-notes/reference/uncommitted.md`, '# In no commit\n');
   const uncommitted = '.github/skills/dude-pack-alpha-notes/reference/uncommitted.md';
   /** @param {string} from @param {string} to */
   const recordPacksFrom = (from, to) => write(root, PROFILE, read(root, PROFILE).toString('utf8').split(from).join(to));
@@ -1810,6 +1831,260 @@ test('with a local folder source, --all is refused before anything is prepared, 
     .map((/** @type {{ path: string }} */ change) => change.path);
   assert.deepEqual(packPaths, [ALPHA.helper, ALPHA.worker, ALPHA.legacy, ALPHA.notes, ALPHA.detail], 'the committed v9 pack, without the working-tree file');
   assert.equal(packPaths.includes(uncommitted), false);
+  assert.deepEqual(fs.readdirSync(consumer.tmp), []);
+});
+/* ----------------------------------------------------------- catalog path */
+
+/** The pack changes a v8.0.0 alpha takes from a v9 catalog, as the preview counts them. */
+const ALPHA_V9_COUNTS = Object.freeze({ alpha: { added: 2, replaced: 2, removed: 1 } });
+
+test('without a setting, --all reads packs at the target commit, never the target release\'s own folder; a missing folder refuses with its source and folder, and --packs-path corrects one plan without saving it', async () => {
+  const shared = await fixture();
+  const consumer = newConsumer(shared);
+  const { root } = consumer;
+  const moved = git(shared.upstream, 'rev-parse', 'catalog-moved^{commit}');
+  assert.equal(manifestAt(shared.upstream, moved).packs_path, MOVED_CATALOG, 'the target release records its own folder');
+  assert.equal(Object.hasOwn(manifestData(root), 'packs_path'), false, 'the project records none, so it uses packs');
+  const before = snapshot(root);
+  const state = gitState(root);
+
+  // packs is missing at the target commit: the refusal names the source and folder, and nothing is kept or written.
+  for (const args of [['plan', '--all'], ['plan', '--all', '--dry-run']]) {
+    const refused = upgradeJson(consumer, ...args, '--ref', 'catalog-moved');
+    assert.equal(refused.code, 40, `${args.join(' ')}: ${refused.stderr}`);
+    assert.deepEqual([refused.json.status, refused.json.reason, refused.json.pack], ['refused', 'pack-failed', 'alpha'], args.join(' '));
+    assert.equal(
+      refused.json.detail,
+      `pack "alpha" could not be prepared from ${shared.source} at ${moved.slice(0, 12)}: no pack catalog found in ${shared.source} @ ${moved} at ${DEFAULT_PACKS_PATH}; prepare without packs for a core-only result`,
+      args.join(' '),
+    );
+  }
+  assert.deepEqual(fs.readdirSync(consumer.tmp), [], 'nothing was prepared');
+  assert.deepEqual(snapshot(root), before, 'nothing was written');
+
+  // Naming the release's folder, in any spelling the setting allows, corrects this plan.
+  const corrected = upgradeJson(consumer, 'plan', '--all', '--ref', 'catalog-moved', '--packs-path', `./${MOVED_CATALOG}/`);
+  assert.equal(corrected.code, 10, corrected.stderr);
+  assert.deepEqual(corrected.json.packs, { eligible: ['alpha', 'beta'], selected: true, affected: ['alpha'], unchanged: ['beta'], not_selected: [] });
+  assert.deepEqual(corrected.json.counts.packs, ALPHA_V9_COUNTS);
+  assert.equal(corrected.json.changes.some((/** @type {{ path: string }} */ change) => change.path === MANIFEST), true);
+  assert.deepEqual(fs.readdirSync(consumer.tmp), [preparedFolder(corrected.json.id)], 'only the prepared result is kept');
+  assert.deepEqual(snapshot(root), before, 'preparation writes no project file');
+
+  // A setting changed after the preview invalidates it: the manifest is a guarded preimage.
+  const reviewedManifest = read(root, MANIFEST);
+  writeManifest(root, shared.source, 'latest', 'v8.0.0', { packs_path: MOVED_CATALOG });
+  const changed = snapshot(root);
+  const stale = upgradeJson(consumer, 'apply', '--plan', corrected.json.id, '--confirm', 'confirm-upgrade');
+  assert.deepEqual([stale.code, stale.json.outcome, stale.json.reason],
+    [40, 'nothing_changed', `${MANIFEST} changed since the preview; prepare the upgrade again`]);
+  assert.deepEqual(snapshot(root), changed, 'nothing was written');
+  assert.deepEqual(fs.readdirSync(consumer.tmp), [], 'the refused result is released');
+  write(root, MANIFEST, reviewedManifest);
+
+  const reviewed = upgradeJson(consumer, 'plan', '--all', '--ref', 'catalog-moved', '--packs-path', `./${MOVED_CATALOG}/`);
+  assert.equal(reviewed.code, 10, reviewed.stderr);
+  assert.deepEqual(reviewed.json.counts, corrected.json.counts);
+  const applied = upgradeJson(consumer, 'apply', '--plan', reviewed.json.id, '--confirm', 'confirm-upgrade');
+  assert.equal(applied.code, 0, JSON.stringify(applied.json));
+  assert.equal(applied.json.outcome, 'applied');
+  for (const [relativePath, sourcePath] of [
+    [ALPHA.notes, 'alpha/skills/dude-pack-alpha-notes/SKILL.md'],
+    [ALPHA.detail, 'alpha/skills/dude-pack-alpha-notes/reference/detail.md'],
+  ]) assert.deepEqual(read(root, relativePath), gitBlob(shared.upstream, `${moved}:${MOVED_CATALOG}/${sourcePath}`), relativePath);
+  assert.deepEqual(readProfile(root).installed.alpha.source,
+    { type: 'remote', repository: shared.source, requested_ref: moved, resolved_commit: moved });
+  // Neither the plan's folder nor the release's own setting became the project's.
+  assert.deepEqual(manifestData(root), { source_repo: shared.source, source_ref: 'catalog-moved', installed_ref: 'catalog-moved' });
+  assert.deepEqual(fs.readdirSync(consumer.tmp), []);
+  assert.deepEqual(gitState(root), state);
+});
+
+test('a custom packs_path selects that folder at the target commit, a core-only upgrade never reads it, and every upgrade keeps it as written, also when a plan names another folder', async () => {
+  const shared = await fixture();
+  const consumer = newConsumer(shared);
+  const { root } = consumer;
+  // The project's own spelling, which upgrades keep; it selects resources/capabilities.
+  const configured = `./${MOVED_CATALOG}/`;
+  writeManifest(root, shared.source, 'latest', 'v8.0.0', { packs_path: configured });
+  commitAll(root, 'a custom catalog folder');
+  const prose = read(root, MANIFEST).toString('utf8').replace(/```json\n[\s\S]*?\n```/, '');
+
+  // The release that keeps its catalog there needs no option.
+  const matching = upgradeJson(consumer, 'plan', '--all', '--dry-run', '--ref', 'catalog-moved');
+  assert.equal(matching.code, 10, matching.stderr);
+  assert.deepEqual(matching.json.packs.affected, ['alpha']);
+  assert.deepEqual(matching.json.counts.packs, ALPHA_V9_COUNTS);
+
+  // v9.0.0 keeps its catalog in packs: a core-only plan is unaffected, and --all refuses.
+  assert.notEqual(manifestAt(shared.upstream, 'v9.0.0').packs_path, MOVED_CATALOG, 'the target release does not record that folder');
+  const coreOnly = upgradeJson(consumer, 'plan', '--dry-run', '--ref', 'v9.0.0');
+  assert.equal(coreOnly.code, 10, coreOnly.stderr);
+  assert.deepEqual([coreOnly.json.counts.core, coreOnly.json.counts.packs], [{ added: 2, replaced: 4, removed: 2 }, {}]);
+  assert.deepEqual(coreOnly.json.packs.not_selected, ['alpha', 'beta']);
+  const before = snapshot(root);
+  const missing = upgradeJson(consumer, 'plan', '--all', '--ref', 'v9.0.0');
+  assert.deepEqual([missing.code, missing.json.reason, missing.json.pack], [40, 'pack-failed', 'alpha'], missing.stderr);
+  assert.match(missing.json.detail, new RegExp(`: no pack catalog found in ${escapeRegExp(shared.source)} @ ${shared.commits.v9} at ${escapeRegExp(MOVED_CATALOG)};`));
+  assert.deepEqual(fs.readdirSync(consumer.tmp), []);
+  assert.deepEqual(snapshot(root), before);
+
+  // The explicit correction applies the target's packs and leaves the setting exactly as written.
+  const corrected = upgradeJson(consumer, 'plan', '--all', '--ref', 'v9.0.0', '--packs-path', DEFAULT_PACKS_PATH);
+  assert.equal(corrected.code, 10, corrected.stderr);
+  assert.deepEqual(corrected.json.counts.packs, ALPHA_V9_COUNTS);
+  const applied = upgradeJson(consumer, 'apply', '--plan', corrected.json.id, '--confirm', 'confirm-upgrade');
+  assert.equal(applied.json.outcome, 'applied', JSON.stringify(applied.json));
+  assert.deepEqual(read(root, ALPHA.notes), gitBlob(shared.upstream, `${shared.commits.v9}:${DEFAULT_PACKS_PATH}/alpha/skills/dude-pack-alpha-notes/SKILL.md`));
+  assert.deepEqual(manifestData(root), { source_repo: shared.source, source_ref: 'v9.0.0', installed_ref: 'v9.0.0', packs_path: configured });
+  assert.equal(read(root, MANIFEST).toString('utf8').replace(/```json\n[\s\S]*?\n```/, ''), prose, 'the manifest prose is kept');
+
+  // A later core-only upgrade rewrites the manifest and still keeps the setting.
+  const later = upgradeJson(consumer, 'plan', '--ref', 'catalog-moved');
+  assert.equal(later.code, 10, later.stderr);
+  assert.deepEqual(later.json.changes.map((/** @type {{ path: string }} */ change) => change.path), [MANIFEST, LOG]);
+  const recorded = upgradeJson(consumer, 'apply', '--plan', later.json.id, '--confirm', 'confirm-upgrade');
+  assert.equal(recorded.json.outcome, 'applied', JSON.stringify(recorded.json));
+  assert.deepEqual(manifestData(root), { source_repo: shared.source, source_ref: 'catalog-moved', installed_ref: 'catalog-moved', packs_path: configured });
+  assert.deepEqual(fs.readdirSync(consumer.tmp), []);
+});
+
+test('the target release stages packs from the folder its installed engine selects, or from the project\'s setting when an older engine selects none, and refuses an invalid selection', async () => {
+  const shared = await fixture();
+  const consumer = newConsumer(shared);
+  const { root } = consumer;
+  // A retained catalog-moved release, whose staging function is called as an installed engine calls it.
+  const retained = upgradeJson(consumer, 'plan', '--ref', 'catalog-moved');
+  assert.equal(retained.code, 10, retained.stderr);
+  const release = path.join(path.dirname(root), 'release');
+  fs.cpSync(path.join(consumer.tmp, preparedFolder(retained.json.id), 'release'), release, { recursive: true });
+  const discarded = upgradeJson(consumer, 'discard', '--plan', retained.json.id);
+  assert.equal(discarded.code, 0, JSON.stringify(discarded.json));
+  let copies = 0;
+  const preparedCopy = () => {
+    copies += 1;
+    const preparedRoot = path.join(path.dirname(root), `p${copies}`);
+    fs.cpSync(release, path.join(preparedRoot, 'release'), { recursive: true });
+    return preparedRoot;
+  };
+  const engineRoot = preparedCopy();
+  const target = await import(pathToFileURL(path.join(engineRoot, 'release', ...ENGINE.split('/'))).href);
+  const { source } = retained.json;
+  const before = snapshot(root);
+
+  // No selection and no setting: packs, which this release does not have.
+  await assert.rejects(
+    target.stageUpgrade({ workspaceRoot: root, preparedRoot: engineRoot, source, includePacks: true }),
+    (/** @type {any} */ error) => error.reason === 'pack-failed'
+      && error.message.includes(`: no pack catalog found in ${shared.source} @ ${source.commit} at ${DEFAULT_PACKS_PATH};`),
+  );
+  // The installed engine's selection.
+  const selected = await target.stageUpgrade({ workspaceRoot: root, preparedRoot: preparedCopy(), source, includePacks: true, packsPath: MOVED_CATALOG });
+  assert.deepEqual([selected.status, selected.packs.affected, selected.counts.packs], ['ready', ['alpha'], ALPHA_V9_COUNTS]);
+  // An invalid selection is refused before anything is staged.
+  const invalidRoot = preparedCopy();
+  await assert.rejects(
+    target.stageUpgrade({ workspaceRoot: root, preparedRoot: invalidRoot, source, includePacks: true, packsPath: '../outside' }),
+    (/** @type {any} */ error) => error.reason === 'invalid-input' && error.message === "--packs-path must not contain a parent-traversal ('..') component",
+  );
+  assert.deepEqual(fs.readdirSync(invalidRoot), ['release']);
+  assert.deepEqual(snapshot(root), before, 'staging writes no project file');
+
+  // An older installed engine passes no selection: the project's own setting applies.
+  writeManifest(root, shared.source, 'latest', 'v8.0.0', { packs_path: MOVED_CATALOG });
+  const configured = await target.stageUpgrade({ workspaceRoot: root, preparedRoot: preparedCopy(), source, includePacks: true });
+  assert.deepEqual([configured.status, configured.packs.affected, configured.counts.packs], ['ready', ['alpha'], ALPHA_V9_COUNTS]);
+});
+
+test('an invalid catalog setting or --packs-path refuses before anything is prepared, naming it, and no option replaces an invalid setting', async () => {
+  const shared = await fixture();
+  const consumer = newConsumer(shared);
+  const { root } = consumer;
+  const before = snapshot(root);
+
+  // The option names where --all reads packs, so a core-only plan refuses it.
+  const coreOnly = upgradeJson(consumer, 'plan', '--packs-path', DEFAULT_PACKS_PATH);
+  assert.deepEqual([coreOnly.code, coreOnly.json.status, coreOnly.json.reason], [40, 'refused', 'invalid-input']);
+  assert.equal(coreOnly.json.detail, '--packs-path names the catalog folder that --all refreshes packs from; add --all, or omit --packs-path');
+  for (const [value, rule] of [
+    ['', 'must not be empty'],
+    ['/srv/packs', 'must be relative to the repository root, not an absolute or drive-qualified path'],
+    ['https://example.com/packs', 'must name a folder in the repository, not a URL or remote address'],
+    [`${DEFAULT_PACKS_PATH}/../../outside`, "must not contain a parent-traversal ('..') component"],
+  ]) {
+    const refused = upgradeJson(consumer, 'plan', '--all', '--packs-path', value);
+    assert.deepEqual([refused.code, refused.json.status, refused.json.reason, refused.json.detail],
+      [40, 'refused', 'invalid-input', `--packs-path ${rule}`], JSON.stringify(value));
+  }
+  assert.deepEqual(fs.readdirSync(consumer.tmp), []);
+  assert.deepEqual(snapshot(root), before);
+
+  for (const [value, rule] of [
+    ['../outside', "must not contain a parent-traversal ('..') component"],
+    ['  ', 'must not be empty'],
+    [7, 'must be a string'],
+  ]) {
+    writeManifest(root, shared.source, 'latest', 'v8.0.0', { packs_path: value });
+    const invalid = snapshot(root);
+    const detail = `${MANIFEST}: packs_path ${rule}; correct it, or remove packs_path to use ${DEFAULT_PACKS_PATH}`;
+    for (const args of [['plan'], ['plan', '--all'], ['plan', '--all', '--packs-path', DEFAULT_PACKS_PATH]]) {
+      const refused = upgradeJson(consumer, ...args);
+      assert.deepEqual([refused.code, refused.json.status, refused.json.reason, refused.json.detail],
+        [40, 'refused', 'invalid-manifest', detail], `${JSON.stringify(value)}: ${args.join(' ')}`);
+    }
+    const status = upgradeJson(consumer, 'status');
+    assert.deepEqual([status.code, status.json.status, status.json.detail], [40, 'installation_unavailable', detail], JSON.stringify(value));
+    assert.deepEqual(fs.readdirSync(consumer.tmp), [], JSON.stringify(value));
+    assert.deepEqual(snapshot(root), invalid, JSON.stringify(value));
+  }
+});
+/* ---------------------------------------------------- 096 T015 custom packs */
+
+test('096 T015 --all neither reads nor updates a marked custom pack, even one from the upstream repository, and keeps the upstream pack it refreshes unmarked', async () => {
+  const shared = await fixture();
+  const consumer = newConsumer(shared);
+  const { root } = consumer;
+  // beta, installed from the upstream repository's root, is now marked custom; gamma is marked custom at
+  // an upstream folder and ref that do not exist, so reading it would fail the plan.
+  const profile = readProfile(root);
+  profile.installed.beta.source = { ...profile.installed.beta.source, custom: true };
+  profile.installed.gamma.source = {
+    type: 'remote', repository: shared.source, requested_ref: 'no-such-ref', resolved_commit: null, custom: true, folder: 'nowhere',
+  };
+  write(root, PROFILE, serializeProfileDocument(profile, { root }));
+  // A local edit that any refresh of beta would replace.
+  const betaWorker = '.github/agents/dude-pack-beta-worker.agent.md';
+  write(root, betaWorker, `${read(root, betaWorker).toString('utf8')}\nA local note.\n`);
+  commitAll(root, 'custom packs');
+  const editedBeta = read(root, betaWorker);
+  const custom = { beta: profile.installed.beta, gamma: profile.installed.gamma };
+  const packs = { eligible: ['alpha'], selected: true, affected: ['alpha'], unchanged: [], not_selected: [] };
+  /** @param {{ group: string, pack: string | null }[]} changes */
+  const otherPacks = (changes) => changes.filter((change) => change.group === 'pack' && change.pack !== 'alpha');
+
+  // A core-only plan does not offer the custom packs either.
+  const coreOnly = upgradeJson(consumer, 'plan', '--dry-run');
+  assert.equal(coreOnly.code, 10, coreOnly.stderr);
+  assert.deepEqual(coreOnly.json.packs.not_selected, ['alpha']);
+
+  const dry = upgradeJson(consumer, 'plan', '--all', '--dry-run');
+  assert.equal(dry.code, 10, dry.stderr);
+  assert.deepEqual(dry.json.packs, packs);
+  assert.deepEqual(dry.json.counts.packs, ALPHA_V9_COUNTS);
+  assert.deepEqual(otherPacks(dry.json.changes), []);
+
+  const planned = upgradeJson(consumer, 'plan', '--all');
+  assert.equal(planned.code, 10, planned.stderr);
+  assert.deepEqual(planned.json.packs, packs);
+  const applied = upgradeJson(consumer, 'apply', '--plan', planned.json.id, '--confirm', 'confirm-upgrade');
+  assert.equal(applied.json.outcome, 'applied', JSON.stringify(applied.json));
+  const installed = readProfile(root).installed;
+  assert.deepEqual(installed.alpha.source,
+    { type: 'remote', repository: shared.source, requested_ref: shared.commits.v9, resolved_commit: shared.commits.v9 },
+    'the refreshed upstream pack stays unmarked, with no folder');
+  assert.deepEqual({ beta: installed.beta, gamma: installed.gamma }, custom, 'the custom records are unchanged');
+  assert.deepEqual(read(root, betaWorker), editedBeta, 'beta was not refreshed');
+  assert.equal(Object.hasOwn(manifestData(root), 'packs_path'), false, 'the catalog setting stays absent');
   assert.deepEqual(fs.readdirSync(consumer.tmp), []);
 });
 /* --------------------------------------------------------------- refusals */
@@ -3011,7 +3286,7 @@ test('the chat contract: help lists the current commands, and retired commands, 
   const help = upgrade(consumer, 'help');
   assert.equal(help.status, 0);
   for (const command of ['status', 'plan', 'apply', 'discard', 'help']) assert.match(help.stdout, new RegExp(`^ {2}${command} `, 'm'), command);
-  for (const flag of ['--source <s>', '--ref <r>', '--all', '--dry-run', '--plan <id>', '--confirm <token>', '--format text|json']) {
+  for (const flag of ['--source <s>', '--ref <r>', '--all', '--packs-path <path>', '--dry-run', '--plan <id>', '--confirm <token>', '--format text|json']) {
     assert.ok(help.stdout.includes(flag), flag);
   }
   assert.match(help.stdout, /It creates no tag, branch, or commit and does not\s+stage anything/);

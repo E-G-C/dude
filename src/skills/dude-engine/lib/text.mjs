@@ -5,7 +5,7 @@
  *
  * Pure string transforms plus a small file/CLI wrapper. Used by `dude-compose`
  * (normalize fetched-from-source packs on install) and the scaffolding /
- * import tooling. Dependency-free ESM, Node >= 20.
+ * import tooling. Dependency-free ESM, Node >= 24.
  *
  * The transforms are deliberately conservative so they are safe to run on any
  * text artifact the bundle ships:

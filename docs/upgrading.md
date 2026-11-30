@@ -34,7 +34,8 @@ is the sole local, upstream, development-build, and release manifest endpoint.
 >
 > Installed `dude-pack-*` artifacts are a separate pack tier. Core upgrade
 > preserves them; `@dude upgrade --all` also refreshes the installed packs
-> whose recorded source is the bundle's own upstream.
+> whose recorded source is the bundle's own upstream, except packs added from a
+> custom location.
 
 ## How an update works
 
@@ -180,6 +181,23 @@ authority. Both build modes validate that file, then copy its exact content to
 `.github/skills/dude-engine/config/agent-models.json`. Upgrade copies that file
 as ordinary content of the engine skill.
 
+## Upgrading from v1.12.0 or older
+
+The upgrade engine in v1.12.0 and older checks a target release's manifest
+itself and refuses `packs_path`, so it cannot install a release that records
+that field. Update such an install in two reviewed steps:
+
+1. Run `@dude upgrade --ref v1.14.0`, review the preview, reply
+   `confirm upgrade`, and start a new session.
+2. Run `@dude upgrade --ref latest`, or name the release or branch the install
+   should track, then review the fresh preview and reply `confirm upgrade`.
+
+The first step records v1.14.0 as the install's channel, so the second step
+names its ref. Once a release that records `packs_path` exists, `--ref latest`
+selects it. The v1.14.0 engine hands the target's manifest to that release's
+own staging, which accepts `packs_path`. Your own manifest gains no `packs_path`
+in either step, so Dude uses `packs` after you install that release.
+
 ## When an update does not apply
 
 Every result says what happened:
@@ -206,31 +224,45 @@ call the result clean.
 `compose refresh <pack>`
 
 Run this after a core upgrade or pack-source change to re-project the installed
-pack from its current source. A core upgrade refreshes core-owned files only; it
+pack from its current source. A pack you added from a custom location
+refreshes from the location its record names, and every other pack refreshes
+from the built-in catalog. A core upgrade refreshes core-owned files only; it
 preserves installed packs rather than projecting them in place. Pack output is
 replaceable generated output: refresh may overwrite edits and always runs its
 projection path. Keep a persistent customization under `dude-local-*`, not in
 an installed `dude-pack-*` path.
 
+The built-in catalog is the folder that `packs_path` in the bundle manifest
+names, or `packs` when the field is absent. Through v1.14.0, Dude read the
+catalog from `library/packs`; it no longer reads that folder unless
+`packs_path` names it. If your project vendors a catalog there, move it to
+`packs/` or set `packs_path` to `library/packs`.
+
 Use `@dude upgrade --all` to include the out-of-the-box packs in the same
-update. A pack is included only when the installed profile lists it and its
-recorded source is the bundle upstream selected for the upgrade. Packs from
-another repository or from your project's `library/packs` are left alone;
-refresh those in Settings > Packs or with `compose refresh <pack>`. The source
-must then be a Git address, such as an HTTPS or `file:` URL: Dude refuses
-`--all` with a local folder path, which Compose would read as its current
-working tree instead of the exact target commit. A core-only `@dude upgrade`
-from a local folder is unaffected.
+update. A pack is included only when the installed profile lists it, it was
+not added from a custom location, and its recorded source is the bundle
+upstream selected for the upgrade. Packs added from a custom location, even
+from the bundle upstream's own repository, and packs from another repository
+or from your project's own catalog are left alone; refresh those in
+Settings > Packs or with `compose refresh <pack>`. The source must then be a
+Git address, such as an HTTPS or `file:` URL: Dude refuses `--all` with a
+local folder path, which Compose would read as its current working tree
+instead of the exact target commit. A core-only `@dude upgrade` from a local
+folder is unaffected.
 
 The target release's Compose refreshes each included pack from that source at
-the exact target commit, so your project's own `library/` never takes
-precedence, and a released bundle needs no local `library/` directory. Only
-packs whose files actually change appear in the preview; an unchanged pack
-keeps its files and record. All of it is reviewed and confirmed together with
-the core, with one `confirm upgrade`. If any included pack cannot be
-prepared, for example because another file already occupies a new pack
-destination, the combined preview is refused and plain `@dude upgrade`
-prepares the core alone.
+the exact target commit, so your project's own catalog never takes precedence,
+and a released bundle needs no local catalog. It reads the upstream at the
+folder that your `packs_path` names. When your own catalog folder is one the
+upstream does not have, add `--packs-path <path>` to read the upstream at
+another folder for that update, for example
+`@dude upgrade --all --packs-path packs`. The option works only with `--all`
+and is never saved. Only packs whose files actually change appear in the
+preview; an unchanged pack keeps its files and record. All of it is reviewed
+and confirmed together with the core, with one `confirm upgrade`. If any
+included pack cannot be prepared, for example because another file already
+occupies a new pack destination, the combined preview is refused and plain
+`@dude upgrade` prepares the core alone.
 
 ## Common commands
 
@@ -241,6 +273,7 @@ prepares the core alone.
 | Routine upgrade against the manifest's channel | `@dude upgrade` |
 | Upgrade the core and the out-of-the-box packs together | `@dude upgrade --all` |
 | Preview that combined update only | `@dude upgrade --all --dry-run` |
+| Read those packs from another upstream catalog folder for one update | `@dude upgrade --all --packs-path <path>` |
 | Pin to a specific upstream version | `@dude upgrade --ref v1.4.0` |
 | Override the upstream source for one run | `@dude upgrade --source <url-or-local-path>` |
 | Undo an applied update before committing | `git restore -- <path>` for modified or deleted tracked files (it restores the staged version; `git restore --source=HEAD -- <path>` restores the committed one); delete added, untracked files, for example with `git clean -f -- <path>` |
@@ -251,7 +284,7 @@ prepares the core alone.
 After a core-only `@dude upgrade`, the following files and directories are
 byte-identical to what they were before the upgrade:
 
-- everything under `.dude/` except `.dude/metadata/bundle-manifest.md` (rewritten with the new `installed_ref`), optional `.dude/metadata/development-base-release.md` (written or removed only as shown in the reviewed preview), and `.dude/metadata/upgrade-log.md` (one new entry appended)
+- everything under `.dude/` except `.dude/metadata/bundle-manifest.md` (rewritten with the new `installed_ref`; its `packs_path`, or the field's absence, stays as written), optional `.dude/metadata/development-base-release.md` (written or removed only as shown in the reviewed preview), and `.dude/metadata/upgrade-log.md` (one new entry appended)
 - everything under `.github/skills/project/`
 - any agent file outside the canonical core names (including `dude-local-*` and `dude-pack-*`)
 - any skill directory outside the canonical core names (including `dude-local-*`, `dude-pack-*`, and `project`)
