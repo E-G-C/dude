@@ -64,7 +64,19 @@ Memory files are append-only by default, but they need periodic maintenance:
 
 1. **Before appending**, scan the target file for entries that the new one
    supersedes. Update or remove the older entry instead of creating a
-   contradiction.
+   contradiction. Before adding a lesson, also check `lessons.md` for
+   obsolete lessons so the file stays current and under the ~20-entry
+   consolidation threshold. Remove an obsolete lesson, or trim only its
+   obsolete part, and keep any detail that no other source holds. A lesson,
+   or part of one, is obsolete when:
+   - its rule now lives in a skill, the shared instructions, docs, or code
+   - it no longer applies because the work it points to has finished (such
+     as "idea N tracks this" after idea N's tasks are all done), or because
+     it depends on a tool, browser, or CLI version no longer in use
+   - its facts no longer match the current docs or code
+
+   Citing finished work or an older version as evidence does not make a
+   lesson obsolete.
 2. **When a memory file exceeds ~20 entries**, review it for consolidation:
    - merge entries that say the same thing differently
    - remove entries invalidated by later decisions
