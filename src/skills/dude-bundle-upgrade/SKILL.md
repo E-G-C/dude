@@ -138,8 +138,9 @@ prints the same results for a person.
 `upgrade.mjs status` reads the manifest first. Only a `latest` channel with a
 stable installed `vX.Y.Z` makes a lookup: one noninteractive
 `git ls-remote --tags` with a five-second deadline. Its Git inherits only
-`PATH` and the system and temporary folder variables, has a home folder that
-is never created, and runs with fixed settings of its own, so it reads none
+`PATH`, `GIT_EXEC_PATH` (where a relocatable Git finds its own programs), and
+the system and temporary folder variables, has a home folder that is never
+created, and runs with fixed settings of its own, so it reads none
 of the user's Git configuration, saved logins, `.netrc`, cookies, proxies, or
 client certificates, never signs in (not even with the user's Windows or
 Kerberos account), and follows no redirect. An `ssh://` or `user@host:path`

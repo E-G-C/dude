@@ -972,6 +972,7 @@ test('the release check runs Git with a fresh environment and fixed settings of 
     TEMP: 'inherited-temp',
     TMP: 'inherited-tmp',
     TMPDIR: 'inherited-tmpdir',
+    GIT_EXEC_PATH: 'inherited-exec-path',
     HOME: '/home/user',
     USERPROFILE: 'C:\\Users\\user',
     HOMEDRIVE: 'C:',
@@ -991,6 +992,7 @@ test('the release check runs Git with a fresh environment and fixed settings of 
     GIT_CONFIG_SYSTEM: '/home/user/system.gitconfig',
     GIT_CONFIG_NOSYSTEM: '0',
     GIT_DIR: '/work/project/.git',
+    GIT_TEMPLATE_DIR: '/home/user/templates',
     GIT_SSL_CERT: '/home/user/client.pem',
     GIT_SSL_KEY: '/home/user/client.key',
     GIT_SSL_CERT_PASSWORD_PROTECTED: '1',
@@ -1027,7 +1029,7 @@ test('the release check runs Git with a fresh environment and fixed settings of 
     '-c', 'http.sslVerify=true',
     'ls-remote', '--tags', '--', source,
   ]);
-  // The whole environment: six inherited variables and an isolated home that is never created.
+  // The whole environment: seven inherited variables and an isolated home that is never created.
   const home = String(env.HOME);
   assert.equal(path.dirname(home), os.tmpdir());
   assert.match(path.basename(home), /^dude-upgrade-check-home-[0-9a-f-]{36}$/);
@@ -1046,6 +1048,7 @@ test('the release check runs Git with a fresh environment and fixed settings of 
     TEMP: 'inherited-temp',
     TMP: 'inherited-tmp',
     TMPDIR: 'inherited-tmpdir',
+    GIT_EXEC_PATH: 'inherited-exec-path',
     HOME: home,
     XDG_CONFIG_HOME: path.join(home, '.config'),
     ...windowsHome,
@@ -1060,12 +1063,16 @@ test('the release check runs Git with a fresh environment and fixed settings of 
   });
   assert.notEqual(releaseCheckCommand(source, inherited).env.HOME, home, 'each check gets its own home');
   // Only variables that are present are inherited; Windows gives names in any case.
-  const sparse = releaseCheckCommand(source, { Path: 'windows-path', windir: 'C:\\Windows', Temp: 'windows-temp', Home: 'C:\\Users\\user' }).env;
+  const sparse = releaseCheckCommand(source, {
+    Path: 'windows-path', windir: 'C:\\Windows', Temp: 'windows-temp', Git_Exec_Path: 'windows-exec-path', Home: 'C:\\Users\\user',
+  }).env;
   assert.deepEqual(
-    Object.fromEntries(Object.entries(sparse).filter(([name]) => /^(?:path|systemroot|windir|temp|tmp|tmpdir)$/i.test(name))),
-    process.platform === 'win32' ? { Path: 'windows-path', windir: 'C:\\Windows', Temp: 'windows-temp' } : {},
+    Object.fromEntries(Object.entries(sparse).filter(([name]) => /^(?:path|systemroot|windir|temp|tmp|tmpdir|git_exec_path)$/i.test(name))),
+    process.platform === 'win32' ? { Path: 'windows-path', windir: 'C:\\Windows', Temp: 'windows-temp', Git_Exec_Path: 'windows-exec-path' } : {},
   );
   assert.equal(Object.keys(sparse).some((name) => name === 'Home'), false);
+  assert.equal(Object.keys(releaseCheckCommand(source, { PATH: 'inherited-path' }).env).some((name) => /^git_exec_path$/i.test(name)), false,
+    'an absent GIT_EXEC_PATH stays absent');
 
   // Older Git for Windows offered a Windows client certificate by itself.
   for (const [output, checkable] of [
@@ -1474,6 +1481,41 @@ test('the release check refuses an address that carries a user name, password, q
   } finally {
     await peer.close();
   }
+});
+
+test('the release check\'s Git finds its own programs through an inherited GIT_EXEC_PATH, as a relocatable Git needs to reach an HTTPS source', {
+  skip: process.platform === 'win32' && 'the stand-in remote helper is a POSIX shell script',
+}, async () => {
+  const shared = await fixture();
+  const consumer = newConsumer(shared);
+  // A relocatable Git's program folder, reduced to an HTTPS remote helper that
+  // lists two stable tags without a network. Only Git's own GIT_EXEC_PATH
+  // lookup finds it, and no fixture has the newer tag.
+  const programs = path.join(path.dirname(consumer.root), 'git-programs');
+  fs.mkdirSync(programs);
+  fs.writeFileSync(path.join(programs, 'git-remote-https'), [
+    '#!/bin/sh',
+    'while read -r line; do',
+    '  case "$line" in',
+    "    capabilities) printf 'fetch\\n\\n' ;;",
+    `    list*) printf '%s refs/tags/v8.0.0\\n%s refs/tags/v9.1.0\\n\\n' ${'1'.repeat(40)} ${'2'.repeat(40)} ;;`,
+    '    *) exit 0 ;;',
+    '  esac',
+    'done',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  // Nothing listens at the source, so only the helper can answer for it.
+  const refused = net.createServer();
+  await new Promise((resolve) => refused.listen(0, '127.0.0.1', () => resolve(undefined)));
+  const closedPort = /** @type {net.AddressInfo} */ (refused.address()).port;
+  await new Promise((resolve) => refused.close(() => resolve(undefined)));
+  writeManifest(consumer.root, `https://127.0.0.1:${closedPort}/dude.git`, 'latest', 'v8.0.0');
+
+  const checked = await upgradeAsync({ ...consumer, env: { GIT_EXEC_PATH: programs } }, 'status', '--format', 'json');
+  assert.equal(checked.code, 0, checked.stderr);
+  const report = JSON.parse(checked.stdout);
+  assert.deepEqual([report.status, report.available_ref], ['upgrade_available', 'v9.1.0'], report.detail);
+  assert.deepEqual(fs.readdirSync(consumer.tmp), [], 'the check creates no temporary file or home');
 });
 
 test('on Windows, the release check refuses a Git that does not report Git for Windows 2.32.0(2) or later, before it contacts the source', {

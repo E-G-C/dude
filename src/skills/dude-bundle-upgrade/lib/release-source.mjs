@@ -84,8 +84,12 @@ const CHECK_PROTOCOLS = 'file:git:http:https';
 // or password, query, fragment, or backslash.
 const CHECK_ADDRESS_RE = /^(file|git|https?):\/\/([^/?#\\@]*)((?:\/[^?#\\]*)?)$/i;
 // The only variables the release check's Git inherits, each when present:
-// what Git needs to start and to find a temporary folder.
-const CHECK_INHERITED = Object.freeze(['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR']);
+// what Git needs to start, to find its own programs, and to find a temporary
+// folder. A relocatable Git, such as one an app puts first on PATH, can reach
+// its HTTPS helper only through GIT_EXEC_PATH. Like PATH, that variable only
+// chooses which Git programs run; it carries no configuration, login, proxy,
+// or certificate.
+const CHECK_INHERITED = Object.freeze(['PATH', 'GIT_EXEC_PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR']);
 // The release check's own Git settings, given on its command line. With no
 // configuration file read and no helper or prompt, they also close what Git
 // and cURL could still do by themselves: sign in with the user's Windows or

@@ -226,14 +226,14 @@ function previewOf(report) {
 /**
  * The child's whole environment: the release check's closed Git environment
  * (`releaseCheckCommand`), so a Canvas preparation is as credential-free as the
- * check. Only PATH, the Windows system folders and the temporary folder are
- * inherited; Git's home, global file and XDG folder are paths in a home folder
- * that is never created; no system configuration, prompt, askpass program or
- * credential helper is used; and the check's own settings, which it gives on
- * its command line, reach every Git the engine starts as
- * `GIT_CONFIG_PARAMETERS`, the form `git -c` passes on. Only the check's
- * `GIT_DIR` is left out, because preparation needs repositories: its own
- * temporary one and the workspace's.
+ * check. Only PATH, GIT_EXEC_PATH, the Windows system folders and the
+ * temporary folder are inherited; Git's home, global file and XDG folder are
+ * paths in a home folder that is never created; no system configuration,
+ * prompt, askpass program or credential helper is used; and the check's own
+ * settings, which it gives on its command line, reach every Git the engine
+ * starts as `GIT_CONFIG_PARAMETERS`, the form `git -c` passes on. Only the
+ * check's `GIT_DIR` is left out, because preparation needs repositories: its
+ * own temporary one and the workspace's.
  *
  * The check's home layout moves into this run's own root, as `CHILD_HOME`. On
  * Windows the engine confirms a stop through PowerShell, which writes its own
