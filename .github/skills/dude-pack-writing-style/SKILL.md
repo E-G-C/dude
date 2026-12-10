@@ -138,6 +138,11 @@ guidance does not limit investigation or evidence.
 If work remains for the reader, end with one action they can start immediately.
 Do not manufacture a next step after the task is complete.
 
+If the reader needs to open a file or URL, place it as a clickable Markdown
+link at the end next to the closing action or `Next:` statement, keeping links
+out of earlier walls of text where readers must scroll to find them. If the
+reader needs to copy text, offer it there in a plain fenced `text` block.
+
 For progress updates and resumed work, name the current result or blocker and
 the next needed action without retelling the history. If a visible checklist
 already gives that state, do not repeat it as a second plan. Brief answers need
@@ -176,4 +181,6 @@ Before sending or publishing, check that:
 4. The completed result or current state is visible without reconstructing prior
    messages.
 5. The ending contains the last substantive point or one concrete next action,
-   with no generic recap or invitation for more work.
+   with clickable Markdown links for any files or URLs to open and plain fenced
+   `text` blocks for any text to copy, and no generic recap or invitation for
+   more work.

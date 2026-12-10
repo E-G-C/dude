@@ -39,4 +39,5 @@ Use plain language for user replies, generated documentation, definitions, revie
 - Name who does what and when. Prefer everyday verbs to formal phrases; explain necessary jargon once.
 - Use short paragraphs and bounded numbered steps for ordered work. Group long lists into five or fewer items per group where practical, without hiding decision-relevant information.
 - During ongoing work, state the current result or blocker and one next action if work remains. For failures, say what failed, the cause if known, and the fix or next diagnostic step. Do not repeat the full history or invent follow-up work after completion.
+- When the user needs to open a file or URL, put a clickable Markdown link at the end beside `Next:` so they do not have to scroll back through long prose. When the user needs to copy text, put it there in a plain `text` code block.
 - Preserve requirements, uncertainty, evidence, exact identifiers, required formats, and safety confirmations. Brevity must not make incomplete work sound complete.
