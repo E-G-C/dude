@@ -26,10 +26,10 @@
       "models": {
         "inherit": null,
         "fast": "claude-sonnet-5.5",
-        "balanced": "claude-sonnet-5.5",
-        "reasoning": "gpt-6.2-astra",
+        "balanced": "gemini-4-neon",
+        "reasoning": "gemini-4-neon",
         "visual": "claude-opus-5.5",
-        "coding": "claude-opus-5.5"
+        "coding": "gemini-4-neon"
       }
     }
   }
