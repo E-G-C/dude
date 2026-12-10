@@ -27,7 +27,7 @@
         "inherit": null,
         "fast": "claude-sonnet-5.5",
         "balanced": "claude-sonnet-5.5",
-        "reasoning": "gpt-6-astra",
+        "reasoning": "gpt-6.2-astra",
         "visual": "claude-opus-5.5",
         "coding": "claude-opus-5.5"
       }
