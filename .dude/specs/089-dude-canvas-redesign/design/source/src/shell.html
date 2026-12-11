@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Dude Canvas, round 5: direct actions, work grouping, and process maps (static design mock)</title>
+<link rel="icon" href="data:,">
+<!--
+  DUDE CANVAS, ROUND 5 (brainstorm-stage exploration for idea 089; not approved, not product source)
+  Concept: GHCapp's three panes with Clearline light default and System/host fonts. Active work opens in the wide center pane;
+  the right pane carries provenance. Lifecycle actions are direct buttons over the active Copilot session
+  (simulated here); a collapsed "Session prompt" disclosure shows what would be sent. "Needs you" is now Inbox,
+  with a compact status line instead of a 4-box receipt stepper.
+  Workbench groups work by Stage, Epics (available in both Lightweight and Beads lanes), Workstreams, Domain & Kind,
+  or Lane & Authority, in List, Board, or Map views.
+  Brief: round-5-brief.md. Data: real reads (dude-data/, Dec 6-8 local time; r5-extras and 097 tasks.md read Dec 9)
+  plus labelled illustrative content; see Design notes B.
+  URL: ?scenario=1-7&step=<id> &state=healthy|disconnected|busy|uncertain|unconfirmed &theme=clearline|dude|strata
+  &colors=canvas|app &mode=light|dark|system &fonts=system|theme &text=13|14|16 &density=comfortable|compact
+  &w=fill|1440|1280x800|760|420|280x450 &nav=drawer|docked &gray=1 &host=on &notes=1 &strip=open|closed
+-->
+<style>
+/*CSS*/
+</style>
+</head>
+<body>
+<!--SPRITE-->
+<div id="strip-root"></div>
+<div class="stage" id="stage"><div class="hostwrap" id="hostwrap"><div class="host-top" aria-hidden="true">GitHub Copilot<span class="hlab">Simulated host frame (mock only)</span></div><div class="host-body"><div class="host-chat" aria-hidden="true"><div class="msg"><span class="bub" style="width:80%"></span><span class="bub" style="width:60%"></span></div><div class="msg me"><span class="bub"></span></div><div class="hc-comp"></div></div><div class="app" id="app"></div></div></div></div>
+<div id="live" class="vh" role="status" aria-live="polite"></div>
+<div id="tip" class="tip" role="tooltip" hidden></div>
+<script id="mock-data" type="application/json"><!--DATA--></script>
+<script>
+"use strict";
+/*JS*/
+</script>
+</body>
+</html>

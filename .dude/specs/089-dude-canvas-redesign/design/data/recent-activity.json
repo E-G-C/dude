@@ -1,0 +1,485 @@
+{
+ "note": "Most recent coordinator-log events across all idea ledgers, parsed only from lines of the form \"- <ISO time> - <kind>: <text>\". text is the first sentence, truncated to 240 characters. Older lines in other formats are not included. Read 2026-12-09.",
+ "events": [
+  {
+   "at": "2026-12-08T15:31:49Z",
+   "kind": "brainstorm",
+   "item": "089",
+   "ideaFile": "089-dude-canvas-redesign.md",
+   "title": "Dude Canvas Redesign",
+   "text": "Recorded the user's rejection of round 2 and round 3's action-layer proposal, themes, file identities, reported checks, open decisions, and Canvas continuity conflict."
+  },
+  {
+   "at": "2026-12-08T06:13:12Z",
+   "kind": "brainstorm",
+   "item": "089",
+   "ideaFile": "089-dude-canvas-redesign.md",
+   "title": "Dude Canvas Redesign",
+   "text": "Recorded the user's Zoob v12 visual-exploration requests, two unapproved rounds kept outside the repository with their SHA-256 identities, the Rubber Duck critique and re-review, the proposed departures, the defects found in today's Canvas…"
+  },
+  {
+   "at": "2026-11-30T19:50:00Z",
+   "kind": "work close",
+   "item": "097",
+   "ideaFile": "097-raise-node-minimum.md",
+   "title": "Raise the Node.js minimum to 24",
+   "text": "T003@k6t2w8d4 settled to [x] by autonomous Work (ended/task-settled, no-change, final attempt 303887e7342f, result dea51a252022)."
+  },
+  {
+   "at": "2026-11-30T19:50:00Z",
+   "kind": "work stop",
+   "item": "097",
+   "ideaFile": "097-raise-node-minimum.md",
+   "title": "Raise the Node.js minimum to 24",
+   "text": "no ready task."
+  },
+  {
+   "at": "2026-11-30T18:22:23Z",
+   "kind": "work",
+   "item": "097",
+   "ideaFile": "097-raise-node-minimum.md",
+   "title": "Raise the Node.js minimum to 24",
+   "text": "Claimed T003@k6t2w8d4 for the user-authorized autonomous Work invocation; implementation has not started."
+  },
+  {
+   "at": "2026-11-30T18:22:17Z",
+   "kind": "work close",
+   "item": "097",
+   "ideaFile": "097-raise-node-minimum.md",
+   "title": "Raise the Node.js minimum to 24",
+   "text": "T002@g7p3m9s1 settled to [x] by autonomous Work (ended/task-settled, final attempt 65804399e521, result 8f1dc7286584)."
+  },
+  {
+   "at": "2026-11-30T17:06:16Z",
+   "kind": "work",
+   "item": "097",
+   "ideaFile": "097-raise-node-minimum.md",
+   "title": "Raise the Node.js minimum to 24",
+   "text": "Claimed T002@g7p3m9s1 for the user-authorized autonomous Work invocation; implementation has not started."
+  },
+  {
+   "at": "2026-11-30T17:06:07Z",
+   "kind": "work close",
+   "item": "097",
+   "ideaFile": "097-raise-node-minimum.md",
+   "title": "Raise the Node.js minimum to 24",
+   "text": "T001@n4c8r2v6 settled to [x] by autonomous Work (ended/task-settled, final attempt 253949186b22, result 690df7050f49)."
+  },
+  {
+   "at": "2026-11-30T15:37:00Z",
+   "kind": "work",
+   "item": "097",
+   "ideaFile": "097-raise-node-minimum.md",
+   "title": "Raise the Node.js minimum to 24",
+   "text": "Claimed T001@n4c8r2v6 for the user-authorized autonomous Work invocation; implementation has not started."
+  },
+  {
+   "at": "2026-11-30T15:10:14Z",
+   "kind": "define",
+   "item": "097",
+   "ideaFile": "097-raise-node-minimum.md",
+   "title": "Raise the Node.js minimum to 24",
+   "text": "Staged `.dude/specs/097-raise-node-minimum/spec.md`, `plan.md`, and `tasks.md` for first-definition publication: one Node 24 minimum for host and PATH, CI and release on 24 only, and three bounded source, generation, and acceptance tasks."
+  },
+  {
+   "at": "2026-11-30T15:01:37Z",
+   "kind": "brainstorm",
+   "item": "097",
+   "ideaFile": "097-raise-node-minimum.md",
+   "title": "Raise the Node.js minimum to 24",
+   "text": "Staged the first capture of `raise-node-minimum` for coordinator publication from the user's three requests: deprecate Node 20 support to make things leaner, raise the version to v26, and ship `raise-node-minimum to Node 24`."
+  },
+  {
+   "at": "2026-11-30T14:43:40Z",
+   "kind": "discovered resolved",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "The user asked to fix the T007 discovered work as a direct routed task outside Lightweight Work, so the 096 task board is unchanged."
+  },
+  {
+   "at": "2026-11-30T13:52:25Z",
+   "kind": "work close",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "T012@h5v9e1k3 settled to [x] by autonomous Work (ended/task-settled, no-change, final attempt 16b1f8f8b791, result 769a0ea38c93)."
+  },
+  {
+   "at": "2026-11-30T13:52:25Z",
+   "kind": "design close",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "T012 classified as matches approved spec."
+  },
+  {
+   "at": "2026-11-30T13:52:25Z",
+   "kind": "work stop",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "no ready task."
+  },
+  {
+   "at": "2026-11-30T10:06:50Z",
+   "kind": "work",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Claimed T012@h5v9e1k3 for the user-authorized autonomous Work invocation; implementation has not started."
+  },
+  {
+   "at": "2026-11-30T10:06:35Z",
+   "kind": "work close",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "T011@t2n7a4q9 settled to [x] by autonomous Work (ended/task-settled, no-change, attempt 82e594e681f5, result 567c6061000d)."
+  },
+  {
+   "at": "2026-11-30T08:24:02Z",
+   "kind": "work",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Claimed T011@t2n7a4q9 for the user-authorized autonomous Work invocation; implementation has not started."
+  },
+  {
+   "at": "2026-11-30T08:23:11Z",
+   "kind": "work close",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "T010@p8c5w3j1 settled to [x] by autonomous Work (ended/task-settled, attempt 089ed0b887d2, result a60824be3c0f)."
+  },
+  {
+   "at": "2026-11-30T08:01:01Z",
+   "kind": "work",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Claimed T010@p8c5w3j1 for the user-authorized autonomous Work invocation; implementation has not started."
+  },
+  {
+   "at": "2026-11-30T08:00:11Z",
+   "kind": "work close",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "T009@b4y1s7h6 settled to [x] by autonomous Work (ended/task-settled, attempt 398dd4abcc81, result fc30e687fc46)."
+  },
+  {
+   "at": "2026-11-30T07:00:36Z",
+   "kind": "work",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Claimed T009@b4y1s7h6 for the user-authorized autonomous Work invocation; implementation has not started."
+  },
+  {
+   "at": "2026-11-30T06:59:51Z",
+   "kind": "work close",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "T008@m9f6r2b7 settled to [x] by autonomous Work (ended/task-settled, attempt 2665bc7de1a5, result 65304fbf8079)."
+  },
+  {
+   "at": "2026-11-30T06:49:20Z",
+   "kind": "work",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Claimed T008@m9f6r2b7 for the user-authorized autonomous Work invocation; implementation has not started."
+  },
+  {
+   "at": "2026-11-30T06:49:03Z",
+   "kind": "work close",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "T007@d3k8p5n2 settled to [x] by autonomous Work (ended/task-settled, final attempt 0499cbfc6924, result aa7097b3802f)."
+  },
+  {
+   "at": "2026-11-30T06:49:03Z",
+   "kind": "discovered",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "T007's sweep found stale old-layout guidance in files no task in this package may write: docs/setup.md:30 (says to copy library/), packs/academic-writing/README.md:37 and :52 (install steps name library\\packs and pass the checkout root to …"
+  },
+  {
+   "at": "2026-11-30T05:09:54Z",
+   "kind": "work",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Claimed T007@d3k8p5n2 for the user-authorized autonomous Work invocation; implementation has not started."
+  },
+  {
+   "at": "2026-11-30T05:09:38Z",
+   "kind": "work close",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "T006@v6e2x9c5 settled to [x] by autonomous Work (ended/task-settled, final attempt 5b45c4754bc9, result 09e46062f8cd)."
+  },
+  {
+   "at": "2026-11-30T05:09:38Z",
+   "kind": "design close",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "T006 classified as matches approved spec."
+  },
+  {
+   "at": "2026-11-30T01:17:58Z",
+   "kind": "work",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Claimed T006@v6e2x9c5 for the user-authorized autonomous Work invocation; implementation has not started."
+  },
+  {
+   "at": "2026-11-30T01:17:35Z",
+   "kind": "work close",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "T015@n6q1b8w3 settled to [x] by autonomous Work (ended/task-settled, attempt 6b804e2d7c67, result d07fcaae4d97)."
+  },
+  {
+   "at": "2026-11-29T23:54:21Z",
+   "kind": "work",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Claimed T015@n6q1b8w3 for the user-authorized autonomous Work invocation; implementation has not started."
+  },
+  {
+   "at": "2026-11-29T23:54:14Z",
+   "kind": "work close",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "T014@f7m2v9s4 settled to [x] by autonomous Work (ended/task-settled, attempt 2bd40253bff7, result 7ac76bbdac8c)."
+  },
+  {
+   "at": "2026-11-29T21:44:04Z",
+   "kind": "work",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Claimed T014@f7m2v9s4 for the user-authorized autonomous Work invocation; implementation has not started."
+  },
+  {
+   "at": "2026-11-29T21:43:42Z",
+   "kind": "work close",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "T013@k3r8d6p1 settled to [x] by autonomous Work (ended/task-settled, attempt e6293167de21, result f6a249949cfb)."
+  },
+  {
+   "at": "2026-11-29T20:02:26Z",
+   "kind": "work",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Claimed T013@k3r8d6p1 for the user-authorized autonomous Work invocation; implementation has not started."
+  },
+  {
+   "at": "2026-11-29T19:39:25Z",
+   "kind": "design settle",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Round 1 of the Canvas custom-source wording mock (custom-pack-sources.html) settled with no correction rounds; design_status went from exploring to proposed."
+  },
+  {
+   "at": "2026-11-29T19:39:25Z",
+   "kind": "design approval",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "The user approved round 1 (custom-pack-sources.html, SHA-256 b28b10de7b3d0c3775968e9ad6a7692ea3a4a737d8d06fff930622598e5eaadf) in chat with \"approved\"; design_status went from proposed to approved."
+  },
+  {
+   "at": "2026-11-29T16:47:16Z",
+   "kind": "reconcile",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Published the re-definition's execution half."
+  },
+  {
+   "at": "2026-11-29T16:24:53Z",
+   "kind": "brainstorm refresh",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Recorded the user's answer \"use the recommendations\" for questions 7 to 9; no definition, task, or implementation change."
+  },
+  {
+   "at": "2026-11-29T16:24:53Z",
+   "kind": "define",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Staged the re-definition at .dude/specs/096-configurable-pack-catalog/spec.md for coordinator publication; reconciliation: 5 kept, 7 changed, 0 dropped, 3 new."
+  },
+  {
+   "at": "2026-11-29T15:50:09Z",
+   "kind": "brainstorm refresh",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Recorded the user's answer and custom-location rule verbatim as question 6; added questions 7 to 9 raised by that rule; made no definition, task, or implementation change."
+  },
+  {
+   "at": "2026-11-29T15:32:03Z",
+   "kind": "work stop",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "T006@v6e2x9c5 attempt 1 (8d61039981e2) changed nothing and failed."
+  },
+  {
+   "at": "2026-11-29T06:13:46Z",
+   "kind": "work",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Claimed T006@v6e2x9c5 for the user-authorized autonomous Work invocation; implementation has not started."
+  },
+  {
+   "at": "2026-11-29T05:47:44Z",
+   "kind": "work close",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "T005@a7t4j1z8 settled to [x] by autonomous Work (ended/task-settled, attempt 7a09eea25d60, result a55d334a9052)."
+  },
+  {
+   "at": "2026-11-29T05:14:55Z",
+   "kind": "work",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Claimed T005@a7t4j1z8 for the user-authorized autonomous Work invocation; implementation has not started."
+  },
+  {
+   "at": "2026-11-29T05:14:38Z",
+   "kind": "work close",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "T004@u2g9b6f3 settled to [x] by autonomous Work (ended/task-settled, attempt b4836e8e2d54, result 78bb0d7235aa)."
+  },
+  {
+   "at": "2026-11-29T04:07:15Z",
+   "kind": "work",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Claimed T004@u2g9b6f3 for the user-authorized autonomous Work invocation; implementation has not started."
+  },
+  {
+   "at": "2026-11-29T03:38:00Z",
+   "kind": "work close",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "T003@s5d1q8h4 settled to [x] by autonomous Work (ended/task-settled after 2 attempts, final attempt ac94a961f07d, result ddb8eb5a9ebe)."
+  },
+  {
+   "at": "2026-11-29T01:31:22Z",
+   "kind": "work",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Claimed T003@s5d1q8h4 for the user-authorized autonomous Work invocation; implementation has not started."
+  },
+  {
+   "at": "2026-11-29T01:30:25Z",
+   "kind": "work close",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "T002@r8n3k6w1 settled to [x] by autonomous Work (ended/task-settled, attempt c587360837e4, result 18a019c7657a)."
+  },
+  {
+   "at": "2026-11-29T00:01:08Z",
+   "kind": "work",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Claimed T002@r8n3k6w1 for the user-authorized autonomous Work invocation; implementation has not started."
+  },
+  {
+   "at": "2026-11-28T23:59:20Z",
+   "kind": "lightweight close",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "T001@c4p7m2v9 set to [x] and the board rendered."
+  },
+  {
+   "at": "2026-11-28T23:42:19Z",
+   "kind": "lightweight claim",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "T001@c4p7m2v9 set to [~] and the board rendered."
+  },
+  {
+   "at": "2026-11-28T22:14:03Z",
+   "kind": "define",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Staged the first definition at .dude/specs/096-configurable-pack-catalog/spec.md for coordinator publication; no implementation or verification run."
+  },
+  {
+   "at": "2026-11-28T22:09:57Z",
+   "kind": "brainstorm refresh",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "Recorded the user's chat answers to questions 1 and 2 verbatim; no definition, tasks, or implementation."
+  },
+  {
+   "at": "2026-11-28T21:52:59Z",
+   "kind": "brainstorm",
+   "item": "096",
+   "ideaFile": "096-configurable-pack-catalog.md",
+   "title": "Configurable pack catalog",
+   "text": "First-staged configurable-pack-catalog from the user's chat request received at 2026-11-28T21:52:09Z for coordinator publication."
+  },
+  {
+   "at": "2026-11-13T00:31:46Z",
+   "kind": "close",
+   "item": "094",
+   "ideaFile": "094-epic-continuity.md",
+   "title": "Epic Continuity",
+   "text": "T002@r8m3v6k1 settled through the autonomous Work adapter on attempt 1."
+  },
+  {
+   "at": "2026-11-13T00:31:46Z",
+   "kind": "close",
+   "item": "094",
+   "ideaFile": "094-epic-continuity.md",
+   "title": "Epic Continuity",
+   "text": "Feature 094 epic-continuity is complete under the explicit Ship invocation: T001@e4c7n2p9 and T002@r8m3v6k1 are done, each settled on attempt 1 with independent verification and Code Reviewer acceptance."
+  },
+  {
+   "at": "2026-11-12T23:10:03Z",
+   "kind": "work",
+   "item": "094",
+   "ideaFile": "094-epic-continuity.md",
+   "title": "Epic Continuity",
+   "text": "Claimed T002@r8m3v6k1 for the user-authorized autonomous Work invocation; implementation has not started."
+  }
+ ]
+}

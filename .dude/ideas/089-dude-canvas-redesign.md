@@ -1,8 +1,8 @@
 ---
 title: Dude Canvas Redesign
 slug: dude-canvas-redesign
-status: draft
-spec_path:
+status: defined
+spec_path: .dude/specs/089-dude-canvas-redesign/spec.md
 work_intent: explore
 work_domain: design
 ---
@@ -172,6 +172,10 @@ For definition; no answer is needed to capture this idea.
 No additional user assumptions supplied.
 
 <!-- dude:managed:start -->
+## Defined outcome
+
+Defined at `.dude/specs/089-dude-canvas-redesign/spec.md` (`work_type: design`, `design_status: proposed`, `preview_path: .dude/specs/089-dude-canvas-redesign/design/dude-canvas-redesign.html`), with technical design in `plan.md` and canonical task units in `tasks.md`. Phase 1 aligns the canonical mock strictly to this feature's eight in-scope surfaces, removes the seven split-out future prototypes to satisfy Functional Realism, passes independent review, and requires explicit user approval of both the exact mock and departures from 052's baseline before any product UI source changes.
+
 ## Intent And Scope
 
 Rework the Canvas UI that the user is not satisfied with, and present 067's concepts in Canvas: the kind of work Dude records for each item (its classification), the shared stage rule, and the read-only progress report. The user rejected round 2's reskin for resembling today's UI and asked for a fresh approach, including themes, fonts, and colors. The latest request also names the Workbench for redesign.
@@ -837,3 +841,4 @@ Lifecycle numbers show capture order only, never priority, dependency, or execut
 - 2026-12-11T01:41:26Z - brainstorm: Recorded the user's requirement to preserve shipped Review floating-toolbar behavior and their feature-organization review request, plus Round 5 rev6 (SHA-256 df32d951f275720d0002d2b00367b7f1880f917fd0a54d033dc74ab78ffb6cb3) reorganizing feature views into Overview/Tasks(Board+Checklist+Flow)/Spec & Plan/Design/Activity with a unified status card, clickable single-active timeline, in-feature Kanban board, and restored floating 7-tool Review; status stays draft with an empty spec_path, with no definition package, design package, tasks, or implementation.
 - 2026-12-11T02:14:41Z - Brainstorm refresh (Round 5 rev7): recorded user Play/Pause multi-snapshot Review decisions (default Play, combined multi-snapshot report, split into separate future feature #6) and rev7 prototype SHA-256 17e70ac23a7866b678044e384d13d9f68ea53c09feabab78d0d1e073dc272ffc.
 - 2026-12-11T03:07:09Z - Brainstorm refresh (Round 5 rev8): recorded user acceptance of rev7 Play/Pause Review, new top-level Peers A2A rail section and pairing UI grounded in Dude's implemented A2A engine (068/089-reservations/095), split-out candidate #7, and rev8 prototype SHA-256 371c3857958fdbccdc543b9c53d1695023f082ff606eee17c5f7abbeb5574354.
+- 2026-12-11T12:12:14Z - define: Published first definition package .dude/specs/089-dude-canvas-redesign/{spec.md,plan.md,tasks.md} with work_type: design, design_status: proposed, and preview_path .dude/specs/089-dude-canvas-redesign/design/dude-canvas-redesign.html; design approval remains required before any product UI implementation.
