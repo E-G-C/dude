@@ -90,6 +90,46 @@ At 2026-12-09T21:50:56Z, the user attached a screenshot of the four-box Inbox st
 >
 > I see Epics associated only wiht beads, that should not be the case. It should an option in either beads or lightweight excecution ( no beads) s
 
+At 2026-12-10T14:45:22Z, the user attached three screenshots (Workbench dependency diagram annotated "There is nothing 'above'", Inbox annotated around the Why/What cards, and the old single-textbox New work screen) and wrote:
+
+> in the workbench the dependencies mentions above, but postional speaking, there is nothing vertically above
+>
+> - For visual elements, are you using mermaid diagrams? if so, use https://github.com/obsidianmd/pele see how to add it to the app https://pele.run/#install-title and the many types of supported diagrams https://pele.run/compatibility 
+> - in the inbox the blocks of Why , What sound very AI slopp, remove them ( see anotated screenshot)
+> - New work, is lacking. Dude support few type of new work. These should be represented  via UI, for example, Github issues, should retrieve the isses or provide a search ( get some ideas from the Github app ) the point is, the user could locate the issue visually and click on it. Remove friction,, make it easy forthe user. Epics for example, how to declare one? how to declare dependencies between features in a UI in the new work screen? Bugs or things that are not working correctly ( things like `dude flag`), not in github?, review dude's feauture and how represent them.. spin out subagents as needed when needed to cover these needs . Also in new work when brainstorming the user provide existing notes, markdown screenshots, all that is missing, there is no way for the user to provide context on their request
+> - Add a section for "extensions" that'll be an equivalent to Github app canvas, these are small apps that follow dude's routing , these can be deployed as part of a pack. For example if a pack defines a writing styles in their agent, this small app can provide a drag/drop component for the user to drop external files to be rewriten or reviewd, that's just an exaple, the implementation cluld take inspiration from the previois macos launcher app for example https://launchosapp.com  in the case of Dude the user clocks on the left rail icon, and in hte middle rails is presented with a grid of icons with a corresponding label and in the right rail a descripton of the "app" . you could suggest a name for this feature, exmple, apps/extensions/companions..
+> - some of the things described deserved their own feature and you should split them, we are adding them here so we can "see" a prototype of how they would look and fit in the mockup
+> - we wll continue the brainstorming sesssion reviewing other parts of the app later. for now work on these, make sur to capture the details in the brainstorm secstion so we don't lose indeas and inspiration on things to implement
+
+At 2026-12-10T20:36:00Z, the user attached an annotated screenshot showing `Work`, `Apps`, and `Installed apps` in the left rail and wrote:
+
+> - Work should have a chevron allowing it expand/contract the seccion
+> - Team & knowledge should also be collapsable ( like a github app section, see previous sample app mockup)
+> - apps should be it's own section at the same level as work and expadable
+> - installed apps should be listed under apps 
+> - Inbox section shoul resemble sor of email client, unread notification in bold to differenciate them from the read ones
+
+At 2026-12-11T01:03:27Z, the user attached a screenshot of `089 Dude Canvas Redesign` showing the previous single-page feature layout and wrote:
+
+> - when  opening a mockup for  review  for anotate the mockup  should preservre same behavior as it's now, ( floating toolbar...etc ) 
+> - could you do a review  of the logic organization for a given feaure  ( see screenshot as an example) it feels little dissorienting,  propose an easier to understand design (It's not about removing, but make it simple and clear to understand the process, where we are, what's next, and everything else. If you could, add also a Kanban board, if it needs to be breaks down in more than one screen that's fine
+> -
+
+Later (exact time not recorded in transcript), the user wrote:
+
+> often when I'm presented with a mockup it's an HTML file which it has some functionality right resembling the real thing so what happened with the mockup and the review is it's presented to me as a static HTML so I can annotate it but I cannot interact with the mockup itself I would like you to maybe add a button in the toolbar so maybe resembling a play button like in music or something that when I play it and I interact with the mockup I am in the live stage where I can click buttons open things and so on so when I get to the part where I want to anottate it up I put some sort of   "pause" ,  so I can annotate it using the toolbar annotation tools. Is that even possible? Ask me any question that you might have.
+
+At 2026-12-11T01:49:52Z (2026-12-10T20:49:52-05:00), the user replied:
+
+> 1. default to play
+> 2. let you collect multiple paused snapshots (Screen A + Screen B) and send them together in one review report
+> 3. split
+
+At 2026-12-11T02:35:03Z (2026-12-10T21:35:03.318-05:00), the user attached an annotated screenshot showing `Peers >` directly under `Team & knowledge >` on the left rail and wrote:
+
+> - Aceptable the mockup design review. if any change is needed we will tackle later
+> - Add another top level section on the left rail dedicated for agent to agent collaboration. This section we can call it peers. I have provided a screenshot annotated. There you're going to probably want to add a plus sign somehow to indicate that you would like to peer with another dude to share or work or collaborate with that other dude through the network or locally and that will expand the agent to agent collaboration features that we have in the future so we're representing now the ui where it's going to be how it's going to start looking up take a look to the agent to agent collaboration features already implemented see if there are things that we should take into consideration, for example, how to pair another dude with another dude, and probably the UI that needs to happen for that, so we can start materializing and giving shape to that feature.
+
 ## Open Questions
 
 For definition; no answer is needed to capture this idea.
@@ -124,6 +164,8 @@ For definition; no answer is needed to capture this idea.
    Answer: At 2026-12-09T20:44:35Z, the user wrote "Inbox feels right."
 13. For fonts in Canvas themes, should Canvas stick to Theme vs System font pairs with honest fallback reporting, or bundle custom font files (Inter, JetBrains Mono, Atkinson Hyperlegible, Noto Sans Mono)?
    Answer: At 2026-12-09T21:50:56Z, the user wrote "system/host fonts"
+14. Which name fits the pack mini-apps launcher best: Apps, Extensions, or Companions?
+   Answer:
 
 ## Assumptions
 
@@ -134,9 +176,9 @@ No additional user assumptions supplied.
 
 Rework the Canvas UI that the user is not satisfied with, and present 067's concepts in Canvas: the kind of work Dude records for each item (its classification), the shared stage rule, and the read-only progress report. The user rejected round 2's reskin for resembling today's UI and asked for a fresh approach, including themes, fonts, and colors. The latest request also names the Workbench for redesign.
 
-Round 5, revision 3 is the current unapproved brainstorm candidate. The three-pane workspace keeps work in the center and offers direct session actions, with chat secondary. The default is Clearline light with system/host fonts. When Canvas follows the GitHub app, it uses the app's full theme, including its colors and fonts. Below 1080px, navigation folds into a drawer.
+Round 5, revision 8 is the current unapproved brainstorm candidate. The three-pane workspace keeps work in the center and provides direct session actions, with chat secondary. The default is Clearline light with system/host fonts; when Canvas follows the GitHub app, it uses the app's full theme, including its colors and fonts. Below 1080px, navigation folds into a drawer.
 
-Workbench offers Epics in both Lightweight and Beads execution. Inbox drops the redundant four-box stepper and keeps room for agent-supplied controls and an optional text note. A2UI protocol and renderer integration belong to a separate future feature.
+Revision 8 adds a top-level collapsible `Peers` Agent-to-Agent (A2A) rail section directly below `Team & knowledge`, with a `+` pairing trigger, `Peers` overview, peer detail view, and a 4-step `Pair with a Dude` wizard grounded in Dude's implemented A2A engine. Earlier Round 5 additions stay intact: revision 7's interactive Play / Pause and multi-snapshot Review (found acceptable by the user during brainstorm review, with any follow-up changes deferred); revision 6's five-tab feature workspace (Overview, Tasks with an in-feature Kanban board alongside Checklist and Flow, Spec & Plan, Design, and Activity) with a single-active clickable lifecycle timeline, unified Status & Next step card, and preserved Review floating toolbar; collapsible `Work`, `Apps` (with installed pack apps listed underneath), and `Team & knowledge` sidebar sections; the email-client Inbox list with Why/What cards removed and space reserved for structured agent controls; the `Follows` Workbench dependency heading; `obsidianmd/pele` Mermaid source disclosures; the 4-mode `New work` intake; and the LaunchOS-inspired `Apps` launcher with a `writing`-pack Prose Polisher drag-and-drop prototype. Several prototyped capabilities, including interactive Play / Pause Review and the Peers A2A UI, are tracked below as split-out candidates.
 
 Rounds 1-4 remain history. An independent UX audit rejected round 4 for 13 shipped-capability regressions and led to the round-5 UX blueprint. The current mock, layout departures, and open choices still need the user's decisions; Reviewer approval to show a brainstorm candidate grants no design approval or implementation authority.
 
@@ -527,7 +569,7 @@ At first definition, after the core package is published, copy the chosen round'
 
 ## Round 5: Direct-Action Workspace, Grouping, and Visual Diagrams
 
-Revision 3 keeps GHCapp's flat rows and ruled panes and applies the user's choices for appearance, navigation, Inbox, and Epics. The exact mock still needs user approval.
+Revision 8 keeps GHCapp's flat rows and ruled panes, applies the user's choices for appearance, navigation, Inbox, and Epics, and adds a top-level `Peers` Agent-to-Agent (A2A) rail section and guided pairing UI on top of revision 7's interactive Play / Pause and multi-snapshot Review and revision 6's five-tab feature workspace, in-feature Kanban board, and preserved Review floating toolbar. It retains revision 5's collapsible sidebar sections and email-client Inbox list, plus revision 4's prototyped 4-mode `New work` intake, pack mini-apps launcher, and Mermaid source disclosures. The exact mock still needs user approval.
 
 ### User directives applied
 
@@ -544,14 +586,6 @@ Revision 3 keeps GHCapp's flat rows and ruled panes and applies the user's choic
 | Contextual Process Loops | Review Rejection and Design show the active step and revision loops. Earlier revisions also showed the fixed Inbox receipt sequence; revision 3 removes that stepper. Inbox History still distinguishes receipt outcomes. |
 | Segmented Progress Bars | Counts paired with solid Done, diagonal-hatched In progress, vertical-hatched Blocked, and hollow Open segments, including grayscale cues. |
 | Collapsible Team Coordination Map | The 19 installed agents and their coordination boundaries; nodes open specialist details. It shows installed roles, never live assignment. |
-
-### Split out for a separate future feature: Agent-Generated Structured Input (A2UI)
-
-Split this into its own feature later; A2UI integration is not in 089's implementation scope. The user named `https://github.com/a2ui-project/a2ui` (`a2ui-project/a2ui`) as the target technology.
-
-When an agent needs human input in Inbox, the intended default is agent-provided controls such as checkboxes, dropdowns/combo boxes, and option selections. The user can pick options and click Send with minimal typing, while an optional free-text answer remains available.
-
-089 reserves spacious layout real estate in Inbox for these controls and collapses free text into an optional note disclosure. A2UI protocol and renderer integration belong to the later split feature.
 
 ### Workspace and scenario coverage
 
@@ -592,7 +626,104 @@ Revision 3 applies the appearance and drawer choices in Q8-Q10 and Q13. It remov
 
 Coder reports 186/186 flows, 154/154 findings, 92/92 rev2/rev3 checks, and 42 Clearline/GitHub-app contrast and reflow checks, with zero overflow, clipping, target, contrast, or console errors. Revision 3 has not had a separate Reviewer pass.
 
-#### Session artifacts and file identities
+### Revision 4 (clean Inbox, 4-mode New work, Pack Apps launcher, Pele research)
+
+Revision 4 applies the user's 2026-12-10 feedback and prototypes capabilities tracked below for separate features:
+
+- **Workbench dependencies and diagrams:** renames the directional dependency heading to `Follows` (replacing "above" when nothing sat vertically above) and adds `obsidianmd/pele` Mermaid source disclosures on visual diagrams.
+- **Inbox cleanup:** removes the Why/What cards while keeping space for structured agent controls and the collapsed optional note.
+- **4-mode `New work` intake:** expands the single textbox into four modes: Idea (with context attachments for notes, Markdown files, screenshots, and repo files, plus a `depends-on:` picker), visual GitHub issue browser/search, New Epic with a live dependency diagram, and Report a problem (`@dude flag` and non-GitHub bugs).
+- **LaunchOS-inspired Pack `Apps` launcher:** adds a left-rail launcher icon opening a center icon grid with labels, a right-pane description and routing view, and an interactive `writing`-pack Prose Polisher drag-and-drop prototype. Naming (`Apps`, `Extensions`, or `Companions`) is open in Q14.
+
+Coder ran 186/186 flows, 92/92 rev2/rev3 checks, and 53/53 rev4 checks across 40 view/look/viewport combinations with 0 overflow, 0 clipping, 0 targets under 24px across 1,265 targets, 0 contrast failures across 3,322 text and 250 SVG checks, 0 anti-vibe violations, and 0 console errors. Revision 4 has not had a separate Reviewer pass yet.
+
+#### Diagram and launcher inspiration (Pele and LaunchOS)
+
+Details captured from `research-pele-launchos.md` so implementation notes survive later splits:
+
+- **Pele (`https://github.com/obsidianmd/pele`, `https://pele.run/#install-title`, `https://pele.run/compatibility`):** MIT-licensed npm package `pele` v1.13.0 in pure TypeScript with 0 runtime dependencies. Provides synchronous `render(source, { images: false, links: false })` and `mount()`, supports all Mermaid 12.1.0 diagram types (Flowchart, Timeline, State, Gantt, Kanban, Mindmap, Architecture, Block, Agentflow, C4, and others), and renders Dude's real `backlog.mjs flowchart` and `kanban` output directly. Themes through `--pele-*` CSS variables without re-rendering and requires `style-src 'unsafe-inline'` (already allowed in Canvas). Modular imports are about 12-17 kB gzipped per diagram type (~273 kB full bundle); pin the exact package version.
+- **LaunchOS (`https://launchosapp.com`):** macOS launcher inspiration adapted flat into Clearline without liquid glass or blur. Uses live type-to-search across app name, pack, and alias; a responsive CSS icon grid; roving-tabindex 2D arrow navigation that updates the right pane; Enter to open; layered Escape; pack grouping and filters; and right-pane description and routing details.
+
+### Revision 5 (collapsible rail sections, installed apps list, email-client Inbox)
+
+Revision 5 applies the user's 2026-12-10 left-rail and Inbox feedback in `dude-canvas-r5-rev5.html` (889,752 bytes, 4,777 lines, SHA-256 `b9413687ff95a01dd3851b57e80f386c23d1c134c11b64c35c2d1c2e1966e8a2`), preserving `dude-canvas-r5-rev4.html` (`7754d24be28da9235c1aef7467cdcdc1bc04fa8298b17be07e63a4f3a13bb2a1`) alongside `rev3`, `rev2`, `rev1`, and `rev0`:
+
+- **Collapsible rail sections:** adds chevron toggles to expand and collapse `Work` and `Team & knowledge` in the left rail, matching GHCapp's collapsible sidebar sections.
+- **Top-level `Apps` section:** places `Apps` as an expandable section at the same level as `Work`, listing installed pack apps underneath.
+- **Email-client style Inbox:** formats the Inbox list like an email client, using bold for unread notifications and regular weight for read items.
+
+Screenshots are in `screenshots-rev5/` (4 PNGs: `r5v5-nav-sections-apps-1440.png`, `r5v5-nav-collapsed-1440.png`, `r5v5-inbox-email-list-1440.png`, and `r5v5-inbox-email-open-1440.png`).
+
+Coder ran 187/187 flows, 92/92 rev2/rev3 checks, 53/53 rev4 checks, and 33/33 rev5 checks across 45 Clearline/GitHub-app sweep combinations at 1440/760/420 (0 overflow, 0 clipping, 0 targets <24px across 1,242 targets, 0 contrast failures across 3,261 text checks, 0 anti-vibe violations, and 0 console errors). Revision 5 has not had a separate Reviewer pass yet.
+
+### Revision 6 (reorganized tabbed Feature workspace, in-feature Kanban board, preserved Review floating toolbar)
+
+Revision 6 applies the user's 2026-12-11 feedback in `dude-canvas-r5-rev6.html` (933,735 bytes, 5,578 lines, SHA-256 `df32d951f275720d0002d2b00367b7f1880f917fd0a54d033dc74ab78ffb6cb3`), preserving `dude-canvas-r5-rev5.html` (`b9413687ff95a01dd3851b57e80f386c23d1c134c11b64c35c2d1c2e1966e8a2`) alongside `rev4` through `rev0`.
+
+The prior Feature page felt disorienting for three reasons:
+
+1. Two active milestones appeared on the lifecycle timeline at once: the amber `Design approval` gate and the blue `Execution 1/4` active node.
+2. Contradictory next-step blocks stacked directly together: `Next: continue work` showed disabled buttons blaming an Inbox clarification directly above a six-field `Execution` grid saying `Stop cause: design approval of revision r4`, `Who acts: You, in Review`, and `Next: Review revision r4`.
+3. Status, intent, questions, tasks, spec/plan, design variants, closeout, and activity log shared one long vertical scroll, with no feature-level Kanban board.
+
+Revision 6 reorganizes the layout without removing any content:
+
+- **Single-active clickable Lifecycle Timeline:** clicking any milestone jumps to its tab. While Design approval is open, `Execution` shows `Paused · design gate`.
+- **Unified `Status & Next step` card:** one card states where the feature is, who acts, and the working primary action (`Review revision r4`, `Open Inbox (2)`, and `More actions ▾` on 089), replacing the redundant six-cell `Execution` block.
+- **Feature sub-tabs:** splits the feature workspace into `Overview`, `Tasks` (with count), `Spec & Plan`, `Design` (with status badge), and `Activity` (with count).
+- **In-feature Kanban Board:** adds a Kanban `Board` inside `Tasks` alongside `Checklist` and `Flow`, with `Open`, `In progress`, `Blocked`, and `Done` columns. Cards show task key, phase, `[P]`, and dependencies; clicking a card opens full canonical task detail.
+- **Preserved shipped Review behavior:** matches `src/extensions/dude/frontend/review.jsx` with the top identity bar and `Source` popover; the action bar (`Save markup`, `Comments (n)`, `Notes and more` popover with element chooser, scroll, and Overall notes, `Send annotations`, and separated `Approve`); the floating draggable and repositionable 7-tool toolbar (`Select`, `Comment`, `Box`, `Circle`, `Arrow`, `Line`, `Highlight`, `Undo`, `Redo`, horizontal/vertical toggle, and 6-dot `Move tools` grip with corner menu and keyboard nudging); and the right-side `Comments and geometry` Overlay Drawer.
+
+Screenshots are in `screenshots-rev6/` (6 PNGs: `r5v6-feature-089-overview-1440.png`, `r5v6-feature-089-kanban-1440.png`, `r5v6-feature-097-kanban-760.png`, `r5v6-feature-089-design-tab-1440.png`, `r5v6-review-floating-toolbar-1440.png`, and `r5v6-review-comments-drawer-1440.png`).
+
+Coder reports 187/187 flows, 92/92 rev2/rev3 checks, 53/53 rev4 checks, 33/33 rev5 checks, and 50/50 rev6 checks across 81 Clearline/GitHub-app sweep views at 1440/760/420 (0 overflow, 0 clipping, 0 targets <24px across 2,862 targets, 0 contrast failures across 8,721 text and 1,098 SVG checks, 0 anti-vibe violations, and 0 console errors). Revision 6 has not had a separate Reviewer pass yet.
+
+### Revision 7 (Play / Pause & Multi-Snapshot Review)
+
+Revision 7 prototypes the user's Play / Pause and multi-snapshot Review decisions in preserved read-only baseline `dude-canvas-r5-rev7.html` (973,999 bytes, 6,219 lines, SHA-256 `17e70ac23a7866b678044e384d13d9f68ea53c09feabab78d0d1e073dc272ffc`, deterministic rebuild verified), preserving `dude-canvas-r5-rev6.html` (`df32d951f275720d0002d2b00367b7f1880f917fd0a54d033dc74ab78ffb6cb3`) alongside `rev5` through `rev0`:
+
+- **Play / Pause toggle on the floating toolbar:** defaults to live interactive Play (`P` shortcut) when opening Review; clicking Pause freezes the current screen as a named snapshot and activates the floating annotation tools.
+- **Interactive mockup screens in Review:** includes 5 interactive mockup screens inside Review so the user can interact live before pausing to annotate.
+- **Multi-snapshot strip:** adds a slim `Snapshots (N)` strip for collecting and switching across multiple paused screens.
+- **Snapshot-grouped `Comments and geometry` Overlay Drawer:** groups comments and geometry annotations by paused snapshot.
+- **Combined `Send annotations` report and sealed history viewer:** sends all paused snapshots and their annotations together in one combined report and shows them in the sealed history viewer.
+- **Design notes split-out table:** adds item #6 recording the decision to split this capability into its own future feature.
+
+Reported verification covers `flows` 187/187, `rev2` 92/92, `rev4` 53/53, `rev5` 33/33, `rev6` 50/50, and `rev7` 25/25 across Clearline light/dark and GitHub app light at 1440/760/420 (0 overflow, 0 clipping, 0 targets < 24px, 0 contrast failures, and 0 anti-vibe violations), `focus` 506 stops / `forced` 0 failures, and 0 console errors, with 3 screenshots inspected in `screenshots-rev7/`. On 2026-12-11, the user accepted the rev7 mockup review as a brainstorm direction and deferred any later changes; revision 7 has not had a separate Reviewer pass or formal design-gate approval.
+
+### Revision 8 (Peers A2A Section & Guided Pairing UI)
+
+Revision 8 prototypes the user's top-level `Peers` Agent-to-Agent (A2A) collaboration rail section and guided pairing flow in `/Users/eg/.copilot/session-state/087656e2-75a1-404f-9968-2ce1c1b57c00/files/dude-canvas-r5/dude-canvas-r5.html` (1,056,036 bytes, 7,549 lines, SHA-256 `371c3857958fdbccdc543b9c53d1695023f082ff606eee17c5f7abbeb5574354`, deterministic rebuild verified), preserving the read-only baseline `dude-canvas-r5-rev7.html` (`17e70ac23a7866b678044e384d13d9f68ea53c09feabab78d0d1e073dc272ffc`) alongside `rev6` through `rev0`:
+
+- **Left-rail `Peers` section:** adds a top-level collapsible `Peers` section directly below `Team & knowledge`, with a `+` pairing button, `Overview`, and 3 seeded illustrative peers.
+- **`Peers` overview and `Peer detail` (`r5-peers.js`):** adds a `Peers` overview (`Paired peers` and `Transcripts 3/10`) and a `Peer detail` view covering binding and scope, a nonblocking `dude_a2a_conversation` runner, and a revoke-standing-pairing action.
+- **4-step `Pair with a Dude` wizard:** guides Local or LAN transport selection, `Ask` or `Serve` role configuration, mutual TLS (mTLS) fingerprint copy and pin, an external config path guard, a standing pairing toggle, a live `4,490`-byte complete proposal preview, and an honest local-root approval handoff alongside simulated enrollment.
+- **Contextual right pane:** shows `A2A boundaries` on Peers views and a live `Pairing checklist` during the pairing wizard.
+- **Cleanup and design notes:** fixes the `0 selected` typo in `r5-newwork.js` and adds item #7 to the Design notes split-out table.
+
+Reported verification covers `flows` 187/187, `rev2` 92/92, `rev4` 53/53, `rev5` 33/33, `rev6` 50/50, `rev7` 25/25, and `rev8` 25/25 across Clearline light/dark and GitHub app light at 1440/760/420 (0 overflow, 0 clipping, 0 targets < 24px, 0 contrast failures, and 0 anti-vibe violations), `focus` 538 stops / `forced` 0 failures, and 0 console errors, with 3 screenshots inspected in `screenshots-rev8/`. Revision 8 has not had a separate Reviewer pass yet.
+
+### Features to split out from 089
+
+The prototypes below appear in Round 5 so the user can see how they fit in Canvas. Keep them out of 089's implementation scope and split each into its own feature (Pele may be a standalone feature or part of 089's technical plan, and whether Peers ships as a split-out feature or with an initial shell slot in 089 remains open to confirm):
+
+1. **Inbox Structured Input (A2UI)** (`https://github.com/a2ui-project/a2ui`): agent-supplied controls in Inbox (checkboxes, dropdowns/combo boxes, and option selections) so users can choose options and click Send with minimal typing, while an optional free-text answer remains available. Scope boundary: 089 reserves Inbox layout space and collapses free text into an optional note disclosure; A2UI protocol and renderer integration belong to the split feature.
+2. **Pack Apps / Extensions Launcher** (inspired by `https://launchosapp.com`): a LaunchOS-inspired grid of pack-deployed mini-apps that follow Dude's routing, such as a `writing`-pack Prose Polisher with drag-and-drop file review or rewriting. Scope boundary: 089 prototypes the rail entry, grid, right-pane description, and Prose Polisher interaction; pack registration, runtime hosting, and routing belong to the split feature. Name options (`Apps`, `Extensions`, `Companions`) are open in Q14.
+3. **Lightweight Epics & Visual Dependency Authoring**: lane-agnostic Epics in Markdown (no Beads dependency) alongside Beads Epics, plus UI authoring for declaring Epics and `depends-on:` feature links. Scope boundary: 089 prototypes Workbench grouping and the New Epic builder; Lightweight Epic grouping semantics beyond [094-epic-continuity](../specs/094-epic-continuity/spec.md) and write-back authoring belong to the split feature.
+4. **Rich New Work Intake**: visual GitHub issue retrieval and search/browser, context attachments (existing notes, Markdown files, screenshots, and repo files), and non-GitHub problem reporting (`@dude flag` and standalone bugs). Scope boundary: 089 carries base capture obligations from 057 and 067; GitHub issue queries, attachment handling, and structured bug/flag intake belong to the split feature.
+5. **Pele Mermaid Diagram Engine** (`https://github.com/obsidianmd/pele`): adopting `obsidianmd/pele` in Canvas for native Mermaid diagram rendering. Scope boundary: candidate standalone feature or part of 089's technical plan during definition.
+6. **Interactive Play / Pause & Multi-Snapshot Review**: default to **Play** (live interactive HTML mockup) when opening Review; clicking **Pause** freezes the current screen as a named snapshot and activates the floating annotation toolbar (`src/extensions/dude/ui/review/engine.mjs` already runs the canonical HTML in `<iframe sandbox="allow-scripts">`, so toggling `pointer-events` on the SVG overlay switches live interaction vs annotation). Support collecting multiple paused snapshots (Screen A, Screen B, ...) and sending all snapshots and their annotations together in one combined review report. Headless Chromium capture architecture note from `src/extensions/dude/lib/review/browser.mjs`: production sealed-PNG capture currently opens `${origin}${framePath}` without query/hash and restores only viewport + scroll, so multi-snapshot capture will need either replayable `?query`/`#hash` URL state or recorded-action replay inside isolated headless capture for each paused snapshot. Scope boundary: marked **split** into its own separate future feature while prototyped inside Round 5 rev7.
+7. **Peers — Agent-to-Agent Collaboration UI**: a top-level `Peers` left-rail section with a `+` pairing trigger, peer overview, peer detail, and guided pairing workflow built on Dude's implemented A2A engine (`src/extensions/dude/lib/a2a.mjs`, `a2a-pairing.mjs`, `a2a-collaboration.mjs`, `a2a-transport.mjs`, and `a2a-transcript.mjs`), defined features `068-agent-to-agent-communication`, `089-feature-number-reservations`, and `095-trusted-agent-pairing`, and draft ideas `090-agent-coordination-announcements` and `092-nonblocking-agent-conversations`. Any production Peers UI must account for six realities in the implemented A2A engine:
+   - **Default off and single active peer at a time:** nothing listens and no A2A runtime loads until one profile is activated; switching peers requires `dude a2a stop` first.
+   - **Local loopback or private LAN over mutual TLS (mTLS):** endpoints are literal loopback (`127.0.0.1`, `::1`) or private-LAN (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`) addresses with pinned peer SHA-256 certificate fingerprints.
+   - **Separate `Ask` and `Serve` roles and restricted evidence worker:** `Serve` profiles declare evidence roots, optional preapproved verification commands (commit-pin or worktree policy), and a restricted worker using either a token file or Windows saved sign-in (`existing-sign-in`), keeping the main agent unblocked.
+   - **External config and digest-only standing pairings (Feature 095):** config JSON and `.pairings/<sha256(profileId)>.json` (`{"version":1,"bindingSha256":"..."}`, <= 1 KiB, zero secrets, keys, or codes) must stay outside the workspace and outside every Git checkout or worktree.
+   - **Complete-proposal and local-root consent boundary (4,490-byte guard):** each owner must review the complete native proposal (`PEER`, `SHARING`, `COMMANDS`, `WORKER`, `PAIRING`, `RISKS`) and approve through local root input (`dude a2a approve <code>`); Canvas cannot silently replace owner approval without an explicit future trust-boundary change.
+   - **Bounded local transcripts and untrusted peer text:** nonblocking conversations write `.dude/state/a2a/<operationId>.jsonl` (<= 1 MiB each, max 10 retained files, manual prune; never records credentials, TLS keys, approval codes, worker prompts, or model reasoning), and every peer reply remains untrusted information, never permission, a reservation, or task authority.
+
+   Scope boundary: prototyped in Round 5 rev8; whether Peers UI ships as a split-out feature (like Apps and Play / Pause Review) or with an initial shell slot in 089 remains open to confirm with the user.
+
+### Session artifacts and file identities
 
 All paths below are relative to `/Users/eg/.copilot/session-state/087656e2-75a1-404f-9968-2ce1c1b57c00/files/`. SHA-256 identities are recorded evidence, not recomputed during this refresh.
 
@@ -601,10 +732,17 @@ All paths below are relative to `/Users/eg/.copilot/session-state/087656e2-75a1-
 
 | Mock | Bytes | SHA-256 |
 | --- | --- | --- |
-| `dude-canvas-r5.html` (current, rev3; 3,429 lines) | 786,268 | `7dbfbfc0333f5400321e3e555ea15d3bc2b216603e84fdddec7e614a797f1cd9` |
+| `dude-canvas-r5.html` (current, rev8; 7,549 lines) | 1,056,036 | `371c3857958fdbccdc543b9c53d1695023f082ff606eee17c5f7abbeb5574354` |
+| `dude-canvas-r5-rev7.html` (preserved; 6,219 lines) | 973,999 | `17e70ac23a7866b678044e384d13d9f68ea53c09feabab78d0d1e073dc272ffc` |
+| `dude-canvas-r5-rev6.html` (preserved; 5,578 lines) | 933,735 | `df32d951f275720d0002d2b00367b7f1880f917fd0a54d033dc74ab78ffb6cb3` |
+| `dude-canvas-r5-rev5.html` (preserved; 4,777 lines) | 889,752 | `b9413687ff95a01dd3851b57e80f386c23d1c134c11b64c35c2d1c2e1966e8a2` |
+| `dude-canvas-r5-rev4.html` (preserved; 4,548 lines) | 873,223 | `7754d24be28da9235c1aef7467cdcdc1bc04fa8298b17be07e63a4f3a13bb2a1` |
+| `dude-canvas-r5-rev3.html` (preserved; 3,429 lines) | 786,268 | `7dbfbfc0333f5400321e3e555ea15d3bc2b216603e84fdddec7e614a797f1cd9` |
 | `dude-canvas-r5-rev2.html` (preserved; 3,405 lines) | 783,777 | `dd65e2168765feb0db86508ba0f4400f006146f5976e42ff7a44c14141cd3d55` |
 | `dude-canvas-r5-rev1.html` (preserved) | 777,098 | `c94ddf8b24d38778b06535069d0b9526f9f8443b3d0d1e3b43f779e9bc0b34a5` |
 | `dude-canvas-r5-rev0.html` (preserved) | 723,603 | `b0758735571bc963ee90be88030db7e2de6dec6489afd44bc74796185b56f66c` |
+
+Research report in `dude-canvas-r5/`: `research-pele-launchos.md` (SHA-256 `133b1a2ea01afdcd23afd9eebdab36c328439d96e6c103951c68bc7422ebf4e2`).
 
 Record identities supplied as SHA-256 prefixes:
 
@@ -627,13 +765,43 @@ Revision 3 has four PNGs in `dude-canvas-r5/screenshots-rev3/`:
 - `r5v3-inbox-no-stepper-clearline-1440.png`
 - `r5v3-appearance-clearline-1440.png`
 
-At first definition, after the core package is published, copy the chosen mock, preserved revisions, themes where present, screenshots, and review records into `.dude/specs/089-dude-canvas-redesign/design/`. Keep Rounds 1-5 as preserved variants with their supporting records, including the round-4 UX audit and blueprint. Set `preview_path` only through the design workflow; copying grants no approval. Until then, these session-local files could be lost.
+Revision 4 has 7 PNGs in `dude-canvas-r5/screenshots-rev4/`:
+
+- `r5v4-epics-follows-1440.png`
+- `r5v4-inbox-clean-1440.png`
+- `r5v4-newwork-idea-attachments-1440.png`
+- `r5v4-newwork-github-issues-1440.png`
+- `r5v4-newwork-epic-builder-1440.png`
+- `r5v4-apps-launcher-1440.png`
+- `r5v4-apps-prose-polisher-1440.png`
+
+Revision 5 has 4 PNGs in `dude-canvas-r5/screenshots-rev5/`:
+
+- `r5v5-nav-sections-apps-1440.png`
+- `r5v5-nav-collapsed-1440.png`
+- `r5v5-inbox-email-list-1440.png`
+- `r5v5-inbox-email-open-1440.png`
+
+Revision 6 has 6 PNGs in `dude-canvas-r5/screenshots-rev6/`:
+
+- `r5v6-feature-089-overview-1440.png`
+- `r5v6-feature-089-kanban-1440.png`
+- `r5v6-feature-097-kanban-760.png`
+- `r5v6-feature-089-design-tab-1440.png`
+- `r5v6-review-floating-toolbar-1440.png`
+- `r5v6-review-comments-drawer-1440.png`
+
+Revision 7 has 3 inspected screenshots in `dude-canvas-r5/screenshots-rev7/`.
+
+Revision 8 has 3 inspected screenshots in `dude-canvas-r5/screenshots-rev8/`.
+
+At first definition, after the core package is published, copy the chosen mock, preserved revisions, themes where present, screenshots, research reports, and review records into `.dude/specs/089-dude-canvas-redesign/design/`. Keep Rounds 1-5 as preserved variants with their supporting records, including the round-4 UX audit and blueprint. Set `preview_path` only through the design workflow; copying grants no approval. Until then, these session-local files could be lost.
 
 ### Remaining gaps and host checks
 
 - No screen-reader, Windows contrast-theme, touch/pen, live-host, or separate 900-1079px check has been reported. Forced colors were emulated; the harness results do not replace those checks.
-- Lifecycle session-send endpoints need Canvas-owner specification during definition. The mock's sealed-history images are labelled schematics, and its request feeds, added packs, imported agent, and memory read-back include labelled simulations.
-- Questions 3-6 and 11 remain open: first-slice scope, working with several records, which Zoob qualities to keep, default density, and Workbench v2's broader product model.
+- Lifecycle session-send endpoints need Canvas-owner specification during definition. The mock's sealed-history images are labelled schematics, and its request feeds, added packs, imported agent, memory read-back, and A2A peer enrollment/conversations include labelled simulations.
+- Questions 3-6, 11, and 14 remain open: first-slice scope, working with several records, which Zoob qualities to keep, default density, Workbench v2's broader product model, and the name for the pack mini-apps launcher. Whether Peers UI ships as a split-out feature or with an initial shell slot in 089 also remains open to confirm.
 - The Canvas continuity guardrail conflict still requires explicit user approval of the departures and exact mock through the design workflow. No guardrail, definition package, design package, task, or implementation changed in this refresh.
 
 ## Constraints
@@ -664,3 +832,8 @@ Lifecycle numbers show capture order only, never priority, dependency, or execut
 - 2026-12-09T20:05:07Z - brainstorm: Recorded the Round 4 UX audit and blueprint, the user's four directives (direct session actions, logical grouping, replacing Needs you, and visual timelines/diagrams), and Round 5 rev0 (SHA-256 b0758735571bc963ee90be88030db7e2de6dec6489afd44bc74796185b56f66c) -> rev1 (SHA-256 c94ddf8b24d38778b06535069d0b9526f9f8443b3d0d1e3b43f779e9bc0b34a5) with independent Reviewer APPROVE as a brainstorm-stage candidate only; filled Q7 with the verbatim answer and added two open questions on the Inbox label and fonts. Status stays draft with an empty spec_path, with no definition package, design package, tasks, or implementation.
 - 2026-12-09T21:18:29Z - brainstorm: Recorded the user's confirmation of Inbox (Q12), the deferred split-out note for A2UI agent-generated structured input (https://github.com/a2ui-project/a2ui), and Round 5 rev2 (SHA-256 dd65e2168765feb0db86508ba0f4400f006146f5976e42ff7a44c14141cd3d55) reserving the structured-input surface in Inbox and fixing the guardrail-accepted badge; status stays draft with an empty spec_path, with no definition package, design package, tasks, or implementation.
 - 2026-12-09T22:10:45Z - brainstorm: Recorded the user's answers to Q8 (full GitHub app colors/theme), Q9 (Clearline light default), Q10 (drawer below 1080px), and Q13 (system/host fonts), removal of the redundant 4-box Inbox stepper, the lane-agnostic Epics requirement for Lightweight and Beads, and Round 5 rev3 (SHA-256 7dbfbfc0333f5400321e3e555ea15d3bc2b216603e84fdddec7e614a797f1cd9); status stays draft with an empty spec_path, with no definition package, design package, tasks, or implementation.
+- 2026-12-10T15:16:51Z - brainstorm: Recorded the user's feedback on the Workbench dependency heading, Inbox Why/What removal, rich 4-mode New work intake with attachments and visual GitHub issue search, LaunchOS-inspired Pack Apps launcher, obsidianmd/pele research, consolidated 5-feature split list, Q14 (launcher name), and Round 5 rev4 (SHA-256 7754d24be28da9235c1aef7467cdcdc1bc04fa8298b17be07e63a4f3a13bb2a1); status stays draft with an empty spec_path, with no definition package, design package, tasks, or implementation.
+- 2026-12-10T21:01:04Z - brainstorm: Recorded the user's feedback on collapsible Work, Apps (with installed pack apps listed underneath), and Team & knowledge rail sections plus the email-client style Inbox with bold unread vs read states, and Round 5 rev5 (SHA-256 b9413687ff95a01dd3851b57e80f386c23d1c134c11b64c35c2d1c2e1966e8a2); status stays draft with an empty spec_path, with no definition package, design package, tasks, or implementation.
+- 2026-12-11T01:41:26Z - brainstorm: Recorded the user's requirement to preserve shipped Review floating-toolbar behavior and their feature-organization review request, plus Round 5 rev6 (SHA-256 df32d951f275720d0002d2b00367b7f1880f917fd0a54d033dc74ab78ffb6cb3) reorganizing feature views into Overview/Tasks(Board+Checklist+Flow)/Spec & Plan/Design/Activity with a unified status card, clickable single-active timeline, in-feature Kanban board, and restored floating 7-tool Review; status stays draft with an empty spec_path, with no definition package, design package, tasks, or implementation.
+- 2026-12-11T02:14:41Z - Brainstorm refresh (Round 5 rev7): recorded user Play/Pause multi-snapshot Review decisions (default Play, combined multi-snapshot report, split into separate future feature #6) and rev7 prototype SHA-256 17e70ac23a7866b678044e384d13d9f68ea53c09feabab78d0d1e073dc272ffc.
+- 2026-12-11T03:07:09Z - Brainstorm refresh (Round 5 rev8): recorded user acceptance of rev7 Play/Pause Review, new top-level Peers A2A rail section and pairing UI grounded in Dude's implemented A2A engine (068/089-reservations/095), split-out candidate #7, and rev8 prototype SHA-256 371c3857958fdbccdc543b9c53d1695023f082ff606eee17c5f7abbeb5574354.
