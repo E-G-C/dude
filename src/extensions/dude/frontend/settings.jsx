@@ -1,11 +1,12 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Button, createTableColumn, DataGrid, DataGridBody, DataGridCell, DataGridHeader,
-  DataGridHeaderCell, DataGridRow, Dropdown, Field, MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle, Option, Spinner,
-  Switch, Tab, TabList, Text,
+  DataGridHeaderCell, DataGridRow, Dropdown, Field, MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle, Option,
+  ProgressBar, Radio, RadioGroup, Spinner, Tab, TabList, Text,
 } from '@fluentui/react-components';
 import { ArrowClockwiseRegular, ChevronLeftRegular, ChevronRightRegular, DismissRegular, bundleIcon, Info20Filled, Info20Regular,
-  PaintBrush20Filled, PaintBrush20Regular, Person20Filled, Person20Regular, PuzzlePiece20Filled, PuzzlePiece20Regular } from '@fluentui/react-icons';
+  PaintBrush20Filled, PaintBrush20Regular, Person20Filled, Person20Regular, PuzzlePiece20Filled, PuzzlePiece20Regular,
+  RecordRegular } from '@fluentui/react-icons';
 import { AboutPanel } from './about.jsx';
 import { AccountsPanel } from './accounts.jsx';
 import { ArtifactImport, NEW_SESSION } from './artifact-import.jsx';
@@ -14,17 +15,18 @@ import { besideLibrary, catalogCoverageText, GITHUB_RATE_TITLE, rateLimitReason,
   withRefusals } from './pack-sources.jsx';
 import { Markdown } from './markdown.jsx';
 import { mergeClasses, useCanvasStyles } from './styles.js';
-import { rereadPreference, retryPreferenceRead, toggleFollowAppTheme, useAppearanceSettings } from './theme.js';
+import { BAKED_THEMES, fontStacks, PREFERENCE_CHOICES, rereadPreference, retryPreferenceRead, setPreferenceChoice, THEME_NAMES,
+  useAppearanceSettings } from './theme.js';
 import { importRequestStatus, packActionReason } from './use-canvas-data.js';
 
 // Installed and Available list 25 rows per page. Filtering always runs first.
 const PAGE_SIZE = 25;
 const INITIAL_VIEW = { context: 'installed', tag: '', source: '', page: 1, selected: null };
-// Packs stays first, as the entry section; Accounts (089) follows VS Code's Accounts and GitHub Desktop's
-// Settings > Accounts; Appearance follows GitHub's and macOS Settings; About stays last.
-const SECTIONS = [['packs', 'Packs', bundleIcon(PuzzlePiece20Filled, PuzzlePiece20Regular)],
+// 089: Appearance leads, as Settings' entry section (the rail's Packs opens Packs directly); Accounts follows
+// VS Code's Accounts and GitHub Desktop's Settings > Accounts; About stays last.
+const SECTIONS = [['appearance', 'Appearance', bundleIcon(PaintBrush20Filled, PaintBrush20Regular)],
+  ['packs', 'Packs', bundleIcon(PuzzlePiece20Filled, PuzzlePiece20Regular)],
   ['accounts', 'Accounts', bundleIcon(Person20Filled, Person20Regular)],
-  ['appearance', 'Appearance', bundleIcon(PaintBrush20Filled, PaintBrush20Regular)],
   ['about', 'About', bundleIcon(Info20Filled, Info20Regular)]];
 const CONTEXTS = [['installed', 'Installed'], ['available', 'Available']];
 // The Packs views: the two lists, the import view beside them, then Sources.
@@ -668,36 +670,85 @@ function PackActionDialog({ action, shown, data, showKey, showReason, onClose, o
 }
 
 /*
- * Settings > Appearance (085): one Fluent Switch for the one saved choice. It
- * shows the confirmed choice only; a save or read in flight keeps it
- * focusable but inert, and its outcome is announced, with no visible "Saved".
- * 072: the choice shares its saved document with About's update-check switch,
- * so while that document cannot be read this switch waits for Retry too.
+ * Settings > Appearance (085, 089): the appearance source, then Theme, Mode,
+ * Fonts, Text size, and Density, each a Fluent RadioGroup showing only the
+ * confirmed choice. Choosing saves that one choice at once; the look changes
+ * only when the save is confirmed, and the outcome is announced, with no
+ * visible "Saved". While Canvas follows the GitHub app, the app supplies the
+ * theme, mode, fonts, and text size, so those groups wait, saying why. 072:
+ * the choices share their saved document with About's update-check switch,
+ * so while that document cannot be read every group waits for Retry too.
  */
-const APPEARANCE_HINT = "Uses the GitHub app's colors, fonts, and text sizes. Controls and layout stay the same. "
-  + "Applies to all your projects on this computer. Turn off to use Dude's own look.";
-const APPEARANCE_PENDING = { saving: 'Saving...', checking: 'Checking whether it was saved...', reading: 'Reading the saved choice...' };
-const APPEARANCE_NO_HOST = "The GitHub app's theme isn't available here, so Canvas uses Dude's own look. Your choice stays on.";
-/** @param {string|null} message @param {boolean} confirmed */
-function appearanceMessage(message, confirmed) {
-  const choice = confirmed ? 'on' : 'off';
-  return {
-    'save-failed': { intent: 'error', title: 'Not saved', text: `Canvas couldn't save your choice on this computer. Follow GitHub app theme is still ${choice}, and the look hasn't changed. Use the switch to try again.` },
-    'not-saved': { intent: 'error', title: 'Not saved', text: `The save didn't finish. Canvas read the saved choice again: Follow GitHub app theme is still ${choice}, and the look hasn't changed. Use the switch to try again.` },
-    'read-failed': { intent: 'warning', title: 'Saved choice not read', retry: true, text: "Canvas couldn't read your appearance choice on this computer, so it uses Dude's own look for now. Nothing was changed." },
-    'read-failed-later': { intent: 'warning', title: 'Saved choice not read', retry: true, text: `Canvas couldn't read your appearance choice just now, so it keeps the last choice it confirmed: ${choice}. Nothing was changed.` },
-  }[message] ?? null;
+const APPEARANCE_PENDING = { saving: 'Saving...', checking: 'Checking whether it was saved...', reading: 'Reading the saved choices...' };
+const APPEARANCE_NO_HOST = "The GitHub app's theme isn't available here, so Canvas uses Clearline in the app's tone. Your choice stays on.";
+const APPEARANCE_MESSAGES = {
+  'save-failed': { intent: 'error', title: 'Not saved', text: "Canvas couldn't save your choice on this computer. Your appearance hasn't changed. Choose again to try again." },
+  'not-saved': { intent: 'error', title: 'Not saved', text: "The save didn't finish. Canvas read your saved choices again, and your appearance hasn't changed. Choose again to try again." },
+  'read-failed': { intent: 'warning', title: 'Saved choices not read', retry: true, text: "Canvas couldn't read your appearance choices on this computer, so it uses Clearline light for now. Nothing was changed." },
+  'read-failed-later': { intent: 'warning', title: 'Saved choices not read', retry: true, text: "Canvas couldn't read your appearance choices just now, so it keeps the last ones it confirmed. Nothing was changed." },
+};
+const SOURCE_OPTIONS = [['canvas', 'Canvas theme', 'Clearline (default), Dude, or Strata, in Light, Dark, or Match system.'],
+  ['app', 'Follow GitHub app theme', "Applies the GitHub app's full colors, tone, fonts, and text sizes. Controls and layout stay the same."]];
+const FONT_HINTS = { system: 'Uses your operating system or host faces. No custom fonts are bundled.', theme: "Requests the theme's named faces where they are installed." };
+const DENSITY_HINTS = { comfortable: '32 px controls (default)', compact: '28 px controls; targets stay 24 px or larger' };
+const faces = stack => stack.split(',').map(face => face.replace(/"/g, '').trim());
+
+/** The appearance a set of confirmed choices paints, in words: for the live preview and its caption. */
+function appearanceWords(state) {
+  const { choices } = state;
+  if (state.confirmed) return `GitHub app theme (${state.hostTone}), ${PREFERENCE_CHOICES.density.word(choices.density)}`;
+  const mode = choices.mode === 'system' ? `${state.deviceDark ? 'dark' : 'light'} (Match system)` : choices.mode;
+  return `${THEME_NAMES[choices.theme]}, ${mode}, ${PREFERENCE_CHOICES.fontSource.word(choices.fontSource)}, `
+    + `${choices.textScale} px, ${PREFERENCE_CHOICES.density.word(choices.density)}`;
 }
 
 /**
- * The Appearance section panel, About's sheet with one field. Entering it
- * reads the saved choice again; it reads no pack and sends nothing else. It is
- * a focus stop only while it has something to scroll.
+ * The actual-size live preview for the context pane (089 FR-001, US5): one
+ * work row, a short timeline, an Inbox choice, and prose, painted with the
+ * active appearance itself. The sample is inert, so none of its controls is a
+ * dead affordance; its caption states the appearance in words.
  */
-function AppearancePanel({ id, labelledBy, shown }) {
+export function AppearanceLivePreview({ onBack }) {
+  const s = useCanvasStyles(), state = useAppearanceSettings();
+  return <section className={s.stack} aria-label="Live preview" data-appearance-preview>
+    <p className={s.eyebrow}>Live preview at actual size · {appearanceWords(state)}</p>
+    <div className={s.stack} inert aria-hidden="true">
+      <div className={s.previewCard}><h3>Work row</h3>
+        <div className={s.previewRow}><span className={s.num}>097</span><span>Raise the Node.js minimum to 24</span>
+          <span className={s.previewMeta}><RecordRegular /><span>In progress</span><span>1 of 3 tasks</span></span>
+          <span className={s.previewMeta}><ProgressBar value={1} max={3} /></span></div>
+      </div>
+      <div className={s.previewCard}><h3>Timeline</h3>
+        <ol className={s.previewSteps}>
+          <li><span className={s.stepDone} />Captured · Nov 30</li>
+          <li><span className={s.stepNow} /><b>Execution 1 of 3</b></li>
+          <li><span className={s.stepLater} />Completed</li>
+        </ol>
+      </div>
+      <div className={s.previewCard}><h3>Inbox question</h3>
+        <Text weight="bold">Should the redesign keep 052's workspace as its baseline?</Text>
+        <RadioGroup defaultValue="keep"><Radio value="keep" label="Keep 052" /><Radio value="fresh" label="Start fresh" /></RadioGroup>
+        <div className={s.actions}><Button appearance="primary">Send</Button><Button>Defer</Button></div>
+      </div>
+      <div className={s.previewCard}><h3>Prose</h3>
+        <p className={s.prose}>Dude saves your words as numbered work, asks only what it needs, and shows each step here.
+          Run <code className={s.previewCode}>@dude define dude-canvas-redesign</code> in chat, or select Define.</p>
+      </div>
+    </div>
+    {onBack && <Button className={s.back} appearance="subtle" onClick={onBack}>Back to controls</Button>}
+  </section>;
+}
+
+/**
+ * The Appearance section panel, About's sheet. Entering it reads the saved
+ * choices again; it reads no pack and sends nothing else. It is a focus stop
+ * only while it has something to scroll. Below 1080px, or while the context
+ * pane is hidden, Jump to preview opens the preview in the context pane.
+ */
+function AppearancePanel({ id, labelledBy, shown, onPreview, previewShown, previewAsDialog = false }) {
   const s = useCanvasStyles();
   const state = useAppearanceSettings();
-  const panel = useRef(null), toggle = useRef(null), focusRequest = useRef(state.focusSwitch);
+  const panel = useRef(null), focusRequest = useRef(state.focusSwitch);
   const [scrolls, setScrolls] = useState(false);
   useEffect(() => { if (shown) void rereadPreference(); }, [shown]);
   useLayoutEffect(() => {
@@ -709,24 +760,36 @@ function AppearancePanel({ id, labelledBy, shown }) {
     observer.observe(node.firstElementChild);
     return () => observer.disconnect();
   }, [shown]);
-  // A successful Retry moves focus to the switch it confirmed.
+  // A successful Retry moves focus to the appearance source it confirmed.
   useEffect(() => {
     if (state.focusSwitch === focusRequest.current) return;
     focusRequest.current = state.focusSwitch;
-    if (shown && state.focusKey === 'followAppTheme') toggle.current?.focus();
+    if (shown && state.focusKey === 'followAppTheme') panel.current?.querySelector('[data-follow-app-theme] input:checked')?.focus();
   }, [state.focusSwitch, state.focusKey, shown]);
-  const pending = Boolean(state.pending);
-  const message = appearanceMessage(state.message, state.confirmed);
-  // 072: while the saved choices cannot be read, the switch waits for a read that succeeds, such as Retry.
+  const { choices } = state;
+  const ownPending = state.pending && PREFERENCE_CHOICES[state.pendingKey]?.panel === 'appearance';
+  const message = APPEARANCE_MESSAGES[state.message] ?? null;
+  const locked = !state.readable, following = state.confirmed;
+  const stacks = fontStacks(choices.theme, choices.fontSource);
+  const group = (key, label, options, { disabled = locked, hint, attribute } = {}) => <Field label={label} hint={hint}
+    className={s.appearanceGroup}>
+    <RadioGroup value={String(key === 'followAppTheme' ? choices[key] ? 'app' : 'canvas' : choices[key])} disabled={disabled}
+      data-appearance-choice={key} {...attribute} onChange={(_, input) => void setPreferenceChoice(key,
+        key === 'followAppTheme' ? input.value === 'app' : key === 'textScale' ? Number(input.value) : input.value)}>
+      {options.map(([value, text, detail]) => <Radio key={value} value={String(value)}
+        label={<>{text}{detail && <span className={s.optionHint}>{detail}</span>}</>} />)}
+    </RadioGroup>
+  </Field>;
+  const hostOwned = { disabled: locked || following,
+    hint: following ? 'The GitHub app supplies this while Follow GitHub app theme is on.' : undefined };
   return <div ref={panel} role="tabpanel" id={id} aria-labelledby={labelledBy} hidden={!shown}
     tabIndex={shown && scrolls ? 0 : undefined} className={s.aboutPanel} data-appearance-panel>
     {shown && <div className={s.aboutBody}>
-      <Field hint={APPEARANCE_HINT}>
-        <Switch ref={toggle} checked={state.confirmed} disabledFocusable={pending || !state.readable} label="Follow GitHub app theme"
-          className={s.followSwitch} onChange={() => void toggleFollowAppTheme()} data-follow-app-theme />
-      </Field>
-      {pending && state.pendingKey === 'followAppTheme' && <Spinner size="extra-tiny" label={APPEARANCE_PENDING[state.pending]}
-        className={s.appearancePending} data-appearance-pending={state.pending} />}
+      {!previewShown && <div className={s.row}>
+        <Button aria-haspopup={previewAsDialog ? 'dialog' : undefined}
+          onClick={event => onPreview?.(event.currentTarget)} data-appearance-jump>Jump to preview</Button>
+        <Text className={s.eyebrow}>Opens the actual-size preview in the context pane. It follows these choices.</Text>
+      </div>}
       {message && <MessageBar intent={message.intent} layout="multiline" className={mergeClasses(s.notice, s.narrowBar)}
         data-appearance-message={state.message}>
         <MessageBarBody>
@@ -734,14 +797,37 @@ function AppearancePanel({ id, labelledBy, shown }) {
           <div>{message.text}</div>
         </MessageBarBody>
         {message.retry && <MessageBarActions className={s.narrowBarActions}>
-          <Button appearance="primary" size="medium" disabledFocusable={pending} onClick={() => void retryPreferenceRead()}
+          <Button appearance="primary" size="medium" disabledFocusable={Boolean(state.pending)} onClick={() => void retryPreferenceRead()}
             data-appearance-retry>Retry</Button>
         </MessageBarActions>}
       </MessageBar>}
-      {state.confirmed && !state.hostSupplied && <MessageBar intent="info" layout="multiline" role="note"
+      {group('followAppTheme', 'Appearance source', SOURCE_OPTIONS, { attribute: { 'data-follow-app-theme': '' } })}
+      {following && !state.hostSupplied && <MessageBar intent="info" layout="multiline" role="note"
         aria-label="GitHub app theme not available" className={mergeClasses(s.notice, s.narrowBar)} data-appearance-note>
         <MessageBarBody><div>{APPEARANCE_NO_HOST}</div></MessageBarBody>
       </MessageBar>}
+      {group('theme', 'Theme', Object.entries(BAKED_THEMES).map(([value, theme]) => [value, theme.name, theme.description]), hostOwned)}
+      {group('mode', 'Mode', PREFERENCE_CHOICES.mode.values.map(value => [value, PREFERENCE_CHOICES.mode.word(value)]), hostOwned)}
+      {group('fontSource', 'Fonts', PREFERENCE_CHOICES.fontSource.values.map(value =>
+        [value, PREFERENCE_CHOICES.fontSource.word(value), FONT_HINTS[value]]), hostOwned)}
+      <details className={s.propertySection} data-appearance-fonts>
+        <summary>Effective fonts</summary>
+        {following ? <p className={s.prose}>The GitHub app's fonts where it supplies them, otherwise your system faces.</p>
+          : <dl className={s.fontReport}>
+            <dt>Requested text face</dt><dd>{faces(stacks.ui).slice(0, 3).join(', ')}…</dd>
+            <dt>Requested code face</dt><dd>{faces(stacks.mono).slice(0, 3).join(', ')}…</dd>
+            <dt>Effective</dt><dd>The first installed face in each list. The browser does not report which one it used, so Canvas does not claim one.</dd>
+          </dl>}
+      </details>
+      {group('textScale', 'Text size', PREFERENCE_CHOICES.textScale.values
+        .slice().sort((a, b) => a - b)
+        .map(value => [value, PREFERENCE_CHOICES.textScale.word(value)]), hostOwned)}
+      {group('density', 'Density', PREFERENCE_CHOICES.density.values.map(value =>
+        [value, PREFERENCE_CHOICES.density.word(value), DENSITY_HINTS[value]]))}
+      {ownPending && <Spinner size="extra-tiny" label={APPEARANCE_PENDING[state.pending]}
+        className={s.appearancePending} data-appearance-pending={state.pending} />}
+      <Text className={s.eyebrow}>Appearance choices are saved for you on this computer and apply to every project. They create no
+        repository files. Windows contrast themes and forced colors replace these colors; words and shapes keep every state readable.</Text>
       <p className={s.visuallyHidden} role="status" aria-live="polite" aria-atomic="true" data-appearance-status>{state.status}</p>
       <p className={s.visuallyHidden} role="alert" aria-atomic="true" data-appearance-alert>{state.alert}</p>
     </div>}
@@ -749,8 +835,8 @@ function AppearancePanel({ id, labelledBy, shown }) {
 }
 
 /**
- * Settings holds four local sections. Packs stays mounted while Accounts,
- * Appearance, or About is shown, so its view, selection, and pack action
+ * Settings holds four local sections. Packs stays mounted while Appearance,
+ * Accounts, or About is shown, so its view, selection, and pack action
  * survive a section switch; only its dialogs close, and they reopen on return
  * under the existing focus rules. The saved appearance choice lives outside
  * this workspace-keyed component, and Accounts shows the session's GitHub
@@ -760,7 +846,8 @@ function AppearancePanel({ id, labelledBy, shown }) {
  * list view is kept beside it, so a trip to Add/import and back keeps the
  * filters, page, and selection.
  */
-export function Settings({ data, active, section, onSection, sub, onSub, onPermission, onAboutRead, updates }) {
+export function Settings({ data, active, section, onSection, sub, onSub, onPermission, onAboutRead, updates, onPreview,
+  previewShown, previewAsDialog = false, heading: shellHeading }) {
   const { packs, packsLoading: loading, issues: { packs: issue } } = data;
   const s = useCanvasStyles(), id = useId();
   const packsShown = active && section === 'packs';
@@ -780,7 +867,9 @@ export function Settings({ data, active, section, onSection, sub, onSub, onPermi
   // The document the reader shows: { key, title, doc } for the details item that opened it.
   const [reading, setReading] = useState(null);
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 1099px)').matches);
-  const heading = useRef(null), results = useRef(null), panel = useRef(null), filter = useRef(null), detail = useRef(null);
+  // 089: the shell's top bar carries the Settings page heading when it passes one; the focus rules use it unchanged.
+  const ownHeading = useRef(null), heading = shellHeading ?? ownHeading;
+  const results = useRef(null), panel = useRef(null), filter = useRef(null), detail = useRef(null);
   const closeButton = useRef(null), returnToRow = useRef(false), reveal = useRef(null), strip = useRef(null);
   const last = useRef({ list: null, sources: null });
   const actionSequence = useRef(0), actionReturn = useRef(null);
@@ -1134,7 +1223,7 @@ export function Settings({ data, active, section, onSection, sub, onSub, onPermi
     document.getElementById(`${id}-section-accounts`)?.focus({ preventScroll: true });
   }, [section, id]);
   const cellClass = columnId => columnId === 'name' ? mergeClasses(s.packNameCell, current.context === 'installed' && s.packNameCellTyped)
-    : columnId === 'type' ? s.packTypeCell : columnId === 'source' ? s.packSourceCell : s.packTagsCell;
+    : columnId === 'type' ? s.packTypeCell : s.packSourceCell;
   // The project read is its own coverage: while it is pending or failed the
   // packs stay listed and the notice says why Installed shows a known count.
   const projectPending = projectCoverage?.reason === 'read_pending';
@@ -1223,7 +1312,7 @@ export function Settings({ data, active, section, onSection, sub, onSub, onPermi
 
   return <div className={s.settings} data-settings>
     <header className={s.settingsHeader}>
-      <h1 ref={heading} id={`${id}-heading`} className={s.title} tabIndex={-1}>Settings</h1>
+      {!shellHeading && <h1 ref={heading} id={`${id}-heading`} className={s.title} tabIndex={-1}>Settings</h1>}
       <TabList className={s.settingsSections} aria-label="Settings sections" selectedValue={section} selectTabOnFocus
         onTabSelect={(_, input) => { if (input.value !== section) onSection(input.value); }}>
         {SECTIONS.map(([value, label, Icon]) => <Tab key={value} value={value} id={`${id}-section-${value}`}
@@ -1462,7 +1551,8 @@ export function Settings({ data, active, section, onSection, sub, onSub, onPermi
       onConfirm={confirmRemove} onClose={closeRemoval} onReload={() => { data.reloadPacks(); closeRemoval(); }} />
     </div>
     <AccountsPanel id={`${id}-accounts`} labelledBy={`${id}-section-accounts`} shown={active && section === 'accounts'} data={data} />
-    <AppearancePanel id={`${id}-appearance`} labelledBy={`${id}-section-appearance`} shown={active && section === 'appearance'} />
+    <AppearancePanel id={`${id}-appearance`} labelledBy={`${id}-section-appearance`} shown={active && section === 'appearance'}
+      onPreview={onPreview} previewShown={previewShown} previewAsDialog={previewAsDialog} />
     <AboutPanel id={`${id}-about`} labelledBy={`${id}-section-about`} shown={active && section === 'about'}
       readAbout={data.readAbout} onRead={onAboutRead} updates={updates} />
   </div>;

@@ -369,7 +369,7 @@ function assertOptionalCounts(pair, owned, counts) {
   assert.deepEqual(pair.selected.diagnostics, []);
 }
 
-test('067 Work type: classification leaves the work index unchanged apart from read times and byte-derived identities', async () => {
+test('067 Work type: classification exposes quiet words and normalized tokens while leaving all other work index fields unchanged', async () => {
   const root = temporaryRoot();
   try {
     const records = [
@@ -383,7 +383,8 @@ test('067 Work type: classification leaves the work index unchanged apart from r
     const comparable = (index) => {
       assert.equal(index.sourceIdentity, `sha256:${sha256(JSON.stringify(index.sources))}`);
       return JSON.parse(JSON.stringify(index, (key, value) => {
-        if (key === 'readAt' || key === 'sourceIdentity') return undefined;
+        if (key === 'readAt' || key === 'sourceIdentity'
+          || key === 'workIntent' || key === 'workDomain' || key === 'classificationWords') return undefined;
         if (value?.kind === 'file' && originals.has(value.path) && 'contentIdentity' in value) {
           return { ...value, contentIdentity: 'ledger bytes' };
         }
@@ -391,12 +392,13 @@ test('067 Work type: classification leaves the work index unchanged apart from r
       }));
     };
     const baseline = comparable(await readWorkIndex({ root }, { runBd: emptyBoard }));
-    for (const lines of [
-      'work_intent: fix\n',
-      'work_domain: code\n',
-      'work_intent: fix\nwork_domain: code\n',
-      'work_intent:\nwork_domain: unknown\n',
-    ]) {
+    const cases = [
+      ['work_intent: fix\n', { workIntent: 'fix', workDomain: null, words: ['Fix'] }],
+      ['work_domain: code\n', { workIntent: null, workDomain: 'code', words: ['Code'] }],
+      ['work_intent: fix\nwork_domain: code\n', { workIntent: 'fix', workDomain: 'code', words: ['Fix', 'Code'] }],
+      ['work_intent:\nwork_domain: unknown\n', { workIntent: null, workDomain: null, words: [] }],
+    ];
+    for (const [lines, expected] of cases) {
       for (const [relative, original] of originals) {
         write(root, relative, original.replace('---\n\n## Idea', `${lines}---\n\n## Idea`));
       }
@@ -404,6 +406,11 @@ test('067 Work type: classification leaves the work index unchanged apart from r
 
       const index = await readWorkIndex({ root }, { runBd: emptyBoard });
 
+      for (const item of index.items) {
+        assert.equal(item.workIntent, expected.workIntent, `${item.ideaPath}: ${lines}`);
+        assert.equal(item.workDomain, expected.workDomain, `${item.ideaPath}: ${lines}`);
+        assert.deepEqual(item.classificationWords, expected.words, `${item.ideaPath}: ${lines}`);
+      }
       assert.deepEqual(comparable(index), baseline, lines);
       assert.deepEqual(optionalBeadsSnapshot(root), before);
     }
@@ -1458,9 +1465,16 @@ test('T011 work index publishes the exact flat DTO with complete 50-draft and 41
 
     const counted = first.items.find(({ ideaPath }) => ideaPath === features[0].ideaPath);
     assert.deepEqual(Object.keys(counted).sort(), [
-      'availability', 'basis', 'group', 'ideaPath', 'lane',
-      'sources', 'specPath', 'taskCounts',
+      'availability', 'basis', 'classificationWords', 'dependsOn', 'epic',
+      'group', 'ideaPath', 'lane', 'sources', 'specPath', 'stage',
+      'taskCounts', 'workDomain', 'workIntent',
     ]);
+    assert.equal(counted.stage, 'Blocked');
+    assert.equal(counted.workIntent, null);
+    assert.equal(counted.workDomain, null);
+    assert.deepEqual(counted.classificationWords, []);
+    assert.deepEqual(counted.dependsOn, []);
+    assert.equal(counted.epic, null);
     assert.deepEqual(Object.keys(counted.availability).sort(), ['reason', 'state']);
     assert.deepEqual(Object.keys(counted.taskCounts).sort(), [
       'blocked', 'done', 'inProgress', 'open', 'total',
@@ -2809,3 +2823,247 @@ test('T011 review regression: aggregate package budget blocks every preliminary 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('089 T003 work index and projection compute identical 067 stage across every Lightweight and Tracked state', async () => {
+  const root = temporaryRoot();
+  try {
+    const records = {
+      captured: idea(root, '001', 'stage-captured'),
+      definedOpen: feature(root, '002', 'stage-defined-open', '- [ ] T001@aaaaaaaa Open only\n'),
+      definedEmpty: feature(root, '003', 'stage-defined-empty', ''),
+      inProgressActive: feature(root, '004', 'stage-active', '- [~] T001@aaaaaaaa Active\n'),
+      inProgressPartial: feature(root, '005', 'stage-partial', '- [x] T001@aaaaaaaa Done\n- [ ] T002@bbbbbbbb Open\n'),
+      blockedGlyph: feature(root, '006', 'stage-blocked-glyph', '- [!] T001@aaaaaaaa Blocked\n'),
+      blockedMeta: feature(root, '007', 'stage-blocked-meta', '- [ ] T001@aaaaaaaa Open\n    blocked-by: external-dependency: wait\n'),
+      completed: feature(root, '008', 'stage-completed', '- [x] T001@aaaaaaaa Done\n    blocked-by: historical\n'),
+      closed: idea(root, '009', 'stage-closed', 'resolved'),
+      malformed: feature(root, '010', 'stage-unavailable', '- [z] T001@aaaaaaaa Malformed\n'),
+    };
+    const expectedStages = {
+      captured: 'Captured',
+      definedOpen: 'Defined',
+      definedEmpty: 'Defined',
+      inProgressActive: 'In progress',
+      inProgressPartial: 'In progress',
+      blockedGlyph: 'Blocked',
+      blockedMeta: 'Blocked',
+      completed: 'Completed',
+      closed: 'Closed',
+      malformed: null,
+    };
+
+    const index = await readWorkIndex({ root }, { runBd: emptyBoard });
+    for (const [name, record] of Object.entries(records)) {
+      const row = index.items.find((item) => item.ideaPath === record.ideaPath);
+      const proj = await readNowProjection({ root, target: record.ideaPath }, { runBd: emptyBoard });
+      assert.equal(row.stage, expectedStages[name], `index stage for ${name}`);
+      assert.equal(proj.stage, expectedStages[name], `projection stage for ${name}`);
+      assert.equal(proj.selected.stage, expectedStages[name], `selected stage for ${name}`);
+      assert.equal(row.stage, proj.stage, `parity for ${name}`);
+    }
+
+    // Tracked authoritative parity across open-only (Defined), in_progress, blocked, closed (Completed), and absent (null).
+    const trackedBoard = [
+      { id: 't-open', type: 'task', status: 'open', title: 'Open task', description: `spec: ${records.definedOpen.specPath}\nTask: T001@aaaaaaaa` },
+      { id: 't-active', type: 'task', status: 'in_progress', title: 'Active task', description: `spec: ${records.inProgressActive.specPath}\nTask: T001@aaaaaaaa` },
+      { id: 't-blocked', type: 'task', status: 'blocked', title: 'Blocked task', description: `spec: ${records.blockedGlyph.specPath}\nTask: T001@aaaaaaaa\nBlocked-by: wait` },
+      { id: 't-done', type: 'task', status: 'closed', title: 'Done task', description: `spec: ${records.completed.specPath}\nTask: T001@aaaaaaaa` },
+    ];
+    const runTracked = (args) => ({
+      status: 0,
+      stdout: JSON.stringify(args[0] === 'list' ? trackedBoard : [trackedBoard[0]]),
+      stderr: '',
+    });
+    const trackedIndex = await readWorkIndex({ root }, { runBd: runTracked });
+    for (const [name, expected] of [
+      ['captured', 'Captured'],
+      ['definedOpen', 'Defined'],
+      ['inProgressActive', 'In progress'],
+      ['blockedGlyph', 'Blocked'],
+      ['completed', 'Completed'],
+      ['closed', 'Closed'],
+      ['definedEmpty', null],
+    ]) {
+      const record = records[name];
+      const row = trackedIndex.items.find((item) => item.ideaPath === record.ideaPath);
+      const proj = await readNowProjection({ root, target: record.ideaPath }, { runBd: runTracked });
+      assert.equal(row.stage, expected, `tracked index stage for ${name}`);
+      assert.equal(proj.stage, expected, `tracked projection stage for ${name}`);
+      assert.equal(row.stage, proj.stage, `tracked parity for ${name}`);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('089 T003 work index maps all 067 classification tokens quietly and degrades unrecorded/unrecognized/unreadable cleanly', async () => {
+  const root = temporaryRoot();
+  try {
+    const cases = [
+      { num: '001', slug: 'c-create-code', front: 'work_intent: create\nwork_domain: code\n', intent: 'create', domain: 'code', words: ['New', 'Code'] },
+      { num: '002', slug: 'c-fix-design', front: 'work_intent: fix\nwork_domain: design\n', intent: 'fix', domain: 'design', words: ['Fix', 'Design'] },
+      { num: '003', slug: 'c-maintain-writing', front: 'work_intent: maintain\nwork_domain: writing\n', intent: 'maintain', domain: 'writing', words: ['Maintenance', 'Writing'] },
+      { num: '004', slug: 'c-explore-video', front: 'work_intent: explore\nwork_domain: video\n', intent: 'explore', domain: 'video', words: ['Exploration', 'Video'] },
+      { num: '005', slug: 'c-unrecorded', front: '', intent: null, domain: null, words: [] },
+      { num: '006', slug: 'c-unrecognized', front: 'work_intent: bogus\nwork_domain: alien\n', intent: null, domain: null, words: [] },
+    ];
+    for (const entry of cases) {
+      const rec = idea(root, entry.num, entry.slug);
+      if (entry.front) {
+        write(root, rec.ideaPath, fs.readFileSync(path.join(root, rec.ideaPath), 'utf8').replace('---\n\n## Idea', `${entry.front}---\n\n## Idea`));
+      }
+    }
+    const index = await readWorkIndex({ root }, { runBd: emptyBoard });
+    assert.equal(index.coverage.work.state, 'current');
+    for (const entry of cases) {
+      const row = index.items.find((item) => item.ideaPath === `.dude/ideas/${entry.num}-${entry.slug}.md`);
+      assert.equal(row.workIntent, entry.intent, entry.slug);
+      assert.equal(row.workDomain, entry.domain, entry.slug);
+      assert.deepEqual(row.classificationWords, entry.words, entry.slug);
+      assert.doesNotMatch(JSON.stringify(row.classificationWords), /Not set|Other|Unavailable/i);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('089 T003 work index exposes dependsOn, lane-agnostic epic, and duplicate-prefix isolation identically to projection', async () => {
+  const root = temporaryRoot();
+  try {
+    const peerA = feature(root, '074', 'shared-base', '- [x] T001@aaaaaaaa Done\n');
+    const peerB = feature(root, '074', 'shared-target', '- [~] T001@aaaaaaaa Working\n');
+    const solo = feature(root, '075', 'solo-work', '- [ ] T001@aaaaaaaa Open\n');
+    declareDependency(root, peerB, 'shared-base');
+    write(root, peerA.ideaPath, fs.readFileSync(path.join(root, peerA.ideaPath), 'utf8').replace(
+      '---\n\n## Idea', 'work_intent: maintain\nwork_domain: code\n---\n\n## Idea',
+    ));
+    write(root, peerB.ideaPath, fs.readFileSync(path.join(root, peerB.ideaPath), 'utf8').replace(
+      '---\n\n## Idea', 'work_intent: create\nwork_domain: design\n---\n\n## Idea',
+    ));
+
+    const index = await readWorkIndex({ root }, { runBd: emptyBoard });
+    const rowA = index.items.find((item) => item.ideaPath === peerA.ideaPath);
+    const rowB = index.items.find((item) => item.ideaPath === peerB.ideaPath);
+    const rowSolo = index.items.find((item) => item.ideaPath === solo.ideaPath);
+    const projA = await readNowProjection({ root, target: peerA.ideaPath }, { runBd: emptyBoard });
+    const projB = await readNowProjection({ root, target: peerB.ideaPath }, { runBd: emptyBoard });
+
+    assert.equal(rowA.stage, 'Completed');
+    assert.deepEqual(rowA.classificationWords, ['Maintenance', 'Code']);
+    assert.deepEqual(rowA.dependsOn, []);
+    assert.deepEqual(rowA.epic, {
+      kind: 'shared-outcome',
+      key: 'shared-target',
+      title: 'shared target',
+      members: ['shared-target', 'shared-base'],
+    });
+    assert.deepEqual(rowA.epic, projA.epic);
+
+    assert.equal(rowB.stage, 'In progress');
+    assert.deepEqual(rowB.classificationWords, ['New', 'Design']);
+    assert.deepEqual(rowB.dependsOn, ['shared-base']);
+    assert.deepEqual(rowB.epic, rowA.epic);
+    assert.deepEqual(rowB.epic, projB.epic);
+
+    assert.equal(rowSolo.stage, 'Defined');
+    assert.deepEqual(rowSolo.dependsOn, []);
+    assert.equal(rowSolo.epic, null);
+
+    // Tracked epic parity.
+    const trackedIssues = [
+      { id: 'epic-74', issue_type: 'epic', status: 'open', title: 'Beads Initiative 74', description: `spec: ${peerB.specPath}` },
+      { id: 'task-a', issue_type: 'task', status: 'closed', epic_id: 'epic-74', title: 'Task A', description: `spec: ${peerA.specPath}\nTask: T001@aaaaaaaa` },
+      { id: 'task-b', issue_type: 'task', status: 'in_progress', epic_id: 'epic-74', title: 'Task B', description: `spec: ${peerB.specPath}\nTask: T001@aaaaaaaa` },
+    ];
+    const runTracked = (args) => ({ status: 0, stdout: JSON.stringify(args[0] === 'list' ? trackedIssues : []), stderr: '' });
+    const tIndex = await readWorkIndex({ root }, { runBd: runTracked });
+    const tRowA = tIndex.items.find((item) => item.ideaPath === peerA.ideaPath);
+    const tRowB = tIndex.items.find((item) => item.ideaPath === peerB.ideaPath);
+    const tRowSolo = tIndex.items.find((item) => item.ideaPath === solo.ideaPath);
+    const tProjB = await readNowProjection({ root, target: peerB.ideaPath }, { runBd: runTracked });
+
+    const expectedTrackedEpic = {
+      kind: 'tracked-epic',
+      key: 'epic-74',
+      title: 'Beads Initiative 74',
+      members: ['shared-base', 'shared-target'],
+    };
+    assert.deepEqual(tRowA.epic, expectedTrackedEpic);
+    assert.deepEqual(tRowB.epic, expectedTrackedEpic);
+    assert.deepEqual(tProjB.epic, expectedTrackedEpic);
+    assert.equal(tRowSolo.epic, null);
+    assertDeepFrozen(index);
+    assertDeepFrozen(tIndex);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('089 T003 work index and projection return identical 067 stage and empty dependsOn when defined Lightweight features have malformed depends-on metadata', async () => {
+  const root = temporaryRoot();
+  try {
+    const cases = [
+      {
+        name: 'defined-open',
+        record: feature(root, '001', 'malformed-dep-open', '- [ ] T001@aaaaaaaa Open work\n'),
+        stage: 'Defined',
+        tasks: { total: 1, open: 1, inProgress: 0, blocked: 0, done: 0 },
+      },
+      {
+        name: 'in-progress',
+        record: feature(root, '002', 'malformed-dep-active', '- [~] T001@aaaaaaaa Active work\n'),
+        stage: 'In progress',
+        tasks: { total: 1, open: 0, inProgress: 1, blocked: 0, done: 0 },
+      },
+      {
+        name: 'blocked-glyph',
+        record: feature(root, '003', 'malformed-dep-blocked', '- [!] T001@aaaaaaaa Blocked work\n'),
+        stage: 'Blocked',
+        tasks: { total: 1, open: 0, inProgress: 0, blocked: 1, done: 0 },
+      },
+      {
+        name: 'blocked-meta',
+        record: feature(root, '004', 'malformed-dep-blocked-meta', '- [ ] T001@aaaaaaaa Open\n    blocked-by: external-dependency: wait\n'),
+        stage: 'Blocked',
+        tasks: { total: 1, open: 1, inProgress: 0, blocked: 0, done: 0 },
+      },
+      {
+        name: 'completed',
+        record: feature(root, '005', 'malformed-dep-done', '- [x] T001@aaaaaaaa Done work\n'),
+        stage: 'Completed',
+        tasks: { total: 1, open: 0, inProgress: 0, blocked: 0, done: 1 },
+      },
+      {
+        name: 'malformed-tasks',
+        record: feature(root, '006', 'malformed-dep-and-tasks', '- [z] T001@aaaaaaaa Malformed task\n'),
+        stage: null,
+        tasks: null,
+      },
+    ];
+    for (const entry of cases) {
+      declareDependency(root, entry.record, 'INVALID SLUG!');
+    }
+
+    const index = await readWorkIndex({ root }, { runBd: emptyBoard });
+    for (const entry of cases) {
+      const row = index.items.find((item) => item.ideaPath === entry.record.ideaPath);
+      const proj = await readNowProjection({ root, target: entry.record.ideaPath }, { runBd: emptyBoard });
+      assert.equal(row.stage, entry.stage, `index stage for ${entry.name}`);
+      assert.equal(proj.stage, entry.stage, `projection stage for ${entry.name}`);
+      assert.equal(proj.selected.stage, entry.stage, `selected stage for ${entry.name}`);
+      assert.equal(row.stage, proj.stage, `stage parity for ${entry.name}`);
+      assert.deepEqual(row.dependsOn, [], `index dependsOn for ${entry.name}`);
+      assert.deepEqual(proj.dependsOn, [], `projection dependsOn for ${entry.name}`);
+      assert.deepEqual(row.taskCounts, entry.tasks, `index taskCounts for ${entry.name}`);
+      assert.deepEqual(proj.tasks, entry.tasks, `projection tasks for ${entry.name}`);
+      assert.equal(row.group, null, `dependency-derived group is withheld for ${entry.name}`);
+      assert.equal(row.availability.state, 'unavailable', `legacy group availability remains unavailable for ${entry.name}`);
+    }
+    assertDeepFrozen(index);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+

@@ -745,6 +745,19 @@
     },
     "updated_at": "2026-11-03T06:50:26.000Z"
   },
+  ".dude/specs/089-dude-canvas-redesign/tasks.md": {
+    "glyphs": {
+      "T001@8901a4c2": "x",
+      "T002@8902b5d3": "x",
+      "T003@8903c6e4": "x",
+      "T004@8904d7f5": "x",
+      "T005@8905e8a6": "x",
+      "T006@8906f9b7": "x",
+      "T007@8907a1c8": "x",
+      "T008@8908b2d9": "x"
+    },
+    "updated_at": "2026-12-12T13:15:30.363Z"
+  },
   ".dude/specs/089-feature-number-reservations/tasks.md": {
     "glyphs": {
       "T004@d7k2m9q4": "x",

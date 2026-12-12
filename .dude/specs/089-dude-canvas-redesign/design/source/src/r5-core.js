@@ -23,8 +23,8 @@ const matchQ = (q, ...fields) => !q || fields.some((f) => String(f || '').toLowe
 /* =====================================================================
    2. Vocabulary
    ===================================================================== */
-const STAGE_WORD = { captured: 'Captured', defined: 'Defined', progress: 'In progress', blocked: 'Blocked', done: 'Completed', resolved: 'Resolved without implementation' };
-const STAGE_IC = { captured: 'st-captured', defined: 'st-defined', progress: 'st-progress', blocked: 'st-blocked', done: 'check', resolved: 'st-closed' };
+const STAGE_WORD = { captured: 'Captured', defined: 'Defined', progress: 'In progress', blocked: 'Blocked', done: 'Completed', resolved: 'Closed', unavailable: 'Unavailable' };
+const STAGE_IC = { captured: 'st-captured', defined: 'st-defined', progress: 'st-progress', blocked: 'st-blocked', done: 'check', resolved: 'st-closed', unavailable: 'warn' };
 const OPEN_STAGES = ['progress', 'blocked', 'defined', 'captured'];
 const TASK_WORD = { o: 'Open', p: 'In progress', b: 'Blocked', d: 'Done' };
 const TASK_IC = { o: 'st-open', p: 'st-progress', b: 'st-blocked', d: 'check' };
@@ -56,7 +56,7 @@ const ILL089 = [
   { name: 'Phase 1: Theme and shell', tasks: [{ key: 'T001@q2m8c4v1', st: 'd', title: 'Add the theme tokens and the three-pane shell with the persistent top bar and status bar.', deps: [] }] },
   { name: 'Phase 2: Work surfaces', tasks: [
     { key: 'T002@h7r3k9d2', st: 'p', title: 'Build Workbench grouping (Stage, Epics, Workstreams, Domain & Kind, Lane) with List, Board, and Map views.', deps: ['T001@q2m8c4v1'], par: true },
-    { key: 'T003@w5n1p6t8', st: 'o', title: 'Build Inbox with Open and History, compact receipt status, and Save as idea.', deps: ['T001@q2m8c4v1'], par: true }] },
+    { key: 'T003@w5n1p6t8', st: 'o', title: 'Build Inbox with All, Unread, Blocking, and History tabs, compact receipt status, and Save as work item.', deps: ['T001@q2m8c4v1'], par: true }] },
   { name: 'Phase 3: Acceptance', tasks: [{ key: 'T004@b9x4f2s7', st: 'o', title: 'Verify contrast, reflow, target size, and every shipped Canvas capability at 760 and 1440 pixels.', deps: ['T002@h7r3k9d2', 'T003@w5n1p6t8'] }] },
 ];
 const BEADS = { epic: { id: 'bd-7qk2', title: 'Canvas redesign & reliability' }, map: { [K['089']]: 'bd-7qk2.1', [K['087']]: 'bd-7qk2.2' } };
@@ -86,6 +86,7 @@ function baseRecs() {
 }
 const counts = (r) => { const c = { total: 0, o: 0, p: 0, b: 0, d: 0 }; r.phases.forEach((p) => p.tasks.forEach((t) => { c.total += 1; c[t.st] += 1; })); return c; };
 function stageOf(r) {
+  if (r.unreadable) return 'unavailable';
   if (r.status === 'resolved') return 'resolved';
   if (!r.phases.length) return r.kind === 'idea' ? 'captured' : 'defined';
   const c = counts(r); if (c.b) return 'blocked'; if (c.d === c.total) return 'done'; if (c.p || c.d) return 'progress'; return 'defined';
@@ -93,7 +94,7 @@ function stageOf(r) {
 let WC = null, WV = 0;
 const bumpWorld = () => { WV += 1; WC = null; };
 function world() {
-  const sig = `${M.scenario}|${WV}|${S.tracked}|${S.reopened}|${S.created.length}|${(S.customDepLinks || []).length}|${S.designApproved}`;
+  const sig = `${M.scenario}|${WV}|${S.tracked}|${S.reopened}|${S.created.length}|${S.designApproved}`;
   if (WC && WC.sig === sig) return WC;
   let recs = M.scenario === 1 ? [] : baseRecs();
   const by = new Map(recs.map((r) => [r.key, r]));
@@ -107,8 +108,7 @@ function world() {
   }
   if (M.scenario === 2 && S.reopened) { const r = by.get(K['046']); r.status = 'draft'; r.illus = true; }
   for (const [k, m] of Object.entries(S.taskOver || {})) { const r = by.get(k); if (r) r.phases.forEach((p) => p.tasks.forEach((t) => { if (m[t.key]) t.st = m[t.key]; })); }
-  for (const c of S.created) { const r = { key: c.key, n: c.n, title: c.title, slug: c.slug, kind: 'idea', status: 'draft', lane: 'definition', specPath: null, phases: [], cls: null, deps: c.deps ? [...c.deps] : [], illus: true, created: true, intent: c.text, attachments: c.attachments || [] }; recs.push(r); by.set(r.key, r); }
-  for (const [fromK, depK] of (S.customDepLinks || [])) { const r = by.get(fromK); if (r && by.has(depK) && !r.deps.includes(depK)) r.deps.push(depK); }
+  for (const c of S.created) { const r = { key: c.key, n: c.n, title: c.title, slug: c.slug, kind: 'idea', status: 'draft', lane: 'definition', specPath: null, phases: [], cls: null, deps: [], illus: true, created: true, intent: c.text }; recs.push(r); by.set(r.key, r); }
   recs.forEach((r) => { r.stage = stageOf(r); r.c = counts(r); });
   recs.sort((a, b) => (a.n === b.n ? a.key.localeCompare(b.key) : a.n.localeCompare(b.n)));
   WC = { sig, recs, by };
@@ -117,7 +117,19 @@ function world() {
 const rec = (key) => world().by.get(key) || null;
 const recByN = (n) => world().recs.filter((r) => r.n === n);
 const openRecs = () => world().recs.filter((r) => OPEN_STAGES.includes(r.stage));
-const clsWords = (r) => (r.cls ? `${INTENT_WORDS[r.cls[0]]} · ${DOMAIN_WORDS[r.cls[1]]}` : '');
+function clsParts(r) {
+  if (!r || r.unreadable || !Array.isArray(r.cls)) return null;
+  const [intent, domain] = r.cls;
+  const iw = INTENT_WORDS[intent] || '', dw = DOMAIN_WORDS[domain] || '';
+  if (!iw && !dw) return null;
+  return { intent: iw ? intent : '', domain: dw ? domain : '', words: [iw, dw].filter(Boolean).join(' · ') };
+}
+const clsWords = (r) => { const p = clsParts(r); return p ? p.words : ''; };
+const clsHtml = (r) => {
+  const p = clsParts(r);
+  if (!p) return '';
+  return `<span class="cls"${p.intent ? ` data-work-intent="${esc(p.intent)}"` : ''}${p.domain ? ` data-work-domain="${esc(p.domain)}"` : ''}>${esc(p.words)}</span>`;
+};
 const depsOf = (r) => r.deps.map(rec).filter(Boolean);
 const dependents = (r) => world().recs.filter((x) => x.deps.includes(r.key));
 const waitingOn = (r) => depsOf(r).filter((d) => d.stage !== 'done');
@@ -130,14 +142,12 @@ const progText = (c) => (c.total ? `${c.d} of ${c.total}${c.b ? ` · ${c.b} bloc
    ===================================================================== */
 const THEMES = DATA.themes;
 const SIG = {
-  dude: { meta: 'ui', metaCase: 'none', track: '0px', pill: '999px', wMed: 500 },
-  strata: { meta: 'mono', metaCase: 'uppercase', track: '0.06em', pill: 'var(--d-r-sm)', wMed: 500 },
   clearline: { meta: 'ui', metaCase: 'none', track: '0px', pill: '999px', wMed: 600, halo: { light: '#FFFFFF', dark: '#1B1A19' } },
+  dude: { meta: 'ui', metaCase: 'none', track: '0px', pill: '999px', wMed: 500 },
+  strata: { meta: 'mono', metaCase: 'none', track: '0px', pill: 'var(--d-r-sm)', wMed: 500 },
   'github-app-observed': { meta: 'ui', metaCase: 'none', track: '0px', pill: '999px', wMed: 500 },
-  paper: { meta: 'ui', metaCase: 'uppercase', track: '0.04em', pill: '999px', wMed: 500 },
-  'fluent-classic': { meta: 'ui', metaCase: 'none', track: '0px', pill: 'var(--d-r-sm)', wMed: 600 },
 };
-const THEME_NAME = { dude: 'Dude', strata: 'Strata', clearline: 'Clearline', 'github-app-observed': 'GitHub app (observed)', paper: 'Paper', 'fluent-classic': 'Fluent Classic' };
+const THEME_NAME = { clearline: 'Clearline', dude: 'Dude', strata: 'Strata', 'github-app-observed': 'GitHub app (observed)' };
 const SYSTEM_FONTS = { ui: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif', mono: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace' };
 const hex2rgb = (h) => { let m = h.replace('#', ''); if (m.length === 3) m = [...m].map((c) => c + c).join(''); return [0, 2, 4].map((i) => parseInt(m.slice(i, i + 2), 16)); };
 function parseColor(s) { s = String(s).trim(); if (s.startsWith('#')) return [...hex2rgb(s), 1]; const p = s.slice(s.indexOf('(') + 1, s.indexOf(')')).split(/[ ,/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p[3] ?? 1]; }
@@ -184,20 +194,10 @@ const fresh = () => ({
   sel: null, finder: { open: false, q: '', active: 0 },
   inbox: { tab: 'all', q: '', read: new Set(['obs', 'onb']) }, rq: {}, receipts: [], act: {}, actDraft: {}, refresh: null,
   cap: { text: '', phase: null, saved: null }, created: [],
-  nw: {
-    mode: 'idea',
-    idea: { attachments: [], epic: '', deps: [], depQ: '', metaOpen: true },
-    gh: { repo: 'E-G-C/dude', q: '', sel: 142, phase: null, saved: null },
-    epic: { title: '', desc: '', lane: 'lightweight', attachments: [], members: [], drafts: [], draftInput: '', memberQ: '', links: [], linkFrom: '', linkTo: '', check: '', phase: null, saved: null, linkErr: '' },
-    problem: { target: '', text: '', attachments: [], phase: null, saved: null },
-  },
-  customEpics: [], customDepLinks: [],
-  apps: { q: '', cat: 'all', sel: 'prose-polisher', open: null, prose: { file: null, mode: 'full', result: null } },
-  peers: null,
   item: {}, team: { q: '', map: true, flash: null }, skills: { q: '' }, packs: { q: '', inst: 'all', use: '', src: '', reloaded: null, changed: {} }, mem: { q: '', cat: 'all', drafts: {}, sent: {}, updated: {}, added: [] },
-  dlg: null, menu: null, drawer: null, focusKey: null, scrollMem: {}, history: [],
+  dlg: null, menu: null, drawer: null, drawerRet: null, drawerView: null, focusKey: null, scrollMem: {}, history: [],
   layout: { navW: 224, rightW: 300, navOpen: true, rightOpen: true },
-  rv: null, tracked: false, reopened: false, defining: null, onb: {}, v2step: 0, v2side: 'current', review: false, designApproved: false, runs: {},
+  rv: null, tracked: false, reopened: false, defining: null, onb: {}, review: false, designApproved: false, runs: {},
   sources: [{ repo: 'https://github.com/E-G-C/dude', ref: 'main', path: 'packs', builtin: true }], extraPacks: [], account: null, update: null, imp: null, imported: null,
 });
 let S = fresh();
@@ -217,7 +217,7 @@ function hasRight() {
   return true;
 }
 const rightDocked = () => layoutMode() === 'docked' && hasRight() && S.layout.rightOpen;
-const rightInline = () => hasRight() && layoutMode() !== 'docked';
+/* Below 1080px the context pane is never appended inline; it opens as a right-side modal drawer (FR-002, D3). */
 function geom() {
   const mode = layoutMode();
   if (mode === 'compact') return { mode, nav: 0, right: 0, center: CW };
@@ -347,17 +347,12 @@ function inboxName(st = inboxStats()) {
 function navHtml(drawer) {
   const st = inboxStats(), wbOpen = openRecs().length;
   const row = (dest, icon, label, count, extra = '', countCls = '') => `<button type="button" class="nav-row" data-act="nav" data-v="${dest}" data-fkey="nav:${dest}"${S.dest === dest && !S.view.mock ? ' aria-current="page"' : ''}${extra}>${ic(icon)}<span class="nl">${label}</span>${count !== '' ? `<span class="nc${countCls ? ` ${countCls}` : ''}">${count}</span>` : ''}</button>`;
-  const appRow = (a) => {
-    const cur = S.dest === 'apps' && S.apps.open === a.id && !S.view.mock;
-    return `<button type="button" class="nav-row nav-row--app" data-act="nav-app" data-id="${a.id}" data-fkey="nav:app:${a.id}"${cur ? ' aria-current="page"' : ''}>${ic(a.icon)}<span class="nl">${esc(a.name)}</span><span class="nc">${esc(a.packLink)}</span></button>`;
-  };
-  const group = (id, label, body, actions = '') => {
+  const group = (id, label, body) => {
     const exp = !S.navCollapsed.has(id);
     const secId = `nav-sec-${id}`;
     return `<section class="nav-group" aria-labelledby="ng-${id}">
       <div class="nav-group__header">
         <button type="button" class="nav-group__toggle" id="ng-${id}" aria-expanded="${exp}" aria-controls="${secId}" data-act="nav-group-toggle" data-g="${id}" data-fkey="nav-g:${id}"><span>${label}</span>${ic('chev-down', 'nav-group__chevron')}</button>
-        ${actions ? `<span class="nav-group__actions">${actions}</span>` : ''}
       </div>
       <div id="${secId}" class="nav-group__body"${exp ? '' : ' hidden'}>${body}</div>
     </section>`;
@@ -365,20 +360,6 @@ function navHtml(drawer) {
   const T = DATA.team, mem = Object.values(T.memory).reduce((a, l) => a + l.length, 0);
   const inHasUnread = knownCoverage(st.cov) && st.unread > 0;
   const inC = !knownCoverage(st.cov) ? "Can't confirm" : inHasUnread ? `${st.unread}${st.cov === 'partial' ? ' · partial' : ''}` : `${st.n}${st.cov === 'partial' ? ' · partial' : ''}`;
-  const appsLauncherOn = S.dest === 'apps' && !S.apps.open && !S.view.mock;
-  const appsAct = `<button type="button" class="ib nav-group__act" data-act="nav" data-v="apps" data-fkey="nav:apps" aria-label="Open all apps" data-tip="All apps"${appsLauncherOn ? ' aria-current="page"' : ''}>${ic('apps')}</button>`;
-  const P = typeof peersState === 'function' ? peersState() : { list: [] };
-  const peersOverviewOn = S.dest === 'peers' && S.view.kind === 'list' && !S.view.mock;
-  const peersPairOn = S.view.kind === 'peers-pair' && !S.view.mock;
-  const peersAct = `<button type="button" class="ib nav-group__act" data-act="peers-pair" data-fkey="nav:peers-pair" aria-label="Pair with another Dude" title="Pair with another Dude" data-tip="Pair with another Dude"${peersPairOn ? ' aria-current="page"' : ''}>${ic('plus')}</button>`;
-  const peerActiveCount = P.list.filter((x) => x.status === 'active').length;
-  const peerRow = (p) => {
-    const cur = S.view.kind === 'peer' && S.view.id === p.id && !S.view.mock;
-    const stHtmlPeer = p.status === 'active'
-      ? '<span class="nc peer-nav-active"><span class="peer-dot" aria-hidden="true"></span>Active</span>'
-      : `<span class="nc">${p.status === 'pending' ? 'Pending' : 'Idle'}</span>`;
-    return `<button type="button" class="nav-row nav-row--app nav-row--peer" data-act="peer-open" data-id="${esc(p.id)}" data-fkey="nav:peer:${esc(p.id)}"${cur ? ' aria-current="page"' : ''}>${ic('laptop')}<span class="nl">${esc(p.name)}</span>${stHtmlPeer}</button>`;
-  };
   return `<div class="nav-head"><span class="ws-name" title="${esc(wsPath())}">${esc(wsName())}</span>
     <button type="button" class="ib" data-act="${drawer ? 'drawer-close' : 'nav-hide'}" data-fkey="nav-hide" aria-label="${drawer ? 'Close navigation' : 'Hide navigation'}" data-tip="${drawer ? 'Close navigation' : 'Hide navigation'}">${ic(drawer ? 'close' : 'panel-left')}</button></div>
     <nav class="nav-scroll" aria-label="Canvas">
@@ -386,25 +367,27 @@ function navHtml(drawer) {
         ${row('workbench', 'workbench', 'Workbench', M.scenario === 1 && !S.created.length ? '0' : `${wbOpen} open`)}
         ${row('inbox', 'inbox', 'Inbox', inC, ` aria-label="${esc(inboxName(st))}"`, inHasUnread ? 'unread' : '')}
         ${row('new', 'plus', 'New work', '')}`)}
-      ${group('apps', 'Apps', PACK_APPS.map(appRow).join(''), appsAct)}
       ${group('team', 'Team &amp; knowledge', `
         ${row('specialists', 'agent', 'Specialists', agentsList().length)}
         ${row('skills', 'skill', 'Skills', M.scenario === 1 ? 24 : T.skills.length)}
         ${row('packs', 'pack', 'Packs', allPacks().length)}
         ${row('memory', 'book', 'Memory', M.scenario === 1 ? 3 : mem + S.mem.added.length)}`)}
-      ${group('peers', 'Peers', `
-        <button type="button" class="nav-row nav-row--app" data-act="nav" data-v="peers" data-fkey="nav:peers"${peersOverviewOn ? ' aria-current="page"' : ''}>${ic('peer')}<span class="nl">Overview</span><span class="nc">${peerActiveCount ? `${peerActiveCount} active` : `${P.list.length}`}</span></button>
-        ${P.list.map(peerRow).join('')}`, peersAct)}
     </nav>
     <div class="nav-foot">${row('settings', 'gear', 'Settings', '')}</div>`;
 }
 const wsName = () => (M.scenario === 1 ? 'new-project' : 'dude');
-const wsPath = () => (M.scenario === 1 ? 'Illustrative empty repository' : '/Users/eg/work/AI/ghc-app/copilot-worktrees/dude/e-g-c-urban-telegram');
-function topHtml() {
+const wsPath = () => (M.scenario === 1 ? 'Illustrative empty repository' : 'dude (repository workspace)');
+function topHtml(hasCtx = false) {
   const mode = layoutMode(), V = VIEWS[S.view.kind] || VIEWS.list, st = inboxStats();
   const narrow = CW < 600, mid = CW < 1080;
   const navBtn = mode === 'compact' || (mode === 'docked' && !S.layout.navOpen)
-    ? `<button type="button" class="ib" data-act="${mode === 'compact' ? 'drawer-open' : 'nav-show'}" data-fkey="nav-toggle" aria-label="${mode === 'compact' ? 'Open navigation' : 'Show navigation'}" aria-expanded="${mode === 'compact' ? S.drawer === 'nav' : false}" data-tip="${mode === 'compact' ? 'Open navigation' : 'Show navigation'}">${ic('menu')}</button>` : '';
+    ? `<button type="button" class="ib" data-act="${mode === 'compact' ? 'drawer-open' : 'nav-show'}" data-fkey="nav-toggle"${mode === 'compact' ? ` aria-haspopup="dialog" aria-controls="nav-drawer"` : ''} aria-label="${mode === 'compact' ? 'Open navigation' : 'Show navigation'}" aria-expanded="${mode === 'compact' ? S.drawer === 'nav' : false}" data-tip="${mode === 'compact' ? 'Open navigation' : 'Show navigation'}">${ic('menu')}</button>` : '';
+  /* One Context pane button at every width: it shows or hides the docked pane at 1080px and wider, and opens the
+     right-side modal drawer below that. */
+  const ctxBtn = !hasCtx ? ''
+    : mode === 'docked'
+      ? `<button type="button" class="ib" data-act="right-toggle" data-fkey="tb-right" aria-controls="right" aria-expanded="${S.layout.rightOpen}" aria-label="Context pane" data-tip="${S.layout.rightOpen ? 'Hide context pane' : 'Show context pane'}">${ic('panel-right')}</button>`
+      : `<button type="button" class="ib" data-act="drawer-right" data-fkey="tb-right" aria-haspopup="dialog" aria-controls="right-drawer" aria-expanded="${S.drawer === 'right'}" aria-label="Context pane" data-tip="${S.drawer === 'right' ? 'Close context pane' : 'Open context pane'}">${ic('panel-right')}</button>`;
   const back = V.back ? V.back() : null;
   const title = V.title ? V.title() : 'Workbench';
   const badge = ctxBadge();
@@ -424,12 +407,11 @@ function topHtml() {
     <button type="button" class="inchip" data-act="nav" data-v="inbox" data-fkey="chip-inbox" aria-label="${esc(inboxName(st))}"${S.dest === 'inbox' ? ' aria-current="page"' : ''}>${ic('inbox')}${narrow ? '' : '<span>Inbox</span>'}${inC}</button>
     <button type="button" class="ib${mid ? '' : ' lab'}" data-act="nav" data-v="new" data-fkey="tb-new" aria-label="New work" data-tip="New work">${ic('plus')}${mid ? '' : '<span>New work</span>'}</button>
     <button type="button" class="ib${mid ? '' : ' lab'}" data-act="refresh" data-fkey="tb-refresh" aria-label="Refresh: reread work and Inbox" data-tip="Refresh: reread work and Inbox"${S.refresh && S.refresh.busy ? ' aria-disabled="true"' : ''}>${ic('refresh')}${mid ? '' : `<span>${S.refresh && S.refresh.busy ? 'Reading…' : 'Refresh'}</span>`}</button>
-    ${mode === 'docked' && hasRight() ? `<button type="button" class="ib" data-act="right-toggle" data-fkey="tb-right" aria-pressed="${S.layout.rightOpen}" aria-label="Context pane" data-tip="${S.layout.rightOpen ? 'Hide context pane' : 'Show context pane'}">${ic('panel-right')}</button>` : ''}
+    ${ctxBtn}
   </div>`;
   return `<header class="topbar">${left}${right}</header>`;
 }
 function ctxBadge() {
-  if (S.view.kind === 'v2') return '<span class="ctxbadge">v2 proposal · mock only</span>';
   if (S.view.kind === 'compare' || S.view.kind === 'notes') return '<span class="ctxbadge">Mock only</span>';
   if (M.scenario === 1) return '<span class="ctxbadge">Illustrative repository</span>';
   if (M.scenario === 3) return `<span class="ctxbadge">${CW < 420 ? 'Illustrative' : 'Illustrative scenario'}</span>`;
@@ -451,15 +433,23 @@ function statusHtml() {
 function appHtml() {
   if (S.review) return patternDefs() + reviewHtml() + layerHtml();
   const g = geom(), V = VIEWS[S.view.kind] || VIEWS.list;
-  const drawerOpen = g.mode === 'compact' && S.drawer === 'nav';
   const navPane = g.nav ? `<div class="pane nav" id="nav">${navHtml(false)}</div><div class="sep" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize navigation" aria-valuemin="200" aria-valuemax="320" aria-valuenow="${g.nav}" data-sep="nav" data-fkey="sep-nav"></div>` : '';
   const rightHtml = hasRight() && V.right ? V.right() : '';
+  /* The context drawer belongs to the view it was opened from; moving to another view closes it. */
+  if (S.drawer === 'right' && (g.mode === 'docked' || !rightHtml || S.drawerView !== viewId())) { S.drawer = null; S.drawerRet = null; }
+  const navDrawer = g.mode === 'compact' && S.drawer === 'nav';
+  const rightDrawer = g.mode !== 'docked' && S.drawer === 'right';
   const rightPane = g.right && rightHtml ? `<div class="sep" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize context pane" aria-valuemin="260" aria-valuemax="480" aria-valuenow="${g.right}" data-sep="right" data-fkey="sep-right"></div><aside class="pane right" id="right" aria-label="Context">${rightHtml}</aside>` : '';
-  const inline = !g.right && rightInline() && rightHtml ? `<section class="inline-ctx" aria-label="Context">${rightHtml}</section>` : '';
   const cols = [g.nav ? `${g.nav}px 1px` : '', 'minmax(0,1fr)', g.right && rightHtml ? `1px ${g.right}px` : ''].filter(Boolean).join(' ');
-  const center = `<main class="pane center" id="center"><div class="scroll" data-scroll="c:${esc(viewId())}" id="cscroll">${V.center()}${inline}</div></main>`;
-  const drawer = drawerOpen ? `<div class="backdrop" data-act="drawer-close"></div><div class="pane nav drawer" id="nav" role="dialog" aria-modal="true" aria-label="Navigation" style="--drawer-w:${Math.min(280, CW - 40)}px">${navHtml(true)}</div>` : '';
-  return `${patternDefs()}<a class="skip" href="#cscroll" data-act="skip">Skip to main content</a>${topHtml()}<div class="shell" style="grid-template-columns:${cols}"${drawerOpen || S.dlg ? '' : ''}>${navPane}${center}${rightPane}${drawer}</div>${statusHtml()}${layerHtml()}`;
+  const center = `<main class="pane center" id="center"><div class="scroll" data-scroll="c:${esc(viewId())}" id="cscroll">${V.center()}</div></main>`;
+  /* Below 1080px each side pane is a modal drawer, and S.drawer holds at most one of them at a time. */
+  const rightClose = `<button type="button" class="ib" data-act="drawer-close" data-fkey="right-close" aria-label="Close context pane" data-tip="Close context pane">${ic('close')}</button>`;
+  const drawer = navDrawer
+    ? `<div class="drawer-layer" id="nav-drawer"><div class="backdrop" data-act="drawer-close"></div><div class="pane nav drawer" id="nav" role="dialog" aria-modal="true" aria-label="Navigation" style="--drawer-w:${Math.min(280, CW - 40)}px">${navHtml(true)}</div></div>`
+    : rightDrawer
+      ? `<div class="drawer-layer" id="right-drawer"><div class="backdrop" data-act="drawer-close"></div><aside class="pane right drawer drawer-r" id="right" role="dialog" aria-modal="true" aria-label="Context pane" style="--drawer-w:${Math.min(S.dest === 'settings' ? 400 : 340, CW - 40)}px">${rightHtml.includes('</h2>') ? rightHtml.replace('</h2>', `</h2>${rightClose}`) : rightClose + rightHtml}</aside></div>`
+      : '';
+  return `${patternDefs()}<a class="skip" href="#cscroll" data-act="skip">Skip to main content</a>${topHtml(Boolean(rightHtml))}<div class="shell" style="grid-template-columns:${cols}">${navPane}${center}${rightPane}${drawer}</div>${statusHtml()}${layerHtml()}`;
 }
 function layerHtml() {
   let h = '';
@@ -470,23 +460,36 @@ function layerHtml() {
 }
 
 /* =====================================================================
-   9. Find work (global lookup) and Clear selection
+   9. Find work (global lookup across work records and catalogs) and Clear selection
    ===================================================================== */
 function finderMatches() {
   const q = S.finder.q.trim();
   const all = world().recs;
-  const list = q ? all.filter((r) => matchQ(q, r.n, r.title, r.slug)) : [...openRecs(), ...all.filter((r) => !OPEN_STAGES.includes(r.stage)).slice(-6).reverse()];
-  return list.slice(0, 12);
+  const work = (q ? all.filter((r) => matchQ(q, r.n, r.title, r.slug)) : [...openRecs(), ...all.filter((r) => !OPEN_STAGES.includes(r.stage)).slice(-6).reverse()])
+    .map((r) => ({ kind: 'work', key: r.key, prefix: r.n, label: r.title, meta: STAGE_WORD[r.stage] }));
+  if (!q) return work.slice(0, 12);
+  const catalogs = [
+    ...agentsList().filter((a) => matchQ(q, a.name, a.file, a.description)).slice(0, 3).map((a) => ({ kind: 'agent', file: a.file, prefix: 'Specialist', label: a.name, meta: originOf(a.file) })),
+    ...skillsList().filter((s) => matchQ(q, s.name, s.dir, s.description)).slice(0, 3).map((s) => ({ kind: 'skill', dir: s.dir, prefix: 'Skill', label: s.dir, meta: packOf(s.dir) ? `${packOf(s.dir)} pack` : 'Core' })),
+    ...allPacks().filter((p) => matchQ(q, p.name, p.description)).slice(0, 3).map((p) => ({ kind: 'pack', name: p.name, prefix: 'Pack', label: p.name, meta: packState(p) ? 'Installed' : 'Available' })),
+    ...memEntries().filter((e) => matchQ(q, e.label, memText(e))).slice(0, 3).map((e) => ({ kind: 'mem', cat: e.cat, i: e.i, prefix: 'Memory', label: e.label, meta: e.cat })),
+  ];
+  return [...work.slice(0, 8), ...catalogs].slice(0, 12);
 }
 function finderHtml() {
-  const list = finderMatches(), a = Math.min(S.finder.active, list.length - 1);
+  const list = finderMatches(), a = Math.min(S.finder.active, Math.max(0, list.length - 1));
   const cur = S.sel && rec(S.sel);
+  const attrs = (m) => (m.kind === 'work' ? `data-kind="work" data-key="${esc(m.key)}"`
+    : m.kind === 'agent' ? `data-kind="agent" data-file="${esc(m.file)}"`
+    : m.kind === 'skill' ? `data-kind="skill" data-dir="${esc(m.dir)}"`
+    : m.kind === 'pack' ? `data-kind="pack" data-name="${esc(m.name)}"`
+    : `data-kind="mem" data-cat="${esc(m.cat)}" data-i="${m.i}"`);
   return `<div class="backdrop" data-act="finder-close" style="z-index:65;background:transparent"></div>
   <div class="menu finder" role="dialog" aria-label="Find work" style="z-index:70;right:8px;top:${$('.topbar') ? $('.topbar').offsetHeight + 4 : 52}px;width:min(420px, calc(100% - 16px));padding:8px" data-trap>
-    <p class="hint" style="margin:0 0 6px">${cur ? `Working on <b>${esc(`${cur.n} ${cur.title}`)}</b>` : 'Browsing all work. Pick an item to work on it.'}</p>
-    <input class="input" type="text" role="combobox" aria-expanded="true" aria-controls="finder-list" aria-autocomplete="list" aria-activedescendant="${list.length ? `fo-${a}` : ''}" aria-label="Find work by number or title" placeholder="Number or title" value="${esc(S.finder.q)}" data-bind="finder-q" data-fkey="finder-q">
-    <ul class="plain" id="finder-list" role="listbox" aria-label="Matching work" style="margin-top:6px;max-height:280px;overflow-y:auto">
-      ${list.length ? list.map((r, i) => `<li role="option" id="fo-${i}" aria-selected="${i === a}" class="lrow" data-act="finder-pick" data-key="${esc(r.key)}" style="cursor:pointer;${i === a ? 'background:var(--d-bg-selected)' : ''}"><span class="lt"><span class="muted">${esc(r.n)}</span><span>${hl(r.title, S.finder.q)}</span></span><span class="lm">${STAGE_WORD[r.stage]}</span></li>`).join('') : '<li class="empty" role="presentation">No work matches.</li>'}
+    <p class="hint" style="margin:0 0 6px">${cur ? `Working on <b>${esc(`${cur.n} ${cur.title}`)}</b>` : 'Browsing all work. Pick an item or catalog entry to open it.'}</p>
+    <input class="input" type="text" role="combobox" aria-expanded="true" aria-controls="finder-list" aria-autocomplete="list" aria-activedescendant="${list.length ? `fo-${a}` : ''}" aria-label="Find work, specialists, skills, packs, or memory" placeholder="Number, title, or catalog name" value="${esc(S.finder.q)}" data-bind="finder-q" data-fkey="finder-q">
+    <ul class="plain" id="finder-list" role="listbox" aria-label="Matching work and catalogs" style="margin-top:6px;max-height:280px;overflow-y:auto">
+      ${list.length ? list.map((m, i) => `<li role="option" id="fo-${i}" aria-selected="${i === a}" class="lrow" data-act="finder-pick" ${attrs(m)} style="cursor:pointer;${i === a ? 'background:var(--d-bg-selected)' : ''}"><span class="lt"><span class="muted">${esc(m.prefix)}</span><span>${hl(m.label, S.finder.q)}</span></span><span class="lm">${esc(m.meta)}</span></li>`).join('') : '<li class="empty" role="presentation">No matches.</li>'}
     </ul>
     <div class="row-actions" style="margin-top:8px"><button type="button" class="btn" data-act="finder-clear" data-fkey="finder-clear"${cur ? '' : ' disabled'} aria-describedby="fc-h">Clear selection</button><span class="hint" id="fc-h">Returns to all work. Inbox answers, drafts, and Review markup stay.</span></div>
   </div>`;
@@ -515,16 +518,9 @@ const IDEA089 = { kind: 'idea', ideaPath: K['089'] };
 const SRC089 = { path: K['089'], revision: 'sha256:21eba93f27167c85f561c1dfd5de926e385137e2d4ed8823ea661ab292f995f4' };
 const REQUESTS = [
   { id: 'fact', cls: 'fact', owner: 'Spec Lead', ref: 'open-question-1', rev: 'r1', blocking: true, at: '3:34 PM',
-    preview: 'Pick affected areas and primary screen, or add an optional note.',
+    preview: 'Describe what does not work in the current Canvas UI and which screens are affected.',
     scope: IDEA089, source: SRC089,
-    prompt: 'What about the current Canvas UI does not work for you, and on which screens?',
-    /* Options the owner provides with the request, shown in Inbox's structured input surface so the answer is
-       point-and-click. Rendering agent-built controls with A2UI (a2ui-project/a2ui) is split into its own later
-       feature; this mock hard-codes the controls for this one request. */
-    checks: { label: "What doesn't work for you?", hint: 'Choose any that apply.',
-      options: [['layout', 'Layout and pane space'], ['style', 'Visual style and single theme'], ['progress', 'Hard to see progress or next steps'], ['typing', 'Too much typing in chat'], ['review', 'Slow review workflow']] },
-    select: { label: 'Primary screen affected', placeholder: 'Choose a screen',
-      options: [['all', 'All screens'], ['workbench', 'Workbench / Overview'], ['item', 'Work item details'], ['inbox', 'Inbox'], ['review', 'Review'], ['settings', 'Settings & Appearance']] } },
+    prompt: 'What about the current Canvas UI does not work for you, and on which screens?' },
   { id: 'scope', cls: 'scope_choice', owner: 'Spec Lead', ref: 'open-question-2', rev: 'r1', blocking: true, at: '3:22 PM',
     preview: 'Keep 052 as the baseline or start from a new direction.',
     scope: IDEA089, source: SRC089,
@@ -594,3 +590,35 @@ function allRequests() {
 const reqById = (id) => allRequests().find((q) => q.id === id) || [...REQUESTS, GUARDRAIL_REQ, ONB_REQ, IMPORT_REQ].find((q) => q.id === id) || null;
 function openRequests() { if (!knownCoverage()) return []; return allRequests().filter((q) => { const p = rqs(q.id).phase; return !p || p === 'pending' || p === 'sending'; }); }
 const reqsFor = (key) => openRequests().filter((q) => q.scope && q.scope.ideaPath === key);
+
+/* =====================================================================
+   12. Session preconditions for the eight direct lifecycle actions (FR-022)
+   Define, Ship, Start/Continue work, Flag, Reopen, Keep brainstorming, Track in Beads, and Save memory update
+   check these in one fixed order before anything is sent. A blocked action changes nothing and is never queued.
+   Opening Inbox or Review stays available so the user can clear the blocker.
+   ===================================================================== */
+/* A send this page made whose delivery Canvas could not confirm. Nothing else goes out until the user reconciles it in chat. */
+function unconfirmedSend() {
+  return (S.cap && S.cap.phase === 'uncertain')
+    || Object.values(S.act).some((x) => x && x.phase === 'uncertain')
+    || Object.values(S.mem.sent).some((x) => x && x.phase === 'uncertain')
+    || Boolean(S.ship && S.ship.phase === 'uncertain')
+    || Boolean(S.imp && S.imp.unc)
+    || S.receipts.some((x) => x.local && x.outcome === 'uncertain');
+}
+/* A send this page made that is still running; the session is busy with it until it finishes. */
+function sendInFlight() {
+  const running = (x) => Boolean(x && ['sending', 'working'].includes(x.phase));
+  return Object.values(S.act).some(running) || Object.values(S.mem.sent).some(running) || running(S.cap) || Boolean(S.ship && S.ship.phase === 'sending');
+}
+function sessionWhy() {
+  if (!connected()) return "Reconnecting to your Dude session. Nothing is sent until it's back; anything you typed stays here.";
+  if (S.imp && S.imp.reqOn && !S.imp.done) return 'Finish the artifact import waiting in Inbox first. Nothing else is sent until the import is done.';
+  const open = openRequests().length;
+  if (open) return `Finish the ${open === 1 ? 'pending request' : `${open} pending requests`} in Inbox first. Dude can't take a new action while a request is waiting on you.`;
+  if (unconfirmedSend()) return "Canvas couldn't confirm an earlier send. Ask Dude in chat whether it arrived before sending anything else.";
+  if (M.state === 'busy' || sendInFlight()) return 'Dude is busy in chat. Wait until it finishes, then try again.';
+  return '';
+}
+/* The reasons the user clears in Inbox (an import or a pending request) get an Open Inbox link beside them. */
+const sessionWhyInInbox = () => connected() && Boolean((S.imp && S.imp.reqOn && !S.imp.done) || openRequests().length);

@@ -832,10 +832,10 @@ test('built runtime is a committed ESM bundle with legal notice and no runtime d
   assert.ok(application.length > 100_000, 'the application bundle must contain the browser runtime');
   const gzip = gzipSync(applicationBytes, { level: 9 });
   const repeatedGzip = gzipSync(applicationBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_202_034, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_292_325, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    '6da49c77d504189117107c5d590cab971c5dc9a5b9e5ac1530d57c04968c102c',
+    'd32c5722c089e711455fcf83d9373a4a4f30ebf9c39492d662af53570d8bf778',
     'committed app.js raw SHA-256',
   );
   assertPortableGzip(gzip, repeatedGzip, applicationBytes, 'Node zlib level-9 app.js');
@@ -909,7 +909,7 @@ test('metafile-derived legal inventory contains every contributing package and c
       name: '@fluentui/react-menu',
       version: '9.25.4',
       inputCount: 36,
-      bytesInOutput: 31_664,
+      bytesInOutput: 31_668,
     },
     {
       name: '@fluentui/react-motion-components-preview',
@@ -921,7 +921,7 @@ test('metafile-derived legal inventory contains every contributing package and c
       name: '@fluentui/react-tooltip',
       version: '9.10.5',
       inputCount: 6,
-      bytesInOutput: 8_325,
+      bytesInOutput: 8_315,
     },
   ], 'the shipped menu, motion implementation, and tooltip contribute real app.js bytes');
   for (const { name, version } of menuGraphPackages) {
@@ -1128,24 +1128,34 @@ function t011Sources() {
     review: read('src/extensions/dude/frontend/review.jsx'),
     styles: read('src/extensions/dude/frontend/styles.js'),
     theme: read('src/extensions/dude/frontend/theme.js'),
+    workbench: read('src/extensions/dude/frontend/workbench.jsx'),
+    featureView: read('src/extensions/dude/frontend/feature-view.jsx'),
+    teamCatalog: read('src/extensions/dude/frontend/team-catalog.jsx'),
+    diagrams: read('src/extensions/dude/frontend/diagrams.jsx'),
     bundle: fs.readFileSync(path.join(ASSET_ROOT, 'app.js'), 'utf8'),
   };
 }
 
 function assertT011WorkspaceContract() {
-  const { app, hook, needs, review, styles, theme } = t011Sources();
-  assert.match(app, /const TABS = \[\['overview', 'Overview'\], \['context', 'Now'\], \['needs', 'Needs you'\], \['new', 'New idea'\], \['settings', 'Settings'\]\]/);
-  assert.equal((app.match(/<WorkFinder\b/g) ?? []).length, 1);
+  const { app, hook, needs, review, styles, theme, workbench, featureView, teamCatalog } = t011Sources();
+  assert.match(app, /const VIEWS = \['overview', 'context', 'needs', 'new', 'specialists', 'skills', 'memory', 'settings'\]/);
+  assert.match(app, /const TITLES = \{ overview: 'Workbench', context: 'Work item', needs: 'Inbox', new: 'New work', specialists: 'Specialists',\s*skills: 'Skills', packs: 'Packs', memory: 'Memory', settings: 'Settings' \}/);
+  assert.equal((app.match(/<FindWork\b/g) ?? []).length, 1);
   assert.equal((app.match(/<FluentProvider\b/g) ?? []).length, 1);
-  assert.match(app, /<TabList[\s\S]*?aria-label="Workspace views"[\s\S]*?selectTabOnFocus=\{false\}/);
-  assert.match(app, /const finderControl = <WorkFinder\b/);
-  assert.match(app, /<header className=\{s\.commands\}>[\s\S]*?: finderControl\}[\s\S]*?<\/header>[\s\S]*?<ActivityRail[\s\S]*?<main ref=\{main\} className=\{s\.product\} aria-label="Workspace">/);
-  assert.match(app, /<main ref=\{main\} className=\{s\.product\} aria-label="Workspace">/);
-  assert.match(app, /<footer className=\{mergeClasses\(s\.footer, reviewActive && s\.focusedFooter, settingsActive && s\.settingsFooter\)\}[\s\S]*?aria-label="Workspace status"/);
+  assert.match(app, /<TabList[\s\S]*?selectTabOnFocus=\{false\}/);
+  assert.match(app, /<header className=\{s\.topbar\}>[\s\S]*?<Toolbar className=\{s\.topRight\} aria-label="Workspace">[\s\S]*?<FindWork\b[\s\S]*?<\/header>[\s\S]*?<main ref=\{main\} id="dude-main" tabIndex=\{-1\} className=\{s\.product\} aria-label="Workspace">/);
+  assert.match(app, /<aside id="dude-context-pane"/);
+  assert.match(app, /<ModalDrawer label="Navigation"/);
+  assert.match(app, /<ModalDrawer label="Context pane"/);
+  assert.match(app, /<footer className=\{mergeClasses\(s\.statusbar, reviewActive && s\.focusedFooter, settingsActive && s\.settingsFooter\)\}[\s\S]*?aria-label="Workspace status"/);
   assert.match(app, /<ReviewWorkspace[\s\S]*?active=\{reviewActive && !history\}/);
-  assert.doesNotMatch(app, /FeatureChooser|Browse features|Switch work|Kanban|Dude — Now/);
+  assert.doesNotMatch(app, /FeatureChooser|Browse features|Switch work|Dude — Now/);
+  assert.match(workbench, /export function Workbench/);
+  assert.match(featureView, /export function FeatureView/);
+  assert.match(teamCatalog, /export function TeamCatalog/);
   assert.match(styles, /makeStyles\(/);
   assert.match(theme, /webDarkTheme, webLightTheme/);
+  assert.match(theme, /clearline: 'Clearline', dude: 'Dude', strata: 'Strata'/);
   assert.match(needs, /MessageBar[\s\S]*?layout="multiline"/);
   assert.match(review, /OverlayDrawer/);
   assert.deepEqual(
@@ -1153,6 +1163,8 @@ function assertT011WorkspaceContract() {
     [
       '/api/about',
       '/api/freshness',
+      '/api/github-session',
+      '/api/github-session',
       '/api/imports/request',
       '/api/imports/request',
       '/api/needs-you',
@@ -1165,22 +1177,24 @@ function assertT011WorkspaceContract() {
       // Phase B: the one explicit catalog discovery and the one fixed source-write route.
       '/api/packs/sources',
       '/api/packs?discover=1',
+      '/api/projection',
       '/api/refresh',
       // 072: this session's update state and its one closed action route.
       '/api/updates',
       '/api/updates/action',
-      // 089: this session's GitHub sign-in: its safe state, and one closed operation on the same route.
-      '/api/github-session',
-      '/api/github-session',
       '/api/work-index',
     ].sort(),
   );
   assert.match(hook, /`\/api\/needs-you\/review\/history\?\$\{query\}`/);
+  assert.match(hook, /`\/api\/catalog\/\$\{kind\}`/);
+  assert.match(hook, /fetch\('\/api\/actions\/lifecycle'/);
 }
 
 function assertT011AccessibleTokens() {
   const { styles, theme } = t011Sources();
   assert.doesNotMatch(styles, /#[\da-f]{3,8}\b|rgba?\(|hsla?\(/i);
+  // Anti-vibe guard: no gradients or backdrop blur in authored styles.
+  assert.doesNotMatch(styles, /(?:linear|radial|conic)-gradient|backdropFilter|backdrop-filter/i);
   assert.match(theme, /colorNeutralStroke1: theme\.colorNeutralStrokeAccessible/);
   assert.match(theme, /colorNeutralStroke1Hover: theme\.colorNeutralStrokeAccessibleHover/);
   assert.match(theme, /colorNeutralStroke1Pressed: theme\.colorNeutralStrokeAccessiblePressed/);
@@ -1193,14 +1207,19 @@ function assertT011AccessibleTokens() {
 function assertT011CompiledBorders() {
   const { styles, bundle } = t011Sources();
   for (const name of [
-    'titlebar', 'commands', 'rail', 'navOverlay', 'workingOn', 'workScroll',
-    'scope', 'drawingToolbar', 'historyImage',
+    'topbar', 'railFoot', 'paneHead', 'statusbar', 'scope', 'statusCard',
+    'taskDetail', 'response', 'reserved', 'drawingToolbar', 'historyImage',
   ]) {
     const rule = styleRule(styles, name);
-    assert.match(rule, /\bborder(?:Block|Inline|Top|Right|Bottom|Left)?(?:Start|End)?(?:Width|Style|Color)?:/);
-    // Griffel drops these shorthands without emitting anything, so a border declared with them never paints.
-    assert.doesNotMatch(rule, /\bborder(?:Inline|Block)(?:Start|End)?:|\bborder(?:Width|Style|Color):/, `${name} uses a shorthand Griffel drops`);
+    assert.match(rule, /\bborder(?:Top|Right|Bottom|Left)?(?:Width|Style|Color)?:|\.\.\.TILE/);
   }
+  // Griffel's UNSUPPORTED_CSS_PROPERTIES drops borderColor, borderStyle, borderWidth, and every
+  // borderBlock* and borderInline* shorthand without emitting a rule, so a border declared with them
+  // never paints. Physical sides are used instead; Griffel flips Left and Right for RTL. The scan
+  // covers every declaration in the file, quoted or not, so none can return in any rule.
+  const dropped = [...styles.matchAll(/^.*?['"]?\b(border(?:Inline|Block)\w*|border(?:Width|Style|Color))['"]?\s*:.*$/gm)]
+    .map(([line, property]) => `${property}: ${line.trim()}`);
+  assert.deepEqual(dropped, [], 'styles.js declares no border shorthand Griffel drops (borderInline*, borderBlock*, borderWidth, borderStyle, borderColor)');
   assert.match(bundle, /colorNeutralStroke2/);
   assert.doesNotMatch(styles, /border:\s*['"`][^'"`]*(?:#|rgb|hsl)/i);
 }
@@ -1208,8 +1227,10 @@ function assertT011CompiledBorders() {
 function assertT011TargetGeometry() {
   const { styles } = t011Sources();
   assert.match(styleRule(styles, 'workItem'), /minHeight: '48px'/);
+  assert.match(styleRule(styles, 'workRow'), /minHeight: 'var\(--d-row-h, 36px\)'/);
   assert.match(styleRule(styles, 'requestOption'), /minHeight: '48px'/);
   assert.match(styleRule(styles, 'toolButton'), /minWidth: '36px', minHeight: '36px'/);
+  assert.match(styleRule(styles, 'topButton'), /minHeight: 'var\(--d-ctrl-h, 32px\)', minWidth: 'var\(--d-ctrl-h, 32px\)'/);
   assert.match(styleRule(styles, 'back'), /flexShrink: 0/);
   assert.match(styleRule(styles, 'app'), /minWidth: 0/);
   assert.match(styleRule(styles, 'product'), /minHeight: 0, minWidth: 0/);
@@ -1218,33 +1239,32 @@ function assertT011TargetGeometry() {
 }
 
 function assertT011LiteralProse() {
-  const { app, needs, styles } = t011Sources();
+  const { app, needs, featureView, styles } = t011Sources();
   assert.match(styleRule(styles, 'prose'), /whiteSpace: 'pre-wrap'/);
-  assert.match(styleRule(styles, 'instruction'), /whiteSpace: 'pre-wrap'/);
+  assert.match(styleRule(styles, 'markdownCode'), /whiteSpace: 'pre-wrap'/);
   assert.match(styleRule(styles, 'code'), /whiteSpace: 'pre-wrap'/);
-  assert.match(app, /<p className=\{s\.instruction\}>\{instruction\(orientation\)\}<\/p>/);
+  assert.match(featureView, /data-task-instruction=\{task\.taskKey\}>\{task\.instruction\.text\}/);
   assert.match(needs, /new TextEncoder\(\)\.encode\(value\)\.length/);
   assert.match(needs, /your text has not been truncated/);
   assert.doesNotMatch(`${app}\n${needs}`, /\.trim\(\)\s*\}\s*\)\s*;\s*void data\.(?:respond|capture)/);
 }
 
 function assertT011SingleFinder() {
-  const { app } = t011Sources();
-  const finder = app.slice(app.indexOf('function WorkFinder'), app.indexOf('function ReviewEntry'));
-  const rows = app.slice(app.indexOf('function rowsFor'), app.indexOf('function currentOrientation'));
-  assert.match(finder, /return selection \? <div[\s\S]*?aria-label=\{browsing \? 'Browsing' : 'Working on'\}[\s\S]*?<Button[\s\S]*?aria-label="Clear work selection"[\s\S]*?>Clear<\/Button>[\s\S]*?: <div/);
-  assert.match(finder, /<Field className=\{s\.searchField\} label=\{\{ children: 'Search work', className: s\.visuallyHidden \}\}>[\s\S]*?<Input[\s\S]*?type="search"/);
-  assert.match(finder, /<Field className=\{s\.scopeField\} label="Show" orientation="horizontal">[\s\S]*?<Dropdown[\s\S]*?\binlinePopup\b/);
-  assert.match(app, /const SCOPES = \[\['open', 'Open'\], \['closed', 'Closed'\], \['all', 'All'\]\]/);
-  assert.match(finder, /data-work-scroll/);
-  assert.match(finder, /Nothing has been removed/);
-  assert.match(finder, /capture order, oldest first/);
+  const { app, workbench } = t011Sources();
+  const finder = app.slice(app.indexOf('function FindWork'), app.indexOf('function Rail'));
+  const rows = workbench.slice(workbench.indexOf('export function rowsFor'), workbench.indexOf('function groupsFor'));
+  assert.match(finder, /<Popover open=\{open\} trapFocus/);
+  assert.match(finder, /<Input type="search" role="combobox"/);
+  assert.match(finder, /<Button disabled=\{!selection\} onClick=\{onClear\}[^>]*>Clear selection<\/Button>/);
+  assert.match(finder, /Returns to all work\. Inbox answers, drafts, and Review markup stay\./);
+  assert.match(workbench, /const SCOPES = \[\['open', 'Open'\], \['closed', 'Closed'\], \['all', 'All'\]\]/);
+  assert.match(workbench, /const GROUP_BY = \[\['stage', 'Stage'\], \['workstreams', 'Workstreams \(dependencies\)'\], \['domain', 'Domain & Kind'\],\s*\['lane', 'Lane & Authority'\], \['epics', 'Epics'\]\]/);
+  assert.match(workbench, /\['list', 'List'\], \['board', 'Board'\], \['map', 'Map'\]/);
+  assert.match(workbench, /numbers show capture order only, never priority, dependencies,\s*or execution order/);
   assert.match(rows, /\.sort\(\(a, b\) => \(a\.number \? Number\(a\.number\) : Infinity\) - \(b\.number \? Number\(b\.number\) : Infinity\)[\s\S]*?\|\| a\.ideaPath\.localeCompare\(b\.ideaPath\)\)/);
-  assert.match(finder, /const visible = rows\.filter\(row => selection \? sameContext\(row\.context, selection\)/);
-  assert.match(finder, /\[row\.number, row\.context\.title, row\.context\.slug, row\.ideaPath, row\.context\.specPath\]/);
-  assert.doesNotMatch(finder, /(?:slice|splice)\(/);
-  assert.equal((app.match(/<Input\b/g) ?? []).length, 1, 'App owns one native search input');
-  assert.equal((app.match(/<Dropdown\b/g) ?? []).length, 1, 'App owns one Show control');
+  assert.match(workbench, /\[row\.number, row\.title, row\.slug, row\.ideaPath\]/);
+  assert.doesNotMatch(workbench, /(?:slice|splice)\(/);
+  assert.equal((app.match(/<Input\b/g) ?? []).length, 1, 'App owns one Find work search input');
   assert.doesNotMatch(app, /FeatureChooser|Browse features|Switch work/);
 }
 
@@ -1262,21 +1282,33 @@ function assertT011EpochAndFocus() {
 }
 
 function assertT011FluentComposition() {
-  const { app, needs, review, bundle } = t011Sources();
+  const { app, needs, review, workbench, featureView, teamCatalog, diagrams, bundle } = t011Sources();
   assert.match(app, /from '@fluentui\/react-components'/);
   assert.match(app, /from '@fluentui\/react-icons'/);
   assert.match(needs, /from '@fluentui\/react-components'/);
   assert.match(review, /from '@fluentui\/react-components'/);
+  assert.match(workbench, /from '@fluentui\/react-components'/);
+  assert.match(featureView, /from '@fluentui\/react-components'/);
+  assert.match(teamCatalog, /from '@fluentui\/react-components'/);
   assert.doesNotMatch(`${app}\n${needs}\n${review}`, /<svg\b|unicode icon|@fluentui\/react\/unstable/i);
-  assert.match(bundle, /Workspace navigation/);
-  assert.match(bundle, /Current request coverage unavailable/);
-  assert.match(bundle, /Send annotations/);
+  for (const visual of [
+    'LifecycleTimeline', 'TaskFlowDiagram', 'PrerequisiteGraph',
+    'ProcessLoopDiagram', 'TeamCoordinationMap', 'SegmentedProgressBar',
+  ]) {
+    assert.match(diagrams, new RegExp(`export function ${visual}\\b`), `089 retains approved diagram: ${visual}`);
+  }
+  for (const text of [
+    'Workbench', 'Inbox', 'New work', 'Specialists', 'Skills', 'Memory',
+    'Current request coverage unavailable', 'Send annotations', 'Progress report', 'Save memory update',
+  ]) {
+    assert.equal(bundle.includes(text), true, `published app.js retains 089 marker: ${text}`);
+  }
 }
 
 function assertT011ExactIdentity() {
-  const { app, needs } = t011Sources();
+  const { app, needs, workbench } = t011Sources();
   assert.match(app, /left\.ideaPath === right\.ideaPath && left\.specPath === right\.specPath/);
-  assert.match(app, /data-work-path=\{row\.ideaPath\}/);
+  assert.match(workbench, /'data-work-path': row\.ideaPath/);
   assert.match(app, /setSelection\(\{ ideaPath: context\.ideaPath, specPath: context\.specPath, title: context\.title \}\)/);
   assert.match(needs, /record\.request\.scope\.ideaPath === context\.ideaPath && record\.request\.scope\.specPath === context\.specPath/);
   assert.match(needs, /No current owner-qualified preview request is waiting for this record/);
@@ -1284,116 +1316,130 @@ function assertT011ExactIdentity() {
 
 function assertT011StableNavigation() {
   const { app } = t011Sources();
-  const rail = app.slice(app.indexOf('function ActivityRail'), app.indexOf('function App'));
+  const rail = app.slice(app.indexOf('function Rail'), app.indexOf('function ModalDrawer'));
+  const modalDrawer = app.slice(app.indexOf('function ModalDrawer'), app.indexOf('function App'));
   const appBody = app.slice(app.indexOf('function App'));
-  assert.equal((app.match(/const TABS =/g) ?? []).length, 1);
-  assert.match(app, /const TAB_ICONS = \{ overview: GridRegular, context: RecordRegular, needs: CommentRegular, new: AddRegular, settings: SettingsRegular \}/);
-  assert.match(rail, /const destination = \(\[value, label\]\) => \{[\s\S]*?return <Tab/);
-  assert.match(rail, /<div className=\{s\.railDestinations\}>\{TABS\.slice\(0, -1\)\.map\(destination\)\}<\/div>\s*<div className=\{s\.railFooter\}>\{destination\(TABS\.at\(-1\)\)\}<\/div>/);
-  const destinationTab = rail.slice(rail.indexOf('const destination = ([value, label])'), rail.indexOf('return <nav'));
-  assert.match(destinationTab, /<Tab\b/);
-  assert.doesNotMatch(destinationTab, /\bdisabled\b/);
-  assert.match(rail, /<nav[\s\S]*?aria-label="Workspace navigation" data-navigation-pane>/);
-  assert.match(rail, /aria-expanded=\{expanded\} aria-controls=\{id\}/);
-  assert.match(rail, /role=\{modal \? 'dialog' : undefined\} aria-modal=\{modal \? true : undefined\}/);
-  assert.match(rail, /if \(event\.key === 'Escape'\)[\s\S]*?dismiss\(\)/);
-  assert.match(rail, /else if \(event\.key === 'Tab'\)[\s\S]*?event\.shiftKey[\s\S]*?stops\[next\]\?\.focus/);
-  assert.match(rail, /toggle\.current\?\.focus\(\{ preventScroll: true \}\)/);
-  assert.match(appBody, /<ActivityRail tab=\{reviewActive \|\| history \? 'needs' : tab\}/);
+  assert.equal((app.match(/const VIEWS =/g) ?? []).length, 1);
+  assert.match(rail, /section\('work', 'Work', \[\['overview', 'Workbench', GridRegular, counts\.overview\],\s*\['needs', 'Inbox', MailInboxRegular, counts\.needs/);
+  assert.match(rail, /section\('team', 'Team & knowledge', \[\['specialists', 'Specialists', PeopleRegular, counts\.specialists\],\s*\['skills', 'Skills', LibraryRegular, counts\.skills\], \['packs', 'Packs', PuzzlePieceRegular\],\s*\['memory', 'Memory', NotebookRegular, counts\.memory\]\]\)/);
+  assert.match(rail, /<div className=\{s\.railFoot\}>\{list\('Settings', \[\['settings', 'Settings', SettingsRegular\]\]\)\}<\/div>/);
+  const tabFn = rail.slice(rail.indexOf('const tab ='), rail.indexOf('const list ='));
+  assert.match(tabFn, /<Tab\b/);
+  assert.doesNotMatch(tabFn, /\bdisabled\b/);
+  assert.match(rail, /<nav className=\{s\.railScroll\} aria-label="Canvas">/);
+  assert.match(rail, /aria-expanded=\{open\} aria-controls=\{`dude-nav-\$\{key\}-items`\}/);
+  assert.match(modalDrawer, /role="dialog" aria-modal="true" aria-label=\{label\}/);
+  assert.match(modalDrawer, /sibling\.inert = true/);
+  assert.match(modalDrawer, /if \(event\.key === 'Escape'\)[\s\S]*?onDismiss\(\)/);
+  assert.match(modalDrawer, /else if \(event\.key === 'Tab'\)[\s\S]*?event\.shiftKey[\s\S]*?stops\[next\]\.focus/);
+  assert.match(appBody, /const railCurrent = reviewActive \|\| history \? 'needs' : tab === 'settings' && settingsSection === 'packs' \? 'packs' : tab/);
   assert.match(app, /setReviewActive\(false\); setTab\(returning\?\.tab \|\| 'needs'\)/);
-  assert.match(appBody, /setHistory\(null\); setReviewActive\(false\); setFinderOpen\(false\)/);
+  assert.match(appBody, /setHistory\(null\); setReviewActive\(false\); setFindOpen\(false\)/);
   assert.match(appBody, /\{review && <ReviewWorkspace[\s\S]*?active=\{reviewActive && !history\}/);
-  assert.doesNotMatch(appBody.slice(appBody.indexOf('const navigate'), appBody.indexOf('const closeFinder')), /setReview\(null\)/);
-  assert.doesNotMatch(rail, /Settings|Switch work|Kanban/);
+  assert.doesNotMatch(appBody.slice(appBody.indexOf('const navigate'), appBody.indexOf('const openWork')), /setReview\(null\)/);
 }
 
 function assertT011CurrentWorkAuthority() {
-  const { app } = t011Sources();
-  const orientation = app.slice(app.indexOf('function currentOrientation'), app.indexOf('function instruction'));
+  const { app, featureView } = t011Sources();
+  const orientation = app.slice(app.indexOf('function currentOrientation'), app.indexOf('function inboxStats'));
   assert.match(orientation, /sameContext\(projection\?\.selected, context\)/);
   assert.match(orientation, /candidate\.contentIdentity === source\.contentIdentity/);
   assert.match(orientation, /row\?\.lane === 'tracked'/);
-  assert.match(app, /Current task instruction/);
-  assert.match(app, /Only a current owner-qualified request belongs in Needs you/);
-  assert.match(app, /No other record has been selected and no previous feature's instruction is shown here/);
-  assert.match(app, /These are recorded work blockers\. Only a current owner-qualified request belongs in Needs you/);
+  assert.match(featureView, /Progress report/);
+  assert.match(featureView, /Not exposed: tracked work is authoritative \(no Markdown backfill\)/);
+  assert.match(featureView, /In progress is recorded state, not proof that an agent is working now\./);
+  assert.match(featureView, /Completed claims no verification or release\./);
+  assert.match(featureView, /Closed without a definition package; it was not necessarily implemented\./);
+  assert.match(featureView, /These are not Inbox requests; answer with Keep brainstorming\./);
+  assert.match(app, /Its exact identity, <code>\{selection\.ideaPath\}<\/code>, is retained\. No other record has been selected\./);
 }
 
 function assertT003TaskInspectionContract() {
-  const { app, hook, styles, bundle } = t011Sources();
-  const orientation = app.slice(app.indexOf('function currentOrientation'), app.indexOf('function instruction'));
-  const taskDetail = app.slice(app.indexOf('function TaskDetail'), app.indexOf('function WorkName'));
-  const context = app.slice(app.indexOf('function Context'), app.indexOf('function ActivityRail'));
+  const { app, hook, featureView, styles, bundle } = t011Sources();
+  const orientation = app.slice(app.indexOf('function currentOrientation'), app.indexOf('function inboxStats'));
+  const tasks = featureView.slice(featureView.indexOf('function Tasks'), featureView.indexOf('function TaskDetail'));
+  const taskDetail = featureView.slice(featureView.indexOf('function TaskDetail'), featureView.indexOf('function Doc'));
   const appState = app.slice(app.indexOf('function App()'));
 
   assert.match(orientation, /row\?\.sources\.some\(source => !projection\.sources\.some\(candidate => candidate\.path === source\.path[\s\S]*?candidate\.contentIdentity === source\.contentIdentity\)\)/);
   assert.match(orientation, /if \(row\?\.taskCounts && projection\.tasks[\s\S]*?row\.taskCounts\[key\] !== projection\.tasks\[key\]\)/,
     'nullable index counts do not become a competing zero, while exposed counts must agree');
-  assert.match(appState, /useState\(\{ scope: null, taskKey: null, filter: 'all' \}\)/);
-  assert.match(appState, /JSON\.stringify\(\[data\.rootKey, selection\.ideaPath, selection\.specPath\]\)/);
-  assert.match(appState, /Resolve from this render's agreed read, not an effect-delayed task object/);
-  assert.doesNotMatch(appState, /setTaskView\(\{[^}]*\btask\s*:/,
-    'inspection state retains a key and filter, never a cached task object');
+  assert.match(featureView, /export const DEFAULT_ITEM_VIEW = \{ tab: 'overview', tv: 'board', tf: 'all', task: null \}/);
+  assert.match(appState, /const \[itemViews, setItemViews\] = useState\(\{\}\)/);
+  assert.doesNotMatch(appState, /setItemViews\([^)]*\btaskObj\s*:/,
+    'inspection state retains a task key and filter, never a cached task object');
 
-  assert.match(context, /data-task-filter=\{value\}/);
-  assert.match(context, /data-task-key=\{task\.taskKey\}/);
+  assert.match(tasks, /\['board', 'Board'\], \['checklist', 'Checklist'\], \['flow', 'Flow'\]/);
+  assert.match(tasks, /data-task-key=\{item\.taskKey\}/);
   assert.match(taskDetail, /data-task-detail=\{task\.taskKey\}/);
-  assert.match(context, /Planned task definitions; execution has not started/);
-  assert.match(taskDetail, /\{task\.instruction\.text\}/);
-  assert.match(taskDetail, /Not exposed by this source\./);
-  assert.match(taskDetail, /Done is recorded state, not a verification or review result\./);
-  assert.match(taskDetail, /In progress is recorded state, not evidence that an agent is working now\./);
-  assert.doesNotMatch(`${app}\n${hook}`, /dangerouslySetInnerHTML|\/api\/tasks?\b|\/api\/work-index\/[^'`"]+/);
+  assert.match(taskDetail, /data-task-instruction=\{task\.taskKey\}>\{task\.instruction\.text\}/);
+  assert.match(tasks, /read only; \$\{row\.lane === 'tracked'\s*\? 'Beads' : 'tasks\.md'\} holds task state/);
+  assert.match(taskDetail, /Not exposed by this source/);
+  assert.match(featureView, /In progress is recorded state, not proof that an agent is working now\./);
+  assert.doesNotMatch(`${app}\n${hook}\n${featureView}`, /dangerouslySetInnerHTML|\/api\/tasks?\b|\/api\/work-index\/[^'`"]+/);
   assert.doesNotMatch(taskDetail, />\s*(?:Run|Retry|Mark done|Edit task)\s*</i);
 
-  assert.match(styleRule(styles, 'contextGrid'), /gridTemplateColumns: 'minmax\(0, 1fr\) 320px'/);
-  assert.match(styleRule(styles, 'contextGrid'), /@media \(max-width: 1079px\)[\s\S]*gridTemplateColumns: 'minmax\(0, 1fr\)'/);
-  assert.match(styleRule(styles, 'taskSource'), /whiteSpace: 'pre-wrap'/);
-  assert.match(styleRule(styles, 'taskSource'), /overflowWrap: 'anywhere'/);
-  assert.match(styleRule(styles, 'taskDetailDock'), /maxHeight: '38dvh'[\s\S]*overflowY: 'auto'/);
+  assert.match(styleRule(styles, 'kanban'), /gridTemplateColumns: 'repeat\(4, minmax\(0, 1fr\)\)'/);
+  assert.match(styleRule(styles, 'markdownCode'), /whiteSpace: 'pre-wrap'/);
+  assert.match(styleRule(styles, 'markdownCode'), /overflowWrap: 'anywhere'/);
   for (const marker of [
-    'Task detail · read only',
-    'Full canonical unit',
-    'Only imported description available',
-    'Verification and review results',
-    'Not exposed by this source.',
+    'Canonical unit, read only',
+    'Imported description only, read only',
+    'Not exposed by this source',
+    'In progress is recorded state, not proof that an agent is working now.',
+    'Completed claims no verification or release.',
   ]) {
-    assert.equal(bundle.includes(marker), true, `published app.js retains T003 marker: ${marker}`);
+    assert.equal(bundle.includes(marker), true, `published app.js retains T003/089 task marker: ${marker}`);
   }
 }
 
 function assertT011CompleteRowSemantics() {
-  const { app } = t011Sources();
-  const rows = app.slice(app.indexOf('function rowsFor'), app.indexOf('function currentOrientation'));
-  const results = app.slice(app.indexOf('function WorkResults'), app.indexOf('function ReviewEntry'));
+  const { app, workbench, needs } = t011Sources();
+  const rows = workbench.slice(workbench.indexOf('export function rowsFor'), workbench.indexOf('function groupsFor'));
   assert.match(app, /function captureNumber\(context\) \{ return context\.ideaPath\?\.match\(\/\^\\\.dude\\\/ideas\\\/\(\\d\{3\}\)-\/\)\?\.\[1\] \|\| ''; \}/);
   assert.match(rows, /data\.index\?\.contexts \|\| data\.projection\?\.contexts/);
   assert.match(rows, /new Map\(data\.index\.items\.map\(item => \[item\.ideaPath, item\]\)\)/);
-  assert.match(rows, /candidate\.availability\.state === 'current'/);
-  assert.match(rows, /context\.status === 'resolved' \? 'Resolved idea'/);
+  assert.match(rows, /item\?\.availability\.state === 'current'/);
+  assert.match(rows, /words: item\?\.classificationWords \|\| \[\]/);
   assert.match(rows, /\.sort\(\(a, b\) => \(a\.number \? Number\(a\.number\) : Infinity\) - \(b\.number \? Number\(b\.number\) : Infinity\)/);
-  assert.match(results, /const fallback = !selection && finder\.scope !== 'all' && rows\.some\(row => row\.open === null\)/);
-  assert.match(results, /const label = row => `\$\{row\.number \|\| 'Number unavailable'\}\. \$\{row\.title\}\. \$\{row\.status\}\. \$\{progressText\(row\)\}\. \$\{row\.ideaPath\}`/);
-  assert.match(results, /data-work-path=\{item\.ideaPath\} aria-label=\{label\(item\)\} aria-current=\{selection \? 'true' : undefined\}/);
-  assert.match(results, /!visible\.length && selection[\s\S]*?The selected source is unavailable[\s\S]*?Its exact identity is retained\. No other record has been selected/);
-  assert.match(app, /Unknown records are included so missing progress cannot hide work/);
+  assert.match(workbench, /row\.open === null \|\| wb\.scope === 'all' \|\| row\.open === \(wb\.scope === 'open'\)/);
+  assert.match(workbench, /'data-work-path': row\.ideaPath/);
+  assert.match(workbench, /with an unavailable stage appear in every scope/);
+  assert.match(workbench, /numbers show capture order only, never priority, dependencies/);
   assert.doesNotMatch(rows, /title\.localeCompare/);
+  // 067 base capture never asks a classification question in Canvas.
+  const capture = needs.slice(needs.indexOf('export function NewIdea'), needs.indexOf('const CLARIFY'));
+  assert.match(capture, /data-base-capture/);
+  assert.match(capture, />Submit<\/Button>/);
+  assert.match(capture, />Save<\/Button>/);
+  assert.match(capture, />Cancel<\/Button>/);
+  assert.doesNotMatch(capture, /work_intent|work_domain|classification/i);
 }
 
 function assertT011ClosedForms() {
-  const { hook, needs, review } = t011Sources();
+  const { hook, needs, review, featureView, teamCatalog } = t011Sources();
   for (const requestClass of ['onboarding', 'fact', 'preview', 'manual_observation', 'permission', 'scope_choice']) {
     assert.match(needs, new RegExp(requestClass));
   }
   assert.match(needs, /value\.confirmation !== fields\.confirmation/);
   assert.match(needs, /targets: fields\.targets, confirmation: value\.confirmation/);
-  assert.match(needs, /Defer does not capture an idea/);
+  assert.match(needs, /Save as work item/);
+  assert.match(needs, /Defer asks Dude to wait\. It does not save anything as a work item/);
   assert.match(needs, /void data\.capture\(value\.captureText, 'capture_only', record\)/);
+  // 089 Inbox email-client controls and reserved response space.
+  assert.match(needs, /Mark as unread/);
+  assert.match(needs, /Mark all read/);
+  assert.match(needs, /No fixed choices were supplied with this request\. Write your answer below\./);
+  // 089 direct lifecycle actions: confirmation dialog and collapsed Session prompt.
+  assert.match(featureView, /const ACTIONS = \{ define: 'Define', ship: 'Ship', work: 'Start work', flag: 'Flag', reopen: 'Reopen', brainstorm: 'Keep brainstorming',\s*track: 'Track in Beads' \}/);
+  assert.match(featureView, /<details className=\{s\.disclosure\}><summary>Session prompt<\/summary>/);
+  assert.match(teamCatalog, /Save memory update/);
   assert.match(review, /sending\.current = true/);
   assert.match(review, /await data\.respond\(entry\.record, sealed\.response\)/);
   assert.match(review, /This report and image belong to the recorded source revision/);
   assert.match(hook, /body: \{ requestHandle: intended \}/);
   assert.match(hook, /const intended = record\?\.requestHandle \?\? null/);
+  assert.match(hook, /locks\.current\.add\('lifecycle'\)/);
 }
 
 test('T011 static frontend matches the approved interactive Fluent workspace contract', () => {
@@ -1477,7 +1523,7 @@ test('074 About reads through the shared helper, bound to the hook lifetime and 
     'either the hook lifetime or the caller exit aborts the read');
   assert.match(reader, /return json\('\/api\/about', \{ signal: read\.signal \}\)/);
   assert.match(reader, /\}, \[\]\);/, 'a stable reader cannot rerun an entry read');
-  assert.match(hook, /respond, capture, packAction, requestImport, openReview, readHistory, readAbout \};/);
+  assert.match(hook, /respond, capture, packAction, requestImport, openReview, readHistory, readAbout,\s*readCatalog, lifecycleAction \};/);
   // 072 replaces the footer's "About · Read only" with the recorded installed version, and the
   // channel row's label with "Update channel"; the rest of About's copy is unchanged. The footer's
   // version is a template literal, so its fixed parts are what the published bundle keeps.
@@ -1509,10 +1555,10 @@ test('073 Add/import: one closed import route with exact bodies, four Packs view
     'one Source field and one Request import action: no Browse, mode, adaptation, license, or documentation control');
   assert.equal((view.match(/<Input\b/g) ?? []).length, 1);
   assert.match(view, /label=\{\{ children: 'Source', weight: 'semibold' \}\}/);
-  for (const exact of ['Import an agent or skill', 'Request import', 'Open Needs you', 'Back to Add/import', 'Show in Installed',
+  for (const exact of ['Import an agent or skill', 'Request import', 'Open Inbox', 'Back to Add/import', 'Show in Installed',
     'Reading Installed...', 'Project agents and skills could not be read', 'Not in Installed now',
-    'An artifact import is in progress or needs owner reconciliation. Your idea draft stays here.',
-    'An idea capture needs owner reconciliation before an import can be requested.',
+    'An artifact import is in progress or needs owner reconciliation. Your draft stays here.',
+    'A capture needs owner reconciliation before an import can be requested.',
     'New agents or skills may not be available until you start a new session.']) {
     assert.equal(bundle.includes(exact), true, `published app.js retains Add/import copy: ${exact}`);
   }

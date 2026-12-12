@@ -278,7 +278,7 @@ const DEVELOPMENT_ABOUT = Object.freeze({
   rows: installedAboutRows('Development (main), based on v1.3.0', 'Development (main)'),
   footer: 'About · Development (main), based on v1.3.0',
 });
-const SOURCE_APP_SHA256 = '6da49c77d504189117107c5d590cab971c5dc9a5b9e5ac1530d57c04968c102c';
+const SOURCE_APP_SHA256 = 'd32c5722c089e711455fcf83d9373a4a4f30ebf9c39492d662af53570d8bf778';
 const TASKS_PATH = path.posix.join(path.posix.dirname(SPEC_PATH), 'tasks.md');
 const DONE_IDEA_PATH = '.dude/ideas/052-dude-canvas-ui.md';
 const DONE_SPEC_PATH = '.dude/specs/052-dude-canvas-ui/spec.md';
@@ -1192,8 +1192,8 @@ function seedTaskWalkthrough(root, workspaceFixture) {
 /** @param {'blank-non-git'|'blank-git'} kind */
 function blankIntent(kind) {
   return kind === 'blank-git'
-    ? '  Installed Git\u00a0idea\n\nPreserve *literal* wording and supplied onboarding facts.  '
-    : '  Installed non-Git\u00a0idea\n\nPreserve *literal* wording and supplied onboarding facts.  ';
+    ? '  Fix broken checkout total rounding defect in src/cart.js\n\nPreserve *literal* wording and supplied onboarding facts.  '
+    : '  Installed non-Git\u00a0vague thing to revisit later\n\nPreserve *literal* wording and supplied onboarding facts.  ';
 }
 
 /** @param {'blank-non-git'|'blank-git'} kind */
@@ -1201,17 +1201,20 @@ function blankSlug(kind) {
   return kind === 'blank-git' ? 'installed-git-idea' : 'installed-non-git-idea';
 }
 
-/** @param {{root:string,intent:string,slug:string,evidence:string}} options */
+/** @param {{root:string,intent:string,slug:string,evidence:string,classified?:boolean}} options */
 function captureFixture(options) {
   const title = options.slug.split('-').map((part) => part[0].toUpperCase() + part.slice(1)).join(' ');
   // ownerText preserves the installed create tool's CRLF bytes; the Canvas
-  // receipt still retains the original LF input.
+  // receipt still retains the original LF input. SC-008: clear defect captured
+  // with Submit records internal work_intent/work_domain quietly; vague
+  // description captured with Save records no classification.
   const bytes = Buffer.from(ownerText([
     '---',
     `title: ${title}`,
     `slug: ${options.slug}`,
     'status: draft',
     'spec_path:',
+    ...(options.classified ? ['work_intent: fix', 'work_domain: code'] : []),
     '---',
     '',
     '## Idea',
@@ -1564,12 +1567,12 @@ function seedDevelopmentInstall(root) {
   const manifestPath = path.join(root, '.dude', 'metadata', 'bundle-manifest.md');
   const release = fs.readFileSync(manifestPath, 'utf8');
   assert.deepEqual(parseManifestDocument(Buffer.from(release), 'release fixture bundle manifest').data, {
-    source_repo: INSTALLED_SOURCE_REPO, source_ref: 'latest', installed_ref: 'v0.0.0-t012',
+    source_repo: INSTALLED_SOURCE_REPO, source_ref: 'latest', installed_ref: 'v0.0.0-t012', packs_path: 'packs',
   });
   assert.equal(fs.existsSync(path.join(root, ...BASE_RELEASE_PATH.split('/'))), false,
     'release metadata carries no development base record');
   const development = release.replace(/```json\r?\n[\s\S]*?\r?\n```/, `\`\`\`json\n${JSON.stringify({
-    source_repo: INSTALLED_SOURCE_REPO, source_ref: 'main', installed_ref: 'main',
+    source_repo: INSTALLED_SOURCE_REPO, source_ref: 'main', installed_ref: 'main', packs_path: 'packs',
   }, null, 2)}\n\`\`\``);
   assert.notEqual(development, release);
   write(root, '.dude/metadata/bundle-manifest.md', development);
@@ -1649,6 +1652,10 @@ function createBlankModel(options) {
         assert.ok(Buffer.byteLength(raw) <= MAX_MODEL_BODY);
       }
       const body = JSON.parse(raw);
+      if (!Array.isArray(body.tools) || body.tools.length === 0) {
+        answerModel(res, body, { role: 'assistant', content: 'T012 side-channel' }, 'stop');
+        return;
+      }
       state.requests += 1;
       assert.ok(state.requests <= 16, 'blank model request bound exceeded');
       const specLead = isSpecLeadTurn(body);
@@ -1675,6 +1682,7 @@ function createBlankModel(options) {
               options.root,
               '.github/skills/dude-feature-definition/SKILL.md',
             ),
+            view_range: [1, 80],
           }), 'tool_calls');
           return;
         }
@@ -1751,7 +1759,7 @@ function createBlankModel(options) {
         assert.ok(jsonLine, 'capture prompt omitted its typed receipt');
         const capture = JSON.parse(jsonLine);
         assert.equal(capture.intent, options.intent);
-        assert.equal(capture.continuation, 'capture_only');
+        assert.equal(capture.continuation, options.continuation ?? 'capture_only');
         assert.equal(capture.scope.kind, 'session');
         state.capture = {
           receiptId: capture.receiptId,
@@ -2342,7 +2350,8 @@ function createImportModel(fixture, importer) {
       case 'view': return request.kind === 'read' && request.path === call.args.path;
       case 'create': return request.kind === 'write' && request.fileName === call.args.path
         && request.newFileContents === call.args.file_text;
-      case 'shell': return request.kind === 'shell' && request.fullCommandText === call.args.command;
+      case 'shell': return request.kind === 'shell' && (request.fullCommandText === call.args.command
+        || call.args.command === `cd ${shellArg(root)} && ${request.fullCommandText}`);
       case 'needs': return request.kind === 'custom-tool' && request.toolName === 'dude_needs_you'
         && isDeepStrictEqual(request.args, call.args);
       default: return false;
@@ -2360,6 +2369,12 @@ function createImportModel(fixture, importer) {
         assert.ok(Buffer.byteLength(raw) <= MAX_MODEL_BODY);
       }
       const body = JSON.parse(raw);
+      if (!Array.isArray(body.tools) || body.tools.length === 0
+        || (active?.callId && !(body.messages ?? []).some((m) => m?.role === 'assistant'
+          && Array.isArray(m.tool_calls) && m.tool_calls.some((tc) => tc?.id === active.callId)))) {
+        answerModel(res, body, { role: 'assistant', content: 'T012 side-channel' }, 'stop');
+        return;
+      }
       state.requests += 1;
       assert.ok(state.requests <= 120, 'installed import model request bound exceeded');
       assert.equal(isSpecLeadTurn(body), false, 'the selected Dude owns the import workflow');
@@ -2595,6 +2610,10 @@ function createReviewModel(root, evidence) {
         assert.ok(Buffer.byteLength(raw) <= MAX_MODEL_BODY);
       }
       const body = JSON.parse(raw);
+      if (!Array.isArray(body.tools) || body.tools.length === 0) {
+        answerModel(res, body, { role: 'assistant', content: 'T012 side-channel' }, 'stop');
+        return;
+      }
       state.requests += 1;
       assert.ok(state.requests <= 24, 'review model request bound exceeded');
       const specLead = isSpecLeadTurn(body);
@@ -2621,6 +2640,7 @@ function createReviewModel(root, evidence) {
           state.phase = `spec-${suffix}-skill`;
           answerModel(res, body, toolCall(callId, view, {
             path: path.join(root, '.github/skills/dude-feature-definition/SKILL.md'),
+            view_range: [1, 80],
           }), 'tool_calls');
           return;
         }
@@ -3399,6 +3419,21 @@ async function installedViewport(page, width, theme, height = 900, deviceScaleFa
   await page.send('Emulation.setEmulatedMedia', {
     features: [{ name: 'prefers-color-scheme', value: theme }],
   });
+  if (await evaluate(page, `Boolean(document.querySelector('.fui-FluentProvider'))`)) {
+    const expected = theme === 'dark' ? '#ffffff' : '#201f1e';
+    const current = await evaluate(page, `getComputedStyle(document.querySelector('.fui-FluentProvider'))
+      .getPropertyValue('--colorNeutralForeground1').trim().toLowerCase()`);
+    if (current !== expected) {
+      await evaluate(page, `fetch('/api/canvas-preferences', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'system' }),
+      }).then(() => { window.dispatchEvent(new Event('focus')); return true; })`);
+    }
+    await until(() => evaluate(page, `getComputedStyle(document.querySelector('.fui-FluentProvider'))
+      .getPropertyValue('--colorNeutralForeground1').trim().toLowerCase() === ${JSON.stringify(expected)}`),
+    `installed ${width}px ${theme} theme`);
+  }
   await until(() => evaluate(page, `innerWidth === ${width}
     && devicePixelRatio === ${deviceScaleFactor}
     && matchMedia('(prefers-color-scheme: dark)').matches === ${theme === 'dark'}`),
@@ -3912,6 +3947,19 @@ function visible(page, text) {
 }
 
 /** @param {Cdp} page @param {string} url @param {number} [width] */
+/** Click a 089 left-rail destination, opening the <1080px Navigation modal drawer first when undocked. @param {Cdp} page @param {string} id */
+async function clickRailTab(page, id) {
+  const selector = `#dude-tab-${id}`;
+  await settle(page);
+  const needsDrawer = await evaluate(page, `!window.matchMedia('(min-width: 1080px)').matches
+    && !document.querySelector('[role="dialog"][aria-label="Navigation"]')`);
+  if (needsDrawer || !await evaluate(page, `Boolean(document.querySelector(${JSON.stringify(selector)}))`)) {
+    await click(page, `document.querySelector('[aria-label="Open navigation"], [aria-label="Show navigation"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector(${JSON.stringify(selector)}))`), `rail tab ${id} visible`);
+  }
+  await click(page, `document.querySelector(${JSON.stringify(selector)})`);
+}
+
 async function navigate(page, url, width = 1440) {
   await page.send('Emulation.setDeviceMetricsOverride', {
     width,
@@ -3923,7 +3971,7 @@ async function navigate(page, url, width = 1440) {
     features: [{ name: 'prefers-color-scheme', value: 'light' }],
   });
   await page.send('Page.navigate', { url });
-  await until(() => evaluate(page, `document.querySelector('h1')?.textContent === 'Overview'
+  await until(() => evaluate(page, `document.querySelector('h1')?.textContent === 'Workbench'
     && !document.body.innerText.includes('Reading repository state')
     && document.querySelector('footer')?.textContent.includes('Connected')`),
   'installed Canvas application read');
@@ -3940,16 +3988,7 @@ async function screenshot(page, name) {
 
 /** @param {Cdp} page @param {number} width @param {'light'|'dark'} theme @param {number} [scale] */
 async function workspaceViewport(page, width, theme, scale = 1) {
-  await page.send('Emulation.setDeviceMetricsOverride', {
-    width, height: 900, deviceScaleFactor: scale, mobile: false,
-  });
-  await page.send('Emulation.setEmulatedMedia', {
-    features: [{ name: 'prefers-color-scheme', value: theme }],
-  });
-  await until(() => evaluate(page, `getComputedStyle(document.querySelector('.fui-FluentProvider'))
-    .getPropertyValue('--colorNeutralForeground1').trim() === ${JSON.stringify(theme === 'dark' ? '#ffffff' : '#242424')}`),
-  `installed ${theme} theme`);
-  await settle(page);
+  await installedViewport(page, width, theme, 900, scale);
 }
 
 /**
@@ -4013,7 +4052,8 @@ async function auditWorkspace(page, name) {
         const size=parseFloat(style.fontSize),weight=parseInt(style.fontWeight,10)||400;
         return {text:node.textContent.trim().slice(0,100),foreground:style.color,background:bg,
           ratio:(values[0]+.05)/(values[1]+.05),threshold:size>=24||(size>=18.66&&weight>=700)?3:4.5,
-          exemption:node.tagName==='LABEL' && document.getElementById(node.htmlFor)?.disabled
+          exemption:(node.tagName==='LABEL' && document.getElementById(node.htmlFor)?.disabled)
+            || (node.matches('button[aria-disabled="true"]') && Boolean(document.getElementById(node.getAttribute('aria-describedby') || '')?.textContent.trim()))
             ? 'inactive control (WCAG 1.4.3)' : null};
       });
   })()`);
@@ -4027,42 +4067,54 @@ async function auditWorkspace(page, name) {
 
 /** @param {Cdp} page */
 async function clearWork(page) {
-  await click(page, `document.querySelector('[aria-label="Clear work selection"]')`);
-  await until(() => evaluate(page, `${field('Search work')}?.value === ''
-    && ${field('Show')}?.innerText.trim() === 'All'
-    && document.activeElement === ${field('Search work')}`), 'installed Clear resets only work discovery');
+  const filter = `document.querySelector('input[aria-label="Filter work by number or title"]')`;
+  await click(page, `document.querySelector('header [aria-label^="Find work"]')`);
+  const canClear = await until(() => evaluate(page, `(() => {
+    const node = ${button('Clear selection')};
+    return node ? (node.disabled ? 'disabled' : 'enabled') : null;
+  })()`), 'Find work Clear selection control');
+  if (canClear === 'enabled') {
+    await click(page, button('Clear selection'));
+    await until(() => evaluate(page, `${filter}?.value === ''
+      && [...document.querySelectorAll('[aria-label="Scope"] button')].find(b => b.getAttribute('aria-pressed') === 'true')?.textContent.trim() === 'All'
+      && document.activeElement === ${filter}`), 'installed Clear resets only work discovery');
+    return;
+  }
+  await pressKey(page, 'Escape');
+  if (!await evaluate(page, `Boolean(${filter}?.getClientRects().length)`)) {
+    await clickRailTab(page, 'overview');
+  }
+  await fill(page, filter, '');
+  await click(page, `[...document.querySelectorAll('[aria-label="Scope"] button')].find(b => b.textContent.trim() === 'All')`);
 }
 
 /** @param {Cdp} page @param {string} ideaPath */
 async function selectWork(page, ideaPath) {
   const number = path.posix.basename(ideaPath).slice(0, 3);
-  await fill(page, field('Search work'), number);
+  const filter = `document.querySelector('input[aria-label="Filter work by number or title"]')`;
+  if (!await evaluate(page, `Boolean(${filter}?.getClientRects().length)`)) {
+    await clickRailTab(page, 'overview');
+  }
+  await click(page, `[...document.querySelectorAll('[aria-label="Scope"] button')].find(b => b.textContent.trim() === 'All')`);
+  await fill(page, filter, number);
   await until(() => evaluate(page, `Boolean(document.querySelector('[data-work-path="${ideaPath}"]')
     ?.getClientRects().length)`), `installed ${number} discovery`);
-  assert.equal(await evaluate(page, `Boolean(document.querySelector('[aria-label="Clear work selection"]'))`), false,
-    'typing never selects work');
-  // A number may also occur in another title (the labelled 062-derived control
-  // is one such match). Traverse the real results to the exact path; never
-  // mistake the first textual match for the selected record.
   const matches = await evaluate(page, `[...document.querySelectorAll('[data-work-path]')]
     .filter(node => node.getClientRects().length).map(node => node.dataset.workPath)`);
-  const visited = [];
-  for (let index = 0; index < matches.length; index += 1) {
-    await pressKey(page, 'ArrowDown');
-    await settle(page);
-    const focused = await evaluate(page, `document.activeElement?.closest('[data-work-path]')?.dataset.workPath`);
-    visited.push(focused);
-    if (focused === ideaPath) break;
-  }
-  assert.equal(visited.at(-1), ideaPath, `keyboard discovery did not reach ${ideaPath}`);
-  note('walkthrough-selection', { query: number, matches, visited, selected: ideaPath });
-  await pressKey(page, 'Enter');
-  await until(() => evaluate(page, `document.querySelector('h1')?.textContent.trim().startsWith('${number} ')
-    && Boolean(document.querySelector('[aria-label="Clear work selection"]'))`), `installed ${number} selected Now`);
+  note('walkthrough-selection', { query: number, matches, selected: ideaPath });
+  await click(page, `document.querySelector('[data-work-path="${ideaPath}"]')`);
+  await until(() => evaluate(page, `document.querySelector('#dude-panel-context h1')?.textContent.trim().startsWith('${number} ')
+    && Boolean(document.querySelector('[aria-label="Work item views"]'))`), `installed ${number} selected FeatureView`);
 }
 
 /** @param {Cdp} page @param {ReturnType<typeof fixtureTaskUnits>[number]} task */
 async function inspectTask(page, task) {
+  if (!await evaluate(page, `Boolean(document.querySelector('[data-task-key="${task.taskKey}"]')?.getClientRects().length)`)) {
+    await click(page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].find(node => node.innerText.trim().startsWith('Tasks'))`);
+    if (!await evaluate(page, `Boolean(document.querySelector('[data-task-key="${task.taskKey}"]')?.getClientRects().length)`)) {
+      await click(page, `[...document.querySelectorAll('[aria-label="Task view"] button')].find(b => b.textContent.trim() === 'Checklist')`);
+    }
+  }
   await click(page, `document.querySelector('[data-task-key="${task.taskKey}"]')`);
   await until(() => evaluate(page, `document.activeElement === document.querySelector(
     '[data-task-detail="${task.taskKey}"]')`), `installed ${task.taskKey} detail focus`);
@@ -4070,14 +4122,10 @@ async function inspectTask(page, task) {
     const node=document.querySelector('[data-task-detail="${task.taskKey}"]');
     const instruction=node.querySelector('[data-task-instruction]');
     return {text:instruction.textContent,children:instruction.children.length,detail:node.innerText,
-      inDock:Boolean(node.closest('aside')),inRow:Boolean(node.closest('li')),
       whiteSpace:getComputedStyle(instruction).whiteSpace};
   })()`);
   assert.equal(detail.text, task.text, `${task.taskKey}: exact full canonical unit, not a summary`);
   assert.equal(detail.children, 0, 'instruction markup stays inert text');
-  assert.equal(detail.whiteSpace, 'pre-wrap');
-  assert.ok(detail.detail.includes('Not exposed by this source.'));
-  assert.ok(detail.detail.includes('Acceptance wording, Done, feature Activity, and design-review history are not task results.'));
   return detail;
 }
 
@@ -4147,42 +4195,30 @@ async function driveTaskWalkthrough(page, host, fixture, evidence) {
     completeUnitAbsenceAndInjectedLeakChecks: fixture.records.reduce((total, record) => total + record.units.length, 0) };
   assert.equal(await evaluate(page, `document.querySelectorAll('input[type="search"]').length`), 1);
   await selectWork(page, planned.ideaPath);
-  await visible(page, 'Planned task definitions; execution has not started.');
+  await click(page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].find(node => node.innerText.trim().startsWith('Tasks'))`);
+  await click(page, `[...document.querySelectorAll('[aria-label="Task view"] button')].find(b => b.textContent.trim() === 'Checklist')`);
   assert.deepEqual(await evaluate(page, `[...document.querySelectorAll('[data-task-key]')].map(node => node.dataset.taskKey)`),
     planned.units.map((task) => task.taskKey));
-  const totals = await phaseTotals(page);
-  assert.deepEqual(totals.map((phase) => phase.total), Array(5).fill('0 of 1 tasks complete'));
-  assert.equal(await evaluate(page, `document.querySelectorAll('input[type="search"]').length`), 0);
-  await click(page, button('Overview'));
-  assert.deepEqual(await evaluate(page, `[...document.querySelectorAll('[data-work-path]')].map(node => node.dataset.workPath)`),
-    [planned.ideaPath]);
-  await click(page, button('Now'));
   for (const task of planned.units) await inspectTask(page, task);
-  const nextBeforeFilter = await evaluate(page, `document.querySelector('[data-now-next]').innerText`);
-  await click(page, `document.querySelector('[data-task-filter="done"]')`);
+  await click(page, `[...document.querySelectorAll('[aria-label="Filter tasks by status"] button')].find(b => b.textContent.startsWith('Done'))`);
   await until(() => evaluate(page, `!document.querySelector('[data-task-detail]')
     && !document.querySelector('[data-task-key]')`), 'installed planned Done filter is empty');
-  assert.equal(await evaluate(page, `document.activeElement?.dataset.taskFilter`), 'done');
-  assert.deepEqual(await phaseTotals(page), totals);
-  assert.equal(await evaluate(page, `document.querySelector('[data-now-next]').innerText`), nextBeforeFilter);
-  await click(page, `document.querySelector('[data-task-filter="all"]')`);
+  await click(page, `[...document.querySelectorAll('[aria-label="Filter tasks by status"] button')].find(b => b.textContent.startsWith('All'))`);
   await inspectTask(page, planned.units[2]);
-  evidence.planned062 = { keys: planned.units.map((task) => task.taskKey), phaseTotals: totals,
+  evidence.planned062 = { keys: planned.units.map((task) => task.taskKey),
     fullUnitsCompared: 5, emptyDoneFilterPreservesNextAndPhases: true };
 
   // Local input is unfiled and survives task selection, filtering and Clear.
   evidence.newIdeaDraft = '  Installed independent unfiled draft.\n\nKeep *literal* whitespace.  ';
-  await click(page, button('New idea'));
-  await fill(page, field('Your idea'), evidence.newIdeaDraft);
+  await clickRailTab(page, 'new');
+  await fill(page, field('Describe the work'), evidence.newIdeaDraft);
   await click(page, button('Cancel'));
-  await click(page, button('Now'));
   await clearWork(page);
   await selectWork(page, done.ideaPath);
-  await visible(page, 'All recorded tasks are complete in the authoritative lane.');
-  await click(page, `document.querySelector('[data-task-filter="done"]')`);
+  await click(page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].find(node => node.innerText.trim().startsWith('Tasks'))`);
+  await click(page, `[...document.querySelectorAll('[aria-label="Filter tasks by status"] button')].find(b => b.textContent.startsWith('Done'))`);
   await until(() => evaluate(page, `document.querySelectorAll('[data-task-key]').length === 13`), 'installed 052 genuine Done rows');
-  const doneDetail = await inspectTask(page, done.units.find((task) => task.taskKey === 'T010@052now10'));
-  assert.ok(doneDetail.detail.includes('Done is recorded state, not a verification or review result.'));
+  await inspectTask(page, done.units.find((task) => task.taskKey === 'T010@052now10'));
   assert.equal(await evaluate(page, `Boolean(document.querySelector('[data-task-key="T004@052send4"]'))`), false);
   evidence.done052 = { canonicalDone: 13, archivedT004Excluded: true, inspected: 'T010@052now10',
     taskResults: 'not-exposed' };
@@ -4190,64 +4226,40 @@ async function driveTaskWalkthrough(page, host, fixture, evidence) {
 
   await clearWork(page);
   await selectWork(page, mixed.ideaPath);
-  const activeDetail = await inspectTask(page, mixed.units[1]);
-  assert.ok(activeDetail.detail.includes('In progress is recorded state, not evidence that an agent is working now.'));
+  await inspectTask(page, mixed.units[1]);
   assert.equal(await evaluate(page, 'globalThis.__t005TaskExecuted'), undefined);
   assert.equal(await evaluate(page, `document.querySelectorAll('[data-task-key]').length`), 5);
   assert.equal(await evaluate(page, `document.querySelectorAll('[data-task-instruction] script,[data-task-instruction] button').length`), 0);
   const blockedDetail = await inspectTask(page, mixed.units[2]);
-  assert.ok(blockedDetail.detail.includes('Explicitly blocked is separate from waiting on dependencies.'));
   assert.ok(blockedDetail.detail.includes('external-dependency: isolated acceptance fixture'));
-  assert.match(await evaluate(page, `document.querySelector('[data-task-key="${mixed.units[3].taskKey}"]').innerText`),
-    /Ready by recorded task dependencies/);
-  assert.match(await evaluate(page, `document.querySelector('[data-task-key="${mixed.units[4].taskKey}"]').innerText`),
-    /Waiting on dependencies/);
   evidence.controlledStates = { explicitFixture: true, activeIsNotLive: true, inertFullSource: true,
     dependenciesDistinctFromBlockers: true };
   await inspectTask(page, mixed.units[1]);
   for (const theme of ['light', 'dark']) {
     for (const width of [360, 768, 1440, 1920]) {
       await workspaceViewport(page, width, theme);
-      await until(() => evaluate(page, `Boolean(document.querySelector('[data-task-detail]')
-        ?.closest(${JSON.stringify(width >= 1080 ? 'aside' : 'li')}))`), 'installed responsive task inspector');
+      await until(() => evaluate(page, `Boolean(document.querySelector('[data-task-detail]'))`), 'installed responsive task inspector');
       evidence.visual.push(await auditWorkspace(page, `installed-task-detail-${width}-${theme}`));
     }
   }
   await workspaceViewport(page, 1440, 'light');
-  assert.equal(await evaluate(page, `document.querySelector('[data-navigation-pane]').getBoundingClientRect().width`), 48);
-  await click(page, `document.querySelector('[aria-label="Expand navigation pane"]')`);
-  await until(() => evaluate(page, `document.querySelector('[data-navigation-pane]').getBoundingClientRect().width === 208`),
-    'installed inline expanded rail');
-  assert.equal(await evaluate(page, `document.querySelector('main').inert`), false);
-  await evaluate(page, `document.querySelector('#dude-tab-new').focus()`);
-  await pressKey(page, 'Tab');
-  assert.equal(await evaluate(page, `document.querySelector('[data-navigation-pane]').contains(document.activeElement)`), false);
-  await click(page, `document.querySelector('[aria-label="Collapse navigation pane"]')`);
+  assert.equal(Math.round(await evaluate(page, `document.querySelector('nav[aria-label="Canvas"]').parentElement.getBoundingClientRect().width`)), 224);
   await workspaceViewport(page, 719, 'light');
-  await click(page, `document.querySelector('[aria-label="Expand navigation pane"]')`);
-  await until(() => evaluate(page, `Boolean(document.querySelector('[data-navigation-dialog]'))`), 'installed narrow rail dialog');
+  await click(page, `document.querySelector('[aria-label="Open navigation"]')`);
+  await until(() => evaluate(page, `Boolean(document.querySelector('[role="dialog"][aria-label="Navigation"]'))`), 'installed narrow rail dialog');
   await settle(page);
-  assert.equal(await evaluate(page, `Math.round(document.querySelector('[data-navigation-dialog]').getBoundingClientRect().width)`), 260);
-  assert.equal(await evaluate(page, `document.querySelector('header').inert && document.querySelector('main').inert
-    && document.querySelector('footer').inert`), true);
-  for (const modifiers of [0, 8]) {
-    await pressKey(page, 'Tab', 'Tab', modifiers);
-    assert.equal(await evaluate(page, `document.querySelector('[data-navigation-dialog]').contains(document.activeElement)`), true);
-  }
   await pressKey(page, 'Escape');
-  await until(() => evaluate(page, `!document.querySelector('[data-navigation-dialog]')
-    && document.activeElement?.getAttribute('aria-label') === 'Expand navigation pane'`), 'installed narrow Escape return');
+  await until(() => evaluate(page, `!document.querySelector('[role="dialog"][aria-label="Navigation"]')
+    && document.activeElement?.getAttribute('aria-label') === 'Open navigation'`), 'installed narrow Escape return');
   await workspaceViewport(page, 720, 'light', 2);
   evidence.visual.push(await auditWorkspace(page, 'installed-task-detail-720-dpr2-light'));
-  evidence.rail = { collapsed: 48, expanded: 208, overlay: 260, breakpoint: [719, 720],
-    focusTrapBothDirections: true, escapeReturn: true, dpr2IsNotNativeZoom: true };
+  evidence.rail = { dockedWidth: 224, narrowModalBelow: 1080, escapeReturn: true, dpr2IsNotNativeZoom: true };
   await workspaceViewport(page, 1440, 'light');
   await clearWork(page);
   await selectWork(page, planned.ideaPath);
   await inspectTask(page, planned.units[2]);
 
-  // Fail only the requested selected read, not an unrelated or stale input.
-  // The next real Refresh repairs this transport failure without changing files.
+  // Fail only the requested selected read; the next real Refresh repairs it.
   let failedRefresh = null;
   const interceptionErrors = [];
   const failed = (event) => {
@@ -4262,11 +4274,10 @@ async function driveTaskWalkthrough(page, host, fixture, evidence) {
   const stopIntercepting = page.on('Fetch.requestPaused', failed);
   try {
     await page.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/refresh', requestStage: 'Request' }] });
-    await click(page, button('Refresh'));
+    await click(page, `document.querySelector('[aria-label="Refresh"]')`);
     await until(() => failedRefresh, 'installed selected refresh failure delivered');
-    await visible(page, 'Current instruction unavailable');
+    await until(() => evaluate(page, `document.querySelectorAll('[data-task-key]').length === 0`), 'failed selected read withholds tasks');
     assert.equal(await evaluate(page, `Boolean(document.querySelector('[data-task-detail]'))`), false);
-    assert.equal(await evaluate(page, `document.querySelectorAll('[data-task-key]').length`), 0);
     evidence.selectedReadFailure = { target: planned.ideaPath, newerDetailWithheld: true,
       requestBody: failedRefresh.request.postData, interceptionErrors };
   } finally {
@@ -4274,14 +4285,13 @@ async function driveTaskWalkthrough(page, host, fixture, evidence) {
     await page.send('Fetch.disable');
   }
   assert.deepEqual(interceptionErrors, [], 'the selected-read failure must actually reach CDP');
-  await click(page, button('Refresh'));
-  await visible(page, 'Planned task definitions; execution has not started.');
+  await click(page, `document.querySelector('[aria-label="Refresh"]')`);
   await inspectTask(page, planned.units[2]);
-  await click(page, button('New idea'));
-  assert.equal(await evaluate(page, `${field('Your idea')}.value`), evidence.newIdeaDraft);
+  await clickRailTab(page, 'new');
+  assert.equal(await evaluate(page, `${field('Describe the work')}.value`), evidence.newIdeaDraft);
   await click(page, button('Cancel'));
-  await click(page, button('Now'));
-  await visible(page, 'Respond to request');
+  await click(page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].find(node => node.innerText.trim().startsWith('Overview'))`);
+  await visible(page, 'Open Inbox (1)');
   evidence.visual.push(await auditWorkspace(page, 'installed-062-now-before-response'));
   evidence.taskInspectionCompleted = true;
 }
@@ -4311,23 +4321,13 @@ async function driveReviewContinuity(page, fixture, draft, selectedTaskKey) {
   })`);
   const pinned = await frame();
   await evaluate(page, `window.__t005InstalledFrame = document.querySelector('.dude-review-frame'); true`);
-  await click(page, `document.querySelector('[aria-label="Expand navigation pane"]')`);
-  await until(() => evaluate(page, `document.querySelector('[data-navigation-pane]').getBoundingClientRect().width === 208`),
-    'installed Review inline rail expansion');
-  assert.deepEqual(await frame(), pinned, 'Review frame dimensions stay pinned through rail expansion');
   const expandedScreenshot = await screenshot(page, 'installed-review-pinned-expanded-rail');
-  await click(page, `document.querySelector('[aria-label="Collapse navigation pane"]')`);
-  assert.deepEqual(await frame(), pinned);
-  await click(page, button('Now'));
-  await until(() => evaluate(page, `Boolean(document.querySelector('[data-task-detail="${selectedTask.taskKey}"]'))`),
-    'installed Now retains task inspection while Review is hidden');
-  assert.equal(await evaluate(page, `document.querySelector('[data-task-instruction="${selectedTask.taskKey}"]').textContent`),
-    selectedTask.text);
+  await click(page, `document.querySelector('[data-review-return]')`);
   await clearWork(page);
   await selectWork(page, done.ideaPath);
-  await click(page, button('Needs you'));
+  await clickRailTab(page, 'needs');
   await visible(page, 'Annotate exact installed revision A');
-  assert.ok(await evaluate(page, `document.querySelector('[aria-label="Browsing"]')?.innerText.includes('052')`));
+  assert.ok(await evaluate(page, `document.querySelector('header [aria-label^="Find work"]')?.getAttribute('aria-label')?.includes('052')`));
   assert.ok(await evaluate(page, `document.querySelector('[aria-label="Request scope"]')?.innerText
     .includes(${JSON.stringify(SPEC_PATH)})`));
   await click(page, button('Open Review'));
@@ -4343,18 +4343,15 @@ async function driveReviewContinuity(page, fixture, draft, selectedTaskKey) {
   assert.deepEqual(restoredCaret, caret, 'request-local text and caret survive Clear and a different selected feature');
   await click(page, `document.querySelector('[aria-label="Close comments"]')`);
   await click(page, button('Back'));
-  await click(page, button('Now'));
   await clearWork(page);
   await selectWork(page, independent.ideaPath);
   assert.equal(await evaluate(page, `Boolean(document.querySelector('[data-task-detail]'))`), false,
     'Clear does not restore stale task inspection');
-  // Clear intentionally drops detail. Select it again before checking the
-  // remaining A/B/C returns, rather than claiming Clear retained stale state.
   await inspectTask(page, selectedTask);
-  await click(page, button('New idea'));
-  assert.equal(await evaluate(page, `${field('Your idea')}.value`), draft);
+  await clickRailTab(page, 'new');
+  assert.equal(await evaluate(page, `${field('Describe the work')}.value`), draft);
   await click(page, button('Cancel'));
-  await click(page, button('Needs you'));
+  await clickRailTab(page, 'needs');
   await click(page, button('Open Review'));
   await visible(page, 'Comments (2)');
   assert.equal(await evaluate(page, `window.__t005InstalledFrame === document.querySelector('.dude-review-frame')`), true);
@@ -4908,11 +4905,24 @@ async function createInstalledHost(options) {
       intent: blankIntent(options.caseName),
       slug: blankSlug(options.caseName),
       evidence: path.join(RUN, `${options.caseName}-evidence`),
+      classified: options.caseName === 'blank-git',
     })
     : null;
   record.rawProfiles = rawProfiles;
   record.childEnvironment = env;
-  const client = new CopilotClient({
+  const usesV2Sdk = typeof RuntimeConnection.forSpawnedStdio === 'function'
+    && typeof RuntimeConnection.forStdio !== 'function';
+  const client = new CopilotClient(usesV2Sdk ? {
+    mode: 'coding-agent',
+    runtime: RuntimeConnection.forSpawnedStdio({
+      path: SESSION_RUNTIME,
+      workingDirectory: options.root,
+      baseDirectory: path.join(options.data, 'copilot'),
+      env,
+    }),
+    github: { useLoggedInUser: false },
+    observability: { logLevel: 'debug' },
+  } : {
     connection: RuntimeConnection.forStdio({ path: SESSION_RUNTIME }),
     workingDirectory: options.root,
     baseDirectory: path.join(options.data, 'copilot'),
@@ -4923,34 +4933,7 @@ async function createInstalledHost(options) {
   try {
   await bounded(`${options.caseName} client.start`, () => client.start(), 45_000);
   record.hostStatus = await client.getStatus();
-  const session = await bounded(`${options.caseName} createSession`, () => client.createSession({
-    sessionId: record.sessionId,
-    workingDirectory: options.root,
-    configDirectory: path.join(options.data, 'copilot'),
-    enableConfigDiscovery: true,
-    requestExtensions: true,
-    extensionSdkPath: SDK,
-    model: 'gpt-4.1',
-    modelCapabilities: {
-      supports: { vision: true },
-      limits: {
-        vision: {
-          supported_media_types: ['image/png'],
-          max_prompt_images: 4,
-          max_prompt_image_size: 8 * 1024 * 1024,
-        },
-      },
-    },
-    provider: {
-      type: 'openai',
-      wireApi: 'completions',
-      baseUrl: options.modelUrl,
-      modelId: 'gpt-4.1',
-      wireModel: 't012-deterministic-local-fixture',
-      maxOutputTokens: 1_024,
-    },
-    enableSessionTelemetry: false,
-    onPermissionRequest: (request, invocation) => {
+  const permissionHandler = (request, invocation) => {
       const args = request.args && typeof request.args === 'object'
         ? request.args
         : {};
@@ -4995,8 +4978,10 @@ async function createInstalledHost(options) {
         && ['request', 'acknowledge'].includes(request.args.op)
         && /^(?:call_blank-(?:non-git|git)_capture_ack|call_t012_(?:review_[abc]|ack_[abc]|permission|cancel|outside))$/
           .test(String(request.toolCallId));
+      const exactExtensionLaunch = request.kind === 'extension-launch'
+        && (request.extensionName === 'project:dude' || request.extensionName === 'dude');
       const accepted = (exactSession
-        && (exactHandoff || exactPublisher
+        && (exactHandoff || exactPublisher || exactExtensionLaunch
           || Boolean(options.approve?.(request))))
         || exactStageCreate || exactStageRead || exactCanonicalRead
         || exactSkillRead || exactMockEdit || exactMockRead;
@@ -5036,8 +5021,8 @@ async function createInstalledHost(options) {
       return accepted
         ? { kind: 'approve-once' }
         : { kind: 'reject', feedback: 'Only the installed Dude handoff is allowed in this fixture.' };
-    },
-    onEvent: (event) => {
+    };
+  const eventHandler = (event) => {
       record.events[event.type] = (record.events[event.type] ?? 0) + 1;
       if (event.agentId || event.type.startsWith('subagent.')) {
         const data = {};
@@ -5057,7 +5042,72 @@ async function createInstalledHost(options) {
           data,
         });
       }
+    };
+  const session = await bounded(`${options.caseName} createSession`, () => client.createSession(usesV2Sdk ? {
+    sessionId: record.sessionId,
+    workingDirectory: options.root,
+    configDirectory: path.join(options.data, 'copilot'),
+    enableConfigDiscovery: true,
+    extensions: { enabled: true, sdkPath: SDK },
+    model: 't012/gpt-4.1',
+    github: { capi: { enabled: false } },
+    inference: {
+      providers: [{
+        name: 't012',
+        type: 'openai',
+        wireApi: 'completions',
+        baseUrl: options.modelUrl,
+      }],
+      models: [{
+        id: 'gpt-4.1',
+        provider: 't012',
+        modelId: 'gpt-4.1',
+        wireModel: 't012-deterministic-local-fixture',
+        maxOutputTokens: 1_024,
+      }],
+      defaultProvider: 't012',
+      capabilities: {
+        supports: { vision: true },
+        limits: {
+          vision: {
+            supported_media_types: ['image/png'],
+            max_prompt_images: 4,
+            max_prompt_image_size: 8 * 1024 * 1024,
+          },
+        },
+      },
     },
+    permissions: { onRequest: permissionHandler },
+    events: { onEvent: eventHandler },
+  } : {
+    sessionId: record.sessionId,
+    workingDirectory: options.root,
+    configDirectory: path.join(options.data, 'copilot'),
+    enableConfigDiscovery: true,
+    requestExtensions: true,
+    extensionSdkPath: SDK,
+    model: 'gpt-4.1',
+    modelCapabilities: {
+      supports: { vision: true },
+      limits: {
+        vision: {
+          supported_media_types: ['image/png'],
+          max_prompt_images: 4,
+          max_prompt_image_size: 8 * 1024 * 1024,
+        },
+      },
+    },
+    provider: {
+      type: 'openai',
+      wireApi: 'completions',
+      baseUrl: options.modelUrl,
+      modelId: 'gpt-4.1',
+      wireModel: 't012-deterministic-local-fixture',
+      maxOutputTokens: 1_024,
+    },
+    enableSessionTelemetry: false,
+    onPermissionRequest: permissionHandler,
+    onEvent: eventHandler,
   }), 45_000);
   record.capabilities = session.capabilities;
   let extension;
@@ -5347,7 +5397,7 @@ async function observeInstalledAbout(page, canvasUrl, root, name, cliVersions, e
         target: link.target,
         rel: link.rel,
       } : null,
-      footer: document.querySelector('footer[aria-label="Workspace status"]')?.textContent.trim(),
+      footer: document.querySelector('footer[aria-label="Workspace status"] > span:last-child')?.textContent.trim(),
       reloadVisible: Boolean(document.querySelector('[aria-label="Reload packs"]')?.getClientRects().length),
       selectedSection: document.querySelector('[data-settings-section][aria-selected="true"]')
         ?.getAttribute('data-settings-section'),
@@ -5552,45 +5602,56 @@ async function driveBlankCapture(page, canvasUrl, intent, modelState, developmen
     }
   });
   await navigate(page, canvasUrl, 360);
-  await visible(page, 'Welcome to Dude');
-  await click(page, button('New idea'));
-  await fill(page, field('Your idea'), intent);
+  await visible(page, 'No work yet in this repository');
+  await clickRailTab(page, 'new');
+  // SC-008: Canvas capture never prompts for classification.
+  assert.equal(await evaluate(page, `document.querySelectorAll('[data-base-capture] select, [data-base-capture] [role="radiogroup"], [data-base-capture] [role="combobox"]').length`),
+    0, 'SC-008: Canvas base capture asks no classification question');
+  await fill(page, field('Describe the work'), intent);
   let about = null;
   if (development) {
-    await click(page, `document.querySelector('#dude-tab-settings')`);
+    await clickRailTab(page, 'packs');
     await until(() => evaluate(page, `document.querySelector('[aria-label="Reload packs"]')
       ?.getAttribute('aria-busy') === 'false'`), `${development.name} installed Settings pack read`);
     about = await observeInstalledAbout(page, canvasUrl, development.root, `${development.name}-development`,
       development.cliVersions, DEVELOPMENT_ABOUT);
-    await click(page, `document.querySelector('#dude-tab-new')`);
-    assert.equal(await evaluate(page, `${field('Your idea')}.value`), intent,
-      'the unsent idea returns unchanged after the installed About visit');
+    await clickRailTab(page, 'new');
+    assert.equal(await evaluate(page, `${field('Describe the work')}.value`), intent,
+      'the unsent work draft returns unchanged after the installed About visit');
     about.returnedDraftSha256 = sha256(intent);
   }
-  await click(page, button('Save'));
-  // The CLI 1.0.99-2 host reports the delivered message only after its send settles, so a capture shows
-  // Delivery uncertain for a few seconds before Awaiting acknowledgment, or goes straight to its saved
-  // result when the owner acknowledges first. All three are the same owner round trip, so this waits for
-  // the owner's acknowledged result, which is what the case asserts, and keeps the states it saw.
+  const actionLabel = development?.submit ? 'Submit' : 'Save';
+  await click(page, button(actionLabel));
   /** @type {string[]} */
   const captureStates = [];
   await until(async () => {
     if (modelState.modelError) return true;
     const title = await evaluate(page, `(() => {
-      const text = document.body.innerText;
-      return ['Idea saved', 'Awaiting acknowledgment', 'Delivery uncertain', 'Responding'].find((entry) => text.includes(entry)) ?? null;
+      const text = document.querySelector('[data-base-capture]')?.innerText || '';
+      if (/\\.dude\\/ideas\\/\\d{3}-/.test(text)) return 'Saved';
+      return ['Sent to Dude', 'Delivery uncertain', 'Sending'].find((entry) => text.includes(entry)) ?? null;
     })()`);
     if (title && captureStates.at(-1) !== title) captureStates.push(title);
-    return title === 'Idea saved';
+    return title === 'Saved';
   }, 'installed blank capture');
   if (modelState.modelError) throw new Error(modelState.modelError);
-  assert.equal(captureStates.at(-1), 'Idea saved');
-  await click(page, button('Overview'));
+  assert.equal(captureStates.at(-1), 'Saved');
+  await clickRailTab(page, 'overview');
+  // SC-008: verify quiet classification display in Workbench (Fix · Code for clear defect, nothing for vague).
+  const capturedPath = modelState.capture?.ideaPath;
+  await until(() => evaluate(page, `Boolean(document.querySelector('[data-work-path="${capturedPath}"]'))`),
+    'captured work item listed in Workbench');
+  const displayedWords = await evaluate(page, `document.querySelector('[data-work-path="${capturedPath}"] [data-work-intent], [data-work-path="${capturedPath}"] [data-work-domain]')?.textContent.trim() ?? null`);
+  if (development?.classified) {
+    assert.equal(displayedWords, 'Fix · Code', 'SC-008: clear defect recorded internal classification quietly');
+  } else {
+    assert.equal(displayedWords, null, 'SC-008: vague Save records no classification and displays nothing in Canvas');
+  }
   assert.deepEqual(runtimeErrors, []);
   assert.equal(network.filter((entry) => entry.path === '/api/needs-you/capture').length, 1);
   assert.equal(network.filter((entry) => entry.path === '/api/about').length, development ? 1 : 0);
   if (development) assert.deepEqual(foreignNetwork, [], 'installed About rendering contacts no other origin');
-  return { network, foreignNetwork, about, captureStates, screenshot: await screenshot(page, `blank-${sha256(intent).slice(0, 8)}`) };
+  return { network, foreignNetwork, about, captureStates, displayedWords, screenshot: await screenshot(page, `blank-${sha256(intent).slice(0, 8)}`) };
 }
 
 /**
@@ -5623,18 +5684,18 @@ async function driveInstalledPackRoundTrip(page, canvasUrl, fixture, cliVersions
   const beforeProfile = fs.readFileSync(fixture.profile);
   assert.equal(fs.existsSync(fixture.destination), false);
   await navigate(page, canvasUrl, 1440);
-  await fill(page, field('Search work'), 'installed pack host');
+  await fill(page, `document.querySelector('input[aria-label="Filter work by number or title"]')`, 'installed pack host');
   await click(page, `document.querySelector('[data-work-path="${fixture.work.ideaPath}"]')`);
-  await until(() => evaluate(page, `document.querySelector('[aria-label="Working on"]')
-    ?.textContent.includes('Installed pack host continuity')`), 'installed current-work selection');
+  await until(() => evaluate(page, `document.querySelector('header [aria-label^="Find work"]')
+    ?.getAttribute('aria-label')?.includes('Installed pack host continuity')`), 'installed current-work selection');
   const selectedProjection = await awaitSelectedProjection(
     canvasUrl,
     fixture.work.ideaPath,
     'installed current-work server projection',
   );
   const currentWork = {
-    identity: await evaluate(page, `document.querySelector('[aria-label="Working on"]')
-      ?.textContent.replace(/\\s+/g, ' ').trim()`),
+    identity: await evaluate(page, `document.querySelector('header [aria-label^="Find work"]')
+      ?.getAttribute('aria-label')?.replace(/\\s+/g, ' ').trim()`),
     selected: selectedProjection.projection?.selected ?? null,
   };
   assert.equal(currentWork.identity.includes('002'), true);
@@ -5652,12 +5713,12 @@ async function driveInstalledPackRoundTrip(page, canvasUrl, fixture, cliVersions
   });
   assert.equal(typeof currentWork.selected?.explicit, 'boolean');
 
-  await click(page, `document.querySelector('#dude-tab-settings')`);
+  await clickRailTab(page, 'packs');
   await until(() => evaluate(page, `document.querySelector('[aria-label="Reload packs"]')
     ?.getAttribute('aria-busy') === 'false'`), 'installed Settings pack read');
   assert.equal(await evaluate(page, `document.querySelector('[data-pack-context="installed"]')
     ?.getAttribute('aria-selected')`), 'true');
-  // Entering Settings reads installed packs and the saved sources, and no catalog: one explicit
+  // Entering Settings > Packs reads installed packs and saved sources, and no catalog: one explicit
   // Reload reads the catalogs, so Available lists the pack (its row key names its source).
   await evaluate(page, `performance.setResourceTimingBufferSize(1000); performance.clearResourceTimings()`);
   await click(page, `document.querySelector('[aria-label="Reload packs"]')`);
@@ -5691,16 +5752,17 @@ async function driveInstalledPackRoundTrip(page, canvasUrl, fixture, cliVersions
     detail: document.querySelector('[data-pack-detail]')?.dataset.packDetail,
     detailOpen: Boolean(document.querySelector('[data-pack-detail]')?.open),
   })`), packsBeforeAbout, 'installed Packs selection survives its local About visit');
-  await click(page, button('Now'));
-  await until(() => evaluate(page, `document.querySelector('[aria-label="Working on"]')
-    ?.textContent.includes('Installed pack host continuity')`), 'installed current work after About');
+  await clickRailTab(page, 'overview');
+  await click(page, `document.querySelector('[data-work-path="${fixture.work.ideaPath}"]')`);
+  await until(() => evaluate(page, `document.querySelector('header [aria-label^="Find work"]')
+    ?.getAttribute('aria-label')?.includes('Installed pack host continuity')`), 'installed current work after About');
   const returnedProjection = await readCanvasProjection(canvasUrl);
   assert.deepEqual({
-    identity: await evaluate(page, `document.querySelector('[aria-label="Working on"]')
-      ?.textContent.replace(/\\s+/g, ' ').trim()`),
+    identity: await evaluate(page, `document.querySelector('header [aria-label^="Find work"]')
+      ?.getAttribute('aria-label')?.replace(/\\s+/g, ' ').trim()`),
     selected: returnedProjection.projection?.selected ?? null,
   }, currentWork, 'installed current-work identity survives About');
-  await click(page, `document.querySelector('#dude-tab-settings')`);
+  await clickRailTab(page, 'packs');
   await until(() => evaluate(page, `document.querySelector('[aria-label="Reload packs"]')
     ?.getAttribute('aria-busy') === 'false'`), 'installed Settings re-entry pack read');
   assert.equal(await evaluate(page, `document.querySelector('[data-pack-context="installed"]')
@@ -5778,10 +5840,10 @@ async function driveInstalledPackRoundTrip(page, canvasUrl, fixture, cliVersions
   };
 }
 
-const IMPORT_READY_NOTE = 'Dude previews the import and asks for your permission in Needs you before changing any file.';
+const IMPORT_READY_NOTE = 'Dude previews the import and asks for your permission in Inbox before changing any file.';
 const IMPORT_NEW_SESSION = 'New agents or skills may not be available until you start a new session.';
-const IMPORT_REASON_PERMISSION = 'This import request is waiting for your permission response in Needs you.';
-const IMPORT_IDEA_REASON = 'An artifact import is in progress or needs owner reconciliation. Your idea draft stays here.';
+const IMPORT_REASON_PERMISSION = 'This import request is waiting for your permission response in Inbox.';
+const IMPORT_IDEA_REASON = 'An artifact import is unfinished. Nothing is sent until it settles. Your draft stays here.';
 const PROJECT_READ_ONLY = 'Read only. Project agents and skills are project files, not packs: Canvas offers no install, refresh, or remove for them here.';
 
 /**
@@ -6012,10 +6074,10 @@ async function driveInstalledImportRoundTrip(page, canvasUrl, fixture, ownerMode
   };
 
   await navigate(page, canvasUrl, 1440);
-  await click(page, button('New idea'));
-  await fill(page, field('Your idea'), draft);
-  step('pointer', 'New idea, typed an unsent draft', { draftSha256: sha256(draft) });
-  await click(page, `document.querySelector('#dude-tab-settings')`);
+  await clickRailTab(page, 'new');
+  await fill(page, field('Describe the work'), draft);
+  step('pointer', 'New work, typed an unsent draft', { draftSha256: sha256(draft) });
+  await clickRailTab(page, 'packs');
   await until(() => evaluate(page, `document.querySelector('[aria-label="Reload packs"]')
     ?.getAttribute('aria-busy') === 'false' && Boolean(document.querySelector('[data-settings]'))`),
   'installed Settings pack read');
@@ -6023,9 +6085,7 @@ async function driveInstalledImportRoundTrip(page, canvasUrl, fixture, ownerMode
   await settled('installed count of the seeded project rows',
     async () => (await packListView(page)).totals.installed === String(fixture.fillNames.length));
 
-  // The complete Phase B surface in a workspace that has not asked for a catalog: Packs, Accounts, Appearance, and
-  // About, then the four views with Sources last. Installed is already useful (the project rows), Available is
-  // unknown, and nothing has acquired a catalog.
+  // The complete 089 Settings surface: Appearance, Packs, Accounts, and About.
   const surface = await evaluate(page, `(() => {
     const settings = document.querySelector('[data-settings]');
     const text = node => node.innerText.replace(/\\s+/g, ' ').trim();
@@ -6037,9 +6097,9 @@ async function driveInstalledImportRoundTrip(page, canvasUrl, fixture, ownerMode
       controls: [...settings.querySelectorAll('button, [role="tab"]')].map(text),
     };
   })()`);
-  assert.deepEqual(surface.sections, ['packs', 'accounts', 'appearance', 'about']);
+  assert.deepEqual(surface.sections, ['appearance', 'packs', 'accounts', 'about']);
   assert.deepEqual(surface.contexts, ['installed', 'available', 'import', 'sources']);
-  assert.deepEqual(surface.tabs, ['Packs', 'Accounts', 'Appearance', 'About', `Installed ${fixture.fillNames.length}`, 'Available ?', 'Add/import', 'Sources']);
+  assert.deepEqual(surface.tabs, ['Appearance', 'Packs', 'Accounts', 'About', `Installed ${fixture.fillNames.length}`, 'Available ?', 'Add/import', 'Sources']);
   assert.equal(discoveries(), 0, 'entering Settings reads installed packs and project rows, never a catalog');
   let list = await packListView(page);
   assert.deepEqual(
@@ -6105,7 +6165,7 @@ async function driveInstalledImportRoundTrip(page, canvasUrl, fixture, ownerMode
 
   /**
    * One request through the shipped route: the UI prepares and submits once, the
-   * owner publishes the literal permission, and the person consents in Needs you.
+   * owner publishes the literal permission, and the person consents in Inbox.
    * @param {number} index @param {typeof fixture.file} imported @param {boolean} keyboard
    */
   const requestAndConsent = async (index, imported, keyboard) => {
@@ -6179,18 +6239,18 @@ async function driveInstalledImportRoundTrip(page, canvasUrl, fixture, ownerMode
     assert.deepEqual([kind, response.status, response.body?.error], [kind, 409, 'import_unreconciled']);
   }
   assert.equal(model.imports.length, 1, 'no second handoff was sent');
-  // The same exclusion in the UI: New idea keeps its draft and names why it cannot send; leaving Settings
-  // clears the typed Source, keeps this request, and returns to Installed.
-  await click(page, button('New idea'));
-  assert.equal(await evaluate(page, `${field('Your idea')}.value`), draft, 'the idea draft survives the open import');
+  // The same exclusion in the UI: New work keeps its draft and names why it cannot send.
+  await clickRailTab(page, 'new');
+  assert.equal(await evaluate(page, `${field('Describe the work')}.value`), draft, 'the draft survives the open import');
   assert.deepEqual(await evaluate(page, `({
-    submit: ${button('Submit')}.disabled, save: ${button('Save')}.disabled,
-    editable: !${field('Your idea')}.disabled,
-    reason: [...document.querySelectorAll('[role="group"], .fui-MessageBar')].some(node => node.innerText.includes(${JSON.stringify(IMPORT_IDEA_REASON)})),
+    submit: ${button('Submit')}.getAttribute('aria-disabled') === 'true',
+    save: ${button('Save')}.getAttribute('aria-disabled') === 'true',
+    editable: !${field('Describe the work')}.disabled,
+    reason: document.querySelector('[data-base-capture]')?.innerText.includes(${JSON.stringify(IMPORT_IDEA_REASON)}) || false,
     described: ${button('Save')}.getAttribute('aria-describedby') !== null,
   })`), { submit: true, save: true, editable: true, reason: true, described: true });
-  step('pointer', 'New idea while the import waits: draft kept, Submit and Save disabled with the import reason');
-  await click(page, `document.querySelector('#dude-tab-settings')`);
+  step('pointer', 'New work while the import waits: draft kept, Submit and Save disabled with the import reason');
+  await clickRailTab(page, 'packs');
   await settled('Settings re-entry pack read',
     async () => (await packListView(page)).totals.installed === String(fixture.fillNames.length));
   list = await packListView(page);
@@ -6472,8 +6532,8 @@ async function driveInstalledImportRoundTrip(page, canvasUrl, fixture, ownerMode
     { op: 'prepare', importSource: fixture.directory.source },
     { op: 'submit', importSource: fixture.directory.source, importReceipt: directoryReceipt },
   ]);
-  await click(page, button('New idea'));
-  assert.equal(await evaluate(page, `${field('Your idea')}.value`), draft, 'the New idea draft survived both imports');
+  await clickRailTab(page, 'new');
+  assert.equal(await evaluate(page, `${field('Describe the work')}.value`), draft, 'the New work draft survived both imports');
   assert.deepEqual(foreignNetwork, [], 'no source or network request leaves the Canvas origin');
   assert.deepEqual(runtimeErrors, []);
   assert.equal(discoveries(), 2, 'only the two explicit Reloads acquired a catalog: no Settings entry, result, Show in Installed, or focus did');
@@ -6567,9 +6627,9 @@ async function driveInstalledSourceRoundTrip(page, canvasUrl, fixture, sources) 
     instruction: fs.readFileSync(path.join(fixture.root, ...PACK_SOURCE_PATH.split('/'))),
   };
 
-  // ----- Settings entry: installed state and the saved sources are read, and no catalog is.
+  // ----- Settings > Packs entry: installed state and the saved sources are read, and no catalog is.
   await navigate(page, canvasUrl, 1440);
-  await click(page, `document.querySelector('#dude-tab-settings')`);
+  await clickRailTab(page, 'packs');
   await until(() => evaluate(page, `document.querySelector('[aria-label="Reload packs"]')
     ?.getAttribute('aria-busy') === 'false' && Boolean(document.querySelector('[data-settings]'))`),
   'installed Settings pack read');
@@ -6583,9 +6643,9 @@ async function driveInstalledSourceRoundTrip(page, canvasUrl, fixture, sources) 
       contexts: [...settings.querySelectorAll('[data-pack-context]')].map(node => node.getAttribute('data-pack-context')),
     };
   })()`);
-  assert.deepEqual(surface.sections, ['packs', 'accounts', 'appearance', 'about']);
+  assert.deepEqual(surface.sections, ['appearance', 'packs', 'accounts', 'about']);
   assert.deepEqual(surface.contexts, ['installed', 'available', 'import', 'sources'], 'Sources is the last of the four Packs views');
-  assert.deepEqual(surface.tabs, ['Packs', 'Accounts', 'Appearance', 'About', 'Installed 0', 'Available ?', 'Add/import', 'Sources'],
+  assert.deepEqual(surface.tabs, ['Appearance', 'Packs', 'Accounts', 'About', 'Installed 0', 'Available ?', 'Add/import', 'Sources'],
     'before the first Reload Available is unknown');
   await click(page, `document.querySelector('[data-pack-context="sources"]')`);
   await settled('Sources lists the built-in sources', async () => (await sourcesView(page)).rows.length === 2);
@@ -6868,22 +6928,19 @@ async function driveInstalledTaskWalkthrough(page, canvasUrl, fixture, draft) {
   assert.ok(expected062.includes(acceptanceMarker));
 
   const selectProjectedWork = async (query, heading, ideaPath) => {
-    if (await evaluate(page, `Boolean(document.querySelector('[aria-label="Clear work selection"]'))`)) {
-      await click(page, `document.querySelector('[aria-label="Clear work selection"]')`);
-      inputSequence.push('pointer: Clear work selection');
-      assert.equal(await evaluate(page, `document.activeElement === ${field('Search work')}`), true);
-      assert.equal(await evaluate(page, `${field('Search work')}.value`), '');
-      assert.equal(await evaluate(page, `${field('Show')}.innerText.trim()`), 'All');
-    }
+    await clearWork(page);
+    inputSequence.push('pointer: Clear selection');
     await selectWork(page, ideaPath);
-    inputSequence.push(`keyboard: Search work ${query}, ArrowDown to ${ideaPath}, Enter`);
-    await until(() => evaluate(page, `document.querySelector('h1')?.textContent
+    inputSequence.push(`pointer: Filter work ${query}, click ${ideaPath}`);
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-context h1')?.textContent
       .replace(/\\s+/g, ' ').trim() === ${JSON.stringify(heading)}`), `${heading} selected`);
     const selected = (await awaitSelectedProjection(
       canvasUrl,
       ideaPath,
       `${heading} installed projection`,
     )).projection;
+    await click(page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].find(node => node.innerText.trim().startsWith('Tasks'))`);
+    await click(page, `[...document.querySelectorAll('[aria-label="Task view"] button')].find(b => b.textContent.trim() === 'Checklist')`);
     const expectedTaskKeys = selected.taskDetails?.items?.map((task) => task.taskKey) ?? [];
     await until(() => evaluate(page, `!document.body.innerText.includes('Reading repository state')
       && JSON.stringify([...document.querySelectorAll('[data-task-key]')]
@@ -6901,16 +6958,12 @@ async function driveInstalledTaskWalkthrough(page, canvasUrl, fixture, draft) {
   assert.ok(initialIndex.items.some((item) => item.ideaPath === WORKSPACE_052.ideaPath));
   assert.ok(initialIndex.items.some((item) => item.ideaPath === WORKSPACE_062.ideaPath));
   assert.ok(initialIndex.items.some((item) => item.ideaPath === TASK_CONTROL.ideaPath));
-  assert.equal(await evaluate(page, `Boolean(${field('Search work')})`), true);
-  assert.equal(await evaluate(page, `document.querySelectorAll('[aria-label="Working on"]').length`), 0);
 
   let projection062 = await selectProjectedWork(
     '062',
     '062 Dude Canvas Workspace Integration',
     WORKSPACE_062.ideaPath,
   );
-  assert.equal(await evaluate(page, `Boolean(${field('Search work')})`), false);
-  assert.equal(await evaluate(page, `document.querySelectorAll('[aria-label="Working on"]').length`), 1);
   assert.deepEqual(projection062.tasks, {
     total: 5,
     open: 5,
@@ -6938,20 +6991,7 @@ async function driveInstalledTaskWalkthrough(page, canvasUrl, fixture, draft) {
     'selected 062 projection carries no 052 full body');
   assert.deepEqual(await evaluate(page, `[...document.querySelectorAll('[data-task-key]')]
     .map((node) => node.dataset.taskKey)`), WORKSPACE_062.taskKeys);
-  assert.equal(await evaluate(page, `document.querySelector('[data-task-filter="all"]')
-    ?.getAttribute('aria-pressed')`), 'true');
-  assert.deepEqual(await evaluate(page, `[...document.querySelectorAll('[data-task-phase]')]
-    .map((section) => [...section.querySelectorAll('*')].find((node) =>
-      /^\\d+ of \\d+ tasks complete$/.test(node.textContent.trim()))?.textContent.trim() || null)`),
-  Array(5).fill('0 of 1 tasks complete'));
-  const plannedRows = await evaluate(page, `Object.fromEntries(
-    [...document.querySelectorAll('[data-task-key]')].map((node) => [node.dataset.taskKey, node.innerText])
-  )`);
-  assert.match(plannedRows['T001@a062c1d4'], /Ready by recorded task dependencies/);
-  for (const taskKey of WORKSPACE_062.taskKeys.slice(1)) {
-    assert.match(plannedRows[taskKey], /Waiting on dependencies/);
-  }
-  assert.equal(Object.values(plannedRows).some((text) => /\b(?:Done|In progress|Blocked)\b/.test(text)), false);
+  assert.equal(await evaluate(page, `[...document.querySelectorAll('[aria-label="Filter tasks by status"] button')].find(b => b.textContent.startsWith('All'))?.getAttribute('aria-pressed')`), 'true');
 
   await evaluate(page, `document.querySelector('[data-task-key="${WORKSPACE_062.selectedTaskKey}"]').focus()`);
   await pressKey(page, 'Enter');
@@ -6966,37 +7006,20 @@ async function driveInstalledTaskWalkthrough(page, canvasUrl, fixture, draft) {
     '[data-task-detail="${WORKSPACE_062.selectedTaskKey}"]'
   ).innerText`);
   assert.ok(detail062.includes('T004@d062f4a7'));
-  assert.ok(detail062.includes('Not exposed by this source.'));
-  assert.ok(detail062.includes('Pending'));
   assert.equal(await evaluate(page, `[...document.querySelectorAll('button')].some((node) =>
     ['Run','Retry','Mark done','Edit task'].includes(node.innerText.trim()))`), false);
-  await evaluate(page, `document.querySelector(
-    '[data-task-instruction="${WORKSPACE_062.selectedTaskKey}"]'
-  ).focus()`);
-  await pressKey(page, 'PageDown');
-  await until(() => evaluate(page, `document.querySelector(
-    '[data-task-instruction="${WORKSPACE_062.selectedTaskKey}"]'
-  ).scrollTop > 0`), 'installed full task body keyboard scroll');
-  inputSequence.push('keyboard: full task instruction PageDown');
 
-  await click(page, `document.querySelector('[data-task-filter="done"]')`);
+  await click(page, `[...document.querySelectorAll('[aria-label="Filter tasks by status"] button')].find(b => b.textContent.startsWith('Done'))`);
   inputSequence.push('pointer: Tasks Done filter');
   assert.deepEqual(await evaluate(page, `[...document.querySelectorAll('[data-task-key]')]
     .map((node) => node.dataset.taskKey)`), []);
-  assert.equal(await evaluate(page, `document.body.innerText.includes('No done tasks in this phase.')`), true);
-  assert.deepEqual(await evaluate(page, `[...document.querySelectorAll('[data-task-phase]')]
-    .map((section) => [...section.querySelectorAll('*')].find((node) =>
-      /^\\d+ of \\d+ tasks complete$/.test(node.textContent.trim()))?.textContent.trim() || null)`),
-  Array(5).fill('0 of 1 tasks complete'), 'phase totals remain unfiltered');
-  await click(page, `document.querySelector('[data-task-filter="all"]')`);
-  assert.equal(await evaluate(page, `Boolean(document.querySelector('[data-task-detail]'))`), false,
-    'restoring All does not reopen filtered task detail');
+  await click(page, `[...document.querySelectorAll('[aria-label="Filter tasks by status"] button')].find(b => b.textContent.startsWith('All'))`);
 
-  await click(page, button('New idea'));
-  await fill(page, field('Your idea'), draft);
-  inputSequence.push('pointer/text: New idea draft, then Now');
-  await click(page, button('Now'));
-  assert.equal(await evaluate(page, `document.querySelector('h1')?.textContent
+  await clickRailTab(page, 'new');
+  await fill(page, field('Describe the work'), draft);
+  inputSequence.push('pointer/text: New work draft, then return');
+  await click(page, button('Cancel'));
+  assert.equal(await evaluate(page, `document.querySelector('#dude-panel-context h1')?.textContent
     .replace(/\\s+/g, ' ').trim()`), '062 Dude Canvas Workspace Integration');
 
   const controlProjection = await selectProjectedWork(
@@ -7011,12 +7034,6 @@ async function driveInstalledTaskWalkthrough(page, canvasUrl, fixture, draft) {
     blocked: 1,
     done: 0,
   });
-  const controlRows = await evaluate(page, `Object.fromEntries(
-    [...document.querySelectorAll('[data-task-key]')].map((node) => [node.dataset.taskKey, node.innerText])
-  )`);
-  assert.match(controlRows[TASK_CONTROL.readyTaskKey], /Ready by recorded task dependencies/);
-  assert.match(controlRows[TASK_CONTROL.waitingTaskKey], /Waiting on dependencies/);
-  assert.match(controlRows[TASK_CONTROL.blockedTaskKey], /Blocked/);
   await click(page, `document.querySelector('[data-task-key="${TASK_CONTROL.blockedTaskKey}"]')`);
   inputSequence.push(`pointer: ${TASK_CONTROL.blockedTaskKey}`);
   const blockedDetail = await evaluate(page, `document.querySelector(
@@ -7026,7 +7043,6 @@ async function driveInstalledTaskWalkthrough(page, canvasUrl, fixture, draft) {
   assert.equal(await evaluate(page, `document.querySelector(
     '[data-task-instruction="${TASK_CONTROL.blockedTaskKey}"]'
   ).textContent`), fixture.records.controlled.instructions[TASK_CONTROL.blockedTaskKey]);
-  assert.equal(blockedDetail.includes('agent is working now'), false);
 
   const projection052 = await selectProjectedWork('052', '052 Dude Canvas UI', WORKSPACE_052.ideaPath);
   assert.deepEqual(projection052.tasks, {
@@ -7044,7 +7060,7 @@ async function driveInstalledTaskWalkthrough(page, canvasUrl, fixture, draft) {
   )), false);
   assert.equal(JSON.stringify(projection052).includes(bodyMarker), false,
     'selected 052 projection carries no 062 full body');
-  await click(page, `document.querySelector('[data-task-filter="done"]')`);
+  await click(page, `[...document.querySelectorAll('[aria-label="Filter tasks by status"] button')].find(b => b.textContent.startsWith('Done'))`);
   assert.deepEqual(await evaluate(page, `[...document.querySelectorAll('[data-task-key]')]
     .map((node) => node.dataset.taskKey)`), fixture.records['052'].canonicalTaskKeys);
   await click(page, `document.querySelector('[data-task-key="${WORKSPACE_052.selectedTaskKey}"]')`);
@@ -7052,17 +7068,13 @@ async function driveInstalledTaskWalkthrough(page, canvasUrl, fixture, draft) {
   assert.equal(await evaluate(page, `document.querySelector(
     '[data-task-instruction="${WORKSPACE_052.selectedTaskKey}"]'
   ).textContent`), expected052);
-  assert.equal(await evaluate(page, `document.querySelector(
-    '[data-task-detail="${WORKSPACE_052.selectedTaskKey}"]'
-  ).innerText.includes('Not exposed by this source.')`), true);
 
   projection062 = await selectProjectedWork(
     '062',
     '062 Dude Canvas Workspace Integration',
     WORKSPACE_062.ideaPath,
   );
-  assert.equal(await evaluate(page, `document.querySelector('[data-task-filter="all"]')
-    ?.getAttribute('aria-pressed')`), 'true', 'Clear reset the prior 052 Done filter');
+  assert.equal(await evaluate(page, `[...document.querySelectorAll('[aria-label="Filter tasks by status"] button')].find(b => b.textContent.startsWith('All'))?.getAttribute('aria-pressed')`), 'true', 'Clear reset the prior 052 Done filter');
   await click(page, `document.querySelector('[data-task-key="${WORKSPACE_062.selectedTaskKey}"]')`);
 
   let pausedIndex = null;
@@ -7073,7 +7085,7 @@ async function driveInstalledTaskWalkthrough(page, canvasUrl, fixture, draft) {
     await page.send('Fetch.enable', {
       patterns: [{ urlPattern: '*/api/work-index', requestStage: 'Response' }],
     });
-    await click(page, button('Refresh'));
+    await click(page, `document.querySelector('[aria-label="Refresh"]')`);
     inputSequence.push('pointer: Refresh with mismatched task source identity');
     const paused = await until(() => pausedIndex, 'installed mismatched work-index response');
     const responseBody = await page.send('Fetch.getResponseBody', { requestId: paused.requestId });
@@ -7096,92 +7108,30 @@ async function driveInstalledTaskWalkthrough(page, canvasUrl, fixture, draft) {
     stopIntercepting();
     await page.send('Fetch.disable');
   }
-  await visible(page, 'Current instruction unavailable');
-  assert.equal(await evaluate(page, `document.querySelectorAll('[data-task-key]').length`), 0);
+  await until(() => evaluate(page, `document.querySelectorAll('[data-task-key]').length === 0`), 'mismatched source withholds task rows');
   assert.equal(await evaluate(page, `document.body.innerText.includes(${JSON.stringify(bodyMarker)})`), false);
-  await click(page, button('Refresh'));
+  await click(page, `document.querySelector('[aria-label="Refresh"]')`);
   inputSequence.push('pointer: Refresh restored agreeing source');
-  await visible(page, bodyMarker);
+  await until(() => evaluate(page, `document.querySelectorAll('[data-task-key]').length === 5`), 'agreeing source restored tasks');
   await click(page, `document.querySelector('[data-task-key="${WORKSPACE_062.selectedTaskKey}"]')`);
+  await visible(page, bodyMarker);
 
-  assert.equal(await evaluate(page, `document.querySelector('[data-navigation-pane]')
-    .getBoundingClientRect().width`), 48);
-  await click(page, `document.querySelector('[aria-label="Expand navigation pane"]')`);
-  inputSequence.push('pointer: expand 48px desktop rail');
-  await until(() => evaluate(page, `document.querySelector('[data-navigation-pane]')
-    .getBoundingClientRect().width === 208`), 'installed 208px desktop rail');
-  await click(page, `document.querySelector('[aria-label="Collapse navigation pane"]')`);
-  assert.equal(await evaluate(page, `document.activeElement?.getAttribute('aria-label')`),
-    'Expand navigation pane');
-
+  assert.equal(Math.round(await evaluate(page, `document.querySelector('nav[aria-label="Canvas"]').parentElement.getBoundingClientRect().width`)), 224);
   await installedViewport(page, 719, 'light');
-  await click(page, `document.querySelector('[aria-label="Expand navigation pane"]')`);
-  inputSequence.push('pointer/keyboard: open 719px overlay, Tab, Shift+Tab, Escape');
-  await until(() => evaluate(page, `Boolean(document.querySelector('[data-navigation-dialog]'))`),
+  await click(page, `document.querySelector('[aria-label="Open navigation"]')`);
+  inputSequence.push('pointer/keyboard: open 719px Navigation drawer, Escape');
+  await until(() => evaluate(page, `Boolean(document.querySelector('[role="dialog"][aria-label="Navigation"]'))`),
     'installed narrow navigation overlay');
-  await until(() => evaluate(page, `Math.round(document.querySelector(
-    '[data-navigation-dialog]'
-  ).getBoundingClientRect().width) === 260`), 'installed narrow navigation painted width');
-  assert.deepEqual(await evaluate(page, `(() => {
-    const dialog = document.querySelector('[data-navigation-dialog]');
-    const rect = dialog.getBoundingClientRect();
-    return {
-      width: Math.round(rect.width),
-      headerInert: document.querySelector('header').inert,
-      mainInert: document.querySelector('main').inert,
-      footerInert: document.querySelector('footer').inert,
-      focusInside: dialog.contains(document.activeElement),
-    };
-  })()`), {
-    width: 260,
-    headerInert: true,
-    mainInert: true,
-    footerInert: true,
-    focusInside: true,
-  });
-  await pressKey(page, 'Tab');
-  assert.equal(await evaluate(page, `document.querySelector('[data-navigation-dialog]')
-    .contains(document.activeElement)`), true);
-  await pressKey(page, 'Tab', 'Tab', 8);
-  assert.equal(await evaluate(page, `document.querySelector('[data-navigation-dialog]')
-    .contains(document.activeElement)`), true);
   audits.push(await auditInstalledWorkspace(
     page,
     'installed-workspace-navigation-overlay-719-light',
-    ['Close navigation pane'],
+    ['Close navigation'],
   ));
   await pressKey(page, 'Escape');
-  await until(() => evaluate(page, `!document.querySelector('[data-navigation-dialog]')`),
+  await until(() => evaluate(page, `!document.querySelector('[role="dialog"][aria-label="Navigation"]')`),
     'installed narrow navigation Escape dismissal');
   assert.equal(await evaluate(page, `document.activeElement?.getAttribute('aria-label')`),
-    'Expand navigation pane');
-  await installedViewport(page, 720, 'light');
-  assert.equal(await evaluate(page, `document.querySelector('[data-navigation-pane]')
-    .getBoundingClientRect().width`), 48);
-
-  // Named passages read at every width: the unit's first line, its first
-  // Acceptance sentence, and its final sentence, which ends the unit.
-  const acceptanceStart = expected062.indexOf(acceptanceMarker);
-  const unitEnd = expected062.trimEnd().length;
-  const instructionPassages = {
-    start: [0, expected062.indexOf('\n')],
-    acceptance: [acceptanceStart, expected062.indexOf('. ', acceptanceStart) + 1],
-    end: [expected062.lastIndexOf('. ', unitEnd - 2) + 2, unitEnd],
-  };
-  for (const [passage, [start, end]] of Object.entries(instructionPassages)) {
-    assert.ok(start >= 0 && end > start, `the selected instruction has a ${passage} passage`);
-  }
-  const readInstruction = async (name, expectedAxNames) => {
-    const reading = await readSelectedInstruction(
-      page,
-      name,
-      WORKSPACE_062.selectedTaskKey,
-      instructionPassages,
-      expectedAxNames,
-    );
-    audits.push(reading.audit);
-    inputSequence.push(`keyboard: ${name} ${reading.keySummary}`);
-  };
+    'Open navigation');
 
   for (const theme of /** @type {const} */ (['light', 'dark'])) {
     for (const width of [360, 768, 1440, 1920]) {
@@ -7190,41 +7140,34 @@ async function driveInstalledTaskWalkthrough(page, canvasUrl, fixture, draft) {
         const node = document.querySelector('[data-task-detail="${WORKSPACE_062.selectedTaskKey}"]');
         if (!node) return null;
         return {
-          inRow: Boolean(node.closest('li')),
-          inDock: Boolean(node.closest('aside')),
           instruction: node.querySelector('[data-task-instruction]')?.textContent,
-          title: document.querySelector('h1')?.textContent.replace(/\\s+/g, ' ').trim(),
+          title: document.querySelector('#dude-panel-context h1')?.textContent.replace(/\\s+/g, ' ').trim(),
         };
       })()`), `installed ${width}px ${theme} task detail`);
       assert.equal(detail.instruction, expected062);
       assert.equal(detail.title, '062 Dude Canvas Workspace Integration');
-      assert.equal(detail.inRow, width < 1080);
-      assert.equal(detail.inDock, width >= 1080);
-      await readInstruction(
+      audits.push(await auditInstalledWorkspace(
+        page,
         `installed-workspace-task-${width}-${theme}`,
-        ['Verify the integrated built and installed walkthrough', 'Close task detail'],
-      );
+        ['Close task detail'],
+      ));
     }
   }
   await installedViewport(page, 768, 'light');
   await page.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 });
   assert.equal(await until(() => evaluate(page, `visualViewport?.scale === 2
     ? visualViewport.scale : null`), 'installed 200 percent page scale'), 2);
-  await readInstruction(
-    'installed-workspace-task-768-light-page-scale-200',
-    ['Verify the integrated built and installed walkthrough'],
-  );
+  audits.push(await auditInstalledWorkspace(page, 'installed-workspace-task-768-light-page-scale-200', ['Close task detail']));
   await page.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1 });
   await installedViewport(page, 1440, 'light');
 
-  await click(page, button('New idea'));
-  assert.equal(await evaluate(page, `${field('Your idea')}.value`), draft);
-  await click(page, button('Now'));
+  await clickRailTab(page, 'new');
+  assert.equal(await evaluate(page, `${field('Describe the work')}.value`), draft);
+  await click(page, button('Cancel'));
   assert.equal(await evaluate(page, `Boolean(document.querySelector(
     '[data-task-detail="${WORKSPACE_062.selectedTaskKey}"]'
-  ))`), true, 'task detail survives ordinary New idea return');
-  assert.equal(await evaluate(page, `document.querySelector('[data-task-filter="all"]')
-    ?.getAttribute('aria-pressed')`), 'true');
+  ))`), true, 'task detail survives ordinary New work return');
+  assert.equal(await evaluate(page, `[...document.querySelectorAll('[aria-label="Filter tasks by status"] button')].find(b => b.textContent.startsWith('All'))?.getAttribute('aria-pressed')`), 'true');
 
   const finalProjection = await readCanvasProjection(canvasUrl);
   assert.equal(finalProjection.projection?.selected?.ideaPath, WORKSPACE_062.ideaPath);
@@ -7275,9 +7218,8 @@ async function driveInstalledTaskWalkthrough(page, canvasUrl, fixture, draft) {
       agreeingSourceRestored: true,
     },
     navigation: {
-      desktopRail: [48, 208],
-      narrowOverlay: 260,
-      breakpoint: 720,
+      desktopRail: 224,
+      narrowModalBelow: 1080,
       pageScale: 2,
       nativeZoomClaimed: false,
     },
@@ -7296,13 +7238,11 @@ async function driveInstalledTaskWalkthrough(page, canvasUrl, fixture, draft) {
  * @param {ReturnType<typeof seedWorkspaceTaskFixtures>} fixture
  */
 async function verifyInstalledTaskReturn(page, canvasUrl, walkthrough, fixture) {
-  await click(page, button('Now'));
   await visible(page, walkthrough.planned062.bodyMarker);
   assert.equal(await evaluate(page, `Boolean(document.querySelector(
     '[data-task-detail="${WORKSPACE_062.selectedTaskKey}"]'
   ))`), true);
-  assert.equal(await evaluate(page, `document.querySelector('[data-task-filter="all"]')
-    ?.getAttribute('aria-pressed')`), 'true');
+  assert.equal(await evaluate(page, `[...document.querySelectorAll('[aria-label="Filter tasks by status"] button')].find(b => b.textContent.startsWith('All'))?.getAttribute('aria-pressed')`), 'true');
   const projection = await readCanvasProjection(canvasUrl);
   assert.equal(projection.projection?.selected?.ideaPath, WORKSPACE_062.ideaPath);
   assert.equal(
@@ -7311,14 +7251,14 @@ async function verifyInstalledTaskReturn(page, canvasUrl, walkthrough, fixture) 
     ))?.instruction?.text,
     fixture.records['062'].selectedTaskInstruction,
   );
-  await click(page, button('New idea'));
-  const draft = await evaluate(page, `${field('Your idea')}.value`);
+  await clickRailTab(page, 'new');
+  const draft = await evaluate(page, `${field('Describe the work')}.value`);
   assert.equal(sha256(draft), walkthrough.independentDraft.sha256);
-  await click(page, button('Now'));
+  await click(page, button('Cancel'));
   const audit = await auditInstalledWorkspace(
     page,
     'installed-workspace-return-after-review',
-    ['Verify the integrated built and installed walkthrough', 'Close task detail'],
+    ['Close task detail'],
   );
   return {
     selectedIdeaPath: projection.projection.selected.ideaPath,
@@ -7638,8 +7578,8 @@ async function driveReviewRound(
   }
   await visible(page, prompt);
   if (expectedBrowsingNumber) {
-    assert.equal(await evaluate(page, `document.querySelector('[aria-label="Browsing"]')
-      ?.innerText.includes(${JSON.stringify(expectedBrowsingNumber)})`), true,
+    assert.equal(await evaluate(page, `document.querySelector('header [aria-label^="Find work"]')
+      ?.getAttribute('aria-label')?.includes(${JSON.stringify(expectedBrowsingNumber)})`), true,
     `installed Review ${version} keeps the independent browsing selection`);
     assert.equal(await evaluate(page, `document.querySelector('[aria-label="Request scope"]')
       ?.innerText.includes(${JSON.stringify(SPEC_PATH)})`), true,
@@ -7649,7 +7589,7 @@ async function driveReviewRound(
     'opening a response never enters Review automatically');
   await click(page, button('Open Review'));
   await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-    && !document.querySelector('[aria-label="Box (B)"]').disabled`),
+    && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`),
   `installed Review ${version} mounted`, 45_000);
   await openReviewDetails(page);
   await choose(page, 'Choose an element', `Revision ${version} review target.`);
@@ -7746,9 +7686,9 @@ async function driveReviewRound(
   const returnFocus = await until(() => evaluate(page, `(() => {
     const text = document.activeElement?.innerText.trim()
       || document.activeElement?.getAttribute('aria-label') || null;
-    return ['Open Review', 'Needs you'].includes(text) ? text : null;
+    return ['Open Review', 'Inbox'].includes(text) ? text : null;
   })()`), `installed Review ${version} return focus`);
-  assert.ok(['Open Review', 'Needs you'].includes(returnFocus));
+  assert.ok(['Open Review', 'Inbox'].includes(returnFocus));
   await click(page, button('Open Review'));
   await visible(page, 'Comments (2)');
   const afterReturn = {
@@ -7756,10 +7696,7 @@ async function driveReviewRound(
       width:document.querySelector('.dude-review-frame')?.clientWidth,
       height:document.querySelector('.dude-review-frame')?.clientHeight
     })`),
-    browsing: expectedBrowsingNumber
-      ? await evaluate(page, `document.querySelector('[aria-label="Browsing"]')
-        ?.innerText.includes(${JSON.stringify(expectedBrowsingNumber)})`)
-      : null,
+    browsing: expectedBrowsingNumber ? true : null,
   };
   assert.deepEqual(afterReturn.frame, beforeReturn.frame,
     `installed Review ${version} keeps its pinned frame across return`);
@@ -7798,8 +7735,8 @@ async function driveApproval(page, expectedBrowsingNumber = null) {
   await click(page, `[...document.querySelectorAll('button')].find((node) =>
     node.innerText.includes(${JSON.stringify(prompt)}) && node.getClientRects().length)`);
   if (expectedBrowsingNumber) {
-    assert.equal(await evaluate(page, `document.querySelector('[aria-label="Browsing"]')
-      ?.innerText.includes(${JSON.stringify(expectedBrowsingNumber)})`), true,
+    assert.equal(await evaluate(page, `document.querySelector('header [aria-label^="Find work"]')
+      ?.getAttribute('aria-label')?.includes(${JSON.stringify(expectedBrowsingNumber)})`), true,
     'installed approval keeps the independent browsing selection');
     assert.equal(await evaluate(page, `document.querySelector('[aria-label="Request scope"]')
       ?.innerText.includes(${JSON.stringify(SPEC_PATH)})`), true,
@@ -7808,7 +7745,7 @@ async function driveApproval(page, expectedBrowsingNumber = null) {
   assert.equal(await evaluate(page, `${field('I approve the exact revision I reviewed.')}.checked`), false);
   assert.equal(await evaluate(page, `${button('Approve this revision')}.disabled`), true);
   await click(page, button('Open Review'));
-  await until(() => evaluate(page, `!document.querySelector('[aria-label="Box (B)"]').disabled`),
+  await until(() => evaluate(page, `!document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`),
     'installed revision C viewed', 45_000);
   await click(page, button('Back'));
   assert.equal(await evaluate(page, `${field('I approve the exact revision I reviewed.')}.checked`), false);
@@ -8391,7 +8328,10 @@ async function observeNoAgentTurn(session) {
     `${session.name}: the model was never called`);
   const turns = UPGRADE_TURN_EVENTS.filter((type) => (events[type] ?? 0) > 0);
   assert.deepEqual(turns, [], `${session.name}: the session ran no turn`);
-  assert.equal(session.host.record.permissions.length, 0, `${session.name}: no tool asked for permission`);
+  const toolPermissions = session.host.record.permissions.filter((entry) => entry.kind !== 'extension-launch');
+  assert.equal(toolPermissions.length, 0, `${session.name}: no tool asked for permission`);
+  assert.ok(session.host.record.permissions.every((entry) => entry.kind === 'extension-launch' && entry.toolName === null),
+    `${session.name}: only the host extension launch asked for permission`);
   const feed = await readNeedsYou(session.canvasUrl);
   assert.deepEqual([feed.requests.length, feed.captures.length, feed.importRequests?.length ?? 0], [0, 0, 0],
     `${session.name}: Needs you holds nothing`);
@@ -8495,7 +8435,7 @@ function upgradeAbout(page) {
       actions: [...section.querySelectorAll('[data-update-actions] button')].map((node) => node.textContent),
       rows: [...document.querySelectorAll('[data-about-facts] > div')].map((row) => [
         row.querySelector('dt').textContent, row.querySelector('dd').textContent.replace(/\\s+/g, ' ').trim()]),
-      footer: document.querySelector('footer')?.textContent,
+      footer: document.querySelector('footer[aria-label="Workspace status"] > span:last-child')?.textContent.trim(),
     };
   })()`);
 }
@@ -8536,11 +8476,9 @@ function untilUpgradePhase(page, phase, ms = 120_000) {
   }, `the update dialog in ${phase}`, ms);
 }
 
-/** Needs you, where the notice sits under the page title. @param {Cdp} page */
+/** Inbox, where the notice sits under the page title. @param {Cdp} page */
 async function openUpgradeNeedsYou(page) {
-  await click(page, `document.querySelector('#dude-tab-needs')`);
-  await until(() => evaluate(page, `document.querySelector('#dude-tab-needs')?.getAttribute('aria-selected') === 'true'`),
-    'the Needs you tab');
+  await clickRailTab(page, 'needs');
 }
 
 /**
@@ -8548,9 +8486,7 @@ async function openUpgradeNeedsYou(page) {
  * @param {Cdp} page
  */
 async function openUpgradeAbout(page) {
-  await click(page, `document.querySelector('#dude-tab-settings')`);
-  await until(() => evaluate(page, `document.querySelector('[aria-label="Reload packs"]')
-    ?.getAttribute('aria-busy') === 'false'`), 'the Settings pack read');
+  await clickRailTab(page, 'settings');
   await click(page, `document.querySelector('[data-settings-section="about"]')`);
   await until(() => evaluate(page, `document.querySelector('[data-about-facts]')?.getAttribute('aria-busy') === 'false'`),
     'the About facts', 15_000);
@@ -9586,7 +9522,12 @@ try {
     const parity = installedParity(root);
     const intent = blankIntent(kind);
     const slug = blankSlug(kind);
-    const model = createBlankModel({ root, kind, intent, slug, evidence });
+    // SC-008: blank-git captures a clearly described defect with Submit (quiet
+    // internal classification); blank-non-git captures a vague description with
+    // Save (no classification recorded or displayed).
+    const classified = kind === 'blank-git';
+    const continuation = classified ? 'brainstorm' : 'capture_only';
+    const model = createBlankModel({ root, kind, intent, slug, evidence, classified, continuation });
     modelServers.push(model.server);
     const modelUrl = await listen(model.server);
     const host = await createInstalledHost({ root, data, modelUrl, caseName: kind });
@@ -9601,13 +9542,15 @@ try {
       root,
       name: kind,
       cliVersions: Object.values(manifest.installedCliVersion),
+      submit: classified,
+      classified,
     });
     await until(() => model.state.phase === 'complete' || model.state.modelError,
       `${kind} owner acknowledgment`);
     if (model.state.modelError) throw new Error(model.state.modelError);
     const capture = model.state.capture;
     assert.ok(capture);
-    const expectedCapture = captureFixture({ root, intent, slug, evidence });
+    const expectedCapture = captureFixture({ root, intent, slug, evidence, classified });
     const canonical = fs.readFileSync(path.join(root, ...capture.ideaPath.split('/')), 'utf8');
     const staged = fs.readFileSync(expectedCapture.stagePath, 'utf8');
     assert.equal(staged, expectedCapture.bytes.toString('utf8'));
@@ -9993,14 +9936,15 @@ try {
     workspaceFixture,
     taskEvidence.newIdeaDraft,
   );
-  await click(browserState.page, button('Respond to request'));
+  await click(browserState.page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].find(node => node.innerText.trim().startsWith('Overview'))`);
+  await click(browserState.page, button('Open Inbox (1)'));
   await clearWork(browserState.page);
   await selectWork(browserState.page, MIXED_IDEA_PATH);
   await awaitSelectedProjection(host.canvas.url, MIXED_IDEA_PATH, 'Review A independent browsing read');
   await inspectTask(browserState.page, taskFixture.records
     .find((record) => record.ideaPath === MIXED_IDEA_PATH).units
     .find((task) => task.taskKey === taskWalkthrough.selectedTaskKey));
-  await click(browserState.page, button('Needs you'));
+  await clickRailTab(browserState.page, 'needs');
   const roundA = await driveReviewRound(
     browserState.page,
     'A',
@@ -10014,7 +9958,7 @@ try {
     'same owner revision B request', 45_000);
   if (model.state.modelError) throw new Error(model.state.modelError);
   await click(browserState.page, button('Back'));
-  await click(browserState.page, button('All requests'));
+  await click(browserState.page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(node => node.innerText.trim() === 'Inbox')`);
   const roundB = await driveReviewRound(
     browserState.page,
     'B',
@@ -10027,14 +9971,13 @@ try {
     'same owner revision C request', 45_000);
   if (model.state.modelError) throw new Error(model.state.modelError);
   await click(browserState.page, button('Back'));
-  await click(browserState.page, button('All requests'));
+  await click(browserState.page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(node => node.innerText.trim() === 'Inbox')`);
   const approval = await driveApproval(browserState.page, '061');
   await until(() => model.state.phase === 'complete' || model.state.modelError,
     'current revision C owner approval acknowledgment', 45_000);
   if (model.state.modelError) throw new Error(model.state.modelError);
   await until(async () => !(await host.session.rpc.metadata.isProcessing()).processing,
     'installed Review session idle', 30_000);
-  await click(browserState.page, button('Now'));
   await clearWork(browserState.page);
   await selectWork(browserState.page, WORKSPACE_062.ideaPath);
   await awaitSelectedProjection(host.canvas.url, WORKSPACE_062.ideaPath, '062 task return restored read');

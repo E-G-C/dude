@@ -3,7 +3,7 @@ name: "shadcn UI Specialist"
 description: "Implement accessible shadcn/ui components and behavior when the user selects shadcn/ui for the task or the recorded decision lists the target scope."
 tools: ["read", "edit", "search", "execute"]
 user-invocable: false
-model: claude-opus-5.5
+model: gemini-4-neon
 ---
 
 You are the shadcn/ui component specialist.

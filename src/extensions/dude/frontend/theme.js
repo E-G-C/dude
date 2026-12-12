@@ -18,48 +18,80 @@ export const darkTheme = accessibleInteractiveTheme(webDarkTheme);
 
 /* ------------------------------------------------------------------ The saved choices */
 
-// The Canvas preference document holds two choices for this user on this
-// computer: whether Canvas follows the GitHub app theme (085), and whether Dude
-// checks for updates when a session starts (072). The server reads the first
-// while serving the page, so the first render already uses it; Canvas reads the
-// whole document once it starts. Both live here, outside every workspace-keyed
-// component, so neither a root change nor Settings leaving and returning resets
-// them. Each confirmed value is always the last one a read or save confirmed,
-// never an unconfirmed write. A switch saves only its own choice, and the
-// server keeps the other. While the document cannot be read, neither switch
-// saves, since a save could not keep the other choice: both wait until a read
-// succeeds, through Retry or a later reread.
+// The Canvas preference document holds seven choices for this user on this
+// computer: whether Canvas follows the GitHub app theme (085), whether Dude
+// checks for updates when a session starts (072), and the Canvas theme, mode,
+// density, text size, and font source (089). The server reads them while
+// serving the page, so the first render already uses them; Canvas reads the
+// whole document again once it starts. They live here, outside every
+// workspace-keyed component, so neither a root change nor Settings leaving and
+// returning resets them. Each confirmed value is always the last one a read or
+// save confirmed, never an unconfirmed write. A control saves only its own
+// choice, and the server keeps the others. While the document cannot be read,
+// nothing saves, since a save could not keep the other choices: every control
+// waits until a read succeeds, through Retry or a later reread.
 const PREFERENCE_ROUTE = '/api/canvas-preferences';
 const READ_ERROR = 'preference_unreadable';
 const FOLLOW = 'followAppTheme', UPDATE_CHECK = 'checkForUpdatesOnSessionStart';
-const DOCUMENT_KEYS = [UPDATE_CHECK, FOLLOW].join();
-const UNREAD = Object.freeze(['read-failed', 'read-failed-later']);
-// Each switch: its name, the confirmed value it shows, and the store keys of its own words.
-const SWITCHES = Object.freeze({
-  [FOLLOW]: Object.freeze({ name: 'Follow GitHub app theme', value: 'confirmed', message: 'message', status: 'status', alert: 'alert' }),
-  [UPDATE_CHECK]: Object.freeze({ name: 'Check for updates when a session starts', value: 'updateCheck',
-    message: 'updateMessage', status: 'updateStatus', alert: 'updateAlert' }),
-});
 const onOff = value => (value ? 'on' : 'off');
+export const THEME_NAMES = Object.freeze({ clearline: 'Clearline', dude: 'Dude', strata: 'Strata' });
+const MODE_NAMES = Object.freeze({ light: 'Light', dark: 'Dark', system: 'Match system' });
+const choice = (name, values, word, panel = 'appearance') => Object.freeze({ name, values: Object.freeze(values), word, panel });
+/**
+ * Each saved choice, in the server's key order: its plain name, its allowed
+ * values (the first is the default), the words for a value, and the panel whose
+ * status, alert, and message it uses.
+ */
+export const PREFERENCE_CHOICES = Object.freeze({
+  [FOLLOW]: choice('Follow GitHub app theme', [false, true], onOff),
+  [UPDATE_CHECK]: choice('Check for updates when a session starts', [true, false], onOff, 'update'),
+  theme: choice('Theme', ['clearline', 'dude', 'strata'], value => THEME_NAMES[value]),
+  mode: choice('Mode', ['light', 'dark', 'system'], value => MODE_NAMES[value]),
+  density: choice('Density', ['comfortable', 'compact'], value => (value === 'compact' ? 'Compact' : 'Comfortable')),
+  textScale: choice('Text size', [14, 13, 15, 16], value => `${value} px`),
+  fontSource: choice('Fonts', ['system', 'theme'], value => (value === 'theme' ? 'Theme fonts' : 'System / host fonts')),
+});
+const KEYS = Object.keys(PREFERENCE_CHOICES);
+const DOCUMENT_KEYS = [...KEYS].sort().join();
+export const DEFAULT_PREFERENCES = Object.freeze(Object.fromEntries(KEYS.map(key => [key, PREFERENCE_CHOICES[key].values[0]])));
+// The store keys of each panel's own words.
+const PANELS = Object.freeze({
+  appearance: Object.freeze({ message: 'message', status: 'status', alert: 'alert' }),
+  update: Object.freeze({ message: 'updateMessage', status: 'updateStatus', alert: 'updateAlert' }),
+});
+const UNREAD = Object.freeze(['read-failed', 'read-failed-later']);
+const valid = (key, value) => Boolean(PREFERENCE_CHOICES[key]?.values.includes(value));
+/** Exactly the seven choices, each an allowed value: a complete document, or false. */
+const isDocument = value => Boolean(value && typeof value === 'object' && !Array.isArray(value)
+  && Object.keys(value).sort().join() === DOCUMENT_KEYS && KEYS.every(key => valid(key, value[key])));
 
 function bootstrapChoice() {
   try {
     const value = JSON.parse(document.getElementById('dude-canvas-bootstrap')?.textContent ?? 'null');
-    if (value && typeof value === 'object' && !Array.isArray(value)
-      && Object.keys(value).sort().join() === 'followAppTheme,preferenceError'
-      && typeof value.followAppTheme === 'boolean' && [null, READ_ERROR].includes(value.preferenceError)) return value;
+    if (value && typeof value === 'object' && !Array.isArray(value) && [null, READ_ERROR].includes(value.preferenceError)) {
+      const { preferenceError, ...choices } = value;
+      if (isDocument(choices)) return { choices, complete: true, preferenceError };
+      // The page's own unfilled slot carries 085's single choice; the rest wait for the first read.
+      if (Object.keys(choices).join() === FOLLOW && typeof choices[FOLLOW] === 'boolean') {
+        return { choices: { ...DEFAULT_PREFERENCES, [FOLLOW]: choices[FOLLOW] }, complete: false, preferenceError };
+      }
+    }
   } catch { /* An unreadable slot is a failed read, below. */ }
-  return { followAppTheme: false, preferenceError: READ_ERROR };
+  return { choices: DEFAULT_PREFERENCES, complete: false, preferenceError: READ_ERROR };
 }
 
-// `known` says a read or save confirmed the appearance choice; `updateCheck` is
-// null until one confirms that choice. `pending` is the read or save in flight,
-// and `pendingKey` the switch it belongs to: its save, or Retry in its panel.
+// `choices` holds the confirmed appearance (Clearline light defaults until a
+// read confirms one); `known` says a read or save confirmed it, and `confirmed`
+// is its Follow GitHub app theme choice. `updateCheck` is null until a read
+// confirms that choice. `pending` is the read or save in flight, and
+// `pendingKey` the choice it belongs to: its save, or Retry in its panel.
 let preference = (() => {
-  const { followAppTheme, preferenceError } = bootstrapChoice();
+  const { choices, complete, preferenceError } = bootstrapChoice();
   const unread = preferenceError !== null;
+  const shown = Object.freeze({ ...(unread ? DEFAULT_PREFERENCES : choices) });
   return Object.freeze({
-    confirmed: !unread && followAppTheme, known: !unread, updateCheck: null, readable: !unread,
+    choices: shown, confirmed: !unread && shown[FOLLOW], known: !unread,
+    updateCheck: !unread && complete ? shown[UPDATE_CHECK] : null, readable: !unread,
     pending: null, pendingKey: null, message: unread ? 'read-failed' : null, updateMessage: unread ? 'read-failed' : null,
     status: '', alert: '', updateStatus: '', updateAlert: '', focusSwitch: 0, focusKey: null,
   });
@@ -88,86 +120,90 @@ async function preferenceRequest(patch) {
   try { value = await response.json(); } catch { /* Answered without a readable body. */ }
   return { status: response.status, value };
 }
-/** The complete saved document of a 200 answer, or null: exactly both choices, each a boolean. */
-const confirmedDocument = answer => {
-  const value = answer?.status === 200 ? answer.value : null;
-  return value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join() === DOCUMENT_KEYS
-    && typeof value[FOLLOW] === 'boolean' && typeof value[UPDATE_CHECK] === 'boolean' ? value : null;
-};
+/** The complete saved document of a 200 answer, or null: exactly the seven choices, each an allowed value. */
+const confirmedDocument = answer => (answer?.status === 200 && isDocument(answer.value) ? answer.value : null);
 async function readDocument() {
   try { return confirmedDocument(await preferenceRequest()); } catch { return null; }
 }
-/** What a confirmed document establishes: both choices, and a readable document. */
-const confirmedFrom = saved => ({ confirmed: saved[FOLLOW], updateCheck: saved[UPDATE_CHECK], known: true, readable: true });
-/** An unread document: no saving, and each switch's warning, the first-open kind until its choice was confirmed. */
+/** What a confirmed document establishes: every choice, and a readable document. */
+const confirmedFrom = saved => ({ choices: Object.freeze(Object.fromEntries(KEYS.map(key => [key, saved[key]]))),
+  confirmed: saved[FOLLOW], updateCheck: saved[UPDATE_CHECK], known: true, readable: true });
+/** An unread document: no saving, and each panel's warning, the first-open kind until its choices were confirmed. */
 const unreadState = () => ({ readable: false, message: preference.known ? 'read-failed-later' : 'read-failed',
   updateMessage: preference.updateCheck === null ? 'read-failed' : 'read-failed-later' });
+/** The confirmed value a control shows, or null while it is unknown. */
+const confirmedValue = key => (key === UPDATE_CHECK ? preference.updateCheck : preference.known ? preference.choices[key] : null);
+const said = (key, value) => `${PREFERENCE_CHOICES[key].name} is ${PREFERENCE_CHOICES[key].word(value)}`;
 
 /**
- * One switch action saves the opposite of that switch's confirmed choice. The
- * look or the choice changes only after the save is confirmed. A refused or
- * failed save keeps the confirmed choice; a lost answer is settled by reading
- * the choice again, never by sending the save again. While the document is
- * unread, nothing is sent.
+ * Save one choice (089): a single-key patch, `{ [key]: value }`. The look or
+ * the choice changes only after the save is confirmed. One save runs at a
+ * time; a refused or failed save keeps the confirmed choice; a lost answer is
+ * settled by reading the choices again, never by sending the save again. While
+ * the document is unread, or the value is already the confirmed one, nothing
+ * is sent. Outcomes are announced in the choice's panel status or alert.
  */
-async function saveChoice(key) {
-  const own = SWITCHES[key];
-  if (preference.pending || !preference.readable || preference[own.value] === null) return;
-  const turn = ++preferenceTurn, target = !preference[own.value];
+export async function setPreferenceChoice(key, value) {
+  const own = PREFERENCE_CHOICES[key];
+  if (!own || !valid(key, value) || preference.pending || !preference.readable) return;
+  const was = confirmedValue(key);
+  if (was === null || was === value) return;
+  const words = PANELS[own.panel];
+  const turn = ++preferenceTurn;
   const settled = { pending: null, pendingKey: null };
-  setPreference({ pending: 'saving', pendingKey: key, [own.message]: null, [own.status]: 'Saving.', [own.alert]: '' });
+  setPreference({ pending: 'saving', pendingKey: key, [words.message]: null, [words.status]: 'Saving.', [words.alert]: '' });
   let answer = null;
-  try { answer = await preferenceRequest({ [key]: target }); } catch { /* The answer was lost. */ }
+  try { answer = await preferenceRequest({ [key]: value }); } catch { /* The answer was lost. */ }
   if (turn !== preferenceTurn) return;
   const saved = confirmedDocument(answer);
-  if (saved?.[key] === target) {
-    setPreference({ ...confirmedFrom(saved), ...settled, [own.status]: `Saved. ${own.name} is ${onOff(target)}.` });
+  if (saved?.[key] === value) {
+    setPreference({ ...confirmedFrom(saved), ...settled, [words.status]: `Saved. ${said(key, value)}.` });
     return;
   }
-  // The stored document cannot be read: nothing was saved, and neither switch saves until a read succeeds.
+  // The stored document cannot be read: nothing was saved, and nothing saves until a read succeeds.
   if (answer?.status === 503 && answer.value?.error === READ_ERROR) {
-    setPreference({ ...unreadState(), ...settled, [own.status]: '',
-      [own.alert]: `Not saved. ${own.name} is still ${onOff(preference[own.value])}.` });
+    setPreference({ ...unreadState(), ...settled, [words.status]: '', [words.alert]: `Not saved. ${own.name} is still ${own.word(was)}.` });
     return;
   }
   // The server answered that nothing was saved: a refusal, or a write it could not make.
   if (answer && (answer.status === 500 && answer.value?.error === 'preference_write_failed'
     || (answer.status >= 400 && answer.status < 500))) {
-    setPreference({ ...settled, [own.message]: 'save-failed', [own.status]: '',
-      [own.alert]: `Not saved. ${own.name} is still ${onOff(preference[own.value])}.` });
+    setPreference({ ...settled, [words.message]: 'save-failed', [words.status]: '',
+      [words.alert]: `Not saved. ${own.name} is still ${own.word(was)}.` });
     return;
   }
-  setPreference({ pending: 'checking', [own.status]: 'Checking whether it was saved.' });
+  setPreference({ pending: 'checking', [words.status]: 'Checking whether it was saved.' });
   const reread = await readDocument();
   if (turn !== preferenceTurn) return;
-  if (reread?.[key] === target) {
-    setPreference({ ...confirmedFrom(reread), ...settled, [own.status]: `Saved. ${own.name} is ${onOff(target)}.` });
+  if (reread?.[key] === value) {
+    setPreference({ ...confirmedFrom(reread), ...settled, [words.status]: `Saved. ${said(key, value)}.` });
   } else if (!reread) {
-    setPreference({ ...unreadState(), ...settled, [own.status]: '',
-      [own.alert]: `Saved choice not read. Canvas keeps the last choice it confirmed: ${onOff(preference[own.value])}.` });
+    setPreference({ ...unreadState(), ...settled, [words.status]: '',
+      [words.alert]: `Saved choice not read. Canvas keeps the last choice it confirmed: ${own.word(was)}.` });
   } else {
-    setPreference({ ...confirmedFrom(reread), ...settled, [own.message]: 'not-saved', [own.status]: '',
-      [own.alert]: `Not saved. ${own.name} is still ${onOff(reread[key])}.` });
+    setPreference({ ...confirmedFrom(reread), ...settled, [words.message]: 'not-saved', [words.status]: '',
+      [words.alert]: `Not saved. ${own.name} is still ${own.word(reread[key])}.` });
   }
 }
-export const toggleFollowAppTheme = () => saveChoice(FOLLOW);
-export const toggleUpdateCheck = () => saveChoice(UPDATE_CHECK);
+/** One switch action saves the opposite of that switch's confirmed choice. */
+export const toggleFollowAppTheme = () => setPreferenceChoice(FOLLOW, !preference.confirmed);
+export const toggleUpdateCheck = () => setPreferenceChoice(UPDATE_CHECK, !preference.updateCheck);
 
-/** Retry repeats only the fixed preference read. Success moves focus to the switch whose Retry was used. */
+/** Retry repeats only the fixed preference read. Success moves focus to the control whose Retry was used. */
 export async function retryPreferenceRead(key = FOLLOW) {
-  const own = SWITCHES[key];
-  if (preference.pending) return;
+  const words = PANELS[PREFERENCE_CHOICES[key]?.panel ?? 'appearance'];
+  if (preference.pending || !PREFERENCE_CHOICES[key]) return;
   const turn = ++preferenceTurn;
-  setPreference({ pending: 'reading', pendingKey: key, [own.status]: 'Reading the saved choice.', [own.alert]: '' });
+  setPreference({ pending: 'reading', pendingKey: key, [words.status]: 'Reading the saved choice.', [words.alert]: '' });
   const saved = await readDocument();
   if (turn !== preferenceTurn) return;
   if (!saved) {
-    setPreference({ ...unreadState(), pending: null, pendingKey: null, [own.status]: '',
-      [own.alert]: 'Still not read. Nothing was changed.' });
+    setPreference({ ...unreadState(), pending: null, pendingKey: null, [words.status]: '',
+      [words.alert]: 'Still not read. Nothing was changed.' });
     return;
   }
   setPreference({ ...confirmedFrom(saved), pending: null, pendingKey: null, message: null, updateMessage: null,
-    [own.status]: `Read. ${own.name} is ${onOff(saved[key])}.`, focusSwitch: preference.focusSwitch + 1, focusKey: key });
+    [words.status]: `Read. ${said(key, saved[key])}.`, focusSwitch: preference.focusSwitch + 1, focusKey: key });
 }
 
 /**
@@ -188,14 +224,14 @@ export async function rereadPreference() {
     }
     return;
   }
-  const change = {};
-  for (const [key, own] of Object.entries(SWITCHES)) {
-    const was = preference[own.value];
-    if (saved[key] !== was || UNREAD.includes(preference[own.message])) change[own.message] = null;
-    if (was !== null && saved[key] !== was) change[own.status] = `${own.name} is ${onOff(saved[key])}.`;
+  const change = {}, heard = { appearance: [], update: [] };
+  for (const key of KEYS) {
+    const was = confirmedValue(key), { panel } = PREFERENCE_CHOICES[key];
+    if (saved[key] !== was || UNREAD.includes(preference[PANELS[panel].message])) change[PANELS[panel].message] = null;
+    if (was !== null && saved[key] !== was) heard[panel].push(`${said(key, saved[key])}.`);
   }
-  if (!Object.keys(change).length && saved[FOLLOW] === preference.confirmed && saved[UPDATE_CHECK] === preference.updateCheck
-    && preference.known && preference.readable) return;
+  for (const [panel, lines] of Object.entries(heard)) if (lines.length) change[PANELS[panel].status] = lines.join(' ');
+  if (!Object.keys(change).length && preference.known && preference.readable && preference.updateCheck !== null) return;
   setPreference({ ...confirmedFrom(saved), ...change });
 }
 
@@ -378,13 +414,13 @@ const SIZE_STEPS = Object.freeze(['Base100', 'Base200', 'Base300', 'Base400', 'B
  * starts from; and as a computed color where a pairing with a supplied color
  * would miss its WCAG minimum against the surfaces the role actually sits on.
  * A role whose value is missing or unusable, or a derived state missing one
- * of its seeds, keeps each of its tokens' own Fluent values, so a host that
- * supplies only type changes no color, and one that supplies only colors
- * changes no type. Spacing, radii, strokes, motion, and component geometry
- * stay Fluent's.
+ * of its seeds, keeps each of its tokens' default values (089: Clearline for
+ * the host tone, Canvas's default appearance), so a host that supplies only
+ * type changes no color, and one that supplies only colors changes no type.
+ * Spacing, radii, strokes, motion, and component geometry stay the default's.
  */
 function followTheme({ hostTone, values }) {
-  const base = hostTone === 'dark' ? darkTheme : lightTheme;
+  const base = appearanceTheme('clearline', hostTone);
   const reader = colorReader();
   try {
     const mixes = CSS.supports('color', 'color-mix(in srgb, red, blue)');
@@ -482,12 +518,12 @@ function followTheme({ hostTone, values }) {
     const focusHover = enforce(mixed(['colorCompoundBrandStrokeHover'], focus, foreground, 15), neutral, BOUNDARY);
     const focusPressed = enforce(mixed(['colorCompoundBrandStrokePressed'], focus, foreground, 30), neutral, BOUNDARY);
     // Fluent's tone-matched status hues stay; only exposed text, borders, and icons are strengthened.
-    const red = enforce(fluent(['colorPaletteRedForeground1']), neutral, TEXT);
+    const red = enforce(fluent(['colorPaletteRedForeground1', 'colorStatusDangerForeground1']), neutral, TEXT);
     const redBorder = enforce(fluent(['colorPaletteRedBorder2']), neutral, BOUNDARY);
     const warningIcon = enforce(fluent(['colorStatusWarningForeground3']),
       [...neutral, ...painted(fluent(['colorStatusWarningBackground1']))], BOUNDARY);
-    const warningGlyph = enforce(fluent(['colorStatusWarningForeground1']), neutral, BOUNDARY);
-    const successGlyph = enforce(fluent(['colorStatusSuccessForeground1']), neutral, BOUNDARY);
+    const warningGlyph = enforce(fluent(['colorStatusWarningForeground1']), neutral, TEXT);
+    const successGlyph = enforce(fluent(['colorStatusSuccessForeground1']), neutral, TEXT);
 
     const theme = {};
     for (const role of [page, hover, pressed, selected, inset3, inset4, surface(['colorNeutralBackground5'], 8),
@@ -537,31 +573,283 @@ function followTheme({ hostTone, values }) {
   }
 }
 
+/* ------------------------------------------------------------- The baked Canvas themes */
+
+// Clearline (default), Dude, and Strata, light and dark: validated copies of
+// the approved design themes (089 design/themes/*.json), baked here so Canvas
+// never reads an optional installed pack at build or run time, and looks the
+// same whether or not those packs are installed. Token names follow the
+// design files. Decorative card shadows are deliberately left out, and the
+// stage and crew pigments wait until a view paints with them.
+const deepFreeze = value => {
+  if (value && typeof value === 'object') Object.values(value).forEach(deepFreeze);
+  return Object.freeze(value);
+};
+export const SYSTEM_FONTS = Object.freeze({
+  ui: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+  mono: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace',
+});
+export const BAKED_THEMES = deepFreeze({
+  clearline: {
+    name: 'Clearline', description: 'Calm neutral surfaces, crisp blue accent',
+    fonts: {
+      ui: 'Inter, "Inter Variable", system-ui, -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif',
+      mono: '"JetBrains Mono", "JetBrains Mono NL", ui-monospace, SFMono-Regular, Menlo, "Liberation Mono", "DejaVu Sans Mono", monospace',
+    },
+    shape: { radiusSm: '2px', radiusMd: '4px', radiusLg: '8px', radiusXl: '8px' },
+    modes: {
+      light: { 'bg.canvas': '#F3F2F1', 'bg.nav': '#F3F2F1', 'bg.surface': '#FFFFFF', 'bg.raised': '#FFFFFF',
+        'bg.sunken': '#F3F2F1', 'bg.hover': 'rgba(32, 31, 30, 0.06)', 'bg.selected': '#EDEBE9', 'fg.default': '#201F1E',
+        'fg.muted': '#605E5C', 'fg.subtle': '#605E5C', 'fg.onAccent': '#FFFFFF', 'fg.link': '#0065B3',
+        'border.default': '#E1DFDD', 'border.muted': '#EDEBE9', 'border.control': '#767676', 'accent.fg': '#0065B3',
+        'accent.emphasis': '#0067B8', 'accent.subtle': '#DEECF9', 'focus.ring': '#005A9E', 'success.fg': '#107C10',
+        'success.subtle': '#DFF6DD', 'attention.fg': '#7A5800', 'attention.subtle': '#FFF4CE', 'danger.fg': '#A4262C',
+        'danger.subtle': '#FDE7E9', 'info.fg': '#0067B8', 'info.subtle': '#DEECF9',
+        'shadow.overlay': '0 4px 12px rgba(0, 0, 0, 0.12)', scrim: 'rgba(32, 31, 30, 0.4)' },
+      dark: { 'bg.canvas': '#1B1A19', 'bg.nav': '#1B1A19', 'bg.surface': '#2B2A29', 'bg.raised': '#323130',
+        'bg.sunken': '#1B1A19', 'bg.hover': 'rgba(255, 255, 255, 0.07)', 'bg.selected': '#3B3A39', 'fg.default': '#FFFFFF',
+        'fg.muted': '#C8C6C4', 'fg.subtle': '#C8C6C4', 'fg.onAccent': '#000000', 'fg.link': '#75B6E7',
+        'border.default': '#737373', 'border.muted': '#484644', 'border.control': '#A19F9D', 'accent.fg': '#75B6E7',
+        'accent.emphasis': '#297FC3', 'accent.subtle': '#20384D', 'focus.ring': '#75B6E7', 'success.fg': '#83BC08',
+        'success.subtle': '#054B16', 'attention.fg': '#FFB900', 'attention.subtle': '#45391A', 'danger.fg': '#F4734E',
+        'danger.subtle': '#4A2724', 'info.fg': '#75B6E7', 'info.subtle': '#20384D',
+        'shadow.overlay': '0 4px 12px rgba(0, 0, 0, 0.12)', scrim: 'rgba(0, 0, 0, 0.55)' },
+    },
+  },
+  dude: {
+    name: 'Dude', description: 'Jade on cool stone',
+    fonts: {
+      ui: '"Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif',
+      mono: '"Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, "SFMono-Regular", monospace',
+    },
+    shape: { radiusSm: '6px', radiusMd: '6px', radiusLg: '8px', radiusXl: '14px' },
+    modes: {
+      light: { 'bg.canvas': '#E7EDEB', 'bg.nav': '#EEF3F1', 'bg.surface': '#F9FBFA', 'bg.raised': '#FFFFFF',
+        'bg.sunken': '#EBF0EE', 'bg.hover': 'rgba(14, 64, 58, 0.06)', 'bg.selected': '#DAEDE9', 'fg.default': '#13211E',
+        'fg.muted': '#44544F', 'fg.subtle': '#52625D', 'fg.onAccent': '#FFFFFF', 'fg.link': '#0A6660',
+        'border.default': '#D3DDDA', 'border.muted': '#E1E8E5', 'border.control': '#71847F', 'accent.fg': '#0A6660',
+        'accent.emphasis': '#0E7A72', 'accent.subtle': '#D2EBE6', 'focus.ring': '#0A5C56', 'success.fg': '#1D6F33',
+        'success.subtle': '#DCF0E1', 'attention.fg': '#984307', 'attention.subtle': '#FBE9D6', 'danger.fg': '#B3261E',
+        'danger.subtle': '#FBE3DF', 'info.fg': '#1E5EAD', 'info.subtle': '#DFE9F8',
+        'shadow.overlay': '0 8px 24px rgba(17, 44, 40, 0.16), 0 1px 3px rgba(17, 44, 40, 0.10)',
+        scrim: 'rgba(10, 22, 20, 0.28)' },
+      dark: { 'bg.canvas': '#161D1C', 'bg.nav': '#222B2A', 'bg.surface': '#1C2423', 'bg.raised': '#27302F',
+        'bg.sunken': '#182020', 'bg.hover': 'rgba(190, 255, 240, 0.06)', 'bg.selected': '#213D39', 'fg.default': '#E2EDEA',
+        'fg.muted': '#A0B2AD', 'fg.subtle': '#94A7A1', 'fg.onAccent': '#0B1F1C', 'fg.link': '#7FC6BC',
+        'border.default': '#34433F', 'border.muted': '#2B3633', 'border.control': '#7B918B', 'accent.fg': '#7FC6BC',
+        'accent.emphasis': '#5BA89E', 'accent.subtle': '#1F3A36', 'focus.ring': '#9DD5CC', 'success.fg': '#71CF86',
+        'success.subtle': '#12301B', 'attention.fg': '#EEA56C', 'attention.subtle': '#3A2A1C', 'danger.fg': '#F09189',
+        'danger.subtle': '#3D2321', 'info.fg': '#8DB5E8', 'info.subtle': '#1C2B3D',
+        'shadow.overlay': '0 8px 24px rgba(0, 0, 0, 0.40), 0 1px 3px rgba(0, 0, 0, 0.30)', scrim: 'rgba(6, 12, 11, 0.50)' },
+    },
+  },
+  strata: {
+    name: 'Strata', description: 'Layered, mono labels',
+    fonts: {
+      ui: '"Atkinson Hyperlegible", "Noto Sans", system-ui, -apple-system, BlinkMacSystemFont, sans-serif',
+      mono: '"Noto Sans Mono", "Liberation Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    },
+    shape: { radiusSm: '2px', radiusMd: '4px', radiusLg: '4px', radiusXl: '8px' },
+    modes: {
+      light: { 'bg.canvas': '#FFFFFF', 'bg.nav': '#F4F6F8', 'bg.surface': '#FFFFFF', 'bg.raised': '#FFFFFF',
+        'bg.sunken': '#EDEFF3', 'bg.hover': '#F4F6F8', 'bg.selected': '#E7EEFF', 'fg.default': '#14161A', 'fg.muted': '#565C66',
+        'fg.subtle': '#565C66', 'fg.onAccent': '#FFFFFF', 'fg.link': '#1348E8', 'border.default': '#828994',
+        'border.muted': '#E3E6EA', 'border.control': '#828994', 'accent.fg': '#1348E8', 'accent.emphasis': '#1348E8',
+        'accent.subtle': '#E7EEFF', 'focus.ring': '#7A2FE0', 'success.fg': '#00603A', 'success.subtle': '#DFF6EA',
+        'attention.fg': '#6B4A00', 'attention.subtle': '#FFF3D6', 'danger.fg': '#A32410', 'danger.subtle': '#FFE8E3',
+        'info.fg': '#005C63', 'info.subtle': '#DEF4F7',
+        'shadow.overlay': 'none',
+        scrim: 'rgba(20, 22, 26, 0.45)' },
+      dark: { 'bg.canvas': '#101215', 'bg.nav': '#1E2228', 'bg.surface': '#181B20', 'bg.raised': '#181B20',
+        'bg.sunken': '#141719', 'bg.hover': '#1E2228', 'bg.selected': '#141F3D', 'fg.default': '#EDEFF3', 'fg.muted': '#A2A9B4',
+        'fg.subtle': '#A2A9B4', 'fg.onAccent': '#101215', 'fg.link': '#6A9BFF', 'border.default': '#828994',
+        'border.muted': '#2A2F36', 'border.control': '#828994', 'accent.fg': '#6A9BFF', 'accent.emphasis': '#6A9BFF',
+        'accent.subtle': '#141F3D', 'focus.ring': '#B98CFF', 'success.fg': '#7DE0B0', 'success.subtle': '#0C2E20',
+        'attention.fg': '#FFD97A', 'attention.subtle': '#33260A', 'danger.fg': '#FFAE99', 'danger.subtle': '#361510',
+        'info.fg': '#7FDDE6', 'info.subtle': '#0A2A2E',
+        'shadow.overlay': 'none', scrim: 'rgba(0, 0, 0, 0.6)' },
+    },
+  },
+});
+
+/** A baked CSS color (hex or rgb/rgba) as sRGB [r, g, b, alpha]. */
+function parseColor(value) {
+  const text = String(value).trim();
+  if (text.startsWith('#')) {
+    const digits = text.length === 4 ? [...text.slice(1)].map(digit => digit + digit).join('') : text.slice(1);
+    return [0, 2, 4].map(index => parseInt(digits.slice(index, index + 2), 16)).concat(1);
+  }
+  const parts = text.slice(text.indexOf('(') + 1, text.indexOf(')')).split(/[\s,/]+/).filter(Boolean).map(Number);
+  return [parts[0], parts[1], parts[2], parts[3] ?? 1];
+}
+/** The requested faces for one theme and font source: system/host by default, else the theme's named faces. */
+export function fontStacks(themeId, fontSource) {
+  return fontSource === 'theme' ? BAKED_THEMES[themeId]?.fonts ?? SYSTEM_FONTS : SYSTEM_FONTS;
+}
+
 /**
- * The one Canvas appearance, for the App's single FluentProvider. Off keeps
- * today's Fluent theme for the device preference. On follows the host tone
- * and the documented values, or stays ordinary Fluent when none is supplied.
- * Review gets only the truthful host tone, whatever the choice. The saved
- * choice is read again on visible focus; live host changes never read or
- * save it.
+ * The full Fluent v9 theme for one baked palette: Fluent's own theme for the
+ * tone, with every color role, radius, and elevation mapped from the palette.
+ * Each text role is checked against every plane it can sit on and nudged only
+ * where it would miss 4.5:1 (WCAG 2.2 AA), each essential stroke and focus
+ * ring only where it would miss 3:1, and the text on the accent fill against
+ * all its states. Cards and rows take no shadow; floating surfaces take the
+ * theme's overlay elevation, which Strata leaves at none.
+ */
+const paletteCache = new Map();
+function paletteTheme(themeId, tone) {
+  const key = `${themeId}:${tone}`;
+  if (paletteCache.has(key)) return paletteCache.get(key);
+  const spec = BAKED_THEMES[themeId] ?? BAKED_THEMES.clearline, c = spec.modes[tone] ?? spec.modes.light;
+  const base = tone === 'dark' ? darkTheme : lightTheme;
+  const surface = parseColor(c['bg.surface']).slice(0, 3);
+  const solid = token => over(parseColor(c[token]), surface);
+  const ink = solid('fg.default'), hover = parseColor(c['bg.hover']);
+  const hovered = plane => hex(over(hover, plane));
+  const pressed = plane => hex(hover[3] < 1 ? over([...hover.slice(0, 3), Math.min(1, hover[3] * 1.8)], plane)
+    : mix(over(hover, plane), ink, 0.06));
+  const planes = ['bg.surface', 'bg.nav', 'bg.raised', 'bg.sunken', 'bg.selected', 'bg.canvas'].map(solid);
+  planes.push(over(hover, surface));
+  const fit = (token, min, on = planes) => hex(replacementFor(solid(token), on, min) ?? solid(token));
+  const fg = fit('fg.default', TEXT), muted = fit('fg.muted', TEXT), subtle = fit('fg.subtle', TEXT);
+  const accentText = fit('accent.fg', TEXT), link = fit('fg.link', TEXT);
+  const control = fit('border.control', BOUNDARY), focus = fit('focus.ring', BOUNDARY);
+  const danger = fit('danger.fg', TEXT), success = fit('success.fg', TEXT), warning = fit('attention.fg', TEXT);
+  const emphasis = solid('accent.emphasis');
+  const fills = [emphasis, mix(emphasis, ink, 0.12), mix(emphasis, ink, 0.24)].map(rounded);
+  const onAccent = hex(replacementFor(solid('fg.onAccent'), fills, TEXT) ?? solid('fg.onAccent'));
+  const [fill, fillHover, fillPressed] = fills.map(hex);
+  const strokeHover = hex(mix(parseColor(control), ink, 0.15)), strokePressed = hex(mix(parseColor(control), ink, 0.3));
+  const theme = { ...base };
+  const put = (value, ...tokens) => { for (const token of tokens) theme[token] = value; };
+  const expand = (prefixes, suffixes) => prefixes.flatMap(p => suffixes.map(s => `${p}${s}`));
+  const HPS = ['Hover', 'Pressed', 'Selected'], F13 = ['Foreground1', 'Foreground2', 'Foreground3'], B12 = ['Border1', 'Border2'];
+  const plane = (token, name, states = true) => {
+    const color = solid(token);
+    put(hex(color), name);
+    if (states) { put(hovered(color), `${name}Hover`); put(pressed(color), `${name}Pressed`); put(c['bg.selected'], `${name}Selected`); }
+  };
+  for (const [token, name, states] of [['bg.surface', 'colorNeutralBackground1'], ['bg.nav', 'colorNeutralBackground2'],
+    ['bg.sunken', 'colorNeutralBackground3'], ['bg.sunken', 'colorNeutralBackground4'], ['bg.canvas', 'colorNeutralBackground5'],
+    ['bg.canvas', 'colorNeutralBackground6', false], ['bg.raised', 'colorNeutralCardBackground']]) plane(token, name, states);
+  put(c['bg.hover'], 'colorSubtleBackgroundHover');
+  put(pressed(surface), 'colorSubtleBackgroundPressed');
+  put(c['bg.selected'], 'colorSubtleBackgroundSelected');
+  put(hex(solid('bg.sunken')), 'colorNeutralBackgroundDisabled');
+  put(c.scrim, 'colorBackgroundOverlay');
+  put(fg, 'colorNeutralForeground1', ...expand(['colorNeutralForeground1', 'colorNeutralForeground2', 'colorNeutralForeground3'], HPS));
+  put(muted, 'colorNeutralForeground2');
+  put(subtle, 'colorNeutralForeground3', 'colorNeutralForeground4');
+  put(onAccent, 'colorNeutralForegroundOnBrand', 'colorNeutralForegroundInverted');
+  put(accentText, 'colorBrandForeground1', ...expand(['colorBrandForeground2', 'colorCompoundBrandForeground1'], ['', 'Hover', 'Pressed']),
+    ...expand(['colorNeutralForeground2Brand', 'colorNeutralForeground3Brand'], HPS));
+  put(link, ...expand(['colorBrandForegroundLink'], ['', ...HPS]));
+  // Essential control boundaries take the accessible stroke; the 1px rules between planes take the theme's rule.
+  put(control, ...expand(['colorNeutralStroke1', 'colorNeutralStrokeAccessible'], ['', 'Selected']));
+  put(strokeHover, 'colorNeutralStroke1Hover', 'colorNeutralStrokeAccessibleHover');
+  put(strokePressed, 'colorNeutralStroke1Pressed', 'colorNeutralStrokeAccessiblePressed');
+  put(c['border.default'], 'colorNeutralStroke2', ...expand(['colorNeutralStroke4'], ['', ...HPS]));
+  put(c['border.muted'], 'colorNeutralStroke3', 'colorNeutralStrokeSubtle');
+  put(fill, 'colorBrandStroke1', 'colorCompoundBrandStroke', 'colorBrandBackground', 'colorCompoundBrandBackground', 'colorBrandBackgroundStatic');
+  put(fillHover, 'colorCompoundBrandStrokeHover', 'colorBrandBackgroundHover', 'colorBrandBackgroundSelected', 'colorCompoundBrandBackgroundHover');
+  put(fillPressed, 'colorCompoundBrandStrokePressed', 'colorBrandBackgroundPressed', 'colorCompoundBrandBackgroundPressed');
+  put(c['accent.subtle'], 'colorBrandStroke2', 'colorBrandBackground2');
+  put(hovered(parseColor(c['accent.subtle'])), 'colorBrandBackground2Hover');
+  put(pressed(parseColor(c['accent.subtle'])), 'colorBrandBackground2Pressed');
+  put(hex(surface), 'colorStrokeFocus1');
+  put(focus, 'colorStrokeFocus2');
+  put(danger, ...expand(['colorPaletteRed', 'colorStatusDanger'], [...F13, ...B12]));
+  put(c['danger.subtle'], ...expand(['colorPaletteRed', 'colorStatusDanger'], ['Background1', 'Background2']));
+  put(success, ...expand(['colorPaletteGreen', 'colorStatusSuccess'], F13), 'colorPaletteGreenBorder1', ...expand(['colorStatusSuccess'], B12));
+  put(c['success.subtle'], 'colorPaletteGreenBackground1', ...expand(['colorStatusSuccess'], ['Background1', 'Background2']));
+  put(warning, ...expand(['colorPaletteYellow', 'colorPaletteDarkOrange', 'colorStatusWarning'], F13),
+    'colorPaletteDarkOrangeBorder1', ...expand(['colorStatusWarning'], B12));
+  put(c['attention.subtle'], 'colorPaletteDarkOrangeBackground1', ...expand(['colorStatusWarning'], ['Background1', 'Background2']));
+  put('none', ...expand(['shadow2', 'shadow4', 'shadow8'], ['', 'Brand']));
+  put(c['shadow.overlay'] === 'none' ? 'none' : c['shadow.overlay'], ...expand(['shadow16', 'shadow28', 'shadow64'], ['', 'Brand']));
+  put(spec.shape.radiusSm, 'borderRadiusSmall');
+  put(spec.shape.radiusMd, 'borderRadiusMedium');
+  put(spec.shape.radiusLg, 'borderRadiusLarge');
+  put(spec.shape.radiusXl, 'borderRadiusXLarge');
+  const result = Object.freeze(theme);
+  paletteCache.set(key, result);
+  return result;
+}
+
+/** Every Fluent type size and line height, scaled from Fluent's 14px body to `textScale` px. */
+function scaledType(base, textScale) {
+  const scale = textScale / parseFloat(base.fontSizeBase300);
+  if (scale === 1) return {};
+  return Object.fromEntries(SIZE_STEPS.flatMap(step => [
+    [`fontSize${step}`, `${round2(parseFloat(base[`fontSize${step}`]) * scale)}px`],
+    [`lineHeight${step}`, `${round2(parseFloat(base[`lineHeight${step}`]) * scale)}px`],
+  ]));
+}
+
+const appearanceCache = new Map();
+/** The Fluent theme for one Canvas appearance: a baked palette, its tone, the font source, and the text size. */
+export function appearanceTheme(themeId, tone, fontSource = 'system', textScale = 14) {
+  const key = [themeId, tone, fontSource, textScale].join(':');
+  if (appearanceCache.has(key)) return appearanceCache.get(key);
+  const base = paletteTheme(themeId, tone), fonts = fontStacks(themeId, fontSource);
+  const theme = Object.freeze({ ...base, fontFamilyBase: fonts.ui, fontFamilyNumeric: fonts.ui, fontFamilyMonospace: fonts.mono,
+    ...scaledType(base, textScale) });
+  appearanceCache.set(key, theme);
+  return theme;
+}
+
+// Comfortable (default) and Compact: control, row, header, and spacing sizes.
+// Targets stay at least 24px in both.
+const DENSITY = Object.freeze({
+  comfortable: Object.freeze({ ctrl: 32, row: 36, rowPy: 5, hdr: 46, pad: 20, gap: 12 }),
+  compact: Object.freeze({ ctrl: 28, row: 30, rowPy: 3, hdr: 42, pad: 14, gap: 8 }),
+});
+/**
+ * The shell's density custom properties. Fluent tokens carry every color and
+ * font, so only the sizes live here; the theme argument keeps the signature.
+ */
+export function shellVariables(_theme, density) {
+  const size = DENSITY[density] ?? DENSITY.comfortable;
+  return {
+    '--d-ctrl-h': `${size.ctrl}px`, '--d-row-h': `${size.row}px`, '--d-row-py': `${size.rowPy}px`,
+    '--d-hdr-h': `${size.hdr}px`, '--d-pad': `${size.pad}px`, '--d-gap': `${size.gap}px`,
+  };
+}
+
+/**
+ * The one Canvas appearance, for the App's single FluentProvider. A Canvas
+ * theme paints its baked palette in light, dark, or the device's tone. Follow
+ * GitHub app theme follows the host tone and every documented host value,
+ * falling back to Clearline for that tone wherever the host supplies nothing.
+ * Review gets only the truthful host tone, whatever the choice. The confirmed
+ * choices are mirrored on <html> for first paint, and read again on visible
+ * focus; live host changes never read or save them.
  */
 export function useCanvasTheme() {
-  const { confirmed } = useSyncExternalStore(subscribePreference, getPreference);
+  const { confirmed, choices } = useSyncExternalStore(subscribePreference, getPreference);
   const current = useSyncExternalStore(subscribeHost, getHost);
-  const theme = useMemo(() => (confirmed ? current.supplied ? followTheme(current)
-    : current.hostTone === 'dark' ? darkTheme : lightTheme
-    : current.deviceDark ? darkTheme : lightTheme), [confirmed, current]);
-  const tone = confirmed ? current.hostTone : current.deviceDark ? 'dark' : 'light';
+  const tone = confirmed ? current.hostTone
+    : choices.mode === 'system' ? (current.deviceDark ? 'dark' : 'light') : choices.mode;
+  const theme = useMemo(() => (confirmed
+    ? current.supplied ? followTheme(current) : appearanceTheme('clearline', tone)
+    : appearanceTheme(choices.theme, tone, choices.fontSource, choices.textScale)),
+  [confirmed, current, tone, choices.theme, choices.fontSource, choices.textScale]);
+  const variables = useMemo(() => shellVariables(theme, choices.density), [theme, choices.density]);
   useLayoutEffect(() => {
     const root = document.documentElement;
-    root.setAttribute('data-dude-follow-app-theme', String(confirmed));
+    const attributes = { 'follow-app-theme': confirmed, theme: choices.theme, mode: choices.mode,
+      density: choices.density, 'text-scale': choices.textScale, 'font-source': choices.fontSource };
+    for (const [name, value] of Object.entries(attributes)) root.setAttribute(`data-dude-${name}`, String(value));
     // Native controls and scrollbars use the tone Canvas paints in.
-    if (confirmed) root.style.setProperty('color-scheme', tone);
-    else root.style.removeProperty('color-scheme');
-  }, [confirmed, tone]);
+    root.style.setProperty('color-scheme', tone);
+  }, [confirmed, tone, choices]);
+  useLayoutEffect(() => {
+    // On body, where the host's documented values resolve, so portals inherit them too.
+    const body = document.body;
+    for (const [name, value] of Object.entries(variables)) body.style.setProperty(name, value);
+  }, [variables]);
   useEffect(() => {
     const reread = () => { if (document.visibilityState !== 'hidden') void rereadPreference(); };
-    // The page carries only the appearance choice; the update-check choice comes with this first read.
     void rereadPreference();
     window.addEventListener('focus', reread);
     document.addEventListener('visibilitychange', reread);
@@ -570,14 +858,18 @@ export function useCanvasTheme() {
       document.removeEventListener('visibilitychange', reread);
     };
   }, []);
-  return { theme, hostTone: current.hostTone };
+  return { theme, hostTone: current.hostTone, tone, density: choices.density, followed: confirmed };
 }
 
-/** What Settings > Appearance shows: the confirmed choice, its pending work and messages, and whether the host supplies anything. */
+/**
+ * What Settings > Appearance shows: the confirmed choices, their pending work
+ * and messages, whether the host supplies anything, and the tone a Match
+ * system mode resolves to now.
+ */
 export function useAppearanceSettings() {
   const state = useSyncExternalStore(subscribePreference, getPreference);
-  const { supplied } = useSyncExternalStore(subscribeHost, getHost);
-  return { ...state, hostSupplied: supplied };
+  const { supplied, hostTone, deviceDark } = useSyncExternalStore(subscribeHost, getHost);
+  return { ...state, hostSupplied: supplied, hostTone, deviceDark };
 }
 
 /** What About's update-check switch shows (072): the same saved document, its pending work and messages. */

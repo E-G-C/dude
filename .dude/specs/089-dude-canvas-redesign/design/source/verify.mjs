@@ -3,10 +3,14 @@
 // Revision 1 adds "findings": post-action content checks for review findings F1-F10.
 // Revision 2 adds "rev2": Inbox structured input (A2UI surface reserved) and the guardrail badge after each outcome.
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { launch, MOCK, sleep, decodePng } from './cdp.mjs';
 import { HELPERS } from './vlib.mjs';
 
 const HERE = new URL('.', import.meta.url).pathname;
+const DESIGN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const REPO_ROOT = path.resolve(DESIGN, '../../../..');
 const RESULTS = process.env.R5_RESULTS || `${HERE}verify-results.json`;
 const THEMES = (() => { const h = fs.readFileSync(new URL(MOCK).pathname, 'utf8'); const o = '<script id="mock-data" type="application/json">'; const a = h.indexOf(o) + o.length; return JSON.parse(h.slice(a, h.indexOf('</script>', a))).themes; })();
 const results = fs.existsSync(RESULTS) ? JSON.parse(fs.readFileSync(RESULTS, 'utf8')) : {};
@@ -445,7 +449,7 @@ async function flows() {
   });
   await run('drawer', async () => {
     await load('scenario=3&step=workbench', 760, 900);
-    ok('760: Navigator is a drawer; context inline', !(await has('#nav')) && (await has('.inline-ctx')));
+    ok('760: Navigator and context pane are drawers; context is never inline (089 FR-002)', !(await has('#nav')) && !(await has('.inline-ctx')) && (await has('[data-fkey="tb-right"][aria-controls="right-drawer"]')));
     await clickSel('[data-fkey="nav-toggle"]');
     ok('drawer opens with focus on the current destination', (await has('#nav.drawer')) && (await fkey()) === 'nav:workbench');
     await P.key('Escape'); await W(120);
@@ -469,7 +473,7 @@ async function flows() {
 /* ---------------------------------------------------------------- findings (revision 1)
    Post-action content checks for review findings F1-F10. Each check reads what the page shows after the action,
    not a status word. Pack file expectations are computed here from the repository, independently of the build. */
-const REPO = '/Users/eg/work/AI/ghc-app/copilot-worktrees/dude/e-g-c-urban-telegram';
+const REPO = REPO_ROOT;
 function expectedPackFiles() {
   const md = fs.readFileSync(`${REPO}/.dude/metadata/profile.md`, 'utf8');
   const prof = JSON.parse(/```json\n([\s\S]*?)```/.exec(md)[1]).installed;

@@ -2,8 +2,8 @@
 title: Dude Canvas Redesign
 slug: dude-canvas-redesign
 work_type: design
-design_status: proposed
-approved_direction:
+design_status: approved
+approved_direction: "Aligned Phase 1 canonical mock (SHA-256 09f5f27899548c92a5d4d5778d13df1aca621181f49fa27c8406398ff4a2798c, 846,586 bytes) and departures D1-D9 from 052 baseline"
 preview_path: .dude/specs/089-dude-canvas-redesign/design/dude-canvas-redesign.html
 ---
 
@@ -11,7 +11,7 @@ preview_path: .dude/specs/089-dude-canvas-redesign/design/dude-canvas-redesign.h
 
 Replace the current Dude Canvas interface with a three-pane, multi-theme desktop workspace that acts as the primary graphical layer over the active Dude session. Users navigate work in a flat, ruled workspace using Clearline light and system/host fonts by default, switch themes or follow the GitHub app's full appearance across projects on the same computer, see 067's work classification, shared stage rule, and read-only progress report truthfully, group work logically, read state through accessible visual diagrams, act on routine lifecycle steps directly from Canvas, triage agent requests in an email-client `Inbox`, and keep the shipped floating-toolbar Review and maintenance workflows intact.
 
-Design is `proposed`. Brainstorm Round 5 revision 8 is captured for `preview_path` as a vision prototype that also demonstrates seven split-out future capabilities so the user could judge how they fit together. Under Functional Realism and the mandatory UI mockup approval guardrail, Phase 1 must align the canonical mock strictly to this feature's eight in-scope surfaces with zero out-of-scope or dead affordances, pass independent review, and obtain explicit user approval of both that exact canonical mock and the departures from 052's baseline before any product UI source code changes.
+Design is `approved`. The user's literal chat reply `approved` at 2026-12-11T20:25:02Z (2026-12-11T15:25:02-05:00) explicitly approves the Phase 1 aligned canonical mock at `preview_path` (`.dude/specs/089-dude-canvas-redesign/design/dude-canvas-redesign.html`, SHA-256 `09f5f27899548c92a5d4d5778d13df1aca621181f49fa27c8406398ff4a2798c`, `846,586` bytes; verified `408/408` by independent Tester with 0 console errors and `APPROVE` with 0 findings by independent Reviewer) and departures `D1`–`D9` from 052's baseline. Preserved historical variants under `design/variants/` remain untouched, and the seven split-out future capabilities (`098`–`109`) stay outside 089's implementation scope. This approval applies only to this exact mock revision and authorizes Phase 2–4 implementation (`T002`–`T008`).
 
 ## Visual Intent
 
@@ -277,6 +277,7 @@ The user inspects an implementation-accurate canonical mock with zero dead or ou
 
 - 2026-12-07 to 2026-12-11 - Brainstorm visual exploration Rounds 1–5 (rev0 through rev8) completed outside the repository, capturing user choices on three-pane GHCapp shell, Clearline light default, system/host fonts, full GitHub-app theme follow, `<1080px` drawers, `Inbox` naming and email-client layout, direct lifecycle actions, Workbench grouping, visual diagrams, five-tab Feature workspace with Kanban board, preserved Review floating toolbar, and seven split-out future prototypes.
 - 2026-12-11 12:12 UTC - First definition staged with `work_type: design`, `design_status: proposed`, and `preview_path: .dude/specs/089-dude-canvas-redesign/design/dude-canvas-redesign.html`. Phase 1 canonical mock alignment (removing the seven split-out prototypes to satisfy Functional Realism), independent review, and explicit user approval of both the exact mock and departures `D1`–`D9` remain required before any UI source changes.
+- 2026-12-11 20:25 UTC - Approved by user's literal chat reply `approved` (`2026-12-11T20:25:02Z`): set `design_status: approved` bound to `.dude/specs/089-dude-canvas-redesign/design/dude-canvas-redesign.html` (SHA-256 `09f5f27899548c92a5d4d5778d13df1aca621181f49fa27c8406398ff4a2798c`, `846,586` bytes; Tester `408/408`, 0 console errors; Reviewer `APPROVE`, 0 findings) and departures `D1`–`D9` from 052's baseline.
 
 ## Assumptions
 

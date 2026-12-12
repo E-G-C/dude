@@ -7,7 +7,7 @@ import { mergeClasses, useCanvasStyles } from './styles.js';
 import { importActionReason, importPermission, importRequestStatus } from './use-canvas-data.js';
 
 export const NEW_SESSION = 'New agents or skills may not be available until you start a new session.';
-const READY_NOTE = 'Dude previews the import and asks for your permission in Needs you before changing any file.';
+const READY_NOTE = 'Dude previews the import and asks for your permission in Inbox before changing any file.';
 const SHOW_READY = 'Opens Installed on the first imported agent or skill. This changes only the view and requests nothing.';
 const FORMS = [
   ['Local file or directory', '<path to the file or directory>'],
@@ -20,8 +20,8 @@ const PHASES = {
   prepared: ['Request prepared', 'Nothing has been sent. This request will not be submitted automatically on reload or return.'],
   submitting: ['Requesting owner action', 'Sending this request to Dude once. Delivery is not yet confirmed.'],
   admitted: ['Admitted; delivery unconfirmed', 'The provider accepted this request, but delivery to Dude is not confirmed. Nothing will be resent.'],
-  delivered: ['Delivered to Dude', 'Dude previews the import and asks for permission in Needs you before changing any file.'],
-  waiting_permission: ['Permission requested', 'Review the exact files and respond to this request in Needs you.'],
+  delivered: ['Delivered to Dude', 'Dude previews the import and asks for your permission in Inbox before changing any file.'],
+  waiting_permission: ['Permission requested', 'Review the exact files and respond to this request in Inbox.'],
   waiting_owner: ['Waiting for owner result', 'Dude is working on this request. No file change is confirmed until Dude reports a verified result here.'],
   applied: ['Applied', 'Dude verified the import. When the result arrived, Canvas confirmed each written path was a regular file in a local artifact folder.'],
   declined: ['Declined', 'The permission was declined. This request will not be repeated.'],
@@ -134,7 +134,7 @@ export function ArtifactImport({ id, labelledBy, shown, data, show, onShow, onPe
   return <div ref={panel} role="tabpanel" id={id} aria-labelledby={labelledBy} hidden={!shown}
     tabIndex={shown && scrolls ? 0 : undefined} className={s.aboutPanel} data-import-panel>
     <div className={s.importBody}>
-      <div className={s.importIntro}>
+      <div className={s.stage}>
         <h2 className={s.subheading} data-import-heading>Import an agent or skill</h2>
         <p className={s.prose}>Imported agents and skills become project files named <code className={s.code}>dude-local-*</code> in{' '}
           <code className={s.code}>.github/agents</code> and <code className={s.code}>.github/skills</code>. They belong to this
@@ -157,11 +157,11 @@ export function ArtifactImport({ id, labelledBy, shown, data, show, onShow, onPe
         </div>
       </form>
       {status && <section className={s.importRequest} aria-labelledby={`${ids}-heading`} data-import-request-status>
-        <h3 id={`${ids}-heading`} className={s.importRequestHeading}>Import request</h3>
+        <h3 id={`${ids}-heading`} className={s.packMetadataHeading}>Import request</h3>
         <MessageBar ref={statusNode} tabIndex={-1} layout="multiline" intent={INTENTS[status.phase] ?? 'info'}
           icon={IN_FLIGHT.includes(status.phase) ? <Spinner size="extra-tiny" />
             : status.phase === 'waiting_permission' ? <CommentRegular /> : undefined}
-          className={mergeClasses(s.notice, s.importStatus)} aria-labelledby={titleId} aria-describedby={textId}
+          className={mergeClasses(s.notice, s.narrowBar)} aria-labelledby={titleId} aria-describedby={textId}
           data-import-status data-import-phase={status.phase}>
           <MessageBarBody>
             <div role="status" aria-live="polite" aria-atomic="true" className={s.tight}>
@@ -174,7 +174,7 @@ export function ArtifactImport({ id, labelledBy, shown, data, show, onShow, onPe
           </MessageBarBody>
           {permission && <MessageBarActions className={s.importStatusActions}>
             <Button appearance="primary" data-import-permission={permission.requestHandle}
-              onClick={() => onPermission(status.receipt)}>Open Needs you</Button>
+              onClick={() => onPermission(status.receipt)}>Open Inbox</Button>
           </MessageBarActions>}
         </MessageBar>
         {status.phase === 'applied' && ack?.outcome === 'applied' && <div className={s.importAction} data-import-show>

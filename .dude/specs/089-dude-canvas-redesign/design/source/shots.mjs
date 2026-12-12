@@ -1,9 +1,12 @@
 // Screenshot set for round 5. Usage: node shots.mjs [outDir] [nameFilter]
 // Each spec: [name, query, width, height, dpr, setup-js (runs in page, may await), opts]
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { launch, MOCK, sleep } from './cdp.mjs';
 
-const OUT = process.argv[2] || '/Users/eg/.copilot/session-state/087656e2-75a1-404f-9968-2ce1c1b57c00/files/dude-canvas-r5/screenshots';
+const SOURCE = path.dirname(fileURLToPath(import.meta.url));
+const OUT = process.argv[2] || path.resolve(SOURCE, '../screenshots');
 const FILTER = process.argv[3] || '';
 const W = (ms) => `await new Promise(r=>setTimeout(r,${ms}));`;
 const click = (sel) => `{const e=document.querySelector(${JSON.stringify(sel)}); if(!e) throw new Error('missing ${sel.replace(/'/g, '')}'); e.scrollIntoView({block:'center'}); e.click();} ${W(250)}`;
@@ -179,11 +182,21 @@ export const REV8 = [
   ['r5v8-peers-pair-wizard-1440', 'scenario=3&step=peers-pair', 1440, 900, 1, `${click('[data-fkey="nav-g:apps"]')}${click('[data-fkey="pair-role:serve"]')}${click('[data-fkey="pair-sample-pin"]')}${click('[data-fkey="pair-prepare"]')}{document.activeElement && document.activeElement.blur();} ${W(120)}`, { full: true }],
   ['r5v8-peers-detail-transcript-1440', 'scenario=3&step=peers', 1440, 900, 1, `${click('[data-fkey="nav-g:apps"]')}${click('[data-fkey="peer-row:mac-studio-lan"]')}${click('[data-fkey="pd-ask-send"]')}{const s=document.querySelector('#cscroll'); if(s) s.scrollTop=0; document.activeElement && document.activeElement.blur();} ${W(120)}`],
 ];
+export const CANONICAL = [
+  ['01-workbench-1440-light', 'scenario=3&step=workbench&strip=closed', 1440, 900, 1, `{document.activeElement && document.activeElement.blur();} ${W(100)}`],
+  ['02-workbench-768-drawer', 'scenario=3&step=workbench&strip=closed', 768, 900, 1, `${click('[data-fkey="nav-toggle"]')}{document.activeElement && document.activeElement.blur();} ${W(120)}`],
+  ['03-feature-089-overview-1440', 'scenario=3&step=item-089&strip=closed', 1440, 900, 1, `{document.activeElement && document.activeElement.blur();} ${W(100)}`],
+  ['04-feature-089-kanban-1440', 'scenario=3&step=tasks-kanban&strip=closed', 1440, 900, 1, `{document.activeElement && document.activeElement.blur();} ${W(100)}`],
+  ['05-inbox-email-client-1440', 'scenario=3&step=inbox&strip=closed', 1440, 900, 1, `{document.activeElement && document.activeElement.blur();} ${W(100)}`],
+  ['06-new-work-base-capture-1440', 'scenario=1&step=capture&strip=closed', 1440, 900, 1, `{document.activeElement && document.activeElement.blur();} ${W(100)}`],
+  ['07-settings-appearance-github-dark-1440', 'scenario=6&step=appearance&colors=app&mode=dark&strip=closed', 1440, 900, 1, `{document.activeElement && document.activeElement.blur();} ${W(100)}`],
+  ['08-review-floating-toolbar-1440', 'scenario=3&step=review&strip=closed', 1440, 900, 1, `{document.activeElement && document.activeElement.blur();} ${W(100)}`],
+];
 if (import.meta.url === `file://${process.argv[1]}`) {
   fs.mkdirSync(OUT, { recursive: true });
   const b = await launch();
   const errs = [];
-  const list = FILTER === 'rev1' ? REV1 : FILTER === 'rev2' ? REV2 : FILTER === 'rev3' ? REV3 : FILTER === 'rev4' ? REV4 : FILTER === 'rev5' ? REV5 : FILTER === 'rev6' ? REV6 : FILTER === 'rev7' ? REV7 : FILTER === 'rev8' ? REV8 : SPECS.filter(([name]) => !FILTER || name.includes(FILTER));
+  const list = FILTER === 'canonical' ? CANONICAL : FILTER === 'rev1' ? REV1 : FILTER === 'rev2' ? REV2 : FILTER === 'rev3' ? REV3 : FILTER === 'rev4' ? REV4 : FILTER === 'rev5' ? REV5 : FILTER === 'rev6' ? REV6 : FILTER === 'rev7' ? REV7 : FILTER === 'rev8' ? REV8 : SPECS.filter(([name]) => !FILTER || name.includes(FILTER));
   try {
     for (const [name, q, w, h, dpr = 1, js = '', o = {}] of list) {
       const p = await b.newPage();

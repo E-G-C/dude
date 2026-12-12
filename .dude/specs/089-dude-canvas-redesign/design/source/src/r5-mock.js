@@ -1,14 +1,14 @@
 /* =====================================================================
-   Mock-only: scenarios and steps, the mock strip, re-definition preview, Design notes
+   Mock-only: scenarios and steps (Scenarios 1-6), the mock strip,
+   re-definition preview, and Design notes aligned to Feature 089
    ===================================================================== */
 const SCENARIOS = [
-  [1, '1. First run (empty repo)', [['welcome', 'Welcome'], ['onboarding', 'Three-question onboarding'], ['capture-saved', 'Capture and read-back']]],
-  [2, '2. Thinking & definition (real 089)', [['idea', '089 idea and questions'], ['define-action', 'Define feature (direct send)'], ['guardrails', 'Guardrail checkpoint'], ['redefine', 'Re-definition preview'], ['resolved', 'Resolved 046 and Reopen']]],
-  [3, '3. Active workspace', [['workbench', 'Workbench by Epics (Lightweight)'], ['item-089', '089 Overview (status & tabs)'], ['tasks-kanban', '089 Tasks Kanban board'], ['design-review', '089 Design tab'], ['review', 'Review (floating toolbar)'], ['work-active', '097 task flow'], ['blocked-rejection', '094 blocked, rejection loop'], ['ship-plan', 'Ship plan approval'], ['tracked-beads', 'Tracked · Epics in Beads'], ['inbox', 'Inbox, all six classes'], ['new-work-idea', 'New work · Idea & attachments'], ['new-work-issues', 'New work · GitHub issues'], ['new-work-epic', 'New work · New Epic builder'], ['new-work-problem', 'New work · Report a problem'], ['peers', 'Peers (A2A collaboration)'], ['peers-pair', 'Pair with a Dude']]],
-  [4, '4. Completed & closeout (real 097, 094)', [['closeout', '097 closeout'], ['closeout-094', '094 closeout']]],
-  [5, '5. Team, Memory & maintenance', [['specialists', 'Specialists and team map'], ['packs', 'Packs'], ['apps', 'Apps launcher (Pack apps)'], ['apps-prose', 'Apps · Prose Polisher'], ['memory', 'Memory entry'], ['maintenance', 'Pack sources, accounts, updates']]],
-  [6, '6. Appearance & host themes', [['appearance', 'Appearance with live preview'], ['compare', 'Theme comparison']]],
-  [7, '7. Workbench v2 comparison', [['compare-v2', 'Current Dude vs v2']]],
+  [1, '1. First run', [['welcome', 'Welcome'], ['onboarding', 'Three-question onboarding'], ['capture', 'New work capture'], ['capture-saved', 'Capture read-back']]],
+  [2, '2. Thinking and definition', [['idea', '089 record and questions'], ['define-action', 'Define (direct send)'], ['guardrails', 'Guardrail checkpoint'], ['redefine', 'Re-definition preview'], ['resolved', 'Closed 046 and Reopen']]],
+  [3, '3. Active workspace', [['workbench', 'Workbench (Stage & Epics)'], ['item-089', '089 Overview (status & progress report)'], ['tasks-kanban', '089 Tasks Kanban board'], ['design-review', '089 Design tab'], ['review', 'Review (floating 7-tool toolbar)'], ['work-active', '097 task flow'], ['blocked-rejection', '094 blocked, rejection loop'], ['ship-plan', 'Ship plan approval'], ['tracked-beads', 'Tracked · Epics in Beads'], ['inbox', 'Inbox, all six classes'], ['new-work', 'New work (base capture)']]],
+  [4, '4. Completed and closeout', [['closeout', '097 closeout'], ['closeout-094', '094 closeout']]],
+  [5, '5. Team, Memory, and maintenance', [['specialists', 'Specialists and team map'], ['skills', 'Skills'], ['packs', 'Packs'], ['memory', 'Memory entry'], ['maintenance', 'Pack sources, accounts, updates']]],
+  [6, '6. Appearance and host themes', [['appearance', 'Appearance with live preview'], ['compare', 'Theme comparison']]],
 ];
 const stepsOf = (n) => (SCENARIOS.find((s) => s[0] === n) || SCENARIOS[2])[2];
 function pushHistory() {
@@ -30,7 +30,6 @@ function openItem(key, task) {
 function navTo(dest) {
   S.dest = dest; S.view = { kind: 'list' }; S.history = []; S.drawer = null; S.menu = null; S.finder.open = false;
   if (dest === 'inbox' && S.inbox.tab === 'history' && openRequests().length) S.inbox.tab = 'all';
-  if (dest === 'apps') S.apps.open = null;
   S.focusKey = 'dest-h'; render();
 }
 function applyStep() {
@@ -40,9 +39,10 @@ function applyStep() {
   const item = (key, task) => { S.dest = 'workbench'; S.history = [{ dest: 'workbench', view: { kind: 'list' }, focus: `row:i:${key}` }]; S.view = { kind: 'item', key }; S.sel = key; if (task) iu(key).task = task; };
   if (sc === 1) {
     if (st === 'onboarding') { S.onbOn = true; S.dest = 'inbox'; S.history = [{ dest: 'inbox', view: { kind: 'list' } }]; S.view = { kind: 'req', id: 'onb3' }; }
+    if (st === 'capture') { S.dest = 'new'; S.cap.text = 'Sign-in fails after the laptop wakes from sleep and needs a manual reload.'; }
     if (st === 'capture-saved') {
       S.dest = 'new'; S.cap.text = 'Let people sign in with an emailed one-time link instead of a password. See E-G-C/dude#123 for the request.';
-      if (M.state === 'healthy') { S.created.push({ key: '.dude/ideas/001-email-sign-in.md', n: '001', title: 'Email sign-in', slug: 'email-sign-in', text: S.cap.text }); S.cap.phase = 'done'; S.cap.saved = { key: '.dude/ideas/001-email-sign-in.md', n: '001', title: 'Email sign-in', mode: 'brainstorm' }; }
+      if (M.state === 'healthy') { S.created.push({ key: '.dude/ideas/001-email-sign-in.md', n: '001', title: 'Email sign-in', slug: 'email-sign-in', text: S.cap.text }); S.cap.phase = 'done'; S.cap.saved = { key: '.dude/ideas/001-email-sign-in.md', n: '001', title: 'Email sign-in', mode: 'submit' }; }
       if (M.state === 'uncertain') S.cap.phase = 'uncertain';
     }
   } else if (sc === 2) {
@@ -52,7 +52,7 @@ function applyStep() {
     if (st === 'redefine') { item(K['097']); S.history.push({ dest: 'workbench', view: { kind: 'item', key: K['097'] } }); S.view = { kind: 'redefine', key: K['097'] }; }
     if (st === 'resolved') item(K['046']);
   } else if (sc === 3) {
-    if (st === 'workbench') S.wb.group = 'epics';
+    if (st === 'workbench') S.wb.group = 'stage';
     if (st === 'item-089') { item(K['089']); iu(K['089']).tab = 'overview'; }
     if (st === 'tasks-kanban') { item(K['089'], 'T002@h7r3k9d2'); iu(K['089']).tab = 'tasks'; iu(K['089']).tv = 'board'; }
     if (st === 'ship-plan') { S.wb.group = 'workstreams'; item(K['087']); S.history.push({ dest: 'workbench', view: { kind: 'item', key: K['087'] } }); S.view = { kind: 'ship', key: K['087'] }; S.ship = { phase: null }; }
@@ -60,27 +60,21 @@ function applyStep() {
     if (st === 'blocked-rejection') { item(K['094']); iu(K['094']).tab = 'overview'; }
     if (st === 'tracked-beads') { S.tracked = true; S.wb.group = 'epics'; S.wb.exp.add(`i:${K['089']}`); S.wb.exp.add(`p:${K['089']}:1`); }
     if (st === 'inbox') S.dest = 'inbox';
-    if (st === 'new-work-idea') { S.dest = 'new'; S.nw.mode = 'idea'; }
-    if (st === 'new-work-issues') { S.dest = 'new'; S.nw.mode = 'issue'; }
-    if (st === 'new-work-epic') { S.dest = 'new'; S.nw.mode = 'epic'; }
-    if (st === 'new-work-problem') { S.dest = 'new'; S.nw.mode = 'problem'; }
-    if (st === 'peers') { S.dest = 'peers'; S.view = { kind: 'list' }; }
-    if (st === 'peers-pair') { S.dest = 'peers'; S.history = [{ dest: 'peers', view: { kind: 'list' }, focus: 'nav:peers' }]; S.view = { kind: 'peers-pair' }; }
+    if (st === 'new-work') S.dest = 'new';
     if (st === 'design-review') { item(K['089']); iu(K['089']).tab = 'design'; S.focusKey = 'design-review'; }
     if (st === 'review') { item(K['089']); iu(K['089']).tab = 'design'; S.rv = rvFresh(); S.rv.origin = { ret: 'design-review' }; S.review = true; }
   } else if (sc === 4) {
     item(st === 'closeout-094' ? K['094'] : K['097']);
   } else if (sc === 5) {
     if (st === 'specialists') S.dest = 'specialists';
+    if (st === 'skills') S.dest = 'skills';
     if (st === 'packs') S.dest = 'packs';
-    if (st === 'apps') { S.dest = 'apps'; S.apps.open = null; }
-    if (st === 'apps-prose') { S.dest = 'apps'; S.apps.sel = 'prose-polisher'; S.apps.open = 'prose-polisher'; }
     if (st === 'memory') { S.dest = 'memory'; S.history = [{ dest: 'memory', view: { kind: 'list' }, focus: 'me:guardrails:12' }]; S.view = { kind: 'mem', cat: 'guardrails', i: 12 }; }
     if (st === 'maintenance') { S.dest = 'settings'; S.settingsTab = 'sources'; }
   } else if (sc === 6) {
     S.dest = 'settings'; S.settingsTab = 'appearance';
     if (st === 'compare') { S.history = [{ dest: 'settings', view: { kind: 'list' }, tab: 'appearance' }]; S.view = { kind: 'compare' }; }
-  } else if (sc === 7) { S.history = [{ dest: 'workbench', view: { kind: 'list' } }]; S.view = { kind: 'v2' }; }
+  }
   if (M.notes) { S.history.push({ dest: S.dest, view: { ...S.view } }); S.view = { kind: 'notes' }; }
 }
 
@@ -95,7 +89,7 @@ function stripHtml() {
     ${sel('state', [['healthy', 'Healthy'], ['busy', 'Session busy'], ['disconnected', 'Disconnected'], ['uncertain', 'Delivery uncertain'], ['unconfirmed', "Inbox can't confirm"], ['partial', 'Inbox partial']], M.state, 'State')}
     ${sel('colors', [['canvas', 'Canvas theme'], ['app', 'GitHub app (observed)']], M.colors, 'Look')}${sel('theme', [['clearline', 'Clearline'], ['dude', 'Dude'], ['strata', 'Strata']], M.theme, 'Theme')}${sel('mode', [['light', 'Light'], ['dark', 'Dark'], ['system', 'System']], M.mode, 'Mode')}
     ${sel('w', [['fill', 'Fill'], ['1440', '1440×900'], ['1280x800', '1280×800'], ['760', '760×900'], ['420', '420×800'], ['280x450', '280×450']], M.w, 'Frame')}${sel('nav', [['drawer', 'Drawer (default)'], ['docked', 'Docked']], M.nav, 'Nav 720–1079')}
-    ${sel('density', [['comfortable', 'Comfortable'], ['compact', 'Compact']], M.density, 'Density')}${sel('text', [['13', '13'], ['14', '14'], ['16', '16']], M.text, 'Text')}
+    ${sel('density', [['comfortable', 'Comfortable'], ['compact', 'Compact']], M.density, 'Density')}${sel('text', [['13', '13'], ['14', '14'], ['15', '15'], ['16', '16']], M.text, 'Text')}
     <label><input type="checkbox" data-mk="gray"${M.gray ? ' checked' : ''}> Grayscale</label><label><input type="checkbox" data-mk="host"${M.host ? ' checked' : ''}> Host frame</label>
     <button type="button" class="mk" data-mk-act="notes">${S.view.kind === 'notes' ? 'Close design notes' : 'Design notes'}</button><button type="button" class="mk" data-mk-act="restart">Restart step</button></span>
     <button type="button" class="mk" data-mk-act="strip" aria-expanded="${!closed}">${closed ? 'More controls' : 'Fewer controls'}</button></div>`;
@@ -109,11 +103,12 @@ function syncUrl() {
 }
 function readUrl() {
   const p = new URLSearchParams(location.search);
-  const n = Number(p.get('scenario')); if (n >= 1 && n <= 7) M.scenario = n;
+  const n = Number(p.get('scenario')); if (n >= 1 && n <= 6) M.scenario = n;
   const steps = stepsOf(M.scenario).map((s) => s[0]);
   M.step = steps.includes(p.get('step')) ? p.get('step') : steps[0];
   for (const k of ['state', 'theme', 'colors', 'mode', 'fonts', 'density', 'w', 'nav', 'strip']) if (p.get(k)) M[k] = p.get(k);
   if (M.mode === 'app') M.mode = 'light';
+  if (!['clearline', 'dude', 'strata'].includes(M.theme)) M.theme = 'clearline';
   if (p.get('text')) M.text = Number(p.get('text'));
   M.gray = p.get('gray') === '1'; M.host = p.get('host') === 'on'; M.notes = p.get('notes') === '1'; M.fast = p.get('fast') === '1';
 }
@@ -134,84 +129,63 @@ VIEWS.redefine = {
   right() { return '<div class="rhead"><h2>About re-definition</h2></div><div class="rbody"><div class="rsec"><p class="hint">Re-defining compares old and new tasks by durable key (T002@g7p3m9s1), not by title. Kept and changed tasks keep their state. Dropping a non-open task pauses for you. Canvas never edits definitions; Dude does, through the definition path.</p></div></div>'; },
 };
 
-/* Design notes (mock only) ----------------------------------------------------------- */
-const DEPARTURES = [
-  'Active work opens in the wide center pane. The right pane holds sources, links, freshness, and prerequisites, and collapses when it has nothing to show. In round 4, details sat in the right inspector.',
-  '“Needs you” is renamed Inbox and structured as a two-line email client. Unread items appear in bold with an accent dot and screen-reader label; read items use regular weight. Filter tabs (All, Unread, Blocking, History), search, Mark all read, per-row read/unread toggles, and Previous/Next navigation inside an opened message replace the earlier static list. The redundant 4-box receipt pipeline and “Why your input is needed” / “What this unblocks” blocks are removed so questions go directly to options and actions.',
-  'Lifecycle commands are direct buttons that hand off to the active Copilot session. The Copy command bar is gone; the exact prompt stays visible in a collapsed Session prompt disclosure.',
-  'The Navigator uses four collapsible sections with visible chevrons: Work (Workbench, Inbox, New work), Apps (with a header grid button for the launcher and all 7 installed pack apps listed underneath; naming alternatives: Apps / Extensions / Companions), Team & knowledge (Specialists, Skills, Packs, Memory), and Peers (with a header + button to pair with another Dude, an Overview link, and configured A2A peers underneath), with Settings in the footer. “Team 19” and the ordinary Triage entry are removed.',
-  'New work covers all four Dude intake paths without asking users to pick internal work_intent, work_domain, or blocker codes: Idea / Feature (with drag-and-drop context attachments, Epic link, and depends-on picker), visual GitHub issue search with right-pane preview, New Epic builder (Lightweight Markdown or Tracked Beads) with a live dependency diagram, and Report a problem (standalone or @dude flag).',
-  'Find work, Inbox, New work, and Refresh stay in a top bar at every width. A status bar separates Connection, Work read time, and Inbox coverage.',
-  'Workbench gains Group by (Stage, Epics, Workstreams, Domain & Kind, Lane & Authority) and List, Board, and Map views. Epics are lane-agnostic and work in both Lightweight execution (Markdown, no Beads) and Tracked execution (Beads). Dependency columns read Prerequisites → Then → Follows → Combined check (accurate horizontally and when stacked). Captured rows drop the repeated stage cell and the empty Tasks column; the group header says “No tasks yet”.',
-  'Six diagrams are added where they carry state or process: lifecycle timeline, task flow, prerequisite graph, process loops (review rejection and design loop), segmented progress bars, and team map. Main diagrams include a collapsed Mermaid source (Pele) disclosure alongside Text version.',
-  'Q10 settled: below 1080 pixels the Navigator folds into a drawer and context moves inline below the main content.',
-  'Canvas defaults to Clearline light with System / host fonts (no bundled custom fonts). Follow GitHub app adopts the host app’s full colors, theme, mode, fonts, and text size, and disables those Canvas overrides. Settings › Appearance uses the right pane for an actual-size live preview and reports effective fonts honestly.',
-  'Workbench v2 appears only in its own comparison scenario, never in ordinary navigation.',
-  'Inbox answers start from options the owner sends: checkboxes, a select, or radio choices in a Structured input surface, with an optional note collapsed below. A Clarification no longer opens on a large empty text box.',
-  'Feature detail pages break the long vertical stack into sub-tabs (Overview, Tasks, Spec & Plan, Design, Activity) below a single-active clickable lifecycle timeline. Overview replaces the competing Next bar and Execution table with one Status & next step card. Tasks adds a 4-column in-feature Kanban board (Board, Checklist, Flow) that opens the full canonical task detail on selection.',
-  'Review preserves shipped review.jsx behavior inside Clearline: top bar with Source popover, action bar with Save markup, Comments (n) Overlay Drawer toggle (closed by default so the mock gets full width), Notes and more popover (element chooser, Add at center, scroll controls, shortcuts, Overall review notes), separate Send annotations and Approve revision r4 actions, and a floating draggable 7-tool toolbar (Select, Comment, Box, Circle, Arrow, Line, Highlight, Undo, Redo, horizontal/vertical switch, and Move grip with corner menu and arrow-key nudging). Round 5 rev 7 adds a prototype preview of Play / Pause & multi-snapshot review (opens in Play mode so reviewers can click through an interactive HTML mockup, pause to capture multiple screen snapshots, and submit every snapshot in one combined review report), tracked separately from 089.',
+/* Design notes (mock only, aligned strictly to Feature 089 spec.md) ----------------- */
+const SURFACES_089 = [
+  ['1. Three-pane shell and navigation', 'Collapsible Work (Workbench, Inbox, New work) and Team & knowledge (Specialists, Skills, Packs, Memory) rail with footer Settings, center workspace, contextual right pane, navigation and context pane as modal side drawers below 1080px (one at a time), persistent top bar (Find work, Inbox, New work, Refresh), and one active record (Working on).'],
+  ['2. Themes and Appearance (extending 085)', 'Clearline light default with system/host fonts and Comfortable density; baked Clearline, Dude, and Strata light/dark/system themes with zero runtime pack reads; Follow GitHub app theme for full host colors, tone, fonts, and sizes; Compact density; 13-16px text size; per-user storage across projects with zero repo files.'],
+  ['3. Transferred 067 obligations', 'Neutral work-item wording, quiet plain-word classification near titles with underlying normalized tokens retained (nothing shown when unrecorded or unrecognized), one shared stage rule (Captured, Defined, In progress, Blocked, Completed, Closed, or Unavailable), exact assembled read-only progress report, live Waiting for you detail with explicit partial/unavailable coverage, and single-field base capture (Submit, Save, Cancel) with deterministic blocker priority.'],
+  ['4. Workbench grouping and visuals', 'Chronological capture numbering keyed by exact record identity; read-only logical grouping by Stage, Workstreams / Dependencies (depends-on:), Domain & Kind, Lane & Authority, and Epics (094 shared outcomes and Beads epics); List, Board, and Map views; compact rows below 620px; six accessible inline-SVG visual elements with text equivalents and non-color shape/hatch cues.'],
+  ['5. Direct session actions', 'Bounded Canvas controls for eight routine actions (Define, Ship, Start/Continue work, Flag, Reopen, Keep brainstorming, Track in Beads, Save memory update), collapsed session-prompt disclosure, confirmation before consequential actions, canonical read-back before claiming applied state, and zero automatic resend after uncertain delivery.'],
+  ['6. Email-client Inbox', 'Replaces Needs you with bold unread vs regular read rows, All/Unread/Blocking/History tabs, inline read/unread toggle, Mark all read, all 6 request classes and 10 receipt outcomes, explicit partial/unavailable coverage, Why/What and 4-box stepper removed, reserved response layout space with collapsed optional note disclosure, and Save as work item disclaimer.'],
+  ['7. Five-tab Feature workspace', 'Single-active clickable Lifecycle Timeline, unified Status & Next step card paired with the assembled 067 progress report, and five sub-tabs (Overview, Tasks with 4-column read-only Kanban Board + Checklist + Flow, Spec & Plan, Design, Activity).'],
+  ['8. Team, Memory, Maintenance, and Review', 'Searchable read-only Specialists (with collapsible Team Coordination Map), Skills, and Memory (bounded Save memory update); full shipped Packs, Sources, Accounts, Updates, and Artifact Import (073); and exact preserved floating-toolbar Review with Comments and geometry overlay drawer and sealed feedback history.'],
+];
+const DEPARTURES_052 = [
+  ['D1', 'Single vertical-left rail and two-pane Overview/Now flow', 'Three-pane flat ruled shell with collapsible Work and Team & knowledge rail sections, center workspace, and contextual right pane'],
+  ['D2', 'Single locked light/dark baseline with one host-theme switch (085)', 'Clearline light default with system/host fonts, Clearline/Dude/Strata light and dark themes, density/text-size controls, and full GitHub-app theme follow'],
+  ['D3', 'Expandable left rail with docked task detail at 1080px+', 'Modal side drawers below 1080px (shown one at a time) plus persistent top bar (Find work, Inbox, New work, Refresh)'],
+  ['D4', 'Needs you with expanded response boxes and 4-box receipt stepper', 'Email-client Inbox with bold unread vs regular read rows, All/Unread/Blocking/History filters, Why/What and 4-box stepper removed, and reserved response space'],
+  ['D5', 'Read-only lifecycle displays or Copy-command fallback', 'Eight direct bounded lifecycle actions over the active session with confirmation dialogs and collapsed session-prompt disclosure'],
+  ['D6', 'Single-scroll Now item detail view', 'Five-tab Feature workspace (Overview, Tasks with 4-column read-only Kanban Board, Spec & Plan, Design, Activity), clickable Lifecycle Timeline, and unified Status & Next step card'],
+  ['D7', 'Flat chronological Overview work table', 'Workbench logical grouping (Stage, Workstreams, Domain & Kind, Lane & Authority, Epics), List/Board/Map views, and six accessible inline-SVG visual elements'],
+  ['D8', 'Settings-only Packs/About maintenance', 'Searchable read-only Specialists, Skills, and Memory catalogs alongside shipped Packs, Sources, Accounts, Updates, and Artifact Import'],
+  ['D9', 'Preserved floating-toolbar Review inside legacy shell', 'Exact preserved floating draggable 7-tool Review chrome, action bar, Comments and geometry overlay drawer, and sealed history hosted in the redesigned shell'],
+];
+const FOLLOW_UP_IDEAS = [
+  ['098', 'Canvas Inbox Structured Input (A2UI)', '.dude/ideas/098-canvas-inbox-a2ui-input.md'],
+  ['099', 'Canvas Rich New Work Intake', '.dude/ideas/099-canvas-rich-new-work-intake.md'],
+  ['100', 'Canvas Interactive Play / Pause & Multi-Snapshot Review', '.dude/ideas/100-canvas-interactive-review.md'],
+  ['101', 'Canvas Pele Mermaid Diagram Engine', '.dude/ideas/101-canvas-pele-diagrams.md'],
+  ['102', 'Canvas Interactive Workflows', '.dude/ideas/102-canvas-interactive-workflows.md'],
+  ['103', 'Pack Mini-App Contract', '.dude/ideas/103-pack-mini-app-contract.md'],
+  ['104', 'Canvas Pack Apps Launcher', '.dude/ideas/104-canvas-pack-apps-launcher.md'],
+  ['105', 'Pack Mini-Apps', '.dude/ideas/105-pack-mini-apps.md'],
+  ['106', 'Lightweight Epic Authoring', '.dude/ideas/106-lightweight-epic-authoring.md'],
+  ['107', 'Canvas Visual Epic Builder', '.dude/ideas/107-canvas-visual-epic-builder.md'],
+  ['108', 'Lane-Agnostic Epic Planning', '.dude/ideas/108-lane-agnostic-epic-planning.md'],
+  ['109', 'Canvas Peers A2A UI', '.dude/ideas/109-canvas-peers-a2a-ui.md'],
 ];
 const WIRED = [
-  ['New work: Brainstorm with Dude, Save for later', 'Already wired today', 'capture via session.send (needs-you.mjs:1660)'],
-  ['Inbox responses, Defer, Decline, Save as idea', 'Already wired today', 'dude_needs_you receipts'],
-  ['Review: Send annotations, Approve revision', 'Already wired today', 'review feedback and approval responses'],
-  ['Packs: Install, Refresh, Remove; Reload packs', 'Already wired today', 'pack operations with preview and confirmation'],
-  ['Import an agent or skill (073)', 'Already wired today', 'import via session.send (needs-you.mjs:1508)'],
-  ['About: Preview update', 'Already wired today', 'bundle upgrade preview and confirm'],
-  ['Define feature, Ship feature, Approve plan', 'Extends the session.send handoff', 'needs the Canvas owner’s bounded endpoint'],
-  ['Start / Continue work', 'Extends the session.send handoff', 'same'],
-  ['Report a problem (Flag)', 'Extends the session.send handoff', 'same'],
-  ['Keep brainstorming, Reopen idea', 'Extends the session.send handoff', 'same'],
-  ['Save memory update', 'Extends the session.send handoff', 'same'],
-  ['Track in Beads', 'Extends the session.send handoff', 'same; requires the beads pack'],
-];
-const CAPS = [
-  ['Empty-repository welcome and capture entry', 'Workbench empty state → Describe work; Getting started in Inbox', '1 welcome, onboarding'],
-  ['Refresh; Reload packs', 'Top bar Refresh at every width; Packs and Pack sources Reload', 'every scenario; 5 packs'],
-  ['Global finder and Clear selection', 'Top bar Find work; Clear selection keeps drafts, Inbox, Review', 'every scenario'],
-  ['Full task instruction, canonical unit, status filters', 'Item › Tasks: filters with counts, Checklist or Flow, full unit', '3 work-active; 4 closeout'],
-  ['Questions, dispositions, source freshness', 'Item › Recorded questions; right pane sources and next-step reason', '2 idea'],
-  ['Identified capture read-back; Cancel to Inbox', 'New work: Saved: NNN — title, owner note, Open saved work', '1 capture-saved'],
-  ['Save as idea', 'Inbox item action with literal preview and read-back', '1 onboarding; 3 inbox'],
-  ['Full request receipts', 'Inbox › History; compact receipt status once an action runs', '3 inbox'],
-  ['Item-to-Review and sealed history', 'Item › Design: Review revision r4; preserved variants and sealed feedback open read-only with the recorded image and numbered report', '3 design-review'],
-  ['Complete Review tools', 'Review focus: floating draggable 7-tool toolbar (Select, Comment, Box, Circle, Arrow, Line, Highlight, Undo/Redo, horizontal/vertical switch), Source and Notes and more popovers, Save markup, Restore recorded view, Comments & geometry Overlay Drawer, separate Send and Approve', '3 review'],
-  ['Complete pack management', 'Packs filters → detail → Preview with every file → Confirm → Result → Show in Installed', '5 packs'],
-  ['Sources, accounts, updates', 'Settings › Pack sources (added source packs appear in Available), Accounts, About & updates', '5 maintenance'],
-  ['Artifact Import (073)', 'Specialists and Skills › Import → permission in Inbox → receipt → imported agent selected in Specialists', '5 specialists'],
-];
-const SPLIT_FEATURES = [
-  ['1. Inbox Structured Input (a2ui-project/a2ui)', 'Agent-authored options (checkboxes, selects, radios) rendered in Inbox with a collapsed custom note', 'Split out from 089'],
-  ['2. Pack Apps / Extensions Launcher (Apps / Extensions / Companions)', 'LaunchOS-inspired keyboard-first launcher grid for tools provided by installed packs (for example Prose Polisher)', 'Split out from 089'],
-  ['3. Lightweight Epics & Visual Dependency Authoring', 'Declare Lightweight Markdown or Tracked Beads epics and wire depends-on links with a live flow preview', 'Split out from 089'],
-  ['4. Rich New Work Intake', 'Visual GitHub issue picker (gh issue list), drag-and-drop context attachments, and non-GitHub problem flagging', 'Split out from 089'],
-  ['5. Pele Diagram Rendering (obsidianmd/pele)', 'Native Mermaid-to-SVG rendering for task flowcharts, kanban boards, prerequisite graphs, process loops, and team maps', 'Split out from 089'],
-  ['6. Interactive Play / Pause & Multi-Snapshot Review', 'Review opens in Play mode so reviewers can click through an interactive HTML mockup, pause to capture and annotate multiple screen snapshots, and send every snapshot together in one combined review report. Capture strategy: URL-state capture or action replay in headless Chromium.', 'Split out from 089'],
-  ['7. Peers — Agent-to-Agent Collaboration UI', 'Collapsible Peers rail section, paired-peer overview, guided mTLS pairing flow with live 4,490-byte native proposal preview, nonblocking conversation simulator, and bounded transcript viewer (.dude/state/a2a/). Builds on shipped 068, 089-feature-number-reservations, and 095, and draft 090 and 092.', 'Split out from 089'],
+  ['New work: Submit, Save, Cancel', 'Wired in shipped Canvas', 'POST /api/needs-you/capture via session.send'],
+  ['Inbox responses, Defer, Decline, Save as work item', 'Wired in shipped Canvas', 'dude_needs_you receipts'],
+  ['Review: Save markup, Send annotations, Approve revision', 'Wired in shipped Canvas', 'ReviewWorkspace feedback and approval responses'],
+  ['Packs: Install, Refresh, Remove, Reload; Sources; Accounts; Updates', 'Wired in shipped Canvas', 'Pack and bundle maintenance endpoints'],
+  ['Import an agent or skill (073)', 'Wired in shipped Canvas', 'Artifact import handoff via session.send'],
+  ['Direct lifecycle actions (Define, Ship, Start/Continue work, Flag, Reopen, Keep brainstorming, Track in Beads, Save memory update)', 'Phase 2 server contract (T004)', 'Closed validated POST /api/actions/lifecycle endpoint reusing session.send guards'],
 ];
 VIEWS.notes = {
   back: () => backLabel() || 'Workbench', title: () => 'Design notes',
   center() {
     const t = (rows, head) => `<div class="tblwrap"><table><thead><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
-    return `<div class="notes"><h2 class="h1" id="notes-h" tabindex="-1" data-fkey="notes-h" style="margin-top:0">Design notes, round 5</h2><p>Brainstorm-stage exploration for idea 089. Not approved and not product source. Rounds 1 to 4 are unchanged.</p>
-      <h2>A. How round 5 answers the four directives</h2><ol>
-        <li><b>Abstraction, not commands.</b> Every lifecycle step is a button. Canvas hands it to the active Copilot session through the same <code>session.send({ prompt, mode: 'immediate' })</code> call that capture and import already use (<code>src/extensions/dude/lib/needs-you.mjs</code>, lines 1508 and 1660). Each action shows Ready, Sending, Working (or Queued when the session is busy), then Confirmed &amp; read back. Disconnected disables the button with its reason and keeps your text; a pending Inbox item is explained inline; delivery uncertain never resends. Chat stays available but secondary: the exact prompt is in a collapsed Session prompt disclosure.</li>
-        <li><b>New label: Inbox.</b> One word, like Workbench and Settings, styled like an email client with bold unread rows vs regular read rows, filter tabs (All, Unread, Blocking, History), search, Mark all read, and Previous/Next navigation inside a message. The Navigator shows a bold unread badge when items are unread (regular open count when all are read), and the top bar shows “Inbox · 4 unread · 4 blocking” (or “Inbox 6 · 4 blocking” when 0 unread, and “Inbox · Can't confirm” when unknown). Repository snapshots (scenarios 2, 4, 5, 6, and scenario 1 before Getting started) have no live request feed, so they always say Can't confirm; partial coverage never claims that nothing is waiting.</li>
-        <li><b>Grouping.</b> Workbench Group by: Stage, Epics (available in both Lightweight execution without Beads and Tracked execution with Beads), Workstreams built from <code>depends-on:</code> (088, 094), Domain &amp; Kind (067), and Lane &amp; Authority. Views: List (tree grid), Board, Map.</li>
-        <li><b>Visuals that carry information.</b> Lifecycle timeline on every item; task flow from real <code>deps:</code>; prerequisite graph; process loops (review rejection, design loop); segmented progress bars; team map from the 19 installed agents. Each uses shape and words, not color alone, and has a text version. Inbox omits the redundant 4-box receipt stepper in favor of a compact outcome banner once an action runs or on History receipts.</li>
-        <li><b>Settled defaults (rev 3).</b> Clearline light is the default Canvas theme (with Dude and Strata selectable), using System / host fonts with no bundled custom fonts. Follow GitHub app adopts the host app's full colors, theme, mode, fonts, and text size (the tone-only mode option is removed). Q10 is settled: below 1080 pixels the Navigator folds into a drawer.</li></ol>
-      <h2>B. Real and illustrative content</h2>
-      <p><b>Real reads</b> (local time; records Dec 6, 9:09 PM; tasks, logs, and team Dec 8; extras Dec 9): 104 records (87 completed features, 11 captured ideas, 6 resolved without implementation), 443 canonical tasks, full logs for 089, 094, 095, 096, and 097, the 60 latest log events, 19 agents, 38 skills, 20 packs, 69 memory entries, 089's 11 recorded questions (2 answered), 097's full canonical task units, and 097's retrospective. The extras copy of 097's tasks.md stops at 6,000 characters, so the build reads the repository file directly (read-only).</p>
-      <p><b>Illustrative</b>, and labelled where shown: scenario 1's empty repository and its saved 001; scenario 3's states (089 in progress with four tasks and a proposed design, 087 waiting on 089, 097 with T002 in progress, 094 blocked by a spec-gap, Lightweight Epics for Canvas Redesign and Ship Continuity, the <code>depends-on:</code> links, Beads epic bd-7qk2); every Inbox request and History receipt; the guardrail checkpoint's candidate rule; action results; review annotations and round 2's sealed submission; packs found by an added source; the imported specialist; the update file list; the GitHub account. The real repository declares no epics or <code>depends-on:</code> links and has no tracked work.</p>
-      <p><b>Illustrative cuts.</b> Scenario 3 stops 097's and 094's real logs at the claim of their illustrated T002. Later events, including task closes and 094's feature close, would contradict the states shown, so they appear only in scenario 4. Canonical units of unsettled 097 tasks show this scenario's glyph (<code>[~]</code> or <code>[ ]</code>) with a label; every other word is the file's.</p>
-      <p><b>Pack files.</b> Install, Refresh, and Remove previews list every file: installed packs from <code>.dude/metadata/profile.md</code> with skill folders expanded, available packs projected from <code>packs/&lt;name&gt;/</code>. The projection rule reproduces all 11 installed lists exactly.</p>
-      <h2>C. Departures from 052's approved workspace and from round 4</h2><p>The Canvas continuity guardrail asks for each departure to be shown and approved:</p><ol>${DEPARTURES.map((d) => `<li>${esc(d)}</li>`).join('')}</ol>
-      <h2>D. Honesty boundary</h2>${t(WIRED, ['Action', 'Status', 'Basis'])}
-      <h2>E. Other one-word labels &amp; Apps naming</h2><p><b>Inbox alternatives:</b> <b>Requests</b> (literal; matches the product's request model), <b>Decisions</b> (fits choices and approvals, less so permissions or observations), <b>Checkpoints</b> (fits guardrails and gates, less so onboarding). Inbox is used here.</p><p><b>Pack launcher alternatives:</b> <b>Apps</b> (used in the rail here), <b>Extensions</b>, or <b>Companions</b>. Interaction model adapted from LaunchOS: live search, responsive flat tile grid, roving arrow keys, Enter to open, layered Escape, right-pane metadata.</p>
-      <h2>F. Diagram engine (<code>obsidianmd/pele</code>)</h2><p>Verified against <code>pele</code> v1.13.0 (<code>npm install pele</code>, MIT license, pure TypeScript, zero runtime dependencies, no WASM). Themes live via CSS custom properties (<code>--pele-bg</code>, <code>--pele-fg</code>, <code>--pele-muted</code>, <code>--pele-line</code>, <code>--pele-surface</code>, <code>--pele-border</code>, <code>--pele-accent</code>) without re-rendering. Strict-CSP safe with Canvas's existing <code>style-src 'unsafe-inline'</code> when invoked with <code>{ images: false, links: false }</code>. Renders Dude's existing <code>backlog.mjs flowchart</code> and <code>backlog.mjs kanban</code> Mermaid output directly.</p>
-      <h2>G. Features to split out from 089</h2><p>Items prototyped in round 5 that should be tracked as separate follow-up features rather than bundled into 089:</p>${t(SPLIT_FEATURES, ['Feature', 'Scope', 'Tracking'])}
-      <h2>H. The 13 shipped capabilities</h2>${t(CAPS, ['Capability', 'Where in round 5', 'Scenario'])}
-      <h2>I. Scenarios</h2><div class="tblwrap"><table><thead><tr><th>Scenario</th><th>Steps (<code>&amp;step=</code>)</th></tr></thead><tbody>${SCENARIOS.map(([n, l, s]) => `<tr><td>${esc(l)}<br><code>?scenario=${n}</code></td><td>${s.map(([id, x]) => `${esc(x)} (<code>${esc(id)}</code>)`).join('; ')}</td></tr>`).join('')}</tbody></table></div>
-      <h2>J. Known gaps</h2><ul><li>Structured input: Inbox reserves a surface for controls the agent provides with a request, to be built with A2UI (<code>a2ui-project/a2ui</code>). A2UI support is tracked to be split into its own feature later; this mock hard-codes the options for 089's Clarification request.</li><li>Pack apps (such as Prose Polisher) and Lightweight Epic authoring are prototype previews split into follow-up features above.</li><li>Lifecycle sends beyond capture and import need the Canvas owner's endpoint; the mock simulates their results.</li><li>Workstream names are labels for this mock; Dude stores <code>depends-on:</code> lines, not workstream names.</li><li>No screen reader was run; accessibility was checked through Chromium's tree and computed styles.</li><li>Fonts: the browser does not report the face it used, so Canvas says so rather than naming one.</li></ul></div>`;
+    return `<div class="notes"><h2 class="h1" id="notes-h" tabindex="-1" data-fkey="notes-h" style="margin-top:0">Feature 089 Design Notes (Canonical Phase 1 Mock)</h2>
+      <p><b>Status:</b> <code>design_status: proposed</code>. This canonical mock is aligned strictly to Feature 089's eight in-scope surfaces. Earlier brainstorm variants (Rounds 1–4 and Round 5 rev0–rev8) remain preserved read-only under <code>design/variants/</code>. No product UI source code changes until independent review and explicit user approval of both this mock and departures <code>D1</code>–<code>D9</code>.</p>
+      <h2>1. In-Scope Surfaces (1–8)</h2>${t(SURFACES_089, ['Surface', 'Scope in Feature 089'])}
+      <h2>2. Departures from 052 Baseline (D1–D9)</h2><p>Explicit approval is required for each layout and navigation departure from 052's baseline:</p>${t(DEPARTURES_052, ['ID', '052 / Shipped Baseline', 'Feature 089 Departure'])}
+      <h2>3. Captured Follow-Up Ideas (098–109 — Out of 089 Scope)</h2><p>All seven brainstorm-prototyped future capabilities and Workbench v2's separate product model are excluded from this canonical mock and from Feature 089 implementation:</p>${t(FOLLOW_UP_IDEAS, ['Idea', 'Follow-Up Capability', 'Record'])}
+      <h2>4. Real vs. Illustrative Data</h2>
+      <p><b>Real reads</b> (Dec 6–9 repository reads): 104 work records, 443 canonical tasks, full logs for 089, 094, 095, 096, and 097, the 60 latest log events, 19 agents, 38 skills, 20 packs with exact projected file lists from <code>.dude/metadata/profile.md</code> and <code>packs/&lt;name&gt;/</code>, 69 memory entries, 089's 11 recorded questions, 097's canonical task units, and 097's retrospective.</p>
+      <p><b>Illustrative overlays</b> (labelled where shown): Scenario 1's empty repo and saved 001; Scenario 3's active states (089 in progress with proposed revision r4, 087 waiting on 089, 097 with T002 in progress, 094 blocked by a spec-gap, 094 shared-outcome groups and <code>depends-on:</code> links, Beads epic <code>bd-7qk2</code>); Inbox requests and History receipts; guardrail checkpoint candidate rule; simulated action results; Review annotations; and simulated added pack sources / imported specialist.</p>
+      <h2>5. Honesty Boundary</h2>${t(WIRED, ['Capability', 'Status', 'Basis'])}
+      <h2>6. Scenarios (1–6)</h2><div class="tblwrap"><table><thead><tr><th>Scenario</th><th>Steps (<code>&amp;step=</code>)</th></tr></thead><tbody>${SCENARIOS.map(([n, l, s]) => `<tr><td>${esc(l)}<br><code>?scenario=${n}</code></td><td>${s.map(([id, x]) => `${esc(x)} (<code>${esc(id)}</code>)`).join('; ')}</td></tr>`).join('')}</tbody></table></div></div>`;
   },
 };

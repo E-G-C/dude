@@ -36,8 +36,8 @@ function groupsFor(mode) {
     const alone = recs.filter((r) => !r.deps.length && !dependents(r).length);
     G.push({ id: 'g:standalone', title: 'Standalone', sub: `${alone.length} · no declared prerequisites`, recs: alone, collapsedDefault: true });
   } else if (mode === 'domain') {
-    for (const [dk, dw] of [...Object.entries(DOMAIN_WORDS), ['', 'Unclassified']]) {
-      const l = recs.filter((r) => (r.cls ? r.cls[1] : '') === dk); if (!l.length) continue;
+    for (const [dk, dw] of [...Object.entries(DOMAIN_WORDS), ['', 'No recorded domain']]) {
+      const l = recs.filter((r) => ((clsParts(r) && clsParts(r).domain) || '') === dk); if (!l.length) continue;
       G.push({ id: `g:dom:${dk || 'none'}`, title: dw, sub: String(l.length), recs: l, showCls: dk !== '', collapsedDefault: !dk });
     }
   } else if (mode === 'lane') {
@@ -46,48 +46,18 @@ function groupsFor(mode) {
       G.push({ id: `g:lane:${ln}`, title: LANE[ln], sub: ln === 'tracked' ? `${l.length} · tasks.md is a one-way mirror` : ln === 'lightweight' ? `${l.length} · tasks.md is the live task source` : `${l.length} · no execution lane yet`, recs: l, hideLane: true, collapsedDefault: ln === 'lightweight' && !S.tracked && M.scenario !== 3 });
     }
   } else if (mode === 'epics') {
-    const custom = S.customEpics || [];
-    const customComp = (ep) => {
-      const er = ep.keys.map((k) => recs.find((r) => r.key === k)).filter(Boolean);
-      if (!er.length) return null;
-      const lvl = new Map();
-      const L = (x, seen = new Set()) => {
-        if (lvl.has(x.key)) return lvl.get(x.key);
-        if (seen.has(x.key)) return 0;
-        seen.add(x.key);
-        const ds = depsOf(x).filter((d) => ep.keys.includes(d.key));
-        const v = ds.length ? 1 + Math.max(...ds.map((d) => L(d, seen))) : 0;
-        lvl.set(x.key, v);
-        return v;
-      };
-      er.forEach((x) => L(x));
-      er.sort((a, b) => L(a) - L(b) || a.n.localeCompare(b.n));
-      return { id: ep.id, name: ep.title, recs: er, lvl };
-    };
     if (S.tracked) {
       const kids = recs.filter((r) => r.beads);
       const inEpic = new Set(kids.map((r) => r.key));
-      G.push({ id: 'g:bd', title: `Epic ${BEADS.epic.id} · ${BEADS.epic.title}`, sub: `${plural(kids.length, 'feature')} · Tracked in Beads`, recs: kids, epicKind: 'beads', bar: itemCounts(kids) });
-      for (const ep of custom) {
-        const er = ep.keys.map((k) => recs.find((r) => r.key === k)).filter(Boolean);
-        er.forEach((r) => inEpic.add(r.key));
-        G.push({ id: ep.id, title: `Epic · ${ep.title}`, sub: `${plural(er.length, 'feature')} · ${ep.lane === 'tracked' ? 'Tracked in Beads (created)' : 'Lightweight (Markdown · created)'}`, recs: er, epicKind: ep.lane, ws: er.some((r) => r.deps.some((d) => ep.keys.includes(d))) ? customComp(ep) : null, bar: itemCounts(er) });
-      }
+      G.push({ id: 'g:bd', title: `Epic ${BEADS.epic.id} · ${BEADS.epic.title}`, sub: `${plural(kids.length, 'item')} · Tracked in Beads`, recs: kids, epicKind: 'beads', bar: itemCounts(kids) });
       G.push({ id: 'g:noepic', title: 'Not in an epic', sub: `${recs.length - inEpic.size} · Lightweight or definition only`, recs: recs.filter((r) => !inEpic.has(r.key)), collapsedDefault: true });
-    } else if (M.scenario === 3 || custom.length) {
+    } else if (M.scenario === 3) {
       const comps = components(), inEpic = new Set();
-      for (const ep of custom) {
+      for (const ep of LIGHTWEIGHT_EPICS) {
         const er = ep.keys.map((k) => recs.find((r) => r.key === k)).filter(Boolean);
         er.forEach((r) => inEpic.add(r.key));
-        G.push({ id: ep.id, title: `Epic · ${ep.title}`, sub: `${plural(er.length, 'feature')} · ${ep.lane === 'tracked' ? 'Tracked (Beads · created)' : 'Lightweight (Markdown · created)'}`, recs: er, epicKind: ep.lane, ws: er.some((r) => r.deps.some((d) => ep.keys.includes(d))) ? customComp(ep) : null, bar: itemCounts(er) });
-      }
-      if (M.scenario === 3) {
-        for (const ep of LIGHTWEIGHT_EPICS) {
-          const er = ep.keys.map((k) => recs.find((r) => r.key === k)).filter(Boolean);
-          er.forEach((r) => inEpic.add(r.key));
-          const ws = comps.find((c) => c.recs.some((r) => r.key === ep.compKey));
-          G.push({ id: ep.id, title: ep.title, sub: `${plural(er.length, 'feature')} · Lightweight (Markdown)`, recs: er, epicKind: 'lightweight', ws, bar: itemCounts(er) });
-        }
+        const ws = comps.find((c) => c.recs.some((r) => r.key === ep.compKey));
+        G.push({ id: ep.id, title: ep.title, sub: `${plural(er.length, 'item')} · Lightweight shared outcome (094)`, recs: er, epicKind: 'lightweight', ws, bar: itemCounts(er) });
       }
       const alone = recs.filter((r) => !inEpic.has(r.key));
       G.push({ id: 'g:standalone', title: 'Standalone', sub: `${alone.length} · not in an epic`, recs: alone, collapsedDefault: true });
@@ -101,8 +71,7 @@ const isCollapsed = (g) => (S.wb.collapsed.has(g.id) ? true : S.wb.collapsed.has
 
 /* Rows ---------------------------------------------------------------------- */
 function rowMeta(r, g) {
-  const out = [];
-  if (!g.hideStage || S.wb.q) out.push(stHtml(r.stage));
+  const out = [stHtml(r.stage)];
   const w = waitingOn(r); if (w.length) out.push(`<span class="st tone-wait">${ic('wait')}<span>Waiting on ${w.map((x) => x.n).join(', ')}</span></span>`);
   const q = reqsFor(r.key); if (q.length) out.push(`<span class="st">${ic('inbox')}<span>${q.length} in Inbox</span></span>`);
   if (r.key === K['089'] && r.stage === 'captured') { const s = oqStats(); out.push(`<span>${s.un} open questions</span>`); }
@@ -118,7 +87,7 @@ function treeRows(g, recs) {
     const ek = `i:${r.key}`, open = S.wb.exp.has(ek), has = r.phases.length > 0;
     rows.push(`<div role="row" aria-level="1" aria-posinset="${i + 1}" aria-setsize="${recs.length}"${has ? ` aria-expanded="${open}"` : ''} tabindex="-1" data-rk="${esc(ek)}" data-fkey="row:${esc(ek)}" data-act="row-open" data-key="${esc(r.key)}"${S.sel === r.key ? ' aria-selected="true"' : ''} aria-label="${esc(rowLabel(r))}"><div role="gridcell" style="--lvl:0">
       <span class="tw" data-act="row-tw" aria-hidden="true">${has ? ic('chev-right') : ''}</span>
-      <span class="rt"><span class="rn">${esc(r.n)}</span><span>${hl(r.title, S.wb.q)}</span>${(g.showCls || g.id.startsWith('g:captured') || S.wb.group === 'stage') && clsWords(r) ? `<span class="cls">${clsWords(r)}</span>` : ''}${r.illus ? '<span class="tag">Illustrative</span>' : ''}</span>
+      <span class="rt"><span class="rn">${esc(r.n)}</span><span>${hl(r.title, S.wb.q)}</span>${clsHtml(r)}${r.illus ? '<span class="tag">Illustrative</span>' : ''}</span>
       <span class="rm">${rowMeta(r, g)}</span></div></div>`);
     if (has && open) {
       r.phases.forEach((p, pi) => {
@@ -155,14 +124,14 @@ function listHtml() {
   const total = world().recs.length;
   const epicNote = S.wb.group === 'epics'
     ? S.tracked
-      ? `<div class="note" style="margin-bottom:10px">${ic('info')}<span><b>Tracked execution:</b> Beads is the live authority; <code>tasks.md</code> is a one-way mirror.</span></div>`
+      ? `<div class="note" style="margin-bottom:10px">${ic('info')}<span><b>Tracked execution:</b> Beads is the live authority; <code>tasks.md</code> is a one-way mirror. Read-only grouping.</span></div>`
       : M.scenario === 3
-        ? `<div class="note" style="margin-bottom:10px">${ic('info')}<span><b>Lightweight execution (no Beads):</b> Epics group related features in Markdown without Beads. Today's 094 models shared outcomes via <code>depends-on</code> prerequisites; optional Lightweight Epic grouping extends that model.</span></div>`
-        : `<div class="note" style="margin-bottom:10px">${ic('info')}<span><b>Lightweight execution (no Beads):</b> Epics group related features in Markdown without Beads. No epics are declared in this repository snapshot, so every item is listed under Standalone. Switch to Scenario 3 to see example Lightweight Epics.</span></div>`
+        ? `<div class="note" style="margin-bottom:10px">${ic('info')}<span><b>Lightweight execution (no Beads):</b> Read-only grouping of shared-outcome work connected by declared <code>depends-on:</code> prerequisites (094).</span></div>`
+        : `<div class="note" style="margin-bottom:10px">${ic('info')}<span><b>Lightweight execution (no Beads):</b> No shared-outcome groups or Beads epics are declared in this repository snapshot, so every item appears under Standalone.</span></div>`
     : '';
   const noDeps = S.wb.group === 'workstreams' && !components().length ? `<div class="note" style="margin-bottom:10px">${ic('info')}<span>No <code>depends-on:</code> prerequisites are declared in this repository read, so every item is standalone. Scenario 3 shows a workstream built from declared prerequisites.</span></div>` : '';
-  const dom = S.wb.group === 'domain' ? `<p class="hint" style="margin:0 0 8px">Classification words come from the recorded <code>work_intent</code> and <code>work_domain</code> keys (067). Nothing asks you to classify work. No Writing or Video work is recorded.</p>` : '';
-  return `${epicNote}${noDeps}${dom}${TG_HELP}${body || `<p class="empty">No work matches “${esc(q)}”. <button type="button" class="link" data-act="wb-clear-q">Clear filter</button></p>`}<p class="hint" style="margin-top:10px">${total} records · ${READS_LINE()}</p>`;
+  const dom = S.wb.group === 'domain' ? `<p class="hint" style="margin:0 0 8px">Grouped by recorded work domain where present.</p>` : '';
+  return `${epicNote}${noDeps}${dom}${TG_HELP}${body || `<p class="empty">No work matches “${esc(q)}”. <button type="button" class="link" data-act="wb-clear-q">Clear filter</button></p>`}<p class="hint" style="margin-top:10px">${total} records · numbers show capture order only · ${READS_LINE()}</p>`;
 }
 const READS_LINE = () => (M.scenario === 1 ? 'Read just now' : `Records read ${fmtDT(READ_AT)} · tasks read ${LATER_READ}`);
 function boardScopeRecs() {
@@ -180,7 +149,7 @@ function boardHtml() {
   const lim = (l, k) => (k === 'd' && !S.wb.boardMore && l.length > 6 ? `${l.slice(0, 6).map(card).join('')}<li><button type="button" class="btn quiet" data-act="board-more" data-fkey="board-more">Show all ${l.length}</button></li>` : l.map(card).join(''));
   const scopeName = { open: 'Open work', selected: 'Selected item', workstream: 'Workstream' };
   const scopeNote = S.wb.scope === 'selected' && !recs.length ? '<p class="note">' + ic('info') + '<span>No item selected. Use Find work or open an item, then come back.</span></p>' : '';
-  return `<div class="ctl-row"><span class="muted" id="bscope-l" style="font-size:var(--t-sm)">Scope</span><div class="seg" role="group" aria-labelledby="bscope-l">${Object.entries(scopeName).map(([v, l]) => `<button type="button" aria-pressed="${S.wb.scope === v}" data-act="board-scope" data-v="${v}" data-fkey="bs:${v}">${l}</button>`).join('')}</div><span class="hint">${S.wb.scope === 'open' ? `${recs.length} open items; captured ideas appear in Open with no tasks yet` : S.wb.scope === 'selected' ? (recs[0] ? `${recs[0].n} ${esc(recs[0].title)}` : '') : recs.length ? `${recs.length} items linked by depends-on` : 'No workstream in this read'}</span></div>${scopeNote}
+  return `<div class="ctl-row"><span class="muted" id="bscope-l" style="font-size:var(--t-sm)">Scope</span><div class="seg" role="group" aria-labelledby="bscope-l">${Object.entries(scopeName).map(([v, l]) => `<button type="button" aria-pressed="${S.wb.scope === v}" data-act="board-scope" data-v="${v}" data-fkey="bs:${v}">${l}</button>`).join('')}</div><span class="hint">${S.wb.scope === 'open' ? `${recs.length} open items; captured work items appear in Open with no tasks yet` : S.wb.scope === 'selected' ? (recs[0] ? `${recs[0].n} ${esc(recs[0].title)}` : '') : recs.length ? `${recs.length} items linked by depends-on` : 'No workstream in this read'}</span></div>${scopeNote}
     <div class="board">${[['o', 'Open', 'st-open'], ['p', 'In progress', 'st-progress'], ['b', 'Blocked', 'st-blocked'], ['d', 'Done', 'check']].map(([k, l, i]) => `<section class="bcol" aria-labelledby="bc-${k}"><h3 id="bc-${k}">${ic(i)}${l}<span class="pill" style="margin-left:auto">${cols[k].length}</span></h3><ul>${cols[k].length ? lim(cols[k], k) : '<li class="hint" style="padding:4px 6px">None</li>'}</ul></section>`).join('')}</div>
     <p class="hint" style="margin-top:8px">Read-only. Task states come from each item's tasks.md${S.tracked ? ' (tracked items: Beads is the live authority, tasks.md a mirror)' : ''}; Dude changes them, not this board.</p>`;
 }
@@ -190,10 +159,10 @@ function mapHtml() {
   const focusKey = S.wb.mapKey && rec(S.wb.mapKey) && rec(S.wb.mapKey).phases.length ? S.wb.mapKey : (S.sel && rec(S.sel) && rec(S.sel).phases.length ? S.sel : (withTasks.find((r) => OPEN_STAGES.includes(r.stage)) || rec(K['097']) || withTasks[0] || {}).key);
   const f = focusKey && rec(focusKey);
   const opts = [...withTasks.filter((r) => OPEN_STAGES.includes(r.stage)), ...withTasks.filter((r) => !OPEN_STAGES.includes(r.stage)).reverse()];
-  return `<section class="sec" style="margin-top:4px" aria-labelledby="map-ws"><div class="sec-h"><h2 id="map-ws">Declared prerequisites</h2><span class="hint">What <code>backlog.mjs ship-plan</code> would order. Select a feature to open it.</span></div>
+  return `<section class="sec" style="margin-top:4px" aria-labelledby="map-ws"><div class="sec-h"><h2 id="map-ws">Declared prerequisites</h2><span class="hint">What <code>backlog.mjs ship-plan</code> would order. Select an item to open it.</span></div>
       ${comps.length ? comps.map((c) => `<h3 class="lab" style="margin:6px 0">${esc(c.name)}</h3>${shipGraph(c, {})}`).join('') : `<div class="note">${ic('info')}<span>No <code>depends-on:</code> prerequisites are declared in this read. Every item ships on its own.</span></div>`}</section>
-    <section class="sec" aria-labelledby="map-tf"><div class="sec-h"><h2 id="map-tf">Task flow</h2><span class="sp"></span><label class="inl" style="display:inline-flex;gap:6px;align-items:center;font-size:var(--t-sm)"><span class="muted">Feature</span><select class="input" data-bind="map-key" data-fkey="map-key">${opts.map((r) => `<option value="${esc(r.key)}"${r.key === focusKey ? ' selected' : ''}>${esc(`${r.n} ${r.title}`)} · ${STAGE_WORD[r.stage]}</option>`).join('')}</select></label></div>
-      ${f ? `<p class="hint" style="margin-bottom:8px">What <code>backlog.mjs flowchart ${esc(f.slug)}</code> draws: phases as columns, tasks as nodes, arrows from <code>deps:</code>. Select a task to read its full instruction.</p>${taskDag(f, { act: 'row-task' })}` : '<p class="empty">No defined feature has tasks in this read.</p>'}</section>`;
+    <section class="sec" aria-labelledby="map-tf"><div class="sec-h"><h2 id="map-tf">Task flow</h2><span class="sp"></span><label class="inl" style="display:inline-flex;gap:6px;align-items:center;font-size:var(--t-sm)"><span class="muted">Work item</span><select class="input" data-bind="map-key" data-fkey="map-key">${opts.map((r) => `<option value="${esc(r.key)}"${r.key === focusKey ? ' selected' : ''}>${esc(`${r.n} ${r.title}`)} · ${STAGE_WORD[r.stage]}</option>`).join('')}</select></label></div>
+      ${f ? `<p class="hint" style="margin-bottom:8px">Phases as columns, tasks as nodes, arrows from <code>deps:</code>. Select a task to read its full instruction.</p>${taskDag(f, { act: 'row-task' })}` : '<p class="empty">No defined work item has tasks in this read.</p>'}</section>`;
 }
 /* Ship prerequisite graph: prerequisites -> target -> dependents -> combined check */
 function shipGraph(c, o) {
@@ -213,19 +182,13 @@ function shipGraph(c, o) {
   const edges = [];
   const inSet = new Set(c.recs.map((r) => r.key));
   c.recs.forEach((r) => r.deps.filter((d) => inSet.has(d) && rec(d)).forEach((d) => edges.push([d, r.key, rec(d).stage === 'done' ? 'done' : ''])));
-  cols[maxL].forEach((r) => edges.push([r.key, `combo:${c.id}`, plan ? 'dash' : 'dash']));
+  cols[maxL].forEach((r) => edges.push([r.key, `combo:${c.id}`, 'dash']));
   const html = cols.map((l, i) => `<div class="dg-col"><p class="dg-ch">${head(i)}</p>${l.map((r) => dnode(r.key, { label: `${r.n} ${r.title}`, sub: sub(r), state: state(r), act: 'row-open', attrs: ` data-key="${esc(r.key)}"`, fkey: `sg:${c.id}:${r.key}`, name: `${r.n} ${r.title}, ${sub(r)}. Open item.` })).join('')}</div>`).join('')
-    + `<div class="dg-col"><p class="dg-ch">Combined check</p>${dnode(`combo:${c.id}`, { label: 'Combined check', sub: plan ? 'Runs after the last feature' : 'After every feature closes', state: 'up', glyph: 'combo' })}</div>`;
-  const txt = c.recs.map((r) => `${r.n} ${esc(r.title)}: ${esc(sub(r))}${r.deps.filter((d) => inSet.has(d)).length ? `; depends on ${r.deps.filter((d) => inSet.has(d)).map((d) => rec(d).n).join(' and ')}` : ''}`).concat(['Combined check after the last feature']);
-  const nid = (r) => `F${String(r.n).replace(/[^a-zA-Z0-9]/g, '')}`;
-  const mmdLines = ['flowchart LR'];
-  c.recs.forEach((r) => mmdLines.push(`  ${nid(r)}["${mmdLabel(`${r.n} ${r.title}`)}"]`));
-  mmdLines.push('  COMBO{{"Combined check"}}');
-  c.recs.forEach((r) => r.deps.filter((d) => inSet.has(d) && rec(d)).forEach((d) => mmdLines.push(`  ${nid(rec(d))} --> ${nid(r)}`)));
-  cols[maxL].forEach((r) => mmdLines.push(`  ${nid(r)} -.-> COMBO`));
-  const discs = o.compact ? diagramDisclosures(null, mmdLines.join('\n'), `mmd:ship:${c.id}`) : diagramDisclosures(txt, mmdLines.join('\n'), `mmd:ship:${c.id}`);
+    + `<div class="dg-col"><p class="dg-ch">Combined check</p>${dnode(`combo:${c.id}`, { label: 'Combined check', sub: plan ? 'Runs after the last item' : 'After every linked item closes', state: 'up', glyph: 'combo' })}</div>`;
+  const txt = c.recs.map((r) => `${r.n} ${esc(r.title)}: ${esc(sub(r))}${r.deps.filter((d) => inSet.has(d)).length ? `; depends on ${r.deps.filter((d) => inSet.has(d)).map((d) => rec(d).n).join(' and ')}` : ''}`).concat(['Combined check after the last item']);
+  const discs = o.compact ? '' : `<div class="dg-discs">${textVersion(txt)}</div>`;
   return `<figure class="${o.compact ? '' : 'dg-box'}" aria-label="${esc(`Prerequisite graph: ${c.name}`)}"><div class="dg dg-cols" role="group" aria-label="${esc(`${c.name}: prerequisites, then dependents, then a combined check`)}"${edgesAttr(edges)}>${html}</div>
-    <figcaption class="dg-cap">Arrows mean “is a prerequisite of”; <code>depends-on:</code> is not parentage. ${plan ? 'Dashed amber outline: a feature you did not name.' : ''}</figcaption>${discs}</figure>`;
+    <figcaption class="dg-cap">Arrows mean “is a prerequisite of”; <code>depends-on:</code> is not parentage. ${plan ? 'Dashed amber outline: an item you did not name.' : ''}</figcaption>${discs}</figure>`;
 }
 /* Task & phase flow (DAG) from real deps:. o.only filters to one task state: phases without a match are left out,
    and an arrow is drawn only when both of its tasks are shown. */
@@ -244,15 +207,8 @@ function taskDag(r, o = {}) {
     }).join('')}</div>`;
   }).join('');
   const txt = phases.flatMap((p) => p.tasks.map((t) => `${esc(t.key.slice(0, 4))} (${esc(p.name)}): ${TASK_WORD[t.st]}${t.deps.length ? `; depends on ${t.deps.map((d) => d.slice(0, 4)).join(', ')}` : '; no dependencies'}`));
-  const mmdLines = ['flowchart LR'];
-  phases.forEach((p, pi) => {
-    mmdLines.push(`  subgraph P${pi + 1}["${mmdLabel(p.name)}"]`);
-    p.tasks.forEach((t) => mmdLines.push(`    ${t.key.slice(0, 4)}["${mmdLabel(`${t.key.slice(0, 4)} · ${TASK_WORD[t.st]}: ${t.title.replace(/`/g, '').slice(0, 48)}`)}"]`));
-    mmdLines.push('  end');
-  });
-  phases.forEach((p) => p.tasks.forEach((t) => t.deps.filter((d) => shown.has(d)).forEach((d) => mmdLines.push(`  ${d.slice(0, 4)} --> ${t.key.slice(0, 4)}`))));
   return `<figure class="dg-box" aria-label="${esc(`Task flow for ${r.n} ${r.title}${only ? `, ${TASK_WORD[only]} tasks only` : ''}`)}"><div class="dg dg-cols" role="group" aria-label="${esc(`Task flow: ${phases.length} ${phases.length === 1 ? 'phase' : 'phases'}${only ? ` with ${TASK_WORD[only]} tasks` : ''}`)}"${edgesAttr(edges)}>${html}</div>
-    <div style="margin-top:10px">${legendHtml()}</div>${diagramDisclosures(txt, mmdLines.join('\n'), `mmd:dag:${r.n}`)}</figure>`;
+    <div style="margin-top:10px">${legendHtml()}</div><div class="dg-discs">${textVersion(txt)}</div></figure>`;
 }
 
 /* Welcome (empty repository) ------------------------------------------------- */
@@ -266,20 +222,20 @@ function welcomeHtml() {
 }
 
 VIEWS.list = {
-  title: () => ({ workbench: 'Workbench', inbox: 'Inbox', new: 'New work', apps: 'Apps', specialists: 'Specialists', skills: 'Skills', packs: 'Packs', memory: 'Memory', peers: 'Peers', settings: 'Settings' }[S.dest] || 'Workbench'),
+  title: () => ({ workbench: 'Workbench', inbox: 'Inbox', new: 'New work', specialists: 'Specialists', skills: 'Skills', packs: 'Packs', memory: 'Memory', settings: 'Settings' }[S.dest] || 'Workbench'),
   center() {
-    const C = { workbench: wbCenter, inbox: inboxCenter, new: newWorkCenter, apps: appsCenter, specialists: specialistsCenter, skills: skillsCenter, packs: packsCenter, memory: memoryCenter, peers: peersCenter, settings: settingsCenter }[S.dest];
+    const C = { workbench: wbCenter, inbox: inboxCenter, new: newWorkCenter, specialists: specialistsCenter, skills: skillsCenter, packs: packsCenter, memory: memoryCenter, settings: settingsCenter }[S.dest];
     return C();
   },
   right() {
-    const R = { workbench: wbRight, inbox: inboxRight, new: newWorkRight, apps: appsRight, specialists: teamRight, skills: teamRight, packs: packsRight, memory: memRight, peers: peersRight, settings: settingsRight }[S.dest];
+    const R = { workbench: wbRight, inbox: inboxRight, new: newWorkRight, specialists: teamRight, skills: teamRight, packs: packsRight, memory: memRight, settings: settingsRight }[S.dest];
     return R ? R() : '';
   },
 };
 function wbCenter() {
   if (M.scenario === 1 && !world().recs.length) return welcomeHtml();
   const body = S.wb.view === 'board' ? boardHtml() : S.wb.view === 'map' ? mapHtml() : listHtml();
-  const qual = M.scenario === 3 ? `<p class="qual" style="margin-bottom:10px">${ic('info')}<span>Illustrative scenario: 089, 087, 094, and 097 carry made-up states, Lightweight Epics, and <code>depends-on:</code> links so the busy views have content. Everything else is the Dec 6 repository read.</span></p>` : '';
+  const qual = M.scenario === 3 ? `<p class="qual" style="margin-bottom:10px">${ic('info')}<span>Illustrative scenario: 089, 087, 094, and 097 carry made-up states and <code>depends-on:</code> links so active views have content. Everything else is the Dec 6 repository read.</span></p>` : '';
   return `<div class="cv">${qual}${wbControls()}${body}</div>`;
 }
 function wbRight() {
@@ -289,7 +245,7 @@ function wbRight() {
   const recent = (DATA.recent || []).slice(0, 8);
   return `<div class="rhead"><h2>Workspace</h2></div><div class="rbody">
     <div class="rsec"><h3>Lanes and authority</h3><dl class="kv">${lanes.map(([l, n]) => `<dt>${LANE[l]}</dt><dd>${n} ${n === 1 ? 'item' : 'items'}${l === 'tracked' ? ' · Beads is the live board; tasks.md is a one-way mirror' : l === 'lightweight' ? ' · tasks.md is the live task source' : ''}</dd>`).join('')}</dl>
-      <p class="hint">${S.tracked ? 'Tracked execution is on for 089 and 087 (illustrative); Epics read from Beads.' : 'Tracked execution is off; tasks.md is the live source and Epics work in Markdown without Beads. Track in Beads from an item to turn Beads on.'}</p></div>
+      <p class="hint">${S.tracked ? 'Tracked execution is on for 089 and 087 (illustrative); Epics read from Beads.' : 'Tracked execution is off; tasks.md is the live source and Epics shows read-only 094 shared outcomes. Use Track in Beads on a work item to switch to Beads.'}</p></div>
     <div class="rsec"><h3>Inbox</h3><p class="hint">${esc(coverageLine(st))} <button type="button" class="link" data-act="nav" data-v="inbox">Open Inbox</button></p></div>
     <div class="rsec"><h3>Reads</h3><p class="hint">${esc(READS_LINE())}. Connected does not mean freshly read; use Refresh after Dude finishes in chat.</p></div>
     <details class="disc rsec"><summary>${ic('chev-right', 'chev')}Recent activity (${recent.length} latest)</summary><div class="dbody" style="margin-left:0"><ul class="plain rlinks">${recent.map(([at, kind, key, text]) => { const r = rec(key); return `<li><button type="button" class="btn quiet wrap" data-act="row-open" data-key="${esc(key)}" style="width:100%;min-height:24px;padding:4px 6px"><span><b>${esc(r ? r.n : '')}</b> ${esc(kind)} · <span class="muted">${fmtDT(at)}</span><br><span class="muted">${esc(firstSentence(text).slice(0, 120))}</span></span></button></li>`; }).join('')}</ul></div></details>

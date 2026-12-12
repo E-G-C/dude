@@ -29,20 +29,11 @@ function teamMapHtml() {
   const present = roleBands().filter(([, , files]) => files.some((f) => all.includes(f))).map(([id]) => id);
   const edges = [['you', 'ag:dude.agent.md', 'strong both']].concat((narrow ? present.slice(0, 1) : present).map((id) => ['ag:dude.agent.md', `band:${id}`, 'down']));
   const dude = AG('dude.agent.md');
-  const mmdLines = ['flowchart TD', '  YOU["You"] <--> DUDE["Dude (Coordinator)"]'];
-  roleBands().forEach(([id, label, files]) => {
-    const presentFiles = files.filter((f) => all.includes(f));
-    if (!presentFiles.length) return;
-    mmdLines.push(`  subgraph ${id}["${mmdLabel(label)}"]`);
-    presentFiles.forEach((f, i) => mmdLines.push(`    ${id}_${i}["${mmdLabel(shortName(AG(f)))}"]`));
-    mmdLines.push('  end');
-    mmdLines.push(`  DUDE --> ${id}`);
-  });
   return `<figure class="dg-box teammap${narrow ? '' : ' wide'}" aria-labelledby="tm-cap"><div class="dg" role="group" aria-label="Team coordination map"${edgesAttr(edges)}>
       <div class="tm-top">${dnode('you', { label: 'You', sub: 'Ask in chat or act in Canvas', state: 'you', glyph: '', icon: 'person', cls: 'you' })}${dnode('ag:dude.agent.md', { label: 'Dude', sub: 'Coordinator · routes, remembers, closes', state: 'cur', glyph: 'cur', act: 'open-agent', attrs: ' data-file="dude.agent.md"', fkey: 'tm:dude.agent.md', name: `${dude.name}, coordinator. Open details.` })}</div>
       <div class="tm-bands">${bands}</div></div>
     <figcaption class="dg-cap" id="tm-cap">Installed roles and coordination boundaries; does not show live assignment. ${plural(agentsList().length, 'specialist')} from <code>.github/agents/*.agent.md</code>, grouped by role. Dude dispatches each specialist; specialists do not hand work to each other directly.${narrow ? ' At this width, the arrows to the later role groups are left out; the order still reads top to bottom.' : ''}</figcaption>
-    ${diagramDisclosures(['You talk to Dude, the coordinator.', ...roleBands().map(([, l, f]) => `${l}: ${f.filter((x) => all.includes(x)).map((x) => AG(x).name).join(', ') || 'none installed'}`)], mmdLines.join('\n'), 'mmd:team-map')}</figure>`;
+    <div class="dg-discs">${textVersion(['You talk to Dude, the coordinator.', ...roleBands().map(([, l, f]) => `${l}: ${f.filter((x) => all.includes(x)).map((x) => AG(x).name).join(', ') || 'none installed'}`)])}</div></figure>`;
 }
 function importBtn() { return `<button type="button" class="btn" data-act="import-open" data-fkey="import-open">${ic('import')}Import an agent or skill</button>`; }
 function specialistsCenter() {
@@ -186,19 +177,26 @@ function memoryCenter() {
     <div class="list">${list.map((e) => { const k = `${e.cat}:${e.i}`; return `<button type="button" class="lrow" data-act="open-mem" data-cat="${e.cat}" data-i="${e.i}" data-fkey="me:${k}"><span class="lt">${ic(e.icon)}<span>${esc(e.label)}</span>${e.added ? '<span class="tag">Saved in this page (simulated)</span>' : ''}</span><span class="lm">${Q.drafts[k] ? 'Draft kept' : S.mem.updated[k] ? 'Updated (simulated)' : S.mem.sent[k] ? 'Change sent' : ''}</span><span class="ld">${hl(firstSentence(e.text.replace(/`/g, '')), Q.q)}</span></button>`; }).join('') || '<p class="empty">No entry matches.</p>'}</div>
     <p class="hint" style="margin-top:8px">From <code>.dude/memory/*.md</code> · read ${LATER_READ}.</p></div>`;
 }
+/* Save memory update is one of the eight direct lifecycle actions, so the session preconditions come first (FR-022). */
+function memWhy(k) {
+  const session = sessionWhy();
+  if (session) return session;
+  if (!(S.mem.drafts[k] || '').trim()) return 'Describe the change first.';
+  return '';
+}
 VIEWS.mem = {
   back: () => backLabel() || 'Memory', title: () => 'Memory entry',
   center() {
     const { cat, i } = S.view, e = memEntries().find((x) => x.cat === cat && x.i === i); if (!e) return '';
     const k = `${cat}:${i}`, draft = S.mem.drafts[k] || '', st = S.mem.sent[k], upd = S.mem.updated[k];
-    const why = !connected() ? "Reconnecting to your Dude session. Your text stays with this entry; nothing is sent until it's back." : st && st.phase !== 'done' && st.phase !== 'uncertain' ? 'Already sent.' : st && st.phase === 'uncertain' ? "Delivery couldn't be confirmed. Canvas won't resend; ask Dude in chat." : !draft.trim() ? 'Describe the change first.' : '';
+    const why = memWhy(k), inboxLink = why && why === sessionWhy() && sessionWhyInInbox() ? ' <button type="button" class="link" data-act="nav" data-v="inbox" data-fkey="mem-why-inbox">Open Inbox</button>' : '';
     const prompt = `@dude remember: change ${e.label} in .dude/memory/${cat}.md (“${e.text.replace(/\s+/g, ' ').slice(0, 80)}…”) — ${draft || (st && st.text) || '<your change>'}`;
     const entry = upd ? `<p class="lab" style="margin-top:10px">Entry after reread <span class="tag">Simulated read-back update</span></p><div class="quote" style="margin-top:4px">${codeSpans(memText(e))}</div><p class="hint" style="margin-top:4px">This mock adds your words to the entry. In Canvas, the reread shows the wording Dude wrote.</p><details class="disc"><summary>${ic('chev-right', 'chev')}Previous wording</summary><div class="dbody"><div class="quote">${codeSpans(e.text)}</div></div></details>`
       : `<div class="quote" style="margin-top:10px">${codeSpans(e.text)}</div>${e.added ? `<p class="hint" style="margin-top:4px">Saved at ${esc(e.added.at)} by the guardrail checkpoint in this page (simulated write).</p>` : ''}`;
     return `<div class="cv cat-detail"><h2 class="h1" id="cat-h" tabindex="-1" data-fkey="cat-h">${esc(e.label)}</h2><p class="sub"><span><code>.dude/memory/${esc(cat)}.md</code></span><span>Entry ${i + 1}</span></p>
       ${entry}
       <section class="sec"><div class="field"><label class="lab" for="mem-x">Change ${esc(e.label)} in .dude/memory/${esc(cat)}.md</label><textarea class="input" id="mem-x" rows="3" data-bind="mem-draft" data-k="${esc(k)}" data-fkey="mem-x" placeholder="For example: make this optional for documentation-only changes">${esc(draft)}</textarea><span class="hint">Your text stays with this entry if you open another one.</span></div>
-        <div class="row-actions"><button type="button" class="btn primary" data-act="mem-send" data-k="${esc(k)}" data-fkey="mem-send"${why ? ' aria-disabled="true" aria-describedby="mem-why"' : ''}>${ic('send')}Save memory update</button></div>${why ? `<p class="why-dis" id="mem-why">${esc(why)}</p>` : ''}
+        <div class="row-actions"><button type="button" class="btn primary" data-act="mem-send" data-k="${esc(k)}" data-fkey="mem-send"${why ? ' aria-disabled="true" aria-describedby="mem-why"' : ''}>${ic('send')}Save memory update</button></div>${why ? `<p class="why-dis" id="mem-why">${esc(why)}${inboxLink}</p>` : ''}
         ${st ? `<div class="astat" role="status">${handoffStepper(st.phase)}${st.phase === 'done' ? `<div class="note">${ic('check')}<span><b>Confirmed &amp; read back.</b> Dude recorded the change to ${esc(e.label)} at ${esc(st.at)}; the reread entry above shows the new wording (simulated read-back update).</span></div>` : st.phase === 'uncertain' ? uncertainNote(`your change to ${esc(e.label)}`, 'The entry is unchanged as far as Canvas knows, and your text stays in the box.') : ''}</div>` : ''}
         <details class="disc sprompt"><summary>${ic('chev-right', 'chev')}Session prompt</summary><div class="dbody" style="margin-left:0"><pre>${esc(prompt)}</pre></div></details></section></div>`;
   },

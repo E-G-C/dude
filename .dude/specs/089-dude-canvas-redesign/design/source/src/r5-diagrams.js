@@ -42,13 +42,14 @@ function legendHtml() {
 
 /* Lifecycle timeline: Captured -> Defined -> (Design gate) -> Execution -> Verify & Review -> Completed, or a Resolved branch.
    Single active milestone rule: at most one step is active (cur, gate, or blk) at any time. */
+const hasPreviewReq = (r) => reqsFor(r.key).some((q) => q.cls === 'preview');
 function lifecycle(r) {
   const ms = DATA.milestones[r.key] || [], d = (i) => (ms[i] ? fmtD(ms[i]) : '');
   const c = r.c, st = r.stage, L = [];
   const qs = r.key === K['089'] ? oqStats() : null;
   if (st === 'resolved') {
     L.push({ id: 'cap', l: 'Captured', k: 'done', s: d(0) || 'Date not in log', tab: 'overview' });
-    L.push({ id: 'res', l: 'Resolved — not built', k: 'res', s: 'Closed without implementation', tab: 'overview' });
+    L.push({ id: 'res', l: 'Closed', k: 'res', s: 'Closed without a definition package', tab: 'overview' });
     return L;
   }
   if (st === 'captured') {
@@ -62,7 +63,9 @@ function lifecycle(r) {
       L.push({ id: 'cap', l: 'Captured', k: wait.length ? 'wait' : 'cur', s: wait.length ? `Waiting on ${wait.map((x) => x.n).join(', ')}` : qs ? `Brainstorming · ${qs.un} of ${qs.n} questions open` : r.created ? 'Saved just now' : 'Waiting to be defined', tab: 'overview' });
       L.push({ id: 'def', l: 'Defined', k: 'up', s: 'Not started', tab: 'spec' });
     }
-    if (r.cls && r.cls[1] === 'design') L.push({ id: 'design', l: 'Design approval', k: 'up', s: 'Design workflow applies', tab: 'design' });
+    /* Design approval comes only from the definition's design workflow (r.design) or a live preview request,
+       never from internal classification such as work_domain (FR-010). */
+    if (r.design || hasPreviewReq(r)) L.push({ id: 'design', l: 'Design approval', k: 'up', s: r.design ? 'Design workflow applies' : 'Design review requested in Inbox', tab: 'design' });
     L.push({ id: 'exec', l: 'Execution', k: 'up', s: 'No tasks yet', tab: 'tasks' });
     L.push({ id: 'ver', l: 'Verify & Review', k: 'up', s: '', tab: 'overview' });
     L.push({ id: 'done', l: 'Completed', k: 'up', s: '', tab: 'activity' });
@@ -72,6 +75,7 @@ function lifecycle(r) {
   L.push({ id: 'def', l: 'Defined', k: 'done', s: d(1) || (r.illus ? 'Illustrative' : 'Date not in log'), tab: 'spec' });
   const designGate = Boolean(r.design && r.design !== 'approved');
   if (r.design) L.push({ id: 'design', l: 'Design approval', k: r.design === 'approved' ? 'done' : 'gate', s: r.design === 'approved' ? 'Approved (r4)' : 'Proposed · revision r4', tab: 'design' });
+  else if (hasPreviewReq(r)) L.push({ id: 'design', l: 'Design approval', k: 'up', s: 'Design review requested in Inbox', tab: 'design' });
   const active = r.phases.flatMap((p) => p.tasks).find((t) => t.st === 'p'), blk = r.phases.flatMap((p) => p.tasks).find((t) => t.st === 'b');
   if (st === 'done') {
     /* An illustrative item reaches Done only through this page's simulated runs, which record no dates. */
@@ -166,9 +170,6 @@ function drawDiagrams(root = document) {
   }
 }
 const textVersion = (items, label = 'Text version') => `<details class="disc"><summary>${ic('chev-right', 'chev')}${label}</summary><div class="dbody"><ul class="hint" style="padding-left:18px;margin:0">${items.map((t) => `<li>${t}</li>`).join('')}</ul></div></details>`;
-const mermaidSource = (src, fkey = '') => `<details class="disc mmd-disc"><summary${fkey ? ` data-fkey="${esc(fkey)}"` : ''}>${ic('chev-right', 'chev')}Mermaid source (Pele)</summary><div class="dbody" style="margin-left:0"><pre class="mmd-src"><code>${esc(src)}</code></pre><p class="hint" style="margin-top:4px">Renders natively with <code>obsidianmd/pele</code> (MIT, zero runtime dependencies, strict-CSP safe with <code>{ images: false, links: false }</code>).</p></div></details>`;
-const diagramDisclosures = (items, mermaid, fkey = '') => `<div class="dg-discs">${items ? textVersion(items) : ''}${mermaid ? mermaidSource(mermaid, fkey) : ''}</div>`;
-const mmdLabel = (s) => String(s || '').replace(/"/g, "'").replace(/\s+/g, ' ').trim();
 
 /* Process diagrams ---------------------------------------------------------- */
 function lifecycleIntroDiagram() {
@@ -182,19 +183,10 @@ function reviewLoopDiagram(activeIdx) {
   const edges = n.slice(1).map((x, i) => [n[i][0], x[0], i < activeIdx ? 'done' : '']);
   edges.push(['rr', 'rev', 'loop warn', 'rejected again']);
   const st = (i) => (i < activeIdx ? 'done' : i === activeIdx ? 'blk' : 'up');
-  const mmd = [
-    'flowchart LR',
-    '  impl["Implement (Coder)"] --> rej["Reject (Reviewer)"]',
-    '  rej --> rev["Revise (Coder · paused: spec-gap)"]',
-    '  rev --> ver["Re-verify (Tester)"]',
-    '  ver --> rr["Re-review (Reviewer)"]',
-    '  rr --> cl["Close (Dude)"]',
-    '  rr -. "rejected again" .-> rev',
-  ].join('\n');
   return `<figure class="dg-box" aria-labelledby="rl-h"><p class="lab" id="rl-h" style="margin-bottom:8px">Review rejection and revision loop</p>
     <div class="dg dg-flow dg-loop" role="group" aria-label="Review rejection loop; active step: ${esc(n[activeIdx][1])}"${edgesAttr(edges)}>${n.map(([id, l, s], i) => dnode(id, { label: l, sub: i === activeIdx ? `${s} · paused: spec-gap` : s, state: st(i) })).join('')}</div>
     <figcaption class="dg-cap">Active step is outlined as blocked. A second rejection loops back to Revise. Each pass needs fresh verification and an independent re-review before Dude closes the task.</figcaption>
-    ${diagramDisclosures(n.map(([, l, s], i) => `${l} (${s}): ${i < activeIdx ? 'done' : i === activeIdx ? 'active, paused by spec-gap' : 'not yet'}`), mmd, 'mmd:review-loop')}</figure>`;
+    <div class="dg-discs">${textVersion(n.map(([, l, s], i) => `${l} (${s}): ${i < activeIdx ? 'done' : i === activeIdx ? 'active, paused by spec-gap' : 'not yet'}`))}</div></figure>`;
 }
 function designLoopDiagram(status) {
   const order = ['exploring', 'proposed', 'review', 'approved'];
@@ -203,23 +195,15 @@ function designLoopDiagram(status) {
   const edges = n.slice(1).map((x, i) => [n[i][0], x[0], i < at ? 'done' : '']);
   edges.push(['ap', 'pr', 'loop warn', 'design-gap reopens']);
   edges.push(['rv', 'pr', 'loop', 'revise']);
-  const mmd = [
-    'flowchart LR',
-    '  ex["Exploring (Mock loop)"] --> pr["Proposed (Direction settled)"]',
-    '  pr --> rv["Review & annotations"]',
-    `  rv --> ap["${ok ? 'Approved (r4) by you' : 'Approved (exact revision)'}"]`,
-    '  rv -. "revise" .-> pr',
-    '  ap -. "design-gap reopens" .-> pr',
-  ].join('\n');
   return `<figure class="dg-box" aria-labelledby="dl-h"><p class="lab" id="dl-h" style="margin-bottom:8px">Design loop</p>
     <div class="dg dg-flow dg-loop" style="padding-bottom:52px" role="group" aria-label="Design loop; current status: ${esc(ok ? 'Approved (r4)' : n[Math.max(0, at)][1])}"${edgesAttr(edges)}>${n.map(([id, l, s], i) => dnode(id, { label: l, sub: s, state: i < at || (ok && i === at) ? 'done' : i === at ? (i === 1 ? 'gate' : 'cur') : 'up' })).join('')}</div>
     <figcaption class="dg-cap">A later <code>design-gap</code> blocker returns the design to Proposed and pauses execution until you approve the revised revision. Design status stays exploring, proposed, or approved; design-gap is a blocker, not a fourth status.</figcaption>
-    ${diagramDisclosures(n.map(([, l, s], i) => `${l}: ${s} (${i < at || (ok && i === at) ? 'done' : i === at ? 'current' : 'upcoming'})`), mmd, 'mmd:design-loop')}</figure>`;
+    <div class="dg-discs">${textVersion(n.map(([, l, s], i) => `${l}: ${s} (${i < at || (ok && i === at) ? 'done' : i === at ? 'current' : 'upcoming'})`))}</div></figure>`;
 }
 /* Action handoff stepper shown under the Next action bar */
 function handoffStepper(phase) {
-  const n = [['h1', 'Ready', 'In Canvas'], ['h2', 'Sending to Dude session', 'session.send, immediate'], ['h3', phase === 'queued' ? 'Queued: session busy' : 'Dude is working', phase === 'queued' ? 'Starts after the current turn' : 'In your chat session'], ['h4', 'Confirmed & read back', 'Canvas reread the result']];
-  const at = { sending: 1, working: 2, queued: 2, done: 3, uncertain: 1 }[phase] ?? 0;
+  const n = [['h1', 'Ready', 'In Canvas'], ['h2', 'Sending to Dude session', 'session.send, immediate'], ['h3', 'Dude is working', 'In your chat session'], ['h4', 'Confirmed & read back', 'Canvas reread the result']];
+  const at = { sending: 1, working: 2, done: 3, uncertain: 1 }[phase] ?? 0;
   const st = (i) => (phase === 'uncertain' && i === 1 ? 'blk' : i < at ? 'done' : i === at ? (phase === 'done' ? 'done' : 'cur') : 'up');
   return `<div class="dg dg-flow" role="img" aria-label="${esc(`Handoff: ${n.map(([, l], i) => `${l} ${st(i) === 'done' ? 'done' : st(i) === 'cur' ? 'current' : st(i) === 'blk' ? 'uncertain' : 'not reached'}`).join(', ')}`)}"${edgesAttr(n.slice(1).map((x, i) => [n[i][0], x[0], i < at ? 'done' : '']))}>${n.map(([id, l, s], i) => dnode(id, { label: l, sub: s, state: st(i) })).join('')}</div>`;
 }

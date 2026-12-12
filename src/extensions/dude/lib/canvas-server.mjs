@@ -38,9 +38,19 @@ import { NEEDS_YOU_LIMITS, NeedsYouError } from './needs-you.mjs';
 import { REVIEW_LIMITS, ReviewError } from './review.mjs';
 import { addPackSource, packActionRevision, readPacks, removePackSource, runPackAction } from './packs.mjs';
 import { CREDENTIAL_REJECTED } from './github-session.mjs';
-import { readProjectArtifacts } from './project-artifacts.mjs';
+import {
+  readMemoryCatalog,
+  readProjectArtifacts,
+  readSkillsCatalog,
+  readSpecialistsCatalog,
+} from './project-artifacts.mjs';
 import { readInstallationRecord } from './about.mjs';
-import { parseCanvasPreferencePatch, readCanvasPreferences, saveCanvasPreference } from './canvas-preferences.mjs';
+import {
+  DEFAULT_CANVAS_PREFERENCES,
+  parseCanvasPreferencePatch,
+  readCanvasPreferences,
+  saveCanvasPreference,
+} from './canvas-preferences.mjs';
 import { UpdateError } from './bundle-upgrade.mjs';
 
 const UI_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui');
@@ -98,33 +108,243 @@ const ABOUT_UNAVAILABLE = Object.freeze({
 });
 
 /**
- * The user's two Canvas preferences, which every instance shares through one
+ * 089 read-only Team and Memory catalogs: exact GET routes with zero body,
+ * bounded safe reads, no symlinks, and no disk/process/network side effects.
+ */
+const CATALOG_ROUTES = Object.freeze({
+  '/api/catalog/specialists': readSpecialistsCatalog,
+  '/api/catalog/skills': readSkillsCatalog,
+  '/api/catalog/memory': readMemoryCatalog,
+});
+
+/**
+ * Exact record-scope match for joining live `Waiting for you` requests onto
+ * `projection.progress.requests` at the HTTP response boundary (FR-014).
+ * @param {Record<string, any> | null | undefined} selected
+ * @param {Record<string, any> | null | undefined} scope
+ */
+function matchesLiveRequestScope(selected, scope) {
+  if (!selected || !scope || typeof scope !== 'object' || typeof selected.ideaPath !== 'string') return false;
+  if (scope.ideaPath !== selected.ideaPath) return false;
+  if (scope.kind === 'idea') return true;
+  if (scope.kind === 'feature') return typeof selected.specPath === 'string' && scope.specPath === selected.specPath;
+  return false;
+}
+
+/**
+ * Join `projection.progress.requests` with the live `instance.needsYou` provider
+ * at the HTTP response boundary without mutating or caching live request state
+ * inside `instance.projection`. Leaves `stage` and `gates` untouched (FR-014).
+ * @param {CanvasInstance} instance
+ * @param {unknown} projection
+ */
+function joinLiveRequests(instance, projection) {
+  if (!projection || typeof projection !== 'object'
+    || !('progress' in projection) || !projection.progress || typeof projection.progress !== 'object') {
+    return projection;
+  }
+  const proj = /** @type {Record<string, any>} */ (projection);
+  const progress = /** @type {Record<string, any>} */ (proj.progress);
+  const provider = instance.needsYou;
+  if (!provider) {
+    const existing = progress.requests;
+    if (existing && typeof existing === 'object'
+      && existing.state === 'unavailable' && typeof existing.reason === 'string' && existing.reason
+      && Array.isArray(existing.items)) {
+      return projection;
+    }
+    return {
+      ...proj,
+      progress: {
+        ...progress,
+        requests: {
+          state: 'unavailable',
+          reason: 'This view cannot read current requests.',
+          source: null,
+          items: [],
+        },
+      },
+    };
+  }
+  if (instance.signal.aborted
+    || (instance.readInput?.root && !provider.matchesRoot(instance.readInput.root))
+    || typeof provider.read !== 'function') {
+    return {
+      ...proj,
+      progress: {
+        ...progress,
+        requests: {
+          state: 'unavailable',
+          reason: 'Live request coverage is unavailable for the current workspace.',
+          source: null,
+          items: [],
+        },
+      },
+    };
+  }
+  let feed;
+  try { feed = provider.read(); }
+  catch {
+    return {
+      ...proj,
+      progress: {
+        ...progress,
+        requests: {
+          state: 'unavailable',
+          reason: 'Live request coverage could not be read.',
+          source: null,
+          items: [],
+        },
+      },
+    };
+  }
+  const coverageState = feed?.coverage?.state;
+  if (coverageState !== 'current' && coverageState !== 'partial') {
+    return {
+      ...proj,
+      progress: {
+        ...progress,
+        requests: {
+          state: 'unavailable',
+          reason: typeof feed?.coverage?.reason === 'string' && feed.coverage.reason
+            ? feed.coverage.reason
+            : 'Live request provider is unavailable.',
+          source: 'needs-you',
+          items: [],
+        },
+      },
+    };
+  }
+  const subject = proj.selected ?? progress.subject;
+  const items = (Array.isArray(feed.requests) ? feed.requests : [])
+    .filter((entry) => entry?.phase === 'pending' && matchesLiveRequestScope(subject, entry.request?.scope))
+    .map((entry) => ({
+      requestRef: entry.request.requestRef,
+      class: entry.request.class,
+      owner: entry.request.owner,
+      blocking: Boolean(entry.request.blocking),
+    }));
+  const reason = coverageState === 'partial'
+    ? (typeof feed.coverage.reason === 'string' && feed.coverage.reason
+      ? feed.coverage.reason
+      : 'Live request coverage is partial; some request scopes could not be verified.')
+    : null;
+  return {
+    ...proj,
+    progress: {
+      ...progress,
+      requests: {
+        state: coverageState,
+        reason,
+        source: 'needs-you',
+        items,
+      },
+    },
+  };
+}
+
+/**
+ * Serve one bounded read-only Team or Memory catalog route.
+ * @param {CanvasInstance} instance
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {keyof typeof CATALOG_ROUTES} pathname
+ */
+async function handleCatalog(instance, req, res, pathname) {
+  if (req.method !== 'GET' || req.url !== pathname) {
+    sendJson(res, 404, { error: 'Not found.' });
+    return;
+  }
+  if (Number(req.headers['content-length'] ?? 0) !== 0 || req.headers['transfer-encoding']) {
+    sendJson(res, 400, { error: 'invalid_input' });
+    return;
+  }
+  const root = instance.readInput?.root;
+  if (!root || instance.signal.aborted) {
+    sendJson(res, 503, { error: 'catalog_unavailable' });
+    return;
+  }
+  if (instance.needsYou && !instance.needsYou.matchesRoot(root)) {
+    sendJson(res, 409, { error: 'identity_mismatch' });
+    return;
+  }
+  const disconnected = new AbortController();
+  const onClose = () => disconnected.abort();
+  res.once('close', onClose);
+  try {
+    const reader = CATALOG_ROUTES[pathname];
+    const result = await reader(root, AbortSignal.any([instance.signal, disconnected.signal]));
+    if (res.destroyed) return;
+    if (instance.signal.aborted) {
+      sendJson(res, 503, { error: 'catalog_unavailable' });
+      return;
+    }
+    if (instance.readInput?.root !== root
+      || (instance.needsYou && !instance.needsYou.matchesRoot(root))
+      || (result.coverage.state === 'stale' && result.coverage.reason === 'workspace_changed')) {
+      sendJson(res, 409, { error: 'identity_mismatch' });
+      return;
+    }
+    sendJson(res, 200, result);
+  } catch {
+    if (!res.destroyed && !disconnected.signal.aborted) {
+      sendJson(res, 503, { error: 'catalog_unavailable' });
+    }
+  } finally {
+    res.off('close', onClose);
+  }
+}
+
+/**
+ * The user's seven Canvas preferences, which every instance shares through one
  * file outside every repository (see `canvas-preferences.mjs`). Two exact
  * requests with closed bodies:
  *
- *   GET  -> 200 {"followAppTheme":<boolean>,"checkForUpdatesOnSessionStart":<boolean>},
- *           false and true when nothing was saved
- *   POST {"followAppTheme":<boolean>} or {"checkForUpdatesOnSessionStart":<boolean>}
- *        -> 200 the complete saved document, the other choice kept
+ *   GET  -> 200 complete 7-key CanvasPreferences object:
+ *           {"followAppTheme":<boolean>,"checkForUpdatesOnSessionStart":<boolean>,
+ *            "theme":"clearline"|"dude"|"strata","mode":"light"|"dark"|"system",
+ *            "density":"comfortable"|"compact","textScale":13|14|15|16,
+ *            "fontSource":"system"|"theme"}
+ *           (defaults when absent; legacy 1-key and 2-key docs fill defaults)
+ *   POST {<one known key>:<valid scalar value>}
+ *        -> 200 the complete saved 7-key document, the other six choices kept
  *
  * A malformed or unreadable preference is 503 {"error":"preference_unreadable"},
  * never the defaults, and a save over it is refused with the same answer and
  * writes nothing. A failed save is 500 {"error":"preference_write_failed"} and
  * leaves the previous preference in place. A save needs this instance's own
- * Origin (403) and a JSON content type (415); any other body, including both
- * keys, a root, path or extra field, is 400 {"error":"invalid_input"}, or 413
- * past the body limit. A read with a body is 400, and another method, a query
- * or a suffix is 404. Neither involves a workspace, pack, Needs You request or
- * agent, and saving either choice starts no update check.
+ * Origin (403) and a JSON content type (415); any other body, including multi-
+ * key objects, unknown keys, invalid scalar types/enums, or extra fields, is
+ * 400 {"error":"invalid_input"}, or 413 past the body limit. A read with a
+ * body is 400, and another method, a query or a suffix is 404. Neither
+ * involves a workspace, pack, Needs You request or agent, and saving any
+ * preference starts no update check.
  */
 const PREFERENCES_ROUTE = '/api/canvas-preferences';
 
 /**
- * The page carries the saved choice from its first byte, so Canvas paints it
- * before any script runs: an owned attribute for the page background and one
+ * Paint-time `<html>` attributes emitted from validated preferences (or defaults
+ * when storage cannot be read). Keeping `data-dude-follow-app-theme` first
+ * preserves shipped 085 selectors while exposing 089 appearance choices from the
+ * first byte.
+ * @param {import('./canvas-preferences.mjs').CanvasPreferences} preferences
+ */
+function appearanceAttributes(preferences) {
+  return `data-dude-follow-app-theme="${preferences.followAppTheme}"`
+    + ` data-dude-theme="${preferences.theme}"`
+    + ` data-dude-mode="${preferences.mode}"`
+    + ` data-dude-density="${preferences.density}"`
+    + ` data-dude-text-scale="${preferences.textScale}"`
+    + ` data-dude-font-source="${preferences.fontSource}"`;
+}
+
+/**
+ * The page carries the saved appearance from its first byte, so Canvas paints it
+ * before any script runs: validated `data-dude-*` attributes on `<html>` and one
  * fixed JSON slot that the application reads once. Each is replaced exactly
- * once, with only the boolean and the closed read-error code. A read failure
- * still serves the page, with the choice off and the error code set.
+ * once, with only validated values and the closed read-error code. A read
+ * failure still serves the page with Clearline light defaults and the error code
+ * set.
  */
 const FOLLOW_ATTRIBUTE = 'data-dude-follow-app-theme="false"';
 const BOOTSTRAP_SLOT = '<script type="application/json" id="dude-canvas-bootstrap">'
@@ -132,14 +352,24 @@ const BOOTSTRAP_SLOT = '<script type="application/json" id="dude-canvas-bootstra
 
 /** @param {string} page @param {Awaited<ReturnType<typeof readCanvasPreferences>>} read */
 function bootstrapPage(page, read) {
-  const followAppTheme = 'error' in read ? false : read.followAppTheme;
+  const preferences = 'error' in read ? DEFAULT_CANVAS_PREFERENCES : read;
   const preferenceError = 'error' in read ? read.error : null;
   if (page.split(FOLLOW_ATTRIBUTE).length !== 2 || page.split(BOOTSTRAP_SLOT).length !== 2) {
     throw new Error('The Canvas page has no single preference bootstrap slot.');
   }
-  return page.replace(FOLLOW_ATTRIBUTE, `data-dude-follow-app-theme="${followAppTheme}"`)
+  const payload = {
+    followAppTheme: preferences.followAppTheme,
+    checkForUpdatesOnSessionStart: preferences.checkForUpdatesOnSessionStart,
+    theme: preferences.theme,
+    mode: preferences.mode,
+    density: preferences.density,
+    textScale: preferences.textScale,
+    fontSource: preferences.fontSource,
+    preferenceError,
+  };
+  return page.replace(FOLLOW_ATTRIBUTE, () => appearanceAttributes(preferences))
     .replace(BOOTSTRAP_SLOT, () => '<script type="application/json" id="dude-canvas-bootstrap">'
-      + `${JSON.stringify({ followAppTheme, preferenceError })}</script>`);
+      + `${JSON.stringify(payload)}</script>`);
 }
 
 /**
@@ -374,13 +604,37 @@ function parseGitHubSessionBody(value) {
 }
 
 /**
+ * Direct closed lifecycle session-action route (089 T004). Delegates all
+ * allowlist validation, target containment, precondition checks, and joined-
+ * session handoff strictly to the Needs You provider.
+ */
+const LIFECYCLE_ACTION_ROUTE = '/api/actions/lifecycle';
+const LIFECYCLE_ACTION_STATUS = Object.freeze({
+  sent: 202,
+  blocked_by_pending: 409,
+  busy: 409,
+  unavailable: 503,
+  uncertain: 502,
+});
+const LIFECYCLE_ACTION_UNAVAILABLE = Object.freeze({
+  status: 'unavailable',
+  receiptId: null,
+  action: null,
+  target: null,
+  promptSummary: null,
+  applied: false,
+  reason: 'provider_unavailable',
+});
+
+/**
  * The workspace-changing actions an old Canvas stops at the update write gate:
- * every Needs You response, capture and Review write, imports, saved sources
- * and pack actions.
+ * every Needs You response, capture and Review write, lifecycle actions,
+ * imports, saved sources and pack actions.
  */
 const GATED_ROUTES = Object.freeze([
   '/api/needs-you/respond', '/api/needs-you/capture-receipt', '/api/needs-you/capture',
   '/api/needs-you/review/open', '/api/needs-you/review/save', '/api/needs-you/review/seal',
+  LIFECYCLE_ACTION_ROUTE,
   ...Object.keys(PROVIDER_REQUEST_ROUTES), SOURCES_ROUTE, ACTION_ROUTE,
 ]);
 
@@ -456,9 +710,10 @@ const INERT_STYLE = [
  * every temporary folder this session kept, with why: after a reload this page
  * is the only one the old session can show.
  * @param {any} state the update controller's state
- * @param {boolean} followAppTheme
+ * @param {Awaited<ReturnType<typeof readCanvasPreferences>>} read
  */
-function inertPage(state, followAppTheme) {
+function inertPage(state, read) {
+  const preferences = 'error' in read ? DEFAULT_CANVAS_PREFERENCES : read;
   const update = state.update ?? {};
   const code = (/** @type {unknown} */ value) => `<code>${escapeHtml(value)}</code>`;
   /** @type {string} */
@@ -497,7 +752,7 @@ function inertPage(state, followAppTheme) {
   }
   return [
     '<!doctype html>',
-    `<html lang="en" data-dude-follow-app-theme="${followAppTheme}">`,
+    `<html lang="en" ${appearanceAttributes(preferences)}>`,
     '<head>',
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
@@ -1039,7 +1294,7 @@ async function handleRequest(instance, req, res) {
       const [state, read] = await Promise.all([/** @type {NonNullable<CanvasInstance['updates']>} */ (instance.updates).read(), readCanvasPreferences()]);
       res.writeHead(200, { 'Cache-Control': 'no-store', 'Content-Type': 'text/html; charset=utf-8',
         'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" });
-      res.end(inertPage(state, !('error' in read) && read.followAppTheme));
+      res.end(inertPage(state, read));
       return;
     }
     if (req.method === 'POST' && GATED_ROUTES.includes(pathname)) {
@@ -1169,12 +1424,49 @@ async function handleRequest(instance, req, res) {
   }
 
   if (req.method === 'GET' && pathname === '/api/projection') {
-    sendJson(res, 200, { projection: instance.projection, freshness: instance.freshness });
+    sendJson(res, 200, { projection: joinLiveRequests(instance, instance.projection), freshness: instance.freshness });
     return;
   }
 
   if (req.method === 'GET' && req.url === '/api/work-index' && instance.readInput) {
     sendJson(res, 200, await readWorkIndex({ root: instance.readInput.root }, { signal: instance.signal }));
+    return;
+  }
+
+  if (Object.hasOwn(CATALOG_ROUTES, pathname)) {
+    await handleCatalog(instance, req, res, /** @type {keyof typeof CATALOG_ROUTES} */ (pathname));
+    return;
+  }
+
+  if (pathname === LIFECYCLE_ACTION_ROUTE) {
+    if (req.method !== 'POST' || req.url !== pathname) {
+      sendJson(res, 404, { error: 'Not found.' });
+      return;
+    }
+    if (req.headers.origin !== new URL(instance.url).origin) {
+      sendJson(res, 403, { error: 'Same-origin action required.' });
+      return;
+    }
+    if (req.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
+      sendJson(res, 415, { error: 'JSON action required.' });
+      return;
+    }
+    const body = await readJsonBody(req, NEEDS_YOU_LIMITS.bodyBytes);
+    requireOpenWriteGate(instance);
+    const provider = instance.needsYou;
+    const root = instance.readInput?.root;
+    if (!provider || !root || instance.signal.aborted) {
+      sendJson(res, 503, LIFECYCLE_ACTION_UNAVAILABLE);
+      return;
+    }
+    if (!provider.matchesRoot(root)) throw new NeedsYouError('identity_mismatch');
+    const release = holdCommit();
+    try {
+      const result = await provider.requestLifecycleAction(body, { signal: instance.signal });
+      if (!res.destroyed) {
+        sendJson(res, /** @type {Record<string, number>} */ (LIFECYCLE_ACTION_STATUS)[result.status] ?? 503, result);
+      }
+    } finally { release(); }
     return;
   }
 
@@ -1414,7 +1706,7 @@ async function handleRequest(instance, req, res) {
       sendJson(res, refusal, { error: 'invalid_input' });
       return;
     }
-    // Saving either choice starts no update check.
+    // Saving any preference starts no update check.
     const saved = await saveCanvasPreference(patch);
     sendJson(res, !('error' in saved) ? 200 : saved.error === 'preference_unreadable' ? 503 : 500, saved);
     return;
@@ -1422,7 +1714,7 @@ async function handleRequest(instance, req, res) {
 
   if (req.method === 'GET' && pathname === '/api/freshness') {
     if (!instance.readInput) {
-      sendJson(res, 200, { projection: instance.projection, freshness: instance.freshness });
+      sendJson(res, 200, { projection: joinLiveRequests(instance, instance.projection), freshness: instance.freshness });
       return;
     }
     const projection = instance.projection;
@@ -1434,21 +1726,25 @@ async function handleRequest(instance, req, res) {
     void instance.needsYou?.refresh();
     if (instance.projection !== projection) {
       sendJson(res, 200, {
-        projection: instance.projection,
+        projection: joinLiveRequests(instance, instance.projection),
         freshness: instance.freshness,
         replaced: false,
       });
       return;
     }
     instance.freshness = freshness;
-    sendJson(res, 200, { projection: instance.projection, freshness: instance.freshness });
+    sendJson(res, 200, { projection: joinLiveRequests(instance, instance.projection), freshness: instance.freshness });
     return;
   }
 
   if (req.method === 'POST' && pathname === '/api/refresh') {
     const suppliedTarget = await readRefreshTarget(req);
     if (!instance.readInput) {
-      sendJson(res, 200, { projection: instance.projection, freshness: instance.freshness, replaced: false });
+      sendJson(res, 200, {
+        projection: joinLiveRequests(instance, instance.projection),
+        freshness: instance.freshness,
+        replaced: false,
+      });
       return;
     }
     const projection = instance.projection;
@@ -1466,7 +1762,7 @@ async function handleRequest(instance, req, res) {
     }
     if (instance.projection !== projection) {
       sendJson(res, 200, {
-        projection: instance.projection,
+        projection: joinLiveRequests(instance, instance.projection),
         freshness: instance.freshness,
         replaced: false,
       });
@@ -1478,7 +1774,7 @@ async function handleRequest(instance, req, res) {
     }
     instance.freshness = result.freshness;
     sendJson(res, 200, {
-      projection: instance.projection,
+      projection: joinLiveRequests(instance, instance.projection),
       freshness: instance.freshness,
       replaced: result.replaced,
     });
@@ -1576,7 +1872,9 @@ async function startInstance(instanceId, log, projection, readInput, signal, nee
       // The sources route follows the same discipline without any send semantics.
       const sourcesRoute = req.url?.startsWith(SOURCES_ROUTE) ?? false;
       const actionRoute = req.url?.startsWith(ACTION_ROUTE) ?? false;
-      const providerRequest = sourcesRoute || actionRoute || Object.keys(PROVIDER_REQUEST_ROUTES).some((route) => req.url?.startsWith(route));
+      const lifecycleActionRoute = req.url?.startsWith(LIFECYCLE_ACTION_ROUTE) ?? false;
+      const providerRequest = sourcesRoute || actionRoute || lifecycleActionRoute
+        || Object.keys(PROVIDER_REQUEST_ROUTES).some((route) => req.url?.startsWith(route));
       if (res.headersSent) res.end();
       // The update write gate's refusal, asked again after a gated action was admitted.
       else if (error instanceof UpdateError) sendJson(res, error.status, { error: error.code });
@@ -1590,6 +1888,8 @@ async function startInstance(instanceId, log, projection, readInput, signal, nee
         sendJson(res, 400, { error: 'invalid_input' });
       } else if (sourcesRoute) {
         sendJson(res, 503, { error: 'sources_unavailable' });
+      } else if (lifecycleActionRoute) {
+        sendJson(res, 503, LIFECYCLE_ACTION_UNAVAILABLE);
       } else if ((req.url?.startsWith('/api/needs-you') || providerRequest) && !(error instanceof SyntaxError)) {
         sendJson(res, 503, { error: 'provider_unavailable' });
       } else sendJson(res, 400, { error: 'Request failed.' });

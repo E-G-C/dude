@@ -1,5 +1,12 @@
-import { buttonClassNames, makeStyles, messageBarBodyClassNames, messageBarClassNames, switchClassNames, tabClassNames, tokens } from '@fluentui/react-components';
+import { buttonClassNames, makeStyles, messageBarBodyClassNames, messageBarClassNames, radioClassNames, switchClassNames, tabClassNames,
+  tokens } from '@fluentui/react-components';
 export { mergeClasses } from '@fluentui/react-components';
+
+// Hidden from view, never from assistive technology: a label that gives way to its icon keeps its name.
+const VISUALLY_HIDDEN = {
+  position: 'absolute', width: '1px', height: '1px', margin: '-1px', padding: 0,
+  overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap',
+};
 
 // The shortest vertical palette that still works: one complete 36px tool slot
 // with room for its focus ring, beside the fixed 24px grip, the 36px
@@ -11,12 +18,6 @@ const TOOLS_COLUMN_FLOOR = `calc(40px + 24px + 36px + 4 * ${tokens.spacingHorizo
 // they keep the body face. Inline code takes the app's relative code size.
 const DISPLAY_FONT = `var(--dude-font-display, ${tokens.fontFamilyBase})`;
 const INLINE_CODE_SIZE = `var(--dude-code-inline, ${tokens.fontSizeBase200})`;
-// The faint rule after the rail and after the command bar's title. While Canvas
-// follows the app, the rail shares the page's background, so the followed theme
-// sets --dude-separator-style and the rule is painted; otherwise it stays unset
-// and nothing is. Griffel emits the border-inline-end longhands but drops the
-// shorthand.
-const SEPARATOR_STYLE = 'var(--dude-separator-style, none)';
 
 // A message bar in a narrow Settings panel: at 300px or less its icon sits
 // above its title so the words keep their width.
@@ -36,26 +37,46 @@ const NARROW_BAR_ACTIONS = {
   },
 };
 
+// 089 work views: hairline rules, status hues that always travel with a
+// shape, line style, or hatch, and native buttons reset to the app's type.
+const RULE = `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`;
+const HAIR = `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke3}`;
+const MUTED = tokens.colorNeutralForeground2, ACCENT = tokens.colorBrandForeground1;
+const DANGER = tokens.colorStatusDangerForeground1, ATTENTION = tokens.colorStatusWarningForeground1;
+const SURFACE = tokens.colorNeutralBackground1, SMALL = tokens.fontSizeBase200, BOLD = tokens.fontWeightSemibold;
+const RING = { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: '2px' };
+const RING_IN = { ...RING, outlineOffset: '-2px' };
+const FORCED = '@media (forced-colors: active)';
+const STACK = { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM, minWidth: 0 };
+const TIGHT = { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXS, minWidth: 0 };
+const STAGE = { minWidth: 0, display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS };
+const SUB_HEAD = { margin: 0, fontSize: tokens.fontSizeBase300, lineHeight: tokens.lineHeightBase300, fontWeight: BOLD };
+const NATIVE = {
+  boxSizing: 'border-box', minWidth: 0, margin: 0, color: 'inherit', font: 'inherit', textAlign: 'start', cursor: 'pointer', overflowWrap: 'anywhere',
+  backgroundColor: SURFACE, '&:hover': { backgroundColor: tokens.colorSubtleBackgroundHover }, '&:focus-visible': RING,
+};
+// The Working on row and an inspected task: a plane change plus a 3px start rule, never a shadow.
+const CURRENT = {
+  position: 'relative', backgroundColor: tokens.colorNeutralBackground1Selected,
+  '&::before': { content: '""', position: 'absolute', insetBlock: 0, insetInlineStart: 0, width: '3px', backgroundColor: tokens.colorBrandStroke1 },
+};
+const TILE = { minWidth: 0, border: RULE, borderRadius: tokens.borderRadiusMedium };
+
 // The approved workspace composition. Fluent owns color, type and spacing;
 // numbers below are responsive geometry and minimum interaction sizes.
 export const useCanvasStyles = makeStyles({
+  // 089: the three-pane shell (D1, D3). Plane changes and 1px rules carry the
+  // structure: no gradient, blur, or shadow on panes, rows, or cards. Sizes
+  // follow the density's --d-* properties (theme.js), never below 24px.
   page: {
-    minHeight: '100dvh', backgroundColor: tokens.colorNeutralBackground2,
-    color: tokens.colorNeutralForeground1,
+    minHeight: '100dvh', backgroundColor: tokens.colorNeutralBackground1,
+    color: tokens.colorNeutralForeground1, fontFamily: tokens.fontFamilyBase,
+    fontSize: tokens.fontSizeBase300, lineHeight: tokens.lineHeightBase300,
     '@media (prefers-reduced-motion: reduce)': {
       '& *, & *::before, & *::after': { animationDuration: '0s', transitionDuration: '0s', scrollBehavior: 'auto' },
     },
   },
-  app: { display: 'flex', flexDirection: 'column', height: '100dvh', minWidth: 0 },
-  titlebar: {
-    display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS, flexShrink: 0,
-    paddingInlineEnd: tokens.spacingHorizontalM,
-    borderInlineEndWidth: tokens.strokeWidthThin, borderInlineEndStyle: SEPARATOR_STYLE, borderInlineEndColor: tokens.colorNeutralStroke2,
-  },
-  workspaceLabel: {
-    color: tokens.colorNeutralForeground2, fontSize: tokens.fontSizeBase200,
-    '@media (max-width: 960px)': { display: 'none' },
-  },
+  app: { position: 'relative', display: 'flex', flexDirection: 'column', height: '100dvh', minWidth: 0, overflow: 'hidden' },
   title: {
     margin: 0, fontFamily: DISPLAY_FONT, fontSize: tokens.fontSizeBase500, lineHeight: tokens.lineHeightBase500,
     fontWeight: tokens.fontWeightSemibold, overflowWrap: 'anywhere',
@@ -67,82 +88,213 @@ export const useCanvasStyles = makeStyles({
   quiet: { color: tokens.colorNeutralForeground2 },
   row: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS, flexWrap: 'wrap', minWidth: 0 },
   between: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: tokens.spacingHorizontalM, flexWrap: 'wrap' },
-  stack: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM, minWidth: 0 },
-  tight: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXS, minWidth: 0 },
+  stack: STACK,
+  tight: TIGHT,
   grow: { flexGrow: 1, minWidth: 0 },
-  commands: {
-    position: 'relative', display: 'flex', alignItems: 'center', flexShrink: 0, minWidth: 0,
-    gap: tokens.spacingHorizontalM,
-    padding: `${tokens.spacingVerticalXXS} ${tokens.spacingHorizontalL}`,
-    backgroundColor: tokens.colorNeutralBackground1,
-    borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-    '@media (max-width: 719px)': { gap: tokens.spacingHorizontalS, paddingInline: tokens.spacingHorizontalS },
+  skip: {
+    position: 'absolute', insetInlineStart: tokens.spacingHorizontalS, top: '-80px', zIndex: 90,
+    padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalM}`, color: tokens.colorNeutralForeground1,
+    backgroundColor: tokens.colorNeutralCardBackground, borderRadius: tokens.borderRadiusMedium,
+    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAccessible}`,
+    '&:focus': { top: tokens.spacingVerticalS, outline: `${tokens.strokeWidthThick} solid ${tokens.colorStrokeFocus2}` },
   },
-  refresh: { marginInlineStart: 'auto', flexShrink: 0, padding: 0 },
-  refreshButton: { '@media (max-width: 719px)': { minWidth: '32px', width: '32px', minHeight: '32px', height: '32px', padding: 0 } },
-  refreshLabel: {
-    '@media (max-width: 719px)': {
-      position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap',
-    },
+  // The persistent top bar: location on the left; Find work, Inbox, New work,
+  // Refresh, and Context pane on the right at every width. Labels give way to
+  // icons (with the same accessible names) as the window narrows.
+  topbar: {
+    display: 'flex', flexWrap: 'wrap', alignItems: 'center', flexShrink: 0, boxSizing: 'border-box', minWidth: 0,
+    gap: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalSNudge}`, minHeight: 'var(--d-hdr-h, 48px)',
+    padding: `${tokens.spacingVerticalSNudge} ${tokens.spacingHorizontalMNudge}`,
+    backgroundColor: tokens.colorNeutralBackground1, borderBottom: RULE,
   },
-  shellBody: {
-    display: 'flex', flex: 1, minWidth: 0, minHeight: 0,
+  topLeft: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalSNudge, flex: '1 1 160px', minWidth: 0 },
+  topTitle: {
+    minWidth: 0, overflowWrap: 'anywhere', fontFamily: DISPLAY_FONT, fontWeight: tokens.fontWeightSemibold,
+    fontSize: tokens.fontSizeBase400, lineHeight: tokens.lineHeightBase400,
   },
+  topRight: {
+    display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', gap: tokens.spacingHorizontalXS,
+    marginInlineStart: 'auto', minWidth: 0,
+  },
+  topButton: { minHeight: 'var(--d-ctrl-h, 32px)', minWidth: 'var(--d-ctrl-h, 32px)', maxWidth: '100%' },
+  // New work and Refresh show their words from 1080px; Find work from 600px.
+  wideLabel: { '@media (max-width: 1079px)': VISUALLY_HIDDEN },
+  findLabel: {
+    maxWidth: '24ch', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+    '@media (max-width: 599px)': VISUALLY_HIDDEN,
+  },
+  // The Inbox chip is a raised pill, not a bare toolbar icon.
+  inboxChip: {
+    gap: tokens.spacingHorizontalSNudge, whiteSpace: 'nowrap', border: RULE, backgroundColor: tokens.colorNeutralCardBackground,
+    ':hover': { border: RULE }, ':hover:active,:active:focus-visible': { border: RULE },
+  },
+  inboxChipCurrent: { backgroundColor: tokens.colorNeutralBackground1Selected, [FORCED]: { border: '2px solid Highlight' } },
+  chipDetail: { '@media (max-width: 599px)': VISUALLY_HIDDEN },
+  shellBody: { position: 'relative', display: 'flex', flex: 1, minWidth: 0, minHeight: 0 },
+  // The tinted left rail: brand header, the Work and Team & knowledge sections, and Settings pinned last.
   rail: {
-    boxSizing: 'border-box', position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center',
-    width: '48px', minHeight: 0, flexShrink: 0, gap: tokens.spacingVerticalL, paddingBlock: tokens.spacingVerticalS,
-    backgroundColor: tokens.colorNeutralBackground2,
-    borderInlineEndWidth: tokens.strokeWidthThin, borderInlineEndStyle: SEPARATOR_STYLE, borderInlineEndColor: tokens.colorNeutralStroke2,
+    position: 'relative', display: 'flex', flexDirection: 'column', flexShrink: 0, boxSizing: 'border-box', width: '224px', minHeight: 0,
+    backgroundColor: tokens.colorNeutralBackground2, borderRight: RULE,
   },
-  railExpanded: {
-    width: '208px', alignItems: 'stretch', paddingInline: tokens.spacingHorizontalS,
-    '& > button': { alignSelf: 'flex-start' },
+  railInDrawer: { width: '100%', height: '100%', borderRightWidth: 0 },
+  railHead: {
+    display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalXS, flexShrink: 0,
+    minHeight: 'var(--d-hdr-h, 48px)', padding: `0 ${tokens.spacingHorizontalS} 0 ${tokens.spacingHorizontalM}`,
   },
-  railToggle: { flexShrink: 0, width: '32px', minWidth: '32px', height: '32px', padding: 0 },
-  railContents: { display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0, width: '100%' },
-  railList: { padding: 0, flex: 1, minHeight: 0, minWidth: 0, width: '100%' },
-  railDestinations: {
-    display: 'flex', flexDirection: 'column', alignItems: 'center', minHeight: 0,
-    overflowY: 'auto', overflowX: 'hidden', scrollbarWidth: 'none',
-    padding: tokens.spacingHorizontalXXS, gap: tokens.spacingVerticalXS,
+  brand: { flex: 1, minWidth: 0, fontWeight: tokens.fontWeightSemibold, overflowWrap: 'anywhere' },
+  railScroll: { flex: 1, minHeight: 0, overflowY: 'auto', padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalS} ${tokens.spacingVerticalM}` },
+  navGroup: { marginBottom: tokens.spacingVerticalM, minWidth: 0 },
+  navToggle: {
+    justifyContent: 'flex-start', minHeight: '26px', minWidth: '24px', paddingInline: tokens.spacingHorizontalS,
+    color: tokens.colorNeutralForeground2, fontSize: tokens.fontSizeBase200, fontWeight: tokens.fontWeightSemibold,
+    '& svg': { transitionProperty: 'transform', transitionDuration: tokens.durationFaster },
+    '&[aria-expanded="false"] svg': { transform: 'rotate(-90deg)' },
   },
-  railFooter: {
-    display: 'flex', justifyContent: 'center', flexShrink: 0, marginTop: 'auto',
-    marginInline: tokens.spacingHorizontalXS, paddingTop: tokens.spacingVerticalS,
-    borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+  navList: { width: '100%', minWidth: 0, padding: 0, rowGap: '1px', '&[hidden]': { display: 'none' } },
+  navTab: {
+    boxSizing: 'border-box', width: '100%', minWidth: 0, minHeight: 'var(--d-row-h, 36px)', justifyContent: 'flex-start',
+    paddingTop: '4px', paddingBottom: '4px', paddingLeft: tokens.spacingHorizontalMNudge, paddingRight: tokens.spacingHorizontalS,
+    borderRadius: tokens.borderRadiusMedium,
+    [`& .${tabClassNames.content}`]: { display: 'flex', alignItems: 'center', flex: 1, minWidth: 0, gap: tokens.spacingHorizontalS },
+    '&[aria-current="page"]': { backgroundColor: tokens.colorNeutralBackground2Selected },
   },
-  railTab: {
-    boxSizing: 'border-box', width: '32px', minWidth: '32px', height: '32px', minHeight: '32px', padding: 0,
-    justifyContent: 'center', flexShrink: 0,
+  navLabel: { flex: 1, minWidth: 0, textAlign: 'start', overflowWrap: 'anywhere', whiteSpace: 'normal' },
+  navCount: { flexShrink: 0, color: tokens.colorNeutralForeground2, fontSize: tokens.fontSizeBase200, fontWeight: tokens.fontWeightRegular },
+  // Unread is bold and ringed, never color alone.
+  navUnread: {
+    minWidth: '20px', boxSizing: 'border-box', textAlign: 'center', padding: `0 ${tokens.spacingHorizontalXS}`,
+    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAccessible}`, borderRadius: tokens.borderRadiusCircular,
+    color: tokens.colorNeutralForeground1, fontWeight: tokens.fontWeightBold, backgroundColor: tokens.colorNeutralBackground1,
   },
-  railTabExpanded: {
-    width: '100%', justifyContent: 'flex-start', paddingInline: tokens.spacingHorizontalS,
+  railFoot: {
+    flexShrink: 0, padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalS}`,
+    borderTop: HAIR,
   },
-  railLabel: {
-    fontSize: tokens.fontSizeBase200, lineHeight: tokens.lineHeightBase200,
-    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+  // The contextual right pane: docked from 1080px, a right-side modal drawer below.
+  side: {
+    position: 'relative', display: 'flex', flexDirection: 'column', flexShrink: 0, boxSizing: 'border-box', width: '320px', minHeight: 0, minWidth: 0,
+    backgroundColor: tokens.colorNeutralBackground1, borderLeft: RULE,
+    containerType: 'inline-size',
   },
-  navLayer: { position: 'fixed', inset: 0, zIndex: 1000001 },
-  navDimmer: { position: 'fixed', inset: 0, backgroundColor: tokens.colorBackgroundOverlay },
-  navOverlay: {
-    position: 'relative', boxSizing: 'border-box', width: '260px', maxWidth: 'calc(100vw - 16px)',
-    height: '100dvh', display: 'flex', flexDirection: 'column', overflow: 'hidden',
-    padding: tokens.spacingHorizontalM, backgroundColor: tokens.colorNeutralBackground1,
-    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-    boxShadow: tokens.shadow16,
+  sideWide: { width: '380px' },
+  // A docked pane's resize handle sits over its 1px seam, so pane geometry is unchanged;
+  // it shows the focus color while hovered, focused, or dragged.
+  paneSplitter: {
+    position: 'absolute', top: 0, bottom: 0, right: '-4px', zIndex: 4, width: '9px', cursor: 'col-resize', touchAction: 'none',
+    '&::after': { content: '""', position: 'absolute', top: 0, bottom: 0, left: 'calc(50% - 1px)', width: '2px' },
+    '&:hover::after, &:focus-visible::after, &[data-dragging="true"]::after': {
+      backgroundColor: tokens.colorStrokeFocus2,
+      [FORCED]: { forcedColorAdjust: 'none', backgroundColor: 'Highlight' },
+    },
+    '&:focus-visible': { ...RING_IN, [FORCED]: { outline: '2px solid Highlight', outlineOffset: '-2px' } },
   },
-  navHeading: {
-    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-    gap: tokens.spacingHorizontalS, paddingBottom: tokens.spacingVerticalS, flexShrink: 0,
+  paneSplitterEnd: { right: 'auto', left: '-4px' },
+  paneHead: {
+    display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalSNudge, flexShrink: 0,
+    minHeight: 'var(--d-hdr-h, 48px)', padding: `0 ${tokens.spacingHorizontalS} 0 ${tokens.spacingHorizontalMNudge}`,
+    borderBottom: HAIR,
+    '& h2': { flex: 1, minWidth: 0, margin: 0, fontSize: tokens.fontSizeBase300, fontWeight: tokens.fontWeightSemibold, overflowWrap: 'anywhere' },
   },
+  paneBody: {
+    flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', display: 'flex', flexDirection: 'column',
+    gap: '14px', padding: '12px 14px 28px', '&:focus-visible': RING_IN,
+  },
+  paneSection: {
+    display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXS, minWidth: 0, overflowWrap: 'anywhere',
+    paddingBottom: '12px', borderBottom: HAIR, '&:last-child': { borderBottom: 0, paddingBottom: 0 },
+    '& button': { justifyContent: 'flex-start', textAlign: 'start', maxWidth: '100%' },
+    '& h3': { margin: 0, fontSize: tokens.fontSizeBase200, lineHeight: tokens.lineHeightBase200, fontWeight: tokens.fontWeightSemibold },
+    '& p': { margin: 0 },
+  },
+  // The one modal drawer below 1080px: a scrim and a floating panel, the only surface here with elevation.
+  modalLayer: { position: 'fixed', inset: 0, zIndex: 1000001 },
+  modalScrim: { position: 'absolute', inset: 0, backgroundColor: tokens.colorBackgroundOverlay },
+  modalPanel: {
+    position: 'absolute', insetBlock: 0, insetInlineStart: 0, display: 'flex', flexDirection: 'column', boxSizing: 'border-box',
+    width: 'min(280px, calc(100vw - 40px))', overflow: 'hidden', backgroundColor: tokens.colorNeutralBackground2,
+    borderRight: RULE, boxShadow: tokens.shadow16,
+  },
+  modalEnd: {
+    insetInlineStart: 'auto', insetInlineEnd: 0, width: 'min(340px, calc(100vw - 40px))', containerType: 'inline-size',
+    backgroundColor: tokens.colorNeutralBackground1, borderRightWidth: 0,
+    borderLeft: RULE,
+  },
+  modalWide: { width: 'min(400px, calc(100vw - 40px))' },
+  // The bottom status bar: connection, last read, and honest Inbox coverage.
+  statusbar: {
+    display: 'flex', flexWrap: 'wrap', alignItems: 'center', flexShrink: 0, minWidth: 0, boxSizing: 'border-box',
+    gap: `${tokens.spacingVerticalXXS} ${tokens.spacingHorizontalL}`, minHeight: '28px',
+    padding: `${tokens.spacingVerticalXXS} ${tokens.spacingHorizontalM}`,
+    backgroundColor: tokens.colorNeutralBackground2, borderTop: RULE,
+    color: tokens.colorNeutralForeground2, fontSize: tokens.fontSizeBase200, lineHeight: tokens.lineHeightBase200,
+    '& b': { color: tokens.colorNeutralForeground1, fontWeight: tokens.fontWeightSemibold },
+  },
+  statusItem: { display: 'inline-flex', alignItems: 'center', gap: tokens.spacingHorizontalSNudge, minWidth: 0, overflowWrap: 'anywhere' },
+  // Connection uses shape as well as color: a filled dot, a hollow ring, or a diamond.
+  statusDot: { flexShrink: 0, width: '8px', height: '8px', borderRadius: tokens.borderRadiusCircular, backgroundColor: tokens.colorBrandBackground },
+  statusOff: { backgroundColor: 'transparent', border: `1.5px solid ${tokens.colorStatusDangerForeground1}`, boxSizing: 'border-box' },
+  // Find work: a search popover over work, specialists, skills, packs, and memory.
+  finder: {
+    boxSizing: 'border-box', width: 'min(440px, calc(100vw - 16px))', display: 'flex', flexDirection: 'column',
+    gap: tokens.spacingVerticalS, padding: tokens.spacingHorizontalS,
+  },
+  finderList: { listStyleType: 'none', margin: 0, padding: 0, maxHeight: 'min(320px, 50dvh)', overflowY: 'auto', minWidth: 0 },
+  finderOption: {
+    display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'center', gap: `2px ${tokens.spacingHorizontalM}`,
+    minHeight: '32px', boxSizing: 'border-box', padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalS}`,
+    borderBottom: HAIR, cursor: 'pointer', overflowWrap: 'anywhere',
+    '&:hover': { backgroundColor: tokens.colorSubtleBackgroundHover },
+    '&[aria-selected="true"]': { backgroundColor: tokens.colorNeutralBackground1Selected, outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: '-2px' },
+  },
+  finderKind: { color: tokens.colorNeutralForeground2, marginInlineEnd: tokens.spacingHorizontalS },
+  // Read-only Team & knowledge lists: each entry is one button row that opens its detail.
+  catalogList: { listStyleType: 'none', margin: 0, padding: 0, borderTop: HAIR, minWidth: 0 },
+  // Settings > Appearance: radio cards, and the actual-size live preview beside them.
+  appearanceGroup: {
+    [`& .${radioClassNames.root}`]: { alignItems: 'flex-start' },
+    [`& .${radioClassNames.label}`]: { overflowWrap: 'anywhere' },
+  },
+  optionHint: { display: 'block', color: tokens.colorNeutralForeground2, fontSize: tokens.fontSizeBase200, lineHeight: tokens.lineHeightBase200 },
+  fontReport: {
+    display: 'grid', gridTemplateColumns: 'minmax(0, max-content) minmax(0, 1fr)', gap: `${tokens.spacingVerticalXXS} ${tokens.spacingHorizontalM}`,
+    margin: 0, fontSize: tokens.fontSizeBase200, lineHeight: tokens.lineHeightBase200,
+    '& dt': { color: tokens.colorNeutralForeground2 }, '& dd': { margin: 0, minWidth: 0, overflowWrap: 'anywhere' },
+    '@container (max-width: 479px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
+  },
+  previewCard: {
+    display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS, minWidth: 0, padding: tokens.spacingHorizontalM,
+    border: RULE, borderRadius: tokens.borderRadiusMedium,
+    backgroundColor: tokens.colorNeutralBackground1,
+    '& h3': { margin: 0, fontSize: tokens.fontSizeBase200, fontWeight: tokens.fontWeightSemibold, color: tokens.colorNeutralForeground2 },
+  },
+  previewRow: {
+    display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)', alignItems: 'baseline', gap: `2px ${tokens.spacingHorizontalS}`,
+    minHeight: 'var(--d-row-h, 36px)', paddingBlock: 'var(--d-row-py, 8px)', borderBottom: HAIR,
+  },
+  previewMeta: { gridColumn: '2', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: tokens.spacingHorizontalS, color: tokens.colorNeutralForeground2 },
+  previewSteps: {
+    listStyleType: 'none', margin: 0, padding: 0, display: 'flex', flexWrap: 'wrap', gap: tokens.spacingHorizontalM,
+    '& li': { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalXS, minWidth: 0 },
+  },
+  stepDone: { width: '10px', height: '10px', borderRadius: tokens.borderRadiusCircular, backgroundColor: tokens.colorStatusSuccessForeground1 },
+  stepNow: {
+    width: '10px', height: '10px', borderRadius: tokens.borderRadiusCircular, boxSizing: 'border-box',
+    border: `3px solid ${tokens.colorBrandBackground}`,
+  },
+  stepLater: {
+    width: '10px', height: '10px', borderRadius: tokens.borderRadiusCircular, boxSizing: 'border-box',
+    border: `${tokens.strokeWidthThin} dashed ${tokens.colorNeutralStrokeAccessible}`,
+  },
+  previewCode: { fontFamily: tokens.fontFamilyMonospace, fontSize: INLINE_CODE_SIZE, overflowWrap: 'anywhere' },
   product: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, minWidth: 0, containerType: 'inline-size' },
   detail: {
     flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto', scrollbarGutter: 'stable',
-    backgroundColor: tokens.colorNeutralBackground1, padding: tokens.spacingHorizontalXXL,
-    '@container (max-width: 700px)': { padding: tokens.spacingHorizontalL },
+    backgroundColor: tokens.colorNeutralBackground1, padding: '14px var(--d-pad, 20px) 36px',
+    '@container (max-width: 700px)': { padding: '12px min(var(--d-pad, 20px), 14px) 28px' },
+    // Workbench carries its own top padding so sticky group headers at top: 0 sit flush with the scrollport top.
+    '&:has(> [data-workbench])': { paddingTop: 0 },
   },
   measure: { maxWidth: '76ch', display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalL },
-  overviewPanel: { padding: 0, scrollbarGutter: 'auto', '@container (max-width: 700px)': { padding: 0 } },
   settingsPanel: { padding: 0, overflow: 'hidden', scrollbarGutter: 'auto', '@container (max-width: 700px)': { padding: 0 } },
   settings: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, minWidth: 0 },
   // One compact header row: the page title and the Settings section tabs share
@@ -154,7 +306,7 @@ export const useCanvasStyles = makeStyles({
   settingsHeader: {
     display: 'flex', flexWrap: 'wrap', alignItems: 'stretch', flexShrink: 0, minWidth: 0,
     columnGap: tokens.spacingHorizontalL, paddingInline: tokens.spacingHorizontalL,
-    borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    borderBottom: RULE,
     '& h1': { paddingBlock: tokens.spacingVerticalXS, minWidth: 0 },
     '& h1:focus-visible': { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: '2px' },
     '@container (max-width: 479px)': { columnGap: tokens.spacingHorizontalS, paddingInline: tokens.spacingHorizontalS },
@@ -232,8 +384,8 @@ export const useCanvasStyles = makeStyles({
     position: 'relative', zIndex: 2,
     display: 'flex', gap: tokens.spacingHorizontalS, alignItems: 'center', flexShrink: 0, minWidth: 0,
     padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalL}`,
-    borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-    borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    borderTop: RULE,
+    borderBottom: RULE,
     // Use case, Source and Clear stack as one column; Clear stays at the first row's end.
     '@container (max-width: 479px)': {
       flexDirection: 'column', alignItems: 'stretch', gap: tokens.spacingVerticalXS,
@@ -302,14 +454,9 @@ export const useCanvasStyles = makeStyles({
     },
   },
   packSourceCell: {
-    color: tokens.colorNeutralForeground2,
+    color: MUTED,
     '@container (min-width: 480px) and (max-width: 760px)': { paddingInline: tokens.spacingHorizontalS },
-    '@container (max-width: 479px)': { '& > span': { fontSize: tokens.fontSizeBase200, lineHeight: tokens.lineHeightBase200 } },
-  },
-  packTagsCell: {
-    color: tokens.colorNeutralForeground2,
-    '@container (min-width: 480px) and (max-width: 760px)': { paddingInline: tokens.spacingHorizontalS },
-    '@container (max-width: 479px)': { '& > span': { fontSize: tokens.fontSizeBase200, lineHeight: tokens.lineHeightBase200 } },
+    '@container (max-width: 479px)': { '& > span': { fontSize: SMALL, lineHeight: tokens.lineHeightBase200 } },
   },
   // The stacked rows label their values; a wide row has a header instead.
   packCellLabel: {
@@ -328,7 +475,7 @@ export const useCanvasStyles = makeStyles({
   packPager: {
     display: 'flex', alignItems: 'center', flexShrink: 0, gap: tokens.spacingHorizontalS,
     padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalL}`, minWidth: 0,
-    borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`, backgroundColor: tokens.colorNeutralBackground2,
+    borderTop: RULE, backgroundColor: tokens.colorNeutralBackground2,
     '@container (max-width: 479px)': { paddingInline: tokens.spacingHorizontalS, gap: tokens.spacingHorizontalXS },
   },
   packMetrics: {
@@ -374,7 +521,7 @@ export const useCanvasStyles = makeStyles({
   sourcesFoot: {
     flexShrink: 0, display: 'flex', justifyContent: 'center', minWidth: 0,
     padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalL}`,
-    borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`, backgroundColor: tokens.colorNeutralBackground2,
+    borderTop: RULE, backgroundColor: tokens.colorNeutralBackground2,
     '@container (max-width: 479px)': { paddingInline: tokens.spacingHorizontalS },
   },
   // 089: Settings > Accounts holds the GitHub sign-in on the approved mock's
@@ -385,14 +532,14 @@ export const useCanvasStyles = makeStyles({
   githubSignIn: {
     display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: tokens.spacingVerticalS, minWidth: 0,
     padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalM}`,
-    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusMedium,
+    border: RULE, borderRadius: tokens.borderRadiusMedium,
     backgroundColor: tokens.colorNeutralBackground2, overflowWrap: 'anywhere',
     '& > *': { maxWidth: '76ch' },
     '@container (max-width: 479px)': { paddingInline: tokens.spacingHorizontalS },
   },
   // About's 76ch body widened by the sign-in box's padding and border, so the words inside keep 76ch.
   accountsBody: { maxWidth: `calc(76ch + 2 * (${tokens.spacingHorizontalL} + ${tokens.spacingHorizontalM} + ${tokens.strokeWidthThin}))` },
-  githubSignInTitle: { margin: 0, fontSize: tokens.fontSizeBase300, lineHeight: tokens.lineHeightBase300, fontWeight: tokens.fontWeightSemibold },
+  githubSignInTitle: SUB_HEAD,
   githubSignInBody: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS, minWidth: 0, '& > p': { margin: 0 } },
   // Each outcome bar, with narrowBar: at 300px or less its words end 8px from
   // its edge, as in the mock and packActionBar, not at the body's own 12px. That
@@ -456,7 +603,7 @@ export const useCanvasStyles = makeStyles({
   packDetail: {
     position: 'static', margin: 0, padding: 0, boxSizing: 'border-box', width: '320px', height: '100%', maxHeight: 'none',
     minWidth: 0, minHeight: 0, maxWidth: 'none', overflow: 'hidden', color: tokens.colorNeutralForeground1,
-    backgroundColor: tokens.colorNeutralBackground1, border: 0, borderInlineStart: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    backgroundColor: tokens.colorNeutralBackground1, border: 0, borderLeft: RULE,
     '&[open]': { display: 'flex', flexDirection: 'column' },
     '&:modal': {
       position: 'fixed', inset: '0 0 0 auto', width: 'min(420px, calc(100vw - 16px))', height: '100dvh',
@@ -479,22 +626,22 @@ export const useCanvasStyles = makeStyles({
   },
   packDetailHeader: {
     display: 'flex', alignItems: 'flex-start', flexShrink: 0, gap: tokens.spacingHorizontalS,
-    padding: tokens.spacingHorizontalM, borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    padding: tokens.spacingHorizontalM, borderBottom: RULE,
     '& h2': { overflowWrap: 'anywhere' },
   },
   packDetailBody: {
     display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalL,
     flex: 1, minHeight: 0, minWidth: 0, overflowY: 'auto', overscrollBehavior: 'contain', padding: tokens.spacingHorizontalM,
-    '&:focus-visible': { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: '-2px' },
+    '&:focus-visible': RING_IN,
   },
-  packDetailFooter: { flexShrink: 0, padding: tokens.spacingHorizontalS, borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}` },
+  packDetailFooter: { flexShrink: 0, padding: tokens.spacingHorizontalS, borderTop: RULE },
   packMetadata: {
     margin: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: tokens.spacingVerticalXS,
     '& dt': { color: tokens.colorNeutralForeground2 },
     '& dd': { margin: 0, minWidth: 0, overflowWrap: 'anywhere' },
     '& dd + dt': { marginTop: tokens.spacingVerticalS },
   },
-  packMetadataHeading: { margin: 0, fontSize: tokens.fontSizeBase300, lineHeight: tokens.lineHeightBase300, fontWeight: tokens.fontWeightSemibold },
+  packMetadataHeading: SUB_HEAD,
   packFiles: {
     '& summary': { cursor: 'pointer', minHeight: '28px', color: tokens.colorBrandForeground1 },
     '& summary:focus-visible': { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: '2px' },
@@ -533,10 +680,10 @@ export const useCanvasStyles = makeStyles({
   packActionStatus: { display: 'flex', alignItems: 'flex-start', gap: tokens.spacingHorizontalS, minWidth: 0, overflowWrap: 'anywhere' },
   packActionItems: {
     listStyleType: 'none', margin: 0, padding: 0, minWidth: 0,
-    borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    borderTop: RULE,
     '& > li': {
       display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', columnGap: tokens.spacingHorizontalM,
-      minWidth: 0, paddingBlock: tokens.spacingVerticalXS, borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+      minWidth: 0, paddingBlock: tokens.spacingVerticalXS, borderBottom: RULE,
     },
   },
   packActionItemName: { minWidth: 0, overflowWrap: 'anywhere' },
@@ -574,14 +721,14 @@ export const useCanvasStyles = makeStyles({
     '& li > p + p': { marginTop: tokens.spacingVerticalS },
     '& blockquote': {
       paddingInlineStart: tokens.spacingHorizontalM, color: tokens.colorNeutralForeground2,
-      borderInlineStart: `${tokens.strokeWidthThicker} solid ${tokens.colorNeutralStroke1}`,
+      borderLeft: `${tokens.strokeWidthThicker} solid ${tokens.colorNeutralStroke1}`,
     },
     '& blockquote > :not(:first-child)': { marginTop: tokens.spacingVerticalS },
-    '& hr': { border: 0, borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}` },
+    '& hr': { border: 0, borderTop: RULE },
   },
   markdownCode: {
     padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`, borderRadius: tokens.borderRadiusMedium,
-    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`, backgroundColor: tokens.colorNeutralBackground3,
+    border: RULE, backgroundColor: tokens.colorNeutralBackground3,
     fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase200, lineHeight: tokens.lineHeightBase200,
     whiteSpace: 'pre-wrap', overflowWrap: 'anywhere',
     '& code': { fontFamily: 'inherit', fontSize: 'inherit' },
@@ -601,7 +748,7 @@ export const useCanvasStyles = makeStyles({
       padding: `${tokens.spacingVerticalSNudge} ${tokens.spacingHorizontalS}`, textAlign: 'start', verticalAlign: 'top', overflowWrap: 'normal',
     },
     '& th': { borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke1}` },
-    '& td': { borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}` },
+    '& td': { borderBottom: RULE },
     '& code': { whiteSpace: 'nowrap' },
     '&[data-wide] th, &[data-wide] td': { boxSizing: 'border-box', minWidth: '12em' },
   },
@@ -609,10 +756,7 @@ export const useCanvasStyles = makeStyles({
   // About is the classic desktop sheet: one focal product name over a ruled
   // label/value list, in a panel that owns the vertical scroll. The row label
   // column and the 76ch measure are geometry; Fluent owns color and type.
-  aboutPanel: {
-    flex: 1, minHeight: 0, minWidth: 0, overflowY: 'auto', overscrollBehavior: 'contain',
-    '&:focus-visible': { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: '-2px' },
-  },
+  aboutPanel: { flex: 1, minHeight: 0, minWidth: 0, overflowY: 'auto', overscrollBehavior: 'contain', '&:focus-visible': RING_IN },
   aboutBody: {
     // Positioned, so its visually hidden live regions stay inside the panel's scroller rather than the page's.
     position: 'relative',
@@ -625,11 +769,11 @@ export const useCanvasStyles = makeStyles({
     margin: 0, fontSize: tokens.fontSizeBase600, lineHeight: tokens.lineHeightBase600,
     fontWeight: tokens.fontWeightSemibold, overflowWrap: 'anywhere',
   },
-  aboutFacts: { margin: 0, borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}` },
+  aboutFacts: { margin: 0, borderTop: RULE },
   aboutRow: {
     display: 'grid', gridTemplateColumns: 'minmax(0, 11.5em) minmax(0, 1fr)', alignItems: 'baseline',
     columnGap: tokens.spacingHorizontalL, paddingBlock: tokens.spacingVerticalS,
-    borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    borderBottom: RULE,
     '& dt': { color: tokens.colorNeutralForeground2, overflowWrap: 'anywhere' },
     '& dd': { margin: 0, minWidth: 0, overflowWrap: 'anywhere' },
     '@container (max-width: 479px)': {
@@ -659,8 +803,7 @@ export const useCanvasStyles = makeStyles({
     padding: `${tokens.spacingVerticalL} ${tokens.spacingHorizontalL} ${tokens.spacingVerticalXXL}`,
     '@container (max-width: 479px)': { padding: `${tokens.spacingVerticalM} ${tokens.spacingHorizontalS} ${tokens.spacingVerticalL}` },
   },
-  importIntro: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS, minWidth: 0 },
-  importForm: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM, minWidth: 0 },
+  importForm: STACK,
   importAction: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: tokens.spacingVerticalXS, minWidth: 0 },
   sourceForms: {
     display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', margin: 0,
@@ -675,14 +818,10 @@ export const useCanvasStyles = makeStyles({
   },
   importRequest: {
     display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM, minWidth: 0, paddingTop: tokens.spacingVerticalL,
-    borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-  },
-  importRequestHeading: {
-    margin: 0, fontSize: tokens.fontSizeBase300, lineHeight: tokens.lineHeightBase300, fontWeight: tokens.fontWeightSemibold,
+    borderTop: RULE,
   },
   // At 300px or less the status icon sits above its title so the words keep
   // their width, and the Open Needs you action takes the full row.
-  importStatus: NARROW_BAR,
   importStatusActions: NARROW_BAR_ACTIONS,
   // Settings > Appearance (085) reuses About's panel and sheet. Its one bar or
   // note follows the same narrow rule as Add/import's status.
@@ -750,7 +889,7 @@ export const useCanvasStyles = makeStyles({
   updateVersionLink: { fontSize: tokens.fontSizeBase300, lineHeight: tokens.lineHeightBase300 },
   updatePacks: { alignSelf: 'flex-start', maxWidth: '100%', '& label': { minWidth: 0, overflowWrap: 'anywhere' } },
   updateLine: { margin: 0, overflowWrap: 'anywhere' },
-  updateSection: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXS, minWidth: 0 },
+  updateSection: TIGHT,
   updateCounts: {
     margin: 0, display: 'grid', gridTemplateColumns: 'minmax(0, max-content) minmax(0, 1fr)', minWidth: 0,
     gap: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalL}`,
@@ -781,7 +920,7 @@ export const useCanvasStyles = makeStyles({
   },
   pill: {
     display: 'inline-flex', alignItems: 'center', flex: '0 0 auto', minHeight: '20px', padding: `0 ${tokens.spacingHorizontalSNudge}`,
-    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusCircular,
+    border: RULE, borderRadius: tokens.borderRadiusCircular,
     backgroundColor: tokens.colorNeutralBackground3, color: tokens.colorNeutralForeground2,
     fontSize: tokens.fontSizeBase200, lineHeight: tokens.lineHeightBase200, whiteSpace: 'nowrap',
   },
@@ -793,133 +932,243 @@ export const useCanvasStyles = makeStyles({
   },
   handoffBody: { maxWidth: '76ch', display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM, minWidth: 0, overflowWrap: 'anywhere',
     '& p': { margin: 0 } },
-  handoffText: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM, minWidth: 0 },
+  handoffText: STACK,
   // A path list takes the sheet's full width so a path usually stays on one line.
   pathsRow: { gridTemplateColumns: 'minmax(0, 1fr)', rowGap: tokens.spacingVerticalXS },
   nowrap: { whiteSpace: 'nowrap' },
-  overview: { width: '100%', height: '100%', minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' },
-  overviewHeader: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS, padding: tokens.spacingHorizontalL, flexShrink: 0 },
   overviewIntro: { margin: 0, maxWidth: '85ch', color: tokens.colorNeutralForeground2, overflowWrap: 'anywhere' },
-  selector: {
-    position: 'relative', flex: '1 1 440px', minWidth: 0, maxWidth: '620px',
-    '@media (max-width: 719px)': { position: 'static' },
-  },
-  workingOn: {
-    display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS, minWidth: 0,
-    boxSizing: 'border-box', minHeight: '32px', paddingInline: tokens.spacingHorizontalS,
-    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-    borderLeft: `${tokens.strokeWidthThicker} solid ${tokens.colorBrandStroke1}`,
-    borderRadius: tokens.borderRadiusMedium, backgroundColor: tokens.colorNeutralBackground1,
-  },
-  workingIdentity: { display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 },
-  workingCaption: { color: tokens.colorNeutralForeground2, fontSize: tokens.fontSizeBase200, lineHeight: tokens.lineHeightBase100 },
-  workingNumber: { lineHeight: tokens.lineHeightBase200 },
-  workingTitle: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, lineHeight: tokens.lineHeightBase200 },
-  workControls: {
-    display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS, minWidth: 0,
-    '@media (max-width: 479px)': { flexWrap: 'wrap', '& > :first-child': { flexBasis: '100%' } },
-  },
   searchField: { flex: 1, minWidth: 0 },
-  scopeField: {
-    display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalXS, minWidth: 0, flexShrink: 0,
-    '& label': { padding: 0, margin: 0, fontSize: tokens.fontSizeBase200 },
-  },
-  scopeSelect: { minWidth: 0, width: '88px' },
-  finderPopup: {
-    position: 'absolute', top: `calc(100% + ${tokens.spacingVerticalS})`, insetInlineStart: 0, zIndex: 20,
-    display: 'flex', width: 'min(620px, calc(100vw - 200px))', maxHeight: 'min(560px, 60dvh)',
-    backgroundColor: tokens.colorNeutralBackground1,
-    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-    borderRadius: tokens.borderRadiusMedium, boxShadow: tokens.shadow16,
-    '@media (max-width: 719px)': {
-      insetInline: tokens.spacingHorizontalL, width: 'auto', top: '100%',
-    },
-  },
-  workResults: { display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0, minHeight: 0 },
-  workSummary: {
-    display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXXS, flexShrink: 0,
-    padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalL}`,
-    borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-  },
-  workScroll: {
-    flex: 1, overflowY: 'auto', overscrollBehavior: 'contain', minHeight: 0, minWidth: 0,
-    borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-    borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-  },
-  workName: { display: 'flex', alignItems: 'baseline', gap: tokens.spacingHorizontalM, minWidth: 0, overflowWrap: 'anywhere' },
-  workNumber: {
-    flexShrink: 0, minWidth: '3ch', fontFamily: tokens.fontFamilyMonospace,
-    fontWeight: tokens.fontWeightSemibold, color: tokens.colorBrandForeground1,
-  },
-  workHeader: { position: 'sticky', top: 0, zIndex: 1, backgroundColor: tokens.colorNeutralBackground2 },
-  workCell: { paddingTop: tokens.spacingVerticalS, paddingBottom: tokens.spacingVerticalS, overflowWrap: 'anywhere' },
-  workRow: { cursor: 'pointer' },
+  // Selection is a plane change plus a 3px start rule, never a shadow.
   workSelected: {
-    backgroundColor: tokens.colorNeutralBackground1Selected,
-    boxShadow: `inset 3px 0 ${tokens.colorBrandStroke1}`,
+    ...CURRENT,
     '&:hover': { backgroundColor: tokens.colorNeutralBackground1Selected },
-    '& [data-work-number]': { color: tokens.colorBrandForeground2 },
   },
   workItem: {
     minHeight: '48px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalM,
     padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`,
-    borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    borderBottom: RULE,
     '&:last-child': { borderBottomWidth: 0 },
   },
-  workItemText: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXXS, minWidth: 0, flexGrow: 1 },
-  columnName: { flex: '2.6 1 0px' },
-  columnStatus: { flex: '1 1 0px' },
-  columnProgress: { flex: '1.2 1 0px' },
-  progressCell: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXXS, minWidth: 0, width: '100%' },
-  cellLayout: { minWidth: 0, width: '100%', whiteSpace: 'normal' },
-  detailHeader: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS },
-  lead: { margin: 0, fontSize: tokens.fontSizeBase400, lineHeight: tokens.lineHeightBase400 },
   prose: { margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: tokens.fontSizeBase300, lineHeight: tokens.lineHeightBase300 },
-  instruction: {
-    margin: 0, padding: tokens.spacingHorizontalL, backgroundColor: tokens.colorNeutralBackground2,
-    borderRadius: tokens.borderRadiusMedium, fontSize: tokens.fontSizeBase300,
-    lineHeight: tokens.lineHeightBase400, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere',
+  // 089 shared work vocabulary: line icons, the stage word, quiet classification, and capture numbers.
+  ico: {
+    width: '16px', height: '16px', flexShrink: 0, fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round',
+    strokeLinejoin: 'round', '& [data-f]': { fill: 'currentColor', stroke: 'none' },
   },
-  contextView: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalL, minWidth: 0 },
-  contextGrid: {
-    display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 320px', gap: tokens.spacingHorizontalXXL,
-    alignItems: 'start', minWidth: 0,
-    '@media (max-width: 1079px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
+  stagePill: {
+    display: 'inline-flex', alignItems: 'center', gap: tokens.spacingHorizontalXS, whiteSpace: 'nowrap', color: MUTED,
+    '&[data-stage="progress"]': { color: ACCENT }, '&[data-stage="blocked"]': { color: DANGER }, '&[data-stage="warn"]': { color: ATTENTION },
   },
-  contextMain: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXXL, minWidth: 0 },
-  objectHeader: {
-    display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap',
-    gap: tokens.spacingHorizontalL, minWidth: 0,
-    '& > div': { minWidth: 0 },
+  words: { color: MUTED, fontSize: SMALL, fontWeight: tokens.fontWeightRegular },
+  // Capture numbers are quiet tabular figures; accent color stays for current state and links.
+  num: { fontFamily: tokens.fontFamilyMonospace, fontWeight: tokens.fontWeightRegular, color: MUTED, fontVariantNumeric: 'tabular-nums' },
+  meta: {
+    display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: `${tokens.spacingVerticalXXS} ${tokens.spacingHorizontalM}`, minWidth: 0,
+    margin: 0, fontSize: SMALL, color: MUTED,
   },
-  objectTitle: {
-    display: 'flex', alignItems: 'baseline', gap: tokens.spacingHorizontalM, margin: 0, fontFamily: DISPLAY_FONT,
-    fontSize: tokens.fontSizeHero700, lineHeight: tokens.lineHeightHero700, fontWeight: tokens.fontWeightSemibold,
-    overflowWrap: 'anywhere', minWidth: 0,
-    '& > span:last-child': { minWidth: 0 },
-    '@media (max-width: 719px)': { fontSize: tokens.fontSizeBase600, lineHeight: tokens.lineHeightBase600, gap: tokens.spacingHorizontalS },
+  // Diagram glyphs: each state has its own outline (ring, octagon, diamond, dashed circle) as well as its hue.
+  glyph: {
+    width: '20px', height: '20px', flexShrink: 0, strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
+    color: tokens.colorNeutralStrokeAccessible,
+    '& path': { fill: 'none', stroke: 'currentColor' },
+    '& [data-m="s"], & [data-m="d"]': { fill: SURFACE },
+    '& [data-m="f"]': { fill: 'currentColor', stroke: 'none' },
+    '& [data-m="k"]': { stroke: SURFACE },
+    '& [data-m="d"]': { strokeWidth: 1.5, strokeDasharray: '3 2.4' },
+    '&[data-k="done"], &[data-k="res"], &[data-k="paused"]': { color: MUTED },
+    '&[data-k="cur"]': { color: ACCENT }, '&[data-k="blk"]': { color: DANGER }, '&[data-k="gate"], &[data-k="wait"]': { color: ATTENTION },
+    [FORCED]: { color: 'CanvasText', '& [data-m="s"], & [data-m="d"]': { fill: 'Canvas' }, '& [data-m="k"]': { stroke: 'Canvas' } },
   },
-  nextRegion: {
-    display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM, minWidth: 0,
-    padding: tokens.spacingHorizontalL, borderRadius: tokens.borderRadiusMedium,
-    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-    borderLeft: `${tokens.strokeWidthThicker} solid ${tokens.colorBrandStroke1}`,
-    backgroundColor: tokens.colorNeutralBackground2,
-    '& > p, & > div': { maxWidth: '85ch' },
+  // Segmented progress: Done solid, In progress diagonal hatch, Blocked vertical hatch, Open hollow.
+  defs: {
+    position: 'absolute', overflow: 'hidden',
+    '& [data-p="bg"]': { fill: SURFACE }, '& [data-p="prog"]': { fill: ACCENT }, '& [data-p="blk"]': { fill: DANGER },
+    [FORCED]: { '& [data-p="bg"]': { fill: 'Canvas' }, '& [data-p="prog"], & [data-p="blk"]': { fill: 'CanvasText' } },
   },
-  contextSection: {
-    display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM, minWidth: 0,
-    '& > p': { maxWidth: '85ch' },
+  prog: { display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: `0 ${tokens.spacingHorizontalS}`, minWidth: 0, fontVariantNumeric: 'tabular-nums' },
+  pbar: {
+    flexShrink: 0, overflow: 'visible',
+    '& [data-s="done"]': { fill: MUTED }, '& [data-s="open"]': { fill: SURFACE, stroke: tokens.colorNeutralStrokeAccessible },
+    [FORCED]: { '& [data-s="done"]': { fill: 'CanvasText' }, '& [data-s="open"]': { fill: 'Canvas', stroke: 'CanvasText' } },
   },
-  contextDock: {
-    display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalL, minWidth: 0,
-    paddingInlineStart: tokens.spacingHorizontalL,
-    borderInlineStart: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-    '@media (max-width: 1079px)': {
-      paddingInlineStart: 0, borderInlineStartWidth: 0,
-      borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`, paddingTop: tokens.spacingVerticalL,
+  legend: {
+    display: 'flex', flexWrap: 'wrap', gap: `${tokens.spacingVerticalXXS} ${tokens.spacingHorizontalM}`, margin: 0, fontSize: SMALL, color: MUTED,
+    '& > span': { display: 'inline-flex', alignItems: 'center', gap: tokens.spacingHorizontalXS },
+  },
+  disclosure: {
+    minWidth: 0,
+    '& > summary': { width: 'fit-content', minHeight: '24px', cursor: 'pointer', fontSize: SMALL, fontWeight: BOLD, '&:focus-visible': RING },
+    '& > summary ~ *': { marginTop: tokens.spacingVerticalS },
+    '& ul': { margin: 0, paddingInlineStart: tokens.spacingHorizontalL },
+  },
+  // Lifecycle Timeline: a horizontal milestone strip that stacks vertically in a narrow column.
+  timeline: {
+    ...TILE, margin: 0, padding: tokens.spacingHorizontalS,
+    '& ol': { listStyleType: 'none', margin: 0, padding: 0, display: 'grid', gridAutoFlow: 'column', gridAutoColumns: 'minmax(0, 1fr)' },
+    '& li': { position: 'relative', minWidth: 0 },
+    '& li:not(:last-child)::after': {
+      content: '""', position: 'absolute', top: '13px', left: '26px', right: 0, borderTop: `2px solid ${tokens.colorNeutralStroke1}`, borderLeftWidth: 0,
+    },
+    '& li[data-next="up"]::after, & li[data-next="paused"]::after': { borderTopStyle: 'dashed', borderLeftStyle: 'dashed' },
+    '& button': {
+      ...NATIVE, position: 'relative', zIndex: 1, display: 'grid', gridTemplateRows: '20px auto', gap: tokens.spacingVerticalXS,
+      width: '100%', minHeight: '36px', padding: tokens.spacingHorizontalXS, border: 0, borderRadius: tokens.borderRadiusMedium,
+      backgroundColor: 'transparent',
+    },
+    '& b': { display: 'block', fontSize: SMALL, fontWeight: BOLD, overflowWrap: 'anywhere' },
+    '& b + span': { display: 'block', fontSize: SMALL, color: MUTED, overflowWrap: 'anywhere' },
+    '& figcaption': { marginTop: tokens.spacingVerticalXS, fontSize: SMALL, color: MUTED },
+    '@container (max-width: 560px)': {
+      '& ol': { gridAutoFlow: 'row' },
+      '& li:not(:last-child)::after': { top: '26px', bottom: 0, left: '13px', right: 'auto', borderTopWidth: 0, borderLeft: `2px solid ${tokens.colorNeutralStroke1}` },
+      '& li[data-next="up"]::after, & li[data-next="paused"]::after': { borderLeftStyle: 'dashed' },
+      '& button': { gridTemplateColumns: '20px minmax(0, 1fr)', gridTemplateRows: 'auto', gap: tokens.spacingHorizontalS },
     },
   },
+  // Directed diagrams: HTML nodes over one measured SVG of arrows.
+  figure: { ...TILE, margin: 0, padding: tokens.spacingHorizontalM, display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS },
+  dag: { position: 'relative', minWidth: 0, padding: '4px 2px' },
+  dagCols: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))', gap: '18px 30px', alignItems: 'start' },
+  dagFlow: { display: 'flex', flexWrap: 'wrap', gap: '16px 28px', paddingBottom: '44px', '& > [data-n]': { flex: '1 1 120px', maxWidth: '200px' } },
+  dagCol: { display: 'grid', gap: tokens.spacingVerticalS, alignContent: 'start', minWidth: 0 },
+  dagHead: { display: 'grid', gap: '4px', margin: 0, paddingBottom: '4px', borderBottom: RULE, fontSize: SMALL, fontWeight: BOLD, overflowWrap: 'anywhere' },
+  dagEdges: {
+    position: 'absolute', left: 0, top: 0, pointerEvents: 'none', overflow: 'visible',
+    '& path': { fill: 'none', stroke: tokens.colorNeutralStrokeAccessible, strokeWidth: 1.5 },
+    '& [data-e~="done"]': { stroke: MUTED }, '& [data-e~="warn"]': { stroke: ATTENTION },
+    '& [data-e~="loop"], & [data-e~="dash"]': { strokeDasharray: '5 4' },
+    '& [data-e~="strong"]': { stroke: tokens.colorNeutralForeground1, strokeWidth: 2 },
+    '& [data-mk]': { stroke: 'none', fill: tokens.colorNeutralForeground2 },
+    '& text': { fill: MUTED, fontSize: '12px', paintOrder: 'stroke', stroke: SURFACE, strokeWidth: '4px', strokeLinejoin: 'round' },
+    [FORCED]: { '& path, & [data-e]': { stroke: 'CanvasText' }, '& [data-mk]': { fill: 'CanvasText' }, '& text': { fill: 'CanvasText', stroke: 'Canvas' } },
+  },
+  dagNode: {
+    ...NATIVE, cursor: 'default', position: 'relative', zIndex: 1, display: 'grid', gridTemplateColumns: '18px minmax(0, 1fr)', gap: '2px 6px',
+    alignItems: 'start', padding: '6px 8px', fontSize: SMALL, border: `1.5px dashed ${tokens.colorNeutralStrokeAccessible}`,
+    borderRadius: tokens.borderRadiusMedium,
+    '& > svg': { width: '18px', height: '18px' },
+    '&:is(button)': { cursor: 'pointer', '&:hover': { backgroundColor: tokens.colorSubtleBackgroundHover } },
+    '&[data-k="done"], &[data-k="res"], &[data-k=""]': { border: `1.5px solid ${MUTED}` },
+    '&[data-k="cur"]': { border: `3px double ${ACCENT}`, padding: '5px 7px' },
+    '&[data-k="blk"]': { border: `2px solid ${DANGER}` }, '&[data-k="gate"]': { border: `2px solid ${ATTENTION}` },
+    '&[aria-current="true"]': { backgroundColor: tokens.colorNeutralBackground1Selected, outline: `2px solid ${tokens.colorBrandStroke1}` },
+  },
+  dagLabel: { fontWeight: BOLD, overflowWrap: 'anywhere' },
+  dagSub: { gridColumn: '2', color: MUTED, overflowWrap: 'anywhere' },
+  teamTop: { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '12px 40px', marginBottom: '30px' },
+  teamBands: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: '14px', alignItems: 'start' },
+  band: {
+    ...TILE, position: 'relative', zIndex: 1, display: 'grid', gap: '6px', padding: tokens.spacingHorizontalS, backgroundColor: SURFACE,
+    '& > p': { margin: 0, fontSize: SMALL, fontWeight: BOLD },
+  },
+  // The work item: header, the unified Status & Next step card, and its sections.
+  tabs: { flexWrap: 'wrap', borderBottom: RULE },
+  // A tab or choice count is a hairline pill.
+  count: {
+    display: 'inline-block', marginInlineStart: tokens.spacingHorizontalXS, padding: '0 6px', border: RULE,
+    borderRadius: tokens.borderRadiusCircular, fontSize: SMALL, lineHeight: tokens.lineHeightBase200,
+    fontWeight: tokens.fontWeightRegular, color: MUTED, fontVariantNumeric: 'tabular-nums',
+  },
+  section: {
+    display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS, minWidth: 0,
+    '& h2, & h3, & h4': { margin: 0, fontWeight: BOLD, overflowWrap: 'anywhere' },
+    '& h2': { fontSize: tokens.fontSizeBase400, lineHeight: tokens.lineHeightBase400 },
+    '& h3': { fontSize: tokens.fontSizeBase300 }, '& h4': { fontSize: SMALL },
+    '& p': { margin: 0, maxWidth: '85ch' },
+  },
+  statusCard: {
+    ...TILE, display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px 14px', backgroundColor: tokens.colorNeutralCardBackground,
+    borderLeft: `${tokens.strokeWidthThicker} solid ${tokens.colorBrandStroke1}`, '& p': { margin: 0 },
+    '& h2': { margin: 0, flex: '1 1 240px', fontSize: tokens.fontSizeBase400, lineHeight: tokens.lineHeightBase400, fontWeight: BOLD },
+  },
+  why: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: tokens.spacingHorizontalXS, margin: 0, '& > svg': { color: ATTENTION } },
+  confirm: {
+    ...TILE, maxWidth: 'min(480px, calc(100vw - 32px))', padding: tokens.spacingHorizontalXL, color: tokens.colorNeutralForeground1, backgroundColor: SURFACE,
+    '&[open]': { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM }, '& h2, & p': { margin: 0 }, '& h2': { fontSize: tokens.fontSizeBase500 },
+    // A flat scrim, no blur, in Fluent's overlay color.
+    '&::backdrop': { backgroundColor: tokens.colorBackgroundOverlay },
+  },
+  // Toolbars and segmented choices: a flat raised track; the pressed choice is bold on the selected plane.
+  seg: {
+    display: 'inline-flex', flexWrap: 'wrap', gap: 0, minWidth: 0, padding: '2px', border: RULE, borderRadius: tokens.borderRadiusLarge,
+    backgroundColor: tokens.colorNeutralCardBackground,
+    '& button[aria-pressed="true"]': {
+      backgroundColor: tokens.colorNeutralBackground1Selected, color: tokens.colorNeutralForeground1, fontWeight: BOLD,
+      [FORCED]: {
+        forcedColorAdjust: 'none', backgroundColor: 'Highlight', color: 'HighlightText', border: '1px solid Highlight',
+        '& span': { color: 'HighlightText', border: '1px solid HighlightText' },
+      },
+    },
+  },
+  // Tasks: the four-column read-only board, checklist rows, and the full task detail.
+  kanban: {
+    display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: tokens.spacingHorizontalS, alignItems: 'start',
+    '@container (max-width: 780px)': { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' },
+    '@container (max-width: 460px)': { gridTemplateColumns: 'minmax(0, 1fr)' },
+  },
+  column: {
+    ...TILE, backgroundColor: tokens.colorNeutralBackground2,
+    '& h3': { display: 'flex', alignItems: 'center', gap: '6px', margin: 0, padding: '8px 10px', fontSize: SMALL, fontWeight: BOLD, borderBottom: RULE },
+    '& h3 > :last-child': { marginInlineStart: 'auto' },
+    '& ul': { listStyleType: 'none', margin: 0, padding: '6px', display: 'grid', gap: '6px' },
+  },
+  card: {
+    ...NATIVE, display: 'grid', gap: '6px', width: '100%', minHeight: '44px', padding: '8px 10px', fontSize: SMALL, ...TILE,
+    '&[aria-current="true"]': { ...CURRENT, border: `${tokens.strokeWidthThin} solid ${tokens.colorBrandStroke1}` },
+  },
+  plain: { listStyleType: 'none', margin: 0, padding: 0, minWidth: 0 },
+  taskRow: {
+    ...NATIVE, display: 'grid', gridTemplateColumns: '5ch minmax(0, 1fr) auto', alignItems: 'start', gap: `${tokens.spacingVerticalXXS} ${tokens.spacingHorizontalM}`,
+    width: '100%', minHeight: '36px', padding: `6px ${tokens.spacingHorizontalS}`, border: 0, borderBottom: HAIR,
+    '&[aria-current="true"]': CURRENT,
+    '@container (max-width: 619px)': { gridTemplateColumns: '5ch minmax(0, 1fr)', '& > :last-child': { gridColumn: '2' } },
+  },
+  taskDetail: {
+    display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS, minWidth: 0, padding: tokens.spacingHorizontalM,
+    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAccessible}`, borderRadius: tokens.borderRadiusMedium,
+    backgroundColor: tokens.colorNeutralBackground2, '&:focus-visible': RING, '& h3, & h4': { margin: 0 },
+  },
+  // Activity: a ruled list of recorded events, each a kind and date over its words.
+  events: {
+    listStyleType: 'none', margin: 0, padding: 0, borderTop: HAIR,
+    '& li': { display: 'flex', flexDirection: 'column', gap: '4px', paddingBlock: '8px', borderBottom: HAIR, overflowWrap: 'anywhere' },
+    '& time': { color: MUTED, fontSize: SMALL },
+  },
+  // Captured intent: the user's quoted words, the line saying when, and Dude's own paragraphs.
+  intentBlocks: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS, maxWidth: '75ch' },
+  intentQuote: {
+    margin: 0, padding: '8px 12px', borderLeft: `${tokens.strokeWidthThicker} solid ${tokens.colorNeutralStrokeAccessible}`,
+    backgroundColor: tokens.colorNeutralBackground3, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere',
+  },
+  intentProv: {
+    margin: 0, fontSize: SMALL, lineHeight: tokens.lineHeightBase200, color: MUTED,
+    whiteSpace: 'pre-wrap', overflowWrap: 'anywhere',
+  },
+  // Workbench: controls, collapsible groups of rows that wrap below 620px, board columns, and the map.
+  // Top padding lives here instead of on the scroll container so sticky group headers at top: 0 pin flush
+  // to the scrollport top with no gap above them and no clipping at any width; rows scrolled into view keep clear.
+  workbench: {
+    display: 'flex', flexDirection: 'column', gap: 'var(--d-gap, 12px)', minWidth: 0, containerType: 'inline-size',
+    paddingTop: '14px', '@container (max-width: 700px)': { paddingTop: '12px' }, '& > p': { margin: 0 },
+    '& > :first-child': { position: 'relative', zIndex: 3 },
+    '& h3:has(> button)': { position: 'sticky', top: 0, zIndex: 2, backgroundColor: SURFACE },
+  },
+  filter: { flex: '1 1 200px', minWidth: 0, maxWidth: '360px' },
+  groupHead: {
+    ...NATIVE, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: `${tokens.spacingVerticalXXS} ${tokens.spacingHorizontalS}`,
+    width: '100%', minHeight: 'var(--d-row-h, 36px)', padding: '4px 8px 4px 4px', border: 0, borderBottom: RULE, fontWeight: BOLD,
+    '&[aria-expanded="false"] > svg:first-child': { transform: 'rotate(-90deg)' },
+    '&:focus-visible': RING_IN,
+  },
+  workRow: {
+    ...NATIVE, display: 'grid', gridTemplateColumns: '3.5ch minmax(0, 1fr) auto', alignItems: 'center', gap: '2px 10px',
+    width: '100%', minHeight: 'var(--d-row-h, 36px)', padding: 'var(--d-row-py, 5px) 8px', border: 0, borderBottom: HAIR,
+    scrollMarginTop: '48px',
+    '&[aria-current="true"]': CURRENT,
+    '@container (max-width: 619px)': { gridTemplateColumns: '3.5ch minmax(0, 1fr)', '& > :last-child': { gridColumn: '2' } },
+  },
+  waitFlag: { display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: BOLD, color: tokens.colorNeutralForeground1 },
+  board: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 240px), 1fr))', gap: tokens.spacingHorizontalM, alignItems: 'start' },
   propertySection: {
     minWidth: 0,
     '& > summary': {
@@ -929,86 +1178,15 @@ export const useCanvasStyles = makeStyles({
     '& > summary:focus-visible': { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: '2px' },
     '& > summary + *': { marginTop: tokens.spacingVerticalS },
   },
-  taskFilters: { display: 'flex', flexWrap: 'wrap', gap: tokens.spacingHorizontalXS },
-  taskCount: { fontVariantNumeric: 'tabular-nums', marginInlineStart: tokens.spacingHorizontalXS },
-  taskPhase: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS, minWidth: 0 },
-  taskLabel: {
-    margin: 0, fontSize: tokens.fontSizeBase300, lineHeight: tokens.lineHeightBase300,
-    fontWeight: tokens.fontWeightSemibold, overflowWrap: 'anywhere',
-  },
-  taskRows: { listStyleType: 'none', margin: 0, padding: 0, minWidth: 0 },
-  taskRow: {
-    display: 'grid', gridTemplateColumns: '20px minmax(0, 1fr)', alignItems: 'start',
-    gap: tokens.spacingHorizontalS, width: '100%', minWidth: 0, minHeight: '48px', textAlign: 'start',
-    padding: `${tokens.spacingVerticalS} ${tokens.spacingHorizontalM}`, fontWeight: tokens.fontWeightRegular,
-    color: tokens.colorNeutralForeground1, backgroundColor: tokens.colorNeutralBackground1,
-    border: `${tokens.strokeWidthThin} solid transparent`,
-    borderBottomColor: tokens.colorNeutralStroke2, borderRadius: tokens.borderRadiusNone,
-    '&:hover': { backgroundColor: tokens.colorNeutralBackground1Hover },
-  },
-  taskMark: { display: 'flex', alignItems: 'center', justifyContent: 'center', width: '20px', height: '20px' },
-  taskTitle: { whiteSpace: 'normal', overflowWrap: 'anywhere', fontSize: tokens.fontSizeBase300, lineHeight: tokens.lineHeightBase300 },
-  taskDoing: {
-    boxShadow: `inset 3px 0 ${tokens.colorBrandStroke1}`,
-    '& > span:first-child': { color: tokens.colorBrandForeground1 },
-  },
-  taskBlocked: {
-    boxShadow: `inset 3px 0 ${tokens.colorPaletteRedBorder2}`,
-    '& > span:first-child': { color: tokens.colorPaletteRedForeground1 },
-  },
-  taskInspected: {
-    backgroundColor: tokens.colorNeutralBackground2,
-    borderColor: tokens.colorNeutralStrokeAccessible, borderRadius: tokens.borderRadiusMedium,
-    '&:hover': { backgroundColor: tokens.colorNeutralBackground2 },
-  },
-  taskChip: {
-    fontSize: tokens.fontSizeBase200, lineHeight: tokens.lineHeightBase200,
-    border: `${tokens.strokeWidthThin} dashed ${tokens.colorNeutralStrokeAccessible}`,
-    borderRadius: tokens.borderRadiusSmall, paddingInline: tokens.spacingHorizontalXS,
-  },
-  taskEmpty: {
-    margin: 0, padding: tokens.spacingHorizontalM,
-    border: `${tokens.strokeWidthThin} dashed ${tokens.colorNeutralStrokeAccessible}`, borderRadius: tokens.borderRadiusMedium,
-  },
-  taskDetail: {
-    display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM, minWidth: 0,
-    padding: tokens.spacingHorizontalM, marginBlock: tokens.spacingVerticalXS,
-    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStrokeAccessible}`, borderRadius: tokens.borderRadiusMedium,
-    backgroundColor: tokens.colorNeutralBackground2,
-    '&:focus-visible': { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: '2px' },
-  },
-  taskDetailDock: {
-    marginBlock: 0,
-    '& [data-task-instruction]': { maxHeight: '38dvh', overflowY: 'auto', overscrollBehavior: 'contain' },
-  },
-  taskSource: {
-    margin: 0, padding: tokens.spacingHorizontalS, fontSize: tokens.fontSizeBase300, lineHeight: tokens.lineHeightBase300,
-    color: tokens.colorNeutralForeground1, backgroundColor: tokens.colorNeutralBackground1,
-    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`, borderRadius: tokens.borderRadiusMedium,
-    whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', tabSize: 2,
-    '&:focus-visible': { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: '2px' },
-  },
-  taskDependencies: {
-    listStyleType: 'none', margin: 0, padding: 0,
-    '& > li': { display: 'flex', flexWrap: 'wrap', gap: tokens.spacingHorizontalS },
-  },
   empty: { padding: tokens.spacingHorizontalL, display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM },
-  footer: {
-    display: 'flex', gap: tokens.spacingHorizontalM, flexWrap: 'wrap', flexShrink: 0,
-    padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalL}`,
-    borderTop: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
-    backgroundColor: tokens.colorNeutralBackground1,
-    color: tokens.colorNeutralForeground2, fontSize: tokens.fontSizeBase200, lineHeight: tokens.lineHeightBase200,
-  },
   // Like an editor's status strip, focused Review keeps one line available by
   // keyboard/scroll instead of letting wrapped status text consume its stage.
   focusedFooter: {
     flexWrap: 'nowrap', whiteSpace: 'nowrap', overflowX: 'auto', overflowY: 'hidden',
     boxSizing: 'border-box', height: '25px', minHeight: '25px',
     '& > span': { flexShrink: 0 },
-    '&:focus-visible': { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: '-2px' },
+    '&:focus-visible': RING_IN,
   },
-  readTime: { marginInlineStart: 'auto' },
   back: { alignSelf: 'flex-start', flexShrink: 0 },
   control: { minWidth: 0, width: '100%' },
   actions: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: tokens.spacingHorizontalS, paddingTop: tokens.spacingVerticalS },
@@ -1044,12 +1222,37 @@ export const useCanvasStyles = makeStyles({
     },
   },
   consent: { maxWidth: '100%' },
-  consentLabel: { minWidth: 0, overflowWrap: 'anywhere' },
   notice: {
     minWidth: 0, overflowWrap: 'anywhere', flexShrink: 0,
     '&[tabindex="-1"]:focus': { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: '2px' },
   },
-  requestOption: { width: '100%', justifyContent: 'start', textAlign: 'left', minHeight: '48px', whiteSpace: 'normal', overflowWrap: 'anywhere' },
+  // Inbox (FR-023): email-client rows. Unread is bold, dotted, and spoken; read rows sit on the second plane in regular weight.
+  mail: {
+    display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'center', paddingInlineEnd: '4px',
+    borderBottom: HAIR, backgroundColor: SURFACE, '&:not([data-unread])': { backgroundColor: tokens.colorNeutralBackground2 },
+  },
+  requestOption: {
+    ...NATIVE, display: 'grid', gridTemplateColumns: '8px minmax(0, 1fr)', alignItems: 'start', gap: tokens.spacingHorizontalS, width: '100%',
+    minHeight: '48px', padding: `var(--d-row-py, 8px) ${tokens.spacingHorizontalS}`, border: 0, backgroundColor: 'transparent',
+    '&:focus-visible': RING_IN,
+  },
+  mailDot: {
+    width: '8px', height: '8px', marginTop: '6px', borderRadius: tokens.borderRadiusCircular, backgroundColor: tokens.colorBrandBackground,
+    [FORCED]: { forcedColorAdjust: 'none', backgroundColor: 'Highlight' },
+  },
+  mailLine: { display: 'flex', flexWrap: 'wrap', gap: `0 ${tokens.spacingHorizontalS}`, color: tokens.colorNeutralForeground1, fontWeight: tokens.fontWeightRegular },
+  mailBold: { fontWeight: BOLD, '& > span:nth-child(2)': { fontWeight: tokens.fontWeightBold } },
+  mailFrom: { minWidth: '9ch' },
+  // The primary response space: the owner's choices, or a dashed reserved region where none were supplied.
+  response: {
+    ...TILE, display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS, padding: tokens.spacingHorizontalM,
+    '& > h2': { margin: 0, fontSize: SMALL, fontWeight: BOLD },
+  },
+  reserved: { border: `${tokens.strokeWidthThin} dashed ${tokens.colorNeutralStrokeAccessible}`, backgroundColor: tokens.colorNeutralBackground2 },
+  catalogRow: {
+    ...NATIVE, display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXXS, width: '100%', minHeight: 'var(--d-row-h, 36px)',
+    padding: `var(--d-row-py, 8px) ${tokens.spacingHorizontalS}`, border: 0, borderBottom: HAIR,
+  },
   hidden: { display: 'none' },
   // The frozen mock can pan inside the stage; chrome stays outside its scroller.
   review: { flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden', containerType: 'inline-size' },
@@ -1058,14 +1261,13 @@ export const useCanvasStyles = makeStyles({
     gap: tokens.spacingHorizontalS,
     padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalM}`,
     backgroundColor: tokens.colorNeutralBackground1,
-    borderBottom: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    borderBottom: RULE,
   },
   // Keep complete request identity readable without letting changed browsing
   // labels or wrapping resize the already pinned review frame.
   reviewIdentity: {
     minWidth: 0, flexGrow: 1, height: `calc(${tokens.lineHeightBase200} + ${tokens.lineHeightBase300})`,
-    lineHeight: tokens.lineHeightBase200, overflowY: 'auto', overscrollBehavior: 'contain',
-    '&:focus-visible': { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: '-2px' },
+    lineHeight: tokens.lineHeightBase200, overflowY: 'auto', overscrollBehavior: 'contain', '&:focus-visible': RING_IN,
   },
   reviewPrompt: {
     margin: 0, minWidth: 0, overflowWrap: 'anywhere',
@@ -1077,10 +1279,7 @@ export const useCanvasStyles = makeStyles({
   // Like Notes and more, the surface scrolls itself once Fluent caps it at the
   // room left in a short panel: a page scrollbar would still narrow the frame.
   // It takes focus on open, so keyboard scrolling shows where focus is.
-  sourceSurface: {
-    boxSizing: 'border-box', overflowY: 'auto', overscrollBehavior: 'contain',
-    '&:focus-visible': { outline: `2px solid ${tokens.colorStrokeFocus2}`, outlineOffset: '-2px' },
-  },
+  sourceSurface: { boxSizing: 'border-box', overflowY: 'auto', overscrollBehavior: 'contain', '&:focus-visible': RING_IN },
   sourceDetails: { maxWidth: '480px', display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXS },
   // The stage fills the actual remaining pane, not an estimated dvh band.
   // Notices and forms live in a popover; their arrival, wrapping, or disclosure
@@ -1109,7 +1308,7 @@ export const useCanvasStyles = makeStyles({
     alignItems: 'center', minHeight: 0, minWidth: 0, gap: tokens.spacingHorizontalXXS,
     padding: tokens.spacingHorizontalXXS,
     backgroundColor: tokens.colorNeutralBackground1,
-    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    border: RULE,
     borderRadius: tokens.borderRadiusMedium, boxShadow: tokens.shadow16,
   },
   // A short stage would otherwise spend its entire budget on the grip and the
@@ -1148,10 +1347,7 @@ export const useCanvasStyles = makeStyles({
   },
   toolGripVertical: { width: '100%', height: '24px' },
   toolGripHorizontal: { width: '24px', alignSelf: 'stretch' },
-  visuallyHidden: {
-    position: 'absolute', width: '1px', height: '1px', margin: '-1px', padding: 0,
-    overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap',
-  },
+  visuallyHidden: VISUALLY_HIDDEN,
   // Fixed rows keep counts and disabled/saving states from changing the stage.
   reviewActions: {
     position: 'relative',
@@ -1178,7 +1374,7 @@ export const useCanvasStyles = makeStyles({
     boxSizing: 'border-box', width: 'min(600px, calc(100vw - 32px))',
     overflowY: 'auto', overscrollBehavior: 'contain',
   },
-  stage: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS },
+  stage: STAGE,
   picker: { display: 'flex', alignItems: 'end', flexWrap: 'wrap', gap: tokens.spacingHorizontalS },
   pickerField: { flex: '1 1 100%', minWidth: 0 },
   drawer: { width: 'min(440px, 100vw)', maxWidth: '100vw' },
@@ -1215,7 +1411,7 @@ export const useCanvasStyles = makeStyles({
       top: '50%', transform: 'translateY(-50%)',
       width: '4px', height: '20px', borderRadius: tokens.borderRadiusCircular,
       backgroundColor: tokens.colorCompoundBrandForeground1,
-      '@media (forced-colors: active)': { backgroundColor: 'Highlight', forcedColorAdjust: 'none' },
+      [FORCED]: { backgroundColor: 'Highlight', forcedColorAdjust: 'none' },
     },
   },
   // The selected fill is lighter than the surface it sits on, so brand text
@@ -1226,7 +1422,7 @@ export const useCanvasStyles = makeStyles({
   // `colorBrandForeground2` is what Fluent's own Tab uses for selected label
   // text on a tinted selected surface, one ramp step further from the fill.
   annotationSelectedLabel: { color: tokens.colorBrandForeground2 },
-  commentEditor: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalS },
+  commentEditor: STAGE,
   // The selected element's context summary is the mock's literal `textContent`,
   // so it carries the source markup's own newlines and indentation. Rendered
   // with the shared `prose` rule, that authoring whitespace paints as hundreds
@@ -1250,5 +1446,5 @@ export const useCanvasStyles = makeStyles({
   },
   commentStatusMark: { flexShrink: 0, fontSize: '16px', color: tokens.colorStatusSuccessForeground1 },
   geometry: { display: 'flex', flexWrap: 'wrap', gap: tokens.spacingHorizontalS, '& > *': { flex: '1 1 80px', minWidth: 0 } },
-  historyImage: { display: 'block', width: '100%', height: 'auto', border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}` },
+  historyImage: { display: 'block', width: '100%', height: 'auto', border: RULE },
 });

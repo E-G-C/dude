@@ -5,7 +5,7 @@ function oqStats() {
   const l = DATA.r5.oq089.map((q) => ({ ...q, a: q.a || (S.oqAns && S.oqAns[q.n]) || '' , local: !q.a && S.oqAns && S.oqAns[q.n] }));
   return { list: l, n: l.length, ans: l.filter((q) => q.a).length, un: l.filter((q) => !q.a).length };
 }
-const backLabel = () => { const h = S.history[S.history.length - 1]; if (!h) return null; if (h.view.kind === 'item') { const r = rec(h.view.key); return r ? `${r.n} ${r.title}` : 'Back'; } return { workbench: 'Workbench', inbox: 'Inbox', new: 'New work', apps: 'Apps', specialists: 'Specialists', skills: 'Skills', packs: 'Packs', memory: 'Memory', peers: 'Peers', settings: 'Settings' }[h.dest] || 'Back'; };
+const backLabel = () => { const h = S.history[S.history.length - 1]; if (!h) return null; if (h.view.kind === 'item') { const r = rec(h.view.key); return r ? `${r.n} ${r.title}` : 'Back'; } return { workbench: 'Workbench', inbox: 'Inbox', new: 'New work', specialists: 'Specialists', skills: 'Skills', packs: 'Packs', memory: 'Memory', settings: 'Settings' }[h.dest] || 'Back'; };
 const iu = (key) => (S.item[key] ||= { tab: 'overview', tf: 'all', tv: 'board', task: null });
 
 /* Recorded prose (round 4's treatment, restored). What you asked for: lines starting with ">" are the user's words;
@@ -85,13 +85,13 @@ function closeNoteHtml([at, kind, text]) {
 
 /* Direct actions over the active Copilot session ----------------------------- */
 const ACTIONS = {
-  define: { label: 'Define feature', icon: 'st-defined', prompt: (r) => `@dude define ${r.slug}` },
-  ship: { label: 'Ship feature', icon: 'play', prompt: (r) => `@dude ship ${r.slug}` },
+  define: { label: 'Define', icon: 'st-defined', prompt: (r) => `@dude define ${r.slug}` },
+  ship: { label: 'Ship', icon: 'play', confirm: true, prompt: (r) => `@dude ship ${r.slug}` },
   brainstorm: { label: 'Keep brainstorming', icon: 'comment', text: true, prompt: (r, t) => `@dude brainstorm ${r.slug}: ${t || '<your note>'}` },
   work: { label: (r) => (r.c.d || r.c.p ? 'Continue work' : 'Start work'), icon: 'play', prompt: (r) => `@dude work ${r.slug}` },
-  flag: { label: 'Report a problem', icon: 'flag', text: true, prompt: (r, t) => `@dude flag ${r.slug}${iu(r.key).task ? ` ${iu(r.key).task}` : ''}: ${t || '<what is wrong>'}` },
-  reopen: { label: 'Reopen idea', icon: 'restore', prompt: (r) => `@dude brainstorm ${r.slug}` },
-  track: { label: 'Track in Beads', icon: 'epic', prompt: () => '@dude track' },
+  flag: { label: 'Flag', icon: 'flag', text: true, prompt: (r, t) => `@dude flag ${r.slug}${iu(r.key).task ? ` ${iu(r.key).task}` : ''}: ${t || '<what is wrong>'}` },
+  reopen: { label: 'Reopen', icon: 'restore', confirm: true, prompt: (r) => `@dude brainstorm ${r.slug}` },
+  track: { label: 'Track in Beads', icon: 'epic', confirm: true, prompt: () => '@dude track' },
 };
 const actLabel = (a, r) => (typeof ACTIONS[a].label === 'function' ? ACTIONS[a].label(r) : ACTIONS[a].label);
 function actionsFor(r) {
@@ -102,36 +102,63 @@ function actionsFor(r) {
   if (M.scenario === 3 && r.lane === 'lightweight' && !S.tracked && r.key === K['089']) l.splice(2, 0, 'track');
   return l;
 }
+/* Session preconditions (sessionWhy, FR-022) come first and apply to every action; item-specific reasons follow. */
 function disabledWhy(a, r) {
-  if (!connected()) return "Reconnecting to your Dude session. Nothing is sent until it's back; anything you typed stays here.";
-  const st = S.act[r.key];
-  if (st && ['sending', 'working', 'queued'].includes(st.phase)) return 'Already sent. Waiting for Dude to finish this action.';
-  if (st && st.phase === 'uncertain' && st.a === a) return "Delivery couldn't be confirmed. Canvas won't resend; ask Dude in chat whether it received it.";
+  const session = sessionWhy();
+  if (session) return session;
   if (a === 'work' && r.design && r.design !== 'approved') return 'Waiting on design approval (revision r4) before T002 resumes.';
-  const blocking = reqsFor(r.key).filter((q) => q.blocking);
-  if (['define', 'ship', 'work'].includes(a) && blocking.length) return `Answer the waiting Inbox item first: “${blocking[0].prompt}”`;
   if (a === 'work' && r.stage === 'blocked') return r.key === K['094'] ? 'Blocked: T002 waits on the Spec Lead to resolve the spec-gap. Continue work returns when that is settled.' : 'Blocked: a task is waiting on its owner.';
   if (a === 'work' && waitingOn(r).length) return `Waiting on ${waitingOn(r).map((x) => x.n).join(', ')}. Ship ${r.n} to run its prerequisites first.`;
-  if (a === 'ship' && r.stage === 'blocked') return 'Ship stops at the same blocker; report a problem or wait for the owner.';
+  if (a === 'ship' && r.stage === 'blocked') return 'Ship stops at the same blocker; flag the problem or wait for the owner.';
   return '';
 }
-function runAction(key, a) {
+/* A blocked action returns before touching any state: no composer, no dialog, no send, nothing queued for later. */
+function runAction(key, a, confirmed = false) {
   const r = rec(key), A = ACTIONS[a];
+  if (!r || !A) return;
+  const why = disabledWhy(a, r);
+  if (why) { announce(why); return; }
   const text = (S.actDraft[`${key}:${a}`] || '').trim();
   if (A.text && !text) { S.actOpen = `${key}:${a}`; S.focusKey = `actx:${key}:${a}`; render(); return; }
   if (a === 'ship' && M.scenario === 3 && key === K['087']) { openShipPlan(key); return; }
+  if (A.confirm && !confirmed) {
+    openDialog('confirmAction', { mode: 'lifecycle', key, a });
+    return;
+  }
   S.act[key] = { a, phase: 'sending', prompt: A.prompt(r, text) };
   S.actOpen = null;
   render(); announce(`${actLabel(a, r)}: sending to Dude session`);
   go(() => {
     if (M.state === 'uncertain') { S.act[key].phase = 'uncertain'; render(); announce("Delivery couldn't be confirmed. Nothing will be resent."); return; }
-    S.act[key].phase = M.state === 'busy' ? 'queued' : 'working'; render();
-    go(() => {
-      if (S.act[key].phase === 'queued') { S.act[key].phase = 'working'; render(); }
-      go(() => { const res = actionResult(r, a, text); S.act[key].phase = 'done'; S.act[key].msg = res; S.actDraft[`${key}:${a}`] = ''; bumpWorld(); render(); announce(res.replace(/<[^>]+>/g, '')); });
-    });
+    S.act[key].phase = 'working'; render();
+    go(() => { const res = actionResult(r, a, text); S.act[key].phase = 'done'; S.act[key].msg = res; S.actDraft[`${key}:${a}`] = ''; bumpWorld(); render(); announce(res.replace(/<[^>]+>/g, '')); });
   });
 }
+DIALOGS.confirmAction = (d) => {
+  /* A precondition can appear while the dialog is open; Confirm then stays disabled with the reason beside it. */
+  const blockedFoot = (why, label, icon) => `${why ? `<p class="why-dis" id="cfm-why" role="status">${esc(why)}</p>` : ''}<button type="button" class="btn" data-act="dlg-close" data-fkey="cfm-cancel">Cancel</button><button type="button" class="btn primary" data-act="confirm-action-go" data-fkey="cfm-go"${why ? ' aria-disabled="true" aria-describedby="cfm-why"' : ''}>${ic(icon)}${label}</button>`;
+  if (d.mode === 'memory') {
+    const [cat, idx] = d.k.split(':');
+    const e = memEntries().find((x) => x.cat === cat && x.i === Number(idx));
+    const draft = (S.mem.drafts[d.k] || '').trim();
+    return {
+      title: `Confirm memory update for ${e ? e.label : 'entry'}?`,
+      body: `<p>Canvas will send this bounded update request to your Dude session for <code>.dude/memory/${esc(cat)}.md</code>:</p><div class="quote">${esc(draft)}</div><p class="hint">Canvas does not edit memory files directly. The change is reported as applied only after canonical read-back.</p>`,
+      foot: blockedFoot(memWhy(d.k), 'Save memory update', 'send'),
+    };
+  }
+  const r = rec(d.key), label = actLabel(d.a, r);
+  const desc = {
+    ship: `Send a bounded Ship request for <b>${esc(`${r.n} ${r.title}`)}</b> to your Dude session. Dude runs remaining work up to the next gate or stop.`,
+    reopen: `Reopen <b>${esc(`${r.n} ${r.title}`)}</b> so it returns to Captured and can be defined or shipped.`,
+    track: `Switch <b>${esc(`${r.n} ${r.title}`)}</b> to Tracked execution in Beads. Beads becomes the live task authority and <code>tasks.md</code> becomes a one-way mirror.`,
+  }[d.a] || `Send ${esc(label)} for <b>${esc(`${r.n} ${r.title}`)}</b> to your Dude session.`;
+  return {
+    title: `Confirm: ${esc(label)}`,
+    body: `<p>${desc}</p><p class="hint">Cancelling leaves your session and workspace unchanged. Applied state appears only after canonical read-back.</p>`,
+    foot: blockedFoot(disabledWhy(d.a, r), esc(label), ACTIONS[d.a].icon),
+  };
+};
 function actionResult(r, a, text) {
   const t = fmtT(new Date(Date.parse(MOCK_NOW) + 60000 * (Object.keys(S.act).length + 2)).toISOString());
   if (a === 'define') {
@@ -154,7 +181,7 @@ function actionResult(r, a, text) {
     return `Dude confirmed Work for ${esc(r.n)} at ${t}. Results appear after the run; Refresh rereads them.`;
   }
   if (a === 'flag') return `Dude routed your report at ${t} as <b>plan-gap</b> to the Spec Lead. Read back: ${esc(r.n)}'s log shows the flag. Flag changes no definition by itself.`;
-  if (a === 'reopen') { S.reopened = true; return `Reopened at ${t}: ${esc(r.n)} is a draft idea again. Define feature and Ship feature are available.`; }
+  if (a === 'reopen') { S.reopened = true; return `Reopened at ${t}: ${esc(r.n)} is captured again. Define and Ship are available.`; }
   if (a === 'track') { S.tracked = true; S.wb.group = 'epics'; return `Tracked execution is on (${t}). Beads is now the live authority for 089 and 087 under epic ${BEADS.epic.id}; their tasks.md files become one-way mirrors.`; }
   return 'Done.';
 }
@@ -178,7 +205,7 @@ function activeItemTab(r) {
 
 /* Overflow menu for secondary feature actions (keeps the status card uncluttered) */
 MENUS.itemMore = {
-  label: 'More feature actions',
+  label: 'More work actions',
   items: () => {
     const r = S.view.kind === 'item' ? rec(S.view.key) : null;
     if (!r) return [];
@@ -186,7 +213,7 @@ MENUS.itemMore = {
     const add = (a) => {
       const why = disabledWhy(a, r);
       const label = actLabel(a, r);
-      list.push(`<button type="button" class="mi${why ? ' is-dis' : ''}" role="menuitem" data-act="item-menu-action" data-a="${a}" data-key="${esc(r.key)}" data-fkey="im:${a}"${why ? ` aria-disabled="true" title="${esc(why)}"` : ''} tabindex="-1">${ic(ACTIONS[a].icon)}<span class="mi-col"><span>${esc(label)}</span>${why ? `<span class="mi-sub">${esc(why)}</span>` : ''}</span></button>`);
+      list.push(`<button type="button" class="mi${why ? ' is-dis' : ''}" role="menuitem" data-act="item-menu-action" data-a="${a}" data-key="${esc(r.key)}" data-fkey="im:${a}"${why ? ` aria-disabled="true" aria-describedby="im-why-${a}"` : ''} tabindex="-1">${ic(ACTIONS[a].icon)}<span class="mi-col"><span>${esc(label)}</span>${why ? `<span class="mi-sub" id="im-why-${a}">${esc(why)}</span>` : ''}</span></button>`);
     };
     if (r.phases.length && r.stage !== 'done') add('work');
     if (r.stage !== 'done' && r.stage !== 'resolved') add('ship');
@@ -216,10 +243,14 @@ function statusCardHtml(r) {
   const closeDate = ms[4] ? fmtD(ms[4]) : ms[3] ? fmtD(ms[3]) : '';
 
   let glyphKind = 'cur', headline = '', whoActs = '', contextHtml = '', inboxLine = '', primaryBtns = '', extraWhys = '', promptAct = 'work';
+  /* A session-level reason is shared by every blocked button, so it appears once; item-specific reasons stay per button. */
+  const sessWhy = sessionWhy();
+  let sessUsed = false;
   const actBtn = (a, isPrimary = false) => {
     const why = disabledWhy(a, r);
-    const id = `why-${a}`;
-    if (why) extraWhys += `<p class="why-dis" id="${id}">${ic('info')} <b>${esc(actLabel(a, r))}:</b> ${esc(why)}</p>`;
+    let id = '';
+    if (why && why === sessWhy) { id = 'why-session'; sessUsed = true; }
+    else if (why) { id = `why-${a}`; extraWhys += `<p class="why-dis" id="${id}">${ic('info')} <b>${esc(actLabel(a, r))}:</b> ${esc(why)}</p>`; }
     return `<button type="button" class="btn${isPrimary && !why ? ' primary' : ''}" data-act="action" data-a="${a}" data-key="${esc(r.key)}" data-fkey="act:${a}"${why ? ` aria-disabled="true" aria-describedby="${id}"` : ''}>${ic(ACTIONS[a].icon)}${esc(actLabel(a, r))}</button>`;
   };
   const moreBtn = () => `<button type="button" class="btn" data-act="menu" data-v="itemMore" data-fkey="item-more" aria-haspopup="menu" aria-expanded="${Boolean(S.menu && S.menu.id === 'itemMore')}"><span>More actions</span>${ic('chev-down')}</button>`;
@@ -308,31 +339,32 @@ function statusCardHtml(r) {
     promptAct = 'flag';
   } else {
     glyphKind = 'res';
-    headline = 'Resolved without implementation';
+    headline = 'Closed';
     whoActs = 'Closed';
-    contextHtml = 'Closed without building. Reopening returns it to Captured so you can define or ship it.';
+    contextHtml = 'Closed without a definition package. Closing does not mean the work was implemented. Reopening returns it to Captured.';
     primaryBtns = actBtn('reopen', true);
     promptAct = 'reopen';
   }
 
   const open = S.actOpen && S.actOpen.startsWith(`${r.key}:`) ? S.actOpen.split(':').pop() : null;
+  const openWhy = open ? disabledWhy(open, r) : '';
   const composer = open ? `<div class="field" style="margin-top:10px"><label class="lab" for="actx">${open === 'flag' ? `Describe the problem${iu(r.key).task ? ` (task ${iu(r.key).task.slice(0, 4)} included)` : ''}` : 'Your note for Dude'}</label>
     <textarea class="input" id="actx" rows="3" data-bind="act-draft" data-k="${esc(`${r.key}:${open}`)}" data-fkey="actx:${esc(r.key)}:${open}" placeholder="${open === 'flag' ? 'Plain words are fine; Dude classifies it' : 'For example: Q3: yes, show kind and stage now'}">${esc(S.actDraft[`${r.key}:${open}`] || '')}</textarea>
-    <div class="row-actions" style="margin-top:4px"><button type="button" class="btn primary" data-act="action" data-a="${open}" data-key="${esc(r.key)}" data-fkey="act-send"${connected() ? '' : ' aria-disabled="true"'}>${ic('send')}Send to Dude</button><button type="button" class="btn quiet" data-act="act-cancel" data-fkey="act-cancel">Cancel</button><span class="hint">${connected() ? 'Sends once to your active Copilot session.' : 'Disconnected: your text stays here.'}</span></div></div>` : '';
+    <div class="row-actions" style="margin-top:4px"><button type="button" class="btn primary" data-act="action" data-a="${open}" data-key="${esc(r.key)}" data-fkey="act-send"${openWhy ? ' aria-disabled="true" aria-describedby="actx-why"' : ''}>${ic('send')}Send to Dude</button><button type="button" class="btn quiet" data-act="act-cancel" data-fkey="act-cancel">Cancel</button><span class="hint"${openWhy ? ' id="actx-why"' : ''}>${openWhy ? `${esc(openWhy)} Your text stays here.` : 'Sends once to your active Copilot session.'}</span></div></div>` : '';
   const prompt = st ? st.prompt : ACTIONS[open || promptAct].prompt(r, S.actDraft[`${r.key}:${open || promptAct}`]);
   let status = '';
   if (st) {
     const msg = st.phase === 'uncertain' ? `<div class="note err">${ic('warn')}<span><b>Delivery uncertain.</b> Canvas couldn't confirm Dude received “${esc(actLabel(st.a, r))}”. It will not resend. Ask Dude in chat whether it arrived before trying again.</span></div>`
-      : st.phase === 'queued' ? `<p class="astat-msg">${ic('clock')} Session busy: Dude is finishing another turn. Your action is queued and starts right after it.</p>`
       : st.phase === 'done' ? `<div class="note">${ic('check')}<span><b>Confirmed &amp; read back.</b> ${st.msg}</span></div>`
       : `<p class="astat-msg">${st.phase === 'sending' ? 'Sending to your Dude session…' : 'Dude is working in your chat session. You can keep using Canvas.'}</p>`;
     status = `<div class="astat" role="status" aria-live="polite">${handoffStepper(st.phase)}${msg}</div>`;
   }
+  if (sessUsed) extraWhys = `<p class="why-dis" id="why-session">${ic('info')} ${esc(sessWhy)}${sessionWhyInInbox() ? ' <button type="button" class="link" data-act="nav" data-v="inbox" data-fkey="why-inbox">Open Inbox</button>' : ''}</p>${extraWhys}`;
 
   return `<section class="nab status-card" aria-labelledby="nab-h">
     <div class="sc-head">
       <div class="sc-title-row">${glyph(glyphKind)}<h3 class="sc-title" id="nab-h">${esc(headline)}</h3></div>
-      <span class="sc-who">${M.state === 'busy' ? 'Session busy · actions queue' : `Who acts: ${esc(whoActs)}`}</span>
+      <span class="sc-who">Who acts: ${esc(whoActs)}</span>
     </div>
     <p class="sc-ctx">${contextHtml}</p>
     ${inboxLine}
@@ -371,7 +403,7 @@ function intentSec(r) {
     blocks = shown;
   }
   return `<section class="sec" aria-labelledby="s-ask"><div class="sec-h"><h2 id="s-ask">What you asked for</h2><span class="hint">From <code>## Idea</code> in ${esc(r.key)} · read ${fmtD(READ_AT)}</span></div>
-    <div class="ask-t" id="ask-${esc(r.n)}">${intentHtml(blocks)}</div>${long ? `<button type="button" class="link tl" data-act="intent-full" data-key="${esc(r.key)}" aria-expanded="${full}" aria-controls="ask-${esc(r.n)}" data-fkey="intent-full">${full ? 'Show less' : 'Show all'}</button>` : ''}${trunc && (full || !long) ? '<p class="hint">The read shortened this text; the rest is in the idea file.</p>' : ''}</section>`;
+    <div class="ask-t" id="ask-${esc(r.n)}">${intentHtml(blocks)}</div>${long ? `<button type="button" class="link tl" data-act="intent-full" data-key="${esc(r.key)}" aria-expanded="${full}" aria-controls="ask-${esc(r.n)}" data-fkey="intent-full">${full ? 'Show less' : 'Show all'}</button>` : ''}${trunc && (full || !long) ? '<p class="hint">The read shortened this text; the rest is in the work record.</p>' : ''}</section>`;
 }
 function questionsSec(r, compact = false) {
   if (r.key !== K['089']) return r.stage === 'captured' ? `<section class="sec" aria-labelledby="s-q"><div class="sec-h"><h2 id="s-q">Recorded questions</h2></div><p class="hint">None recorded in this read.</p></section>` : '';
@@ -499,40 +531,34 @@ function designSec(r) {
     <dl class="kv"><dt>Status</dt><dd><code>design_status: ${status === 'review' ? 'proposed' : status}</code>${status === 'approved' ? ' · Approved (r4)' : status === 'review' ? ' · your annotations sent' : ''}</dd><dt>Canonical mock</dt><dd><code>${esc(ROUNDS[0].path)}</code> · revision r4</dd><dt>Approval</dt><dd>${S.designApproved ? 'You approved exactly revision r4. A later revision needs its own approval.' : 'Not approved. Approval is a separate step from sending feedback.'}</dd></dl>
     <div class="row-actions"><button type="button" class="btn primary" data-act="review-open" data-fkey="design-review">${ic('pen')}Review revision r4</button><button type="button" class="btn" data-act="open-req" data-id="preview" data-fkey="design-req">${ic('inbox')}Design request in Inbox</button></div>
     <h3 class="lab" style="margin-top:14px">Preserved variants</h3><p class="hint">Open a round to see its exact revision and any feedback sealed with it. Read-only.</p><ul class="plain variants">${ROUNDS.map((v) => row('variant', v.id, v.label, v.id === 'r4' && S.designApproved ? 'r4 · approved' : v.state, `<span class="vp">${esc(v.path)}</span>`)).join('')}</ul>
-    <h3 class="lab" style="margin-top:14px">Sealed feedback history</h3><ul class="plain variants">${r3 ? row('sealed', 'r3', `Round 3 · rejected in chat, recorded ${fmtDT(r3[0])}`, 'Read-only') : ''}${row('sealed', 'r2', 'Round 2 · 6 annotations sealed Dec 8 (illustrative)', 'Read-only')}${S.rvSent ? row('sealed', 'r4', `Round 4 · ${plural(S.rvSent, 'annotation')}${S.rvSentSnapCount > 1 ? ` across ${plural(S.rvSentSnapCount, 'snapshot')}` : ''} sent today`, 'Awaiting owner · read-only') : ''}</ul>
+    <h3 class="lab" style="margin-top:14px">Sealed feedback history</h3><ul class="plain variants">${r3 ? row('sealed', 'r3', `Round 3 · rejected in chat, recorded ${fmtDT(r3[0])}`, 'Read-only') : ''}${row('sealed', 'r2', 'Round 2 · 6 annotations sealed Dec 8 (illustrative)', 'Read-only')}${S.rvSent ? row('sealed', 'r4', `Round 4 · ${plural(S.rvSent, 'annotation')} sent today`, 'Awaiting owner · read-only') : ''}</ul>
     <div style="margin-top:14px">${designLoopDiagram(status)}</div></section>`;
 }
-/* Read-only viewer for one round: exact revision, recorded image(s) with numbered markers, and the numbered report(s). */
+/* Read-only viewer for one round: exact revision, recorded image with numbered markers, and the numbered report. */
 DIALOGS.sealed = (d) => {
   const v = ROUNDS.find((x) => x.id === d.id), rec = sealedOf(d.id);
   const inner = Math.max(200, Math.min(588, CW - 56)), k = Math.floor((inner / ART_W) * 1000) / 1000;
-  const renderFig = (screen, state, anns, capNote, ariaPrefix) => {
+  const renderFig = (scrollY, anns, capNote, ariaPrefix) => {
     const boxes = anns.map((a) => rvShapeSvg(a, '')).join('');
     const pins = anns.map((a, i) => `<span class="pin sealed-pin" aria-hidden="true" style="left:${Math.max(0, Math.round(a.x * k - 10))}px;top:${Math.max(0, Math.round(a.y * k - 10))}px">${i + 1}</span>`).join('');
-    return `<figure class="sealed-fig"><div class="sealed-art" role="img" aria-label="${esc(`${ariaPrefix}${anns.length ? ` with ${plural(anns.length, 'numbered marker')}; the report below lists each` : ', no markup recorded'}`)}" style="width:${Math.round(ART_W * k)}px;height:${Math.round(ART_H * k)}px"><div class="artscale" style="transform:scale(${k});width:${ART_W}px;height:${ART_H}px" aria-hidden="true">${artHtml(screen, { ...state, interactive: false })}</div><svg class="annsvg" viewBox="0 0 ${ART_W} ${ART_H}" preserveAspectRatio="none" aria-hidden="true"><defs><marker id="rv-arrowhead" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="rv-mk"/></marker></defs>${boxes}</svg>${pins}</div>
+    return `<figure class="sealed-fig"><div class="sealed-art" role="img" aria-label="${esc(`${ariaPrefix}${anns.length ? ` with ${plural(anns.length, 'numbered marker')}; the report below lists each` : ', no markup recorded'}`)}" style="width:${Math.round(ART_W * k)}px;height:${Math.round(ART_H * k)}px"><div class="artscale" style="transform:scale(${k});width:${ART_W}px;height:${ART_H}px" aria-hidden="true">${artHtml(scrollY)}</div><svg class="annsvg" viewBox="0 0 ${ART_W} ${ART_H}" preserveAspectRatio="none" aria-hidden="true"><defs><marker id="rv-arrowhead" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="rv-mk"/></marker></defs>${boxes}</svg>${pins}</div>
       <figcaption class="dg-cap">${esc(capNote)}</figcaption></figure>`;
   };
   let meta = `<dt>Artifact</dt><dd><code>${esc(v.path)}</code></dd><dt>Revision</dt><dd>r${v.n} · ${esc(v.id === 'r4' && S.designApproved ? 'r4 · approved' : v.state)}</dd>`;
   let bodyMid = '';
   if (!rec) {
-    const fig = renderFig('workbench', {}, [], `Schematic stand-in drawn by this mock at ${Math.round(k * 100)}% scale. No feedback is sealed with this round; the preserved file is the artifact.`, `Recorded image of round ${v.n}`);
+    const fig = renderFig(0, [], `Schematic stand-in drawn by this mock at ${Math.round(k * 100)}% scale. No feedback is sealed with this round; the preserved file is the artifact.`, `Recorded image of round ${v.n}`);
     bodyMid = `${fig}<h3 class="lab">Recorded report</h3><p class="hint">No feedback was sealed with round ${v.n} in this read.${v.id === 'r4' ? ' Review revision r4 to annotate it.' : ''}</p>`;
   } else if (rec.kind === 'chat') {
     meta += `<dt>Recorded</dt><dd><time datetime="${esc(rec.at)}">${esc(fmtDT(rec.at))}</time> · given in chat, recorded by Dude</dd><dt>Source</dt><dd>089's log, brainstorm event (real)</dd>`;
-    const fig = renderFig('workbench', {}, [], `Schematic stand-in drawn by this mock at ${Math.round(k * 100)}% scale. This feedback was given in chat, so no annotated image was recorded.`, `Recorded image of round ${v.n}`);
-    bodyMid = `${fig}<h3 class="lab">Recorded report</h3><blockquote class="quote">${esc(rec.text)}</blockquote><p class="hint">The rejection itself is recorded in 089's idea ledger; this read holds only the log summary above. No markup was recorded, so the image has no numbered markers.</p>`;
+    const fig = renderFig(0, [], `Schematic stand-in drawn by this mock at ${Math.round(k * 100)}% scale. This feedback was given in chat, so no annotated image was recorded.`, `Recorded image of round ${v.n}`);
+    bodyMid = `${fig}<h3 class="lab">Recorded report</h3><blockquote class="quote">${esc(rec.text)}</blockquote><p class="hint">The rejection itself is recorded in 089's work record; this read holds only the log summary above. No markup was recorded, so the image has no numbered markers.</p>`;
   } else {
-    const snaps = rec.snapshots && rec.snapshots.length ? rec.snapshots : [{ label: 'Workbench', screen: 'workbench', sel: 0, sub: '', scrollY: 0, anns: rec.anns || [] }];
-    const total = snaps.reduce((n, s) => n + s.anns.length, 0);
+    const anns = rec.anns || [];
     meta += `<dt>Recorded request</dt><dd><code>design-review-1</code> · revision r${v.n}</dd><dt>Submission</dt><dd>${rec.session ? 'This session (simulated)' : `<code>${esc(rec.submission)}</code> (illustrative)`}</dd><dt>Sealed</dt><dd>${rec.session ? esc(rec.at) : `<time datetime="${esc(rec.at)}">${esc(fmtDT(rec.at))}</time>`}</dd>`;
-    if (snaps.length > 1) meta += `<dt>Snapshots</dt><dd>${plural(snaps.length, 'snapshot')} · ${plural(total, 'annotation')} (${esc(snaps.map((s) => s.label).join(', '))})</dd>`;
-    const sections = snaps.map((s, si) => {
-      const heading = snaps.length > 1 ? `<h3 class="lab sealed-snap-h">Snapshot ${si + 1} · ${esc(s.label)} (${plural(s.anns.length, 'annotation')})</h3>` : '';
-      const fig = renderFig(s.screen || 'workbench', { sel: s.sel || 0, sub: s.sub || '', scrollY: s.scrollY || 0 }, s.anns, `Schematic stand-in drawn by this mock at ${Math.round(k * 100)}% scale. The sealed record stores the annotated image itself.`, `Recorded image of round ${v.n}${snaps.length > 1 ? `, Snapshot ${si + 1} (${s.label})` : ''}`);
-      const list = `<ol class="sealed-rep">${s.anns.map((a) => `<li><b>${esc(RV_TOOL_LABEL[a.tool] || a.tool)}${a.target ? ` on ${esc(a.target)}` : ''}:</b> ${esc(a.comment || 'No comment')}</li>`).join('')}</ol>`;
-      return `<div class="sealed-snap">${heading}${fig}${snaps.length === 1 ? '<h3 class="lab">Recorded report</h3>' : ''}${list}</div>`;
-    }).join('');
-    bodyMid = `${sections}${rec.notes ? `<p class="lab">Overall notes</p><blockquote class="quote">${esc(rec.notes)}</blockquote>` : ''}`;
+    const fig = renderFig(rec.scrollY || 0, anns, `Schematic stand-in drawn by this mock at ${Math.round(k * 100)}% scale. The sealed record stores the annotated image itself.`, `Recorded image of round ${v.n}`);
+    const list = `<ol class="sealed-rep">${anns.map((a) => `<li><b>${esc(RV_TOOL_LABEL[a.tool] || a.tool)}${a.target ? ` on ${esc(a.target)}` : ''}:</b> ${esc(a.comment || 'No comment')}</li>`).join('')}</ol>`;
+    bodyMid = `${fig}<h3 class="lab">Recorded report</h3>${list}${rec.notes ? `<p class="lab">Overall notes</p><blockquote class="quote">${esc(rec.notes)}</blockquote>` : ''}`;
   }
   return { title: `Round ${v.n}, revision r${v.n}`,
     body: `<div class="note">${ic('lock')}<span><b>Recorded feedback only; read-only.</b> This report and image belong to the recorded revision. They do not show the current mock, restore a waiting request, or grant permission to send or approve.${rec && !rec.real ? ` <span class="tag">${rec.session ? 'Simulated in this page' : 'Illustrative submission'}</span>` : ''}</span></div>
@@ -561,11 +587,54 @@ function activitySec(r) {
     ${cut ? `<p class="qual" style="margin-bottom:8px">${ic('info')}<span>This scenario stops ${esc(r.n)}'s real log at the claim of ${esc(ILLUS_CUT[r.key].split('@')[0])}. The ${all.length - ev.length} later events include closes that would contradict the states shown here; Scenario 4 shows them.</span></p>` : ''}
     <ul class="plain ev">${ev.map(([at, kind, text], i) => `<li><span class="et"><time datetime="${esc(at)}">${fmtDT(at)}</time></span><span class="ex"><span class="ek">${esc(kind)}</span>${esc(firstSentence(text))}${text.length > firstSentence(text).length + 2 ? ` <details class="disc"><summary>${ic('chev-right', 'chev')}Full text</summary><div class="dbody">${esc(text)}</div></details>` : ''}</span></li>`).join('')}</ul></section>`;
 }
+/* Exact assembled read-only 067 progress report (FR-013, FR-014) */
+function progressReportSec(r) {
+  if (r.unreadable) {
+    return `<section class="sec" aria-labelledby="s-pr"><div class="sec-h"><h2 id="s-pr">Progress report</h2><span class="hint">Read-only · unavailable</span></div>
+      <div class="note warn">${ic('warn')}<span>Stage and progress are unavailable because this work record could not be read.</span></div></section>`;
+  }
+  const rows = [];
+  const missing = [];
+  const stageSrc = r.lane === 'tracked' ? 'Beads (authoritative)' : r.phases.length ? 'tasks.md' : r.key;
+  rows.push(['Stage', `${STAGE_WORD[r.stage]}${r.stage === 'resolved' ? ' — resolved without a definition package (does not claim implementation)' : ''}`, stageSrc]);
+  if (r.lane === 'tracked') {
+    rows.push(['Current phases', 'Not exposed (Beads is authoritative; phases are not backfilled from tasks.md)', 'Beads']);
+  } else {
+    const curPhases = r.phases.filter((p) => p.tasks.some((t) => t.st === 'p' || t.st === 'b')).map((p) => p.name);
+    if (curPhases.length) rows.push(['Current phases', curPhases.join('; '), 'tasks.md']);
+    else missing.push('active phase');
+  }
+  if (r.design) {
+    const cp = r.design === 'approved' ? 'Approved (checkpoint recorded)' : 'Proposed (checkpoint recorded)';
+    rows.push(['Design status', cp, r.specPath || 'spec.md']);
+    if (r.design !== 'approved') rows.push(['Required gate', 'Design approval (sole required gate)', 'Design workflow']);
+  } else {
+    missing.push('design checkpoint');
+    missing.push('required gate');
+  }
+  const cov = coverage();
+  const liveReqs = reqsFor(r.key);
+  if (cov === 'unavailable') {
+    rows.push(['Waiting for you', 'Request status unavailable while reconnecting to your Dude session.', 'Inbox feed (unavailable)']);
+  } else if (cov === 'unconfirmed') {
+    rows.push(['Waiting for you', snapshotOnly() ? 'Request coverage unconfirmed in this repository snapshot (no live request feed).' : 'Request coverage unconfirmed; Canvas could not read live requests.', 'Inbox feed (unconfirmed)']);
+  } else if (liveReqs.length) {
+    const list = liveReqs.map((q) => `${CLASSES[q.cls]} (${q.owner}${q.blocking ? ', blocking' : ', advisory'})`).join('; ');
+    rows.push(['Waiting for you', `${list}. Supporting detail only; adds no required gate or blocker.${cov === 'partial' ? ' Request coverage is partial; others may be waiting.' : ''}`, cov === 'partial' ? 'Live Inbox feed (partial)' : 'Live Inbox feed']);
+  } else if (cov === 'partial') {
+    rows.push(['Waiting for you', 'Partial request coverage; Canvas cannot confirm whether other requests are waiting for this work item.', 'Live Inbox feed (partial)']);
+  }
+  const unrec = missing.length ? `No ${missing.length > 2 ? `${missing.slice(0, -1).join(', ')}, or ${missing[missing.length - 1]}` : missing.join(' or ')} is recorded yet.` : '';
+  return `<section class="sec" aria-labelledby="s-pr" data-progress-report><div class="sec-h"><h2 id="s-pr">Progress report</h2><span class="hint">Assembled read-only view · each part names its source</span></div>
+    <dl class="kv pr-kv">${rows.map(([k, v, s]) => `<dt>${esc(k)}</dt><dd><span>${esc(v)}</span> <span class="srcmark">${esc(s)}</span></dd>`).join('')}</dl>
+    ${unrec ? `<p class="hint" style="margin-top:6px">${esc(unrec)}</p>` : ''}</section>`;
+}
 function overviewTabHtml(r) {
   const is94 = r.key === K['094'] && r.stage === 'blocked' && r.illus;
   const showStops = ['progress', 'blocked'].includes(r.stage) && r.illus;
   const qCompact = r.key === K['089'] && r.stage !== 'captured';
   return `${statusCardHtml(r)}
+    ${progressReportSec(r)}
     ${is94 ? `<div style="margin-top:14px">${reviewLoopDiagram(2)}</div>` : ''}
     ${showStops ? stopWaysHtml() : ''}
     ${intentSec(r)}
@@ -586,11 +655,11 @@ VIEWS.item = {
   center() {
     const r = rec(S.view.key);
     if (!r) return '<div class="cv"><p class="empty">This item is not in the current read.</p></div>';
-    const sub = [stHtml(r.stage), clsWords(r) ? `<span>${clsWords(r)}</span>` : '', `<span>${LANE[r.lane]}</span>`, r.beads ? `<span class="mono">${esc(r.beads)}</span>` : '', r.illus ? '<span class="tag">Illustrative state</span>' : ''].filter(Boolean).join('');
+    const sub = [stHtml(r.stage), clsHtml(r), `<span>${LANE[r.lane]}</span>`, r.beads ? `<span class="mono">${esc(r.beads)}</span>` : '', r.illus ? '<span class="tag">Illustrative state</span>' : ''].filter(Boolean).join('');
     const wait = waitingOn(r);
     const tracked87 = r.lane === 'tracked' && r.key === K['087'] ? `<div class="note" style="margin-top:12px">${ic('stop')}<span><b>No ready Beads work.</b> ${esc(r.beads)} waits on ${esc(BEADS.map[K['089']])} (089). Work stops here; this is not a completion verdict. Beads is the authority; this view reads its mirror.</span></div>` : '';
     const { cur, tabs } = activeItemTab(r);
-    const tabBar = `<div class="tabs ftabs" role="tablist" aria-label="Feature views">${tabs.map((t) => `<button type="button" role="tab" id="ftab-${t.id}" aria-controls="fpanel" aria-selected="${cur === t.id}" tabindex="${cur === t.id ? 0 : -1}" data-act="item-tab" data-key="${esc(r.key)}" data-tab="${t.id}" data-fkey="ftab:${t.id}"><span>${esc(t.label)}</span>${t.badge ? `<span class="ftab-b">${esc(t.badge)}</span>` : ''}</button>`).join('')}</div>`;
+    const tabBar = `<div class="tabs ftabs" role="tablist" aria-label="Work item views">${tabs.map((t) => `<button type="button" role="tab" id="ftab-${t.id}" aria-controls="fpanel" aria-selected="${cur === t.id}" tabindex="${cur === t.id ? 0 : -1}" data-act="item-tab" data-key="${esc(r.key)}" data-tab="${t.id}" data-fkey="ftab:${t.id}"><span>${esc(t.label)}</span>${t.badge ? `<span class="ftab-b">${esc(t.badge)}</span>` : ''}</button>`).join('')}</div>`;
     let panel = '';
     if (cur === 'overview') panel = overviewTabHtml(r);
     else if (cur === 'tasks') panel = tasksSec(r);
@@ -608,13 +677,13 @@ VIEWS.item = {
     const now = DATA.now[r.key], reqs = reqsFor(r.key), deps = depsOf(r), dpt = dependents(r);
     const ms = DATA.milestones[r.key];
     return `<div class="rhead"><h2>Sources and links</h2></div><div class="rbody">
-      <div class="rsec"><h3>Sources and freshness</h3><dl class="kv"><dt>Idea ledger</dt><dd><code>${esc(r.key)}</code><br><span class="hint">${r.created ? 'Written just now' : `Read ${fmtDT(READ_AT)}`}</span></dd>
+      <div class="rsec"><h3>Sources and freshness</h3><dl class="kv"><dt>Work record</dt><dd><code>${esc(r.key)}</code><br><span class="hint">${r.created ? 'Written just now' : `Read ${fmtDT(READ_AT)}`}</span></dd>
         ${r.specPath ? `<dt>Package</dt><dd><code>${esc(r.specPath.replace('spec.md', ''))}</code><br><span class="hint">${r.illus && r.key === K['089'] ? 'Illustrative' : `tasks.md read ${LATER_READ}`}</span></dd>` : ''}
         ${now ? `<dt>Item read</dt><dd>${fmtDT(now.readAt)}</dd>` : ''}${ms ? `<dt>Log</dt><dd>${ms[6] || 0} parsed events · read ${LATER_READ}</dd>` : ''}</dl></div>
       <div class="rsec"><h3>Inbox</h3>${itemInboxHtml(reqs)}</div>
       <div class="rsec"><h3>Declared prerequisites</h3>${deps.length || dpt.length ? `<ul class="plain rlinks">${deps.map((d) => `<li><button type="button" class="btn quiet wrap" data-act="row-open" data-key="${esc(d.key)}" style="width:100%">${glyph(d.stage === 'done' ? 'done' : 'up').replace('tg-g', 'tg-g ic')}<span>Depends on ${esc(`${d.n} ${d.title}`)} · ${STAGE_WORD[d.stage]}</span></button></li>`).join('')}${dpt.map((d) => `<li><button type="button" class="btn quiet wrap" data-act="row-open" data-key="${esc(d.key)}" style="width:100%">${ic('chev-right')}<span>${esc(`${d.n} ${d.title}`)} depends on this</span></button></li>`).join('')}</ul><p class="hint">Prerequisites, not parentage.</p>` : '<p class="hint">No <code>depends-on:</code> declared.</p>'}</div>
-      ${now ? `<div class="rsec"><h3>Recorded next-step reason</h3><p class="hint">“${esc(now.nextReason)}”${r.illus ? ' (from the real read; the illustrative state shown differs)' : ''}</p></div>` : ''}
-      <details class="disc rsec"><summary>${ic('chev-right', 'chev')}Stored as</summary><div class="dbody" style="margin-left:0"><dl class="kv"><dt>Title</dt><dd>${esc(r.title)}</dd><dt>Description</dt><dd><code>## Idea</code> in <code>${esc(r.key.split('/').pop())}</code> · your request and any brainstorm notes added by Dude</dd><dt>Stage</dt><dd>${STAGE_WORD[r.stage]}</dd>${r.cls ? `<dt>Classification</dt><dd><code>work_intent: ${r.cls[0]}</code>, <code>work_domain: ${r.cls[1]}</code></dd>` : ''}</dl></div></details>
+      ${now ? `<div class="rsec"><h3>Recorded next-step reason</h3><p class="hint">“${esc(now.nextReason === 'This feature is still an idea.' ? 'Captured; no definition package recorded yet.' : now.nextReason)}”${r.illus ? ' (from the Dec 6 read; the illustrative state shown differs)' : ''}</p></div>` : ''}
+      <details class="disc rsec"><summary>${ic('chev-right', 'chev')}Stored as</summary><div class="dbody" style="margin-left:0"><dl class="kv"><dt>Title</dt><dd>${esc(r.title)}</dd><dt>Description</dt><dd><code>## Idea</code> in <code>${esc(r.key.split('/').pop())}</code> · your request and any brainstorm notes added by Dude</dd><dt>Stage</dt><dd>${STAGE_WORD[r.stage]}</dd></dl></div></details>
       <details class="disc rsec"><summary>${ic('chev-right', 'chev')}Commands in chat</summary><div class="dbody" style="margin-left:0"><p class="hint">Less frequent checks stay in chat.</p><dl class="kv"><dt><code>@dude status</code></dt><dd>Lane, live artifact, next step, blockers</dd>${r.lane === 'tracked' ? '<dt><code>@dude sync Beads to tasks.md</code></dt><dd>Refresh the mirror from Beads</dd>' : ''}<dt><code>@dude diff</code></dt><dd>Coordinator writes since your last message</dd></dl></div></details>
     </div>`;
   },
@@ -638,7 +707,7 @@ VIEWS.ship = {
     const apWhy = !connected() ? "Reconnecting to your Dude session. Nothing is sent until it's back." : ph === 'uncertain' ? "Delivery couldn't be confirmed. Canvas won't resend; ask Dude in chat." : ph === 'sending' ? 'Sending your approval.' : ph ? 'Already answered.' : '';
     return `<div class="cv"><div class="decide">
       <div><h2 class="h1" id="ship-h" tabindex="-1" data-fkey="ship-h">Approve the ship plan for ${esc(`${r.n} ${r.title}`)}</h2><p class="sub"><span class="tag">Illustrative scenario</span><span>Owner-returned plan from <code>backlog.mjs ship-plan</code></span></p></div>
-      <div class="ctx2"><div><h3>Why your approval is needed</h3><p>You asked to ship ${esc(r.n)}. Its declared prerequisites include ${unreq.length} unfinished feature${unreq.length === 1 ? '' : 's'} you did not name. Dude starts nothing until you approve this exact order.</p></div><div><h3>What it unblocks</h3><p>Dude runs ${order.map((x) => x.n).join(', then ')} in that order, then a combined check. Completed prerequisites are skipped.</p></div></div>
+      <p>Shipping ${esc(r.n)} also runs ${unreq.length} unfinished work ${unreq.length === 1 ? 'item' : 'items'} you did not name, so Dude starts nothing until you approve this exact order.</p>
       ${shipGraph(c, { plan: { req: r.key, unreq } })}
       <div><h3 class="lab">Plan, in order</h3><ol style="padding-left:20px;display:grid;gap:4px">${order.map((x) => `<li>${esc(`${x.n} ${x.title}`)} — ${x.key === r.key ? 'requested' : `<b>not requested</b> · ${STAGE_WORD[x.stage]}`}</li>`).join('')}<li>Combined check</li></ol><p class="hint">Skipped (completed): ${done.map((x) => esc(`${x.n} ${x.title}`)).join(', ')}.</p></div>
       <div class="row-actions"><button type="button" class="btn primary" data-act="ship-approve" data-fkey="ship-approve"${apWhy ? ' aria-disabled="true" aria-describedby="ship-why"' : ''}>${ic('approve')}Approve this plan</button><button type="button" class="btn" data-act="ship-decline" data-fkey="ship-decline"${ph ? ' aria-disabled="true" aria-describedby="ship-why"' : ''}>Decline</button><span class="hint">Approval covers this exact order only. Declining ends the request.</span></div>
@@ -647,5 +716,5 @@ VIEWS.ship = {
       <details class="disc sprompt"><summary>${ic('chev-right', 'chev')}Session prompt</summary><div class="dbody" style="margin-left:0"><pre>@dude ship ${esc(r.slug)}\n(approve plan: ${order.map((x) => x.n).join(' → ')} → combined check)</pre></div></details>
     </div></div>`;
   },
-  right() { return `<div class="rhead"><h2>About this plan</h2></div><div class="rbody"><div class="rsec"><h3>Rules it follows</h3><p class="hint">Ship takes one target. Declared prerequisites (088) run first, in order; completed ones are skipped. When the plan includes features you did not name, Dude asks once for approval of the exact order (094). No arbitrary multi-select, no inferred epic, no automatic release.</p></div><div class="rsec"><h3>Source</h3><p class="hint"><code>depends-on:</code> lines in each idea ledger (illustrative here; the real repository declares none).</p></div></div>`; },
+  right() { return `<div class="rhead"><h2>About this plan</h2></div><div class="rbody"><div class="rsec"><h3>Rules it follows</h3><p class="hint">Ship takes one target. Declared prerequisites (088) run first, in order; completed ones are skipped. When the plan includes work items you did not name, Dude asks once for approval of the exact order (094). No arbitrary multi-select, no inferred epic, no automatic release.</p></div><div class="rsec"><h3>Source</h3><p class="hint"><code>depends-on:</code> lines in each work record (illustrative here; the real repository declares none).</p></div></div>`; },
 };

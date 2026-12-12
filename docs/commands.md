@@ -1019,7 +1019,7 @@ current state; it does not create, import, update, or close work.
 
 The cross-idea overview shows a stage beside each record. Its summary, groups,
 record order, dependency and order notes, and diagrams stay unchanged. Status
-uses these six stages; Canvas keeps its existing wording:
+and Canvas use these six stages:
 
 | Stage | Meaning |
 | ----- | ------- |
@@ -1111,83 +1111,162 @@ run. Use `@dude self-check` if you want the full roster on demand.
 
 ### Canvas
 
-Canvas opens in Overview with no work selected and Show set to Open. The command
-bar has the one work search; use a capture number, title, slug, or source path
-to find a record. Rows show capture order, not priority or execution order.
-Choose a row to open Now for that exact record. A number can also match another
-record's title; check the numbered identity, or search by the exact source path.
+Canvas uses a three-pane workspace. At `1080 px` and wider, the left navigation
+rail (`224 px`), the main workspace, and the right context pane sit side by
+side. Below `1080 px`, the navigation rail and the context pane open as single
+modal drawers, one at a time, and Escape returns focus to the button that
+opened them. The left rail has two collapsible groups, `Work` (`Workbench`,
+`Inbox`, `New work`) and `Team & knowledge` (`Specialists`, `Skills`, `Packs`,
+`Memory`), with `Settings` pinned at the bottom. The persistent top bar holds
+`Find work`, `Inbox`, `New work`, `Refresh` (or `Reload packs` in Packs), and
+the context-pane toggle.
 
-Working on and Clear replace search and Show while work is selected, including
-in Overview, which shows only that record. Clear returns to Overview, focuses
-the same search, empties its query, and shows All records from the start. It
-does not change requests, drafts, or Review work. The navigation pane expands
-inline on desktop widths and opens a dismissible overlay on narrow widths.
+Canvas opens in `Workbench` with no work item selected and Scope set to `Open`.
+Rows keep capture chronology inside each group rather than priority or
+execution order. Filter by capture number, title, slug, or source path, or use
+`Find work` in the top bar from any view; `Clear selection` in `Find work`
+returns to `Workbench`, sets Scope to `All`, clears the filter, and focuses the
+filter input without discarding Inbox drafts, `New work` drafts, or retained
+Review markup.
 
-Now shows the selected feature's recorded progress and phase-grouped Tasks.
-Tasks starts at All; its status filter affects only task rows, not Next or the
-work finder. Select a task to read its full available instruction, dependencies,
-and explicit blocker in the properties dock, or below the row on narrow screens.
-Task text is inert, including markup and fenced examples. Clear or changing
-work dismisses task inspection; Refresh resolves it from the new agreeing read.
-For file-backed work, the recorded instruction is the complete canonical unit
-through the next task, phase, or execution-history boundary, including body and
-acceptance text after blank lines. Generated board rows, execution history,
-archived tasks, and discovered mirrors do not become canonical task rows.
-Inventory reads carry counts and source identities, not every unselected task
-body. If the selected read and inventory source identity disagree, Canvas
-withholds task rows and detail instead of mixing snapshots.
-An empty task filter keeps the phase totals and Next visible.
+`Workbench` groups recorded work only from explicit evidence: `Stage`,
+`Workstreams (dependencies)` (declared `depends-on:` links, never inferred from
+numbers or names), `Domain & Kind`, `Lane & Authority`, and lane-agnostic
+`Epics` (recorded Beads parent/epic links or `094` shared-outcome links). Switch
+between `List`, `Board`, and `Map` views.
 
-All-open definitions show planned tasks without starting execution. In progress
-is recorded state, not proof that an agent is working now. Dependency readiness
-does not grant Work admission, and waiting on dependencies is distinct from an
-explicit blocker. Tracked work uses its imported description; missing original
-body, phase, or readiness stays unexposed, with no markdown backfill. Task
-verification and review results are **Not exposed by this source**: Done,
-acceptance wording, Activity, and design-review history do not establish them.
-Offline previews remain frozen. Task inspection offers no execution or editing
-controls.
+Canvas shares the six work stages with `@dude status` (`Captured`, `Defined`,
+`In progress`, `Blocked`, `Completed`, `Closed`) and shows `Stage unavailable`
+when evidence cannot be read. Recorded classification appears quietly beside a
+title as plain words such as `Fix · Code`; unrecorded or unrecognized values
+show nothing, and Canvas never prompts for classification during capture.
 
-Canvas shows normal Lightweight status without a Beads warning when tracking is
-confirmed unused, even if `bd` is missing. A populated Beads board remains
-authoritative. If configured or uncertain tracking cannot be read, work status
-stays unavailable rather than using a markdown mirror.
+Selecting a work item opens its five-tab workspace:
 
-Now's Respond to request opens a single current matching request directly.
-When several match, Choose request opens the existing Needs you choices.
-Session requests and requests for other work remain reachable through Needs you.
-Opening a preview form does not automatically enter Review.
+- `Overview` shows the lifecycle timeline, the `Status` card with direct
+  lifecycle actions, declared prerequisite links, and the assembled read-only
+  `Progress report` (stage, tasks, current phases, design status, and required
+  gates). On tracked work, phases report
+  `Not exposed: tracked work is authoritative (no Markdown backfill)`.
+- `Tasks` offers a four-column read-only Kanban `Board` (`Open`, `In progress`,
+  `Blocked`, `Done`), a phase-grouped `Checklist`, and a `Flow` dependency
+  diagram, all sharing one status filter. Selecting a task opens its full
+  recorded canonical unit, dependencies, explicit blocker, and source path.
+  Task text is inert, including markup and fenced examples. Generated board
+  rows, execution history, archived tasks, and mirrors never become canonical
+  task rows. If the selected read and work-index source identity disagree,
+  Canvas withholds task rows and detail rather than mixing snapshots.
+- `Spec & Plan` renders bounded read-only excerpts of `spec.md` and `plan.md`.
+- `Design` appears for design work or preview requests and shows recorded
+  `design_status`, the design process loop diagram, `Open in Review`, and
+  `Sealed feedback history`.
+- `Activity` lists dated entries from `## Coordinator Log` in the work item's
+  idea file.
 
-Each Needs you request identifies its owner, source, current revision, why your
-input is needed, and what it unblocks. Blank answer slots, task failures, and
-history do not create requests. Missing or stale coverage is shown explicitly,
-not reported as an empty inbox.
+Six inline SVG visuals support these views, colored only through theme tokens,
+pairing color with shape, line style, or hatch, and carrying text equivalents:
+hatched segmented progress bars, the clickable lifecycle timeline, the task
+flow diagram, the prerequisite graph, the design process loop, and the team
+coordination map.
 
-When a displayed request, Review, or sealed history belongs to different work,
-the command bar says Browsing. The open surface names its actual scope; your
-work selection stays separate. Clear, task inspection, and navigation cannot
-retarget a response or discard its unsent draft. New idea remains unfiled.
+All-open definitions show planned tasks without starting execution. `In
+progress` is recorded state, not proof that an agent is working now. Dependency
+readiness does not grant Work admission, and waiting on dependencies stays
+distinct from an explicit blocker. Tracked work uses its imported description
+without Markdown backfill. Task verification and review results are **Not
+exposed by this source**: `Done`, acceptance wording, `Activity`, and
+design-review history do not establish them. Canvas shows normal Lightweight
+status without a Beads warning when tracking is confirmed unused, even if `bd`
+is missing; a populated Beads board stays authoritative, and unreadable
+configured tracking leaves work status unavailable rather than falling back to
+a mirror.
 
-Sending a response leaves it awaiting acknowledgment. Accepted means the owner
-accepted the response; Applied requires owner confirmation and a fresh source
-read. Stale responses are refused, and uncertain delivery is not automatically
-retried. Canvas does not edit protected answers, task state, or approvals, or
-execute the underlying consented operation.
+#### Direct lifecycle actions
 
-New idea's Cancel returns to Needs you and keeps unsent text only in the current
-tab. It does not undo a submission; reloading clears the local draft. For an
-unfiled request, Save as idea explicitly captures the intent you select through
-brainstorm. Ordinary Defer creates no ledger and promises no restored request
-after restart. Source-backed deferral uses the existing owner's acknowledgment
-and source reread; saving intent requires an acknowledged, reread canonical idea.
+Canvas stays read-only on workspace files. To advance work or request a memory
+edit, it sends one of eight bounded actions through `POST /api/actions/lifecycle`
+to the joined Copilot session: seven item actions (`Define`, `Ship`, `Start
+work`/`Continue work`, `Flag`, `Reopen`, `Keep brainstorming`, `Track in Beads`)
+and `Save memory update` for `.dude/memory/guardrails.md`, `decisions.md`,
+`lessons.md`, and `context.md`.
 
-Enter Review from a current preview request or eligible design link. The target
-must be canonical HTML in an exactly owned defined package, with declared local
-assets; a draft shows the Define-first prerequisite. Send annotations returns
-the semantic report and actual annotated PNG to the original waiting request.
-The owner revises the canonical mock, acknowledges it, and issues a fresh
-request. Only separate, explicit approval applies to the current revision. The
-embedded Sharpie code does not call `session.send` directly.
+`Ship`, `Reopen`, `Track in Beads`, and `Save memory update` open a native
+confirmation dialog first; Cancel sends nothing. `Flag` and `Keep
+brainstorming` accept an optional note sent as data, not as a command. Every
+action panel keeps a collapsed `Session prompt` disclosure showing the exact
+JSON payload. A sent action reports `Sent to Dude` and never claims applied
+until a later canonical reread finds a changed source identity. Uncertain
+delivery is reported plainly and never replayed automatically.
+
+Lifecycle actions and `New work` capture check send blockers in one fixed
+five-step order: disconnected session, unfinished artifact import, waiting
+Inbox request (with an `Open Inbox` shortcut), unconfirmed earlier send, and
+busy session. Disabled buttons stay focusable with their reason attached.
+
+#### Capturing new work (`New work`)
+
+`New work` sends your exact text unchanged to Dude without asking for
+classification. `Submit` continues with Dude in chat; `Save` keeps the work
+item for later; `Cancel` returns to the prior view and keeps the unsent draft
+in this tab until you reload. `Saved` appears only after Dude acknowledges the
+capture and Canvas reads back the canonical `.dude/ideas/<nnn>-<slug>.md` file.
+If delivery is uncertain, Canvas keeps your draft and sends nothing again.
+
+#### Inbox
+
+`Inbox` replaces the older request list with an email-client layout. Open
+requests start unread (bold row, indicator dot, and spoken `Unread.` cue) and
+become read when opened. Filter by `All`, `Unread`, `Blocking`, or `History`,
+search by owner, prompt, class, scope, or outcome, return a message to unread
+with `Mark as unread`, or clear open badges with `Mark all read`.
+
+`Open Inbox (n)` on a work item opens a single matching request directly or
+lists all requests when several match. Session requests and requests for other
+work stay reachable through `Inbox`, and opening a preview request does not
+enter `Review` automatically. Each request names its class, blocking state,
+owner, scope, revision, and source. When an owner supplies no fixed choices for
+a text question, Canvas renders a reserved `Response` region noting that no
+fixed choices were supplied, with the answer field below. Missing or partial
+coverage is shown explicitly rather than as an empty inbox.
+
+Sending a response leaves it awaiting acknowledgment. `Accepted` means the
+owner accepted the response; `Applied` requires owner confirmation and a fresh
+source read. Stale responses are refused, and uncertain delivery is never
+retried automatically. Canvas does not edit protected answers, task state, or
+approvals, or execute consented operations.
+
+For a session-scoped request, `Save as work item` keeps text you choose for
+later and states that it does not answer the request or grant permission.
+Ordinary `Defer` asks Dude to wait without saving a work item or promising
+restoration after a restart. Source-backed deferral requires the owner's
+acknowledgment and source reread without duplicating the work item.
+
+#### Team & knowledge catalogs
+
+`Specialists` (`.github/agents`), `Skills` (`.github/skills`), and `Memory`
+(`.dude/memory`) are searchable, read-only catalogs read on entry and again on
+`Refresh`, with no polling. Failed or partial reads report coverage honestly
+instead of showing an empty list. `Specialists` includes the `Team coordination
+map` of installed roles dispatched by Dude and never claims live assignment.
+`Memory` searches file bodies and offers `Save memory update` on the four
+updatable memory files through the direct lifecycle route.
+
+#### Review
+
+Enter `Review` from a current preview request or from `Open in Review` on an
+eligible work item. While `Review` is active, Canvas hides the top bar and left
+rail so the reviewed mock, floating seven-tool annotation palette (`Select`,
+`Comment`, `Box`, `Circle`, `Arrow`, `Line`, `Highlight`), and overlay
+`Comments` drawer get the full viewport. `Back` restores the shell without
+dropping working markup.
+
+The target must be canonical HTML in an exactly owned defined package, with
+declared local assets; a draft shows the Define-first prerequisite. Send
+annotations returns the semantic report and actual annotated PNG to the
+original waiting request. The owner revises the canonical mock, acknowledges
+it, and issues a fresh request. Only separate, explicit approval applies to the
+current revision. The embedded Sharpie code does not call `session.send`
+directly.
 
 Start and finish drawings inside the reviewed frame, leaving room for the whole
 mark. New marks that do not fit are rejected, not added as hidden annotations.
@@ -1288,21 +1367,21 @@ That Windows path was not exercised in the documented Darwin acceptance.
 
 #### Settings: optional packs
 
-Settings is the cog at the bottom of the left navigation rail. It has four
-sections, Packs, Accounts, Appearance, and About, chosen with the tabs beside
-the Settings heading. Packs manages the current workspace's optional packs and
-the sources they come from, Accounts manages this session's optional GitHub
-sign-in for pack reads (see [Settings: pack sources](#settings-pack-sources)),
-Appearance chooses whether Canvas follows the GitHub app theme (see
-[Settings: Appearance](#settings-appearance)), and About identifies the
+`Settings` is pinned at the bottom of the left navigation rail and opens on
+`Appearance`. Choosing `Packs` under `Team & knowledge` in the rail opens
+`Settings > Packs` directly. Settings has four sections in order: `Appearance`,
+`Packs`, `Accounts`, and `About`. `Appearance` configures Canvas themes,
+density, text size, fonts, and GitHub app theme following (see
+[Settings: Appearance](#settings-appearance)); `Packs` manages the current
+workspace's optional packs, artifact imports, and saved sources; `Accounts`
+manages this session's optional GitHub sign-in for pack reads (see
+[Settings: pack sources](#settings-pack-sources)); and `About` identifies the
 installation and checks for Dude updates (see
-[Settings: About](#settings-about)). Settings
-has no other sections. It opens on Packs each time you enter it. Switching to
-Accounts, Appearance, or About and back keeps the Packs view, use case, source,
-page, selection, and open details. Entering or leaving
-Settings keeps the selected work, task inspection, unsent answers and idea text,
-and retained Review work. Canvas still opens in Overview. When the Canvas area
-is 479 px wide or less, the section tabs show their labels without icons. At
+[Settings: About](#settings-about)). Switching among Settings sections keeps
+the Packs view, use case, source, page, selection, and open details. Entering
+or leaving Settings keeps the selected work item, task inspection, unsent Inbox
+and `New work` drafts, and retained Review markup. When the Canvas area is
+479 px wide or less, the section tabs show their labels without icons. At
 300 px or less they wrap into equal columns that keep each label whole.
 
 Packs has four views, chosen with the tabs under the section tabs: Installed,
@@ -1365,18 +1444,19 @@ Installed still lists the recorded packs and project agents and skills, with
 `Not read` for use cases, and no source shows a pack count. Canvas treats an
 unread catalog as unknown.
 
-Installed and Available are separate tabs. Settings opens on Installed, All use
-cases, All sources, and page 1, with no pack selected. Tab counts are full
-totals: Available counts only catalog packs outside installed membership, and an
-unknown count shows `?`. Installed counts packs plus project agents and skills
-once both reads are current. Each list has a Use case filter, which matches one
-exact declared value, and a Source filter. The two filters combine, both run
-over the complete list before paging, and Clear resets both, so a match on a
-later page is still found. Each page shows at most 25 rows. Previous and Next
-sit below the rows on either side of the pager text, which states the row range
-and the page, such as `Page 1 of 2`. Changing the tab starts that list again at
-All use cases, All sources, and page 1. A filter change or Clear returns to
-page 1. There is no free-text pack search.
+Installed and Available are separate tabs. `Settings` opens on `Appearance`.
+`Packs`, chosen under `Team & knowledge` or as `Settings > Packs`, opens on
+Installed, All use cases, All sources, and page 1, with no pack selected. Tab
+counts are full totals: Available counts only catalog packs outside installed
+membership, and an unknown count shows `?`. Installed counts packs plus project
+agents and skills once both reads are current. Each list has a Use case filter,
+which matches one exact declared value, and a Source filter. The two filters
+combine, both run over the complete list before paging, and Clear resets both,
+so a match on a later page is still found. Each page shows at most 25 rows.
+Previous and Next sit below the rows on either side of the pager text, which
+states the row range and the page, such as `Page 1 of 2`. Changing the tab
+starts that list again at All use cases, All sources, and page 1. A filter
+change or Clear returns to page 1. There is no free-text pack search.
 
 Choose a row, or press Enter on it, to open its details in a right-hand pane on
 wide layouts or an overlay on narrow ones. Close, Escape, or Back to results
@@ -1469,7 +1549,7 @@ Installed details offer Refresh pack and Remove; Available details offer
 Install. Choose one to open its dialog over the details. Canvas runs Compose,
 Dude's pack installer, itself: the dialog previews the change, one click on
 Install, Remove, or Refresh applies it, and the result shows in the same dialog.
-No agent turn, Needs you request, or chat message is involved. The buttons are
+No agent turn, Inbox request, or chat message is involved. The buttons are
 unavailable only while the workspace is unavailable or reconnecting, and Refresh
 also while the saved source list cannot be read.
 
@@ -1570,7 +1650,7 @@ input is queued, or an earlier capture or import is unreconciled, and an
 unreconciled import blocks other capture and import requests until Dude reports
 a result.
 
-Dude then asks for permission in Needs you. A file import lists each destination
+Dude then asks for permission in Inbox. A file import lists each destination
 file, including a reviewed license or notice file, and whether it is created or
 replaced. A directory import lists each agent or skill with its destination, new
 and replaced file counts, and every replaced file. A Warned directory also lists
@@ -1590,7 +1670,7 @@ Consent needs the checkbox and the exact typed phrase the request shows:
 or `IMPORT WITH WARNINGS <n> ARTIFACTS`. The permission offers only Send
 permission and Decline. If the source, a destination, or the reviewed plan
 changes first, the permission no longer applies and you request the import
-again. Open Needs you goes to the permission, and Back to Add/import returns to
+again. Open Inbox goes to the permission, and Back to Add/import returns to
 the same request.
 
 The permission reply is not the result. After consent, Dude applies the import,
@@ -1633,8 +1713,10 @@ list now. A row in Installed never proves that an import succeeded.
 
 Add/import keeps the Source you typed and its request status while you switch
 between Packs views or to About. Leaving Settings through the navigation rail
-clears the typed Source and keeps the request status, and Settings reopens on
-Installed.
+clears the typed Source and keeps the request status. Afterward `Settings`
+reopens on `Appearance`, and `Packs`, under `Team & knowledge` or as
+`Settings > Packs`, reopens on Installed, All use cases, All sources, and
+page 1, with no pack selected.
 
 #### Settings: pack sources
 
@@ -1714,8 +1796,8 @@ login. A credential you wrote into your own Git configuration, such as an
 GitHub sign-in is optional, and Sources says where to find it:
 `GitHub sign-in is managed in Settings > Accounts.` Choosing Settings > Accounts
 in that line opens the Accounts section and starts nothing. While Accounts is
-open, the command bar has no Reload packs or Refresh control, and the status bar
-shows `Accounts · This session`.
+open, the top bar omits Reload packs and keeps Refresh, and the status bar shows
+`Accounts · This session`.
 
 Accounts explains the sign-in before you start it. Choose Sign in, and Accounts
 shows a short code from GitHub and the time it expires. Enter the code at
@@ -1786,7 +1868,7 @@ Read again checks the saved list. Neither replays the save.
 
 Added sources are saved in `.dude/metadata/pack-sources.md`, a project file meant
 to be committed and shared with your team. Saving or removing a source is a
-direct save that needs no Needs you request or permission. Canvas rewrites the whole
+direct save that needs no Inbox request or permission. Canvas rewrites the whole
 file on each change, so text outside its one JSON block is not kept, and it
 refuses to save over bytes that changed after it read them. It never merges and
 never retries. A relative folder is kept as typed and resolves against the
@@ -1874,8 +1956,8 @@ version or channel Unavailable. About does not verify installed bytes. If the
 manifest cannot be read, both values show Unavailable while the author and
 repository remain. The repository link is an ordinary link that opens a
 separate tab or window; opening it from the embedded desktop panel has not been
-verified. While About is open, the command bar has no Reload packs or Refresh
-control, and the status bar shows the installed version, such as
+verified. While About is open, the top bar omits Reload packs and keeps Refresh,
+and the status bar shows the installed version, such as
 `About · Installed v1.2.3`.
 
 Below those rows, About shows this session's update status. Only a
@@ -1899,77 +1981,60 @@ reads them again.
 
 #### Settings: Appearance
 
-Appearance has one switch, Follow GitHub app theme. It is off by default. Off
-keeps Dude's own look, the Fluent light or dark theme that matches the device.
-On, Canvas uses the GitHub app's colors, fonts, and text sizes; controls and
-layout stay the same. While Appearance is open, the command bar has no Reload
-packs or Refresh control, and the status bar shows
+Canvas defaults to `Clearline` in `Light` mode with `Comfortable` density,
+`14 px` text size, and `System / host fonts`. In `Settings > Appearance`, choose
+between a baked Canvas theme (`Clearline`, `Dude`, or `Strata`) or `Follow
+GitHub app theme`. Under Canvas themes, set mode (`Light`, `Dark`, or `Match
+system`), density (`Comfortable` or `Compact`), text size (`13`, `14`, `15`, or
+`16 px`), and fonts (`System / host fonts` or `Theme fonts`).
+
+At `1080 px` and wider, the right context pane displays an actual-size live
+preview of your appearance choices as you change them. When the context pane is
+hidden or the viewport is below `1080 px`, `Jump to preview` opens the live
+preview in the context drawer. The status bar shows
 `Appearance · This computer, all projects`.
 
-The choice belongs to you on this computer, not to a project. Canvas saves it
-in `$COPILOT_HOME/extensions/dude/artifacts/canvas-preferences.json`, or in the
-same path under `~/.copilot` when `COPILOT_HOME` is unset, together with the
-update-check choice from About, as exactly
-`{"followAppTheme":<true or false>,"checkForUpdatesOnSessionStart":<true or false>}`.
-A missing file reads as off and on. An earlier file that holds only
-`{"followAppTheme":<true or false>}` still reads, with update checks on, and
-reading it never rewrites it. Each save changes one choice and keeps the other;
-one Canvas process saves one at a time, while Canvases in separate processes
-still replace the whole document, the last save winning. No repository file
-changes. Canvas reads the saved choice when it serves its page, so it opens in
-the chosen look from the first frame. Another open Canvas, in this project or
-another, reads the choice again when its window regains focus or when you open
-its Appearance section. Canvas neither polls for the choice nor pushes it to
-other windows.
+Appearance choices belong to you on this computer across all projects. Canvas
+saves all seven choices together in
+`$COPILOT_HOME/extensions/dude/artifacts/canvas-preferences.json` (or under
+`~/.copilot` when `COPILOT_HOME` is unset): `followAppTheme`,
+`checkForUpdatesOnSessionStart`, `theme`, `mode`, `density`, `textScale`, and
+`fontSource`. A missing file reads as defaults. Older 1-key
+(`followAppTheme`) and 2-key (`followAppTheme`,
+`checkForUpdatesOnSessionStart`) files still read without being rewritten on
+read. Each save updates one choice and preserves the others; one Canvas process
+saves one at a time, while separate processes replace the whole document with
+the last save winning. No repository file changes. Canvas reads the saved
+choices when serving its page so the first frame matches, and another open
+Canvas rereads them on window focus or when opening `Appearance` without
+polling.
 
-The switch saves the new choice first and changes the look only after the save
-succeeds. While a save is in progress, `Saving...` shows below the switch, which
-keeps keyboard focus and ignores another press. A successful save shows no
-"Saved" text; screen readers hear the new state. If the save fails, the switch
-and the look keep the last confirmed choice, and an error says the choice was
-not saved. If the answer to a save is lost, Canvas shows
-`Checking whether it was saved...` and reads the saved choice once to find out;
-it never sends the save again. If the saved choice cannot be read, Canvas keeps
-the last choice it confirmed, or Dude's own look when it opens without one, and
-shows a warning with Retry. Retry only reads the choice again. A malformed file
-counts as a failed read: Canvas neither treats it as off nor repairs it, and
-the switch does not save until Retry reads the choices again, because a save
-would replace the update-check choice too.
+Every control saves first and updates the rendered theme only after the save
+succeeds. While saving, `Saving...` appears, focus stays on the control, and
+duplicate presses are ignored. If a save fails, the prior confirmed choice
+stays active with an error. If the response to a save is lost, Canvas shows
+`Checking whether it was saved...` and rereads once without replaying the save.
+If the file is unreadable or malformed, Canvas keeps its last confirmed choice
+(or Clearline light defaults on startup), warns with `Retry`, and blocks saves
+until a read succeeds so unrelated choices are not overwritten.
 
-While following, Canvas takes the app's light or dark tone from the document's
-`data-theme-tone`, then `data-color-mode`, then the device preference, and its
-first frame already uses that tone. It reads only these documented variables:
-`--background-color-default`, `--border-color-default`, `--text-color-default`,
+While `Follow GitHub app theme` is selected, Canvas reads the host's light or
+dark tone from `data-theme-tone`, then `data-color-mode`, then the device
+preference, and reads only the documented host variables
+(`--background-color-default`, `--border-color-default`, `--text-color-default`,
 `--text-color-muted`, `--color-focus-outline`, `--color-white`, `--font-sans`,
 `--font-sans-display`, `--font-mono`, `--font-weight-semibold`,
-`--text-body-medium`, `--leading-body-medium`, and `--text-code-inline`. When
-the app changes its theme, Canvas follows right away. It does not reload, read
-or save the choice, or lose the selected work, unsent text, or Review work.
-Where the app supplies none of these values, such as outside the app, the
-switch stays on and Canvas uses Dude's own look, with a note saying the GitHub
-app's theme isn't available. A value the app leaves out, or one Canvas can't
-use, keeps Dude's own look for just what that value sets: a theme with only
-fonts and sizes changes no color, and one with only colors changes no type.
+`--text-body-medium`, `--leading-body-medium`, and `--text-code-inline`).
+Host theme changes apply immediately without reloading or dropping drafts or
+Review work. Outside the GitHub app, when no host variables are supplied, the
+choice stays on and Canvas falls back to Clearline in the host tone with a
+note. Contrast stays at WCAG 2.2 AA (`4.5:1` for text, `3:1` for control
+borders and focus rings) using computed adjustments from the host colors, and
+forced-colors themes override all theme colors.
 
-Following keeps WCAG 2.2 AA contrast. Where an app color would leave text below
-4.5:1, or a control border or focus indicator below 3:1, against the surfaces
-it appears on, Canvas uses the nearest color that passes, computed from the
-app's own colors. Control borders use the app's muted text color. The app's
-border color draws only faint dividing rules. Warning and error colors stay
-Fluent's and are strengthened where needed. Windows contrast themes (forced
-colors) replace all of these colors, as they do when following is off.
-
-Text sizes follow the app's body size, and Fluent's ratios set the other sizes.
-Page titles use the app's display font at Dude's usual title size, and code
-inside a sentence takes the app's inline code size. Canvas downloads no font:
-when a named font isn't installed, the browser uses the next one in the app's
-list.
-
-Review receives the app's light or dark tone whether or not following is on,
-and Canvas applies none of its colors or fonts to the reviewed page. Markup
-saved under one appearance and reopened under one with different colors is
-kept, but it becomes stale, as it does after a theme or viewport change, and
-can't be sent.
+`Review` receives the host's light or dark tone without applying Canvas theme
+colors or fonts to the reviewed mock. Saved markup reopened under a different
+palette stays retained as stale and cannot be sent.
 
 #### Updating Dude from Canvas
 
@@ -1977,8 +2042,8 @@ When a session starts on an eligible installation with session-start checks
 on, the extension checks the recorded source in the background once the
 session has joined: one Git tag listing, with a five-second deadline and no
 sign-in. Joining never waits for it, and it creates no file, folder,
-preference, Needs you request, or chat message. A newer stable release shows
-one notice at the top of Needs you, outside the request cards and counts, with
+preference, Inbox request, or chat message. A newer stable release shows
+one notice at the top of Inbox, outside the request cards and counts, with
 the installed and available versions, Review update, Later, and What's new when
 there is a release page. Later hides the notice for this session only. A check
 that fails shows no notice; About says it couldn't check.
@@ -2002,7 +2067,7 @@ installed version, or reports Nothing changed with the reason (for example, a
 file changed after the preview; prepare again), Files restored, or Restoration
 unconfirmed with the paths to inspect. Dude never repeats an update on its own.
 OK waits while another Canvas change in this session can still write, such as
-a pack action that has started writing or a Needs you response on its way: the
+a pack action that has started writing or an Inbox response on its way: the
 dialog says nothing changed, and OK works again once that change ends.
 If the answer to OK is lost, Canvas never sends OK again and never says that
 nothing changed: the dialog shows `Checking whether the update started...` and
@@ -2012,7 +2077,7 @@ OK again. If that read fails too, the dialog says it can't tell and offers Read
 again.
 
 From OK on, the Canvas of this session admits no workspace-changing action,
-such as a pack action, a source change, an import, or a Needs you response,
+such as a pack action, a source change, an import, or an Inbox response,
 and serves no more of its interface files, which the update may be replacing.
 An action that started before OK but has not written yet is refused at its last
 check before writing, and saves nothing.
@@ -2033,7 +2098,7 @@ redirect of yours. A source that needs any of them can still be updated from
 chat. Each update has its own temporary folder, removed once the update is
 applied, cancelled, or replaced. A folder that a process may still be using, or
 that cannot be removed, is kept, and Canvas lists it with the reason, under the
-Needs you title and in About's Updates section, for the rest of the session,
+Inbox title and in About's Updates section, for the rest of the session,
 also after Cancel or a replacement and on the Start a new session page; remove
 it yourself once nothing uses it.
 
@@ -2071,7 +2136,7 @@ when it is available. An SDK host already connected to this session can use
 the session, not just Dude.
 
 Before reloading, confirm that Review shows markup as saved and retain any
-unsaved New idea text. After the provider reconnects, reopen the existing canvas
+unsaved New work text. After the provider reconnects, reopen the existing canvas
 instance if needed. Saved review files remain on disk, but pending requests,
 receipts, and cached capture capability do not survive provider replacement.
 Dude must publish a fresh current preview request before another response can
@@ -2714,9 +2779,16 @@ Chromium, from a copy of the checkout on the Linux filesystem that has its own
 `npm ci --prefix scripts/dude-canvas-ui`. Never run it from the shared `/mnt/c`
 checkout. Accept the Windows skip only for that named case.
 
-Coverage includes 360, 768, and 1440 CSS pixels in both themes, all six request
-forms and response/coverage states, full work-finder discovery, query and scroll
-retention, late responses, the null-idle capture race, and ordinary-chat refresh
+Coverage includes 360, 420, 580, 768, and 1440 CSS pixels (plus 200% zoom and
+`forced-colors: active`) across `Clearline`, `Dude`, `Strata`, and GitHub app
+themes, the three-pane shell and `<1080 px` single modal drawers, Workbench
+grouping (`Stage`, `Workstreams`, `Domain & Kind`, `Lane & Authority`, `Epics`)
+and `List`/`Board`/`Map` views, the five-tab work-item workspace with its
+four-column read-only Kanban board, all six inline SVG visuals, direct
+lifecycle actions (`POST /api/actions/lifecycle`), quiet 067 classification and
+shared stages, base capture's five-priority disabling order, email-client
+`Inbox` (all six request forms, unread/read, filters, and History), searchable
+read-only `Specialists`/`Skills`/`Memory` catalogs, and ordinary-chat refresh
 with no waiter. Review checks cover keyboard operation, comment caret, root and
 nested scrolling, clipped-marker recovery, native status announcements, contrast,
 source-aligned image fidelity, and sealed history.
@@ -2763,7 +2835,7 @@ About journeys name their own workspace as it. The
 drive Install, Remove, and Refresh through the pack action dialog, the real
 HTTP route, the pack action child process, and Compose in disposable
 workspaces. They cover a saved folder and the GitHub stand-in as third-party
-sources. One click applies each preview, with no Needs you request or chat
+sources. One click applies each preview, with no Inbox request or chat
 message. These suites do not exercise a model-driven coordinator. The
 installed-host driver below adds deterministic round trips. It installs a local
 pack, and a pack from an added local folder, through the pack action dialog
@@ -2926,8 +2998,9 @@ exercise dependency waiting versus an explicit blocker, inspect 052 Done work,
 and withhold detail on a mismatched source identity before a clean refresh. It
 then enters the independently scoped A/B/C response and Review sequence while
 062 remains the browsing selection, and returns to the same task detail and
-unfiled draft. Evidence includes pointer and keyboard input, 48/208 navigation
-rail and 719/720 overlay behavior, 360/768/1440/1920 light/dark screenshots,
+unfiled draft. Evidence includes pointer and keyboard input, the 224 px
+collapsible rail docked at 1440 px, the single Navigation modal drawer below
+1080 px with Escape returning focus, 360/768/1440/1920 light/dark screenshots,
 accessibility trees, geometry, target size, computed contrast, 200% page scale,
 installed owner acknowledgments, and the existing report/PNG and failure
 controls. These checks still render the host-returned URL in owned Edge; they
@@ -2958,13 +3031,14 @@ original LF Canvas receipt separately; it does not claim LF file preservation.
 The integrated walkthrough uses 62 isolated inventory records and 50 packages,
 including a source-backed 062 copy with five planned tasks, all 13 genuine
 canonical Done units from 052, and a labelled controlled-state fixture. It
-checks find/Now, full inert instructions, task filtering and phase totals,
-dependencies versus blockers, unexposed results, Clear, responsive rails/focus,
-and failed-read recovery. Light/dark screenshots, accessibility trees, geometry,
-and computed contrast accompany the observations. A request and its retained
-Review frame/markup/caret stay bound to 062 while browsing 052; the unfiled
-New idea draft stays separate. Only fixture setup adjusts task examples, never
-real repository tasks.
+checks Find work, Workbench, and the Work item view, full inert instructions,
+task filtering and phase totals, dependencies versus blockers, unexposed
+results, Clear, the 224 px collapsible rail and the single modal drawers below
+1080 px with their focus, and failed-read recovery. Light/dark screenshots,
+accessibility trees, geometry, and computed contrast accompany the
+observations. A request and its retained Review frame/markup/caret stay bound
+to 062 while browsing 052; the unsent `New work` draft stays separate. Only
+fixture setup adjusts task examples, never real repository tasks.
 
 Two actual report/PNG replies reach original waiters A/B. Dude delegates B/C
 revisions through Spec Lead's normal `view`/`edit`/`view` tools, acknowledges the
@@ -2975,7 +3049,7 @@ responses are automation evidence, not approval of repository work.
 The pack case seeds one inert local catalog pack in its disposable release
 fixture. Settings installs it through the pack action dialog: the installed
 extension runs the installed Compose preview and then the install in a child
-process, after one click, with no agent turn, Needs you request, or chat
+process, after one click, with no agent turn, Inbox request, or chat
 message. The driver checks the preview, the success view, Installed after the
 automatic reread, and the recorded profile. The model takes no part in the
 install. The pack, import, and source fixtures each seed a local catalog, so a
