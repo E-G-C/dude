@@ -756,10 +756,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 993_529, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 993_513, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    '3df24fce18a73abfcb326c1905ef3f686ada10ab9718fcb9711b242591fe15aa',
+    '1d25d3db27dc63614bbffd1005e366a5f434832ed4acab2689993e6a1c5f0d8e',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');
@@ -1186,6 +1186,25 @@ function assertT011ComponentComposition() {
   ]) {
     assert.match(diagrams, new RegExp(`export function ${visual}\\b`), `089 retains approved diagram: ${visual}`);
   }
+  const lifecycle = featureView.slice(
+    featureView.indexOf('function lifecycleSteps'),
+    featureView.indexOf('export function FeatureView'),
+  );
+  assert.match(
+    lifecycle,
+    /gate \? 'Approval required' : 'Review requested', 'design'/,
+    'LifecycleTimeline design preview fallback uses concise single-line Review requested subtitle',
+  );
+  assert.doesNotMatch(
+    featureView,
+    /Design review requested in Inbox/,
+    'feature-view.jsx does not use the wrapping Design review requested in Inbox subtitle',
+  );
+  assert.equal(
+    bundle.includes('Design review requested in Inbox'),
+    false,
+    'published app.js does not carry the wrapping Design review requested in Inbox subtitle',
+  );
   for (const text of [
     'Workbench', 'Inbox', 'New work', 'Specialists', 'Skills', 'Memory',
     'Current request coverage unavailable', 'Send annotations', 'Progress report', 'Save memory update',

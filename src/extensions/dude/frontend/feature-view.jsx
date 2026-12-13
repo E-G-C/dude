@@ -398,7 +398,7 @@ function lifecycleSteps(row, p, design, preview, has) {
     step('cap', 'Captured', captured ? 'cur' : 'done', captured ? (p?.unansweredQuestions ? `${plural(p.unansweredQuestions, 'question')} open` : 'Waiting to be defined') : '', 'overview'),
     step('def', 'Defined', stage && !captured ? 'done' : 'up', captured ? 'Not started' : stage ? '' : 'Stage unavailable', 'spec'),
     ...(design || gate || preview ? [step('design', 'Design approval', design?.status === 'approved' ? 'done' : gate ? 'gate' : 'up',
-      design ? designWord(design.status) : gate ? 'Approval required' : 'Design review requested in Inbox', 'design')] : []),
+      design ? designWord(design.status) : gate ? 'Approval required' : 'Review requested', 'design')] : []),
     step('exec', c?.total ? `Execution ${c.done}/${c.total}` : 'Execution', k, sub, 'tasks'),
     step('done', 'Completed', stage === 'Completed' ? 'done' : 'up', '', 'activity'),
   ];
