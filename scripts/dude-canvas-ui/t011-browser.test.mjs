@@ -8,7 +8,25 @@
  * owned by one test and removed afterward. Evidence is written only beneath
  * DUDE_CANVAS_ARTIFACTS_DIR (or the OS temporary directory).
  */
-import { after, test } from 'node:test';
+import { after, test as registerTest } from 'node:test';
+
+const TEST_SHARD = (() => {
+  const raw = process.env.DUDE_TEST_SHARD;
+  if (!raw) return null;
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(raw);
+  if (!match) throw new Error(`Invalid DUDE_TEST_SHARD '${raw}': expected '<index>/<total>'`);
+  const index = Number(match[1]);
+  const total = Number(match[2]);
+  if (index > total) throw new Error(`Invalid DUDE_TEST_SHARD '${raw}': index exceeds total`);
+  return { index, total };
+})();
+let shardTestOrdinal = 0;
+/** @type {typeof registerTest} */
+const test = /** @type {any} */ ((/** @type {any[]} */ ...args) => {
+  const ordinal = shardTestOrdinal++;
+  if (TEST_SHARD && (ordinal % TEST_SHARD.total) !== (TEST_SHARD.index - 1)) return;
+  return registerTest(...args);
+});
 import assert from 'node:assert/strict';
 import childProcess, { spawn, spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';

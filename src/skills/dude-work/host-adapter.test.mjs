@@ -5,9 +5,27 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { beforeEach, test as nodeTest } from 'node:test';
+import { beforeEach, test as registerTest } from 'node:test';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+
+const TEST_SHARD = (() => {
+  const raw = process.env.DUDE_TEST_SHARD;
+  if (!raw) return null;
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(raw);
+  if (!match) throw new Error(`Invalid DUDE_TEST_SHARD '${raw}': expected '<index>/<total>'`);
+  const index = Number(match[1]);
+  const total = Number(match[2]);
+  if (index > total) throw new Error(`Invalid DUDE_TEST_SHARD '${raw}': index exceeds total`);
+  return { index, total };
+})();
+let shardTestOrdinal = 0;
+/** @type {typeof registerTest} */
+const nodeTest = /** @type {any} */ ((/** @type {any[]} */ ...args) => {
+  const ordinal = shardTestOrdinal++;
+  if (TEST_SHARD && (ordinal % TEST_SHARD.total) !== (TEST_SHARD.index - 1)) return;
+  return registerTest(...args);
+});
 
 import { applyLightweightWorkRequest } from '../dude-lightweight-execution/board.mjs';
 import { parseVisibleTasks } from '../dude-engine/lib/tasks.mjs';

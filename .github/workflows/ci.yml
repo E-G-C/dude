@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -59,11 +63,6 @@ jobs:
             exit 1
           fi
 
-      # Dependency-free ESM: no install step. Pass test files explicitly because
-      # bare `node --test` discovery does not recurse this tree reliably.
-      - name: Unit tests
-        run: find . -type d \( -name node_modules -o -name dist \) -prune -o -type f -name '*.test.mjs' -print0 | xargs -0 node --test
-
       - name: Bundle lint
         run: node .github/skills/dude-lint/lint.mjs .
 
@@ -76,8 +75,65 @@ jobs:
           node scripts/build-release.mjs --out dist
           node .github/skills/dude-lint/lint.mjs dist
 
+  unit-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    name: unit-tests (${{ matrix.shard }}/4)
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      # Dependency-free ESM: no install step. Large suites shard internally via
+      # DUDE_TEST_SHARD so every runner shares them in parallel; all other
+      # discovered *.test.mjs files are sorted and partitioned deterministically.
+      - name: Unit tests (shard ${{ matrix.shard }}/4)
+        run: |
+          set -euo pipefail
+          SHARD_INDEX="${{ matrix.shard }}"
+          SHARD_TOTAL=4
+          SHARDED_SUITES=(
+            ./src/skills/dude-work/host-adapter.test.mjs
+            ./src/skills/dude-work/recovery.test.mjs
+            ./src/skills/dude-work/driver.test.mjs
+            ./src/extensions/dude/canvas-server.test.mjs
+          )
+          for suite in "${SHARDED_SUITES[@]}"; do
+            test -f "$suite"
+          done
+          mapfile -d '' OTHER_TESTS < <(
+            find . -type d \( -name node_modules -o -name dist \) -prune \
+              -o -type f -name '*.test.mjs' \
+              ! -path './src/skills/dude-work/host-adapter.test.mjs' \
+              ! -path './src/skills/dude-work/recovery.test.mjs' \
+              ! -path './src/skills/dude-work/driver.test.mjs' \
+              ! -path './src/extensions/dude/canvas-server.test.mjs' \
+              -print0 | LC_ALL=C sort -z
+          )
+          SELECTED_OTHER=()
+          for i in "${!OTHER_TESTS[@]}"; do
+            if (( i % SHARD_TOTAL == SHARD_INDEX - 1 )); then
+              SELECTED_OTHER+=("${OTHER_TESTS[$i]}")
+            fi
+          done
+          DUDE_TEST_SHARD="${SHARD_INDEX}/${SHARD_TOTAL}" \
+            node --test "${SHARDED_SUITES[@]}" "${SELECTED_OTHER[@]}"
+
   canvas-browser:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    name: canvas-browser (${{ matrix.shard }}/6)
     steps:
       - uses: actions/checkout@v7
         with:
@@ -96,6 +152,7 @@ jobs:
         env:
           DUDE_CANVAS_BROWSER_REQUIRED: '1'
           DUDE_CANVAS_ARTIFACTS_DIR: ${{ runner.temp }}/canvas-browser
+          DUDE_TEST_SHARD: ${{ matrix.shard }}/6
         run: |
           DUDE_CANVAS_BROWSER="$(command -v google-chrome)"
           test -x "$DUDE_CANVAS_BROWSER"
@@ -107,6 +164,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: canvas-browser-evidence
+          name: canvas-browser-evidence-${{ matrix.shard }}-of-6
           path: ${{ runner.temp }}/canvas-browser/
           if-no-files-found: warn

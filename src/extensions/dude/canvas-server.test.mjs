@@ -65,9 +65,26 @@ after(() => fs.rmSync(PAGE_PREFERENCE_ROOT, { recursive: true, force: true, maxR
 /** The one test that a child run of this file registers when it runs a test alone (see `isolatedTest`). */
 const ISOLATED_TEST_ENV = 'DUDE_CANVAS_ISOLATED_TEST';
 const isolatedName = process.env[ISOLATED_TEST_ENV];
+const TEST_SHARD = (() => {
+  if (isolatedName !== undefined) return null;
+  const raw = process.env.DUDE_TEST_SHARD;
+  if (!raw) return null;
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(raw);
+  if (!match) throw new Error(`Invalid DUDE_TEST_SHARD '${raw}': expected '<index>/<total>'`);
+  const index = Number(match[1]);
+  const total = Number(match[2]);
+  if (index > total) throw new Error(`Invalid DUDE_TEST_SHARD '${raw}': index exceeds total`);
+  return { index, total };
+})();
+let shardTestOrdinal = 0;
 /** Register a test; a child run for one isolated test registers that test alone. @type {typeof registerTest} */
-const test = /** @type {any} */ (isolatedName === undefined ? registerTest
-  : (/** @type {string} */ name, /** @type {any[]} */ ...rest) => (name === isolatedName ? registerTest(name, ...rest) : undefined));
+const test = /** @type {any} */ (isolatedName !== undefined
+  ? (/** @type {string} */ name, /** @type {any[]} */ ...rest) => (name === isolatedName ? registerTest(name, ...rest) : undefined)
+  : (/** @type {any[]} */ ...args) => {
+    const ordinal = shardTestOrdinal++;
+    if (TEST_SHARD && (ordinal % TEST_SHARD.total) !== (TEST_SHARD.index - 1)) return;
+    return registerTest(...args);
+  });
 
 /*
  * The loopback GitHub stand-in that `offlineGitHub` sends readers to (see the
@@ -1134,6 +1151,7 @@ function isolatedTest(name, options, body) {
     const env = { ...process.env, [ISOLATED_TEST_ENV]: name };
     // A run under `node --test` reports to its parent runner; this child reports to this test.
     delete env.NODE_TEST_CONTEXT;
+    delete env.DUDE_TEST_SHARD;
     /** @type {{ code: number | null, output: string }} */
     const run = await new Promise((resolve, reject) => {
       const child = childProcess.spawn(process.execPath, ['--test-reporter=tap', fileURLToPath(import.meta.url)],
