@@ -28,6 +28,7 @@ export function LiveAnnouncerProvider({ children, value }) {
     if (typeof document !== 'undefined' && typeof document.ariaNotify === 'function') {
       try {
         document.ariaNotify(text, { priority: politeness === 'assertive' ? 'high' : 'normal' });
+        return;
       } catch {
         // Fall through to the mounted DOM live regions if the host blocks ariaNotify.
       }

@@ -23,6 +23,7 @@ const IMPORT_MESSAGES = {
   idle_required: 'The joined agent must be idle, with no waiting request or queued input. This request was not sent.',
   import_unreconciled: 'Another artifact import needs owner reconciliation. Nothing will be resent.',
   capture_unreconciled: 'A capture needs owner reconciliation before an import can be requested.',
+  lifecycle_unreconciled: 'An earlier action needs owner reconciliation before an import can be requested. This request was not sent.',
   import_send_uncertain: 'Delivery could not be confirmed. Wait for Dude to reconcile this request, and do not repeat it.',
   identity_mismatch: 'The workspace or joined provider changed. This request will not be sent again.',
   already_consumed: 'This receipt has already been used. It will not be sent again.',
@@ -37,6 +38,7 @@ export const IMPORT_REASONS = {
   permission: 'This import request is waiting for your permission response in Inbox.',
   uncertain: 'Delivery of this import request is uncertain. Wait for Dude to reconcile it; nothing will be resent.',
   capture: 'A capture needs owner reconciliation before an import can be requested.',
+  lifecycle: 'An earlier action needs owner reconciliation before an import can be requested.',
   waiter: 'A request is waiting in Inbox. Respond to it before requesting an import.',
   busy: 'The joined agent is busy. Request import becomes available when the session is idle.',
 };
@@ -63,6 +65,10 @@ function captureUnreconciled(data) {
   return Boolean(feed?.captures.some(record => !record.receipt.acknowledgment && record.phase !== 'unavailable')
     || Object.entries(data.attempts).some(([key, attempt]) => key.startsWith(`${authorityKey(feed)}|capture|`)
       && attempt.phase === 'responding'));
+}
+
+function lifecycleUnreconciled(data) {
+  return Boolean(data.needs?.lifecycleActions?.some(item => ['sending', 'uncertain'].includes(item.phase)));
 }
 
 const importBindingMatches = (record, feed) => Boolean(record?.importReceipt
@@ -111,6 +117,7 @@ export function importActionReason(data) {
       : phase === 'uncertain' ? IMPORT_REASONS.uncertain : IMPORT_REASONS.open;
   }
   if (captureUnreconciled(data)) return IMPORT_REASONS.capture;
+  if (lifecycleUnreconciled(data)) return IMPORT_REASONS.lifecycle;
   if (feed.capture.waitingRequests.length) return IMPORT_REASONS.waiter;
   if (!feed.capture.idle) return IMPORT_REASONS.busy;
   return null;
@@ -170,6 +177,7 @@ export function importPermission(data, importReceipt) {
 const MESSAGES = {
   idle_required: 'Dude must be idle with no waiting request. Nothing was sent; your draft stays here.',
   capture_unreconciled: 'An earlier capture is not confirmed yet. Nothing was sent.',
+  lifecycle_unreconciled: 'An earlier action is not confirmed yet. Nothing was sent.',
   capture_send_uncertain: "Delivery couldn't be confirmed. Your draft stays here; check with Dude in chat and do not send it again.",
   already_consumed: 'This request is no longer waiting. A fresh owner request is needed.',
   source_changed: 'The source changed. Your input is retained; the owner must publish current context.',
@@ -256,8 +264,7 @@ export const LIFECYCLE_REASONS = Object.freeze({
  * words. New work passes its own exact `unconfirmed` capture state. Canvas
  * never holds a send for later.
  */
-export function lifecycleBlocker(data, unconfirmed = captureUnreconciled(data)
-  || Boolean(data.needs?.lifecycleActions?.some(item => ['sending', 'uncertain'].includes(item.phase)))) {
+export function lifecycleBlocker(data, unconfirmed = captureUnreconciled(data) || lifecycleUnreconciled(data)) {
   const feed = data.needs;
   if (!data.connected || !feed || data.issues.needs || feed.coverage.state === 'unavailable') {
     return { text: 'Canvas is not connected to your Dude session. Nothing is sent until it reconnects.' };
@@ -860,7 +867,9 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     const before = current.current, owner = lifetime.current;
     const attempt = { attemptId: ++importSequence.current, source,
       authority: authorityKey(before.needs), rootKey: before.rootKey, importReceipt: null, phase: 'preparing' };
-    const reason = locks.current.has('capture') ? IMPORT_MESSAGES.capture_unreconciled : importActionReason(before);
+    const reason = locks.current.has('capture') ? IMPORT_MESSAGES.capture_unreconciled
+      : locks.current.has('lifecycle') ? IMPORT_MESSAGES.lifecycle_unreconciled
+      : importActionReason(before);
     update({ importAttempt: reason ? { ...attempt, phase: 'unavailable', message: reason } : attempt });
     if (reason) return attempt;
     locks.current.add('import');

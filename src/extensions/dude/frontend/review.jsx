@@ -142,7 +142,6 @@ export function ReviewHistory({ record, onReturn, scopeTitle, browsingLabel }) {
 export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReviewed, onHistory, onRestore, scopeTitle, browsingLabel }) {
   const host = useRef(null), section = useRef(null), engine = useRef(null);
   const sourceSurface = useRef(null), detailsSurface = useRef(null);
-  const sourceTrigger = useRef(null), detailsTrigger = useRef(null);
   const lastInputKind = useRef('keyboard');
   const [state, setState] = useState(null);
   const [inspector, setInspector] = useState(false);
@@ -616,7 +615,7 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
           if (nextOpen) setSourceReturnFocus(true);
           setSource(nextOpen);
         }}>
-          <PopoverTrigger render={<Button ref={sourceTrigger} variant="subtle" className="shrink-0" />}>
+          <PopoverTrigger render={<Button variant="subtle" className="shrink-0" />}>
             <FileText data-icon="inline-start" aria-hidden="true" />
             Source
           </PopoverTrigger>
@@ -626,7 +625,7 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
               back to Source. */}
           <PopoverContent ref={sourceSurface} container={section} positionMethod="fixed" side="bottom" align="end"
             className="dude-source-surface" tabIndex={-1} initialFocus={sourceSurface}
-            finalFocus={sourceReturnFocus ? sourceTrigger : false}
+            finalFocus={sourceReturnFocus}
             aria-label="Source">
             <div className="dude-source-details">
               <div className="flex items-center justify-between gap-2 min-w-0">
@@ -680,7 +679,7 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
                 keyboard reviewer too. */}
             <Tooltip open={active && !details && detailsTip} onOpenChange={nextOpen => setDetailsTip(nextOpen)}>
               <PopoverTrigger render={
-                <TooltipTrigger render={<Button ref={detailsTrigger} size="sm" aria-describedby={detailsHint} />} />
+                <TooltipTrigger render={<Button size="sm" aria-describedby={detailsHint} />} />
               }>
                 Notes and more
               </PopoverTrigger>
@@ -691,7 +690,7 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
             <PopoverContent ref={detailsSurface} container={section} positionMethod="fixed" side="bottom" align="start"
               collisionAvoidance={{ side: 'none', align: 'shift' }}
               className="dude-review-details" tabIndex={-1} initialFocus={detailsSurface}
-              finalFocus={detailsReturnFocus ? detailsTrigger : false}
+              finalFocus={detailsReturnFocus}
               aria-label="Notes and more">
               <div className="flex flex-col gap-2 min-w-0">
                 {state?.stale && <Notice intent="warning" title="Review changed">

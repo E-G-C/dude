@@ -733,10 +733,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 107_705, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 106_008, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    '6e008f65e300d1e15f3f7469f961879504470d9acf9cd6b44b0a370f9947645f',
+    '811744a78af465c0eae2a8d23ff637559929ca9278587a8f601626bf0c506b84',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);
@@ -756,10 +756,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 991_717, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 992_882, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    '9ea1606d38ac2aeebb0a1e431ed0a5f492ed961435acc473790a5318484b87fb',
+    '0dd62cdc6821a1aaed3433ed77c8226152dda6dda8d7b6a17148bc3bb3f3a9bb',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');

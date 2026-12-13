@@ -388,7 +388,7 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed }) {
       </>}
       {cls === 'manual_observation' && <>
         <p className="dude-prose">{fields.automationUnavailable}</p>
-        <ol>{fields.steps.map((step, index) => <li key={index}><p className="dude-prose">{step}</p></li>)}</ol>
+        <ol className="dude-needs-steps">{fields.steps.map((step, index) => <li key={index}><p className="dude-prose">{step}</p></li>)}</ol>
         <p className="dude-prose">{fields.evidenceRequired}</p>
         {region('Result', <>{radios([['completed', 'Completed the steps'], ['problem', 'Problem'], ['observation', 'Observation']],
           value.result || 'observation', result => set({ result }))}

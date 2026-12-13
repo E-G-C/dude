@@ -6654,3 +6654,78 @@ test('089 T004 uncertain delivery on throw, mismatch, disconnect, and real timeo
   });
 });
 
+test('089 T004 lifecycle send resolving with messageId transitions from sending to uncertain when session.idle arrives without correlated user.message', async () => {
+  for (const aborted of [false, true]) {
+    const root = temporaryRoot();
+    const draftPath = createDraft(root, '022', `idle-uncorrelated-${aborted ? 'aborted' : 'clean'}`);
+    const fixture = createProviderFixture(root);
+    const ideaTarget = { kind: 'idea', ideaPath: draftPath };
+    fixture.provider.onEvent(/** @type {any} */ ({ id: 'idle-start', type: 'session.idle', data: { aborted: false } }));
+    fixture.state.send = async () => 'uncorrelated-msg-1';
+    try {
+      const res = await fixture.provider.requestLifecycleAction({
+        action: 'define',
+        target: ideaTarget,
+      });
+      assert.equal(res.status, 'sent', `aborted=${aborted}`);
+      assert.match(/** @type {string} */ (res.receiptId), /^[a-f0-9-]{36}$/, `aborted=${aborted}`);
+      assert.equal(res.applied, false, `aborted=${aborted}`);
+      assert.equal(fixture.calls.sends.length, 1, `aborted=${aborted}`);
+      assert.equal(fixture.provider.read().lifecycleActions.at(-1)?.phase, 'sending', `aborted=${aborted}`);
+      assert.equal(fixture.provider.read().lifecycleActions.at(-1)?.reason, null, `aborted=${aborted}`);
+
+      // Session goes idle without any matching user.message correlating delivery.
+      fixture.provider.onEvent(/** @type {any} */ ({
+        id: 'idle-without-correlation',
+        type: 'session.idle',
+        data: { aborted },
+      }));
+
+      const afterIdle = fixture.provider.read();
+      const record = afterIdle.lifecycleActions.at(-1);
+      assert.equal(record?.receiptId, res.receiptId, `aborted=${aborted}`);
+      assert.equal(record?.phase, 'uncertain', `aborted=${aborted}`);
+      assert.equal(record?.reason, 'lifecycle_send_uncertain', `aborted=${aborted}`);
+      assert.equal(record?.applied, false, `aborted=${aborted}`);
+      assert.equal(afterIdle.coverage.state, 'partial', `aborted=${aborted}`);
+      assert.deepEqual(afterIdle.coverage.affected, [{
+        scope: ideaTarget,
+        actionReceipt: res.receiptId,
+        action: 'define',
+        phase: 'uncertain',
+      }], `aborted=${aborted}`);
+
+      // Subsequent sends are blocked without automatic replay, even after a later clean idle.
+      if (aborted) {
+        fixture.provider.onEvent(/** @type {any} */ ({ id: 'idle-later', type: 'session.idle', data: { aborted: false } }));
+      }
+      const blocked = await fixture.provider.requestLifecycleAction({
+        action: 'define',
+        target: ideaTarget,
+      });
+      assert.equal(blocked.status, 'blocked_by_pending', `aborted=${aborted}`);
+      assert.equal(blocked.receiptId, null, `aborted=${aborted}`);
+      assert.equal(blocked.reason, 'lifecycle_unreconciled', `aborted=${aborted}`);
+      assert.equal(blocked.applied, false, `aborted=${aborted}`);
+      await assert.rejects(
+        fixture.provider.issueCaptureReceipt({}),
+        (error) => error instanceof NeedsYouError && error.code === 'lifecycle_unreconciled',
+        `aborted=${aborted}`,
+      );
+      assert.equal(fixture.calls.sends.length, 1, `aborted=${aborted}: no auto-replay`);
+
+      // A late user.message after idle cannot resurrect the uncertain record.
+      fixture.provider.onEvent(/** @type {any} */ ({
+        id: 'late-user-message',
+        type: 'user.message',
+        data: { content: fixture.calls.sends[0].prompt, messageId: 'uncorrelated-msg-1', delivery: 'idle' },
+      }));
+      assert.equal(fixture.provider.read().lifecycleActions.at(-1)?.phase, 'uncertain', `aborted=${aborted}`);
+      assert.equal(fixture.provider.read().lifecycleActions.at(-1)?.reason, 'lifecycle_send_uncertain', `aborted=${aborted}`);
+    } finally {
+      fixture.provider.dispose();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+

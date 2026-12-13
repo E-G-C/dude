@@ -667,6 +667,9 @@ export function themeCssVariables(themeId, tone, fontSource = 'system', textScal
   return result;
 }
 
+const followVarsCache = new Map();
+const FOLLOW_VARS_CACHE_LIMIT = 16;
+
 /**
  * Host-adapted semantic CSS custom properties (`--dude-*` and `--d-*`) for
  * Follow GitHub app theme. Reads only the documented `HOST` tokens, falls back
@@ -680,6 +683,8 @@ export function followCssVariables(current, density = 'comfortable') {
   const values = current?.values ?? {};
   const base = themeCssVariables('clearline', hostTone, 'system', BASE_BODY_SIZE, density);
   if (!current?.supplied) return base;
+  const cacheKey = JSON.stringify([hostTone, Boolean(current?.supplied), current?.values ?? null, density]);
+  if (followVarsCache.has(cacheKey)) return followVarsCache.get(cacheKey);
   const reader = colorReader();
   try {
     const mixes = CSS.supports('color', 'color-mix(in srgb, red, blue)');
@@ -812,7 +817,10 @@ export function followCssVariables(current, density = 'comfortable') {
     vars['--dude-code-inline'] = /^\d*\.?\d+em$/.test(values.code)
       ? `var(${HOST.code}, ${vars['--dude-text-200']})`
       : vars['--dude-text-200'];
-    return Object.freeze(vars);
+    const result = Object.freeze(vars);
+    if (followVarsCache.size >= FOLLOW_VARS_CACHE_LIMIT) followVarsCache.clear();
+    followVarsCache.set(cacheKey, result);
+    return result;
   } finally {
     reader.close();
   }
@@ -904,8 +912,8 @@ export function useCanvasTheme() {
  */
 export function useAppearanceSettings() {
   const state = useSyncExternalStore(subscribePreference, getPreference);
-  const { supplied, hostTone, deviceDark } = useSyncExternalStore(subscribeHost, getHost);
-  return { ...state, hostSupplied: supplied, hostTone, deviceDark };
+  const { supplied, hostTone, deviceDark, values } = useSyncExternalStore(subscribeHost, getHost);
+  return { ...state, hostSupplied: supplied, hostTone, deviceDark, hostValues: values };
 }
 
 /** What About's update-check switch shows (072): the same saved document, its pending work and messages. */

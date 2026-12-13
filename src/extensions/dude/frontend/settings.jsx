@@ -694,7 +694,10 @@ function appearanceWords(state) {
  */
 export function AppearanceLivePreview({ onBack }) {
   const state = useAppearanceSettings();
-  const previewStyle = scopedThemeStyle();
+  const previewStyle = useMemo(
+    () => scopedThemeStyle(),
+    [state.confirmed, state.choices, state.hostSupplied, state.hostTone, state.deviceDark, state.hostValues],
+  );
   return <section className="flex flex-col gap-3 min-w-0 bg-surface text-foreground" aria-label="Live preview" data-appearance-preview="" style={previewStyle}>
     <p className="dude-eyebrow m-0">Live preview at actual size · {appearanceWords(state)}</p>
     <div className="flex flex-col gap-3 min-w-0" inert aria-hidden="true">

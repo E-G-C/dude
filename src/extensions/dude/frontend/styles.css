@@ -1409,9 +1409,11 @@ body,
     margin-top: 8px;
   }
 
-  .dude-disclosure ul {
+  .dude-disclosure ul,
+  .dude-bullet-list {
+    list-style: disc;
     margin: 0;
-    padding-inline-start: 16px;
+    padding-inline-start: 20px;
   }
 
   .dude-property-section {
@@ -1969,6 +1971,13 @@ body,
     padding: 12px;
     background-color: var(--dude-bg-nav);
     overflow-wrap: anywhere;
+  }
+
+  .dude-needs-steps,
+  .dude-needs-scope ol {
+    list-style: decimal;
+    margin: 0;
+    padding-inline-start: 20px;
   }
 
   @container (max-width: 300px) {

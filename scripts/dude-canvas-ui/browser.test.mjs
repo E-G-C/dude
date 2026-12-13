@@ -3616,7 +3616,7 @@ test('T012 anchoring regression: nested-scroll Open comment clips then recovers 
         )));
         assert.equal(
           productAppSha256,
-          '9ea1606d38ac2aeebb0a1e431ed0a5f492ed961435acc473790a5318484b87fb',
+          '0dd62cdc6821a1aaed3433ed77c8226152dda6dda8d7b6a17148bc3bb3f3a9bb',
           'the exact-source regression executes the current published product UI',
         );
         const exactHarnessOptions = {
@@ -28191,6 +28191,315 @@ test('089 Redesign: email-client Inbox (unread/read, filters, Mark as unread, Ma
     await clickSettingsControl(page, `[...document.querySelectorAll('dialog[open] button')].find(b => b.textContent.trim() === 'Save memory update')`);
     await until(() => evaluate(page, `document.querySelector('[data-catalog="memory"]')?.innerText.includes('Sent to Dude')`), 'Save memory update sent');
     assert.equal(sends.length, sendsBeforeMemo + 1, 'Save memory update sent once to Dude session');
+  } finally {
+    storeAppThemeChoice(null);
+    for (const c of controllers) c.abort();
+    await Promise.allSettled(toolPromises);
+    if (driver) await cleanupBrowserDriver(driver);
+    if (instance) await closeInstance(id);
+    provider.dispose();
+    await closeBd();
+    fixture.cleanup();
+  }
+});
+
+test('111 hardening: Review boolean finalFocus, Captured->Defined promotion, list markers, and lifecycle_unreconciled import blocker', {
+  timeout: 180_000,
+  concurrency: false,
+}, async context => {
+  if (!t010BrowserReady(context)) return;
+  storeAppThemeChoice(null);
+  const { createNeedsYou, createReview, openInstance, closeInstance } = await load089Modules();
+  const fixture = create089WorkspaceFixture();
+  const closeBd = trackedBoardFixture(fixture.root);
+  const adapter = createReview({ root: fixture.root });
+  const sends = [];
+  let sendBehavior = 'ok';
+  const session = {
+    sessionId: `t111-hardening-${randomUUID()}`,
+    send: async input => {
+      sends.push(input);
+      if (sendBehavior === 'uncertain') throw new Error('transport lost mid-send');
+      return `msg-${sends.length}`;
+    },
+    rpc: { queue: { pendingItems: async () => ({ items: [], steeringMessages: [], inFlightSteeringCount: 0 }) } },
+  };
+  const provider = createNeedsYou({ root: fixture.root, reviewAdapter: adapter });
+  provider.bindSession(/** @type {any} */ (session));
+  provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+  const controllers = [];
+  const toolPromises = [];
+  const publish = request => {
+    const controller = new AbortController();
+    controllers.push(controller);
+    toolPromises.push(provider.tool.handler({ op: 'request', request }, {
+      sessionId: session.sessionId, toolName: 'dude_needs_you', toolCallId: `t111-req-${randomUUID()}`, signal: controller.signal,
+    }));
+    return controller;
+  };
+  publish({
+    owner: 'dude-ops', requestRef: 't111-perm', scope: { kind: 'session' },
+    source: { kind: 'session', revision: 'r1' }, revision: 'r1', class: 'permission',
+    prompt: 'Approve fixture cleanup', whyHuman: 'Mutates disk', unblocks: 'Finish',
+    blocking: true, fields: {
+      operation: 'cleanup:temp',
+      targets: [{ target: '/tmp/sample-a', revision: 'r1' }, { target: '/tmp/sample-b', revision: 'r1' }],
+      consequences: 'Deletes temp files.', eligibility: 'Owner verified.', confirmation: 'CLEANUP SAMPLE',
+    },
+  });
+  publish({
+    owner: 'dude-qa', requestRef: 't111-manual', scope: { kind: 'session' },
+    source: { kind: 'session', revision: 'r2' }, revision: 'r2', class: 'manual_observation',
+    prompt: 'Verify ordered steps marker', whyHuman: 'Hardware check', unblocks: 'QA',
+    blocking: false, fields: {
+      automationUnavailable: 'Headless cannot hear audio.',
+      steps: ['Trigger alert', 'Confirm chime'],
+      evidenceRequired: 'Note chime.',
+    },
+  });
+  publish({
+    owner: 'dude-designer', requestRef: 't111-preview',
+    scope: { kind: 'feature', ideaPath: '.dude/ideas/011-beta-checkout.md', specPath: '.dude/specs/011-beta-checkout/spec.md' },
+    source: { kind: 'file', path: '.dude/ideas/011-beta-checkout.md', revision: fixture.idea011Revision },
+    revision: 'r3', class: 'preview',
+    prompt: 'Review checkout canonical mock', whyHuman: 'Visual sign-off', unblocks: 'Implementation',
+    blocking: true, fields: {
+      artifact: { path: fixture.mockPath, revision: fixture.mockRevision },
+      assets: [],
+    },
+  });
+  await until(() => provider.read().requests.length === 3, 'all 3 requests registered');
+
+  const id = `t111-hardening-${randomUUID()}`;
+  let instance, driver;
+  try {
+    instance = await openInstance(id, () => {}, null, { root: fixture.root }, provider);
+    const origin = new URL(instance.url).origin;
+    driver = await startBrowser();
+    const { page } = driver;
+    await navigate(page, null, 1440, 'light', origin, 900);
+    await until(() => evaluate(page, `document.body.innerText.includes('Connected')`), 'connected');
+
+    // 1. Ordered list markers in Inbox: decimal on .dude-needs-scope ol and .dude-needs-steps.
+    await clickRailTab(page, 'needs');
+    await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 3`), '3 Inbox requests listed');
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes('Approve fixture cleanup'))`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-needs-scope ol'))`), 'permission target list rendered');
+    assert.equal(
+      await evaluate(page, `getComputedStyle(document.querySelector('.dude-needs-scope ol')).listStyleType`),
+      'decimal',
+      '.dude-needs-scope ol keeps decimal list markers',
+    );
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(b => b.textContent.trim() === 'Inbox')`);
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes('Verify ordered steps marker'))`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-needs-steps'))`), 'manual observation steps list rendered');
+    assert.equal(
+      await evaluate(page, `getComputedStyle(document.querySelector('.dude-needs-steps')).listStyleType`),
+      'decimal',
+      '.dude-needs-steps keeps decimal list markers',
+    );
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(b => b.textContent.trim() === 'Inbox')`);
+
+    // 2. ReviewWorkspace boolean finalFocus:
+    //    - Escape returns focus to trigger for Source and Notes and more.
+    //    - Opening Source then clicking Comments keeps focus inside Comments drawer / outside control (not stolen back to Source).
+    //    - Opening Notes and more then clicking Source keeps focus on Source (not stolen back to Notes and more).
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes('Review checkout canonical mock'))`);
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button')].find(b => b.textContent.trim() === 'Open Review')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay')) && !document.querySelector('[aria-label="Box (B)"]')?.matches(':disabled,[aria-disabled="true"]')`), 'ReviewWorkspace ready', 60_000);
+
+    const sourceButtonExpr = `[...document.querySelectorAll('[data-review-workspace] button')].find(b => b.textContent.trim() === 'Source')`;
+    const commentsButtonExpr = `[...document.querySelectorAll('[data-review-workspace] button')].find(b => b.textContent.trim().startsWith('Comments'))`;
+    const notesButtonExpr = `[...document.querySelectorAll('[data-review-workspace] button')].find(b => b.textContent.trim() === 'Notes and more')`;
+    const settleFrames = () => evaluate(page, `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+
+    // Source Escape returns focus to Source trigger.
+    await clickSettingsControl(page, sourceButtonExpr);
+    await until(() => evaluate(page, `document.activeElement === document.querySelector('[data-slot="popover-content"][aria-label="Source"]:not([data-closed])')`), 'Source popover open and focused');
+    await key(page, 'Escape');
+    await until(() => evaluate(page, `!document.querySelector('[data-slot="popover-content"][aria-label="Source"]:not([data-closed])')`), 'Source popover closed on Escape');
+    await settleFrames();
+    assert.equal(await evaluate(page, `document.activeElement === (${sourceButtonExpr})`), true, 'Escape returns focus to Source trigger');
+
+    // Source open -> click Comments keeps focus inside opened drawer / outside control (not stolen back to Source).
+    await clickSettingsControl(page, sourceButtonExpr);
+    await until(() => evaluate(page, `document.activeElement === document.querySelector('[data-slot="popover-content"][aria-label="Source"]:not([data-closed])')`), 'Source popover reopened and focused');
+    await clickSettingsControl(page, commentsButtonExpr);
+    await until(() => evaluate(page, `!document.querySelector('[data-slot="popover-content"][aria-label="Source"]:not([data-closed])') && Boolean(document.querySelector('.dude-review-drawer'))`), 'Source closed and Comments drawer opened');
+    await settleFrames();
+    const afterCommentsFocus = await evaluate(page, `(() => {
+      const sourceBtn = ${sourceButtonExpr};
+      const commentsBtn = ${commentsButtonExpr};
+      const drawer = document.querySelector('.dude-review-drawer');
+      return {
+        stoleBackToSource: document.activeElement === sourceBtn,
+        inDrawerOrComments: Boolean(drawer?.contains(document.activeElement) || document.activeElement === commentsBtn),
+        activeTag: document.activeElement?.tagName ?? null,
+        activeLabel: document.activeElement?.getAttribute?.('aria-label') || document.activeElement?.textContent?.trim() || null,
+      };
+    })()`);
+    assert.equal(afterCommentsFocus.stoleBackToSource, false, `clicking Comments must not steal focus back to Source (${JSON.stringify(afterCommentsFocus)})`);
+    assert.equal(afterCommentsFocus.inDrawerOrComments, true, `focus stays inside opened Comments drawer / outside control (${JSON.stringify(afterCommentsFocus)})`);
+    await clickSettingsControl(page, `document.querySelector('[aria-label="Close comments"]')`);
+    await until(() => evaluate(page, `!document.querySelector('.dude-review-drawer')`), 'Comments drawer closed');
+
+    // Notes and more Escape returns focus to Notes and more trigger.
+    await clickSettingsControl(page, notesButtonExpr);
+    await until(() => evaluate(page, `document.activeElement === document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]:not([data-closed])')`), 'Notes and more popover open and focused');
+    await key(page, 'Escape');
+    await until(() => evaluate(page, `!document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]:not([data-closed])')`), 'Notes and more closed on Escape');
+    await settleFrames();
+    assert.equal(await evaluate(page, `document.activeElement === (${notesButtonExpr})`), true, 'Escape returns focus to Notes and more trigger');
+
+    // Notes and more open -> click Source keeps focus on Source (not stolen back to Notes and more).
+    await clickSettingsControl(page, notesButtonExpr);
+    await until(() => evaluate(page, `document.activeElement === document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]:not([data-closed])')`), 'Notes and more reopened and focused');
+    await clickSettingsControl(page, sourceButtonExpr);
+    await until(() => evaluate(page, `!document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]:not([data-closed])')`), 'Notes and more closed when clicking Source');
+    await settleFrames();
+    const afterSourceFocus = await evaluate(page, `(() => {
+      const sourceBtn = ${sourceButtonExpr};
+      const notesBtn = ${notesButtonExpr};
+      const sourcePop = document.querySelector('[data-slot="popover-content"][aria-label="Source"]:not([data-closed])');
+      return {
+        stoleBackToNotes: document.activeElement === notesBtn,
+        onSourceOrSurface: document.activeElement === sourceBtn || Boolean(sourcePop?.contains(document.activeElement)),
+        sourcePopoverOpen: Boolean(sourcePop),
+        activeLabel: document.activeElement?.getAttribute?.('aria-label') || document.activeElement?.textContent?.trim() || null,
+      };
+    })()`);
+    assert.equal(afterSourceFocus.stoleBackToNotes, false, `clicking Source must not steal focus back to Notes and more (${JSON.stringify(afterSourceFocus)})`);
+    assert.equal(afterSourceFocus.onSourceOrSurface, true, `focus stays on Source after dismissing Notes and more (${JSON.stringify(afterSourceFocus)})`);
+    if (afterSourceFocus.sourcePopoverOpen) {
+      await key(page, 'Escape');
+      await until(() => evaluate(page, `!document.querySelector('[data-slot="popover-content"][aria-label="Source"]:not([data-closed])')`), 'Source closed on Escape');
+      await settleFrames();
+      assert.equal(await evaluate(page, `document.activeElement === (${sourceButtonExpr})`), true, 'Escape from Source still returns focus to Source trigger');
+    }
+
+    await clickSettingsControl(page, `document.querySelector('[data-review-return]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('nav[aria-label="Canvas"]'))`), 'Review return restores shell');
+
+    // Clear Inbox waiters and return session to idle.
+    for (const c of controllers) c.abort();
+    await Promise.allSettled(toolPromises);
+    await until(() => provider.read().requests.every(r => r.phase !== 'pending'), 'waiting requests cleared');
+    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+
+    // 3. Unordered list marker: disc on .dude-disclosure ul (Design loop Text version disclosure).
+    await clickRailTab(page, 'overview');
+    await clickSettingsControl(page, `document.querySelector('[data-work-path=".dude/ideas/011-beta-checkout.md"]')`);
+    await until(() => evaluate(page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].some(t => t.textContent.trim().startsWith('Design'))`), 'Design tab rendered');
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].find(t => t.textContent.trim().startsWith('Design'))`);
+    await until(() => evaluate(page, `[...document.querySelectorAll('.dude-disclosure > summary')].some(s => s.textContent.trim() === 'Text version')`), 'Text version disclosure rendered');
+    await clickSettingsControl(page, `[...document.querySelectorAll('.dude-disclosure > summary')].find(s => s.textContent.trim() === 'Text version')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-disclosure[open] ul'))`), 'Text version disclosure opened');
+    assert.equal(
+      await evaluate(page, `getComputedStyle(document.querySelector('.dude-disclosure[open] ul')).listStyleType`),
+      'disc',
+      '.dude-disclosure ul keeps disc list markers',
+    );
+
+    // 4. Captured -> Defined in-place promotion (specPath: null -> non-null),
+    //    followed by removing a defined item's spec.md (non-null specPath is never retargeted).
+    await clickRailTab(page, 'overview');
+    await clickSettingsControl(page, `document.querySelector('[data-work-path=".dude/ideas/014-epsilon-captured.md"]')`);
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-context h1')?.innerText.includes('Epsilon rough note')`), 'Captured item opened');
+    const tabsBeforePromote = await evaluate(page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].map(t => t.textContent.trim())`);
+    assert.deepEqual(tabsBeforePromote, ['Overview', 'Activity'], 'Captured item starts without defined tabs');
+
+    fs.writeFileSync(path.join(fixture.root, '.dude/ideas/014-epsilon-captured.md'), [
+      '---',
+      'title: Epsilon rough note',
+      'slug: epsilon-captured',
+      'status: defined',
+      'spec_path: .dude/specs/014-epsilon-captured/spec.md',
+      'work_intent: create',
+      'work_domain: code',
+      '---',
+      '',
+      '## Idea',
+      '',
+      'Promoted on disk to a defined feature.',
+      '',
+      '## Coordinator Log',
+      '',
+      '- 2026-04-05 - Defined feature package created.',
+      '',
+    ].join('\n'), 'utf8');
+    fs.mkdirSync(path.join(fixture.root, '.dude/specs/014-epsilon-captured'), { recursive: true });
+    fs.writeFileSync(path.join(fixture.root, '.dude/specs/014-epsilon-captured/spec.md'),
+      '---\ntitle: Epsilon rough note\n---\n# Epsilon rough note\n\nDefined specification body.\n', 'utf8');
+    fs.writeFileSync(path.join(fixture.root, '.dude/specs/014-epsilon-captured/tasks.md'),
+      '# Tasks\n\n## Phase 1: Build\n\n- [ ] T001@14141414 Implement epsilon feature\n', 'utf8');
+
+    await clickSettingsControl(page, `document.querySelector('[aria-label="Refresh"]')`);
+    await until(() => evaluate(page, `(() => {
+      const tabs = [...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].map(t => t.textContent.trim());
+      return tabs.includes('Spec & Plan') && tabs.some(label => label.startsWith('Tasks'));
+    })()`), 'FeatureView smoothly promoted in-place with defined tabs');
+    assert.equal(
+      await evaluate(page, `document.body.innerText.includes('The selected source is unavailable')`),
+      false,
+      'Captured -> Defined promotion never shows The selected source is unavailable',
+    );
+
+    // Removing the defined item's spec package must show "The selected source is unavailable" (never retarget non-null specPath).
+    fs.rmSync(path.join(fixture.root, '.dude/specs/014-epsilon-captured'), { recursive: true, force: true });
+    await clickSettingsControl(page, `document.querySelector('[aria-label="Refresh"]')`);
+    await until(() => evaluate(page, `document.body.innerText.includes('The selected source is unavailable')`), 'removing defined spec package shows The selected source is unavailable');
+    assert.equal(
+      await evaluate(page, `document.querySelector('#dude-panel-context')?.innerText.includes('.dude/ideas/014-epsilon-captured.md')`),
+      true,
+      'unavailable notice retains the exact selected idea identity',
+    );
+    // Restore 014-epsilon-captured.md to a clean draft so workspace inventory has no dangling spec_path for step 5.
+    fs.writeFileSync(path.join(fixture.root, '.dude/ideas/014-epsilon-captured.md'), [
+      '---',
+      'title: Epsilon rough note',
+      'slug: epsilon-captured',
+      'status: draft',
+      'spec_path:',
+      '---',
+      '',
+      '## Idea',
+      '',
+      'Captured without classification.',
+      '',
+    ].join('\n'), 'utf8');
+
+    // 5. Uncertain lifecycle send disables Settings > Packs > Add/import "Request import"
+    //    with plain-language copy (never raw lifecycle_unreconciled).
+    await clickRailTab(page, 'overview');
+    await clickSettingsControl(page, `document.querySelector('[data-work-path=".dude/ideas/012-gamma-progress.md"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-progress-report]')) && document.querySelector('#dude-panel-context h1')?.innerText.includes('Gamma release notes') && [...document.querySelectorAll('#dude-panel-context button')].some(b => b.innerText.trim() === 'Flag' && b.getAttribute('aria-disabled') !== 'true')`), 'Gamma release notes orientation loaded and Flag actionable');
+    sendBehavior = 'uncertain';
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-context button')].find(b => b.innerText.trim() === 'Flag')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('#dude-panel-context textarea'))`), 'Flag note field rendered');
+    await evaluate(page, `document.querySelector('#dude-panel-context textarea').focus()`);
+    await page.send('Input.insertText', { text: 'Uncertain send for import blocker test' });
+    await until(() => evaluate(page, `[...document.querySelectorAll('#dude-panel-context button')].some(b => b.textContent.trim() === 'Send Flag' && b.getAttribute('aria-disabled') !== 'true')`), 'Send Flag actionable');
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-context button')].find(b => b.textContent.trim() === 'Send Flag')`);
+    await until(() => evaluate(page, `document.body.innerText.includes('Delivery uncertain')`), 'uncertain lifecycle delivery shown');
+
+    await clickRailTab(page, 'packs');
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-pack-context="import"]'))`), 'Settings > Packs opened');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-context="import"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-import-request]')?.disabled === true`), 'Add/import disables Request import once needs-you reflects uncertain lifecycle send');
+    const importState = await evaluate(page, `(() => {
+      const btn = document.querySelector('[data-import-request]');
+      const note = document.querySelector('[data-import-note]')?.textContent?.trim() ?? '';
+      return {
+        disabled: Boolean(btn?.disabled),
+        note,
+        hasRawCode: document.body.innerText.includes('lifecycle_unreconciled'),
+      };
+    })()`);
+    assert.deepEqual(importState, {
+      disabled: true,
+      note: 'An earlier action needs owner reconciliation before an import can be requested.',
+      hasRawCode: false,
+    }, 'uncertain lifecycle send disables Request import with plain-language copy and no raw lifecycle_unreconciled');
   } finally {
     storeAppThemeChoice(null);
     for (const c of controllers) c.abort();

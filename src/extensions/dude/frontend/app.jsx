@@ -372,7 +372,14 @@ function App() {
     return () => media.removeEventListener('change', change);
   }, []);
   const rows = rowsFor(data), links = linkIndex(rows);
-  const selectedRow = rows.find(row => sameContext(row.context, selection));
+  const rootChanged = root.current && data.rootKey && root.current !== data.rootKey;
+  const exactRow = rows.find(row => sameContext(row.context, selection));
+  const promotedMatches = !rootChanged && selection && selection.specPath === null && !exactRow
+    ? rows.filter(row => row.context.ideaPath === selection.ideaPath && row.context.specPath)
+    : [];
+  const promotedRow = promotedMatches.length === 1 ? promotedMatches[0] : null;
+  const promotedContext = promotedRow?.context ?? null;
+  const selectedRow = exactRow ?? promotedRow;
   const displayedRequest = tab === 'needs' && !reviewActive && !history
     ? data.needs?.requests.find(record => requestKey(data.needs, record) === selectedRequest) : null;
   const displayedScope = history?.record.scope || (reviewActive ? review?.record.request.scope : displayedRequest?.request.scope);
@@ -380,7 +387,6 @@ function App() {
   const browsingLabel = browsing ? `${captureNumber(selection)} · ${selectedRow?.context.title
     || selection.title || selection.specPath || selection.ideaPath}` : null;
   const itemScope = selection ? JSON.stringify([data.rootKey, selection.ideaPath, selection.specPath]) : null;
-  const rootChanged = root.current && data.rootKey && root.current !== data.rootKey;
   const orientation = rootChanged ? null : currentOrientation(data, selectedRow?.context);
   const itemView = { ...DEFAULT_ITEM_VIEW, ...itemViews[itemScope] };
   const onItemView = patch => setItemViews(previous => ({ ...previous, [itemScope]: { ...previous[itemScope], ...patch } }));
@@ -403,6 +409,19 @@ function App() {
     }
     if (data.rootKey) root.current = data.rootKey;
   }, [data.rootKey, cancelHistory]);
+  useEffect(() => {
+    if (!promotedContext || !selection || selection.specPath !== null) return;
+    const oldScope = JSON.stringify([data.rootKey, selection.ideaPath, null]);
+    const nextScope = JSON.stringify([data.rootKey, promotedContext.ideaPath, promotedContext.specPath]);
+    if (position.current && sameContext(position.current, selection)) position.current = promotedContext;
+    setSelection({ ideaPath: promotedContext.ideaPath, specPath: promotedContext.specPath, title: promotedContext.title });
+    setItemViews(previous => {
+      if (!Object.hasOwn(previous, oldScope)) return previous;
+      const next = { ...previous, [nextScope]: previous[oldScope] };
+      delete next[oldScope];
+      return next;
+    });
+  }, [promotedContext, selection, data.rootKey]);
   useEffect(() => {
     const cancel = () => { opening.current = null; cancelHistory(); };
     window.addEventListener('pagehide', cancel);

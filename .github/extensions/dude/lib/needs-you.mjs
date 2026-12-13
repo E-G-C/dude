@@ -2275,11 +2275,13 @@ export function createNeedsYou({ root, reviewAdapter }) {
       for (const record of waiters()) invalidate(record, 'outside_input_available');
     } else if (event.type === 'session.idle') {
       idleEventId = session && !event.data.aborted && !waiters().length ? event.id : null;
-      if (idleEventId) {
-        for (const record of records.values()) {
-          if (record.kind === 'lifecycle' && record.phase === 'sent') {
-            record.phase = 'settled';
-          }
+      for (const record of records.values()) {
+        if (record.kind !== 'lifecycle') continue;
+        if (record.phase === 'sent' && idleEventId) {
+          record.phase = 'settled';
+        } else if (record.phase === 'sending') {
+          record.phase = 'uncertain';
+          record.reason = 'lifecycle_send_uncertain';
         }
       }
       // A completed ordinary chat capture/definition may have no waiter at all.

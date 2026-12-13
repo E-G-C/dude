@@ -40,7 +40,7 @@ const BROWSER = process.env.DUDE_CANVAS_BROWSER
   ?? '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 const REQUIRED = process.env.DUDE_CANVAS_BROWSER_REQUIRED === '1';
 const DEADLINE = 20_000;
-const PUBLISHED_APP_SHA256 = '9ea1606d38ac2aeebb0a1e431ed0a5f492ed961435acc473790a5318484b87fb';
+const PUBLISHED_APP_SHA256 = '0dd62cdc6821a1aaed3433ed77c8226152dda6dda8d7b6a17148bc3bb3f3a9bb';
 /*
  * 085 App theme: every Canvas server here serves `/` with the one Canvas
  * preference, read from this owned, project-relative home, never the real
@@ -2681,12 +2681,14 @@ async function observeLiveFeedback(page, expected, timeout = 750) {
       supported: typeof document.ariaNotify === 'function',
       calls: Array.isArray(window.__t011NativeAnnouncements)
         ? structuredClone(window.__t011NativeAnnouncements) : [],
+      announcerText: document.querySelector('[data-dude-live-announcer]')?.textContent?.replace(/\\s+/g, ' ').trim() ?? '',
     })`);
     const summary = {
       elapsedMs: timeout - Math.max(0, end - Date.now()),
       dom,
       ax,
       native,
+      announcerText: native.announcerText,
       domMatch: dom.some((entry) => entry.ownerDocument && entry.containsExpected),
       axMatch: ax.some((entry) => entry.text.includes(expected)),
       nativeMatch: native.calls.some((entry) => (
@@ -15925,6 +15927,7 @@ test('T012 browser: published capture warnings are closed, accessible, and retai
           entry.text.includes(expected) && ['polite', 'assertive'].includes(entry.live)
         ))),
         native: announcement.samples.some(({ nativeMatch }) => nativeMatch),
+        announcerPopulated: announcement.samples.some(({ announcerText }) => Boolean(announcerText)),
       };
       assert.ok(notice, `${diagnostic.key} warning is rendered by the published Fluent MessageBar`);
       assert.equal(notice.nativeTitleValid, true, `${diagnostic.key} warning retains a native title reference`);
@@ -15933,6 +15936,13 @@ test('T012 browser: published capture warnings are closed, accessible, and retai
       if (live.channel === 'ariaNotify') {
         assert.equal(live.native, true,
           `${diagnostic.key} warning reaches the browser's native high-priority ariaNotify API`);
+        assert.equal(live.announcerPopulated, false,
+          `${diagnostic.key} warning keeps [data-dude-live-announcer] empty when native ariaNotify succeeds`);
+        assert.equal(
+          await evaluate(page, `document.querySelector('[data-dude-live-announcer]')?.textContent?.trim() ?? ''`),
+          '',
+          `${diagnostic.key} warning leaves [data-dude-live-announcer] empty after native ariaNotify`,
+        );
       } else {
         assert.deepEqual(
           { dom: live.dom, ax: live.ax },
@@ -16191,6 +16201,7 @@ test('T011 review regression: dynamic status notices reach native live regions',
     const declinedText = 'The owner declined this response. A fresh request is needed before responding again.';
     await visible(page, declinedText);
     const declined = await observeLiveFeedback(page, declinedText);
+    const declinedAnnouncerAfter = await evaluate(page, `document.querySelector('[data-dude-live-announcer]')?.textContent?.trim() ?? ''`);
     const declinedFocusAfter = await evaluate(page, `document.activeElement?.innerText.trim() || null`);
     fs.writeFileSync(
       path.join(output.directory, 'declined-outcome.live.ax.json'),
@@ -16213,6 +16224,7 @@ test('T011 review regression: dynamic status notices reach native live regions',
       isBack: document.activeElement === document.querySelector('[data-review-return]')
     })`);
     const refusal = await observeLiveFeedback(page, refusalText);
+    const refusalAnnouncerAfter = await evaluate(page, `document.querySelector('[data-dude-live-announcer]')?.textContent?.trim() ?? ''`);
     fs.writeFileSync(
       path.join(output.directory, 'capture-refusal.live.ax.json'),
       `${JSON.stringify(refusal.tree, null, 2)}\n`,
@@ -16224,7 +16236,7 @@ test('T011 review regression: dynamic status notices reach native live regions',
       focus,
     });
 
-    const assertiveMatch = (observation) => {
+    const assertiveMatch = (observation, announcerAfter) => {
       const dom = observation.samples.some(({ dom }) => dom.some((entry) => (
         entry.ownerDocument && entry.containsExpected && entry.live === 'assertive'
       )));
@@ -16232,16 +16244,19 @@ test('T011 review regression: dynamic status notices reach native live regions',
         entry.text.includes(observation.expected) && entry.live === 'assertive'
       )));
       const native = observation.samples.some(({ nativeMatch }) => nativeMatch);
+      const announcerPopulated = observation.samples.some(({ announcerText }) => Boolean(announcerText))
+        || Boolean(announcerAfter);
       return {
         channel: observation.nativeSupported ? 'ariaNotify' : 'live-region',
         dom,
         ax,
         native,
+        announcerPopulated,
         delivered: observation.nativeSupported ? native : dom && ax,
       };
     };
-    const declinedMatch = assertiveMatch(declined);
-    const refusalMatch = assertiveMatch(refusal);
+    const declinedMatch = assertiveMatch(declined, declinedAnnouncerAfter);
+    const refusalMatch = assertiveMatch(refusal, refusalAnnouncerAfter);
     const politeNativeControl = refusal.samples.some(({ ax }) => ax.some((entry) => (
       entry.role === 'status' && entry.live === 'polite'
         && entry.text.includes('Review needs attention')
@@ -16269,12 +16284,22 @@ test('T011 review regression: dynamic status notices reach native live regions',
         : { ownerDocumentDescendant: true, nativeAXLive: 'assertive', text: declinedText },
       actual: declinedMatch,
     });
+    if (declinedMatch.channel === 'ariaNotify' && declinedMatch.announcerPopulated) findings.push({
+      transition: 'owner-declined live-announcer non-duplication',
+      expected: { announcerPopulated: false, announcerAfter: '' },
+      actual: { announcerPopulated: declinedMatch.announcerPopulated, announcerAfter: declinedAnnouncerAfter },
+    });
     if (!refusalMatch.delivered) findings.push({
       transition: 'Review capture refusal',
       expected: refusalMatch.channel === 'ariaNotify'
         ? { nativeAPI: 'Document.ariaNotify', priority: 'high', text: refusalText }
         : { ownerDocumentDescendant: true, nativeAXLive: 'assertive', text: refusalText },
       actual: refusalMatch,
+    });
+    if (refusalMatch.channel === 'ariaNotify' && refusalMatch.announcerPopulated) findings.push({
+      transition: 'Review capture refusal live-announcer non-duplication',
+      expected: { announcerPopulated: false, announcerAfter: '' },
+      actual: { announcerPopulated: refusalMatch.announcerPopulated, announcerAfter: refusalAnnouncerAfter },
     });
     await saveRegressionProof(page, output, 'status-announcements', {
       test: 'T011 review regression: dynamic status notices reach native live regions',

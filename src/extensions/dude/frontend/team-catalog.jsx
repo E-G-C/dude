@@ -101,7 +101,7 @@ function Files({ files, notRead }) {
       {files.paths?.length ? <ul>{files.paths.map(path => <li key={path} className="dude-code">{path}</li>)}</ul>
         : <p className="dude-quiet">{files.message || 'No files were listed.'}</p>}</details>}
     {notRead?.length > 0 && <Notice intent="warning" title={`${plural(notRead.length, 'path')} not read`}>
-      <ul>{notRead.map(skip => <li key={skip.path}><code className="dude-code">{skip.path}</code>: {skip.message}</li>)}</ul></Notice>}
+      <ul className="dude-bullet-list">{notRead.map(skip => <li key={skip.path}><code className="dude-code">{skip.path}</code>: {skip.message}</li>)}</ul></Notice>}
   </>;
 }
 
