@@ -733,10 +733,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 106_008, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 106_354, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    '811744a78af465c0eae2a8d23ff637559929ca9278587a8f601626bf0c506b84',
+    '427066849c5f097d0a55884aa52de51fa24a131a28ce009604b3bf254e42767f',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);
@@ -1543,6 +1543,94 @@ test('T011 authored workspace borders compile into static CSS from semantic toke
 
 test('T011 responsive workspace owns explicit targets and bounded scroll geometry', () => {
   assertT011TargetGeometry();
+});
+
+test('Canvas row typography polish smooths body text and tightens row hierarchy without shrinking heading numbers', () => {
+  const { styles, cssBundle, featureView } = t011Sources();
+  const settings = read('src/extensions/dude/frontend/settings.jsx');
+
+  const baseLayerMatch = /@layer base\s*\{[\s\S]*?body\s*\{([^}]*)\}/.exec(styles);
+  assert.ok(baseLayerMatch, 'missing @layer base body rule');
+  assert.match(baseLayerMatch[1], /-webkit-font-smoothing:\s*antialiased;/);
+  assert.match(baseLayerMatch[1], /-moz-osx-font-smoothing:\s*grayscale;/);
+  assert.match(
+    cssBundle,
+    /body\{[^{}]*-webkit-font-smoothing:antialiased;[^{}]*-moz-osx-font-smoothing:grayscale[^{}]*\}/,
+    'compiled app.css retains body font-smoothing',
+  );
+
+  const workRow = cssRule(styles, 'dude-work-row');
+  assert.match(workRow, /font:\s*inherit;\s*font-weight:\s*500;/, '.dude-work-row sets font-weight: 500 after font: inherit');
+  assert.match(workRow, /min-height:\s*var\(--d-row-h,\s*36px\)/, '.dude-work-row keeps row height token');
+  assert.match(
+    cssBundle,
+    /\.dude-work-row\{[^{}]*font:inherit;[^{}]*font-weight:500[^{}]*\}/,
+    'compiled app.css keeps font-weight: 500 after font: inherit on .dude-work-row',
+  );
+
+  const currentWorkRowMatch = /^\s*\.dude-work-row\[aria-current="true"\]\s*\{([^}]*)\}/m.exec(styles);
+  assert.ok(currentWorkRowMatch, 'missing .dude-work-row[aria-current="true"] rule');
+  assert.match(currentWorkRowMatch[1], /font-weight:\s*var\(--dude-font-weight-semibold,\s*600\);/);
+  assert.match(
+    cssBundle,
+    /\.dude-work-row\[aria-current=true\]\{font-weight:var\(--dude-font-weight-semibold,600\)\}/,
+    'compiled app.css retains semibold weight on current work row',
+  );
+  const selectedSharedMatch = /^\s*\.dude-work-row\[aria-current="true"\],\s*\.dude-work-selected\s*\{([^}]*)\}/m.exec(styles);
+  assert.ok(selectedSharedMatch, 'missing shared selected background rule');
+  assert.doesNotMatch(selectedSharedMatch[1], /font-weight/, '.dude-work-selected leaves pack/source row weights untouched');
+  assert.doesNotMatch(
+    cssBundle,
+    /\.dude-work-selected\{[^{}]*font-weight/,
+    'compiled app.css does not apply font-weight to .dude-work-selected',
+  );
+
+  const metaRule = cssRule(styles, 'dude-meta');
+  assert.match(metaRule, /font-weight:\s*400;/, '.dude-meta stays regular 400 inside weighted work rows');
+  assert.match(cssBundle, /\.dude-meta\{[^{}]*font-weight:400[^{}]*\}/);
+  const waitFlagRule = cssRule(styles, 'dude-wait-flag');
+  assert.match(waitFlagRule, /font-weight:\s*var\(--dude-font-weight-semibold,\s*600\);/);
+  assert.match(cssBundle, /\.dude-wait-flag\{[^{}]*font-weight:var\(--dude-font-weight-semibold,600\)[^{}]*\}/);
+
+  const numRule = cssRule(styles, 'dude-num');
+  assert.doesNotMatch(numRule, /\bfont-size\s*:/, 'global .dude-num must not override heading font-size');
+  const titleRule = cssRule(styles, 'dude-title');
+  assert.match(titleRule, /font-size:\s*var\(--dude-text-500,\s*20px\)/);
+  assert.match(
+    featureView,
+    /<h1 className="dude-title"[^>]*><span className="dude-num">/,
+    'FeatureView keeps .dude-num inside h1.dude-title where it inherits heading size',
+  );
+  const scopedNumMatch = /^\s*\.dude-work-row \.dude-num,\s*\.dude-preview-row \.dude-num\s*\{([^}]*)\}/m.exec(styles);
+  assert.ok(scopedNumMatch, 'missing row-scoped .dude-num sizing rule');
+  assert.match(scopedNumMatch[1], /font-size:\s*var\(--dude-text-200,\s*12px\);/);
+  assert.match(scopedNumMatch[1], /line-height:\s*var\(--dude-leading-200,\s*16px\);/);
+  assert.match(
+    cssBundle,
+    /\.dude-work-row \.dude-num,\.dude-preview-row \.dude-num\{font-size:var\(--dude-text-200,12px\);line-height:var\(--dude-leading-200,16px\)\}/,
+  );
+  assert.match(
+    cssBundle,
+    /\.dude-num\{(?![^{}]*font-size)[^{}]*font-weight:400[^{}]*\}/,
+    'compiled global .dude-num carries no font-size override',
+  );
+
+  const previewRow = cssRule(styles, 'dude-preview-row');
+  assert.match(previewRow, /font-weight:\s*500;/, '.dude-preview-row title weight mirrors .dude-work-row');
+  const previewMeta = cssRule(styles, 'dude-preview-meta');
+  assert.match(previewMeta, /font-weight:\s*400;/, '.dude-preview-meta stays regular 400');
+  assert.match(settings, /<div className="dude-preview-row"><span className="dude-num">/);
+  assert.match(cssBundle, /\.dude-preview-row\{[^{}]*font-weight:500[^{}]*\}/);
+  assert.match(cssBundle, /\.dude-preview-meta\{[^{}]*font-weight:400[^{}]*\}/);
+
+  const themeResetMatch = /@theme\s*\{([^}]*)\}/.exec(styles);
+  assert.ok(themeResetMatch, 'missing @theme reset block');
+  for (const reset of ['--font-sans: initial;', '--font-mono: initial;', '--color-white: initial;', '--font-weight-semibold: initial;']) {
+    assert.ok(themeResetMatch[1].includes(reset), `@theme retains ${reset}`);
+  }
+  for (const leaked of ['--font-sans:', '--font-mono:', '--color-white:', '--font-weight-semibold:']) {
+    assert.equal(cssBundle.includes(leaked), false, `compiled app.css must not emit ${leaked}`);
+  }
 });
 
 test('T011 literal intent, instruction, and receipt prose remains wrapping block flow', () => {
