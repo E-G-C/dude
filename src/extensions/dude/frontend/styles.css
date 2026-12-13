@@ -2847,12 +2847,6 @@ body,
     outline-offset: -2px;
   }
 
-  .dude-pack-detail-body [data-slot="button"] {
-    max-width: 100%;
-    white-space: normal;
-    text-align: start;
-  }
-
   .dude-pack-detail-footer {
     flex-shrink: 0;
     padding: 8px;
@@ -4361,6 +4355,21 @@ body,
 .dude-update-actions [data-slot="button"] {
   max-width: 100%;
   text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dude-pack-detail-body [data-slot="button"] {
+  max-width: 100%;
+  min-width: 0;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dude-import-body [data-slot="button"] {
+  max-width: 100%;
+  min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
 }

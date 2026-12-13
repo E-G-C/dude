@@ -3616,7 +3616,7 @@ test('T012 anchoring regression: nested-scroll Open comment clips then recovers 
         )));
         assert.equal(
           productAppSha256,
-          '0dd62cdc6821a1aaed3433ed77c8226152dda6dda8d7b6a17148bc3bb3f3a9bb',
+          'c3edd9d45eb004844a13726999be5000992b44d2437a7eb5d1f88ab8631bdb4a',
           'the exact-source regression executes the current published product UI',
         );
         const exactHarnessOptions = {
@@ -19860,6 +19860,13 @@ async function t089Mock(canvas, { state, where }, size) {
   await until(() => evaluate(page, `document.querySelector('#proto-signin')?.value === ${JSON.stringify(state)}
     && Boolean(document.querySelector(${JSON.stringify(where === 'accounts' ? '#signin-title' : '#signin-pointer')})?.getClientRects().length)`),
   `the approved mock's ${state} state in ${where}`);
+  // 089 switches Clearline's default font stack to SYSTEM_FONTS (`system-ui, ...` / `ui-monospace, ...`),
+  // while the pre-089 static HTML mock omits `system-ui` and resolves to a narrower fallback on Ubuntu Linux.
+  // Align the mock's font custom properties in-memory so both surfaces measure geometry in the same system font.
+  await evaluate(page, `(() => {
+    document.documentElement.style.setProperty('--fontFamilyBase', 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif');
+    document.documentElement.style.setProperty('--fontFamilyMonospace', 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace');
+  })()`);
   await settleAboutAnimations(page);
   return { geometry: where === 'accounts' ? await t089Geometry(page, T089_PARTS.mock) : await t089SourceGeometry(page, T089_SOURCE_PARTS.mock),
     image: await aboutScreenshot(page, canvas.output, `approved-mock-${where}-${state}-${size.name}-light`) };

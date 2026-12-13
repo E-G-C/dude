@@ -281,11 +281,12 @@ function refusalOf({ code, message }, sources, key, location, login = null) {
 // every host, as the pack action dialog does; inputs are stops too.
 function trapFocus(event, dialog) {
   if (event.key !== 'Tab') return;
-  const stops = [...dialog.querySelectorAll('button:not(:disabled):not([tabindex="-1"]), input:not(:disabled):not([tabindex="-1"]), summary, [tabindex="0"]')]
-    .filter(node => node.getClientRects().length);
+  const stops = [...dialog.querySelectorAll('button:not(:disabled):not([tabindex="-1"]), input:not(:disabled):not([tabindex="-1"]), summary, [tabindex="0"]:not(:disabled):not([aria-disabled="true"])')]
+    .filter(node => !node.disabled && node.getAttribute('aria-disabled') !== 'true' && node.getClientRects().length);
   if (!stops.length) { event.preventDefault(); return; }
   const first = stops[0], last = stops.at(-1);
-  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+  if (!stops.includes(document.activeElement)) { event.preventDefault(); (event.shiftKey ? last : first).focus(); }
+  else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 }
 

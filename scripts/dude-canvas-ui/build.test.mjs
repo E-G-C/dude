@@ -733,10 +733,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 106_354, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 106_495, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    '427066849c5f097d0a55884aa52de51fa24a131a28ce009604b3bf254e42767f',
+    '8bf7daa1fba9e4736d4037f5860afb52f1f74865e4347c047c5d4627578d0a48',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);
@@ -756,10 +756,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 992_882, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 993_503, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    '0dd62cdc6821a1aaed3433ed77c8226152dda6dda8d7b6a17148bc3bb3f3a9bb',
+    'c3edd9d45eb004844a13726999be5000992b44d2437a7eb5d1f88ab8631bdb4a',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');
@@ -1630,6 +1630,115 @@ test('Canvas row typography polish smooths body text and tightens row hierarchy 
   }
   for (const leaked of ['--font-sans:', '--font-mono:', '--color-white:', '--font-weight-semibold:']) {
     assert.equal(cssBundle.includes(leaked), false, `compiled app.css must not emit ${leaked}`);
+  }
+});
+
+test('narrow-panel button wrapping stays unlayered and dialog tab traps exclude Base UI disabled buttons', () => {
+  const { styles, cssBundle } = t011Sources();
+  /** @param {string} source @param {string} layerName */
+  const layerBlock = (source, layerName) => {
+    const start = source.indexOf(`@layer ${layerName}`);
+    assert.notEqual(start, -1, `missing @layer ${layerName}`);
+    const brace = source.indexOf('{', start);
+    assert.notEqual(brace, -1, `missing opening brace for @layer ${layerName}`);
+    let depth = 0;
+    for (let index = brace; index < source.length; index += 1) {
+      if (source[index] === '{') depth += 1;
+      else if (source[index] === '}') {
+        depth -= 1;
+        if (depth === 0) return { start, end: index, body: source.slice(brace + 1, index) };
+      }
+    }
+    assert.fail(`unterminated @layer ${layerName}`);
+  };
+
+  // Authored styles.css: narrow-panel button wrapping sits outside @layer components.
+  const authoredComponents = layerBlock(styles, 'components');
+  const authoredUnlayered = styles.slice(authoredComponents.end + 1);
+  assert.doesNotMatch(
+    authoredComponents.body,
+    /\.dude-pack-detail-body\s+\[data-slot="button"\]/,
+    '.dude-pack-detail-body [data-slot="button"] must not sit inside @layer components',
+  );
+  assert.doesNotMatch(
+    authoredComponents.body,
+    /\.dude-import-body\s+\[data-slot="button"\]/,
+    '.dude-import-body [data-slot="button"] must not sit inside @layer components',
+  );
+  const detailBtnRule = /\.dude-pack-detail-body\s+\[data-slot="button"\]\s*\{([^}]*)\}/.exec(authoredUnlayered);
+  assert.ok(detailBtnRule, 'unlayered .dude-pack-detail-body [data-slot="button"] rule exists');
+  for (const decl of [
+    /max-width:\s*100%/,
+    /min-width:\s*0/,
+    /text-align:\s*start/,
+    /white-space:\s*normal/,
+    /overflow-wrap:\s*anywhere/,
+  ]) {
+    assert.match(detailBtnRule[1], decl, `.dude-pack-detail-body [data-slot="button"] matches ${decl}`);
+  }
+  const importBtnRule = /\.dude-import-body\s+\[data-slot="button"\]\s*\{([^}]*)\}/.exec(authoredUnlayered);
+  assert.ok(importBtnRule, 'unlayered .dude-import-body [data-slot="button"] rule exists');
+  for (const decl of [
+    /max-width:\s*100%/,
+    /min-width:\s*0/,
+    /white-space:\s*normal/,
+    /overflow-wrap:\s*anywhere/,
+  ]) {
+    assert.match(importBtnRule[1], decl, `.dude-import-body [data-slot="button"] matches ${decl}`);
+  }
+
+  // Compiled app.css: both button wrapping rules sit outside @layer components and after @layer utilities.
+  const compiledComponents = layerBlock(cssBundle, 'components');
+  const compiledUtilities = layerBlock(cssBundle, 'utilities');
+  const compiledUnlayered = cssBundle.slice(compiledUtilities.end + 1);
+  assert.doesNotMatch(compiledComponents.body, /\.dude-pack-detail-body\s+\[data-slot=button\]/);
+  assert.doesNotMatch(compiledComponents.body, /\.dude-import-body\s+\[data-slot=button\]/);
+  assert.match(
+    compiledUnlayered,
+    /\.dude-pack-detail-body \[data-slot=button\]\{[^{}]*white-space:normal[^{}]*\}/,
+    'compiled app.css emits unlayered .dude-pack-detail-body [data-slot=button] with white-space:normal',
+  );
+  assert.match(
+    compiledUnlayered,
+    /\.dude-import-body \[data-slot=button\]\{[^{}]*white-space:normal[^{}]*\}/,
+    'compiled app.css emits unlayered .dude-import-body [data-slot=button] with white-space:normal',
+  );
+
+  // All three dialog tab-trap helpers exclude disabled / aria-disabled Base UI buttons and guard empty stops.
+  for (const [relative, fnName] of [
+    ['src/extensions/dude/frontend/bundle-upgrade.jsx', 'trapTab'],
+    ['src/extensions/dude/frontend/settings.jsx', 'trapTab'],
+    ['src/extensions/dude/frontend/pack-sources.jsx', 'trapFocus'],
+  ]) {
+    const source = read(relative);
+    const fnMatch = new RegExp(`function ${fnName}\\(event, dialog\\)\\s*\\{([\\s\\S]*?)\\n\\}`).exec(source);
+    assert.ok(fnMatch, `${relative} defines ${fnName}(event, dialog)`);
+    const body = fnMatch[1];
+    assert.match(
+      body,
+      /\[tabindex="0"\]:not\(:disabled\):not\(\[aria-disabled="true"\]\)/,
+      `${relative} ${fnName} excludes :disabled and aria-disabled="true" from [tabindex="0"]`,
+    );
+    assert.doesNotMatch(
+      body,
+      /\[tabindex="0"\](?!:not\(:disabled\):not\(\[aria-disabled="true"\]\))/,
+      `${relative} ${fnName} does not match bare [tabindex="0"]`,
+    );
+    assert.match(
+      body,
+      /\.filter\(node => !node\.disabled && node\.getAttribute\('aria-disabled'\) !== 'true' && node\.getClientRects\(\)\.length\)/,
+      `${relative} ${fnName} filters disabled and aria-disabled="true" nodes`,
+    );
+    assert.match(
+      body,
+      /if \(!stops\.length\) \{ event\.preventDefault\(\); return; \}/,
+      `${relative} ${fnName} guards empty stops`,
+    );
+    assert.match(
+      body,
+      /if \(!stops\.includes\(document\.activeElement\)\) \{ event\.preventDefault\(\); \(event\.shiftKey \? last : first\)\.focus\(\); \}/,
+      `${relative} ${fnName} wraps cleanly when focus is outside stops`,
+    );
   }
 });
 
