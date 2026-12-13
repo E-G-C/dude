@@ -1,8 +1,10 @@
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
-import { AnnounceProvider, Button, Link, MessageBar, MessageBarBody, MessageBarTitle, Spinner } from '@fluentui/react-components';
-import { CheckmarkCircleFilled, Open16Regular } from '@fluentui/react-icons';
+import { CheckCircle2, ExternalLink } from 'lucide-react';
+import { Button } from './components/ui/button.jsx';
+import { LiveAnnouncerProvider } from './components/ui/live-announcer.jsx';
+import { Notice } from './components/ui/notice.jsx';
+import { Spinner } from './components/ui/spinner.jsx';
 import { checkedTime } from './about.jsx';
-import { mergeClasses, useCanvasStyles } from './styles.js';
 
 /*
  * Settings > Accounts (089): the session's optional GitHub sign-in, in the
@@ -37,7 +39,7 @@ const SIGN_IN_OUTCOMES = {
   failed: { intent: 'error', title: "Sign-in didn't finish",
     text: () => `GitHub's answer couldn't be used, so Dude kept no access. ${STILL_OUT} Choose Sign in to try again.` },
   signed_out: { intent: 'info', title: 'Signed out', text: () => <>Dude forgot the access, and pack reads are anonymous again. GitHub keeps the
-    authorization until you revoke it in GitHub&apos;s Applications settings at <GitHubLink url={GITHUB_APPS} data-github-revoke />, under
+    authorization until you revoke it in GitHub&apos;s Applications settings at <GitHubLink url={GITHUB_APPS} data-github-revoke="" />, under
     Authorized OAuth Apps.</> },
   rejected: { intent: 'warning', title: 'Signed out: GitHub rejected the access',
     text: () => 'GitHub no longer accepts the access Dude was using, for example because it was revoked on GitHub. Dude forgot it, so pack reads are anonymous again.' },
@@ -56,7 +58,7 @@ const SIGN_IN_SAID = {
 /** What a sign-in state shows, as one comparable value. */
 const sessionKey = view => [view.state, view.outcome, view.userCode, view.login].join('|');
 // The outcome bar's words are announced from the shell (see githubSessionSaid), not again as it mounts.
-const SILENT = { announce: () => {} };
+const SILENT = Object.freeze({ announce: () => {} });
 
 /**
  * What a change of the session's GitHub sign-in says, or null. The shell
@@ -79,23 +81,20 @@ export function githubSessionSaid(before, after, acted) {
 /**
  * A fixed GitHub page in a new tab, as About's repository link: its address is
  * the visible, selectable text. Each line of it is a target at least 24px tall
- * while the focus ring stays on the text, and pressed keeps the hover color
- * (see `paddedLink` in styles.js).
+ * while the focus ring stays on the text (see `.dude-padded-link` in styles.css).
  */
 function GitHubLink({ url, ...rest }) {
-  const s = useCanvasStyles();
   const parts = url.replace(/^https:\/\//, '').split(/(?<=\/)/), last = parts.pop();
-  return <Link inline href={url} target="_blank" rel="noopener noreferrer" className={mergeClasses(s.aboutLink, s.paddedLink)}
+  return <a href={url} target="_blank" rel="noopener noreferrer" className="dude-link dude-padded-link"
     aria-label={`${url} (opens in a new tab)`} {...rest}>
-    <span className={s.paddedLinkTarget}>https://{parts.map((part, index) => <React.Fragment key={index}><wbr />{part}</React.Fragment>)}<wbr />
-      <span className={s.githubLinkTail}>{last}<Open16Regular className={s.aboutLinkIcon} aria-hidden="true" /></span></span>
-  </Link>;
+    <span className="dude-padded-link-target">https://{parts.map((part, index) => <React.Fragment key={index}><wbr />{part}</React.Fragment>)}<wbr />
+      <span className="dude-github-link-tail">{last}<ExternalLink className="dude-link-icon size-4" aria-hidden="true" /></span></span>
+  </a>;
 }
 
 function Progress({ children }) {
-  const s = useCanvasStyles();
-  return <div className={s.githubProgress} data-github-progress>
-    <Spinner size="extra-tiny" className={s.githubSpinner} aria-hidden="true" /><span>{children}</span></div>;
+  return <div className="dude-github-progress" data-github-progress="">
+    <Spinner size="sm" className="shrink-0 mt-0.5" aria-hidden="true" /><span>{children}</span></div>;
 }
 
 /**
@@ -111,7 +110,7 @@ function Progress({ children }) {
  * once GitHub approves, its result takes focus. Nothing here reads packs.
  */
 function GitHubSignIn({ view, acted, onAction }) {
-  const s = useCanvasStyles(), ids = useId();
+  const ids = useId();
   const section = useRef(null), action = useRef(null), bar = useRef(null), account = useRef(null);
   // Focus is in the section, or was until rendering removed the control that had it.
   const inside = useRef(false);
@@ -129,7 +128,7 @@ function GitHubSignIn({ view, acted, onAction }) {
   const outcome = view.state === 'signed_out' ? SIGN_IN_OUTCOMES[view.outcome] : null;
   const [label, op] = view.state === 'signed_out' ? ['Sign in', 'start'] : view.state === 'signed_in' ? ['Sign out', 'sign-out'] : ['Cancel', 'cancel'];
   const why = SIGN_IN_WHY.map(text => <p key={text}>{text}</p>);
-  return <section ref={section} className={s.githubSignIn} aria-labelledby={`${ids}-title`} data-github-signin={view.state}
+  return <section ref={section} className="dude-github-sign-in" aria-labelledby={`${ids}-title`} data-github-signin={view.state}
     onFocus={() => { inside.current = true; }}
     onBlur={event => {
       if (event.currentTarget.contains(event.relatedTarget)) return;
@@ -141,35 +140,33 @@ function GitHubSignIn({ view, acted, onAction }) {
       const node = event.target;
       queueMicrotask(() => { if (node.isConnected) inside.current = false; });
     }}>
-    <h2 id={`${ids}-title`} className={s.githubSignInTitle}>GitHub sign-in</h2>
-    {outcome && <AnnounceProvider value={SILENT}>
-      <MessageBar ref={bar} tabIndex={-1} intent={outcome.intent} layout="multiline" className={mergeClasses(s.notice, s.narrowBar, s.githubOutcome)}
+    <h2 id={`${ids}-title`} className="dude-pack-metadata-heading">GitHub sign-in</h2>
+    {outcome && <LiveAnnouncerProvider value={SILENT}>
+      <Notice focusRef={bar} role="group" intent={outcome.intent} narrow className="self-stretch"
+        title={outcome.title} titleId={`${ids}-outcome`}
         aria-labelledby={`${ids}-outcome`} aria-describedby={`${ids}-outcome-text`} data-github-outcome={view.outcome}>
-        <MessageBarBody>
-          <MessageBarTitle id={`${ids}-outcome`}>{outcome.title}</MessageBarTitle>
-          <div id={`${ids}-outcome-text`}>{outcome.text()}</div>
-        </MessageBarBody>
-      </MessageBar>
-    </AnnounceProvider>}
-    <div className={s.githubSignInBody} data-github-body>
+        <div id={`${ids}-outcome-text`}>{outcome.text()}</div>
+      </Notice>
+    </LiveAnnouncerProvider>}
+    <div className="dude-github-sign-in-body" data-github-body="">
       {view.state === 'signed_out' && why}
       {view.state === 'requesting' && <>{why}<Progress>Getting a code from GitHub...</Progress></>}
       {view.state === 'waiting' && <>
-        <p>Go to <GitHubLink url={GITHUB_DEVICE} data-github-device /> and enter this code:</p>
-        <p className={s.githubCode} data-github-code>{view.userCode}</p>
-        <p>It expires at <time dateTime={view.expiresAt} data-github-expiry>{checkedTime(view.expiresAt)}</time>. Approving gives Dude
+        <p>Go to <GitHubLink url={GITHUB_DEVICE} data-github-device="" /> and enter this code:</p>
+        <p className="dude-github-code" data-github-code="">{view.userCode}</p>
+        <p>It expires at <time dateTime={view.expiresAt} data-github-expiry="">{checkedTime(view.expiresAt)}</time>. Approving gives Dude
           read-only access to public information.</p>
         <Progress>Waiting for your approval on GitHub. This updates on its own a few seconds after you approve.</Progress>
       </>}
       {view.state === 'signed_in' && <>
-        <p ref={account} tabIndex={-1} className={s.githubAccount} data-github-account>
-          <CheckmarkCircleFilled className={s.githubAccountGlyph} aria-hidden="true" /><span>Signed in as @{view.login}</span></p>
+        <p ref={account} tabIndex={-1} className="dude-github-account" data-github-account="">
+          <CheckCircle2 className="dude-github-account-glyph" aria-hidden="true" /><span>Signed in as @{view.login}</span></p>
         <p>Pack reads from GitHub use this account&apos;s allowance until this session ends.</p>
         <p>Sign out makes Dude forget this access. GitHub keeps the authorization until you revoke it in GitHub&apos;s Applications
-          settings at <GitHubLink url={GITHUB_APPS} data-github-revoke />, under Authorized OAuth Apps.</p>
+          settings at <GitHubLink url={GITHUB_APPS} data-github-revoke="" />, under Authorized OAuth Apps.</p>
       </>}
     </div>
-    <div className={s.githubSignInActions}>
+    <div className="dude-github-sign-in-actions">
       <Button ref={action} aria-label={op === 'cancel' ? 'Cancel sign-in' : undefined} data-github-action={op}
         onClick={() => onAction(op)}>{label}</Button>
     </div>
@@ -185,7 +182,7 @@ function GitHubSignIn({ view, acted, onAction }) {
  * while it has something to scroll.
  */
 export function AccountsPanel({ id, labelledBy, shown, data }) {
-  const s = useCanvasStyles(), ids = useId(), panel = useRef(null);
+  const ids = useId(), panel = useRef(null);
   const [scrolls, setScrolls] = useState(false);
   useLayoutEffect(() => {
     const node = panel.current;
@@ -198,12 +195,12 @@ export function AccountsPanel({ id, labelledBy, shown, data }) {
   }, [shown]);
   const view = data.githubSession;
   return <div ref={panel} role="tabpanel" id={id} aria-labelledby={labelledBy} hidden={!shown}
-    tabIndex={shown && scrolls ? 0 : undefined} className={s.aboutPanel} data-accounts-panel>
-    {shown && <div className={mergeClasses(s.aboutBody, s.accountsBody)}>
+    tabIndex={shown && scrolls ? 0 : undefined} className="dude-about-panel" data-accounts-panel="">
+    {shown && <div className="dude-about-body dude-accounts-body">
       {view ? <GitHubSignIn view={view} acted={data.githubActed} onAction={data.githubAction} />
-        : <section className={s.githubSignIn} aria-labelledby={`${ids}-title`} aria-busy="true" data-github-signin="unknown">
-          <h2 id={`${ids}-title`} className={s.githubSignInTitle}>GitHub sign-in</h2>
-          <Spinner size="extra-tiny" label="Reading…" className={s.appearancePending} />
+        : <section className="dude-github-sign-in" aria-labelledby={`${ids}-title`} aria-busy="true" data-github-signin="unknown">
+          <h2 id={`${ids}-title`} className="dude-pack-metadata-heading">GitHub sign-in</h2>
+          <Spinner size="xs" label="Reading…" className="dude-appearance-pending" />
         </section>}
     </div>}
   </div>;

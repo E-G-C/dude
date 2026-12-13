@@ -278,13 +278,14 @@ const DEVELOPMENT_ABOUT = Object.freeze({
   rows: installedAboutRows('Development (main), based on v1.3.0', 'Development (main)'),
   footer: 'About · Development (main), based on v1.3.0',
 });
-const SOURCE_APP_SHA256 = 'd32c5722c089e711455fcf83d9373a4a4f30ebf9c39492d662af53570d8bf778';
+const SOURCE_CSS_SHA256 = '6e008f65e300d1e15f3f7469f961879504470d9acf9cd6b44b0a370f9947645f';
+const SOURCE_APP_SHA256 = '9ea1606d38ac2aeebb0a1e431ed0a5f492ed961435acc473790a5318484b87fb';
 const TASKS_PATH = path.posix.join(path.posix.dirname(SPEC_PATH), 'tasks.md');
 const DONE_IDEA_PATH = '.dude/ideas/052-dude-canvas-ui.md';
 const DONE_SPEC_PATH = '.dude/specs/052-dude-canvas-ui/spec.md';
 const MIXED_IDEA_PATH = '.dude/ideas/061-installed-controlled-tasks.md';
 const MIXED_SPEC_PATH = '.dude/specs/061-installed-controlled-tasks/spec.md';
-const SOURCE_LEGAL_SHA256 = '364e4d11b6c97b1e9a1501b2f2981fe6085a91035951dbb84af216ddba122a11';
+const SOURCE_LEGAL_SHA256 = 'e549bc9be0755020be9ffc9affab1d615984114cd96a37c6641e02313777f535';
 /**
  * The Review gesture behavior lives in these static modules, not in the bundled
  * frontend, so the frontend hash alone cannot show which engine an installed
@@ -3295,7 +3296,7 @@ function field(label) {
 
 /** @param {Cdp} page */
 async function openReviewDetails(page) {
-  const surface = `document.querySelector('.fui-PopoverSurface[aria-label="Notes and more"]')`;
+  const surface = `document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]:not([data-closed])')`;
   if (!await evaluate(page, `Boolean(${surface}?.getClientRects().length)`)) {
     await click(page, button('Notes and more'));
   }
@@ -3310,7 +3311,7 @@ async function openReviewDetails(page) {
  */
 async function closeReviewDetails(page) {
   const snapshot = () => evaluate(page, `(() => {
-    const surface = document.querySelector('.fui-PopoverSurface[aria-label="Notes and more"]');
+    const surface = document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]:not([data-closed])');
     const select = document.querySelector('[data-review-tools] [aria-label="Select (V)"]');
     const rect = select?.getBoundingClientRect();
     const hit = rect && document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
@@ -3419,10 +3420,10 @@ async function installedViewport(page, width, theme, height = 900, deviceScaleFa
   await page.send('Emulation.setEmulatedMedia', {
     features: [{ name: 'prefers-color-scheme', value: theme }],
   });
-  if (await evaluate(page, `Boolean(document.querySelector('.fui-FluentProvider'))`)) {
+  if (await evaluate(page, `Boolean(document.querySelector('[data-dude-canvas-root]'))`)) {
     const expected = theme === 'dark' ? '#ffffff' : '#201f1e';
-    const current = await evaluate(page, `getComputedStyle(document.querySelector('.fui-FluentProvider'))
-      .getPropertyValue('--colorNeutralForeground1').trim().toLowerCase()`);
+    const current = await evaluate(page, `getComputedStyle(document.querySelector('[data-dude-canvas-root]'))
+      .getPropertyValue('--dude-fg-default').trim().toLowerCase()`);
     if (current !== expected) {
       await evaluate(page, `fetch('/api/canvas-preferences', {
         method: 'POST',
@@ -3430,8 +3431,8 @@ async function installedViewport(page, width, theme, height = 900, deviceScaleFa
         body: JSON.stringify({ mode: 'system' }),
       }).then(() => { window.dispatchEvent(new Event('focus')); return true; })`);
     }
-    await until(() => evaluate(page, `getComputedStyle(document.querySelector('.fui-FluentProvider'))
-      .getPropertyValue('--colorNeutralForeground1').trim().toLowerCase() === ${JSON.stringify(expected)}`),
+    await until(() => evaluate(page, `getComputedStyle(document.querySelector('[data-dude-canvas-root]'))
+      .getPropertyValue('--dude-fg-default').trim().toLowerCase() === ${JSON.stringify(expected)}`),
     `installed ${width}px ${theme} theme`);
   }
   await until(() => evaluate(page, `innerWidth === ${width}
@@ -3480,7 +3481,7 @@ async function auditInstalledWorkspace(page, name, expectedAxNames = []) {
       'button:not(:disabled):not([aria-disabled="true"]),'
       + 'input:not(:disabled),textarea:not(:disabled),'
       + '[role=tab],[data-work-path],[data-task-key],[data-task-filter]'
-    )].filter((node) => node.getClientRects().length).map((node) => {
+    )].filter((node) => node.getClientRects().length && !node.closest('[hidden], [aria-hidden="true"]')).map((node) => {
       const rect = node.getBoundingClientRect();
       return {
         name: node.getAttribute('aria-label') || node.textContent.trim().slice(0, 120)
@@ -3491,7 +3492,7 @@ async function auditInstalledWorkspace(page, name, expectedAxNames = []) {
         height: rect.height,
       };
     });
-    const frame = document.querySelector('.fui-FluentProvider > div')?.getBoundingClientRect();
+    const frame = document.querySelector('[data-dude-canvas-root]')?.getBoundingClientRect();
     return {
       innerWidth,
       clientWidth,
@@ -4012,14 +4013,14 @@ async function auditWorkspace(page, name) {
     const rect = node => node?.getBoundingClientRect().toJSON() ?? null;
     return {width:innerWidth,clientWidth:document.documentElement.clientWidth,
       scrollWidth:document.documentElement.scrollWidth,bodyWidth:document.body.scrollWidth,
-      frame:rect(document.querySelector('.fui-FluentProvider > div')),
+      frame:rect(document.querySelector('[data-dude-canvas-root]')),
       rail:rect(document.querySelector('[data-navigation-pane]')),
       detail:rect(document.querySelector('[data-task-detail]')),
       dock:rect(document.querySelector('[data-task-detail]')?.closest('aside')),
       active:document.activeElement?.getAttribute('data-task-detail')
         || document.activeElement?.getAttribute('aria-label') || document.activeElement?.tagName,
       controls:[...document.querySelectorAll('button,input,textarea,[role=combobox],[role=radio],[data-work-path]')]
-        .filter(node => node.getClientRects().length).map(node => ({
+        .filter(node => node.getClientRects().length && !node.closest('[hidden], [aria-hidden="true"]')).map(node => ({
           name:node.getAttribute('aria-label') || node.textContent.trim().slice(0,100) || node.tagName,
           ...rect(node),
         }))};
@@ -5453,7 +5454,9 @@ async function returnInstalledPacks(page) {
 async function servedIdentity(canvasUrl) {
   const served = {};
   for (const [route, expected] of [
+    ['/assets/app.css', SOURCE_CSS_SHA256],
     ['/assets/app.js', SOURCE_APP_SHA256],
+    ['/assets/app.js.LEGAL.txt', SOURCE_LEGAL_SHA256],
     ...Object.entries(SOURCE_REVIEW_MODULES).map(([relative, expected]) => (
       [`/${relative.slice('ui/'.length)}`, expected]
     )),
@@ -5491,6 +5494,7 @@ function installedParity(root) {
     'lib/review/data.mjs',
     'lib/review/png.mjs',
     'ui/index.html',
+    'ui/assets/app.css',
     'ui/assets/app.js',
     'ui/assets/app.js.LEGAL.txt',
     'ui/review/engine.mjs',
@@ -5510,6 +5514,7 @@ function installedParity(root) {
     assert.equal(installed.equals(authored), true, `installed runtime drift: ${relative}`);
     pairs[relative] = sha256(installed);
   }
+  assert.equal(pairs['ui/assets/app.css'], SOURCE_CSS_SHA256);
   assert.equal(pairs['ui/assets/app.js'], SOURCE_APP_SHA256);
   assert.equal(pairs['ui/assets/app.js.LEGAL.txt'], SOURCE_LEGAL_SHA256);
   for (const [relative, expected] of Object.entries(SOURCE_REVIEW_MODULES)) {
@@ -5858,7 +5863,7 @@ function importStatusView(page) {
     const label = row => row.querySelector('dt').textContent;
     return {
       phase: bar?.getAttribute('data-import-phase') ?? null,
-      title: bar?.querySelector('.fui-MessageBarTitle')?.textContent ?? null,
+      title: bar?.querySelector('[data-dude-notice-title]')?.textContent ?? null,
       text: bar?.querySelector('[role="status"]')?.innerText.replace(/\\s+/g, ' ').trim() ?? null,
       focused: Boolean(bar) && document.activeElement === bar,
       sheet: Object.fromEntries(rows.map(row => [label(row), row.querySelector('dd').innerText.replace(/\\s+/g, ' ').trim()])),
@@ -5919,13 +5924,13 @@ function projectDetailView(page) {
     const rect = row?.getBoundingClientRect(), view = scroller?.getBoundingClientRect();
     return {
       heading: dialog.querySelector('h2')?.textContent,
-      scope: text(dialog.querySelector('header .fui-Text')),
+      scope: text(dialog.querySelector('header .dude-eyebrow')),
       description: body.querySelector('[data-pack-description]')?.textContent,
       readOnly: body.querySelector('[data-pack-readonly]')?.textContent,
       facts,
       filesSummary: files ? text(files.querySelector('summary')) : null,
       files: files ? [...files.querySelectorAll('li code')].map(code => code.textContent) : [],
-      caveat: [...body.querySelectorAll('.fui-Text')].some(node => text(node) === ${JSON.stringify(IMPORT_NEW_SESSION)}),
+      caveat: [...body.querySelectorAll('p, span')].some(node => text(node) === ${JSON.stringify(IMPORT_NEW_SESSION)}),
       operations: body.querySelectorAll('[data-pack-operation]').length,
       links: body.querySelectorAll('a, [href]').length,
       close: dialog.querySelector('header button')?.getAttribute('aria-label') ?? null,
@@ -5987,7 +5992,7 @@ function sourceDetailView(page) {
     return {
       key: dialog.getAttribute('data-pack-detail'),
       heading: dialog.querySelector('h2')?.textContent,
-      scope: text(dialog.querySelector('header .fui-Text')),
+      scope: text(dialog.querySelector('header .dude-eyebrow')),
       notice: text(body.querySelector('[data-source-notice]')),
       description: text(body.querySelector('[data-source-description]')),
       show: { disabled: body.querySelector('[data-source-show]')?.disabled ?? null },
@@ -7656,7 +7661,12 @@ async function driveReviewRound(
     await until(() => evaluate(page, `(() => {
       const ids = (${button('Save markup')}?.getAttribute('aria-describedby') || '')
         .split(/\\s+/).filter(Boolean);
-      return ids.length > 0 && ids.every(id => !document.getElementById(id)?.getClientRects().length);
+      return ids.length > 0
+        && ids.every(id => {
+          const tip = document.getElementById(id);
+          return !tip || tip.classList.contains('dude-visually-hidden') || !tip.getClientRects().length;
+        })
+        && [...document.querySelectorAll('[role="tooltip"]')].every(tip => !tip.getClientRects().length);
     })()`), `installed Review ${version} Save markup tip closed`);
   }
   const detailsDismissal = await closeReviewDetails(page);
@@ -7742,13 +7752,13 @@ async function driveApproval(page, expectedBrowsingNumber = null) {
       ?.innerText.includes(${JSON.stringify(SPEC_PATH)})`), true,
     'installed approval names its actual request scope');
   }
-  assert.equal(await evaluate(page, `${field('I approve the exact revision I reviewed.')}.checked`), false);
+  assert.equal(await evaluate(page, `${field('I approve the exact revision I reviewed.')}.getAttribute('aria-checked') === 'true'`), false);
   assert.equal(await evaluate(page, `${button('Approve this revision')}.disabled`), true);
   await click(page, button('Open Review'));
   await until(() => evaluate(page, `!document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`),
     'installed revision C viewed', 45_000);
   await click(page, button('Back'));
-  assert.equal(await evaluate(page, `${field('I approve the exact revision I reviewed.')}.checked`), false);
+  assert.equal(await evaluate(page, `${field('I approve the exact revision I reviewed.')}.getAttribute('aria-checked') === 'true'`), false);
   await click(page, field('I approve the exact revision I reviewed.'));
   await click(page, button('Approve this revision'));
   await visible(page, 'Awaiting acknowledgment');
@@ -7793,7 +7803,7 @@ const UPGRADE_REPLACED = Object.freeze([
 ]);
 /** Every interface asset an old server serves until its write gate closes. */
 const UPGRADE_ASSET_ROUTES = Object.freeze([
-  '/assets/app.js', '/assets/app.js.LEGAL.txt', '/review/engine.mjs', '/review/geometry.mjs',
+  '/assets/app.css', '/assets/app.js', '/assets/app.js.LEGAL.txt', '/review/engine.mjs', '/review/geometry.mjs',
   '/review/shapes.mjs', '/review/inspector.mjs', '/review/panel.mjs', '/review/capture.mjs',
   '/review/bridge.mjs', '/review/styles.css', '/review/NOTICE.txt',
 ]);
@@ -8453,8 +8463,8 @@ function upgradeDialog(page) {
       version: dialog.querySelector('[data-update-version]')?.textContent.replace(/\\s+/g, ' ').trim() ?? null,
       counts: [...dialog.querySelectorAll('[data-update-counts]')].map((section) => ({ heading: section.querySelector('h3').textContent,
         rows: [...section.querySelectorAll('dt')].map((term) => [term.textContent, term.nextElementSibling.textContent]) })),
-      bars: [...body.querySelectorAll('.fui-MessageBar')].map((bar) => ({ title: bar.querySelector('.fui-MessageBarTitle')?.textContent,
-        lines: [...bar.querySelectorAll('.fui-MessageBarBody > div > *')].map((line) => line.tagName === 'UL'
+      bars: [...body.querySelectorAll('[data-dude-notice]')].map((bar) => ({ title: bar.querySelector('[data-dude-notice-title]')?.textContent,
+        lines: [...bar.querySelectorAll('[data-dude-notice-body] > div > *')].map((line) => line.tagName === 'UL'
           ? [...line.querySelectorAll('li')].map((item) => item.textContent) : line.textContent) })),
       details: [...body.querySelectorAll('details:not([data-update-files])')].map((node) => ({
         summary: node.querySelector('summary').textContent, text: node.querySelector('p')?.textContent })),
@@ -8886,6 +8896,7 @@ async function runUpgradeSelfUpdate(fixture, page, cliVersions, evidence) {
   });
   const otherPage = await readInertPage(other.url);
   assert.deepEqual([otherPage.status, otherPage.title, otherPage.scripts], [200, page1.title, 0], 'another Canvas of the process is gated too');
+  assert.equal((await fetch(new URL('/assets/app.css', other.url))).status, 404);
   assert.equal((await fetch(new URL('/assets/app.js', other.url))).status, 404);
   await session.host.session.rpc.canvas.close({ instanceId: other.instanceId });
   evidence.gate = { ...gate, inertPage: { ...page1, text: undefined, words: page1.text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() },
@@ -9477,6 +9488,7 @@ try {
     manifest.approvedMockHashes[relative] = actual;
   }
   manifest.source = {
+    css: { bytes: sourceBytes('src/extensions/dude/ui/assets/app.css').length, sha256: SOURCE_CSS_SHA256 },
     app: { bytes: sourceBytes('src/extensions/dude/ui/assets/app.js').length, sha256: SOURCE_APP_SHA256 },
     about: sha256(sourceBytes('src/extensions/dude/lib/about.mjs')),
     legal: {

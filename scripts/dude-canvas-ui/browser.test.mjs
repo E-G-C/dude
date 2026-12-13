@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import childProcess, { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
+import { deflateSync } from 'node:zlib';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,8 +23,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
 const BROWSER = process.env.DUDE_CANVAS_BROWSER ?? '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 const REQUIRED = process.env.DUDE_CANVAS_BROWSER_REQUIRED === '1';
-const FLUENT_PACKAGE_ROOT = path.join(HERE, 'node_modules', '@fluentui', 'react-components');
-const FLUENT_PACKAGE_JSON = path.join(FLUENT_PACKAGE_ROOT, 'package.json');
+const CANVAS_UI_PACKAGE_ROOT = path.join(HERE, 'node_modules', '@base-ui', 'react');
+const CANVAS_UI_PACKAGE_JSON = path.join(CANVAS_UI_PACKAGE_ROOT, 'package.json');
 /*
  * 085 App theme: every Canvas server here serves `/` with the one Canvas
  * preference, read from this owned, project-relative home, never the real
@@ -46,7 +47,7 @@ const ACTION_REFRESH = Object.freeze({
 
 /** @param {string} color */
 function cssRgb(color) {
-  assert.match(color, /^#[\da-f]{6}$/i, `expected an opaque Fluent token, got ${color}`);
+  assert.match(color, /^#[\da-f]{6}$/i, `expected an opaque hex token, got ${color}`);
   return `rgb(${Number.parseInt(color.slice(1, 3), 16)}, ${Number.parseInt(color.slice(3, 5), 16)}, ${Number.parseInt(color.slice(5, 7), 16)})`;
 }
 
@@ -214,6 +215,137 @@ function completeProjection(options = {}) {
 }
 
 /**
+ * Build a self-contained deterministic WOFF 1.0 font with a valid glyph at
+ * U+E700 so Review font-loading fixtures stay free of third-party icon fonts.
+ * @returns {Buffer}
+ */
+function createFixtureWoff() {
+  /** @param {number} v */
+  const u16 = (v) => { const b = Buffer.alloc(2); b.writeUInt16BE(v & 0xFFFF); return b; };
+  /** @param {number} v */
+  const i16 = (v) => { const b = Buffer.alloc(2); b.writeInt16BE(v); return b; };
+  /** @param {number} v */
+  const u32 = (v) => { const b = Buffer.alloc(4); b.writeUInt32BE(v >>> 0); return b; };
+  /** @param {Buffer} b */
+  const pad4 = (b) => (b.length % 4 ? Buffer.concat([b, Buffer.alloc(4 - (b.length % 4))]) : b);
+  /** @param {Buffer} b */
+  const checksum = (b) => {
+    const p = pad4(b);
+    let s = 0;
+    for (let i = 0; i < p.length; i += 4) s = (s + p.readUInt32BE(i)) >>> 0;
+    return s;
+  };
+  const squareGlyph = Buffer.concat([
+    i16(1), i16(100), i16(100), i16(700), i16(700),
+    u16(3), u16(0),
+    Buffer.from([0x01, 0x01, 0x01, 0x01]),
+    i16(100), i16(600), i16(0), i16(-600),
+    i16(100), i16(0), i16(600), i16(0),
+  ]);
+  const g0 = pad4(squareGlyph);
+  const g1 = pad4(squareGlyph);
+  const glyf = Buffer.concat([g0, g1]);
+  const loca = Buffer.concat([u16(0), u16(g0.length / 2), u16((g0.length + g1.length) / 2)]);
+  const head = Buffer.alloc(54);
+  head.writeUInt32BE(0x00010000, 0);
+  head.writeUInt32BE(0x00010000, 4);
+  head.writeUInt32BE(0x5F0F3CF5, 12);
+  head.writeUInt16BE(0x000B, 16);
+  head.writeUInt16BE(1000, 18);
+  head.writeInt16BE(100, 36);
+  head.writeInt16BE(100, 38);
+  head.writeInt16BE(700, 40);
+  head.writeInt16BE(700, 42);
+  head.writeUInt16BE(8, 46);
+  head.writeInt16BE(2, 48);
+  head.writeInt16BE(0, 50);
+  const hhea = Buffer.alloc(36);
+  hhea.writeUInt32BE(0x00010000, 0);
+  hhea.writeInt16BE(800, 4);
+  hhea.writeInt16BE(-200, 6);
+  hhea.writeUInt16BE(800, 10);
+  hhea.writeInt16BE(100, 12);
+  hhea.writeInt16BE(100, 14);
+  hhea.writeInt16BE(700, 16);
+  hhea.writeInt16BE(1, 18);
+  hhea.writeUInt16BE(2, 34);
+  const hmtx = Buffer.concat([u16(800), i16(100), u16(800), i16(100)]);
+  const maxp = Buffer.alloc(32);
+  maxp.writeUInt32BE(0x00010000, 0);
+  maxp.writeUInt16BE(2, 4);
+  maxp.writeUInt16BE(4, 6);
+  maxp.writeUInt16BE(1, 8);
+  maxp.writeUInt16BE(2, 16);
+  const cmapFmt4 = Buffer.concat([
+    u16(4), u16(32), u16(0),
+    u16(4), u16(4), u16(1), u16(0),
+    u16(0xE700), u16(0xFFFF),
+    u16(0),
+    u16(0xE700), u16(0xFFFF),
+    u16((1 - 0xE700) & 0xFFFF), u16(1),
+    u16(0), u16(0),
+  ]);
+  const cmap = Buffer.concat([u16(0), u16(1), u16(3), u16(1), u32(12), cmapFmt4]);
+  const os2 = Buffer.alloc(78);
+  os2.writeUInt16BE(1, 0);
+  os2.writeInt16BE(800, 2);
+  os2.writeUInt16BE(400, 4);
+  os2.writeUInt16BE(5, 6);
+  os2.writeUInt16BE(0x0040, 62);
+  os2.writeUInt16BE(0xE700, 64);
+  os2.writeUInt16BE(0xE700, 66);
+  os2.writeInt16BE(800, 68);
+  os2.writeInt16BE(-200, 70);
+  os2.writeUInt16BE(800, 74);
+  os2.writeUInt16BE(200, 76);
+  const nameStr = Buffer.from('T010 Fixture', 'utf16le').swap16();
+  const nameRecs = [1, 2, 4, 6].map((nameID) => Buffer.concat([
+    u16(3), u16(1), u16(0x0409), u16(nameID), u16(nameStr.length), u16(0),
+  ]));
+  const name = Buffer.concat([u16(0), u16(nameRecs.length), u16(6 + nameRecs.length * 12), ...nameRecs, nameStr]);
+  const post = Buffer.alloc(32);
+  post.writeUInt32BE(0x00030000, 0);
+  /** @type {Array<[string, Buffer]>} */
+  const tables = [
+    ['OS/2', os2], ['cmap', cmap], ['glyf', glyf], ['head', head], ['hhea', hhea],
+    ['hmtx', hmtx], ['loca', loca], ['maxp', maxp], ['name', name], ['post', post],
+  ];
+  tables.sort((a, b) => a[0].localeCompare(b[0]));
+  const sfntHeaderSize = 12 + tables.length * 16;
+  let sfntOffset = sfntHeaderSize;
+  const sfntDir = [];
+  for (const [tag, data] of tables) {
+    sfntDir.push(Buffer.concat([Buffer.from(tag, 'ascii'), u32(checksum(data)), u32(sfntOffset), u32(data.length)]));
+    sfntOffset += pad4(data).length;
+  }
+  const numTables = tables.length;
+  const entrySelector = Math.floor(Math.log2(numTables));
+  const searchRange = (1 << entrySelector) * 16;
+  const sfntHeader = Buffer.concat([u32(0x00010000), u16(numTables), u16(searchRange), u16(entrySelector), u16(numTables * 16 - searchRange)]);
+  const sfntNoAdj = Buffer.concat([sfntHeader, ...sfntDir, ...tables.map(([, d]) => pad4(d))]);
+  head.writeUInt32BE((0xB1B0AFBA - checksum(sfntNoAdj)) >>> 0, 8);
+  const woffHeaderSize = 44 + tables.length * 20;
+  let woffOffset = woffHeaderSize;
+  const woffEntries = [];
+  const woffData = [];
+  for (const [tag, data] of tables) {
+    const deflated = deflateSync(data, { level: 9 });
+    const stored = deflated.length < data.length ? deflated : data;
+    woffEntries.push(Buffer.concat([Buffer.from(tag, 'ascii'), u32(woffOffset), u32(stored.length), u32(data.length), u32(checksum(data))]));
+    const padded = pad4(stored);
+    woffData.push(padded);
+    woffOffset += padded.length;
+  }
+  const woffHeader = Buffer.concat([
+    Buffer.from('wOFF', 'ascii'), u32(0x00010000), u32(woffOffset), u16(tables.length), u16(0),
+    u32(sfntNoAdj.length), u16(1), u16(0), u32(0), u32(0), u32(0), u32(0), u32(0),
+  ]);
+  return Buffer.concat([woffHeader, ...woffEntries, ...woffData]);
+}
+
+const FIXTURE_WOFF_BYTES = createFixtureWoff();
+
+/**
  * Two exactly owned T010 features. One is a stable CSS/SVG/JSON capture target;
  * the other is intentionally transient and attempts an opaque-frame mutation.
  * Every byte lives in a disposable workspace.
@@ -221,17 +353,7 @@ function completeProjection(options = {}) {
 function createReviewWorkspaceFixture() {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-review-fixture-'));
   const root = path.join(directory, 'workspace');
-  const fixtureFontPath = path.join(
-    HERE,
-    'node_modules',
-    '@fluentui',
-    'react-icons',
-    'lib',
-    'utils',
-    'fonts',
-    'FluentSystemIcons-Regular.woff',
-  );
-  assert.equal(fs.existsSync(fixtureFontPath), true, 'required browser fixture has a real local WOFF asset');
+  assert.equal(FIXTURE_WOFF_BYTES.subarray(0, 4).toString('ascii'), 'wOFF', 'required browser fixture has a real local WOFF asset');
   const write = (relative, value) => {
     const absolute = path.join(root, ...relative.split('/'));
     fs.mkdirSync(path.dirname(absolute), { recursive: true });
@@ -298,7 +420,7 @@ function createReviewWorkspaceFixture() {
     'mock.css': stableCss,
     'copy.json': '{"label":"Source-bound JSON asset ✓"}\n',
     'logo.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="12" fill="#ffb900"/><path d="M16 34l10 10 23-25" fill="none" stroke="#102a43" stroke-width="7"/></svg>\n',
-    'fixture.woff': fs.readFileSync(fixtureFontPath),
+    'fixture.woff': FIXTURE_WOFF_BYTES,
   };
 
   function feature(number, slug, html, assets = shared, artifactName = 'mock.html') {
@@ -1333,8 +1455,8 @@ async function prepareT010Baseline(reviewTest) {
         skipOrFail('Global WebSocket is unavailable; use Node 22+ without --no-experimental-websocket for direct CDP coverage.');
         return;
       }
-      if (!fs.existsSync(FLUENT_PACKAGE_ROOT) || !fs.existsSync(FLUENT_PACKAGE_JSON)) {
-        skipOrFail('Scoped Fluent dependencies are absent; run `npm ci --prefix scripts/dude-canvas-ui` to run browser coverage.');
+      if (!fs.existsSync(CANVAS_UI_PACKAGE_ROOT) || !fs.existsSync(CANVAS_UI_PACKAGE_JSON)) {
+        skipOrFail('Scoped Canvas UI dependencies are absent; run `npm ci --prefix scripts/dude-canvas-ui` to run browser coverage.');
         return;
       }
       const artifactParent = path.resolve(process.env.DUDE_CANVAS_ARTIFACTS_DIR ?? os.tmpdir());
@@ -1382,12 +1504,13 @@ const T010_REVIEW_SOURCES = Object.freeze([
         'scripts/dude-canvas-ui/browser.test.mjs',
         'src/extensions/dude/frontend/app.jsx',
         'src/extensions/dude/frontend/review.jsx',
-        'src/extensions/dude/frontend/styles.js',
+        'src/extensions/dude/frontend/styles.css',
         'src/extensions/dude/lib/canvas-server.mjs',
         'src/extensions/dude/lib/review.mjs',
         'src/extensions/dude/lib/review/browser.mjs',
         'src/extensions/dude/lib/review/data.mjs',
         'src/extensions/dude/lib/review/png.mjs',
+        'src/extensions/dude/ui/assets/app.css',
         'src/extensions/dude/ui/review/engine.mjs',
         'src/extensions/dude/ui/review/inspector.mjs',
         'src/extensions/dude/ui/review/geometry.mjs',
@@ -1419,8 +1542,8 @@ function t010BrowserReady(context) {
         if (typeof globalThis.WebSocket !== 'function') {
           return skipOrFail('Global WebSocket is unavailable; use Node 22+ without --no-experimental-websocket for direct CDP coverage.');
         }
-        if (!fs.existsSync(FLUENT_PACKAGE_ROOT) || !fs.existsSync(FLUENT_PACKAGE_JSON)) {
-          return skipOrFail('Scoped Fluent dependencies are absent; run `npm ci --prefix scripts/dude-canvas-ui` to run browser coverage.');
+        if (!fs.existsSync(CANVAS_UI_PACKAGE_ROOT) || !fs.existsSync(CANVAS_UI_PACKAGE_JSON)) {
+          return skipOrFail('Scoped Canvas UI dependencies are absent; run `npm ci --prefix scripts/dude-canvas-ui` to run browser coverage.');
         }
         return true;
       }
@@ -1756,8 +1879,8 @@ async function createT010ReviewHarness(context, options) {
               document.querySelector('[data-t010-regression-host]')?.remove();
               document.documentElement.style.overflow = 'hidden';
               document.body.style.overflow = 'hidden';
-              const fluent = document.querySelector('.fui-FluentProvider');
-              if (!fluent) throw new Error('Current FluentProvider was not mounted');
+              const root = document.querySelector('[data-dude-canvas-root]');
+              if (!root) throw new Error('Current Canvas root was not mounted');
               const host = document.createElement('section');
               host.dataset.t010RegressionHost = 'true';
               host.setAttribute('aria-label', 'T010 focused review regression fixture');
@@ -1766,9 +1889,9 @@ async function createT010ReviewHarness(context, options) {
                 'top:${offscreen ? 'calc(100vh + 64px)' : '-1px'}',
                 'width:calc(100vw + 2px)', 'height:calc(100vh + 2px)',
                 'z-index:2147483640', 'overflow:hidden',
-                'background:var(--colorNeutralBackground1)',
+                'background:var(--dude-bg-surface)',
               ].join(';');
-              fluent.append(host);
+              root.append(host);
               window.__reviewChanges = [];
               window.__reviewMessages = [];
               window.__reviewMessageTimeline = [];
@@ -3493,7 +3616,7 @@ test('T012 anchoring regression: nested-scroll Open comment clips then recovers 
         )));
         assert.equal(
           productAppSha256,
-          'd32c5722c089e711455fcf83d9373a4a4f30ebf9c39492d662af53570d8bf778',
+          '9ea1606d38ac2aeebb0a1e431ed0a5f492ed961435acc473790a5318484b87fb',
           'the exact-source regression executes the current published product UI',
         );
         const exactHarnessOptions = {
@@ -12360,11 +12483,23 @@ test('T002 Settings reads real local and configured-remote pack authorities only
           const selectors = ['header h1', '[data-pack-toolbar] label', '[data-pack-toolbar] [role="combobox"]',
             '[data-pack-toolbar] > button', '[data-pack-row] span', '[data-pack-count]', '[data-pack-page]'];
           const background = node => {
+            const layers = [];
             for (let n = node; n; n = n.parentElement) {
               const color = getComputedStyle(n).backgroundColor;
-              if (color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') return color;
+              const match = color && color.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);
+              if (!match) continue;
+              const alpha = match[4] === undefined ? 1 : Number(match[4]);
+              if (alpha <= 0) continue;
+              layers.push([Number(match[1]), Number(match[2]), Number(match[3]), alpha]);
+              if (alpha >= 1) break;
             }
-            throw new Error('No painted background');
+            if (!layers.length) throw new Error('No painted background');
+            let [r, g, b] = [255, 255, 255];
+            for (let i = layers.length - 1; i >= 0; i--) {
+              const [lr, lg, lb, la] = layers[i];
+              r = lr * la + r * (1 - la); g = lg * la + g * (1 - la); b = lb * la + b * (1 - la);
+            }
+            return 'rgb(' + Math.round(r) + ', ' + Math.round(g) + ', ' + Math.round(b) + ')';
           };
           return selectors.map(selector => { const n = document.querySelector(selector);
             return { selector, color: getComputedStyle(n).color, background: background(n) }; });
@@ -12574,7 +12709,7 @@ test('T002 Settings reads real local and configured-remote pack authorities only
       }
       await viewport(180, 'dark', 450, 2);
       await click('header [aria-label^="Find work"]');
-      assert.equal(await evaluate(page, `Boolean(document.querySelector('.fui-PopoverSurface[aria-label="Find work"]'))`), true,
+      assert.equal(await evaluate(page, `Boolean(document.querySelector('[data-slot="popover-content"][aria-label="Find work"]'))`), true,
         'compact global Find work opens the Find work popover, not pack search');
       await key(page, 'Escape');
       await viewport(1440, 'light');
@@ -12945,7 +13080,7 @@ test('T002 production shell retains the mounted Review frame, markup, and caret 
           await click(`document.querySelector('[aria-label="Box (B)"]')`);
           await click(button('Notes and more'));
           await until(() => evaluate(page, `Boolean(document.querySelector(
-            '.fui-PopoverSurface[aria-label="Notes and more"]'
+            '[data-slot="popover-content"][aria-label="Notes and more"]'
           )?.getClientRects().length)`), 'Review details popover');
           await click(button('Add at center'));
           await until(() => evaluate(page, `Boolean(${button('Comments (1)')})`),
@@ -12955,7 +13090,7 @@ test('T002 production shell retains the mounted Review frame, markup, and caret 
             node.innerText.includes('Source content remains visible beneath annotations.')
             && node.getClientRects().length)`);
           if (!await evaluate(page, `Boolean(document.querySelector(
-            '.fui-PopoverSurface[aria-label="Notes and more"]'
+            '[data-slot="popover-content"][aria-label="Notes and more"]:not([data-closed])'
           )?.getClientRects().length)`)) {
             await click(button('Notes and more'));
           }
@@ -12984,6 +13119,7 @@ test('T002 production shell retains the mounted Review frame, markup, and caret 
             end: ${field('Comment (optional)')}.selectionEnd
           })`), expectedCaret);
           await click(`document.querySelector('[aria-label="Close comments"]')`);
+          await until(() => evaluate(page, `!document.querySelector('[aria-label="Close comments"]')`), 'comments drawer closed');
           await click(button('Save markup'));
           const working = await until(() => {
             const reviews = path.join(
@@ -13684,7 +13820,7 @@ test('074 About: Settings then About shows the recorded development install in a
       && document.querySelectorAll('[data-work-path]').length === 2`), 'ordinary Overview');
     const rail = await evaluate(page, `({
       selected: document.querySelector('nav[aria-label="Canvas"] [aria-selected="true"]')?.id,
-      labels: [...document.querySelectorAll('[id^="dude-tab-"]')].map(node => node.querySelector('.fui-Tab__content > span')?.textContent.trim() || node.textContent.trim()),
+      labels: [...document.querySelectorAll('[id^="dude-tab-"]')].map(node => node.querySelector('.dude-nav-label')?.textContent.trim() || node.textContent.trim()),
     })`);
     assert.equal(rail.selected, 'dude-tab-overview', 'Canvas opens Workbench');
     assert.deepEqual(rail.labels, ['Workbench', 'Inbox', 'New work', 'Specialists', 'Skills', 'Packs', 'Memory', 'Settings'], '089 rail destinations');
@@ -13697,7 +13833,7 @@ test('074 About: Settings then About shows the recorded development install in a
     const packsEntry = await evaluate(page, `({
       heading: document.querySelector('header h1')?.textContent,
       sections: [...document.querySelectorAll('[role="tablist"][aria-label="Settings sections"] [role="tab"]')]
-        .map(node => [node.querySelector('.fui-Tab__content').textContent, node.getAttribute('aria-selected')]),
+        .map(node => [node.querySelector('span:not([data-slot="tab-icon"])').textContent, node.getAttribute('aria-selected')]),
       context: document.querySelector('[data-pack-context][aria-selected="true"]')?.getAttribute('data-pack-context'),
       filter: document.querySelector('[data-pack-toolbar] [role="combobox"]').textContent.trim(),
       page: document.querySelector('[data-pack-page]').textContent,
@@ -14328,18 +14464,17 @@ test('074 About: Settings and About visits keep the mounted Review, its markup, 
     await reviewReady('Review engine ready');
     await click(`document.querySelector('[aria-label="Box (B)"]')`);
     await click(button('Notes and more'));
-    await until(() => evaluate(page, `Boolean(document.querySelector('.fui-PopoverSurface[aria-label="Notes and more"]')
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]')
       ?.getClientRects().length)`), 'Review details popover');
     await click(button('Add at center'));
     await until(() => evaluate(page, `Boolean(${button('Comments (1)')})`), 'one real Review annotation');
-    if (await evaluate(page, `Boolean(document.querySelector('.fui-PopoverSurface[aria-label="Notes and more"]')?.getClientRects().length)`)) {
+    if (await evaluate(page, `Boolean(document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]')?.getClientRects().length)`)) {
       // Clicking Add at center transiently sets state.busy during refreshView(), disabling
-      // that button; if Chromium runs a frame check while it is disabled, focus drops to body
-      // and Fluent's PopoverSurface ignores Escape outside its subtree. Refocus the popover
-      // surface so Escape reliably targets the open popover.
-      await evaluate(page, `document.querySelector('.fui-PopoverSurface[aria-label="Notes and more"]')?.focus({ preventScroll: true })`);
+      // that button; if Chromium runs a frame check while it is disabled, focus drops to body.
+      // Refocus the popover surface so Escape reliably targets the open popover.
+      await evaluate(page, `document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]')?.focus({ preventScroll: true })`);
       await key(page, 'Escape');
-      await until(() => evaluate(page, `!document.querySelector('.fui-PopoverSurface[aria-label="Notes and more"]')?.getClientRects().length`),
+      await until(() => evaluate(page, `!document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]')?.getClientRects().length`),
         'Review details popover closed');
     }
     await click(button('Save markup'));
@@ -14668,8 +14803,8 @@ async function aboutViewport(page, size, theme, product = true) {
       });
       window.dispatchEvent(new Event('focus'));
     })()`);
-    await until(() => evaluate(page, `getComputedStyle(document.querySelector('.fui-FluentProvider'))
-      .getPropertyValue('--colorNeutralForeground1').trim() === ${JSON.stringify(theme === 'dark' ? '#ffffff' : '#201f1e')}`),
+    await until(() => evaluate(page, `getComputedStyle(document.querySelector('[data-dude-canvas-root]'))
+      .getPropertyValue('--dude-fg-default').trim() === ${JSON.stringify(theme === 'dark' ? '#ffffff' : '#201f1e')}`),
     `${theme} host appearance`);
   }
   await settleAboutAnimations(page);
@@ -14678,23 +14813,34 @@ async function aboutViewport(page, size, theme, product = true) {
 /** Computed text and graphic color pairs across the About surface. @param {Cdp} page */
 function aboutColorSamples(page) {
   return evaluate(page, `(() => {
+    const parseRgba = value => {
+      const m = value.match(/[\\d.]+/g)?.map(Number);
+      return m && m.length >= 3 ? [m[0], m[1], m[2], m[3] ?? 1] : [0, 0, 0, 0];
+    };
     const background = node => {
+      const layers = [];
       for (let n = node; n; n = n.parentElement) {
-        const color = getComputedStyle(n).backgroundColor;
-        if (color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') return color;
+        const c = parseRgba(getComputedStyle(n).backgroundColor);
+        if (c[3] > 0) { layers.push(c); if (c[3] >= 1) break; }
       }
-      throw new Error('No painted background');
+      if (!layers.length) throw new Error('No painted background');
+      const rgb = layers.reverse().reduce((under, top) => [
+        top[0] * top[3] + under[0] * (1 - top[3]),
+        top[1] * top[3] + under[1] * (1 - top[3]),
+        top[2] * top[3] + under[2] * (1 - top[3]),
+      ], [255, 255, 255]);
+      return 'rgb(' + rgb.map(Math.round).join(', ') + ')';
     };
     const text = [['title', 'header h1'],
-      ['selected tab', '[data-settings-section][aria-selected="true"] .fui-Tab__content'],
-      ['unselected tab', '[data-settings-section][aria-selected="false"] .fui-Tab__content'],
+      ['selected tab', '[data-settings-section][aria-selected="true"] span:not([data-slot="tab-icon"])'],
+      ['unselected tab', '[data-settings-section][aria-selected="false"] span:not([data-slot="tab-icon"])'],
       ['identity', '[data-about-panel] h2'], ['label', '[data-about-facts] dt'], ['value', '[data-about-facts] dd'],
       ['link', '[data-about-repository]'], ['note', '[data-about-note]'], ['footer', 'footer span']]
       .map(([name, selector]) => { const node = document.querySelector(selector);
         return { name, color: getComputedStyle(node).color, background: background(node), size: getComputedStyle(node).fontSize }; });
     const tab = document.querySelector('[data-settings-section][aria-selected="true"]');
-    const indicator = { name: 'selected tab indicator', color: getComputedStyle(tab, '::after').backgroundColor, background: background(tab) };
-    const icon = { name: 'selected tab icon', color: getComputedStyle(tab.querySelector('.fui-Tab__icon')).color, background: background(tab) };
+    const indicator = { name: 'selected tab indicator', color: getComputedStyle(tab).borderBottomColor, background: background(tab) };
+    const icon = { name: 'selected tab icon', color: getComputedStyle(tab.querySelector('[data-slot="tab-icon"]')).color, background: background(tab) };
     return { text, graphics: [indicator, icon] };
   })()`);
 }
@@ -15760,12 +15906,23 @@ const T073_LONG_TAG = 'a-use-case-name-long-enough-to-need-wrapping-in-a-narrow-
 
 /** Text and graphic colors on the Packs surface, with their painted backgrounds. @param {Awaited<ReturnType<typeof t073Driver>>} p */
 const t073Colors = p => p.q(`(() => {
+  const parseRgba = value => {
+    const m = value.match(/[\\d.]+/g)?.map(Number);
+    return m && m.length >= 3 ? [m[0], m[1], m[2], m[3] ?? 1] : [0, 0, 0, 0];
+  };
   const background = node => {
+    const layers = [];
     for (let n = node; n; n = n.parentElement) {
-      const color = getComputedStyle(n).backgroundColor;
-      if (color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') return color;
+      const c = parseRgba(getComputedStyle(n).backgroundColor);
+      if (c[3] > 0) { layers.push(c); if (c[3] >= 1) break; }
     }
-    throw new Error('No painted background');
+    if (!layers.length) throw new Error('No painted background');
+    const rgb = layers.reverse().reduce((under, top) => [
+      top[0] * top[3] + under[0] * (1 - top[3]),
+      top[1] * top[3] + under[1] * (1 - top[3]),
+      top[2] * top[3] + under[2] * (1 - top[3]),
+    ], [255, 255, 255]);
+    return 'rgb(' + rgb.map(Math.round).join(', ') + ')';
   };
   const view = document.querySelector('[data-pack-view]');
   const label = [...document.querySelectorAll('[data-pack-row] span')].find(node => node.textContent === 'Type' || node.textContent === 'Use cases');
@@ -16286,7 +16443,7 @@ const t080Reader = p => p.q(`(() => {
     readerWide: dialog.scrollWidth > dialog.clientWidth + 1 || body.scrollWidth > body.clientWidth + 1,
     dialogScrolls: dialog.scrollHeight > dialog.clientHeight + 1, bodyScrolls: body.scrollHeight > body.clientHeight + 1,
     headerShown: header.top >= r.top - 0.5 && header.bottom <= r.bottom + 0.5, focused: document.activeElement === body,
-    eyebrow: dialog.querySelector('header .fui-Text').textContent, title: dialog.querySelector('h2').textContent,
+    eyebrow: dialog.querySelector('header .dude-eyebrow').textContent, title: dialog.querySelector('h2').textContent,
     close: dialog.querySelector('header button').getAttribute('aria-label') };
 })()`);
 
@@ -16591,11 +16748,22 @@ async function t083Driver(canvas) {
 async function t083Contrast(p) {
   const samples = await p.q(`(() => {
     const background = node => {
+      const layers = [];
       for (let n = node; n; n = n.parentElement) {
         const color = getComputedStyle(n).backgroundColor;
-        if (color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') return color;
+        const match = color && color.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);
+        if (!match) continue;
+        const alpha = match[4] === undefined ? 1 : Number(match[4]);
+        if (alpha <= 0) continue;
+        layers.push([Number(match[1]), Number(match[2]), Number(match[3]), alpha]);
+        if (alpha >= 1) break;
       }
-      return 'rgb(255, 255, 255)';
+      let [r, g, b] = [255, 255, 255];
+      for (let i = layers.length - 1; i >= 0; i--) {
+        const [lr, lg, lb, la] = layers[i];
+        r = lr * la + r * (1 - la); g = lg * la + g * (1 - la); b = lb * la + b * (1 - la);
+      }
+      return 'rgb(' + Math.round(r) + ', ' + Math.round(g) + ', ' + Math.round(b) + ')';
     };
     const dialog = document.querySelector('[data-pack-action-dialog]');
     return [...dialog.querySelectorAll('h2, h3, p, span, code, dt, dd, summary, li, button:not(:disabled)')]
@@ -17319,7 +17487,7 @@ test('073 Sources: every server refusal stays inside Add with the typed text, an
       for (const [location, ref, title, fragment] of cases) {
         await t073Submit(p, location, ref);
         const refused = await t073Refused(p);
-        assert.equal(await p.q(`document.querySelector('[data-source-add-status] .fui-MessageBarTitle').textContent`), title, location);
+        assert.equal(await p.q(`document.querySelector('[data-source-add-status] [data-dude-notice-title]').textContent`), title, location);
         assert.ok(refused.status.text.includes(fragment), `${location}: ${refused.status.text}`);
         assert.deepEqual([refused.open, refused.focus, refused.location, refused.ref, refused.status.actions], [true, 'status', location, ref, []],
           'the refusal stays inside Add, keeps what was typed, and takes focus without a replay action');
@@ -17344,9 +17512,9 @@ test('073 Sources: every server refusal stays inside Add with the typed text, an
       const waited = Date.now();
       const timedOut = await t073Refused(p, 40_000);
       context.diagnostic(`reading ended after ${Date.now() - waited} ms more: ${timedOut.status.text}`);
-      assert.match(await p.q(`document.querySelector('[data-source-add-status] .fui-MessageBarTitle').textContent`), /^(Reading timed out|Reading could not be stopped cleanly)$/,
+      assert.match(await p.q(`document.querySelector('[data-source-add-status] [data-dude-notice-title]').textContent`), /^(Reading timed out|Reading could not be stopped cleanly)$/,
         'a stalled source ends at its deadline (or, if the platform could not confirm the stop, says so)');
-      if (await p.q(`document.querySelector('[data-source-add-status] .fui-MessageBarTitle').textContent`) === 'Reading timed out') {
+      if (await p.q(`document.querySelector('[data-source-add-status] [data-dude-notice-title]').textContent`) === 'Reading timed out') {
         assert.match(timedOut.status.text, /Reading took longer than 30 seconds, so it was stopped\./, 'the stated bound is the GitHub read\'s own');
       }
       assert.deepEqual([timedOut.open, timedOut.location, timedOut.cancelDisabled, timedOut.closeDisabled, timedOut.readOnly, timedOut.focus],
@@ -17494,7 +17662,7 @@ test('073 Sources: a changed saved list and a lost response each offer one expli
     await p.click('[data-sources-add]');
     await t073Submit(p, fresh);
     let add = await t073Refused(p);
-    assert.equal(await p.q(`document.querySelector('[data-source-add-status] .fui-MessageBarTitle').textContent`), 'The source list changed');
+    assert.equal(await p.q(`document.querySelector('[data-source-add-status] [data-dude-notice-title]').textContent`), 'The source list changed');
     assert.equal(add.status.text, 'The source list changed Another tab or person changed the saved source list after Canvas last read it. Nothing was saved. '
       + 'Choose Reload packs to read the current list, then add the source again. Reload packs');
     assert.deepEqual([add.open, add.focus, add.location, add.status.actions], [true, 'status', fresh, ['Reload packs']]);
@@ -17521,7 +17689,7 @@ test('073 Sources: a changed saved list and a lost response each offer one expli
     await p.click('[data-sources-add]');
     await t073Submit(p, second);
     add = await t073Refused(p);
-    assert.equal(await p.q(`document.querySelector('[data-source-add-status] .fui-MessageBarTitle').textContent`), 'The response was lost');
+    assert.equal(await p.q(`document.querySelector('[data-source-add-status] [data-dude-notice-title]').textContent`), 'The response was lost');
     assert.equal(add.status.text, 'The response was lost Canvas cannot tell whether the source was saved. Read again to check the saved list before adding it again. '
       + 'Nothing is retried automatically. Read again');
     assert.deepEqual([add.open, add.focus, add.location, add.status.actions], [true, 'status', second, ['Read again']]);
@@ -17860,7 +18028,7 @@ test('073 Sources: eight added sources list every row without paging and refuse 
     await p.click('[data-sources-add]');
     await t073Submit(p, path.join(workspace.directory, 'ninth'));
     const refused = await t073Refused(p);
-    assert.equal(await p.q(`document.querySelector('[data-source-add-status] .fui-MessageBarTitle').textContent`), 'Source limit reached');
+    assert.equal(await p.q(`document.querySelector('[data-source-add-status] [data-dude-notice-title]').textContent`), 'Source limit reached');
     assert.ok(refused.status.text.includes('This project has 8 of 8 sources. Remove one before adding another. Nothing was saved.'), refused.status.text);
     assert.deepEqual([refused.open, refused.location, refused.focus], [true, path.join(workspace.directory, 'ninth'), 'status']);
     assert.deepEqual(fs.readFileSync(path.join(workspace.root, T073_SOURCES_FILE)), before, 'nothing was saved');
@@ -18175,17 +18343,28 @@ test('073 Sources: both themes at four sizes and the 200% reflow variants keep S
     await discoverCatalog(canvas);
     const inventory = [];
     const sourceColors = () => p.q(`(() => {
+      const parseRgba = value => {
+        const m = value.match(/[\\d.]+/g)?.map(Number);
+        return m && m.length >= 3 ? [m[0], m[1], m[2], m[3] ?? 1] : [0, 0, 0, 0];
+      };
       const background = node => {
+        const layers = [];
         for (let n = node; n; n = n.parentElement) {
-          const color = getComputedStyle(n).backgroundColor;
-          if (color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') return color;
+          const c = parseRgba(getComputedStyle(n).backgroundColor);
+          if (c[3] > 0) { layers.push(c); if (c[3] >= 1) break; }
         }
-        throw new Error('No painted background');
+        if (!layers.length) throw new Error('No painted background');
+        const rgb = layers.reverse().reduce((under, top) => [
+          top[0] * top[3] + under[0] * (1 - top[3]),
+          top[1] * top[3] + under[1] * (1 - top[3]),
+          top[2] * top[3] + under[2] * (1 - top[3]),
+        ], [255, 255, 255]);
+        return 'rgb(' + rgb.map(Math.round).join(', ') + ')';
       };
       const first = document.querySelector('[data-source-row]');
       const header = [...document.querySelectorAll('[data-sources-panel] [role="columnheader"]')].find(node => node.getClientRects().length);
       const selectors = [['intro', '[data-sources-note]'], ['count', '[data-sources-count]'], ['add', '[data-sources-add]'],
-        ['name', '[data-source-row] .fui-Text'], ['where', '[data-source-row] code'], ['footer', 'footer[aria-label="Workspace status"] span']];
+        ['name', '[data-source-row] .dude-source-stack > span'], ['where', '[data-source-row] code'], ['footer', 'footer[aria-label="Workspace status"] span']];
       const cells = first.querySelectorAll('[role="gridcell"]');
       const samples = [...selectors.map(([name, selector]) => [name, document.querySelector(selector)]), ['status', cells[2]], ['scope', cells[3]]]
         .map(([name, node]) => ({ name, color: getComputedStyle(node).color, background: background(node) }));
@@ -18482,11 +18661,22 @@ const t084Wide = p => p.q(`[['page', document.documentElement], ...['[data-pack-
 async function t084Contrast(p, selector) {
   const samples = await p.q(`(() => {
     const background = node => {
+      const layers = [];
       for (let n = node; n; n = n.parentElement) {
         const color = getComputedStyle(n).backgroundColor;
-        if (color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') return color;
+        const match = color && color.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);
+        if (!match) continue;
+        const alpha = match[4] === undefined ? 1 : Number(match[4]);
+        if (alpha <= 0) continue;
+        layers.push([Number(match[1]), Number(match[2]), Number(match[3]), alpha]);
+        if (alpha >= 1) break;
       }
-      return 'rgb(255, 255, 255)';
+      let [r, g, b] = [255, 255, 255];
+      for (let i = layers.length - 1; i >= 0; i--) {
+        const [lr, lg, lb, la] = layers[i];
+        r = lr * la + r * (1 - la); g = lg * la + g * (1 - la); b = lb * la + b * (1 - la);
+      }
+      return 'rgb(' + Math.round(r) + ', ' + Math.round(g) + ', ' + Math.round(b) + ')';
     };
     return [...document.querySelectorAll(${JSON.stringify(selector)})].flatMap(root => [root, ...root.querySelectorAll('*')])
       .filter(node => node.getClientRects().length && !node.closest('button:disabled')
@@ -19189,8 +19379,8 @@ const t089State = p => p.q(`(() => {
   return { ...shell,
     state: section.getAttribute('data-github-signin'), heading: text(section.querySelector('h2')),
     headingLevel: section.querySelector('h2') ? 2 : null,
-    outcome: bar && { kind: bar.getAttribute('data-github-outcome'), title: text(bar.querySelector('.fui-MessageBarTitle')),
-      text: text(bar.querySelector('.fui-MessageBarBody > div')), role: bar.getAttribute('role'),
+    outcome: bar && { kind: bar.getAttribute('data-github-outcome'), title: text(bar.querySelector('[data-dude-notice-title]')),
+      text: text(bar.querySelector('[data-dude-notice-body] > div')), role: bar.getAttribute('role'),
       named: document.getElementById(bar.getAttribute('aria-labelledby'))?.textContent ?? null },
     body: [...(section.querySelector('[data-github-body]')?.children ?? [])].map(text),
     buttons: [...section.querySelectorAll('button')].map(node => [node.textContent.trim(), node.getAttribute('aria-label')]),
@@ -19402,8 +19592,10 @@ const T089_TARGETS = Object.freeze(['[data-github-device] > span', '[data-github
  */
 async function t089WithFonts(page, selector, measure) {
   const seen = [];
-  const set = value => evaluate(page, `document.querySelectorAll('.fui-FluentProvider').forEach(node => ${value === null
-    ? `node.style.removeProperty('--fontFamilyBase')` : `node.style.setProperty('--fontFamilyBase', ${JSON.stringify(value)})`})`);
+  const original = await evaluate(page, `document.body.style.getPropertyValue('--dude-font-ui')`);
+  const set = value => evaluate(page, value === null
+    ? (original ? `document.body.style.setProperty('--dude-font-ui', ${JSON.stringify(original)})` : `document.body.style.removeProperty('--dude-font-ui')`)
+    : `document.body.style.setProperty('--dude-font-ui', ${JSON.stringify(value)})`);
   try {
     for (const font of T089_FONTS) {
       await set(font);
@@ -19442,7 +19634,7 @@ async function t089LinkLooks(page, selector, onPressed = null) {
     const link = document.querySelector(${JSON.stringify(selector)}).parentElement;
     const ground = kit.surface(link), color = kit.over(kit.rgba(getComputedStyle(link).color), ground);
     const value = { color: kit.hex(color), surface: kit.hex(ground), ratio: Math.round(kit.ratio(color, ground) * 100) / 100,
-      ring: Math.round(kit.ratio(kit.token('colorStrokeFocus2'), ground) * 100) / 100 };
+      ring: Math.round(kit.ratio(kit.token('dude-focus-ring'), ground) * 100) / 100 };
     kit.done();
     return value;
   })()`);
@@ -19573,7 +19765,7 @@ const T089_PARTS = Object.freeze({
 /** The same parts of Sources around its one sign-in line. */
 const T089_SOURCE_PARTS = Object.freeze({
   product: { scroller: '[data-sources-scroll]', pointer: '[data-sources-accounts-note]', target: '[data-sources-accounts] > span',
-    note: '[data-sources-rate-limit] .fui-MessageBar, [data-sources-rejected] .fui-MessageBar', table: '[data-sources-panel] [role="grid"]',
+    note: '[data-sources-rate-limit][data-dude-notice], [data-sources-rejected][data-dude-notice]', table: '[data-sources-panel] [role="grid"]',
     header: '[data-settings] > header' },
   mock: { scroller: '#sources-scroll', pointer: '#signin-pointer', target: '#signin-pointer-link > .nav-link-target', note: '#rate-note',
     table: '#sources-table', header: '.settings-header' },
@@ -19730,7 +19922,7 @@ test('089 Accounts: Settings gains Accounts after Packs, Sources\' Settings > Ac
       await p.enter();
       assert.equal(signIn.requests.length, 0, 'opening Canvas and Settings asks GitHub nothing');
       const tabs = await p.q(`[...document.querySelectorAll('[role="tablist"][aria-label="Settings sections"] [role="tab"]')].map(node =>
-        [node.querySelector('.fui-Tab__content').textContent, node.getAttribute('aria-selected'), Boolean(node.querySelector('.fui-Tab__icon svg'))])`);
+        [node.querySelector('span:not([data-slot="tab-icon"])').textContent, node.getAttribute('aria-selected'), Boolean(node.querySelector('[data-slot="tab-icon"] svg'))])`);
       assert.deepEqual(tabs, T089_SECTIONS.map(name => [name, String(name === 'Packs'), true]),
         'Packs | Accounts | Appearance | About, Packs selected, each with its icon');
 
@@ -19779,7 +19971,7 @@ test('089 Accounts: Settings gains Accounts after Packs, Sources\' Settings > Ac
       await t089Packs(canvas, p);
       assert.deepEqual(await kept(), [[acme], acme, true], 'Packs returns with Sources, its selection, and its details');
       state = await viaPointer('Enter');
-      assert.equal(await p.q(`document.activeElement.matches(':focus-visible') || document.activeElement.hasAttribute('data-fui-focus-visible')`), true,
+      assert.equal(await p.q(`document.activeElement.matches(':focus-visible')`), true,
         'after Enter the Accounts tab shows keyboard focus');
       await aboutScreenshot(page, output, 'accounts-focus-tab-1440x900-light');
       // Left from the Accounts tab selects Packs, which returns as it was, with focus on its tab.
@@ -20646,7 +20838,7 @@ test('089 Accounts: every state and Sources\' line fit 180x450, 360x900, 768x900
           await key(page, 'Tab');
           stops.push(await p.q(`(() => { const at = document.activeElement;
             return at.closest('[data-github-signin]') ? { name: at.getAttribute('aria-label') ?? at.textContent.trim(),
-              visible: at.matches(':focus-visible') || at.hasAttribute('data-fui-focus-visible') } : null; })()`));
+              visible: at.matches(':focus-visible') } : null; })()`));
         }
         assert.deepEqual(stops.map(stop => stop?.name), [`${T089_APPS} (opens in a new tab)`, 'Sign in'], JSON.stringify(stops));
         assert.equal(stops.every(stop => stop?.visible), true, JSON.stringify(stops));
@@ -21273,7 +21465,7 @@ async function t005Driver(canvas) {
       const sheet = [...document.querySelectorAll('[data-import-request-status] dl > div')].map(row =>
         [row.querySelector('dt').textContent, row.querySelector('dd').innerText.replace(/\\s+/g, ' ').trim()]);
       return {
-        phase: bar?.getAttribute('data-import-phase') ?? null, title: bar?.querySelector('.fui-MessageBarTitle')?.textContent ?? null,
+        phase: bar?.getAttribute('data-import-phase') ?? null, title: bar?.querySelector('[data-dude-notice-title]')?.textContent ?? null,
         text: bar?.querySelector('[role="status"]')?.innerText.replace(/\\s+/g, ' ').trim() ?? null,
         focused: Boolean(bar) && document.activeElement === bar, sheet,
         paths: Object.fromEntries([...document.querySelectorAll('[data-import-request-status] dl > div')]
@@ -21295,7 +21487,7 @@ async function t005Driver(canvas) {
     /** Everything Needs you shows for the open request. */
     needs: () => q(`(() => {
       const panel = document.querySelector('#dude-panel-needs');
-      const buttons = [...panel.querySelectorAll('button')].filter(node => node.getClientRects().length).map(node => node.innerText.trim());
+      const buttons = [...panel.querySelectorAll('button:not([role="checkbox"])')].filter(node => node.getClientRects().length).map(node => node.innerText.trim());
       return { text: panel.innerText, buttons, scrollWidth: panel.scrollWidth, clientWidth: panel.clientWidth,
         paddingLeft: getComputedStyle(panel).paddingLeft, paddingRight: getComputedStyle(panel).paddingRight,
         deferral: Boolean(panel.querySelector('section[aria-label="Deferral"]')), checkbox: Boolean(panel.querySelector('input[type="checkbox"]')) };
@@ -21472,7 +21664,7 @@ test('073 Add/import: the view, one labeled Source field, every refusal with its
       const refused = await d.q(`(() => {
         const input = document.querySelector('[data-import-source]');
         return { value: input.value, invalid: input.getAttribute('aria-invalid'), focused: document.activeElement === input,
-          message: document.querySelector('[data-import-panel] .fui-Field__validationMessage')?.textContent ?? null,
+          message: document.querySelector('[data-import-panel] [data-slot="field-error"]')?.textContent ?? null,
           described: (input.getAttribute('aria-describedby') || '').split(' ').map(id => document.getElementById(id)?.textContent).join(' ') };
       })()`);
       assert.deepEqual([refused.value, refused.invalid, refused.focused, refused.message], [text, 'true', true, reason], name);
@@ -21484,7 +21676,7 @@ test('073 Add/import: the view, one labeled Source field, every refusal with its
     await aboutScreenshot(page, output, 'import-validation-over-limit-1440x900-light');
     await d.q(`(() => { const node = document.querySelector('[data-import-source]'); node.focus(); node.select(); })()`);
     await page.send('Input.insertText', { text: 'C:' });
-    assert.equal(await d.q(`document.querySelector('[data-import-panel] .fui-Field__validationMessage')`), null, 'typing clears the reason');
+    assert.equal(await d.q(`document.querySelector('[data-import-panel] [data-slot="field-error"]')`), null, 'typing clears the reason');
 
     // One accepted request: the exact trimmed text in both bodies and in the handoff, from the keyboard.
     const source = T005_SAMPLES.focused.source;
@@ -22161,15 +22353,26 @@ test('073 Add/import: Show in Installed maps the first written artifact to an ex
 
 /** Computed text and control colors across Add/import and Needs you, against their painted backgrounds. @param {{q: (expression: string) => Promise<any>}} d */
 const t005Colors = d => d.q(`(() => {
+  const parseRgba = value => {
+    const m = value.match(/[\\d.]+/g)?.map(Number);
+    return m && m.length >= 3 ? [m[0], m[1], m[2], m[3] ?? 1] : [0, 0, 0, 0];
+  };
   const background = node => {
+    const layers = [];
     for (let n = node; n; n = n.parentElement) {
-      const color = getComputedStyle(n).backgroundColor;
-      if (color !== 'rgba(0, 0, 0, 0)' && color !== 'transparent') return color;
+      const c = parseRgba(getComputedStyle(n).backgroundColor);
+      if (c[3] > 0) { layers.push(c); if (c[3] >= 1) break; }
     }
-    return 'rgb(255, 255, 255)';
+    if (!layers.length) return 'rgb(255, 255, 255)';
+    const rgb = layers.reverse().reduce((under, top) => [
+      top[0] * top[3] + under[0] * (1 - top[3]),
+      top[1] * top[3] + under[1] * (1 - top[3]),
+      top[2] * top[3] + under[2] * (1 - top[3]),
+    ], [255, 255, 255]);
+    return 'rgb(' + rgb.map(Math.round).join(', ') + ')';
   };
   const picks = [['title', 'header h1'], ['intro', '[data-import-panel] p'], ['label', '[data-import-panel] label'],
-    ['status title', '[data-import-status] .fui-MessageBarTitle'], ['status text', '[data-import-status] [role="status"]'],
+    ['status title', '[data-import-status] [data-dude-notice-title]'], ['status text', '[data-import-status] [role="status"]'],
     ['sheet label', '[data-import-request-status] dt'], ['sheet value', '[data-import-request-status] dd'], ['footer', 'footer span'],
     ['needs heading', '#dude-panel-needs h1'], ['needs text', '#dude-panel-needs p'], ['needs scope', '#dude-panel-needs section li'],
     ['request button', '[data-import-request]:not(:disabled)'], ['show button', '[data-import-show-button]:not(:disabled)']];
@@ -22184,7 +22387,7 @@ const t005Fit = d => d.q(`(() => {
   const shown = node => node.getClientRects().length > 0;
   const needs = document.querySelector('#dude-panel-needs'), panel = document.querySelector('[data-import-panel]');
   const small = [...document.querySelectorAll('button, input, [role="combobox"], [role="tab"], [role="checkbox"]')]
-    .filter(node => shown(node) && !node.closest('[hidden]')).map(node => ({ node, rect: node.getBoundingClientRect() }))
+    .filter(node => shown(node) && !node.closest('[hidden], [aria-hidden="true"]')).map(node => ({ node, rect: node.getBoundingClientRect() }))
     .filter(({ rect }) => rect.width < 24 || rect.height < 24).map(({ node }) => node.getAttribute('aria-label') || node.innerText.trim() || node.tagName);
   return { innerWidth, documentWidth: document.documentElement.scrollWidth,
     needs: shown(needs) ? [needs.scrollWidth, needs.clientWidth, getComputedStyle(needs).paddingLeft, getComputedStyle(needs).paddingRight] : null,
@@ -22557,18 +22760,18 @@ test('T010 mounts the vanilla engine under current Fluent tokens and seals real 
             document.querySelector('[data-t010-review-host]')?.remove();
             document.documentElement.style.overflow = 'hidden';
             document.body.style.overflow = 'hidden';
-            const fluent = document.querySelector('.fui-FluentProvider');
-            if (!fluent) throw new Error('Current FluentProvider was not mounted');
+            const root = document.querySelector('[data-dude-canvas-root]');
+            if (!root) throw new Error('Current Canvas root was not mounted');
             const container = document.createElement('section');
             container.dataset.t010ReviewHost = 'true';
             container.setAttribute('aria-label', 'T010 mounted review fixture');
             container.style.cssText = [
               'position:fixed', 'left:-1px', 'top:-1px',
               'height:calc(100vh + 2px)', 'z-index:2147483640',
-              'overflow:hidden', 'background:var(--colorNeutralBackground1)',
+              'overflow:hidden', 'background:var(--dude-bg-surface)',
               ${zeroWidth ? "'width:0'" : "'width:calc(100vw + 2px)'"},
             ].join(';');
-            fluent.append(container);
+            root.append(container);
             window.__reviewChanges = [];
             window.__reviewMessages = [];
             const module = await import('/review/engine.mjs');
@@ -22612,11 +22815,11 @@ test('T010 mounts the vanilla engine under current Fluent tokens and seals real 
         await evaluate(reviewPage, `(async () => {
           document.documentElement.style.overflow = 'hidden';
           document.body.style.overflow = 'hidden';
-          const fluent = document.querySelector('.fui-FluentProvider');
+          const root = document.querySelector('[data-dude-canvas-root]');
           const container = document.createElement('section');
           container.dataset.t010ReviewHost = 'true';
           container.style.cssText = 'position:fixed;left:-1px;top:-1px;width:calc(100vw + 2px);height:calc(100vh + 2px);z-index:2147483640';
-          fluent.append(container);
+          root.append(container);
           const module = await import('/review/engine.mjs');
           window.__review = module.mountReview(container, {
             review: ${JSON.stringify(hostileOpen)},
@@ -23722,8 +23925,8 @@ function appearanceSurface(page) {
       role: group?.getAttribute('role') ?? null,
       label: appInput ? document.querySelector('label[for="' + appInput.id + '"]')?.textContent ?? null : null,
       pending: panel?.querySelector('[data-appearance-pending]')?.textContent ?? null,
-      message: message ? { kind: message.getAttribute('data-appearance-message'), title: message.querySelector('.fui-MessageBarTitle')?.textContent,
-        text: message.querySelector('.fui-MessageBarBody > div')?.textContent,
+      message: message ? { kind: message.getAttribute('data-appearance-message'), title: message.querySelector('[data-dude-notice-title]')?.textContent,
+        text: message.querySelector('[data-dude-notice-body] > div')?.textContent,
         retry: message.querySelector('[data-appearance-retry]')?.textContent ?? null,
         retryDisabled: message.querySelector('[data-appearance-retry]')?.getAttribute('aria-disabled') ?? null } : null,
       note: panel?.querySelector('[data-appearance-note]')?.textContent ?? null,
@@ -23782,7 +23985,7 @@ const T085_KIT = `
     return 0.2126 * ch(c[0]) + 0.7152 * ch(c[1]) + 0.0722 * ch(c[2]); };
   const ratio = (a, b) => { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
   const hex = c => '#' + c.slice(0, 3).map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
-  const token = name => rgba(getComputedStyle(document.querySelector('.fui-FluentProvider')).getPropertyValue('--' + name).trim());
+  const token = name => rgba(getComputedStyle(document.querySelector('[data-dude-canvas-root]')).getPropertyValue('--' + name).trim());
   const kit = { rgba, over, surface, ratio, hex, token, done: () => probe.remove() };
 `;
 
@@ -23795,11 +23998,10 @@ const T085_KIT = `
 function t085TextSweep(page) {
   return evaluate(page, `(() => {${T085_KIT}
     const failures = [], samples = [];
-    const walker = document.createTreeWalker(document.querySelector('.fui-FluentProvider'), NodeFilter.SHOW_TEXT);
+    const walker = document.createTreeWalker(document.querySelector('[data-dude-canvas-root]'), NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const element = node.parentElement;
-      if (!node.textContent.trim() || !element || element.closest('[hidden], [aria-hidden="true"], svg, [aria-disabled="true"], :disabled')) continue;
-      if (element.closest('.fui-Switch, .fui-Radio')?.querySelector('input:is(:disabled, [aria-disabled="true"])')) continue;
+      if (!node.textContent.trim() || !element || element.closest('[hidden], [aria-hidden="true"], svg, [aria-disabled="true"], [data-disabled], :disabled')) continue;
       const style = getComputedStyle(element);
       if (style.visibility !== 'visible' || Number(style.opacity) === 0) continue;
       const range = document.createRange();
@@ -23821,37 +24023,44 @@ function t085TextSweep(page) {
 }
 
 /**
- * The adapted roles against the surfaces they sit on, from the provider's own
- * resolved tokens: text 4.5:1, essential boundaries and focus 3:1, in rest,
- * hover, pressed, and selected states. The decorative rule is reported.
+ * The adapted roles against the surfaces they sit on, from the Canvas root's
+ * resolved semantic CSS custom properties: text 4.5:1, essential boundaries
+ * and focus 3:1, in rest, hover, pressed, and selected states. The decorative
+ * rule is reported.
  * @param {Cdp} page
  */
 function t085TokenContrast(page) {
   return evaluate(page, `(() => {${T085_KIT}
     const t = kit.token;
-    const neutral = ['colorNeutralBackground1', 'colorNeutralBackground2', 'colorNeutralBackground1Hover',
-      'colorNeutralBackground1Pressed', 'colorNeutralBackground1Selected', 'colorNeutralBackground3', 'colorNeutralBackground4']
+    const neutral = ['dude-bg-surface', 'dude-bg-nav', 'dude-bg-raised', 'dude-bg-hover',
+      'dude-bg-pressed', 'dude-bg-selected', 'dude-bg-sunken', 'dude-bg-canvas']
       .map(name => kit.over(t(name), [255, 255, 255]));
-    const status = ['colorStatusSuccessBackground1', 'colorStatusWarningBackground1', 'colorStatusDangerBackground1']
+    const status = ['dude-success-subtle', 'dude-attention-subtle', 'dude-danger-subtle', 'dude-info-subtle', 'dude-accent-subtle']
       .map(name => kit.over(t(name), neutral[0]));
-    const fills = ['colorCompoundBrandBackground', 'colorCompoundBrandBackgroundHover', 'colorCompoundBrandBackgroundPressed',
-      'colorBrandBackground', 'colorBrandBackgroundHover', 'colorBrandBackgroundPressed'].map(name => kit.over(t(name), neutral[0]));
+    const fills = ['dude-accent-emphasis', 'dude-accent-emphasis-hover', 'dude-accent-emphasis-pressed']
+      .map(name => kit.over(t(name), neutral[0]));
     const worst = (name, surfaces) => Math.round(Math.min(...surfaces.map(s => kit.ratio(kit.over(t(name), s), s))) * 100) / 100;
     const result = {
-      text: Object.fromEntries(['colorNeutralForeground1', 'colorNeutralForeground2', 'colorNeutralForeground3',
-        'colorBrandForeground1', 'colorBrandForeground2', 'colorBrandForegroundLink', 'colorBrandForegroundLinkHover',
-        'colorBrandForegroundLinkPressed', 'colorCompoundBrandForeground1', 'colorPaletteRedForeground1']
-        .map(name => [name, worst(name, name === 'colorNeutralForeground1' ? [...neutral, ...status] : neutral)])),
-      onFill: Object.fromEntries(['colorNeutralForegroundOnBrand', 'colorNeutralForegroundInverted'].map(name => [name, worst(name, fills)])),
-      boundary: Object.fromEntries(['colorNeutralStrokeAccessible', 'colorNeutralStrokeAccessibleHover', 'colorNeutralStrokeAccessiblePressed',
-        'colorNeutralStroke1', 'colorNeutralStroke1Hover', 'colorNeutralStroke1Pressed', 'colorStrokeFocus2', 'colorCompoundBrandStroke',
-        'colorBrandStroke1', 'colorPaletteRedBorder2', 'colorStatusWarningForeground3']
+      text: Object.fromEntries([
+        ['dude-fg-default', worst('dude-fg-default', [...neutral, ...status])],
+        ['dude-fg-muted', worst('dude-fg-muted', neutral)],
+        ['dude-fg-subtle', worst('dude-fg-subtle', neutral)],
+        ['dude-accent-fg', worst('dude-accent-fg', [...neutral, status[4]])],
+        ['dude-fg-link', worst('dude-fg-link', [...neutral, status[4]])],
+        ['dude-success-fg', worst('dude-success-fg', [...neutral, status[0]])],
+        ['dude-attention-fg', worst('dude-attention-fg', [...neutral, status[1]])],
+        ['dude-danger-fg', worst('dude-danger-fg', [...neutral, status[2]])],
+        ['dude-info-fg', worst('dude-info-fg', [...neutral, status[3]])],
+      ]),
+      onFill: { 'dude-fg-on-accent': worst('dude-fg-on-accent', fills) },
+      boundary: Object.fromEntries(['dude-border-control', 'dude-border-control-hover', 'dude-border-control-pressed',
+        'dude-focus-ring']
         .map(name => [name, worst(name, neutral)])),
-      fill: worst('colorCompoundBrandBackground', [neutral[0], neutral[2], neutral[5]]),
-      innerFocus: worst('colorStrokeFocus1', fills),
-      decorative: worst('colorNeutralStroke2', [neutral[0]]),
-      colors: Object.fromEntries(['colorNeutralBackground1', 'colorNeutralForeground1', 'colorNeutralForeground2', 'colorNeutralStrokeAccessible',
-        'colorStrokeFocus2', 'colorBrandForeground1', 'colorCompoundBrandBackground', 'colorNeutralForegroundOnBrand', 'colorPaletteRedForeground1']
+      fill: worst('dude-accent-emphasis', [neutral[0], neutral[3], neutral[6]]),
+      innerFocus: worst('dude-focus-inner', fills),
+      decorative: worst('dude-border-default', [neutral[0]]),
+      colors: Object.fromEntries(['dude-bg-surface', 'dude-fg-default', 'dude-fg-muted', 'dude-border-control',
+        'dude-focus-ring', 'dude-accent-fg', 'dude-accent-emphasis', 'dude-fg-on-accent', 'dude-danger-fg']
         .map(name => [name, kit.hex(kit.over(t(name), neutral[0]))])),
     };
     kit.done();
@@ -23866,20 +24075,20 @@ function t085Look(page) {
     const painted = selector => { const n = node(selector); return n && n.getClientRects().length ? kit.hex(kit.surface(n)) : null; };
     const type = selector => { const n = node(selector); if (!n) return null; const s = getComputedStyle(n);
       return { family: s.fontFamily, size: s.fontSize, lineHeight: s.lineHeight, weight: s.fontWeight }; };
-    const provider = getComputedStyle(node('.fui-FluentProvider'));
+    const root = getComputedStyle(node('[data-dude-canvas-root]'));
     const result = {
       follow: document.documentElement.getAttribute('data-dude-follow-app-theme'),
       colorScheme: getComputedStyle(document.documentElement).colorScheme,
       html: kit.hex(kit.over(kit.rgba(getComputedStyle(document.documentElement).backgroundColor), [255, 255, 255])),
       document: kit.hex(kit.surface(document.body)),
-      page: painted('.fui-FluentProvider > div'), rail: painted('nav[aria-label="Canvas"]'), command: painted('body header'),
-      footer: painted('footer'), tableHeader: painted('[data-pack-scroll] .fui-DataGridHeader'), pager: painted('[data-pack-page]'),
-      text: kit.hex(kit.rgba(getComputedStyle(node('.fui-FluentProvider > div')).color)),
-      body: type('.fui-FluentProvider'), title: type('header h1'),
-      label: type('[data-follow-app-theme] .fui-Radio__label'), hint: type('.fui-Field__hint'),
-      tokens: Object.fromEntries(['fontFamilyBase', 'fontFamilyMonospace', 'fontWeightSemibold', 'fontSizeBase200', 'fontSizeBase300',
-        'fontSizeBase500', 'lineHeightBase200', 'lineHeightBase300', 'lineHeightBase500', 'dude-font-display', 'dude-code-inline']
-        .map(name => [name, provider.getPropertyValue('--' + name).trim()])),
+      page: painted('[data-dude-canvas-root]'), rail: painted('nav[aria-label="Canvas"]'), command: painted('body header'),
+      footer: painted('footer'), tableHeader: painted('[data-pack-scroll] .dude-pack-table-header'), pager: painted('[data-pack-page]'),
+      text: kit.hex(kit.rgba(getComputedStyle(node('[data-dude-canvas-root]')).color)),
+      body: type('[data-dude-canvas-root]'), title: type('header h1'),
+      label: type('[data-follow-app-theme] [data-appearance-radio-label]'), hint: type('[data-slot="field-description"]'),
+      tokens: Object.fromEntries(['dude-font-ui', 'dude-font-mono', 'dude-font-weight-semibold', 'dude-text-200', 'dude-text-300',
+        'dude-text-500', 'dude-leading-200', 'dude-leading-300', 'dude-leading-500', 'dude-font-display', 'dude-code-inline']
+        .map(name => [name, root.getPropertyValue('--' + name).trim()])),
     };
     kit.done();
     return result;
@@ -24044,9 +24253,9 @@ function t085Route(canvas) {
   };
 }
 
-/** The page background token as resolved: Fluent's, or the followed app's. @param {Cdp} page */
+/** The page background token as resolved: Clearline's, or the followed app's. @param {Cdp} page */
 function t085Background(page) {
-  return evaluate(page, `getComputedStyle(document.querySelector('.fui-FluentProvider')).getPropertyValue('--colorNeutralBackground1').trim()`);
+  return evaluate(page, `getComputedStyle(document.querySelector('[data-dude-canvas-root]')).getPropertyValue('--dude-bg-surface').trim()`);
 }
 
 /** @param {Cdp} page */
@@ -24115,17 +24324,17 @@ async function t085FirstFrame(canvas, { html = '', body = '' }, device) {
         color: getComputedStyle(document.body).color, bootstrap: document.getElementById('dude-canvas-bootstrap')?.textContent };
     });
     new MutationObserver((records, observer) => {
-      const provider = document.querySelector('.fui-FluentProvider');
-      if (!provider) return;
+      const root = document.querySelector('[data-dude-canvas-root]');
+      if (!root) return;
       observer.disconnect();
-      window.__t085.provider = { background: getComputedStyle(provider).getPropertyValue('--colorNeutralBackground1').trim(),
-        page: getComputedStyle(provider.firstElementChild ?? provider).backgroundColor };
+      window.__t085.provider = { background: getComputedStyle(root).getPropertyValue('--dude-bg-surface').trim(),
+        page: getComputedStyle(root).backgroundColor };
     }).observe(document, { childList: true, subtree: true });` });
   let shot = null;
   try {
     const loaded = navigate(page, null, 1440, device, canvas.origin).then(() => null, error => error);
     const held = await until(() => next.app, 'the held application script');
-    await until(() => evaluate(page, 'Boolean(window.__t085?.page) && !document.querySelector(".fui-FluentProvider")'), 'the parsed page');
+    await until(() => evaluate(page, 'Boolean(window.__t085?.page) && !document.querySelector("[data-dude-canvas-root]")'), 'the parsed page');
     await settleBrowserWork(page);
     shot = Buffer.from((await page.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })).data, 'base64');
     await page.send('Fetch.continueRequest', { requestId: held.requestId });
@@ -24143,18 +24352,9 @@ async function t085FirstFrame(canvas, { html = '', body = '' }, device) {
   return { served: await next.served, first: { ...first, page: { ...first.page, painted } }, shot };
 }
 
-/** Fluent's own themes as Canvas uses them while off: web light and dark with the accessible control strokes. */
-function t085FluentThemes() {
-  const { webDarkTheme, webLightTheme } = createRequire(path.join(HERE, 'package.json'))('@fluentui/react-components');
-  const accessible = theme => ({ ...theme, colorNeutralStroke1: theme.colorNeutralStrokeAccessible,
-    colorNeutralStroke1Hover: theme.colorNeutralStrokeAccessibleHover, colorNeutralStroke1Pressed: theme.colorNeutralStrokeAccessiblePressed,
-    colorNeutralStroke1Selected: theme.colorNeutralStrokeAccessibleSelected });
-  return { light: accessible(webLightTheme), dark: accessible(webDarkTheme) };
-}
-
-/** The provider's resolved theme tokens, by name. @param {Cdp} page @param {string[]} names */
+/** The Canvas root's resolved semantic CSS custom properties, by name. @param {Cdp} page @param {string[]} names */
 function t085Tokens(page, names) {
-  return evaluate(page, `(() => { const style = getComputedStyle(document.querySelector('.fui-FluentProvider'));
+  return evaluate(page, `(() => { const style = getComputedStyle(document.querySelector('[data-dude-canvas-root]'));
     return Object.fromEntries(${JSON.stringify(names)}.map(name => [name, style.getPropertyValue('--' + name).trim()])); })()`);
 }
 
@@ -24196,7 +24396,7 @@ test('085 App theme: off by default, one switch action saves and applies the cho
       await appearanceSettled(page);
       await until(() => route.reads().length > readsBefore, 'Appearance entry reads the saved choice');
       const sections = await evaluate(page, `[...document.querySelectorAll('[role="tablist"][aria-label="Settings sections"] [role="tab"]')]
-        .map(node => [node.querySelector('.fui-Tab__content').textContent, node.getAttribute('aria-selected')])`);
+        .map(node => [node.querySelector('span:not([data-slot="tab-icon"])').textContent, node.getAttribute('aria-selected')])`);
       assert.deepEqual(sections, [['Appearance', 'true'], ['Packs', 'false'], ['Accounts', 'false'], ['About', 'false']]);
       const initSurface = await appearanceSurface(page);
       assert.deepEqual({ shown: initSurface.shown, checked: initSurface.checked, disabled: initSurface.disabled, role: initSurface.role,
@@ -24216,7 +24416,7 @@ test('085 App theme: off by default, one switch action saves and applies the cho
       await shot('off-appearance-1440x900-dark');
 
       // Select Follow GitHub app theme; one action saves and applies the app background after confirmation.
-      const pickSource = value => clickSettingsControl(page, `document.querySelector('[data-follow-app-theme] input[value="${value}"]')`);
+      const pickSource = value => clickSettingsControl(page, `document.querySelector('[data-follow-app-theme] input[value="${value}"]').previousElementSibling`);
       await pickSource('app');
       const on = await t085Surface(page, 'the saved choice', surface => surface.checked && surface.status.startsWith('Saved.'));
       assert.deepEqual({ status: on.status, follow: on.follow, colorScheme: on.colorScheme },
@@ -24387,10 +24587,10 @@ test('085 App theme: following paints the app\'s tone, colors, and type from the
       { html: '#2b2a29', document: '#2d2b55', page: '#2d2b55', rail: '#2d2b55', command: '#2d2b55', footer: '#2d2b55',
         tableHeader: '#2d2b55', pager: '#2d2b55', text: '#ffffff', colorScheme: 'dark' });
       const contrast = await t085TokenContrast(page);
-      assert.deepEqual({ stroke: contrast.colors.colorNeutralStrokeAccessible, focus: contrast.colors.colorStrokeFocus2,
-        fill: contrast.colors.colorCompoundBrandBackground, onFill: contrast.colors.colorNeutralForegroundOnBrand,
-        brand: contrast.colors.colorBrandForeground1, red: contrast.colors.colorPaletteRedForeground1 },
-      { stroke: '#bdb8d2', focus: '#a397e6', fill: '#a397e6', onFill: '#2d2b55', brand: '#b9b0ec', red: '#f7a28a' },
+      assert.deepEqual({ stroke: contrast.colors['dude-border-control'], focus: contrast.colors['dude-focus-ring'],
+        fill: contrast.colors['dude-accent-emphasis'], onFill: contrast.colors['dude-fg-on-accent'],
+        brand: contrast.colors['dude-accent-fg'], red: contrast.colors['dude-danger-fg'] },
+      { stroke: '#bdb8d2', focus: '#a397e6', fill: '#a397e6', onFill: '#2d2b55', brand: '#b9b0ec', red: '#f7a289' },
       'borders take the muted text; focus and fills the accent; white fails on the lavender, so labels are dark; accent text and red meet contrast');
       for (const [name, value] of Object.entries({ ...contrast.text, ...contrast.onFill })) assert.ok(value >= 4.5, `${name} ${value}`);
       for (const [name, value] of Object.entries(contrast.boundary)) assert.ok(value >= 3, `${name} ${value}`);
@@ -24415,14 +24615,14 @@ test('085 App theme: following paints the app\'s tone, colors, and type from the
         title: { family: APP_THEME_TYPE['--font-sans-display'], size: '16px', lineHeight: '22px', weight: '600' },
         label: { family: APP_THEME_TYPE['--font-sans'], size: '14px', lineHeight: '20px', weight: '400' },
         body: '14px',
-        tokens: { fontFamilyBase: APP_THEME_TYPE['--font-sans'], fontFamilyMonospace: APP_THEME_TYPE['--font-mono'],
-          fontWeightSemibold: '600', fontSizeBase200: '12px', fontSizeBase300: '14px', fontSizeBase500: '20px',
-          lineHeightBase200: '16px', lineHeightBase300: '20px', lineHeightBase500: '28px',
+        tokens: { 'dude-font-ui': APP_THEME_TYPE['--font-sans'], 'dude-font-mono': APP_THEME_TYPE['--font-mono'],
+          'dude-font-weight-semibold': '600', 'dude-text-200': '12px', 'dude-text-300': '14px', 'dude-text-500': '20px',
+          'dude-leading-200': '16px', 'dude-leading-300': '20px', 'dude-leading-500': '28px',
           'dude-font-display': APP_THEME_TYPE['--font-sans-display'], 'dude-code-inline': '.9285em' },
       }, 'page titles take the display face; body type and line lengths follow the app');
       const rendered = {
         title: await t085FacesFromStack(page, `document.querySelector('header h1')`, APP_THEME_TYPE['--font-sans-display']),
-        label: await t085FacesFromStack(page, `document.querySelector('[data-follow-app-theme] .fui-Radio__label')`, APP_THEME_TYPE['--font-sans']),
+        label: await t085FacesFromStack(page, `document.querySelector('[data-follow-app-theme] [data-appearance-radio-label]')`, APP_THEME_TYPE['--font-sans']),
         code: renderedCode };
       assert.ok(rendered.title.same && rendered.label.same,
         `the title and the label render the faces the app's stacks yield: ${JSON.stringify(rendered)}`);
@@ -24455,12 +24655,12 @@ test('085 App theme: following paints the app\'s tone, colors, and type from the
       await focus(page, '#dude-panel-new textarea');
       const idea = '  An unsent idea survives the app theme.  ';
       await page.send('Input.insertText', { text: idea });
-      await evaluate(page, `window.__t085.style = document.querySelector('style[id^="fui-FluentProvider"]')`);
+      await evaluate(page, `window.__t085.style = document.body.style.cssText`);
       const kept = () => evaluate(page, `({
         idea: document.querySelector('#dude-panel-new textarea')?.value,
         focused: document.activeElement === document.querySelector('#dude-panel-new textarea'),
         caret: document.activeElement?.selectionStart,
-        style: document.querySelector('style[id^="fui-FluentProvider"]') === window.__t085.style,
+        style: document.body.style.cssText === window.__t085.style,
       })`);
       const readsBefore = route.reads().length;
 
@@ -24504,9 +24704,9 @@ test('085 App theme: following paints the app\'s tone, colors, and type from the
       const lightContrast = await t085TokenContrast(page);
       for (const [name, value] of Object.entries({ ...lightContrast.text, ...lightContrast.onFill })) assert.ok(value >= 4.5, `${name} ${value}`);
       for (const [name, value] of Object.entries(lightContrast.boundary)) assert.ok(value >= 3, `${name} ${value}`);
-      assert.deepEqual({ stroke: lightContrast.colors.colorNeutralStrokeAccessible, focus: lightContrast.colors.colorStrokeFocus2,
-        fill: lightContrast.colors.colorCompoundBrandBackground, onFill: lightContrast.colors.colorNeutralForegroundOnBrand,
-        brand: lightContrast.colors.colorBrandForeground1 },
+      assert.deepEqual({ stroke: lightContrast.colors['dude-border-control'], focus: lightContrast.colors['dude-focus-ring'],
+        fill: lightContrast.colors['dude-accent-emphasis'], onFill: lightContrast.colors['dude-fg-on-accent'],
+        brand: lightContrast.colors['dude-accent-fg'] },
       { stroke: '#665a94', focus: '#4a2fa1', fill: '#4a2fa1', onFill: '#ffffff', brand: '#4a2fa1' },
       'the observed light palette passes as supplied');
       await clickRailTab(page, 'settings');
@@ -24555,24 +24755,25 @@ test('085 App theme: missing host values, a deficient palette, larger text, and 
       for (const [name, value] of Object.entries({ ...deficient.text, ...deficient.onFill })) assert.ok(value >= 4.5, `${name} ${value}`);
       for (const [name, value] of Object.entries(deficient.boundary)) assert.ok(value >= 3, `${name} ${value}`);
       assert.ok(deficient.fill >= 3 && deficient.innerFocus >= 3, JSON.stringify(deficient));
-      assert.notEqual(deficient.colors.colorNeutralForeground1, '#8f8bab', 'body text is replaced');
-      assert.notEqual(deficient.colors.colorNeutralStrokeAccessible, '#6f6b8f', 'control borders are replaced');
-      assert.notEqual(deficient.colors.colorStrokeFocus2, '#5a52a8', 'focus is replaced');
+      assert.notEqual(deficient.colors['dude-fg-default'], '#8f8bab', 'body text is replaced');
+      assert.notEqual(deficient.colors['dude-border-control'], '#6f6b8f', 'control borders are replaced');
+      assert.notEqual(deficient.colors['dude-focus-ring'], '#5a52a8', 'focus is replaced');
       const deficientText = await t085TextSweep(page);
       assert.deepEqual(deficientText.failures, [], `deficient text (${deficientText.count} runs, lowest ${deficientText.min})`);
       await shot('deficient-appearance-1440x900');
       // The checked radio on its sheet, in rest, hover, and pressed: indicator contrast >= 3.
       await page.send('CSS.enable');
       const { root } = await page.send('DOM.getDocument', { depth: -1 });
-      const { nodeId } = await page.send('DOM.querySelector', { nodeId: root.nodeId, selector: '[data-follow-app-theme] input[value="app"]' });
+      const { nodeId } = await page.send('DOM.querySelector', { nodeId: root.nodeId, selector: '[data-follow-app-theme] [data-slot="radio-group-item"][data-checked]' });
       const states = [];
       for (const state of [[], ['hover'], ['hover', 'active']]) {
         await page.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: state });
         states.push(await evaluate(page, `(() => {${T085_KIT}
-          const radio = document.querySelector('[data-follow-app-theme] input[value="app"]').closest('.fui-Radio');
-          const ind = radio.querySelector('.fui-Radio__indicator'), style = getComputedStyle(ind);
-          const sheet = kit.surface(radio), ring = kit.over(kit.rgba(style.borderTopColor), sheet);
-          const dot = kit.over(kit.rgba(style.color), sheet);
+          const radio = document.querySelector('[data-follow-app-theme] [data-slot="radio-group-item"][data-checked]');
+          const control = radio.querySelector('[data-slot="radio-group-control"]');
+          const indicator = radio.querySelector('[data-slot="radio-group-indicator"]');
+          const sheet = kit.surface(radio), ring = kit.over(kit.rgba(getComputedStyle(control).borderTopColor), sheet);
+          const dot = kit.over(kit.rgba(getComputedStyle(indicator).backgroundColor), sheet);
           const result = { state: ${JSON.stringify(state.join('+') || 'rest')}, ring: Math.round(kit.ratio(ring, sheet) * 100) / 100,
             dot: Math.round(kit.ratio(dot, sheet) * 100) / 100 };
           kit.done();
@@ -24586,17 +24787,17 @@ test('085 App theme: missing host values, a deficient palette, larger text, and 
       assert.deepEqual(deficientPacks.failures, [], `deficient Packs text (${deficientPacks.count} runs, lowest ${deficientPacks.min})`);
       await shot('deficient-packs-1440x900');
 
-      // Larger app text: sizes and line heights follow by Fluent's ratios, and Appearance reflows at 180x450.
+      // Larger app text: sizes and line heights follow Canvas's scale ratios, and Appearance reflows at 180x450.
       await setAppThemeHost(page, 'larger');
       await chooseSettingsSection(page, 'appearance');
-      await until(async () => (await t085Look(page)).tokens.fontSizeBase300 === '16px', 'the larger body applies');
+      await until(async () => (await t085Look(page)).tokens['dude-text-300'] === '16px', 'the larger body applies');
       const larger = await t085Look(page);
       assert.deepEqual({ title: larger.title.size, titleLine: larger.title.lineHeight, label: larger.label.size,
-        line: larger.tokens.lineHeightBase300 }, { title: '18.29px', titleLine: '26.4px', label: '16px', line: '24px' });
+        line: larger.tokens['dude-leading-300'] }, { title: '18.29px', titleLine: '26.4px', label: '16px', line: '24px' });
       await shot('larger-text-1440x900');
       await aboutViewport(page, { width: 180, height: 450, scale: 1 }, 'light', false);
       assert.equal(await evaluate(page, `document.documentElement.scrollWidth`), 180, 'no sideways page scroll');
-      assert.equal(await evaluate(page, `getComputedStyle(document.querySelector('[data-follow-app-theme] .fui-Radio__label')).fontSize`), '16px', 'text never shrinks');
+      assert.equal(await evaluate(page, `getComputedStyle(document.querySelector('[data-follow-app-theme] [data-appearance-radio-label]')).fontSize`), '16px', 'text never shrinks');
       await shot('larger-text-180x450');
 
       // Forced colors: the system palette replaces the app's, with native forced-colors states.
@@ -24611,7 +24812,7 @@ test('085 App theme: missing host values, a deficient palette, larger text, and 
         const system = { highlight: getComputedStyle(probe).backgroundColor, text: getComputedStyle(probe).color };
         probe.remove();
         return { active: matchMedia('(forced-colors: active)').matches, system,
-          label: getComputedStyle(document.querySelector('[data-follow-app-theme] .fui-Radio__label')).color };
+          label: getComputedStyle(document.querySelector('[data-follow-app-theme] [data-appearance-radio-label]')).color };
       })()`);
       assert.deepEqual({ active: forced.active, label: forced.label },
         { active: true, label: forced.system.text }, 'native forced colors win over the app palette');
@@ -24690,19 +24891,22 @@ test('085 App theme: the first frame paints a usable app background over Fluent\
   }
 });
 
-test('085 App theme: each missing or unusable host value keeps its own Fluent tokens in both tones, and removing values restores them', {
+test('085 App theme: each missing or unusable host value keeps its own Clearline tokens in both tones, and removing values restores them', {
   timeout: 300_000,
   concurrency: false,
 }, async context => {
   if (!t010BrowserReady(context)) return;
-  const fluent = t085FluentThemes();
-  const colors = Object.keys(fluent.light).filter(name => name.startsWith('color'));
-  const type = Object.keys(fluent.light).filter(name => /^(fontFamily|fontSize|fontWeight|lineHeight)/.test(name));
+  const neutral = ['dude-bg-surface', 'dude-bg-nav', 'dude-bg-raised', 'dude-bg-sunken', 'dude-bg-canvas',
+    'dude-bg-hover', 'dude-bg-pressed', 'dude-bg-selected', 'dude-bg-disabled'];
+  const colors = [...neutral, 'dude-fg-default', 'dude-fg-muted', 'dude-fg-subtle', 'dude-fg-disabled', 'dude-fg-on-accent', 'dude-fg-link',
+    'dude-border-default', 'dude-border-muted', 'dude-border-control', 'dude-border-control-hover', 'dude-border-control-pressed', 'dude-border-disabled',
+    'dude-accent-fg', 'dude-accent-emphasis', 'dude-accent-emphasis-hover', 'dude-accent-emphasis-pressed', 'dude-accent-subtle',
+    'dude-focus-ring', 'dude-focus-inner', 'dude-success-fg', 'dude-success-subtle', 'dude-attention-fg', 'dude-attention-subtle',
+    'dude-danger-fg', 'dude-danger-subtle', 'dude-info-fg', 'dude-info-subtle'];
+  const type = ['dude-font-ui', 'dude-font-mono', 'dude-font-weight-semibold',
+    'dude-text-100', 'dude-text-200', 'dude-text-300', 'dude-text-400', 'dude-text-500', 'dude-text-600',
+    'dude-leading-100', 'dude-leading-200', 'dude-leading-300', 'dude-leading-400', 'dude-leading-500', 'dude-leading-600'];
   const owned = ['dude-font-display', 'dude-code-inline', 'dude-separator-style'];
-  const neutral = ['colorNeutralBackground1', 'colorNeutralBackground2', 'colorNeutralCardBackground', 'colorNeutralBackground3',
-    'colorNeutralBackground4', 'colorNeutralBackground5', 'colorNeutralBackground6', 'colorNeutralBackgroundDisabled',
-    ...['Hover', 'Pressed', 'Selected'].flatMap(state => [`colorNeutralBackground1${state}`, `colorNeutralBackground2${state}`,
-      `colorSubtleBackground${state}`])];
   try {
     await runAboutCase(context, '085-app-theme-partial', {}, async canvas => {
       const { page, output } = canvas;
@@ -24732,43 +24936,45 @@ test('085 App theme: each missing or unusable host value keeps its own Fluent to
 
       // Type only, in either tone: every color is Clearline's own, and the type follows.
       for (const [id, tone] of [['type-dark', 'dark'], ['type-light', 'light']]) {
-        const tokens = await host(id, value => value.fontFamilyBase === APP_THEME_TYPE['--font-sans']
-          && value.colorNeutralBackground1 === clearline[tone].colorNeutralBackground1);
+        const tokens = await host(id, value => value['dude-font-ui'] === APP_THEME_TYPE['--font-sans']
+          && value['dude-bg-surface'] === clearline[tone]['dude-bg-surface']);
         assert.deepEqual(changed(tokens, tone, colors), [], `${id}: a host that supplies only type changes no color`);
         assert.deepEqual([tokens['dude-font-display'], tokens['dude-separator-style']], [APP_THEME_TYPE['--font-sans-display'], '']);
       }
 
       // Colors only: every type token is Clearline's own, and the shared background is ruled.
-      const colorOnly = await host('colors-dark', value => value.colorNeutralBackground1 === '#2d2b55');
+      const colorOnly = await host('colors-dark', value => value['dude-bg-surface'] === '#2d2b55');
       assert.deepEqual(changed(colorOnly, 'dark', type), [], 'a host that supplies only colors changes no type');
-      assert.deepEqual(owned.map(name => colorOnly[name]), ['', '', 'solid']);
+      assert.deepEqual(owned.map(name => colorOnly[name]),
+        [clearline.dark['dude-font-display'], clearline.dark['dude-code-inline'], 'solid']);
 
       // No background: each neutral surface and its states keep their own Clearline values; the rest still follows.
-      const unpainted = await host('no-background-dark', value => value.colorNeutralBackground1 === clearline.dark.colorNeutralBackground1
-        && value.colorNeutralForeground2 !== clearline.dark.colorNeutralForeground2);
+      const unpainted = await host('no-background-dark', value => value['dude-bg-surface'] === clearline.dark['dude-bg-surface']
+        && value['dude-fg-muted'] !== clearline.dark['dude-fg-muted']);
       assert.deepEqual(changed(unpainted, 'dark', neutral), [], 'a missing background keeps every neutral surface Clearline\'s own');
-      assert.notEqual(unpainted.colorNeutralBackground2, unpainted.colorNeutralBackground1, 'the rail keeps its own Clearline surface');
+      assert.notEqual(unpainted['dude-bg-nav'], unpainted['dude-bg-surface'], 'the rail keeps its own Clearline surface');
       assert.equal(unpainted['dude-separator-style'], '');
 
       // No muted text: each muted token keeps its own Clearline value where it reads.
-      const unmuted = await host('no-muted-light', value => value.colorNeutralBackground1 === '#fbfaff');
-      assert.deepEqual([unmuted.colorNeutralForeground2, unmuted.colorNeutralForeground3],
-        [clearline.light.colorNeutralForeground2, clearline.light.colorNeutralForeground3], 'muted text keeps Clearline\'s own steps');
+      const unmuted = await host('no-muted-light', value => value['dude-bg-surface'] === '#fbfaff');
+      assert.deepEqual([unmuted['dude-fg-muted'], unmuted['dude-fg-subtle']],
+        [clearline.light['dude-fg-muted'], clearline.light['dude-fg-subtle']], 'muted text keeps Clearline\'s own steps');
       const unmutedContrast = await t085TokenContrast(page);
       for (const [name, value] of Object.entries(unmutedContrast.text)) assert.ok(value >= 4.5, `no-muted-light ${name} ${value}`);
 
       // Values that are not colors are unusable: their tokens stay Clearline's own, and the usable values still follow.
-      const unusable = await host('unusable-light', value => value.colorBrandForeground1 === '#4a2fa1');
-      assert.deepEqual(changed(unusable, 'light', [...neutral, 'colorNeutralForeground1']), [],
+      const unusable = await host('unusable-light', value => value['dude-accent-fg'] === '#4a2fa1');
+      assert.deepEqual(changed(unusable, 'light', [...neutral, 'dude-fg-default']), [],
         'an unusable background and text keep their Clearline tokens');
 
       // Removing supplied values restores Clearline's own: first the colors, then the type.
-      await host('app-dark', value => value.colorNeutralBackground1 === '#2d2b55');
-      const typeLeft = await host('type-dark', value => value.colorNeutralBackground1 === clearline.dark.colorNeutralBackground1);
+      await host('app-dark', value => value['dude-bg-surface'] === '#2d2b55');
+      const typeLeft = await host('type-dark', value => value['dude-bg-surface'] === clearline.dark['dude-bg-surface']);
       assert.deepEqual(changed(typeLeft, 'dark', colors), [], 'removing the colors restores every Clearline color');
-      const nothingLeft = await host('tone-dark', value => value.fontFamilyBase === clearline.dark.fontFamilyBase);
+      const nothingLeft = await host('tone-dark', value => value['dude-font-ui'] === clearline.dark['dude-font-ui']);
       assert.deepEqual(changed(nothingLeft, 'dark', [...colors, ...type]), [], 'removing the type restores every Clearline token');
-      assert.deepEqual(owned.map(name => nothingLeft[name]), ['', '', '']);
+      assert.deepEqual(owned.map(name => nothingLeft[name]),
+        [clearline.dark['dude-font-display'], clearline.dark['dude-code-inline'], '']);
       assert.equal((await appearanceSurface(page)).note,
         "The GitHub app's theme isn't available here, so Canvas uses Clearline in the app's tone. Your choice stays on.");
       output.json('partial-result.json', { browser: canvas.driver.info.Browser, node: process.version, seen, unmutedContrast });
@@ -24781,8 +24987,8 @@ test('085 App theme: each missing or unusable host value keeps its own Fluent to
 /** The Settings header row and the switch, by the product's and the approved mock's own selectors. */
 const T085_GEOMETRY = {
   product: { command: 'body header', main: 'main', header: '[data-settings] > header', title: '[data-settings] h1',
-    tabs: '[data-settings-section]', icon: '.fui-Tab__icon', text: '.fui-Tab__content', track: '.fui-Switch__indicator',
-    label: '.fui-Switch__label', input: '.fui-Switch__input', panel: '[data-appearance-panel]',
+    tabs: '[data-settings-section]', icon: '[data-slot="tab-icon"]', text: 'span:not([data-slot="tab-icon"])', track: '[data-slot="switch"]',
+    label: '[data-slot="field-label"]', input: '[data-slot="switch"]', panel: '[data-appearance-panel]',
     rail: '[data-navigation-pane]', titlebar: 'body header > div' },
   mock: { command: '.command-bar', main: '.product', header: '.settings-header', title: '#settings-title',
     tabs: '.section-tab', icon: '.tab-icon', text: '.tab-text', track: '.switch-indicator',
@@ -24867,7 +25073,7 @@ test('085 App theme: the four-section header and the switch fit every size and 2
       for (const [mode, host, theme] of [['off', 'none', 'light'], ['on', 'app-dark', 'dark']]) {
         if (mode === 'on') {
           await setAppThemeHost(page, host);
-          await clickSettingsControl(page, `document.querySelector('[data-follow-app-theme] input[value="app"]')`);
+          await clickSettingsControl(page, `document.querySelector('[data-follow-app-theme] input[value="app"]').previousElementSibling`);
           await t085Surface(page, 'following is on', surface => surface.checked && !surface.pending);
         }
         for (const size of ABOUT_VISUAL_SIZES) {
@@ -24878,14 +25084,15 @@ test('085 App theme: the four-section header and the switch fit every size and 2
             const main = document.querySelector('main');
             const tabs = [...document.querySelectorAll('[data-settings-section]')].map(tab => {
               const r = tab.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-              const text = tab.querySelector('.fui-Tab__content');
+              const text = tab.querySelector('span:not([data-slot="tab-icon"])');
               return { label: text.textContent, width: round(r.width), height: round(r.height), right: round(r.right),
                 hit: Boolean(hit && (hit === tab || tab.contains(hit))),
-                icon: Boolean(tab.querySelector('.fui-Tab__icon')?.getClientRects().length) };
+                icon: Boolean(tab.querySelector('[data-slot="tab-icon"]')?.getClientRects().length) };
             });
-            const radios = [...document.querySelectorAll('[data-appearance-panel] .fui-Radio')].map(radio => {
+            const radios = [...document.querySelectorAll('[data-appearance-panel] [data-slot="radio-group-item"]')].map(radio => {
               const r = radio.getBoundingClientRect();
-              return { width: round(r.width), height: round(r.height), labelSize: getComputedStyle(radio.querySelector('.fui-Radio__label')).fontSize };
+              const label = radio.parentElement?.querySelector('[data-appearance-radio-label]');
+              return { width: round(r.width), height: round(r.height), labelSize: label ? getComputedStyle(label).fontSize : null };
             });
             return {
               width: innerWidth, documentWidth: document.documentElement.scrollWidth,
@@ -24920,7 +25127,7 @@ test('085 App theme: the four-section header and the switch fit every size and 2
         const geometry = await evaluate(page, `(() => {
           const tabs = [...document.querySelectorAll('[data-settings-section]')].map(tab => {
             const r = tab.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-            return { icon: Boolean(tab.querySelector('.fui-Tab__icon')?.getClientRects().length), hit: Boolean(hit && (hit === tab || tab.contains(hit))) };
+            return { icon: Boolean(tab.querySelector('[data-slot="tab-icon"]')?.getClientRects().length), hit: Boolean(hit && (hit === tab || tab.contains(hit))) };
           });
           return { content: Math.round(document.querySelector('main').getBoundingClientRect().width), documentWidth: document.documentElement.scrollWidth, tabs };
         })()`);
@@ -25385,7 +25592,7 @@ function t072Notice(page) {
     const column = bar.closest('#dude-panel-needs > div');
     const parts = column ? [...column.children].map(node => node.querySelector('[data-update-notice]') ? 'notice'
       : node.tagName === 'H1' ? 'title'
-        : node.matches('[role="tablist"]') ? 'filters'
+        : node.matches('[role="tablist"]') || Boolean(node.querySelector(':scope > [role="tablist"]')) ? 'filters'
           : node.matches('[role="tabpanel"]') ? 'requests'
             : node.querySelector('input[type="search"]') ? 'search' : node.tagName.toLowerCase()) : null;
     return {
@@ -25414,11 +25621,11 @@ function t072About(page) {
       links: [...section.querySelectorAll('a')].map(node => node.getAttribute('aria-label')),
       actions: [...section.querySelectorAll('[data-update-actions] button')].map(node => ({ text: node.textContent,
         ariaDisabled: node.getAttribute('aria-disabled'), popup: node.getAttribute('aria-haspopup') })),
-      switch: toggle ? { checked: toggle.checked, ariaDisabled: toggle.getAttribute('aria-disabled'), role: toggle.getAttribute('role'),
-        label: document.querySelector('label[for="' + toggle.id + '"]')?.textContent, hint: described(toggle) } : null,
+      switch: toggle ? { checked: toggle.getAttribute('aria-checked') === 'true', ariaDisabled: toggle.getAttribute('aria-disabled'), role: toggle.getAttribute('role'),
+        label: document.querySelector('label[for="' + (toggle.nextElementSibling?.id || toggle.id) + '"]')?.textContent, hint: described(toggle) } : null,
       pending: section.querySelector('[data-update-pending]')?.textContent ?? null,
-      message: message ? { kind: message.getAttribute('data-update-message'), title: message.querySelector('.fui-MessageBarTitle')?.textContent,
-        text: message.querySelector('.fui-MessageBarBody > div')?.textContent,
+      message: message ? { kind: message.getAttribute('data-update-message'), title: message.querySelector('[data-dude-notice-title]')?.textContent,
+        text: message.querySelector('[data-dude-notice-body] > div')?.textContent,
         retry: message.querySelector('[data-update-retry]')?.getAttribute('aria-disabled') ?? (message.querySelector('[data-update-retry]') ? 'enabled' : null) } : null,
       said: section.querySelector('[data-update-said]')?.textContent, status: section.querySelector('[data-update-switch-status]')?.textContent,
       alert: section.querySelector('[data-update-switch-alert]')?.textContent,
@@ -25433,7 +25640,7 @@ function t072Dialog(page) {
   return evaluate(page, `(() => {
     const dialog = document.querySelector('[data-update-dialog]');
     if (!dialog?.open) return null;
-    const body = dialog.querySelector('[data-update-body]'), box = dialog.querySelector('input[data-update-packs]');
+    const body = dialog.querySelector('[data-update-body]'), box = dialog.querySelector('[data-update-packs]');
     const primary = dialog.querySelector('[data-update-primary]'), files = dialog.querySelector('[data-update-files]');
     const described = node => (node?.getAttribute('aria-describedby') ?? '').split(' ').map(id => document.getElementById(id)?.textContent)
       .filter(Boolean).join(' ');
@@ -25441,11 +25648,11 @@ function t072Dialog(page) {
       phase: dialog.getAttribute('data-update-phase'), modal: dialog.matches(':modal'),
       name: document.getElementById(dialog.getAttribute('aria-labelledby'))?.textContent, busy: body?.getAttribute('aria-busy'),
       bodyRole: body?.getAttribute('role'), version: dialog.querySelector('[data-update-version]')?.textContent ?? null,
-      packs: box ? { label: document.querySelector('label[for="' + box.id + '"]')?.textContent, checked: box.checked, description: described(box) } : null,
+      packs: box ? { label: document.querySelector('label[for="' + box.id + '"]')?.textContent, checked: box.getAttribute('aria-checked') === 'true', description: described(box) } : null,
       counts: [...dialog.querySelectorAll('[data-update-counts]')].map(section => ({ heading: section.querySelector('h3').textContent,
         rows: [...section.querySelectorAll('dt')].map(term => [term.textContent, term.nextElementSibling.textContent]) })),
-      bars: [...body.querySelectorAll('.fui-MessageBar')].map(bar => ({ title: bar.querySelector('.fui-MessageBarTitle')?.textContent,
-        lines: [...bar.querySelectorAll('.fui-MessageBarBody > div > *')].map(line => line.tagName === 'UL'
+      bars: [...body.querySelectorAll('[data-dude-notice]')].map(bar => ({ title: bar.querySelector('[data-dude-notice-title]')?.textContent,
+        lines: [...bar.querySelectorAll('[data-dude-notice-body] > div > *')].map(line => line.tagName === 'UL'
           ? [...line.querySelectorAll('li')].map(item => item.textContent) : line.textContent) })),
       details: [...body.querySelectorAll('details:not([data-update-files])')].map(node => ({ summary: node.querySelector('summary').textContent,
         text: node.querySelector('p')?.textContent })),
@@ -25691,7 +25898,7 @@ test('072 Bundle upgrade: About shows this session\'s check, Check for updates w
       assert.equal(route.saves().length, savesBefore, 'Retry never saves');
       // Appearance saves only its own choice and keeps the update-check choice.
       await chooseSettingsSection(page, 'appearance');
-      await clickSettingsControl(page, `document.querySelector('[data-follow-app-theme] input[value="app"]')`);
+      await clickSettingsControl(page, `document.querySelector('[data-follow-app-theme] input[value="app"]').previousElementSibling`);
       await until(async () => (await appearanceSurface(page)).status === 'Saved. Follow GitHub app theme is on.', 'appearance saved');
       assert.equal(fs.readFileSync(PREFERENCE_FILE, 'utf8'),
         JSON.stringify({ ...DEFAULT_CANVAS_PREFS, followAppTheme: true, checkForUpdatesOnSessionStart: true }));
@@ -26167,13 +26374,13 @@ function t072Kept(page, where) {
     const parts = flat.map(node => node.matches('[data-update-notice]') ? 'notice' : node.matches('[data-update-kept]') ? 'kept'
       : node.matches('h1') ? 'title' : node.matches('h3') ? 'heading' : node.matches('[data-update-status]') ? 'status'
         : node.matches('[data-update-actions]') ? 'actions' : node.querySelector('[data-update-switch]') ? 'switch'
-          : node.matches('[role="tablist"]') ? 'filters' : node.querySelector('input[type="search"]') ? 'search'
+          : node.matches('[role="tablist"]') || Boolean(node.querySelector(':scope > [role="tablist"]')) ? 'filters' : node.querySelector('input[type="search"]') ? 'search'
             : node.matches('[role="tabpanel"], section') ? 'requests' : node.matches('[role="status"], [role="alert"]') ? null : node.tagName.toLowerCase())
       .filter(Boolean);
-    const lines = [...bar.querySelectorAll('.fui-MessageBarBody > div > *')].map(line => line.tagName === 'UL'
+    const lines = [...bar.querySelectorAll('[data-dude-notice-body] > div > *')].map(line => line.tagName === 'UL'
       ? [...line.children].map(item => [item.querySelector('code').textContent, item.querySelector('span').textContent]) : line.textContent);
     return { role: bar.getAttribute('role'), name: document.getElementById(bar.getAttribute('aria-labelledby'))?.textContent,
-      count: bar.getAttribute('data-update-kept'), title: bar.querySelector('.fui-MessageBarTitle')?.textContent, lines, parts,
+      count: bar.getAttribute('data-update-kept'), title: bar.querySelector('[data-dude-notice-title]')?.textContent, lines, parts,
       controls: bar.querySelectorAll('button, a, input').length };
   })()`);
 }
@@ -27057,7 +27264,7 @@ test('089 Redesign: Clearline light default, Dude/Strata/GitHub-app light & dark
 
     // 1. Default is Clearline Light with system/host font stack.
     const initialTheme = await evaluate(page, `(() => {
-      const root = document.querySelector('.fui-FluentProvider');
+      const root = document.querySelector('[data-dude-canvas-root]');
       const cs = getComputedStyle(root);
       return { bg: cs.backgroundColor, color: cs.color, font: cs.fontFamily };
     })()`);
@@ -27077,15 +27284,15 @@ test('089 Redesign: Clearline light default, Dude/Strata/GitHub-app light & dark
 
     // Switch through Dude, Strata, Dark mode, and Compact density.
     for (const [radioLabel, expectedCheck] of [
-      ['Dude', `getComputedStyle(document.querySelector('.fui-FluentProvider')).backgroundColor !== 'rgb(255, 255, 255)'`],
-      ['Strata', `getComputedStyle(document.querySelector('.fui-FluentProvider')).backgroundColor !== ''`],
-      ['Dark', `getComputedStyle(document.querySelector('.fui-FluentProvider')).color === 'rgb(255, 255, 255)' || getComputedStyle(document.querySelector('.fui-FluentProvider')).backgroundColor !== 'rgb(255, 255, 255)'`],
+      ['Dude', `getComputedStyle(document.querySelector('[data-dude-canvas-root]')).backgroundColor !== 'rgb(255, 255, 255)'`],
+      ['Strata', `getComputedStyle(document.querySelector('[data-dude-canvas-root]')).backgroundColor !== ''`],
+      ['Dark', `getComputedStyle(document.querySelector('[data-dude-canvas-root]')).color === 'rgb(255, 255, 255)' || getComputedStyle(document.querySelector('[data-dude-canvas-root]')).backgroundColor !== 'rgb(255, 255, 255)'`],
       ['Compact', `true`],
     ]) {
       await clickSettingsControl(page, `[...document.querySelectorAll('label')].find(l => l.textContent.trim().startsWith(${JSON.stringify(radioLabel)}))`);
       await until(() => evaluate(page, expectedCheck), `appearance update for ${radioLabel}`);
     }
-    const strataDarkBg = await evaluate(page, `getComputedStyle(document.querySelector('.fui-FluentProvider')).backgroundColor`);
+    const strataDarkBg = await evaluate(page, `getComputedStyle(document.querySelector('[data-dude-canvas-root]')).backgroundColor`);
     const previewDarkBg = await evaluate(page, `getComputedStyle(document.querySelector('#dude-context-pane [data-appearance-preview]')).backgroundColor`);
     assert.notEqual(strataDarkBg, 'rgb(255, 255, 255)', 'Strata Dark leaves white light surface');
     assert.ok(previewDarkBg && previewDarkBg !== 'rgb(255, 255, 255)', 'live preview updates live to dark surface');
@@ -27102,7 +27309,7 @@ test('089 Redesign: Clearline light default, Dude/Strata/GitHub-app light & dark
     driverB = await startBrowser();
     const pageB = driverB.page;
     await navigate(pageB, null, 1440, 'light', originB, 900);
-    await until(() => evaluate(pageB, `getComputedStyle(document.querySelector('.fui-FluentProvider')).backgroundColor === ${JSON.stringify(strataDarkBg)}`),
+    await until(() => evaluate(pageB, `getComputedStyle(document.querySelector('[data-dude-canvas-root]')).backgroundColor === ${JSON.stringify(strataDarkBg)}`),
       'second project loads persisted Strata Dark appearance');
     await clickRailTab(pageB, 'settings');
     const savedState = await evaluate(pageB, `({
@@ -27114,7 +27321,7 @@ test('089 Redesign: Clearline light default, Dude/Strata/GitHub-app light & dark
 
     // 5. Follow GitHub app theme in both light and dark host tones.
     await setAppThemeHost(page, 'app-light');
-    await clickSettingsControl(page, `document.querySelector('[data-follow-app-theme] input[value="app"]')`);
+    await clickSettingsControl(page, `document.querySelector('[data-follow-app-theme] input[value="app"]').previousElementSibling`);
     await until(async () => (await t085Background(page)) === '#fbfaff', 'Follow GitHub app theme adopts host light surface');
     await setAppThemeHost(page, 'app-dark');
     await until(async () => (await t085Background(page)) === '#2d2b55', 'Follow GitHub app theme adopts host dark surface');

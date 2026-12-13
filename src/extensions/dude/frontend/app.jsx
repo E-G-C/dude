@@ -1,14 +1,16 @@
 import React, { StrictMode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  AriaLiveAnnouncer, Button, FluentProvider, Input, Popover, PopoverSurface, PopoverTrigger, Tab, TabList, Text, Toolbar,
-  ToolbarButton,
-} from '@fluentui/react-components';
-import {
-  AddRegular, ArrowClockwiseRegular, ArrowLeftRegular, ChevronDownRegular, DismissRegular, GridRegular, LibraryRegular, MailInboxRegular,
-  NavigationRegular, NotebookRegular, PanelLeftRegular, PanelRightRegular, PeopleRegular, PuzzlePieceRegular, SearchRegular, SettingsRegular,
-} from '@fluentui/react-icons';
-import { mergeClasses, useCanvasStyles } from './styles.js';
+  ArrowLeft, BookOpen, ChevronDown, Inbox, LayoutGrid, Menu, NotebookText, PanelLeft, PanelRight, Plus, Puzzle, RefreshCw, Search,
+  Settings as SettingsIcon, Users, X,
+} from 'lucide-react';
+import { Button } from './components/ui/button.jsx';
+import { Input } from './components/ui/input.jsx';
+import { LiveAnnouncerProvider } from './components/ui/live-announcer.jsx';
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from './components/ui/popover.jsx';
+import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs.jsx';
+import { Toolbar, ToolbarButton } from './components/ui/toolbar.jsx';
+import { cn } from './lib/utils.js';
 import { useCanvasTheme } from './theme.js';
 import { currentRequests, matchesRequestScope, NeedsYou, NewIdea, Notice } from './needs-you.jsx';
 import { loadReviewEngine, ReviewHistory, ReviewWorkspace } from './review.jsx';
@@ -117,86 +119,109 @@ function findResults(query, rows, data) {
   ];
 }
 function FindWork({ open, onOpenChange, rows, data, selection, onPick, onClear }) {
-  const s = useCanvasStyles(), id = useId();
-  const [query, setQuery] = useState(''), [active, setActive] = useState(0);
+  const id = useId(), inputRef = useRef(null);
+  const [query, setQuery] = useState(''), [active, setActive] = useState(0), [returnFocus, setReturnFocus] = useState(true);
+  useEffect(() => { if (open) setReturnFocus(true); }, [open]);
   const results = findResults(query, rows, data);
   const at = Math.min(active, Math.max(0, results.length - 1));
   const row = selection && rows.find(row => sameContext(row.context, selection));
   const working = selection ? `${captureNumber(selection)} ${row?.title || contextTitle(selection)}` : null;
   const unread = CATALOG_KINDS.filter(kind => !data.catalog[kind]);
-  const choose = result => { setQuery(''); setActive(0); onPick(result); };
-  return <Popover open={open} trapFocus positioning="below-end" onOpenChange={(_, input) => onOpenChange(input.open)}>
-    <PopoverTrigger disableButtonEnhancement>
-      <ToolbarButton className={s.topButton} icon={<SearchRegular />} aria-haspopup="dialog"
-        aria-label={working ? `Find work, working on ${working}` : 'Find work'}>
-        <span className={s.findLabel}>{working ?? 'Find work'}</span>
-      </ToolbarButton>
+  const choose = result => { setReturnFocus(false); setQuery(''); setActive(0); onPick(result); };
+  return <Popover open={open} modal="trap-focus" onOpenChange={nextOpen => {
+    if (nextOpen) setReturnFocus(true);
+    onOpenChange(nextOpen);
+  }}>
+    <PopoverTrigger render={<ToolbarButton className="dude-top-button" aria-haspopup="dialog"
+      aria-label={working ? `Find work, working on ${working}` : 'Find work'} />}>
+      <Search data-icon="inline-start" aria-hidden="true" />
+      <span className="dude-find-label">{working ?? 'Find work'}</span>
     </PopoverTrigger>
-    <PopoverSurface className={s.finder} aria-label="Find work">
-      <Text className={s.eyebrow}>{working ? <>Working on <b>{working}</b></> : 'Browsing all work. Pick a work item or catalog entry to open it.'}</Text>
-      <Input type="search" role="combobox" aria-expanded="true" aria-controls={`${id}-list`} aria-autocomplete="list"
+    <PopoverContent side="bottom" align="end" initialFocus={inputRef}
+      finalFocus={returnFocus}
+      aria-label="Find work"
+      className="dude-finder flex flex-col gap-2 w-[min(440px,calc(100vw-16px))] p-2">
+      <div className="flex items-start justify-between gap-2 min-w-0">
+        <span className="dude-eyebrow min-w-0 flex-1">{working ? <>Working on <b>{working}</b></> : 'Browsing all work. Pick a work item or catalog entry to open it.'}</span>
+        <PopoverClose render={<Button variant="subtle" size="icon-xs" aria-label="Close Find work" title="Close Find work" />}>
+          <X aria-hidden="true" />
+        </PopoverClose>
+      </div>
+      <Input ref={inputRef} type="search" role="combobox" aria-expanded="true" aria-controls={`${id}-list`} aria-autocomplete="list"
         aria-activedescendant={results.length ? `${id}-${at}` : undefined} aria-label="Find work, specialists, skills, packs, or memory"
         placeholder="Number, title, or catalog name" autoComplete="off" value={query}
-        onChange={(_, input) => { setQuery(input.value); setActive(0); }}
+        onChange={event => { setQuery(event.target.value); setActive(0); }}
         onKeyDown={event => {
           if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
             setActive(Math.max(0, Math.min(results.length - 1, at + (event.key === 'ArrowDown' ? 1 : -1))));
           } else if (event.key === 'Enter' && results[at]) { event.preventDefault(); choose(results[at]); }
         }} />
-      <ul id={`${id}-list`} role="listbox" aria-label="Matching work and catalogs" className={s.finderList}>
+      <ul id={`${id}-list`} role="listbox" aria-label="Matching work and catalogs" className="dude-finder-list">
         {results.map((result, index) => <li key={`${result.kind}:${result.key}`} id={`${id}-${index}`} role="option"
-          aria-selected={index === at} className={s.finderOption} onMouseMove={() => setActive(index)} onClick={() => choose(result)}>
-          <span><span className={s.finderKind}>{result.prefix}</span>{result.label}</span>
-          <span className={s.eyebrow}>{result.meta}</span>
+          aria-selected={index === at} className="dude-finder-option" onMouseMove={() => setActive(index)} onClick={() => choose(result)}>
+          <span><span className="dude-finder-kind">{result.prefix}</span>{result.label}</span>
+          <span className="dude-eyebrow">{result.meta}</span>
         </li>)}
-        {!results.length && <li role="presentation" className={s.eyebrow}>No matches.</li>}
+        {!results.length && <li role="presentation" className="dude-eyebrow">No matches.</li>}
       </ul>
-      {query.trim() && unread.length > 0 && <Text className={s.eyebrow}>
+      {query.trim() && unread.length > 0 && <span className="dude-eyebrow">
         {unread.some(kind => data.catalog.loading[kind]) ? 'Reading catalogs… ' : ''}Not searched yet: {unread.map(kind => TITLES[kind]).join(', ')}.
-      </Text>}
-      {query.trim() && !data.packs && <Text className={s.eyebrow}>Packs are searched once Settings &gt; Packs has read them.</Text>}
-      <div className={s.row}>
-        <Button disabled={!selection} onClick={onClear} aria-describedby={`${id}-clear`}>Clear selection</Button>
-        <Text id={`${id}-clear`} className={s.eyebrow}>Returns to all work. Inbox answers, drafts, and Review markup stay.</Text>
+      </span>}
+      {query.trim() && !data.packs && <span className="dude-eyebrow">Packs are searched once Settings &gt; Packs has read them.</span>}
+      <div className="flex flex-wrap items-center gap-2 min-w-0">
+        <Button disabled={!selection} onClick={() => { setReturnFocus(false); onClear(); }} aria-describedby={`${id}-clear`}>Clear selection</Button>
+        <span id={`${id}-clear`} className="dude-eyebrow">Returns to all work. Inbox answers, drafts, and Review markup stay.</span>
       </div>
-    </PopoverSurface>
+    </PopoverContent>
   </Popover>;
 }
 
 /** The left rail's destinations, in two collapsible sections with Settings pinned last (D1). */
 function Rail({ current, counts, collapsed, onToggle, onNavigate, onClose, drawer, width, onWidth }) {
-  const s = useCanvasStyles();
-  const tab = ([key, label, Icon, count, extra = {}]) => <Tab key={key} value={key} id={`dude-tab-${key}`} icon={<Icon />}
-    className={s.navTab} aria-current={current === key ? 'page' : undefined}
-    aria-controls={`dude-panel-${key === 'packs' ? 'settings' : key}`} {...extra}>
-    <span className={s.navLabel}>{label}</span>{count}
-  </Tab>;
-  const list = (label, items, rest = {}) => <TabList className={s.navList} vertical selectTabOnFocus={false} aria-label={label}
-    selectedValue={items.some(([key]) => key === current) ? current : ''} onTabSelect={(_, input) => onNavigate(input.value)} {...rest}>
-    {items.map(tab)}
-  </TabList>;
+  const tab = ([key, label, Icon, count, extra = {}]) => <TabsTrigger key={key} value={key} id={`dude-tab-${key}`}
+    aria-current={current === key ? 'page' : undefined}
+    aria-controls={`dude-panel-${key === 'packs' ? 'settings' : key}`}
+    onClick={() => { if (current === key) onNavigate(key); }}
+    {...extra}>
+    <Icon aria-hidden="true" />
+    <span className="dude-nav-label">{label}</span>
+    {count}
+  </TabsTrigger>;
+  const list = (label, items, rest = {}) => <Tabs orientation="vertical" className="block w-full min-w-0"
+    value={items.some(([key]) => key === current) ? current : null}
+    onValueChange={value => value != null && onNavigate(value)}>
+    <TabsList variant="nav" activateOnFocus={false} aria-label={label} {...rest}>
+      {items.map(tab)}
+    </TabsList>
+  </Tabs>;
   const section = (key, label, items) => {
     const open = !collapsed.has(key);
-    return <section className={s.navGroup} aria-labelledby={`dude-nav-${key}`}>
-      <Button id={`dude-nav-${key}`} appearance="subtle" size="small" className={s.navToggle} icon={<ChevronDownRegular />}
-        iconPosition="after" aria-expanded={open} aria-controls={`dude-nav-${key}-items`} onClick={() => onToggle(key)}>{label}</Button>
+    return <section className="dude-nav-group" aria-labelledby={`dude-nav-${key}`}>
+      <Button id={`dude-nav-${key}`} variant="ghost" size="xs"
+        className="dude-nav-toggle justify-start min-h-[26px] min-w-6 px-2 text-muted-foreground font-semibold hover:text-foreground"
+        aria-expanded={open} aria-controls={`dude-nav-${key}-items`} onClick={() => onToggle(key)}>
+        {label}
+        <ChevronDown data-icon="inline-end" aria-hidden="true" />
+      </Button>
       {list(label, items, { id: `dude-nav-${key}-items`, hidden: !open })}
     </section>;
   };
-  return <div className={mergeClasses(s.rail, drawer && s.railInDrawer)} style={width && { width }}>
-    <div className={s.railHead}><span className={s.brand}>dude</span>
-      <Button appearance="subtle" icon={drawer ? <DismissRegular /> : <PanelLeftRegular />} onClick={onClose}
-        aria-label={drawer ? 'Close navigation' : 'Hide navigation'} title={drawer ? 'Close navigation' : 'Hide navigation'} /></div>
-    <nav className={s.railScroll} aria-label="Canvas">
-      {section('work', 'Work', [['overview', 'Workbench', GridRegular, counts.overview],
-        ['needs', 'Inbox', MailInboxRegular, counts.needs, { 'aria-label': counts.inboxName }],
-        ['new', 'New work', AddRegular]])}
-      {section('team', 'Team & knowledge', [['specialists', 'Specialists', PeopleRegular, counts.specialists],
-        ['skills', 'Skills', LibraryRegular, counts.skills], ['packs', 'Packs', PuzzlePieceRegular],
-        ['memory', 'Memory', NotebookRegular, counts.memory]])}
+  return <div className={cn('dude-rail', drawer && 'dude-rail-in-drawer')} style={width ? { width } : undefined}>
+    <div className="dude-rail-head"><span className="dude-brand">dude</span>
+      <Button variant="ghost" size="icon" onClick={onClose}
+        aria-label={drawer ? 'Close navigation' : 'Hide navigation'} title={drawer ? 'Close navigation' : 'Hide navigation'}>
+        {drawer ? <X aria-hidden="true" /> : <PanelLeft aria-hidden="true" />}
+      </Button></div>
+    <nav className="dude-rail-scroll" aria-label="Canvas">
+      {section('work', 'Work', [['overview', 'Workbench', LayoutGrid, counts.overview],
+        ['needs', 'Inbox', Inbox, counts.needs, { 'aria-label': counts.inboxName }],
+        ['new', 'New work', Plus]])}
+      {section('team', 'Team & knowledge', [['specialists', 'Specialists', Users, counts.specialists],
+        ['skills', 'Skills', BookOpen, counts.skills], ['packs', 'Packs', Puzzle],
+        ['memory', 'Memory', NotebookText, counts.memory]])}
     </nav>
-    <div className={s.railFoot}>{list('Settings', [['settings', 'Settings', SettingsRegular]])}</div>
+    <div className="dude-rail-foot">{list('Settings', [['settings', 'Settings', SettingsIcon]])}</div>
     {onWidth && <PaneSplitter label="Resize navigation pane" value={width} min={180} max={340} home={224} onChange={onWidth} />}
   </div>;
 }
@@ -206,14 +231,14 @@ function Rail({ current, counts, collapsed, onToggle, onNavigate, onClose, drawe
  * press Left or Right to move it 16px; Home restores the default. Below 1080px panes are drawers, not resized.
  */
 function PaneSplitter({ label, value, min, max, home, end, onChange }) {
-  const s = useCanvasStyles(), [drag, setDrag] = useState(null);
+  const [drag, setDrag] = useState(null);
   const to = next => onChange(Math.min(max, Math.max(min, Math.round(next))));
   const release = event => {
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
     setDrag(current => (current && current.id !== event.pointerId ? current : null));
   };
   return <div role="separator" aria-orientation="vertical" tabIndex={0} aria-label={label} aria-valuenow={value}
-    aria-valuemin={min} aria-valuemax={max} data-dragging={Boolean(drag)} className={mergeClasses(s.paneSplitter, end && s.paneSplitterEnd)}
+    aria-valuemin={min} aria-valuemax={max} data-dragging={Boolean(drag)} className={cn('dude-pane-splitter', end && 'dude-pane-splitter-end')}
     onKeyDown={event => {
       const step = { ArrowLeft: -16, ArrowRight: 16, Home: 0 }[event.key];
       if (step === undefined) return;
@@ -233,10 +258,10 @@ function PaneSplitter({ label, value, min, max, home, end, onChange }) {
 /**
  * One modal side drawer below 1080px (D3, FR-002): a scrim, the panel as a
  * labelled modal dialog, Escape and scrim dismissal, Tab kept inside, and
- * everything else inert, including Fluent portals. The shell shows at most one.
+ * everything else inert, including portaled overlays. The shell shows at most one.
  */
 function ModalDrawer({ label, end = false, wide = false, onDismiss, children }) {
-  const s = useCanvasStyles(), layer = useRef(null), panel = useRef(null);
+  const layer = useRef(null), panel = useRef(null);
   useLayoutEffect(() => {
     const previous = new Map();
     const cover = () => {
@@ -257,7 +282,7 @@ function ModalDrawer({ label, end = false, wide = false, onDismiss, children }) 
       for (const [node, inert] of previous) node.inert = inert;
     };
   }, []);
-  return <div ref={layer} className={s.modalLayer} onKeyDownCapture={event => {
+  return <div ref={layer} className="dude-modal-layer" onKeyDownCapture={event => {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onDismiss(); }
     else if (event.key === 'Tab') {
       const stops = [...panel.current.querySelectorAll('button:not(:disabled):not([tabindex="-1"]), [href], input:not(:disabled), summary, [tabindex="0"]')]
@@ -270,16 +295,16 @@ function ModalDrawer({ label, end = false, wide = false, onDismiss, children }) 
       stops[next].focus({ preventScroll: true });
     }
   }}>
-    <div className={s.modalScrim} aria-hidden="true" onClick={onDismiss} />
+    <div className="dude-modal-scrim" aria-hidden="true" onClick={onDismiss} />
     <div ref={panel} role="dialog" aria-modal="true" aria-label={label}
-      className={mergeClasses(s.modalPanel, end && s.modalEnd, wide && s.modalWide)}>{children}</div>
+      className={cn('dude-modal-panel', end && 'dude-modal-end', wide && 'dude-modal-wide')}>{children}</div>
   </div>;
 }
 
 function App() {
   // The confirmed appearance and the host's tone live outside Settings'
   // workspace-keyed lifetime; Review receives only the truthful host tone.
-  const s = useCanvasStyles(), { theme, hostTone, density } = useCanvasTheme();
+  const { hostTone, density } = useCanvasTheme();
   const [tab, setTab] = useState('overview'), [selection, setSelection] = useState(null);
   const [selectedRequest, setSelectedRequest] = useState(null), [wb, setWb] = useState(DEFAULT_WORKBENCH);
   const [idea, setIdea] = useState(''), [drafts, setDrafts] = useState({});
@@ -687,10 +712,10 @@ function App() {
         : `Installed: ${data.packs?.coverage.installed.state || 'unavailable'} · Catalog: ${catalogWord}${projectStatus(data.packs)}`;
   const inbox = inboxStats(data, readKeys);
   const openCount = rows.filter(row => row.open === true).length;
-  const counted = kind => (data.catalog[kind]?.items ? <span className={s.navCount}>{data.catalog[kind].items.length}</span> : null);
+  const counted = kind => (data.catalog[kind]?.items ? <span className="dude-nav-count">{data.catalog[kind].items.length}</span> : null);
   const counts = {
-    overview: rows.length ? <span className={s.navCount}>{openCount} open</span> : null,
-    needs: <span className={inbox.known && inbox.unread ? s.navUnread : s.navCount}>{inbox.known
+    overview: rows.length ? <span className="dude-nav-count">{openCount} open</span> : null,
+    needs: <span className={inbox.known && inbox.unread ? 'dude-nav-unread' : 'dude-nav-count'}>{inbox.known
       ? `${inbox.unread || inbox.open}${inbox.partial ? ' · partial' : ''}` : "Can't confirm"}</span>,
     inboxName: inbox.name, specialists: counted('specialists'), skills: counted('skills'), memory: counted('memory'),
   };
@@ -725,83 +750,98 @@ function App() {
   });
   const lanes = Object.keys(LANE).map(lane => [lane, rows.filter(row => row.lane === lane).length]).filter(([, count]) => count);
   const paneBody = rightKind === 'overview' ? <>
-    <section className={s.paneSection}><h3>Lanes and authority</h3>
-      {data.loading ? <p>Reading recorded work…</p> : <dl className={s.fontReport}>{lanes.map(([lane, count]) => <React.Fragment key={lane}>
+    <section className="dude-pane-section"><h3>Lanes and authority</h3>
+      {data.loading ? <p>Reading recorded work…</p> : <dl className="dude-font-report">{lanes.map(([lane, count]) => <React.Fragment key={lane}>
         <dt>{LANE[lane]}</dt><dd>{plural(count, 'item')} · {AUTHORITY[lane]}</dd></React.Fragment>)}</dl>}
-      <p className={s.eyebrow}>{openCount} open · {rows.filter(row => row.open === false).length} closed. Numbers show capture order only.</p></section>
-    <section className={s.paneSection}><h3>Working on</h3>
+      <p className="dude-eyebrow">{openCount} open · {rows.filter(row => row.open === false).length} closed. Numbers show capture order only.</p></section>
+    <section className="dude-pane-section"><h3>Working on</h3>
       {selection ? <><p>{captureNumber(selection)} · {selectedRow?.title || contextTitle(selection)}</p>
-        <Text className={s.code}>{selection.ideaPath}</Text>
-        <Button className={s.back} size="small" onClick={() => openWork(selectedRow?.context ?? selection)}>Open work item</Button></>
-        : <p className={s.eyebrow}>Nothing is selected. Choose a row or use Find work.</p>}</section>
-    <section className={s.paneSection}><h3>Inbox</h3><p>{inbox.coverage}</p>
-      <Button className={s.back} size="small" appearance="subtle" onClick={() => navigate('needs')}>Open Inbox</Button></section>
-    <section className={s.paneSection}><h3>Reads</h3>
-      <p className={s.eyebrow}>{readAt ? <>Last complete read <When at={readAt} />.</> : 'No complete read yet.'} Connected does not
+        <span className="dude-code">{selection.ideaPath}</span>
+        <Button className="self-start shrink-0" size="sm" onClick={() => openWork(selectedRow?.context ?? selection)}>Open work item</Button></>
+        : <p className="dude-eyebrow">Nothing is selected. Choose a row or use Find work.</p>}</section>
+    <section className="dude-pane-section"><h3>Inbox</h3><p>{inbox.coverage}</p>
+      <Button className="self-start shrink-0" size="sm" variant="ghost" onClick={() => navigate('needs')}>Open Inbox</Button></section>
+    <section className="dude-pane-section"><h3>Reads</h3>
+      <p className="dude-eyebrow">{readAt ? <>Last complete read <When at={readAt} />.</> : 'No complete read yet.'} Connected does not
         mean freshly read; use Refresh after Dude finishes in chat.</p></section>
   </> : rightKind === 'needs' ? <>
-    <section className={s.paneSection}><h3>Coverage</h3><p>{inbox.coverage}</p></section>
-    <section className={s.paneSection}><h3>Unread and read</h3><p className={s.eyebrow}>Unread items are bold with a dot.
+    <section className="dude-pane-section"><h3>Coverage</h3><p>{inbox.coverage}</p></section>
+    <section className="dude-pane-section"><h3>Unread and read</h3><p className="dude-eyebrow">Unread items are bold with a dot.
       Opening a message marks it read; use its envelope button or Mark as unread to revisit it. Read state stays in this tab.</p></section>
-    <section className={s.paneSection}><h3>What arrives here</h3><p className={s.eyebrow}>Only owner-issued requests: Getting
+    <section className="dude-pane-section"><h3>What arrives here</h3><p className="dude-eyebrow">Only owner-issued requests: Getting
       started, Clarification, Scope choice, Design review, Permission, and Host observation.</p></section>
-    <section className={s.paneSection}><h3>Receipts</h3><p className={s.eyebrow}>Sent means delivered. Accepted means the owner
+    <section className="dude-pane-section"><h3>Receipts</h3><p className="dude-eyebrow">Sent means delivered. Accepted means the owner
       recognized it. Applied appears only when the owner reports the change.</p></section>
   </> : rightKind === 'preview' ? <AppearanceLivePreview onBack={drawer === 'right' ? closeDrawer : null} />
     : rightKind === 'context' ? (selectedRow ? <FeatureDetails data={data} row={selectedRow} p={orientation} links={links} view={itemView}
       onOpen={openWork} onSelectRequest={record => selectRequest(requestKey(data.needs, record))} />
-      : <p className={s.eyebrow}>Details of the selected work item appear here.</p>)
+      : <p className="dude-eyebrow">Details of the selected work item appear here.</p>)
       : rightKind ? <CatalogPane kind={rightKind} data={data} reveal={reveal} /> : null;
   // Below 1080px the context pane lives in its drawer; the selected record's details move with it.
-  const paneContent = <div ref={paneBodyRef} className={s.paneBody}
+  const paneContent = <div ref={paneBodyRef} className="dude-pane-body"
     data-drawer-start={drawer === 'right' ? '' : undefined} tabIndex={-1}>{paneBody}</div>;
   const rail = props => <Rail current={railCurrent} counts={counts} collapsed={collapsed} onToggle={toggleSection} {...props} />;
-  // Fluent forwards provider classes to portals. Keep viewport layout on the
-  // child so dropdowns/drawers do not inherit a page-sized background or height.
-  return <FluentProvider theme={theme}>
-    <AriaLiveAnnouncer><div className={mergeClasses(s.page, s.app, handoff && s.hidden)} data-density={density}>
-      <a className={s.skip} href="#dude-main">Skip to main content</a>
+  return <LiveAnnouncerProvider>
+    <div data-dude-canvas-root="" data-density={density} className={cn('dude-page dude-app', handoff && 'hidden')}>
+      <a className="dude-skip" href="#dude-main">Skip to main content</a>
       <DiagramDefs />
-      {!reviewActive && <header className={s.topbar}>
-        <div className={s.topLeft}>
-          {(!docked || !navOpen) && <Button appearance="subtle" className={s.topButton} icon={<NavigationRegular />}
+      {!reviewActive && <header className="dude-topbar">
+        <div className="dude-top-left">
+          {(!docked || !navOpen) && <Button variant="ghost" size="icon" className="dude-top-button"
             aria-label={docked ? 'Show navigation' : 'Open navigation'} title={docked ? 'Show navigation' : 'Open navigation'}
             aria-haspopup={docked ? undefined : 'dialog'} aria-expanded={docked ? false : drawer === 'nav'}
-            onClick={event => (docked ? setNavOpen(true) : openDrawer('nav', event.currentTarget))} />}
-          {tab === 'context' && !history ? <Button appearance="subtle" className={s.topButton} icon={<ArrowLeftRegular />}
-            onClick={backToWorkbench} aria-label="Back to Workbench">Workbench</Button>
-            : OWN_HEADING.has(tab) || history ? <span className={s.topTitle} aria-hidden="true">{history ? 'Review history' : TITLES[tab]}</span>
-              : <h1 ref={titleRef} className={mergeClasses(s.title, s.topTitle)} tabIndex={-1}>{TITLES[tab]}</h1>}
+            onClick={event => (docked ? setNavOpen(true) : openDrawer('nav', event.currentTarget))}>
+            <Menu aria-hidden="true" />
+          </Button>}
+          {tab === 'context' && !history ? <Button variant="ghost" className="dude-top-button"
+            onClick={backToWorkbench} aria-label="Back to Workbench">
+            <ArrowLeft data-icon="inline-start" aria-hidden="true" />
+            Workbench
+          </Button>
+            : OWN_HEADING.has(tab) || history ? <span className="dude-top-title" aria-hidden="true">{history ? 'Review history' : TITLES[tab]}</span>
+              : <h1 ref={titleRef} className="dude-title dude-top-title" tabIndex={-1}>{TITLES[tab]}</h1>}
         </div>
-        <Toolbar className={s.topRight} aria-label="Workspace">
+        <Toolbar className="dude-top-right" aria-label="Workspace">
           <FindWork open={findOpen} onOpenChange={changeFind} rows={rows} data={data} selection={selection}
             onPick={pickFound} onClear={() => { setFindOpen(false); clearWork(); }} />
-          <ToolbarButton className={mergeClasses(s.topButton, s.inboxChip, tab === 'needs' && s.inboxChipCurrent)}
-            icon={<MailInboxRegular />} aria-label={inbox.name} aria-current={tab === 'needs' ? 'page' : undefined}
+          <ToolbarButton
+            className={cn(
+              'dude-top-button dude-inbox-chip gap-1.5 whitespace-nowrap border border-border bg-raised',
+              'hover:not-disabled:border-border active:not-disabled:border-border',
+              tab === 'needs' && 'dude-inbox-chip-current bg-selected',
+            )}
+            aria-label={inbox.name} aria-current={tab === 'needs' ? 'page' : undefined}
             onClick={() => navigate('needs')}>
-            <span className={s.chipDetail}>Inbox</span>
-            <span className={s.updateTo}>{inbox.known ? inbox.unread || inbox.open : "Can't confirm"}</span>
-            {inbox.unread > 0 && <span className={s.chipDetail}>unread</span>}
-            {inbox.blocking > 0 && <span className={mergeClasses(s.sourceGlyphWarn, s.chipDetail)}>· {inbox.blocking} blocking</span>}
-            {inbox.partial && <span className={s.chipDetail}>· partial</span>}
+            <Inbox data-icon="inline-start" aria-hidden="true" />
+            <span className="dude-chip-detail">Inbox</span>
+            <span className="font-semibold">{inbox.known ? inbox.unread || inbox.open : "Can't confirm"}</span>
+            {inbox.unread > 0 && <span className="dude-chip-detail">unread</span>}
+            {inbox.blocking > 0 && <span className="text-attention dude-chip-detail">· {inbox.blocking} blocking</span>}
+            {inbox.partial && <span className="dude-chip-detail">· partial</span>}
           </ToolbarButton>
-          <ToolbarButton className={s.topButton} icon={<AddRegular />} aria-label="New work" title="New work" onClick={newIdea}>
-            <span className={s.wideLabel}>New work</span></ToolbarButton>
-          <ToolbarButton className={s.topButton} icon={<ArrowClockwiseRegular />} title={refreshPacks ? 'Reload pack information'
+          <ToolbarButton className="dude-top-button" aria-label="New work" title="New work" onClick={newIdea}>
+            <Plus data-icon="inline-start" aria-hidden="true" />
+            <span className="dude-wide-label">New work</span>
+          </ToolbarButton>
+          <ToolbarButton className="dude-top-button" title={refreshPacks ? 'Reload pack information'
             : 'Refresh: reread work and Inbox'} aria-label={refreshLabel}
             aria-busy={refreshPacks ? data.packsLoading : data.loading || data.selecting} onClick={refresh}>
-            <span className={s.wideLabel}>{refreshLabel}</span></ToolbarButton>
-          {rightKind && <ToolbarButton className={s.topButton} icon={<PanelRightRegular />} aria-label="Context pane"
+            <RefreshCw data-icon="inline-start" aria-hidden="true" />
+            <span className="dude-wide-label">{refreshLabel}</span>
+          </ToolbarButton>
+          {rightKind && <ToolbarButton size="icon" className="dude-top-button" aria-label="Context pane"
             title={(docked ? rightOpen : drawer === 'right') ? 'Hide context pane' : 'Show context pane'}
             aria-controls={docked ? 'dude-context-pane' : undefined} aria-haspopup={docked ? undefined : 'dialog'}
             aria-expanded={docked ? rightOpen : drawer === 'right'}
-            onClick={event => (docked ? setRightOpen(open => !open) : openDrawer('right', event.currentTarget))} />}
+            onClick={event => (docked ? setRightOpen(open => !open) : openDrawer('right', event.currentTarget))}>
+            <PanelRight aria-hidden="true" />
+          </ToolbarButton>}
         </Toolbar>
       </header>}
-      <div className={s.shellBody}>
+      <div className="dude-shell-body">
         {docked && navOpen && !reviewActive && rail({ onNavigate: railNavigate, onClose: () => setNavOpen(false),
           width: navWidth, onWidth: setNavWidth })}
-        <main ref={main} id="dude-main" tabIndex={-1} className={s.product} aria-label="Workspace">
+        <main ref={main} id="dude-main" tabIndex={-1} className="dude-product" aria-label="Workspace">
           {message && <Notice intent="warning" title="Action unavailable">{message}</Notice>}
           {data.authorityChanged && <Notice title="The joined provider changed">
             Earlier session receipts no longer establish current authority. Nothing was resent. Saved work items and sealed feedback remain in their canonical sources.
@@ -809,8 +849,8 @@ function App() {
           {VIEWS.map(value => <div key={value} id={`dude-panel-${value}`} role="tabpanel"
             aria-label={TITLES[value]} hidden={reviewActive || Boolean(history) || value !== tab}
             ref={value === 'needs' ? needsPanel : undefined}
-            className={mergeClasses(s.detail, value === 'settings' && s.settingsPanel,
-              value === 'needs' && s.needsPanel)}>
+            className={cn('dude-detail', value === 'settings' && 'dude-settings-panel',
+              value === 'needs' && 'dude-needs-panel')}>
             {value === 'settings' ? (settingsActive || settingsReturn) && <Settings key={data.rootKey} data={data}
               active={settingsActive} section={settingsSection} onSection={setSettingsSection}
               sub={packsSub} onSub={setPacksSub} onPermission={openPermission} onAboutRead={setAboutRead}
@@ -825,14 +865,14 @@ function App() {
               : value === 'context' ? (selectedRow ? <FeatureView key={data.rootKey} data={data} row={selectedRow} links={links} p={orientation}
                 view={itemView} onView={onItemView} onOpen={openWork} onInbox={() => navigate('needs')} onRequest={requestEntry}
                 onReview={reviewEntry} onHistory={openHistory} onHistoryReady={restoreReturnFocus} />
-                : <div className={s.stack}><h1 className={s.title} tabIndex={-1}>{selection ? `${captureNumber(selection)} ${contextTitle(selection)}`
+                : <div className="flex flex-col gap-3 min-w-0"><h1 className="dude-title" tabIndex={-1}>{selection ? `${captureNumber(selection)} ${contextTitle(selection)}`
                   : 'No work item is selected'}</h1>{selection ? <Notice intent="warning" title="The selected source is unavailable">
                     Its exact identity, <code>{selection.ideaPath}</code>, is retained. No other record has been selected.</Notice>
                     : <p>Use Find work in the top bar or choose a row in Workbench to open it here.</p>}</div>)
               : CATALOG_VIEWS.has(value) ? <TeamCatalog kind={value} data={data} reveal={reveal} onReveal={setReveal}
                 memo={memo} onMemo={memoChange} onInbox={() => navigate('needs')} />
-              : value === 'needs' ? <><p className={s.visuallyHidden} role="status" aria-live="polite" aria-atomic="true"
-                data-update-later-status>{laterSaid}</p>
+              : value === 'needs' ? <><p className="dude-visually-hidden" role="status" aria-live="polite" aria-atomic="true"
+                data-update-later-status="">{laterSaid}</p>
                 <NeedsYou data={data} selected={selectedRequest} drafts={drafts}
                   onDraft={(key, value) => setDrafts(previous => ({ ...previous, [key]: value }))}
                   onSelect={selectRequest} scopeTitle={scopeTitle(displayedRequest?.request.scope, rows)} browsingLabel={browsingLabel}
@@ -851,42 +891,45 @@ function App() {
             onRestore={record => openReview(record, true)} />}
           {history && <ReviewHistory record={history.record} scopeTitle={scopeTitle(history.record.scope, rows)}
             browsingLabel={browsingLabel} onReturn={returnHistory} />}
-          <p className={s.visuallyHidden} role="status" aria-live="polite" aria-atomic="true" data-github-session-status>{githubSaid.status}</p>
-          <p className={s.visuallyHidden} role="alert" aria-atomic="true" data-github-session-alert>{githubSaid.alert}</p>
+          <p className="dude-visually-hidden" role="status" aria-live="polite" aria-atomic="true" data-github-session-status="">{githubSaid.status}</p>
+          <p className="dude-visually-hidden" role="alert" aria-atomic="true" data-github-session-alert="">{githubSaid.alert}</p>
         </main>
-        {rightDocked && <aside id="dude-context-pane" className={mergeClasses(s.side, rightKind === 'preview' && s.sideWide)}
-          aria-labelledby="dude-context-title" style={rightWidth && { width: rightWidth }}>
+        {rightDocked && <aside id="dude-context-pane" className={cn('dude-side', rightKind === 'preview' && 'dude-side-wide')}
+          aria-labelledby="dude-context-title" style={rightWidth ? { width: rightWidth } : undefined}>
           <PaneSplitter end label="Resize context pane" value={rightWidth ?? (rightKind === 'preview' ? 380 : 320)} min={240} max={480}
             home={null} onChange={setRightWidth} />
-          <div className={s.paneHead}><h2 id="dude-context-title">{rightTitle}</h2>
-            <Button appearance="subtle" icon={<DismissRegular />} aria-label="Hide context pane" title="Hide context pane"
-              onClick={() => setRightOpen(false)} /></div>
+          <div className="dude-pane-head"><h2 id="dude-context-title">{rightTitle}</h2>
+            <Button variant="ghost" size="icon" aria-label="Hide context pane" title="Hide context pane"
+              onClick={() => setRightOpen(false)}>
+              <X aria-hidden="true" />
+            </Button></div>
           {paneContent}
         </aside>}
       </div>
-      <footer className={mergeClasses(s.statusbar, reviewActive && s.focusedFooter, settingsActive && s.settingsFooter)}
+      <footer className={cn('dude-statusbar', reviewActive && 'dude-focused-footer', settingsActive && 'max-h-[20dvh] overflow-y-auto break-words')}
         aria-label="Workspace status" tabIndex={reviewActive || settingsActive ? 0 : undefined}>
-        <span className={s.statusItem}><span className={mergeClasses(s.statusDot, !data.connected && s.statusOff)} aria-hidden="true" />
+        <span className="dude-status-item"><span className={cn('dude-status-dot', !data.connected && 'dude-status-off')} aria-hidden="true" />
           <span>Connection: <b>{data.connected ? 'Connected' : 'Reconnecting; no automatic resend'}</b></span></span>
-        <span className={s.statusItem}>{data.loading ? 'Reading workspace…' : readAt ? <>Work read <When at={readAt} /></> : 'No complete read'}{' · '}Freshness: {data.selecting ? 'reading selected work'
+        <span className="dude-status-item">{data.loading ? 'Reading workspace…' : readAt ? <>Work read <When at={readAt} /></> : 'No complete read'}{' · '}Freshness: {data.selecting ? 'reading selected work'
           : data.issues.orientation ? 'unavailable' : data.freshness?.state || 'unavailable'}</span>
-        <span className={s.statusItem}>Inbox coverage: <b>{inbox.coverage}</b></span>
-        {settingsActive && <span className={s.statusItem}>{settingsStatus}</span>}
+        <span className="dude-status-item">Inbox coverage: <b>{inbox.coverage}</b></span>
+        {settingsActive && <span className="dude-status-item">{settingsStatus}</span>}
       </footer>
       {drawer === 'nav' && <ModalDrawer label="Navigation" onDismiss={closeDrawer}>
         {rail({ drawer: true, onNavigate: railNavigate, onClose: closeDrawer })}</ModalDrawer>}
       {drawer === 'right' && rightKind && <ModalDrawer label="Context pane" end wide={rightKind === 'preview'} onDismiss={closeDrawer}>
-        <div className={s.paneHead}><h2>{rightTitle}</h2>
-          <Button appearance="subtle" icon={<DismissRegular />} aria-label="Close context pane" title="Close context pane"
-            onClick={closeDrawer} /></div>
+        <div className="dude-pane-head"><h2>{rightTitle}</h2>
+          <Button variant="ghost" size="icon" aria-label="Close context pane" title="Close context pane"
+            onClick={closeDrawer}>
+            <X aria-hidden="true" />
+          </Button></div>
         {paneContent}
       </ModalDrawer>}
     </div>
     <UpdateDialog request={updateRequest} updates={data.updates} onAction={data.updateAction} onReread={data.rereadUpdates}
       onClose={() => setUpdateRequest(null)} />
     {handoff && <Handoff updates={data.updates} />}
-    </AriaLiveAnnouncer>
-  </FluentProvider>;
+  </LiveAnnouncerProvider>;
 }
 
 createRoot(document.getElementById('root')).render(<StrictMode><App /></StrictMode>);

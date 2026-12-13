@@ -1620,6 +1620,7 @@ test('only exact workspace shell assets are served with fixed MIME and cache hea
   try {
     const expectedAssets = [
       ['/', 'text/html; charset=utf-8', 'ui/index.html'],
+      ['/assets/app.css', 'text/css; charset=utf-8', 'ui/assets/app.css'],
       ['/assets/app.js', 'text/javascript; charset=utf-8', 'ui/assets/app.js'],
       ['/assets/app.js.LEGAL.txt', 'text/plain; charset=utf-8', 'ui/assets/app.js.LEGAL.txt'],
     ];
@@ -1643,6 +1644,9 @@ test('only exact workspace shell assets are served with fixed MIME and cache hea
       '/index.html',
       '/ui/index.html',
       '/assets/',
+      '/assets/app.css/',
+      '/assets/nested/app.css',
+      '/assets/app.css.map',
       '/assets/app.js/',
       '/assets/nested/app.js',
       '/assets/app.js.map',
@@ -1666,6 +1670,59 @@ test('only exact workspace shell assets are served with fixed MIME and cache hea
     }
   } finally {
     await closeInstance('routes');
+  }
+});
+
+test('111 Static stylesheet: /assets/app.css serves exact CSS bytes, rejects unlisted/malformed /assets/* paths, and returns 404 under the post-upgrade write gate', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-app-css-'));
+  writeDraft(root, '001', 'app-css-fixture');
+  const expectedBytes = fs.readFileSync(new URL('./ui/assets/app.css', import.meta.url));
+  const controller = /** @type {any} */ ({
+    gate: 'open',
+    matchesRoot: (/** @type {string} */ candidate) => path.resolve(candidate) === path.resolve(root),
+    subscribe: () => () => {},
+    release: async () => {},
+    read: async () => ({ update: { phase: controller.gate === 'open' ? 'idle' : 'applied', targetRef: 'v2.0.0' }, kept: [] }),
+  });
+  const instance = await openInstance('app-css-route', () => {}, Object.freeze({ complete: true }), { root }, null, controller);
+  try {
+    // Active state: serves exact bytes with text/css; charset=utf-8 and no-store.
+    const active = await call(instance.url, { path: '/assets/app.css' });
+    assert.equal(active.status, 200);
+    assert.equal(active.headers.get('content-type'), 'text/css; charset=utf-8');
+    assert.equal(active.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(Buffer.from(await active.arrayBuffer()), expectedBytes, 'exact app.css bytes');
+
+    // Unlisted and malformed /assets/* paths and non-GET methods are refused with 404.
+    for (const badPath of [
+      '/assets/app.css/',
+      '/assets/app.css.map',
+      '/assets/nested/app.css',
+      '/assets/styles.css',
+      '/assets/app.CSS',
+    ]) {
+      assert.equal((await call(instance.url, { path: badPath })).status, 404, `GET ${badPath}`);
+    }
+    assert.equal(await rawStatus(instance.server, { path: '/assets/../extension.mjs' }), 404);
+    assert.equal(await rawStatus(instance.server, { path: '/assets/%2e%2e/extension.mjs' }), 404);
+    assert.equal(await rawStatus(instance.server, { path: '/assets/app%2ecss' }), 404);
+    for (const method of ['POST', 'PUT', 'DELETE', 'HEAD']) {
+      assert.equal(await rawStatus(instance.server, { path: '/assets/app.css', method }), 404, `${method} /assets/app.css`);
+    }
+
+    // Post-upgrade write gate active: /assets/app.css returns 404 while GET / serves inert HTML without /assets/app.css.
+    for (const gateState of ['applying', 'closed']) {
+      controller.gate = gateState;
+      const gated = await call(instance.url, { path: '/assets/app.css' });
+      assert.equal(gated.status, 404, `/assets/app.css returns 404 when write gate is ${gateState}`);
+      assert.deepEqual(await gated.json(), { error: 'Not found.' });
+      const inert = await call(instance.url);
+      assert.equal(inert.status, 200);
+      assert.equal(/app\.css|\/assets\//i.test(await inert.text()), false, 'inert page does not link /assets/app.css');
+    }
+  } finally {
+    await closeInstance('app-css-route');
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -2976,6 +3033,7 @@ test('read-only API route matrix permits only projection GETs and refresh POST',
     }
     assert.deepEqual(Object.keys(ASSET_ROUTES), [
       '/',
+      '/assets/app.css',
       '/assets/app.js',
       '/assets/app.js.LEGAL.txt',
     ]);
@@ -3126,8 +3184,9 @@ test('isolated shipped server reaches chooser, refresh, viewport, and events wit
       const streamAbort = new AbortController();
       try {
         // Act
-        const [page, application, legal, initial, freshness, viewport, stream] = await Promise.all([
+        const [page, stylesheet, application, legal, initial, freshness, viewport, stream] = await Promise.all([
           call(instance.url),
+          call(instance.url, { path: '/assets/app.css' }),
           call(instance.url, { path: '/assets/app.js' }),
           call(instance.url, { path: '/assets/app.js.LEGAL.txt' }),
           call(instance.url, { path: '/api/projection' }),
@@ -3151,6 +3210,9 @@ test('isolated shipped server reaches chooser, refresh, viewport, and events wit
 
         // Assert
         assert.equal(page.status, 200);
+        assert.equal(stylesheet.status, 200);
+        assert.equal(stylesheet.headers.get('content-type'), 'text/css; charset=utf-8');
+        assert.ok((await stylesheet.text()).length > 0, 'the compiled stylesheet is served');
         assert.equal(application.status, 200);
         assert.equal(legal.status, 200);
         assert.equal(stream.status, 200);
@@ -10827,6 +10889,7 @@ test('085 App theme: serving / bootstraps the saved choice and a closed read-err
   const { temporary, home, file } = preferenceHome(t);
   const instance = await openInstance('app-theme-bootstrap', () => {});
   const shippedApp = fs.readFileSync(new URL('./ui/assets/app.js', import.meta.url));
+  const shippedCss = fs.readFileSync(new URL('./ui/assets/app.css', import.meta.url));
   try {
     // Nothing saved: off, and serving the page creates nothing.
     assert.equal(await servedBootstrap(instance), servedPage());
@@ -10866,6 +10929,9 @@ test('085 App theme: serving / bootstraps the saved choice and a closed read-err
     // The bootstrap is the only difference: every other asset is the shipped bytes.
     const app = await call(instance.url, { path: '/assets/app.js' });
     assert.deepEqual(Buffer.from(await app.arrayBuffer()), shippedApp);
+    const css = await call(instance.url, { path: '/assets/app.css' });
+    assert.equal(css.headers.get('content-type'), 'text/css; charset=utf-8');
+    assert.deepEqual(Buffer.from(await css.arrayBuffer()), shippedCss);
   } finally {
     await closeInstance('app-theme-bootstrap');
   }
@@ -12207,6 +12273,7 @@ test('072 Canvas update: a touched file that changed after the preview makes OK 
     assert.match(state.update.message, new RegExp(`${UPDATE_REPLACED.replaceAll('.', '\\.')} changed since the preview`));
     assert.equal(state.gate, 'open', 'a refusal before writing reopens the gate');
     assert.deepEqual(workTree(root), edited, 'nothing was written');
+    assert.equal((await call(canvas.instance.url, { path: '/assets/app.css' })).status, 200, 'the old Canvas serves its stylesheet again');
     assert.equal((await call(canvas.instance.url, { path: '/assets/app.js' })).status, 200, 'the old Canvas serves its interface again');
     assert.equal((await call(canvas.instance.url)).headers.get('content-security-policy'), `frame-src ${new URL(canvas.instance.url).origin}/review-source/`);
     await untilEmpty(scratch, 'the refused result\'s root');
@@ -12269,6 +12336,7 @@ test('072 Canvas update: closing the Canvas after OK cancels nothing, a new chec
       assert.match(text, /<h1 id="handoff-title">Start a new session to keep using Canvas<\/h1>/);
       assert.match(text, /The update didn't finish, and Dude restored your files\./);
       assert.equal(/<script/i.test(text), false);
+      assert.equal((await call(other.url, { path: '/assets/app.css' })).status, 404);
       assert.equal((await call(other.url, { path: '/assets/app.js' })).status, 404);
       assert.deepEqual(await updatesRoute(other, { op: 'preview', includePacks: false }), { status: 409, body: { error: 'new_session_required' } });
     } finally {

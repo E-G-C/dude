@@ -1,19 +1,23 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
-  Badge, Button, Field, Input, List, ListItem, Menu, MenuDivider, MenuItem, MenuList,
-  MenuPopover, MenuTrigger, OverlayDrawer, DrawerHeader,
-  DrawerHeaderTitle, DrawerBody, DrawerFooter, Popover, PopoverSurface, PopoverTrigger, Text, Textarea,
-  Toolbar, ToolbarButton, ToolbarDivider, ToolbarToggleButton, Tooltip,
-} from '@fluentui/react-components';
+  AlertTriangle, ArrowLeft, ArrowUpRight, CheckCircle2, Circle, FileText, GripHorizontal, GripVertical,
+  Highlighter, Info, MessageSquare, Minus, MousePointer2, PanelBottom, PanelLeft, Redo2, Save, Square, Undo2, X,
+} from 'lucide-react';
+import { Badge } from './components/ui/badge.jsx';
+import { Button } from './components/ui/button.jsx';
 import {
-  ArrowLeftRegular, ArrowUpRightRegular, ArrowUndoRegular, ArrowRedoRegular,
-  CheckmarkCircleFilled, CircleRegular, CommentRegular, CursorRegular, DismissRegular, DocumentRegular,
-  HighlightRegular, InfoRegular, LineRegular, PanelBottomRegular, PanelLeftRegular,
-  ReOrderDotsHorizontalRegular, ReOrderDotsVerticalRegular,
-  SaveRegular, SquareRegular, WarningRegular,
-} from '@fluentui/react-icons';
-import { mergeClasses, useCanvasStyles } from './styles.js';
-import { Notice, ResponseStatus, ScopeIdentity, scopeLabel, SelectField } from './needs-you.jsx';
+  Drawer, DrawerBody, DrawerClose, DrawerContent, DrawerFooter, DrawerHeader, DrawerTitle,
+} from './components/ui/dialog.jsx';
+import { Field, FieldLabel } from './components/ui/field.jsx';
+import { Input } from './components/ui/input.jsx';
+import { Menu, MenuContent, MenuGroup, MenuItem, MenuSeparator, MenuTrigger } from './components/ui/menu.jsx';
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from './components/ui/popover.jsx';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from './components/ui/select.jsx';
+import { Textarea } from './components/ui/textarea.jsx';
+import { Toolbar, ToolbarButton, ToolbarSeparator, ToolbarToggleButton } from './components/ui/toolbar.jsx';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip.jsx';
+import { cn } from './lib/utils.js';
+import { Notice, ResponseStatus, ScopeIdentity, scopeLabel } from './needs-you.jsx';
 import { requestKey } from './use-canvas-data.js';
 
 export function loadReviewEngine() {
@@ -24,10 +28,10 @@ export function loadReviewEngine() {
 }
 
 const TOOLS = [
-  ['select', 'Select', CursorRegular, 'V'], ['comment', 'Comment', CommentRegular, 'C'],
-  ['box', 'Box', SquareRegular, 'B'], ['circle', 'Circle', CircleRegular, 'O'],
-  ['arrow', 'Arrow', ArrowUpRightRegular, 'A'], ['line', 'Line', LineRegular, 'L'],
-  ['highlight', 'Highlight', HighlightRegular, 'H'],
+  ['select', 'Select', MousePointer2, 'V'], ['comment', 'Comment', MessageSquare, 'C'],
+  ['box', 'Box', Square, 'B'], ['circle', 'Circle', Circle, 'O'],
+  ['arrow', 'Arrow', ArrowUpRight, 'A'], ['line', 'Line', Minus, 'L'],
+  ['highlight', 'Highlight', Highlighter, 'H'],
 ];
 
 // Where the palette is parked, as an offset from the current placement's home
@@ -104,54 +108,62 @@ function captureUnavailableReason(capture) {
 }
 
 export function ReviewHistory({ record, onReturn, scopeTitle, browsingLabel }) {
-  const s = useCanvasStyles();
-  return <section className={mergeClasses(s.detail, s.stack)} aria-label="Sealed review history">
-    <Button className={s.back} icon={<ArrowLeftRegular />} onClick={onReturn}>Back</Button>
-    <div className={s.measure}>
-      <h1 className={s.title}>Sealed review history</h1>
+  return <section className="dude-detail flex flex-col gap-3 min-w-0" aria-label="Sealed review history">
+    <Button className="self-start shrink-0" onClick={onReturn}>
+      <ArrowLeft data-icon="inline-start" aria-hidden="true" />
+      Back
+    </Button>
+    <div className="dude-measure">
+      <h1 className="dude-title">Sealed review history</h1>
       <Notice title="Recorded feedback only">
         This report and image belong to the recorded source revision. They do not show the current mock,
         restore a waiting request, or grant permission to send or approve.
       </Notice>
-      <section className={s.scope} aria-label="Recorded review scope">
+      <section className="dude-scope" aria-label="Recorded review scope">
         <ScopeIdentity scope={record.scope} title={scopeTitle} browsingLabel={browsingLabel} />
-        <Text className={s.code}>Recorded request: {record.provenance.requestRef} · Revision: {record.provenance.requestRevision}</Text>
+        <span className="dude-code">Recorded request: {record.provenance.requestRef} · Revision: {record.provenance.requestRevision}</span>
       </section>
-      <Text className={s.code}>{record.preview.artifact.path}{'\n'}{record.preview.artifact.revision}</Text>
-      <Text className={s.code}>Submission: {record.submissionId}</Text>
-      <img className={s.historyImage} alt={`Annotated mock from sealed submission ${record.submissionId}`}
+      <span className="dude-code">{record.preview.artifact.path}{'\n'}{record.preview.artifact.revision}</span>
+      <span className="dude-code">Submission: {record.submissionId}</span>
+      <img className="dude-history-image" alt={`Annotated mock from sealed submission ${record.submissionId}`}
         src={`data:image/png;base64,${record.image.base64}`} width={record.image.width} height={record.image.height} />
-      <h2 className={s.subheading}>Recorded report</h2>
-      <pre className={s.prose}>{record.report}</pre>
-      <Text className={s.code}>Report: {record.provenance.reportRevision}{'\n'}Image: {record.provenance.imageRevision}</Text>
+      <h2 className="dude-subheading">Recorded report</h2>
+      <pre className="dude-prose">{record.report}</pre>
+      <span className="dude-code">Report: {record.provenance.reportRevision}{'\n'}Image: {record.provenance.imageRevision}</span>
     </div>
   </section>;
 }
 
 /**
- * Fluent chrome around T010's single imperative state/history owner. Back hides
- * this workspace; only replacement/root disposal ends the engine lifetime.
+ * Owned Base UI chrome around T010's single imperative state/history owner. Back
+ * hides this workspace; only replacement/root disposal ends the engine lifetime.
  * review/open is performed by the explicit entry handler, never by this effect.
  */
 export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReviewed, onHistory, onRestore, scopeTitle, browsingLabel }) {
-  const s = useCanvasStyles();
   const host = useRef(null), section = useRef(null), engine = useRef(null);
+  const sourceSurface = useRef(null), detailsSurface = useRef(null);
+  const sourceTrigger = useRef(null), detailsTrigger = useRef(null);
+  const lastInputKind = useRef('keyboard');
   const [state, setState] = useState(null);
   const [inspector, setInspector] = useState(false);
+  const [drawerReturnFocus, setDrawerReturnFocus] = useState(true);
   const [source, setSource] = useState(false);
+  const [sourceReturnFocus, setSourceReturnFocus] = useState(true);
   const [details, setDetails] = useState(false);
+  const [detailsReturnFocus, setDetailsReturnFocus] = useState(true);
   const [detailsTip, setDetailsTip] = useState(false);
   // Presentation only, for this open workspace. Nothing is stored, and the
   // palette is out of flow, so neither placement changes the frame geometry.
   const [toolsVertical, setToolsVertical] = useState(true);
   const [toolsSpot, setToolsSpot] = useState(TOOLS_HOME_SPOT);
   const [toolsMenu, setToolsMenu] = useState(false);
-  const band = useRef(null), palette = useRef(null);
+  const band = useRef(null), palette = useRef(null), firstToolMenuItem = useRef(null);
   // The spot the reviewer chose, and the spot the current stage can show.
   const toolsParked = useRef(TOOLS_HOME);
   const toolsAt = useRef(TOOLS_HOME), toolsDrag = useRef(null), toolsDragged = useRef(false);
   const toolsFrame = useRef(null);
-  const moveHint = useId(), reviewHint = useId(), saveHint = useId(), detailsHint = useId(), sendHint = useId();
+  const moveHint = useId(), reviewHint = useId(), saveHint = useId(), detailsHint = useId(), sendHint = useId(), fieldIds = useId();
+  const reviewTone = theme === 'dark' ? 'dark' : 'light';
   const [message, setMessage] = useState(null);
   const [submission, setSubmission] = useState(null);
   const [savedEvidence, setSavedEvidence] = useState(null);
@@ -160,6 +172,7 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
   const sending = useRef(false);
   const commentFields = useRef({});
   const pendingCaret = useRef(null);
+  const openFocusField = useRef(null);
   const commentIntent = useRef(false);
   const annotationList = useRef(null), closeComments = useRef(null), commentsAction = useRef(null);
   const retainedFocus = useRef(null);
@@ -274,7 +287,9 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
   // what it asked for; every other way in returns to the remembered field.
   const revealComments = (forComment = false) => {
     if (forComment) commentIntent.current = true;
+    setDetailsReturnFocus(false);
     setDetails(false);
+    setDrawerReturnFocus(true);
     setInspector(true);
   };
 
@@ -341,7 +356,7 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
   }, [active, actionable]);
 
   useEffect(() => {
-    if (!inspector || !active) { pendingCaret.current = null; commentIntent.current = false; return; }
+    if (!inspector || !active) { pendingCaret.current = null; openFocusField.current = null; commentIntent.current = false; return; }
     // Record the intent when the drawer opens, from the engine's canonical
     // caret. Selecting or deleting through the annotation list must keep
     // keyboard focus on that list, so nothing re-arms while it stays open.
@@ -350,19 +365,21 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
     // this annotation's comment. Its stored range still applies in place.
     const comment = commentIntent.current;
     commentIntent.current = false;
-    pendingCaret.current = selected
+    const nextPending = selected
       ? { id: selected.id, caret: state.caret,
         field: !comment && state.caret?.id === selected.id ? state.caret.field : 'comment' }
       : null;
+    pendingCaret.current = nextPending;
+    openFocusField.current = nextPending?.field ?? null;
   }, [inspector, active, entry]);
 
-  useEffect(() => {
+  const flushPendingCaret = () => {
     const pending = pendingCaret.current;
     if (!pending || !inspector || !active) return;
     if (pending.id !== selected?.id) { pendingCaret.current = null; return; }
     const node = commentFields.current[pending.field];
     if (!node?.isConnected) return;
-    // A reopened workspace re-reads its source, so Fluent can mount this exact
+    // A reopened workspace re-reads its source, so the drawer can mount this exact
     // field disabled before the engine reports ready again. A range needs no
     // editable field, so restore it as soon as the field exists and keep the
     // intent until that field can take focus, instead of timing the drawer.
@@ -370,6 +387,10 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
     if (node.disabled) return;
     pendingCaret.current = null;
     node.focus({ preventScroll: true });
+  };
+
+  useEffect(() => {
+    flushPendingCaret();
   }, [inspector, active, actionable, selected?.id]);
 
   // Keep the marked row in view, the way a mail list or a layers panel reveals
@@ -428,6 +449,7 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
   };
   const startToolsMove = event => {
     if (event.button !== 0 || !event.isPrimary || !palette.current || !band.current) return;
+    toolsDragged.current = false;
     // Capture on the grip itself. The engine draws from its own overlay, so a
     // captured palette drag can never reach the annotation surface.
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -461,9 +483,10 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
     const reset = ['Home', 'Enter', ' '].includes(event.key);
     if (!step && !reset) return;
     // Stop here: arrow and Home keys move the palette, they never reach the
-    // engine's shortcuts or scroll the mock.
+    // engine's shortcuts, scroll the mock, or open the position menu.
     event.preventDefault();
     event.stopPropagation();
+    event.preventBaseUIHandler?.();
     const scale = event.shiftKey ? TOOLS_STEP * 3 : TOOLS_STEP;
     parkTools(step ? { x: toolsAt.current.x + step[0] * scale, y: toolsAt.current.y + step[1] * scale } : TOOLS_HOME);
   };
@@ -491,17 +514,20 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
   const returnToWork = () => {
     retainedFocus.current = document.activeElement;
     setToolsMenu(false);
+    setDrawerReturnFocus(false);
     setInspector(false);
+    setSourceReturnFocus(false);
     setSource(false);
+    setDetailsReturnFocus(false);
     setDetails(false);
     engine.current.update({ active: false });
     onReturn();
   };
   // Finishing with the comment list is not a commit: the text is already on
-  // the annotation. Fluent restores focus to whatever the overlay took it
-  // from, so claim it back on the next frame for the control that reopens
-  // this list. No caret is touched, and no field is focused here.
+  // the annotation. Base UI returns focus to commentsAction via finalFocus,
+  // and claiming it on the next frame guarantees it even if opened from canvas.
   const finishComments = () => {
+    setDrawerReturnFocus(true);
     setInspector(false);
     requestAnimationFrame(() => commentsAction.current?.focus({ preventScroll: true }));
   };
@@ -518,6 +544,7 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
     } catch (error) {
       if (restoring.current !== intent) return;
       setMessage({ error: true, message: `${error.message} The recorded view was not restored. Your markup remains in this tab.` });
+      setDetailsReturnFocus(true);
       setDetails(true);
     } finally {
       if (restoring.current === intent) { restoring.current = false; setRecovering(false); }
@@ -544,354 +571,487 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
       data.reconcile();
     }
   };
-  const commentField = (field, label) => <Field label={label} key={`${selected.id}-${field}`}>
-    <Textarea ref={node => { commentFields.current[field] = node; }} className={s.control} rows={field === 'comment' ? 4 : 2}
-      value={selected[field]} disabled={!actionable}
-      onChange={(_, input) => void command({ type: 'edit', id: selected.id, changes: { [field]: input.value } })}
-      onSelect={event => remember(event.target, selected.id, field)}
-      onBlur={event => remember(event.target, selected.id, field)}
-      onFocus={event => entry.module.restoreCaret(event.target, state.caret, selected.id, field)} />
-  </Field>;
+  const commentField = (field, label) => {
+    const controlId = `${fieldIds}-${selected.id}-${field}`;
+    return <Field key={`${selected.id}-${field}`} disabled={!actionable || undefined} data-disabled={!actionable ? '' : undefined}>
+      <FieldLabel htmlFor={controlId}>{label}</FieldLabel>
+      <Textarea id={controlId} ref={node => {
+        commentFields.current[field] = node;
+        if (node && pendingCaret.current?.field === field) queueMicrotask(flushPendingCaret);
+      }} className="min-w-0 w-full" rows={field === 'comment' ? 4 : 2}
+        value={selected[field]} disabled={!actionable}
+        onChange={event => void command({ type: 'edit', id: selected.id, changes: { [field]: event.target.value } })}
+        onSelect={event => remember(event.target, selected.id, field)}
+        onBlur={event => remember(event.target, selected.id, field)}
+        onFocus={event => entry.module.restoreCaret(event.target, state.caret, selected.id, field)} />
+    </Field>;
+  };
 
-  return <section ref={section} className={mergeClasses(s.review, !active && s.hidden)}
-    aria-label="Review workspace" data-review-workspace
-    onKeyDown={event => engine.current?.handleKeyDown(event)}>
-    <header className={s.reviewBar}>
-      <Button data-review-return className={s.reviewBarItem} icon={<ArrowLeftRegular />} onClick={returnToWork}>Back</Button>
-      <div className={s.reviewIdentity} tabIndex={0} role="group" aria-label="Review request identity, scrollable">
-        <Text className={s.eyebrow}>Reviewing · {scopeTitle || scopeLabel(entry.record.request.scope)}</Text>
-        <h1 className={s.reviewPrompt}>{entry.record.request.prompt}</h1>
-      </div>
-      <Badge className={s.reviewBarItem} appearance="tint" color={state?.stale ? 'warning' : 'informative'}>
-        {state?.stale ? 'Stale source' : savedEvidence || state?.status === 'sealed' ? 'Sealed evidence' : state?.ready ? 'Review' : 'Loading mock'}
-      </Badge>
-      <Popover open={source} onOpenChange={(_, input) => setSource(input.open)}
-        positioning={{ autoSize: 'height', overflowBoundaryPadding: 8 }}>
-        <PopoverTrigger disableButtonEnhancement>
-          <Button appearance="subtle" className={s.reviewBarItem} icon={<DocumentRegular />}>Source</Button>
-        </PopoverTrigger>
-        {/* Sized like Notes and more: a long identity scrolls inside the room
-            left in the panel rather than adding a page scrollbar. Fluent
-            focuses a surface that has a tabIndex when it opens, so the keyboard
-            can scroll it, and Escape hands focus back to Source. */}
-        <PopoverSurface className={s.sourceSurface} tabIndex={-1} aria-label="Source">
-          <div className={s.sourceDetails}>
-            <Text weight="semibold">Request scope</Text>
-            <ScopeIdentity scope={entry.record.request.scope} title={scopeTitle} browsingLabel={browsingLabel} />
-            <Text className={s.code}>Request: {entry.record.request.requestRef} · Revision: {entry.record.request.revision}</Text>
-            <Text weight="semibold">Reviewed source</Text>
-            <Text className={s.code}>{entry.review.preview.artifact.path}{'\n'}{entry.review.preview.artifact.revision}</Text>
-          </div>
-        </PopoverSurface>
-      </Popover>
-    </header>
-    <div className={s.workspace}>
-      <div className={s.reviewActions}>
-        {/* The reason travels with the command, not with the status strip, so a
-            notice occupying that strip cannot displace it. `relationship`
-            "description" keeps the same sentence in the accessible description
-            whether or not the tip is on screen; an explicit description wins
-            over `title` anyway, which is how the reason went missing before. */}
-        <Tooltip withArrow relationship="description" positioning="below"
-          content={{ id: saveHint, children: saveReason }}>
-          <Button size="small" icon={<SaveRegular />} disabledFocusable={saveInactive}
-            aria-describedby={saveHint}
-            onClick={() => void command({ type: 'save' })}>Save markup</Button>
-        </Tooltip>
-        <Button size="small" icon={<CommentRegular />} ref={commentsAction}
-          onClick={() => setInspector(true)}>Comments ({state?.annotations.length || 0})</Button>
-        <Popover open={details && active} onOpenChange={(_, input) => {
-          setDetailsTip(false);
-          setDetails(input.open);
-        }}
-          positioning={{ position: 'below', align: 'start', autoSize: 'height', overflowBoundaryPadding: 8 }}>
-          {/* Named after the one thing kept here that exists nowhere else, plus
-              the overflow wording Edge uses for "Settings and more". The tip
-              lists the rest, which costs this popover no height: growing it
-              pushes the element picker out of a short panel. Same enhanced
-              ScreenTip treatment as Save, so the contents preview reaches a
-              keyboard reviewer too. */}
-          <PopoverTrigger disableButtonEnhancement>
-            <Tooltip withArrow relationship="description" positioning="below"
-              visible={active && !details && detailsTip}
-              onVisibleChange={(_, input) => setDetailsTip(input.visible)}
-              content={{ id: detailsHint, children: detailsContents }}>
-              <Button size="small" aria-describedby={detailsHint}>Notes and more</Button>
-            </Tooltip>
+  const targets = state?.targets || [];
+  const targetItems = [{ value: null, label: 'Choose an option' },
+    ...targets.map(target => ({ value: target.selector, label: target.label || target.selector }))];
+
+  return <TooltipProvider>
+    <section ref={section} className={cn('dude-review', !active && 'hidden')}
+      aria-label="Review workspace" data-review-workspace="" data-review-tone={reviewTone}
+      onPointerDownCapture={() => { lastInputKind.current = 'pointer'; }}
+      onKeyDownCapture={() => { lastInputKind.current = 'keyboard'; }}
+      onKeyDown={event => {
+        if (event.defaultPrevented || event.target?.closest?.('[data-slot="popover-content"], [data-slot="sheet-content"], [role="dialog"]')) return;
+        engine.current?.handleKeyDown(event);
+      }}>
+      <header className="dude-review-bar">
+        <Button data-review-return="" className="shrink-0" onClick={returnToWork}>
+          <ArrowLeft data-icon="inline-start" aria-hidden="true" />
+          Back
+        </Button>
+        <div className="dude-review-identity" tabIndex={0} role="group" aria-label="Review request identity, scrollable">
+          <span className="dude-eyebrow">Reviewing · {scopeTitle || scopeLabel(entry.record.request.scope)}</span>
+          <h1 className="dude-review-prompt">{entry.record.request.prompt}</h1>
+        </div>
+        <Badge className="shrink-0" variant={state?.stale ? 'warning' : 'info'}>
+          {state?.stale ? 'Stale source' : savedEvidence || state?.status === 'sealed' ? 'Sealed evidence' : state?.ready ? 'Review' : 'Loading mock'}
+        </Badge>
+        <Popover open={source} modal={false} onOpenChange={nextOpen => {
+          if (nextOpen) setSourceReturnFocus(true);
+          setSource(nextOpen);
+        }}>
+          <PopoverTrigger render={<Button ref={sourceTrigger} variant="subtle" className="shrink-0" />}>
+            <FileText data-icon="inline-start" aria-hidden="true" />
+            Source
           </PopoverTrigger>
-          <PopoverSurface className={s.reviewDetails} tabIndex={-1} aria-label="Notes and more">
-            <div className={s.stage}>
-              {state?.stale && <Notice intent="warning" title="Review changed">
-                {state.staleReason} Markers are hidden. Your markup and notes are retained with their original view;
-                nothing was moved or sent. Restore the recorded view to check whether editing can resume.
-                Your work is saved first, in the same submission. The original source, theme, display scale, and anchors must still match.
-              </Notice>}
-              {showMessage && <Notice intent={messageError ? 'warning' : 'info'}
-                title={messageError ? 'Review needs attention' : 'Review update'}>{currentMessage.message}</Notice>}
-              {restored && <Notice title="Recorded view restored">
-                Your annotations match their recorded viewport, source, and anchors. You can edit this same submission again.
-                Nothing was sent or approved.
-              </Notice>}
-              {!current && <Notice intent={delivered ? record.phase === 'applied' ? 'success' : 'info' : 'warning'}
-                title={authorityNotice}>
-                {delivered ? 'The original owner received this sealed submission. Its receipt is below. The evidence is read-only; sending feedback did not approve the design.'
-                  : 'The request was consumed, changed, or became unavailable. Your markup remains here; it will not be retargeted or resent.'}
-              </Notice>}
-              {captureBlocked && <Notice intent="warning" title="Image capture unavailable">
-                {captureUnavailableReason(state.capture)}{' '}
-                Review cannot send report-only feedback. Working annotations are retained.
-              </Notice>}
-              <div className={s.picker}>
-                <div className={s.pickerField}>
-                  {/* Fluent's Dropdown ignores open-state changes while it is
-                      disabled, so disabling it for a brief source reread strands
-                      an open listbox over the picker buttons. The engine queues
-                      the element command behind that reread; only a Review that
-                      cannot act disables the chooser. */}
-                  <SelectField label="Choose an element" value={state?.target?.selector}
-                    disabled={!actionable} options={(state?.targets || []).map(target => [target.selector, target.label || target.selector])}
-                    onChange={selector => void command({ type: 'element', selector })} />
-                </div>
-                <Button disabled={busy || !state?.target} onClick={async () => {
-                  const result = await command({ type: 'addComment' });
-                  if (result) revealComments();
-                }}>Add comment</Button>
-                <Button disabled={busy || !['box', 'circle', 'arrow', 'line', 'highlight'].includes(state?.tool)}
-                  onClick={() => void command({ type: 'addAtCenter' })}>Add at center</Button>
-                <Button disabled={busy || !state?.view || state.view.viewport.scrollY === 0}
-                  onClick={() => void command({ type: 'scroll', x: state.view.viewport.scrollX,
-                    y: Math.max(0, state.view.viewport.scrollY - state.view.viewport.height * 0.8) })}>Scroll mock up</Button>
-                <Button disabled={busy || !state?.view
-                  || state.view.viewport.scrollY + state.view.viewport.height >= state.view.viewport.documentHeight}
-                  onClick={() => void command({ type: 'scroll', x: state.view.viewport.scrollX,
-                    y: state.view.viewport.scrollY + state.view.viewport.height * 0.8 })}>Scroll mock down</Button>
+          {/* Sized like Notes and more: a long identity scrolls inside the room
+              left in the panel rather than adding a page scrollbar. Focusing the
+              surface on open lets the keyboard scroll it, and Escape hands focus
+              back to Source. */}
+          <PopoverContent ref={sourceSurface} container={section} positionMethod="fixed" side="bottom" align="end"
+            className="dude-source-surface" tabIndex={-1} initialFocus={sourceSurface}
+            finalFocus={sourceReturnFocus ? sourceTrigger : false}
+            aria-label="Source">
+            <div className="dude-source-details">
+              <div className="flex items-center justify-between gap-2 min-w-0">
+                <span className="font-semibold">Request scope</span>
+                <PopoverClose render={<Button variant="subtle" size="icon-xs" aria-label="Close source" title="Close source" />}>
+                  <X aria-hidden="true" />
+                </PopoverClose>
               </div>
-              <Text className={s.eyebrow}>{saveStatus}</Text>
-              <Text className={s.eyebrow}>Draw on the mock, or choose an element and add a comment. Comments holds keyboard-editable geometry.
-                With Select, double-click an annotation or its number to write its comment; with one selected, Enter on the mock does the same.
-                With a drawing tool armed, the selected shape keeps working: drag a handle to resize it, drag its border or stroke to move it,
-                press its border twice to write its comment, and draw anywhere else, including inside it.
-                With Comment armed, a pin you already placed answers the same way: click it to select it, drag it to move it,
-                click it twice to write its comment, and click anywhere else to place another pin.
-                V select · C comment · B box · O circle · A arrow · L line · H highlight · Ctrl/⌘ Z undo.</Text>
-              <Text className={s.eyebrow}>The Move tools grip parks the palette clear of the element you are marking.
-                Drag it, click it to choose a corner, or focus it and press the arrow keys.</Text>
-              <Text className={s.eyebrow}>The mock keeps its size after the first annotation.
-                In a smaller panel, focus Review viewport and use arrow keys to pan.
-                Scrolling on the mock still scrolls its content.</Text>
-              <Field label="Overall review notes">
-                <Textarea value={state?.notes || ''} className={s.control} rows={3} disabled={!actionable}
-                  onChange={(_, input) => void command({ type: 'notes', text: input.value })} />
-              </Field>
-              {record && <ResponseStatus record={record} attempt={data.attempts[entry.key]} />}
-              {(savedEvidence || state?.status === 'sealed') && <div className={s.stack}>
-                <Notice title="Immutable feedback evidence">
-                  Sealing alone is not delivery or approval. The request receipt above records delivery and the owner's acknowledgment.
-                </Notice>
-                <Button className={s.back} data-history-entry={savedEvidence || entry.review.submissionId}
-                  onClick={() => onHistory(entry.record.request.scope, savedEvidence || entry.review.submissionId)}>
-                  View sealed feedback
-                </Button>
-              </div>}
+              <ScopeIdentity scope={entry.record.request.scope} title={scopeTitle} browsingLabel={browsingLabel} />
+              <span className="dude-code">Request: {entry.record.request.requestRef} · Revision: {entry.record.request.revision}</span>
+              <span className="font-semibold">Reviewed source</span>
+              <span className="dude-code">{entry.review.preview.artifact.path}{'\n'}{entry.review.preview.artifact.revision}</span>
             </div>
-          </PopoverSurface>
+          </PopoverContent>
         </Popover>
-        <Button appearance="primary" size="small" className={s.sendAction}
-          disabled={busy || sendingNow || !state?.capture?.available || !state?.annotations.length}
-          title={busy ? disabledReason : !state?.capture?.available ? 'Image capture is unavailable. Markup is retained.'
-            : !state?.annotations.length ? 'Add an annotation before sending.' : 'Send the checked report and annotated image. This does not approve the design.'}
-          aria-describedby={`${reviewHint} ${sendHint}`}
-          onClick={() => void send()}>Send annotations</Button>
-        {/* Out of flow, so an error or progress update never changes the
-            reviewed viewport. This live region stays mounted at the action. */}
-        <div className={s.reviewFeedback} id={sendHint} data-review-feedback role="status" aria-atomic="true">
-          {feedback && <Notice intent={feedback.error ? 'warning' : 'info'} title={feedback.title}>
-            <div className={s.reviewFeedbackBody}>
-              <div className={s.tight}>
-                <Text>{feedback.text}</Text>
-                {feedback.inspect && <Button size="small" className={s.back} onClick={() => void inspectBlockers()}>
-                  Inspect annotations
+      </header>
+      <div className="dude-review-workspace">
+        <div className="dude-review-actions">
+          {/* The reason travels with the command, not with the status strip, so a
+              notice occupying that strip cannot displace it. Keeping a visually
+              hidden span with id={saveHint} guarantees aria-describedby resolves
+              whether or not the tooltip popup is currently open. */}
+          <Tooltip>
+            <TooltipTrigger render={
+              <Button size="sm" disabled={saveInactive} focusableWhenDisabled aria-describedby={saveHint}
+                onClick={() => void command({ type: 'save' })} />
+            }>
+              <Save data-icon="inline-start" aria-hidden="true" />
+              Save markup
+            </TooltipTrigger>
+            <TooltipContent container={section} positionMethod="fixed" side="bottom" role="tooltip">
+              {saveReason}
+            </TooltipContent>
+          </Tooltip>
+          <span id={saveHint} className="dude-visually-hidden">{saveReason}</span>
+          <Button size="sm" ref={commentsAction} onClick={() => { setDrawerReturnFocus(true); setInspector(true); }}>
+            <MessageSquare data-icon="inline-start" aria-hidden="true" />
+            Comments ({state?.annotations.length || 0})
+          </Button>
+          <Popover open={details && active} modal={false} onOpenChange={(nextOpen, eventDetails) => {
+            if (!nextOpen && eventDetails?.reason === 'focus-out' && lastInputKind.current === 'keyboard') return;
+            if (nextOpen) setDetailsReturnFocus(true);
+            setDetailsTip(false);
+            setDetails(nextOpen);
+          }}>
+            {/* Named after the one thing kept here that exists nowhere else, plus
+                the overflow wording Edge uses for "Settings and more". The tip
+                lists the rest, which costs this popover no height: growing it
+                pushes the element picker out of a short panel. Same enhanced
+                ScreenTip treatment as Save, so the contents preview reaches a
+                keyboard reviewer too. */}
+            <Tooltip open={active && !details && detailsTip} onOpenChange={nextOpen => setDetailsTip(nextOpen)}>
+              <PopoverTrigger render={
+                <TooltipTrigger render={<Button ref={detailsTrigger} size="sm" aria-describedby={detailsHint} />} />
+              }>
+                Notes and more
+              </PopoverTrigger>
+              <TooltipContent container={section} positionMethod="fixed" side="bottom" role="tooltip">
+                {detailsContents}
+              </TooltipContent>
+            </Tooltip>
+            <PopoverContent ref={detailsSurface} container={section} positionMethod="fixed" side="bottom" align="start"
+              collisionAvoidance={{ side: 'none', align: 'shift' }}
+              className="dude-review-details" tabIndex={-1} initialFocus={detailsSurface}
+              finalFocus={detailsReturnFocus ? detailsTrigger : false}
+              aria-label="Notes and more">
+              <div className="flex flex-col gap-2 min-w-0">
+                {state?.stale && <Notice intent="warning" title="Review changed">
+                  {state.staleReason} Markers are hidden. Your markup and notes are retained with their original view;
+                  nothing was moved or sent. Restore the recorded view to check whether editing can resume.
+                  Your work is saved first, in the same submission. The original source, theme, display scale, and anchors must still match.
+                </Notice>}
+                {showMessage && <Notice intent={messageError ? 'warning' : 'info'}
+                  title={messageError ? 'Review needs attention' : 'Review update'}>{currentMessage.message}</Notice>}
+                {restored && <Notice title="Recorded view restored">
+                  Your annotations match their recorded viewport, source, and anchors. You can edit this same submission again.
+                  Nothing was sent or approved.
+                </Notice>}
+                {!current && <Notice intent={delivered ? record.phase === 'applied' ? 'success' : 'info' : 'warning'}
+                  title={authorityNotice}>
+                  {delivered ? 'The original owner received this sealed submission. Its receipt is below. The evidence is read-only; sending feedback did not approve the design.'
+                    : 'The request was consumed, changed, or became unavailable. Your markup remains here; it will not be retargeted or resent.'}
+                </Notice>}
+                {captureBlocked && <Notice intent="warning" title="Image capture unavailable">
+                  {captureUnavailableReason(state.capture)}{' '}
+                  Review cannot send report-only feedback. Working annotations are retained.
+                </Notice>}
+                <div className="dude-picker">
+                  <div className="dude-picker-field">
+                    {/* Only a Review that cannot act disables the chooser; the engine
+                        queues the element command behind a brief source reread. */}
+                    <Field disabled={!actionable || undefined} data-disabled={!actionable ? '' : undefined}>
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <FieldLabel id={`${fieldIds}-el-label`} htmlFor={`${fieldIds}-el-trigger`}>Choose an element</FieldLabel>
+                        <PopoverClose render={<Button variant="subtle" size="icon-xs" aria-label="Close Notes and more" title="Close Notes and more" />}>
+                          <X aria-hidden="true" />
+                        </PopoverClose>
+                      </div>
+                      <Select items={targetItems} value={state?.target?.selector || null} disabled={!actionable}
+                        onValueChange={selector => { if (selector != null) void command({ type: 'element', selector }); }}>
+                        <SelectTrigger id={`${fieldIds}-el-trigger`} aria-labelledby={`${fieldIds}-el-label`} className="min-w-0 w-full">
+                          <SelectValue placeholder="Choose an option" />
+                        </SelectTrigger>
+                        <SelectContent container={section} positionMethod="fixed">
+                          <SelectGroup>
+                            {targets.map(target => <SelectItem key={target.selector} value={target.selector}
+                              label={target.label || target.selector} data-option-value={target.selector}>
+                              {target.label || target.selector}
+                            </SelectItem>)}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                  </div>
+                  <Button disabled={busy || !state?.target} onClick={async () => {
+                    const result = await command({ type: 'addComment' });
+                    if (result) revealComments();
+                  }}>Add comment</Button>
+                  <Button disabled={busy || !['box', 'circle', 'arrow', 'line', 'highlight'].includes(state?.tool)}
+                    onClick={() => void command({ type: 'addAtCenter' })}>Add at center</Button>
+                  <Button disabled={busy || !state?.view || state.view.viewport.scrollY === 0}
+                    onClick={() => void command({ type: 'scroll', x: state.view.viewport.scrollX,
+                      y: Math.max(0, state.view.viewport.scrollY - state.view.viewport.height * 0.8) })}>Scroll mock up</Button>
+                  <Button disabled={busy || !state?.view
+                    || state.view.viewport.scrollY + state.view.viewport.height >= state.view.viewport.documentHeight}
+                    onClick={() => void command({ type: 'scroll', x: state.view.viewport.scrollX,
+                      y: state.view.viewport.scrollY + state.view.viewport.height * 0.8 })}>Scroll mock down</Button>
+                </div>
+                <span className="dude-eyebrow">{saveStatus}</span>
+                <span className="dude-eyebrow">Draw on the mock, or choose an element and add a comment. Comments holds keyboard-editable geometry.
+                  With Select, double-click an annotation or its number to write its comment; with one selected, Enter on the mock does the same.
+                  With a drawing tool armed, the selected shape keeps working: drag a handle to resize it, drag its border or stroke to move it,
+                  press its border twice to write its comment, and draw anywhere else, including inside it.
+                  With Comment armed, a pin you already placed answers the same way: click it to select it, drag it to move it,
+                  click it twice to write its comment, and click anywhere else to place another pin.
+                  V select · C comment · B box · O circle · A arrow · L line · H highlight · Ctrl/⌘ Z undo.</span>
+                <span className="dude-eyebrow">The Move tools grip parks the palette clear of the element you are marking.
+                  Drag it, click it to choose a corner, or focus it and press the arrow keys.</span>
+                <span className="dude-eyebrow">The mock keeps its size after the first annotation.
+                  In a smaller panel, focus Review viewport and use arrow keys to pan.
+                  Scrolling on the mock still scrolls its content.</span>
+                <Field disabled={!actionable || undefined} data-disabled={!actionable ? '' : undefined}>
+                  <FieldLabel htmlFor={`${fieldIds}-notes`}>Overall review notes</FieldLabel>
+                  <Textarea id={`${fieldIds}-notes`} value={state?.notes || ''} className="min-w-0 w-full" rows={3} disabled={!actionable}
+                    onChange={event => void command({ type: 'notes', text: event.target.value })} />
+                </Field>
+                {record && <ResponseStatus record={record} attempt={data.attempts[entry.key]} />}
+                {(savedEvidence || state?.status === 'sealed') && <div className="flex flex-col gap-3 min-w-0">
+                  <Notice title="Immutable feedback evidence">
+                    Sealing alone is not delivery or approval. The request receipt above records delivery and the owner&apos;s acknowledgment.
+                  </Notice>
+                  <Button className="self-start shrink-0" data-history-entry={savedEvidence || entry.review.submissionId}
+                    onClick={() => {
+                      setDetailsReturnFocus(false);
+                      setDetails(false);
+                      onHistory(entry.record.request.scope, savedEvidence || entry.review.submissionId);
+                    }}>
+                    View sealed feedback
+                  </Button>
+                </div>}
+              </div>
+            </PopoverContent>
+          </Popover>
+          <span id={detailsHint} className="dude-visually-hidden">{detailsContents}</span>
+          <Button variant="default" size="sm" className="dude-send-action"
+            disabled={busy || sendingNow || !state?.capture?.available || !state?.annotations.length}
+            title={busy ? disabledReason : !state?.capture?.available ? 'Image capture is unavailable. Markup is retained.'
+              : !state?.annotations.length ? 'Add an annotation before sending.' : 'Send the checked report and annotated image. This does not approve the design.'}
+            aria-describedby={`${reviewHint} ${sendHint}`}
+            onClick={() => void send()}>Send annotations</Button>
+          {/* Out of flow, so an error or progress update never changes the
+              reviewed viewport. This live region stays mounted at the action. */}
+          <div className="dude-review-feedback" id={sendHint} data-review-feedback="" role="status" aria-atomic="true">
+            {feedback && <Notice intent={feedback.error ? 'warning' : 'info'} title={feedback.title} role="group">
+              <div className="dude-review-feedback-body">
+                <div className="flex flex-col gap-1 min-w-0">
+                  <span>{feedback.text}</span>
+                  {feedback.inspect && <Button size="sm" className="self-start shrink-0" onClick={() => void inspectBlockers()}>
+                    Inspect annotations
+                  </Button>}
+                </div>
+                {!sendingNow && (actionable || submission?.phase === 'sent') && <Button
+                  variant="subtle" size="icon-xs" aria-label="Dismiss message"
+                  onClick={() => {
+                    setMessage(null); setSubmission(null);
+                    (actionable ? host.current?.querySelector('.dude-review-overlay') : commentsAction.current)
+                      ?.focus({ preventScroll: true });
+                  }}>
+                  <X aria-hidden="true" />
                 </Button>}
               </div>
-              {!sendingNow && (actionable || submission?.phase === 'sent') && <Button
-                appearance="subtle" size="small" icon={<DismissRegular />} aria-label="Dismiss message"
-                onClick={() => {
-                  setMessage(null); setSubmission(null);
-                  (actionable ? host.current?.querySelector('.dude-review-overlay') : commentsAction.current)
-                    ?.focus({ preventScroll: true });
-                }} />}
+            </Notice>}
+          </div>
+        </div>
+        <div ref={band} className="dude-canvas-band">
+          <div ref={host} className="dude-engine-host" data-review-engine-host="" />
+          {/* A click outside the menu dismisses it without starting a mark.
+              This stage-only layer is out of flow and below the palette. */}
+          {toolsMenu && active && <div className="dude-tools-menu-dismiss" data-review-tools-dismiss="" aria-hidden="true"
+            onPointerDown={event => event.preventDefault()} onClick={() => setToolsMenu(false)} />}
+          <div ref={palette} data-review-tools="" data-review-tools-offset="0,0"
+            className={cn('dude-drawing-toolbar', toolsVertical ? 'dude-drawing-toolbar-vertical' : 'dude-drawing-toolbar-horizontal')}>
+            {/* A grab strip, not a tool slot. It stays outside the scroller with
+                the orientation switch, so tools parked over the element being
+                marked are always reachable again by pointer or keyboard. */}
+            <Menu modal={false} open={toolsMenu && active} onOpenChange={(nextOpen, details) => {
+              if (details?.event?.defaultPrevented
+                || (!nextOpen && details?.event?.type === 'pointerdown'
+                  && details?.event?.target?.hasAttribute?.('data-review-tools-dismiss'))) {
+                details?.cancel?.();
+                return;
+              }
+              if (nextOpen && toolsDragged.current) {
+                toolsDragged.current = false;
+                details?.cancel?.();
+                return;
+              }
+              setToolsMenu(nextOpen);
+            }}>
+              <MenuTrigger render={
+                <Button variant="subtle" size="sm" data-review-tools-grip=""
+                  className={cn('dude-tool-grip', toolsVertical ? 'dude-tool-grip-vertical' : 'dude-tool-grip-horizontal')}
+                  aria-label="Move tools" aria-describedby={moveHint}
+                  title="Move tools. Click for positions, drag, or use arrow keys. Hold Shift for a longer step. Enter, Space, or Home resets."
+                  onMouseDown={event => event.preventBaseUIHandler?.()}
+                  onPointerDown={startToolsMove} onPointerMove={continueToolsMove}
+                  onPointerUp={endToolsMove} onPointerCancel={endToolsMove} onLostPointerCapture={endToolsMove}
+                  onKeyDown={moveToolsByKey}
+                  onClick={event => {
+                    if (toolsDragged.current) {
+                      toolsDragged.current = false;
+                      event.preventDefault();
+                      event.preventBaseUIHandler?.();
+                      return;
+                    }
+                    event.preventBaseUIHandler?.();
+                    setToolsMenu(open => !open);
+                  }} />
+              }>
+                {toolsVertical ? <GripHorizontal aria-hidden="true" /> : <GripVertical aria-hidden="true" />}
+              </MenuTrigger>
+              <MenuContent container={section} positionMethod="fixed" side="right" align="start"
+                data-review-tools-menu="" initialFocus={firstToolMenuItem}
+                onKeyDown={event => event.stopPropagation()}
+                onClick={event => event.stopPropagation()}>
+                <MenuGroup>
+                  {TOOLS_CORNERS.map(([label, x, y], index) => <MenuItem key={label}
+                    ref={index === 0 ? firstToolMenuItem : undefined}
+                    onClick={() => parkToolsAtCorner(x, y)}>{label}</MenuItem>)}
+                </MenuGroup>
+                <MenuSeparator />
+                <MenuGroup>
+                  <MenuItem onClick={() => parkTools(TOOLS_HOME)}>Reset to default spot</MenuItem>
+                </MenuGroup>
+              </MenuContent>
+            </Menu>
+            <Toolbar orientation={toolsVertical ? 'vertical' : 'horizontal'} aria-label="Annotation tools"
+              className={cn('dude-drawing-tools', toolsVertical ? 'dude-drawing-tools-vertical' : 'dude-drawing-tools-horizontal')}>
+              {/* A source reread can briefly suspend commands under native
+                  keyboard focus. focusableWhenDisabled blocks activation without
+                  moving that focus to BODY; unavailable/stale tools stay natively disabled. */}
+              {TOOLS.map(([tool, label, Icon, shortcut]) => <ToolbarToggleButton key={tool}
+                className="dude-tool-button" pressed={(state?.tool || 'select') === tool}
+                disabled={busy} focusableWhenDisabled={Boolean(actionable && state?.busy)}
+                aria-label={`${label} (${shortcut})`} title={busy ? disabledReason : `${label} (${shortcut})`}
+                aria-describedby={busy ? reviewHint : undefined}
+                onClick={() => void command({ type: 'tool', tool })}>
+                <Icon aria-hidden="true" />
+              </ToolbarToggleButton>)}
+              <ToolbarSeparator />
+              <ToolbarButton className="dude-tool-button" aria-label="Undo annotation" disabled={busy || !state?.canUndo}
+                focusableWhenDisabled={Boolean(actionable && state?.busy && state?.canUndo)}
+                onClick={() => void command({ type: 'undo' })}>
+                <Undo2 aria-hidden="true" />
+              </ToolbarButton>
+              <ToolbarButton className="dude-tool-button" aria-label="Redo annotation" disabled={busy || !state?.canRedo}
+                focusableWhenDisabled={Boolean(actionable && state?.busy && state?.canRedo)}
+                onClick={() => void command({ type: 'redo' })}>
+                <Redo2 aria-hidden="true" />
+              </ToolbarButton>
+            </Toolbar>
+            {/* Keep the presentation switch outside the tool scroller. It remains
+                reachable at either scroll end, even while the engine is busy. */}
+            <Button variant="subtle" className="dude-tool-button"
+              aria-label={toolsVertical ? 'Switch tools to horizontal' : 'Switch tools to vertical'}
+              title={toolsVertical ? 'Switch tools to horizontal' : 'Switch tools to vertical'}
+              onClick={() => {
+                // Each placement anchors to its own corner, so start it there.
+                setToolsMenu(false);
+                setToolsVertical(value => !value);
+                commitTools(TOOLS_HOME);
+              }}>
+              {toolsVertical ? <PanelBottom aria-hidden="true" /> : <PanelLeft aria-hidden="true" />}
+            </Button>
+            <span id={moveHint} className="dude-visually-hidden">
+              Click or tap to choose a corner or reset the tools. Drag to park them elsewhere.
+              Arrow keys move 16 px; hold Shift for 48 px. Enter, Space, or Home returns them to the default spot.
+            </span>
+            <span role="status" className="dude-visually-hidden">{toolsSpot}</span>
+          </div>
+        </div>
+        <div className="dude-review-status" role="status" id={reviewHint}>
+          {noticeTitle ? <Button size="sm" variant="subtle" className="dude-review-notice"
+            aria-label={`Read review notice: ${noticeTitle}`} onClick={() => { setDetailsReturnFocus(true); setDetails(true); }}>
+            {state?.stale || captureBlocked || (showMessage && messageError) || (!current && !delivered)
+              ? <AlertTriangle data-icon="inline-start" aria-hidden="true" />
+              : <Info data-icon="inline-start" aria-hidden="true" />}
+            <span className="dude-status-text">{state?.stale ? noticeTitle : `${noticeTitle}. Read notice`}</span>
+          </Button> : <span className="dude-eyebrow dude-status-text">{saveStatus}</span>}
+          {state?.stale && current && <Button size="sm" className="self-start shrink-0"
+            disabled={recovering || state.busy || state.sealing}
+            title="Save the original markup, then restore and check its recorded view in the same submission. Nothing is sent."
+            onClick={() => void restoreRecordedView()}>{recovering ? 'Restoring…' : 'Restore recorded view'}</Button>}
+        </div>
+      </div>
+      <Drawer open={inspector && active} onOpenChange={nextOpen => setInspector(nextOpen)}>
+        <DrawerContent side="right" size="wide" container={section}
+          initialFocus={() => (openFocusField.current && commentFields.current[openFocusField.current])
+            || commentFields.current[pendingCaret.current?.field] || closeComments.current || true}
+          finalFocus={drawerReturnFocus ? commentsAction : false} className="dude-review-drawer">
+          <DrawerHeader className="items-center">
+            <DrawerTitle>Comments and geometry</DrawerTitle>
+            <DrawerClose render={<Button ref={closeComments} variant="subtle" size="icon-sm"
+              aria-label="Close comments" title="Close this list. Your comments stay on their annotations." />}>
+              <X aria-hidden="true" />
+            </DrawerClose>
+          </DrawerHeader>
+          <DrawerBody className="gap-4 pb-6 break-words">
+            <span>Each annotation can be selected and edited here without dragging a small handle.
+              Comments are kept as you type. Sending them is a separate action.</span>
+            <div role="list" ref={node => {
+              annotationList.current = node;
+              if (node && inspector && active && selected) {
+                node.querySelector(`[data-annotation-id="${selected.id}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+              }
+            }} className="dude-annotation-list" aria-label="Annotations">
+              {(state?.annotations || []).map((annotation, index) => {
+                const marked = annotation.id === selected?.id;
+                const hidden = hiddenIds.includes(annotation.id);
+                return <div key={annotation.id} role="listitem" tabIndex={0}
+                  className={cn('dude-annotation-item', marked && 'dude-annotation-item-selected')}
+                  data-annotation-id={annotation.id} aria-current={marked ? 'true' : undefined}
+                  onClick={actionable ? () => void command({ type: 'select', id: annotation.id }) : undefined}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      if (actionable) void command({ type: 'select', id: annotation.id });
+                      return;
+                    }
+                    if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+                      event.preventDefault();
+                      const items = [...(annotationList.current?.querySelectorAll('[data-annotation-id]') ?? [])];
+                      const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+                        : Math.max(0, Math.min(items.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)));
+                      items[next]?.focus();
+                    }
+                  }}
+                  aria-label={`Annotation ${index + 1}: ${annotation.tool}${annotation.comment ? `. ${annotation.comment}` : ''}${hidden ? '. Outside view; blocks Send' : ''}`}>
+                  <span className="flex flex-col gap-1 min-w-0">
+                    <span className={cn('font-semibold', marked && 'dude-annotation-selected-label')}>
+                      {index + 1}. {annotation.tool}</span>
+                    <span className="dude-prose">{annotation.comment || 'No comment'}</span>
+                    {hidden && <span>Outside view; blocks Send</span>}
+                  </span>
+                </div>;
+              })}
             </div>
-          </Notice>}
-        </div>
-      </div>
-      <div ref={band} className={s.canvasBand}>
-        <div ref={host} className={s.engineHost} data-review-engine-host />
-        {/* A click outside the menu dismisses it without starting a mark.
-            This stage-only layer is out of flow and below the palette. */}
-        {toolsMenu && active && <div className={s.toolsMenuDismiss} data-review-tools-dismiss aria-hidden="true"
-          onPointerDown={event => event.preventDefault()} onClick={() => setToolsMenu(false)} />}
-        <div ref={palette} data-review-tools data-review-tools-offset="0,0"
-          className={mergeClasses(s.drawingToolbar, toolsVertical ? s.drawingToolbarVertical : s.drawingToolbarHorizontal)}>
-          {/* A grab strip, not a tool slot. It stays outside the scroller with
-              the orientation switch, so tools parked over the element being
-              marked are always reachable again by pointer or keyboard. */}
-          {/* Beside the grip, Fluent can shift the whole menu up in a short
-              pane; above/below can both lack room when tools are near the top. */}
-          <Menu open={toolsMenu && active} onOpenChange={(event, input) => {
-            if (!event.defaultPrevented) setToolsMenu(input.open);
-          }} positioning={{ position: 'after', align: 'top', overflowBoundaryPadding: 8 }}>
-            <MenuTrigger disableButtonEnhancement>
-              <Button appearance="subtle" size="small" data-review-tools-grip
-                className={mergeClasses(s.toolGrip, toolsVertical ? s.toolGripVertical : s.toolGripHorizontal)}
-                icon={toolsVertical ? <ReOrderDotsHorizontalRegular /> : <ReOrderDotsVerticalRegular />}
-                aria-label="Move tools" aria-describedby={moveHint}
-                title="Move tools. Click for positions, drag, or use arrow keys. Hold Shift for a longer step. Enter, Space, or Home resets."
-                onPointerDown={startToolsMove} onPointerMove={continueToolsMove}
-                onPointerUp={endToolsMove} onPointerCancel={endToolsMove} onLostPointerCapture={endToolsMove}
-                onKeyDown={moveToolsByKey}
-                onClick={event => {
-                  if (toolsDragged.current) {
-                    toolsDragged.current = false;
-                    event.preventDefault();
-                  }
-                }} />
-            </MenuTrigger>
-            <MenuPopover data-review-tools-menu onKeyDown={event => event.stopPropagation()}
-              onClick={event => event.stopPropagation()}>
-              <MenuList aria-label="Tool positions">
-                {TOOLS_CORNERS.map(([label, x, y]) => <MenuItem key={label}
-                  onClick={() => parkToolsAtCorner(x, y)}>{label}</MenuItem>)}
-                <MenuDivider />
-                <MenuItem onClick={() => parkTools(TOOLS_HOME)}>Reset to default spot</MenuItem>
-              </MenuList>
-            </MenuPopover>
-          </Menu>
-          <Toolbar vertical={toolsVertical} aria-label="Annotation tools" checkedValues={{ tool: [state?.tool || 'select'] }}
-            className={mergeClasses(s.drawingTools, toolsVertical ? s.drawingToolsVertical : s.drawingToolsHorizontal)}>
-            {/* A source reread can briefly suspend commands under native
-                keyboard focus. Fluent blocks activation without moving that
-                focus to BODY; unavailable/stale tools stay natively disabled. */}
-            {TOOLS.map(([tool, label, Icon, shortcut]) => <ToolbarToggleButton key={tool}
-              className={s.toolButton} name="tool" value={tool} icon={<Icon />} disabled={busy}
-              disabledFocusable={actionable && state.busy}
-              aria-label={`${label} (${shortcut})`} title={busy ? disabledReason : `${label} (${shortcut})`}
-              aria-describedby={busy ? reviewHint : undefined}
-              onClick={() => void command({ type: 'tool', tool })} />)}
-            <ToolbarDivider />
-            <ToolbarButton className={s.toolButton} icon={<ArrowUndoRegular />} aria-label="Undo annotation" disabled={busy || !state?.canUndo}
-              disabledFocusable={actionable && state.busy && state.canUndo}
-              onClick={() => void command({ type: 'undo' })} />
-            <ToolbarButton className={s.toolButton} icon={<ArrowRedoRegular />} aria-label="Redo annotation" disabled={busy || !state?.canRedo}
-              disabledFocusable={actionable && state.busy && state.canRedo}
-              onClick={() => void command({ type: 'redo' })} />
-          </Toolbar>
-          {/* Keep the presentation switch outside the tool scroller. It remains
-              reachable at either scroll end, even while the engine is busy. */}
-          <Button appearance="subtle" className={s.toolButton} icon={toolsVertical ? <PanelBottomRegular /> : <PanelLeftRegular />}
-            aria-label={toolsVertical ? 'Switch tools to horizontal' : 'Switch tools to vertical'}
-            title={toolsVertical ? 'Switch tools to horizontal' : 'Switch tools to vertical'}
-            onClick={() => {
-              // Each placement anchors to its own corner, so start it there.
-              setToolsMenu(false);
-              setToolsVertical(value => !value);
-              commitTools(TOOLS_HOME);
-            }} />
-          <span id={moveHint} className={s.visuallyHidden}>
-            Click or tap to choose a corner or reset the tools. Drag to park them elsewhere.
-            Arrow keys move 16 px; hold Shift for 48 px. Enter, Space, or Home returns them to the default spot.
-          </span>
-          <span role="status" className={s.visuallyHidden}>{toolsSpot}</span>
-        </div>
-      </div>
-      <div className={s.reviewStatus} role="status" id={reviewHint}>
-        {noticeTitle ? <Button size="small" appearance="subtle" className={s.reviewNotice}
-          icon={state?.stale || captureBlocked || (showMessage && messageError) || (!current && !delivered) ? <WarningRegular /> : <InfoRegular />}
-          aria-label={`Read review notice: ${noticeTitle}`} onClick={() => setDetails(true)}>
-          <span className={s.statusText}>{state?.stale ? noticeTitle : `${noticeTitle}. Read notice`}</span>
-        </Button> : <Text className={mergeClasses(s.eyebrow, s.statusText)}>{saveStatus}</Text>}
-        {state?.stale && current && <Button size="small" className={s.back}
-          disabled={recovering || state.busy || state.sealing}
-          title="Save the original markup, then restore and check its recorded view in the same submission. Nothing is sent."
-          onClick={() => void restoreRecordedView()}>{recovering ? 'Restoring…' : 'Restore recorded view'}</Button>}
-      </div>
-    </div>
-    <OverlayDrawer open={inspector && active} position="end" className={s.drawer}
-      onOpenChange={(_, input) => setInspector(input.open)}>
-      <DrawerHeader><DrawerHeaderTitle action={<Button ref={closeComments} appearance="subtle" icon={<DismissRegular />}
-        aria-label="Close comments" title="Close this list. Your comments stay on their annotations."
-        onClick={() => setInspector(false)} />}>Comments and geometry</DrawerHeaderTitle></DrawerHeader>
-      <DrawerBody className={s.drawerBody}>
-        <Text>Each annotation can be selected and edited here without dragging a small handle.
-          Comments are kept as you type. Sending them is a separate action.</Text>
-        <List ref={annotationList} className={s.annotationList} navigationMode="items" aria-label="Annotations">
-          {(state?.annotations || []).map((annotation, index) => {
-            const marked = annotation.id === selected?.id;
-            const hidden = hiddenIds.includes(annotation.id);
-            return <ListItem key={annotation.id}
-              className={mergeClasses(s.workItem, s.annotationItem, marked && s.annotationItemSelected)}
-              data-annotation-id={annotation.id} aria-current={marked ? 'true' : undefined}
-              onAction={actionable ? () => void command({ type: 'select', id: annotation.id }) : undefined}
-              aria-label={`Annotation ${index + 1}: ${annotation.tool}${annotation.comment ? `. ${annotation.comment}` : ''}${hidden ? '. Outside view; blocks Send' : ''}`}>
-              <span className={s.tight}>
-                <Text weight="semibold" className={marked ? s.annotationSelectedLabel : undefined}>
-                  {index + 1}. {annotation.tool}</Text>
-                <Text className={s.prose}>{annotation.comment || 'No comment'}</Text>
-                {hidden && <Text>Outside view; blocks Send</Text>}</span>
-            </ListItem>;
-          })}
-        </List>
-        {selected ? <div className={s.commentEditor} key={selected.id}>
-          {/* The pending marker review tools put beside the comment itself.
-              It names the fact that "saved" alone could be misread as: this is
-              held here and has gone nowhere. It shares the existing heading
-              row, so it adds no line to a short panel. */}
-          <div className={s.selectionHeading}>
-            <Text weight="semibold">Selected annotation</Text>
-            {actionable && <Badge className={s.selectionState} size="small" appearance="tint" color="informative">Not sent</Badge>}
-          </div>
-          {hiddenIds.includes(selected.id) && <Text>
-            This annotation cannot be captured in this view. Edit its coordinates below or delete it.
-          </Text>}
-          {commentField('comment', 'Comment (optional)')}
-          {selected.element && <>
-            <Text className={s.code}>{selected.element.selector}</Text>
-            <p className={mergeClasses(s.prose, s.contextText)}>{selected.element.text}</p>
-            {commentField('replacement', 'Suggested replacement text')}
-            {commentField('styleNote', 'Suggested style change')}
-          </>}
-          <div className={s.geometry}>
-            {['x1', 'y1', ...(selected.tool === 'comment' ? [] : ['x2', 'y2'])].map(field => <Field label={field.toUpperCase()} key={field}>
-              <Input className={s.control} key={`${selected.id}-${field}-${selected[field]}`} type="number" min={0} step={1}
-                defaultValue={String(selected[field])} disabled={!actionable}
-                onBlur={event => {
-                  if (event.target.value !== '' && Number(event.target.value) !== selected[field]) {
-                    void command({ type: 'edit', id: selected.id, changes: { [field]: Number(event.target.value) } });
-                  }
-                }} />
-            </Field>)}
-          </div>
-          <Button disabled={busy} onClick={async () => {
-            await command({ type: 'delete', id: selected.id });
-            requestAnimationFrame(() => {
-              const target = annotationList.current?.querySelector('[data-annotation-id]') || closeComments.current;
-              target?.focus({ preventScroll: true });
-            });
-          }}>Delete annotation</Button>
-        </div> : <Text>Choose an annotation, or add one on the mock.</Text>}
-      </DrawerBody>
-      {/* Out of the scroller, so a short panel can never bury the answer or the
-          way out. The dismiss stays in the header for a quick exit. */}
-      <DrawerFooter className={s.drawerFooter}>
-        <Button appearance="primary" data-review-comments-done
-          title="Close this list. Comments stay on their annotations. Sending them is a separate action."
-          onClick={finishComments}>Done</Button>
-        {/* Mounted for the whole drawer, so its wording changes in place and a
-            screen reader hears the answer instead of an inserted region. */}
-        <div className={s.commentStatus} role="status" data-review-comment-status>
-          {commentKept && <CheckmarkCircleFilled className={s.commentStatusMark} aria-hidden="true" />}
-          <Text className={s.eyebrow}>{commentStatus}</Text>
-        </div>
-      </DrawerFooter>
-    </OverlayDrawer>
-  </section>;
+            {selected ? <div className="flex flex-col gap-2 min-w-0" key={selected.id}>
+              {/* The pending marker review tools put beside the comment itself.
+                  It names the fact that "saved" alone could be misread as: this is
+                  held here and has gone nowhere. It shares the existing heading
+                  row, so it adds no line to a short panel. */}
+              <div className="dude-selection-heading">
+                <span className="font-semibold">Selected annotation</span>
+                {actionable && <Badge className="shrink-0" variant="info">Not sent</Badge>}
+              </div>
+              {hiddenIds.includes(selected.id) && <span>
+                This annotation cannot be captured in this view. Edit its coordinates below or delete it.
+              </span>}
+              {commentField('comment', 'Comment (optional)')}
+              {selected.element && <>
+                <span className="dude-code">{selected.element.selector}</span>
+                <p className="dude-prose dude-context-text">{selected.element.text}</p>
+                {commentField('replacement', 'Suggested replacement text')}
+                {commentField('styleNote', 'Suggested style change')}
+              </>}
+              <div className="dude-geometry">
+                {['x1', 'y1', ...(selected.tool === 'comment' ? [] : ['x2', 'y2'])].map(field => {
+                  const coordId = `${fieldIds}-${selected.id}-${field}`;
+                  return <Field key={field} disabled={!actionable || undefined} data-disabled={!actionable ? '' : undefined}>
+                    <FieldLabel htmlFor={coordId}>{field.toUpperCase()}</FieldLabel>
+                    <Input id={coordId} className="min-w-0 w-full" key={`${selected.id}-${field}-${selected[field]}`} type="number" min={0} step={1}
+                      defaultValue={String(selected[field])} disabled={!actionable}
+                      onBlur={event => {
+                        if (event.target.value !== '' && Number(event.target.value) !== selected[field]) {
+                          void command({ type: 'edit', id: selected.id, changes: { [field]: Number(event.target.value) } });
+                        }
+                      }} />
+                  </Field>;
+                })}
+              </div>
+              <Button disabled={busy} onClick={async () => {
+                await command({ type: 'delete', id: selected.id });
+                requestAnimationFrame(() => {
+                  const target = annotationList.current?.querySelector('[data-annotation-id]') || closeComments.current;
+                  target?.focus({ preventScroll: true });
+                });
+              }}>Delete annotation</Button>
+            </div> : <span>Choose an annotation, or add one on the mock.</span>}
+          </DrawerBody>
+          {/* Out of the scroller, so a short panel can never bury the answer or the
+              way out. The dismiss stays in the header for a quick exit. */}
+          <DrawerFooter className="justify-start gap-x-2 gap-y-1 pt-2 pb-3">
+            <Button variant="default" data-review-comments-done=""
+              title="Close this list. Comments stay on their annotations. Sending them is a separate action."
+              onClick={finishComments}>Done</Button>
+            {/* Mounted for the whole drawer, so its wording changes in place and a
+                screen reader hears the answer instead of an inserted region. */}
+            <div className="dude-comment-status" role="status" data-review-comment-status="">
+              {commentKept && <CheckCircle2 className="dude-comment-status-mark" aria-hidden="true" />}
+              <span className="dude-eyebrow">{commentStatus}</span>
+            </div>
+          </DrawerFooter>
+        </DrawerContent>
+      </Drawer>
+    </section>
+  </TooltipProvider>;
 }

@@ -1,7 +1,9 @@
 import React, { useId, useLayoutEffect, useRef } from 'react';
-import { Button, Dropdown, Input, Option, Spinner, TableCellLayout, Text } from '@fluentui/react-components';
-import { ChevronDownRegular, MailInboxRegular, SearchRegular } from '@fluentui/react-icons';
-import { useCanvasStyles } from './styles.js';
+import { ChevronDown, Inbox, Search } from 'lucide-react';
+import { Button } from './components/ui/button.jsx';
+import { Input } from './components/ui/input.jsx';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from './components/ui/select.jsx';
+import { Spinner } from './components/ui/spinner.jsx';
 import { currentRequests, Notice } from './needs-you.jsx';
 import {
   BoardColumn, LANE, plural, PrerequisiteGraph, Segmented, SegmentedProgressBar, StagePill, Words, workstreams,
@@ -16,6 +18,7 @@ export const DEFAULT_WORKBENCH = { query: '', scope: 'open', group: 'stage', vie
 const SCOPES = [['open', 'Open'], ['closed', 'Closed'], ['all', 'All']];
 const GROUP_BY = [['stage', 'Stage'], ['workstreams', 'Workstreams (dependencies)'], ['domain', 'Domain & Kind'],
   ['lane', 'Lane & Authority'], ['epics', 'Epics']];
+const GROUP_BY_ITEMS = GROUP_BY.map(([value, label]) => ({ value, label }));
 const STAGES = ['In progress', 'Blocked', 'Defined', 'Captured', 'Completed', 'Closed', null];
 const DOMAINS = [['code', 'Code'], ['design', 'Design'], ['writing', 'Writing'], ['video', 'Video'], [null, 'No recorded domain']];
 const LANES = [['tracked', 'tasks.md mirrors Beads'], ['lightweight', 'tasks.md is live'], ['definition', 'no execution lane yet'], [null]];
@@ -76,7 +79,7 @@ function groupsFor(mode, visible, rows, links) {
 }
 
 export function Workbench({ data, rows, links, selection, wb, onWb, scroll, position, onOpen, onNew, search, resultsId }) {
-  const s = useCanvasStyles(), id = useId(), root = useRef(null);
+  const id = useId(), root = useRef(null);
   const inventory = data.index?.coverage.inventory || data.projection?.coverage.inventory;
   const blank = data.index?.workspace === 'blank' && inventory?.state === 'current' && !rows.length;
   const q = wb.query.trim().toLocaleLowerCase();
@@ -98,16 +101,16 @@ export function Workbench({ data, rows, links, selection, wb, onWb, scroll, posi
     'aria-current': selection?.ideaPath === row.ideaPath && selection.specPath === row.specPath ? 'true' : undefined });
   const meta = row => {
     const before = links.prereqs(row).filter(other => !DONE.has(other.stage)).map(other => other.number);
-    return <span className={s.meta}><StagePill stage={row.stage} />
-      {currentRequests(row.context, data).length > 0 && <span className={s.waitFlag}><MailInboxRegular />Waiting for you</span>}
+    return <span className="dude-meta"><StagePill stage={row.stage} />
+      {currentRequests(row.context, data).length > 0 && <span className="dude-wait-flag"><Inbox aria-hidden="true" className="size-3.5 shrink-0" />Waiting for you</span>}
       {before.length > 0 && <span>Waiting on {before.join(', ')}</span>}
       <SegmentedProgressBar c={row.counts} /></span>;
   };
   if (data.loading) return <Spinner label="Reading repository state" />;
   if (blank) {
-    return <section className={s.section}><h2>No work yet in this repository</h2>
+    return <section className="dude-section"><h2>No work yet in this repository</h2>
       <p>Describe something to build, fix, or explore. Dude saves it as numbered work.</p>
-      <Button appearance="primary" onClick={onNew}>Describe new work</Button></section>;
+      <Button variant="default" className="self-start" onClick={onNew}>Describe new work</Button></section>;
   }
   if (!rows.length) {
     return <Notice intent="warning" title="Workspace inventory is unavailable">This is not a confirmed blank workspace.</Notice>;
@@ -116,52 +119,71 @@ export function Workbench({ data, rows, links, selection, wb, onWb, scroll, posi
   const note = `${wb.view === 'map' ? '' : wb.group === 'epics' ? 'Read-only 094 shared outcomes and Beads epics from recorded links. '
     : wb.group === 'workstreams' ? 'Linked only by declared depends-on, never by numbers or names. ' : ''}${unknown && wb.scope !== 'all'
     ? `${plural(unknown, 'record')} with an unavailable stage appear in every scope.` : ''}`;
-  return <div ref={root} className={s.workbench} data-workbench="" onFocusCapture={event => {
+  return <div ref={root} className="dude-workbench" data-workbench="" onFocusCapture={event => {
     const path = event.target.closest('[data-work-path]')?.getAttribute('data-work-path');
     if (path) position.current = rows.find(row => row.ideaPath === path)?.context || null;
   }}>
-    <div className={s.actions}>
+    <div className="flex flex-wrap items-center gap-2 pt-2">
       <Segmented label="Scope" value={wb.scope} options={SCOPES} onChange={scope => set({ scope })} />
-      <Input ref={search} className={s.filter} type="search" value={wb.query} contentBefore={<SearchRegular />} autoComplete="off"
-        placeholder="Filter by number or title" aria-label="Filter work by number or title" aria-controls={resultsId}
-        onChange={(_, input) => set({ query: input.value })} />
-      <span className={s.row}><Text id={`${id}-group`} className={s.quiet}>Group by</Text>
-        <Dropdown inlinePopup aria-labelledby={`${id}-group`} value={GROUP_BY.find(([key]) => key === wb.group)[1]}
-          selectedOptions={[wb.group]} onOptionSelect={(_, input) => set({ group: input.optionValue })}>
-          {GROUP_BY.map(([key, word]) => <Option key={key} value={key}>{word}</Option>)}</Dropdown></span>
+      <div className="dude-filter relative flex items-center">
+        <Search aria-hidden="true" className="pointer-events-none absolute start-2.5 size-4 text-muted-foreground" />
+        <Input ref={search} className="ps-8" type="search" value={wb.query} autoComplete="off"
+          placeholder="Filter by number or title" aria-label="Filter work by number or title" aria-controls={resultsId}
+          onChange={event => set({ query: event.target.value })} />
+      </div>
+      <span className="flex flex-wrap items-center gap-2 min-w-0">
+        <span id={`${id}-group`} className="dude-quiet">Group by</span>
+        <Select items={GROUP_BY_ITEMS} value={wb.group} onValueChange={next => next && set({ group: next })}>
+          <SelectTrigger aria-labelledby={`${id}-group`} className="w-auto min-w-[12rem]">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent container={root}>
+            <SelectGroup>
+              {GROUP_BY.map(([key, word]) => <SelectItem key={key} value={key} label={word} data-option-value={key}>{word}</SelectItem>)}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </span>
       <Segmented label="View" value={wb.view} options={[['list', 'List'], ['board', 'Board'], ['map', 'Map']]} onChange={view => set({ view })} />
     </div>
     {(data.issues.index || inventory?.state !== 'current' || data.index?.coverage.work.state !== 'current')
       && <Notice intent="warning" title="Some recorded work could not be confirmed">{data.issues.index
         || 'Unreadable sources show no invented stage or progress.'}</Notice>}
-    {note && <p className={s.quiet}>{note}</p>}
-    <div id={resultsId} role="region" aria-label="Recorded work" className={s.stack}>
+    {note && <p className="dude-quiet">{note}</p>}
+    <div id={resultsId} role="region" aria-label="Recorded work" className="flex flex-col gap-3 min-w-0">
       {wb.view === 'map' ? (streams.length ? streams.map(members => {
         const first = [...members].sort((a, b) => a.ideaPath.localeCompare(b.ideaPath))[0];
         const title = `${first.number} ${first.title} and ${plural(members.length - 1, 'linked item')}`;
-        return <section key={first.ideaPath} className={s.section}><h3>{title}</h3>
+        return <section key={first.ideaPath} className="dude-section"><h3>{title}</h3>
           <PrerequisiteGraph rows={members} links={links} onOpen={row => onOpen(row.context)} label={`Prerequisite graph: ${title}`} /></section>;
       }) : <Notice title="No declared prerequisites">No <code>depends-on:</code> links are declared, so every work item ships on its own.</Notice>)
-        : !groups.length ? <p className={s.section}>No work matches. <Button appearance="transparent" onClick={() => set({ query: '', scope: 'all' })}>
+        : !groups.length ? <p className="dude-section">No work matches. <Button variant="ghost" size="sm" className="self-start" onClick={() => set({ query: '', scope: 'all' })}>
           Clear filter</Button></p>
-          : wb.view === 'board' ? <div className={s.board}>{groups.map(g => <BoardColumn key={g.id} title={g.title}
-            items={g.rows.map(row => <li key={row.ideaPath}><button {...rowProps(row)} className={s.card}>
-              <TableCellLayout media={<b className={s.num}>{row.number}</b>} description={row.words.length ? <Words row={row} /> : undefined}>
-                {row.title}</TableCellLayout>{meta(row)}</button></li>)} />)}</div>
+          : wb.view === 'board' ? <div className="dude-board">{groups.map(g => <BoardColumn key={g.id} title={g.title}
+            items={g.rows.map(row => <li key={row.ideaPath}><button {...rowProps(row)} className="dude-kanban-card">
+              <div className="flex items-start gap-2 min-w-0">
+                <b className="dude-num shrink-0">{row.number}</b>
+                <div className="flex flex-col gap-0.5 min-w-0">
+                  <span className="break-words">{row.title}</span>
+                  {row.words.length > 0 && <Words row={row} />}
+                </div>
+              </div>{meta(row)}</button></li>)} />)}</div>
             : groups.map(g => {
               const closed = !q && (g.id in wb.open ? !wb.open[g.id] : g.closed);
-              return <section key={g.id} className={s.section} aria-labelledby={`${id}-${g.id}`}>
-                <h3 id={`${id}-${g.id}`}><button type="button" className={s.groupHead} aria-expanded={!closed}
-                  onClick={() => set({ open: { ...wb.open, [g.id]: closed } })}><ChevronDownRegular /><span>{g.title}</span>
-                  <span className={s.quiet}>{q ? `${g.rows.length} matching` : g.sub}</span>
+              return <section key={g.id} className="dude-section" aria-labelledby={`${id}-${g.id}`}>
+                <h3 id={`${id}-${g.id}`}><button type="button" className="dude-group-head" aria-expanded={!closed}
+                  onClick={() => set({ open: { ...wb.open, [g.id]: closed } })}>
+                  <ChevronDown aria-hidden="true" className="size-4 shrink-0 transition-transform" />
+                  <span>{g.title}</span>
+                  <span className="dude-quiet">{q ? `${g.rows.length} matching` : g.sub}</span>
                   {g.bar && <SegmentedProgressBar c={g.bar} w={120} />}</button></h3>
-                {!closed && <ul className={s.plain}>{g.rows.map(row => <li key={row.ideaPath}><button {...rowProps(row)} className={s.workRow}>
-                  <span className={s.num}>{row.number}</span><span className={s.row}><span>{row.title}</span><Words row={row} /></span>{meta(row)}
+                {!closed && <ul className="list-none m-0 p-0 min-w-0">{g.rows.map(row => <li key={row.ideaPath}><button {...rowProps(row)} className="dude-work-row">
+                  <span className="dude-num">{row.number}</span><span className="flex flex-wrap items-center gap-2 min-w-0"><span>{row.title}</span><Words row={row} /></span>{meta(row)}
                 </button></li>)}</ul>}
               </section>;
             })}
     </div>
-    <p className={s.quiet}>{plural(rows.length, 'record')} · numbers show capture order only, never priority, dependencies,
+    <p className="dude-quiet">{plural(rows.length, 'record')} · numbers show capture order only, never priority, dependencies,
       or execution order</p>
   </div>;
 }

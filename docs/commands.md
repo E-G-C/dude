@@ -2797,17 +2797,21 @@ control path. Review engine handles use equivalent numeric/keyboard controls.
 
 Test committed/published bytes before regeneration. Do not run `build-dev` or
 regenerate UI assets first when checking drift. Two clean disposable builds
-must match the committed UI, static, and legal bytes, with source/deployed
-equality. Preserve all nine adopted Review static files, including the MIT
-`NOTICE.txt`. The enforced `app.js` gzip `-9 -n` ceiling is 358400 bytes; byte
+must match the committed UI (`app.css`, `app.js`), static, and legal
+(`app.js.LEGAL.txt`) bytes, with source/deployed equality. Preserve all nine
+adopted Review static files, including the MIT `NOTICE.txt`. The Canvas
+frontend builds owned shadcn/ui components on `@base-ui/react`, `lucide-react`,
+and Tailwind CSS v4 (compiled to `/assets/app.css`) with zero Fluent UI,
+Griffel, Tabster, or Keyborg dependencies. The enforced combined `app.js` +
+`app.css` deterministic `gzip -9 -n` ceiling is 358,400 bytes (350 KiB); byte
 comparison and complete license accounting matter more than a frozen raw size
 or package count.
 
 Once those checks are done and frontend source has changed, rebuild the UI
-bundle with `node scripts/dude-canvas-ui/build.mjs`, which writes
-`src/extensions/dude/ui/assets/`. `node scripts/build-dev.mjs` projects the
-already-built runtime into `.github/extensions/dude/`; it does not re-bundle
-the frontend.
+assets with `node scripts/dude-canvas-ui/build.mjs`, which writes `app.css`,
+`app.js`, and `app.js.LEGAL.txt` under `src/extensions/dude/ui/assets/`.
+`node scripts/build-dev.mjs` projects the already-built runtime into
+`.github/extensions/dude/`; it does not re-bundle the frontend.
 
 `DUDE_CANVAS_ARTIFACTS_DIR` is an optional evidence parent. Each browser case/run
 creates a unique subdirectory there, or under the OS temporary directory.

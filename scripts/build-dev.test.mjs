@@ -269,6 +269,7 @@ function writeDudeExtensionFixture(root, { includeExcluded = false } = {}) {
     'src/extensions/dude/lib/canvas-server.mjs': 'server runtime\n',
     'src/extensions/dude/lib/nested/projection.json': '{"runtime":true}\n',
     'src/extensions/dude/ui/index.html': '<!doctype html>\n',
+    'src/extensions/dude/ui/assets/app.css': 'browser styles\n',
     'src/extensions/dude/ui/assets/app.js': 'browser runtime\n',
     'src/extensions/dude/ui/assets/licenses/NOTICE.txt': 'notice runtime\n',
     ...Object.fromEntries(REVIEW_LIB_FILES.map((relative) => [
@@ -544,6 +545,7 @@ test('T011 published Canvas runtime is byte-identical to source while frontend a
     'lib/needs-you.mjs',
     'lib/review.mjs',
     'ui/index.html',
+    'ui/assets/app.css',
     'ui/assets/app.js',
     'ui/assets/app.js.LEGAL.txt',
     ...REVIEW_UI_FILES.map((filename) => `ui/review/${filename}`),
@@ -559,7 +561,7 @@ test('T011 published Canvas runtime is byte-identical to source while frontend a
   }
   assert.equal(
     sha256(fs.readFileSync(path.join(repoRoot, 'src/extensions/dude/ui/assets/app.js'))),
-    'd32c5722c089e711455fcf83d9373a4a4f30ebf9c39492d662af53570d8bf778',
+    '9ea1606d38ac2aeebb0a1e431ed0a5f492ed961435acc473790a5318484b87fb',
   );
   assert.equal(has(repoRoot, '.github/extensions/dude/frontend'), false);
   assert.equal(has(repoRoot, '.github/extensions/dude/needs-you.test.mjs'), false);

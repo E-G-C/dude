@@ -21,7 +21,7 @@ const TOOL_ROOT = path.join(ROOT, 'scripts', 'dude-canvas-ui');
 const FRONTEND_ROOT = path.join(ROOT, 'src', 'extensions', 'dude', 'frontend');
 const ASSET_ROOT = path.join(ROOT, 'src', 'extensions', 'dude', 'ui', 'assets');
 const DEPLOYED_ASSET_ROOT = path.join(ROOT, '.github', 'extensions', 'dude', 'ui', 'assets');
-const EXPECTED_ASSETS = Object.freeze(['app.js', 'app.js.LEGAL.txt']);
+const EXPECTED_ASSETS = Object.freeze(['app.css', 'app.js', 'app.js.LEGAL.txt']);
 const REVIEW_ROOT = path.join(ROOT, 'src', 'extensions', 'dude', 'ui', 'review');
 const DEPLOYED_REVIEW_ROOT = path.join(ROOT, '.github', 'extensions', 'dude', 'ui', 'review');
 const EXPECTED_REVIEW_STATIC = Object.freeze([
@@ -38,9 +38,8 @@ const EXPECTED_REVIEW_STATIC = Object.freeze([
 const PACKAGE_SECTION_START = '----- BEGIN BUNDLED PACKAGE LICENSE -----';
 const PACKAGE_SECTION_END = '----- END BUNDLED PACKAGE LICENSE -----';
 const SCOPED_DEPENDENCY_SKIP = 'requires installed scoped dependencies; run `npm ci --prefix scripts/dude-canvas-ui` (intentionally outside recursive tests)';
-const COMBOBOX_PACKAGE_MARKER = '@fluentui/react-combobox/package.json';
-const COMBOBOX_RENDERER_DEPENDENCY = '@fluentui/react-combobox/lib/components/Combobox/renderCombobox.js';
 const APP_GZIP_BUDGET_BYTES = 358_400;
+const LEGACY_FRAMEWORK_PATTERN = /@fluentui|@griffel|\btabster\b|\bkeyborg\b/i;
 
 /** @param {string} relative */
 function read(relative) {
@@ -53,14 +52,14 @@ function sha256(bytes) {
 }
 
 /**
- * Assert the portable gzip contract without pinning one compressor's DEFLATE
- * choices or OS marker.
+ * Assert the portable gzip contract for a single asset without pinning one
+ * compressor's DEFLATE choices or OS marker.
  * @param {Buffer} compressed
  * @param {Buffer} repeated
  * @param {Buffer} source
  * @param {string} label
  */
-function assertPortableGzip(compressed, repeated, source, label) {
+function assertPortableGzipStream(compressed, repeated, source, label) {
   assert.deepEqual(
     [...compressed.subarray(0, 3)],
     [0x1f, 0x8b, 0x08],
@@ -74,10 +73,20 @@ function assertPortableGzip(compressed, repeated, source, label) {
   );
   assert.equal(compressed[8], 2, `${label} records maximum compression`);
   assert.ok(compressed.equals(repeated), `${label} is deterministic for repeated input`);
-  assert.ok(gunzipSync(compressed).equals(source), `${label} decodes to the exact app.js bytes`);
+  assert.ok(gunzipSync(compressed).equals(source), `${label} decodes to the exact source bytes`);
+}
+
+/**
+ * Assert the combined deterministic gzip budget across app.js + app.css.
+ * @param {number} appGzipBytes
+ * @param {number} cssGzipBytes
+ * @param {string} label
+ */
+function assertCombinedGzipBudget(appGzipBytes, cssGzipBytes, label) {
+  const combined = appGzipBytes + cssGzipBytes;
   assert.ok(
-    compressed.length <= APP_GZIP_BUDGET_BYTES,
-    `${label} is ${compressed.length} bytes; budget is ${APP_GZIP_BUDGET_BYTES} bytes`,
+    combined <= APP_GZIP_BUDGET_BYTES,
+    `${label} combined app.js (${appGzipBytes}) + app.css (${cssGzipBytes}) = ${combined} bytes; budget is ${APP_GZIP_BUDGET_BYTES} bytes`,
   );
 }
 
@@ -130,6 +139,7 @@ function write(root, relative, bytes) {
 
 /** @param {Record<string, unknown>} packages @param {string} from @param {string} dependency */
 function resolvesLockedDependency(packages, from, dependency) {
+  if (Object.hasOwn(packages, `${from}/node_modules/${dependency}`)) return true;
   let packagePath = from;
   while (true) {
     const nestedMarker = packagePath.lastIndexOf('/node_modules/');
@@ -165,6 +175,7 @@ function buildFixture() {
     );
   }
   write(repo, 'README.md', 'project bytes\n');
+  write(repo, 'src/extensions/dude/ui/assets/app.css', 'obsolete stylesheet bytes\n');
   write(repo, 'src/extensions/dude/ui/assets/app.js', 'obsolete application bytes\n');
   write(repo, 'src/extensions/dude/ui/assets/app.js.LEGAL.txt', 'obsolete legal bytes\n');
   write(repo, 'src/extensions/dude/ui/assets/stale.txt', 'must be removed\n');
@@ -228,7 +239,9 @@ function gitIgnoreFixture() {
     'scripts/dude-canvas-ui/build.mjs',
     'scripts/dude-canvas-ui/build.test.mjs',
     'src/extensions/dude/frontend/app.jsx',
+    'src/extensions/dude/ui/assets/app.css',
     'src/extensions/dude/ui/assets/app.js',
+    '.github/extensions/dude/ui/assets/app.css',
     '.github/extensions/dude/ui/assets/app.js',
     'node_modules/unrelated/index.js',
     'scripts/another-tool/node_modules/unrelated/index.js',
@@ -296,7 +309,6 @@ async function currentBundleMetafile() {
   const esbuild = createRequire(path.join(TOOL_ROOT, 'package.json'))('esbuild');
   const result = await esbuild.build({
     absWorkingDir: ROOT,
-    alias: { keyborg: path.join(TOOL_ROOT, 'node_modules', 'keyborg') },
     bundle: true,
     charset: 'utf8',
     define: {
@@ -454,101 +466,6 @@ function packageEvidenceFixture(root, options = {}) {
   };
 }
 
-const FRONTEND_TEST_DOUBLE = [
-  "import React from 'react';",
-  'const passthrough = ({ children }) => React.createElement(React.Fragment, null, children);',
-  'export const Accordion = passthrough;',
-  'export const AccordionHeader = passthrough;',
-  'export const AccordionItem = passthrough;',
-  'export const AccordionPanel = passthrough;',
-  'export const Badge = passthrough;',
-  'export const Body1 = passthrough;',
-  'export const Breadcrumb = passthrough;',
-  'export const BreadcrumbDivider = passthrough;',
-  'export const BreadcrumbItem = passthrough;',
-  'export const Button = passthrough;',
-  'export const Caption1 = passthrough;',
-  'export const Card = passthrough;',
-  'export const Divider = () => React.createElement("hr");',
-  'export const FluentProvider = passthrough;',
-  'export const MessageBar = passthrough;',
-  'export const MessageBarBody = passthrough;',
-  'export const MessageBarTitle = passthrough;',
-  'export const Subtitle2 = passthrough;',
-  'export const Text = passthrough;',
-  'export const Title3 = passthrough;',
-  'export const Field = ({ children, hint, label }) => React.createElement(React.Fragment, null, label, children, hint?.children);',
-  'export const Combobox = ({ children }) => React.createElement("div", { role: "combobox" }, children);',
-  'export const Option = ({ children }) => React.createElement("div", { role: "option" }, children);',
-  '',
-].join('\n');
-
-/**
- * Compile a disposable, exported copy of the authored module so the tests can
- * render the actual JSX component logic with inert Fluent primitive stand-ins,
- * without making the production entry test aware. The two replacements supply
- * controlled initial browser-only query input; selection, filtering, and
- * rendered option branches remain production code.
- * @param {{ query?: string|null, open?: boolean, useFluentTestDouble?: boolean }} [options]
- */
-async function loadFrontendForSsr({
-  query = null,
-  open = false,
-  useFluentTestDouble = true,
-} = {}) {
-  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-frontend-ssr-'));
-  try {
-    const sourceDirectory = path.join(sandbox, 'frontend');
-    const entry = path.join(sourceDirectory, 'app.jsx');
-    const output = path.join(sourceDirectory, 'app.testable.mjs');
-    fs.cpSync(FRONTEND_ROOT, sourceDirectory, { recursive: true });
-    const source = fs.readFileSync(entry, 'utf8');
-    let testable = source;
-    if (useFluentTestDouble) {
-      testable = testable.replace(
-        "} from '@fluentui/react-components';",
-        "} from './fluent-test-double.mjs';",
-      );
-    }
-    testable = testable
-      .replace(
-        'const [query, setQuery] = useState(null);',
-        `const [query, setQuery] = useState(${JSON.stringify(query)});`,
-      )
-      .replace(
-        'const [open, setOpen] = useState(false);',
-        `const [open, setOpen] = useState(${JSON.stringify(open)});`,
-      )
-      .replace(
-        "createRoot(document.getElementById('root')).render(<App />);",
-        'export { ActivityRail, AttentionSection, CommandBar, FeatureChooser, FocalRegion, FreshnessSection, PropertiesSection };',
-      );
-    assert.notEqual(testable, source, 'the disposable module must replace its browser entrypoint');
-    fs.writeFileSync(entry, testable);
-    if (useFluentTestDouble) {
-      fs.writeFileSync(path.join(sourceDirectory, 'fluent-test-double.mjs'), FRONTEND_TEST_DOUBLE);
-    }
-    fs.writeFileSync(path.join(sandbox, 'package.json'), '{"type":"module"}\n');
-    fs.symlinkSync(path.join(TOOL_ROOT, 'node_modules'), path.join(sandbox, 'node_modules'), 'dir');
-    const esbuild = createRequire(path.join(TOOL_ROOT, 'package.json'))('esbuild');
-    esbuild.buildSync({
-      entryPoints: [entry],
-      format: 'esm',
-      jsx: 'automatic',
-      outfile: output,
-      platform: 'node',
-      target: 'node20',
-    });
-    return {
-      frontend: await import(pathToFileURL(output).href),
-      dispose: () => fs.rmSync(sandbox, { recursive: true, force: true }),
-    };
-  } catch (error) {
-    fs.rmSync(sandbox, { recursive: true, force: true });
-    throw error;
-  }
-}
-
 /**
  * Compile the authored Markdown component, with its own dependencies bundled
  * as the build bundles them, for a static render. React stays external and
@@ -588,84 +505,12 @@ function renderFrontend(Component, props) {
   return renderToStaticMarkup(React.createElement(Component, props));
 }
 
-/** @param {(props: any) => unknown} Component @param {Record<string, unknown>} props */
-function renderFluentFrontend(Component, props) {
-  const scopedRequire = createRequire(path.join(TOOL_ROOT, 'package.json'));
-  const React = scopedRequire('react');
-  const { renderToStaticMarkup } = scopedRequire('react-dom/server');
-  const { FluentProvider, webLightTheme } = scopedRequire('@fluentui/react-components');
-  return renderToStaticMarkup(
-    React.createElement(
-      FluentProvider,
-      { theme: webLightTheme },
-      React.createElement(Component, props),
-    ),
-  );
-}
-
-const renderStyles = new Proxy({}, { get: (_target, name) => String(name) });
-
-/** @param {string} source @param {string} name */
-function styleRule(source, name) {
-  const match = new RegExp(
-    `^  ${name}: \\{[\\s\\S]*?(?=^  [A-Za-z][A-Za-z0-9]*: \\{|^\\}\\);)`,
-    'm',
-  ).exec(source);
-  assert.ok(match, `missing ${name} style rule`);
+/** @param {string} source @param {string} className */
+function cssRule(source, className) {
+  const escaped = className.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(`^\\s*\\.${escaped}\\s*\\{[^}]*\\}`, 'm').exec(source);
+  assert.ok(match, `missing .${className} CSS rule`);
   return match[0];
-}
-
-/** @param {string} color */
-function relativeLuminance(color) {
-  assert.match(color, /^#[0-9a-f]{6}$/i, `expected an opaque RGB Fluent color, got ${color}`);
-  const channels = [1, 3, 5].map((start) => Number.parseInt(color.slice(start, start + 2), 16) / 255);
-  const [red, green, blue] = channels.map((channel) => (
-    channel <= 0.04045
-      ? channel / 12.92
-      : ((channel + 0.055) / 1.055) ** 2.4
-  ));
-  return (0.2126 * red) + (0.7152 * green) + (0.0722 * blue);
-}
-
-/** @param {string} foreground @param {string} background */
-function contrastRatio(foreground, background) {
-  const [lighter, darker] = [relativeLuminance(foreground), relativeLuminance(background)]
-    .sort((left, right) => right - left);
-  return (lighter + 0.05) / (darker + 0.05);
-}
-
-/** @param {string} value */
-function escapedRegex(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-/** @param {string} rule @param {string} name @param {'Color'|'Style'|'Width'} kind @param {string} value */
-function assertBorderSides(rule, name, kind, value) {
-  for (const side of ['Top', 'Right', 'Bottom', 'Left']) {
-    assert.match(
-      rule,
-      new RegExp(`border${side}${kind}: ${escapedRegex(value)}`),
-      `${name} has its ${side.toLowerCase()} ${kind.toLowerCase()} as a supported side declaration`,
-    );
-  }
-}
-
-/** @param {string} property */
-function cssProperty(property) {
-  return property.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-}
-
-/**
- * Compile the exact supported longhand shape through the installed Griffel
- * resolver. This proves the source declarations reach CSS rather than merely
- * checking the spelling of a JavaScript object property.
- * @param {Record<string, string | number>} declarations
- */
-function compileGriffelDeclarations(declarations) {
-  const scopedRequire = createRequire(path.join(TOOL_ROOT, 'package.json'));
-  const { resolveStyleRules } = scopedRequire('@griffel/core');
-  const [, rulesByBucket] = resolveStyleRules(declarations);
-  return Object.values(rulesByBucket).flat().join('');
 }
 
 test('scoped manifest and lock have the exact minimal production build closure', () => {
@@ -682,12 +527,20 @@ test('scoped manifest and lock have the exact minimal production build closure',
   assert.deepEqual(manifest.scripts, { build: 'node build.mjs' });
   assert.equal(manifest.engines.node, '>=24');
   assert.deepEqual(manifest.dependencies, {
-    '@fluentui/react-components': '9.74.7',
+    '@base-ui/react': '1.9.0',
+    clsx: '2.1.1',
+    'lucide-react': '1.91.0',
     marked: '18.1.0',
     react: '19.2.8',
     'react-dom': '19.2.8',
+    'tailwind-merge': '3.7.3',
   });
-  assert.deepEqual(manifest.devDependencies, { esbuild: '0.28.2' });
+  assert.deepEqual(manifest.devDependencies, {
+    '@tailwindcss/node': '4.3.5',
+    '@tailwindcss/oxide': '4.3.5',
+    esbuild: '0.28.2',
+    tailwindcss: '4.3.5',
+  });
   assert.match(manifest.dependencies.react, /^19\.\d+\.\d+$/);
   assert.equal(manifest.dependencies.react, manifest.dependencies['react-dom']);
   assert.equal(lock.name, manifest.name);
@@ -696,19 +549,19 @@ test('scoped manifest and lock have the exact minimal production build closure',
   assert.deepEqual(rootPackage.engines, manifest.engines);
 
   for (const [name, version] of Object.entries({
-    '@fluentui/react-components': '9.74.7',
-    marked: '18.1.0',
-    react: '19.2.8',
-    'react-dom': '19.2.8',
-    esbuild: '0.28.2',
+    ...manifest.dependencies,
+    ...manifest.devDependencies,
   })) {
     assert.equal(packages[`node_modules/${name}`]?.version, version, `lock direct ${name}`);
   }
   for (const [lockedPath, entry] of Object.entries(packages)) {
     if (lockedPath === '') continue;
     assert.equal(typeof entry.version, 'string', `${lockedPath} needs an exact version`);
-    assert.match(entry.resolved, /^https:\/\/registry\.npmjs\.org\//, `${lockedPath} needs a registry resolution`);
-    assert.match(entry.integrity, /^sha(?:512|1)-/, `${lockedPath} needs an integrity digest`);
+    if (!entry.inBundle) {
+      assert.match(entry.resolved, /^https:\/\/registry\.npmjs\.org\//, `${lockedPath} needs a registry resolution`);
+      assert.match(entry.integrity, /^sha(?:512|1)-/, `${lockedPath} needs an integrity digest`);
+    }
+    assert.doesNotMatch(lockedPath, LEGACY_FRAMEWORK_PATTERN, `${lockedPath} must not retain legacy UI framework packages`);
     for (const dependency of Object.keys({ ...entry.dependencies, ...entry.optionalDependencies })) {
       assert.equal(
         resolvesLockedDependency(packages, lockedPath, dependency),
@@ -717,9 +570,11 @@ test('scoped manifest and lock have the exact minimal production build closure',
       );
     }
   }
+  assert.doesNotMatch(read('scripts/dude-canvas-ui/package.json'), LEGACY_FRAMEWORK_PATTERN);
+  assert.doesNotMatch(read('scripts/dude-canvas-ui/package-lock.json'), LEGACY_FRAMEWORK_PATTERN);
   assert.doesNotMatch(
     JSON.stringify({ ...manifest.dependencies, ...manifest.devDependencies }),
-    /\b(?:vite|tailwind|router|query|icon|jest|vitest|playwright|webpack)\b/i,
+    /\b(?:vite|router|query|jest|vitest|playwright|webpack)\b/i,
     'the maintainer manifest must not carry unused framework or test dependencies',
   );
 });
@@ -734,7 +589,9 @@ test('root-anchored scoped dependency ignore hides only the private install', ()
     'scripts/dude-canvas-ui/build.mjs',
     'scripts/dude-canvas-ui/build.test.mjs',
     'src/extensions/dude/frontend/app.jsx',
+    'src/extensions/dude/ui/assets/app.css',
     'src/extensions/dude/ui/assets/app.js',
+    '.github/extensions/dude/ui/assets/app.css',
     '.github/extensions/dude/ui/assets/app.js',
     'node_modules/unrelated/index.js',
     'scripts/another-tool/node_modules/unrelated/index.js',
@@ -763,7 +620,7 @@ test('root-anchored scoped dependency ignore hides only the private install', ()
   }
 });
 
-test('build configuration has one fixed browser-ESM entry and only fixed generated outputs', () => {
+test('build configuration has one fixed browser-ESM entry, Tailwind v4 stylesheet output, and zero legacy framework references', () => {
   // Arrange
   const build = read('scripts/dude-canvas-ui/build.mjs');
   const workflow = read('.github/workflows/ci.yml');
@@ -772,7 +629,9 @@ test('build configuration has one fixed browser-ESM entry and only fixed generat
     .filter((line) => line.startsWith('node --test --test-reporter=tap scripts/dude-canvas-ui/'));
 
   // Act + Assert
-  assert.match(build, /const ENTRY_FILE = path\.join\([^;]*'frontend', 'app\.jsx'\)/);
+  assert.match(build, /const ENTRY_FILE = path\.join\([^;]*'app\.jsx'\)/);
+  assert.match(build, /const STYLES_FILE = path\.join\([^;]*'styles\.css'\)/);
+  assert.match(build, /const CSS_OUTPUT_FILE = path\.join\([^;]*'app\.css'\)/);
   assert.match(build, /entryPoints: \[ENTRY_FILE\]/);
   assert.match(build, /format: 'esm'/);
   assert.match(build, /platform: 'browser'/);
@@ -781,10 +640,13 @@ test('build configuration has one fixed browser-ESM entry and only fixed generat
   assert.match(build, /treeShaking: true/);
   assert.match(build, /legalComments: 'linked'/);
   assert.match(build, /metafile: true/);
-  assert.match(build, /alias: \{ keyborg: path\.join\(DEPENDENCY_DIRECTORY, 'keyborg'\) \}/);
   assert.match(build, /sourcemap: false/);
   assert.match(build, /outfile: OUTPUT_FILE/);
-  assert.match(build, /new Set\(\['app\.js', 'app\.js\.LEGAL\.txt'\]\)/);
+  assert.match(build, /new Set\(\['app\.css', 'app\.js', 'app\.js\.LEGAL\.txt'\]\)/);
+  assert.match(build, /customCssResolver: resolveScopedCssImport/);
+  assert.match(build, /resolveScopedTailwindSources/);
+  assert.doesNotMatch(build, LEGACY_FRAMEWORK_PATTERN, 'build.mjs contains no legacy UI framework or keyborg alias');
+  assert.doesNotMatch(build, /AUDITED_LICENSE_FALLBACKS/, 'build.mjs needs no audited license fallbacks');
   assert.doesNotMatch(build, /\b(?:external|splitting|outdir|plugins)\s*:/);
   assert.match(build, /if \(stat\.isSymbolicLink\(\) \|\| !stat\.isDirectory\(\)\)/);
   assert.match(build, /fs\.rmSync\(ASSETS_DIRECTORY, \{ recursive: true, force: true \}\)/);
@@ -793,14 +655,54 @@ test('build configuration has one fixed browser-ESM entry and only fixed generat
   ], 'required canvas CI registers build, T010, and published T011 browser entries exactly once');
 });
 
-test('built runtime is a committed ESM bundle with legal notice and no runtime dependency fetch', () => {
+test('Tailwind v4 CSS import and source containment rejects escaping, unknown, and symlinked targets', async (context) => {
+  if (!hasFrontendTestRuntime()) {
+    skipScopedDependencies(context);
+    return;
+  }
+  const { resolveScopedCssImport, resolveScopedTailwindSources } = await import('./build.mjs');
+  const frontendReal = fs.realpathSync(FRONTEND_ROOT);
+  const dependencyReal = fs.realpathSync(path.join(TOOL_ROOT, 'node_modules'));
+
+  const tailwindCss = await resolveScopedCssImport('tailwindcss', FRONTEND_ROOT);
+  assert.ok(tailwindCss.startsWith(dependencyReal + path.sep), 'bare tailwindcss resolves inside scoped node_modules');
+  assert.equal(await resolveScopedCssImport('./styles.css', FRONTEND_ROOT), fs.realpathSync(path.join(FRONTEND_ROOT, 'styles.css')));
+
+  for (const [id, base, pattern] of [
+    ['/etc/passwd', FRONTEND_ROOT, /disallowed absolute CSS import/],
+    ['../ui/review/styles.css', FRONTEND_ROOT, /escapes allowed boundaries/],
+    ['./missing.css', FRONTEND_ROOT, /cannot resolve relative CSS import/],
+    ['tailwindcss/../esbuild/package.json', FRONTEND_ROOT, /escapes package boundary/],
+    ['nonexistent-css-package', FRONTEND_ROOT, /outside scoped dependencies/],
+    ['./styles.css', ROOT, /CSS import base escapes allowed boundaries/],
+  ]) {
+    await assert.rejects(() => resolveScopedCssImport(id, base), pattern, `rejects ${id} from ${base}`);
+  }
+
+  assert.deepEqual(
+    resolveScopedTailwindSources({ root: null, sources: [] }, frontendReal, dependencyReal),
+    [{ base: frontendReal, pattern: '**/*.{js,jsx,css}', negated: false }],
+  );
+  for (const [compiled, pattern] of [
+    [{ root: { base: ROOT, pattern: '**/*.jsx' }, sources: [] }, /escapes allowed boundaries/],
+    [{ root: { base: frontendReal, pattern: '../**/*.jsx' }, sources: [] }, /escapes allowed boundaries/],
+    [{ root: 'none', sources: [{ base: frontendReal, pattern: '/abs/*.jsx', negated: false }] }, /escapes allowed boundaries/],
+    [{ root: 'none', sources: [{ base: frontendReal, pattern: '{../escape,ok}/*.jsx', negated: false }] }, /escapes allowed boundaries/],
+  ]) {
+    assert.throws(() => resolveScopedTailwindSources(compiled, frontendReal, dependencyReal), pattern);
+  }
+});
+
+test('built runtime is a committed ESM bundle with static stylesheet, legal notice, and no runtime dependency fetch', () => {
   // Arrange
   const sourceFiles = filesBelow(ASSET_ROOT);
   const deployedFiles = filesBelow(DEPLOYED_ASSET_ROOT);
   const reviewFiles = filesBelow(REVIEW_ROOT);
   const deployedReviewFiles = filesBelow(DEPLOYED_REVIEW_ROOT);
+  const cssBytes = fs.readFileSync(path.join(ASSET_ROOT, 'app.css'));
   const applicationBytes = fs.readFileSync(path.join(ASSET_ROOT, 'app.js'));
   const legalBytes = fs.readFileSync(path.join(ASSET_ROOT, 'app.js.LEGAL.txt'));
+  const css = cssBytes.toString('utf8');
   const application = applicationBytes.toString('utf8');
   const legal = legalBytes.toString('utf8');
   const html = read('src/extensions/dude/ui/index.html');
@@ -829,35 +731,62 @@ test('built runtime is a committed ESM bundle with legal notice and no runtime d
     'THE SOFTWARE IS PROVIDED "AS IS"',
     'There is no runtime connection to the source repository.',
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+
+  assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
+  assert.equal(cssBytes.length, 107_705, 'committed app.css raw byte size');
+  assert.equal(
+    sha256(cssBytes),
+    '6e008f65e300d1e15f3f7469f961879504470d9acf9cd6b44b0a370f9947645f',
+    'committed app.css raw SHA-256',
+  );
+  assert.doesNotMatch(css, /sourceMappingURL/);
+  assert.doesNotMatch(
+    css.replace(/\/\*[\s\S]*?\*\//g, ''),
+    /(?:https?:)?\/\/|url\(\s*['"]?(?:https?:)?\/\//i,
+    'compiled app.css rules make no external network reference',
+  );
+  assert.doesNotMatch(css, LEGACY_FRAMEWORK_PATTERN, 'compiled app.css contains no legacy UI framework markers');
+  assert.doesNotMatch(css, /\.fui-/, 'compiled app.css contains no legacy .fui-* selectors');
+  assert.match(css, /--dude-bg-surface/);
+  assert.match(css, /--dude-fg-default/);
+  assert.match(css, /forced-colors:\s*active/);
+
   assert.ok(application.length > 100_000, 'the application bundle must contain the browser runtime');
-  const gzip = gzipSync(applicationBytes, { level: 9 });
-  const repeatedGzip = gzipSync(applicationBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_292_325, 'committed app.js raw byte size');
+  const appGzip = gzipSync(applicationBytes, { level: 9 });
+  const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
+  const cssGzip = gzipSync(cssBytes, { level: 9 });
+  const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
+  assert.equal(applicationBytes.length, 991_717, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    'd32c5722c089e711455fcf83d9373a4a4f30ebf9c39492d662af53570d8bf778',
+    '9ea1606d38ac2aeebb0a1e431ed0a5f492ed961435acc473790a5318484b87fb',
     'committed app.js raw SHA-256',
   );
-  assertPortableGzip(gzip, repeatedGzip, applicationBytes, 'Node zlib level-9 app.js');
+  assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');
+  assertPortableGzipStream(cssGzip, repeatedCssGzip, cssBytes, 'Node zlib level-9 app.css');
+  assertCombinedGzipBudget(appGzip.length, cssGzip.length, 'Node zlib level-9');
   assert.doesNotMatch(application, /sourceMappingURL/);
   assert.doesNotMatch(application, /(?:^|[;\n])\s*import\s*(?:[\w*{]|['"])/);
+  assert.doesNotMatch(application, LEGACY_FRAMEWORK_PATTERN, 'committed app.js contains zero legacy UI framework or runtime CSS-in-JS markers');
+
   assert.match(legal, /Bundled license information/);
   assert.match(legal, /React/);
-  assert.match(legal, /tabster\/dist\/esm\/Tabster\.js/);
-  assert.match(legal, /keyborg\/dist\/index\.js/);
+  assert.match(legal, /lucide-react/);
+  assert.match(legal, /@base-ui\/react/);
   assert.match(legal, /MIT License/i);
   assert.match(legal, /Third-party package licenses \(metafile-derived\)/);
-  assert.equal(legalBytes.length, 84_389, 'complete legal notice byte size');
+  assert.doesNotMatch(legal, LEGACY_FRAMEWORK_PATTERN, 'legal notice contains zero legacy UI framework packages');
+  assert.equal(legalBytes.length, 24_942, 'complete legal notice byte size');
   assert.equal(
     sha256(legalBytes),
-    '364e4d11b6c97b1e9a1501b2f2981fe6085a91035951dbb84af216ddba122a11',
+    'e549bc9be0755020be9ffc9affab1d615984114cd96a37c6641e02313777f535',
     'complete legal notice SHA-256',
   );
-  assert.match(html, /<script type="module" src="\/assets\/app\.js"><\/script>/);
+  assert.match(html, /<link rel="stylesheet" href="\/assets\/app\.css" \/>[\s\S]*?<script type="module" src="\/assets\/app\.js"><\/script>/);
   assert.doesNotMatch(html, /(?:https?:)?\/\//);
 });
 
-test('metafile-derived legal inventory contains every contributing package and complete MIT terms', async (context) => {
+test('metafile-derived legal inventory contains every contributing package and complete MIT/ISC terms', async (context) => {
   if (!hasFrontendTestRuntime()) {
     skipScopedDependencies(context);
     return;
@@ -874,117 +803,28 @@ test('metafile-derived legal inventory contains every contributing package and c
     path.resolve(ROOT, output) === path.join(ASSET_ROOT, 'app.js')
   ))?.[1];
   assert.ok(appOutput, 'metafile has the published app.js output');
-  const menuGraphPackages = [
-    ['@fluentui/react-menu', '9.25.4'],
-    ['@fluentui/react-motion-components-preview', '0.15.8'],
-    ['@fluentui/react-tooltip', '9.10.5'],
-  ].map(([name, version]) => {
-    const marker = `/node_modules/${name}/`;
-    const inputs = Object.entries(appOutput.inputs || {})
-      .filter(([input, detail]) => input.includes(marker) && detail.bytesInOutput > 0);
-    return {
-      name,
-      version,
-      inputCount: inputs.length,
-      bytesInOutput: inputs.reduce((sum, [, detail]) => sum + detail.bytesInOutput, 0),
-    };
-  });
 
   // Assert
-  assert.equal(expected.length, 55, 'metafile identifies the exact bundled npm package count');
+  assert.equal(expected.length, 14, 'metafile identifies the exact bundled npm package count');
   assert.deepEqual(
     actual.map(({ name, rootRelative, version }) => ({ name, rootRelative, version })),
     expected,
     'the legal file represents every and only npm package contributing app.js bytes',
   );
   assert.equal(new Set(actual.map((entry) => entry.rootRelative)).size, actual.length);
-  assert.equal(actual.some((entry) => entry.name === 'esbuild'), false, 'build-only esbuild is not claimed');
-  assert.deepEqual(
-    expected.filter((entry) => entry.name === 'keyborg'),
-    [{ name: 'keyborg', rootRelative: 'keyborg', version: '2.14.1' }],
-    'the browser bundle contains one top-level Keyborg implementation',
-  );
-  assert.deepEqual(menuGraphPackages, [
-    {
-      name: '@fluentui/react-menu',
-      version: '9.25.4',
-      inputCount: 36,
-      bytesInOutput: 31_668,
-    },
-    {
-      name: '@fluentui/react-motion-components-preview',
-      version: '0.15.8',
-      inputCount: 5,
-      bytesInOutput: 1_734,
-    },
-    {
-      name: '@fluentui/react-tooltip',
-      version: '9.10.5',
-      inputCount: 6,
-      bytesInOutput: 8_315,
-    },
-  ], 'the shipped menu, motion implementation, and tooltip contribute real app.js bytes');
-  for (const { name, version } of menuGraphPackages) {
-    const entry = actual.find(candidate => candidate.name === name);
-    assert.ok(entry, `${name} has a legal inventory section`);
-    assert.equal(entry.version, version, `${name} legal version`);
-    assert.equal(entry.license, 'MIT', `${name} legal expression`);
-    const installed = fs.readFileSync(
-      path.join(TOOL_ROOT, 'node_modules', ...name.split('/'), 'LICENSE'),
-      'utf8',
-    );
-    assert.equal(
-      entry.licenseText,
-      installed,
-      `${name} legal section is the complete installed LICENSE, without truncation`,
-    );
+  for (const buildOnly of ['esbuild', 'tailwindcss', '@tailwindcss/node', '@tailwindcss/oxide']) {
+    assert.equal(actual.some((entry) => entry.name === buildOnly), false, `build-only ${buildOnly} is not claimed`);
   }
-  const frontendPackage = JSON.parse(fs.readFileSync(path.join(TOOL_ROOT, 'package.json'), 'utf8'));
-  const frontendLock = JSON.parse(fs.readFileSync(path.join(TOOL_ROOT, 'package-lock.json'), 'utf8'));
-  assert.equal(frontendPackage.dependencies['@fluentui/react-components'], '9.74.7');
+  for (const required of ['@base-ui/react', 'clsx', 'lucide-react', 'marked', 'react', 'react-dom', 'tailwind-merge']) {
+    assert.ok(actual.some((entry) => entry.name === required), `${required} contributes bytes and has a legal section`);
+  }
   assert.equal(
-    Object.hasOwn(frontendPackage.dependencies, '@fluentui/react-tooltip'),
+    actual.some((entry) => LEGACY_FRAMEWORK_PATTERN.test(entry.name)),
     false,
-    'the reached tooltip remains transitive rather than a new direct dependency',
+    'zero legacy UI framework or runtime CSS-in-JS packages contribute to app.js',
   );
-  assert.deepEqual(
-    {
-      version:frontendLock.packages['node_modules/@fluentui/react-tooltip']?.version,
-      license:frontendLock.packages['node_modules/@fluentui/react-tooltip']?.license,
-    },
-    {version:'9.10.5',license:'MIT'},
-    'the already-locked transitive tooltip identity is exact',
-  );
-
-  const completeTermsPackages = actual.filter((entry) => (
-    entry.name === 'react'
-    || entry.name === 'react-dom'
-    || entry.name === 'scheduler'
-    || entry.name.startsWith('@fluentui/')
-    || entry.name === 'tabster'
-    || entry.name === 'keyborg'
-  ));
-  assert.ok(completeTermsPackages.length > 30, 'React, Fluent, Tabster, and Keyborg packages were found');
-  for (const entry of completeTermsPackages) {
-    const normalized = entry.licenseText.replace(/\s+/g, ' ').toLowerCase();
-    assert.equal(entry.license, 'MIT', `${entry.rootRelative} license expression`);
-    for (const required of [
-      'copyright',
-      'permission is hereby granted, free of charge',
-      'the above copyright notice and this permission notice shall be included',
-      'without warranty of any kind',
-      'in no event shall the authors or copyright holders be liable',
-    ]) {
-      assert.ok(normalized.includes(required), `${entry.rootRelative} retains MIT term: ${required}`);
-    }
-  }
 
   for (const entry of actual) {
-    if (entry.rootRelative === '@fluentui/react-icons') {
-      assert.match(entry.licenseSource, /audited upstream LICENSE/);
-      assert.match(entry.licenseText, /Copyright \(c\) 2020 Microsoft Corporation/);
-      continue;
-    }
     const packageRoot = path.join(TOOL_ROOT, 'node_modules', ...entry.rootRelative.split('/'));
     const licenseNames = fs.readdirSync(packageRoot)
       .filter((name) => /^(?:licen[cs]e|copying)(?:\.[A-Za-z0-9._-]+)?$/i.test(name));
@@ -993,6 +833,21 @@ test('metafile-derived legal inventory contains every contributing package and c
       entry.licenseText.includes(fs.readFileSync(path.join(packageRoot, licenseNames[0]), 'utf8')),
       `${entry.rootRelative} includes its complete installed license file`,
     );
+    const normalized = entry.licenseText.replace(/\s+/g, ' ').toLowerCase();
+    if (entry.license === 'MIT') {
+      for (const required of [
+        'copyright',
+        'permission is hereby granted, free of charge',
+        'the above copyright notice and this permission notice shall be included',
+        'without warranty of any kind',
+        'in no event shall the authors or copyright holders be liable',
+      ]) {
+        assert.ok(normalized.includes(required), `${entry.rootRelative} retains MIT term: ${required}`);
+      }
+    } else {
+      assert.equal(entry.license, 'ISC', `${entry.rootRelative} uses an audited permissive license`);
+      assert.ok(normalized.includes('permission to use, copy, modify, and/or distribute'), `${entry.rootRelative} retains complete ISC text`);
+    }
   }
 });
 
@@ -1084,34 +939,67 @@ test('license collection rejects missing, ambiguous, and unsafe package evidence
   }
 });
 
-test('shipped runtime gzip -9 -n budget and complete legal notice are auditable', () => {
+test('shipped runtime combined gzip -9 -n budget and complete legal notice are auditable', () => {
   // Arrange
+  const css = fs.readFileSync(path.join(ASSET_ROOT, 'app.css'));
   const application = fs.readFileSync(path.join(ASSET_ROOT, 'app.js'));
   const legal = fs.readFileSync(path.join(ASSET_ROOT, 'app.js.LEGAL.txt'));
-  const gzip = spawnSync('gzip', ['-9', '-n', '-c', path.join(ASSET_ROOT, 'app.js')], {
+  const appGzip = spawnSync('gzip', ['-9', '-n', '-c', path.join(ASSET_ROOT, 'app.js')], {
     encoding: null,
   });
-  const repeatedGzip = spawnSync('gzip', ['-9', '-n', '-c', path.join(ASSET_ROOT, 'app.js')], {
+  const repeatedAppGzip = spawnSync('gzip', ['-9', '-n', '-c', path.join(ASSET_ROOT, 'app.js')], {
+    encoding: null,
+  });
+  const cssGzip = spawnSync('gzip', ['-9', '-n', '-c', path.join(ASSET_ROOT, 'app.css')], {
+    encoding: null,
+  });
+  const repeatedCssGzip = spawnSync('gzip', ['-9', '-n', '-c', path.join(ASSET_ROOT, 'app.css')], {
     encoding: null,
   });
 
   // Act + Assert
-  assert.equal(gzip.error, undefined, 'gzip must be available for the release budget');
-  assert.equal(gzip.status, 0, Buffer.from(gzip.stderr ?? '').toString('utf8'));
-  assert.equal(repeatedGzip.error, undefined, 'gzip must remain available for the deterministic repeat');
-  assert.equal(repeatedGzip.status, 0, Buffer.from(repeatedGzip.stderr ?? '').toString('utf8'));
-  assertPortableGzip(gzip.stdout, repeatedGzip.stdout, application, 'system gzip -9 -n app.js');
-  assert.match(legal.toString('utf8'), /Bundled license information/);
-  assert.match(legal.toString('utf8'), /React/);
-  assert.match(legal.toString('utf8'), /MIT License/i);
-  assert.match(legal.toString('utf8'), /Third-party package licenses \(metafile-derived\)/);
+  for (const [label, result] of [
+    ['app.js', appGzip],
+    ['app.js repeat', repeatedAppGzip],
+    ['app.css', cssGzip],
+    ['app.css repeat', repeatedCssGzip],
+  ]) {
+    assert.equal(result.error, undefined, `gzip must be available for ${label}`);
+    assert.equal(result.status, 0, Buffer.from(result.stderr ?? '').toString('utf8'));
+  }
+  assertPortableGzipStream(appGzip.stdout, repeatedAppGzip.stdout, application, 'system gzip -9 -n app.js');
+  assertPortableGzipStream(cssGzip.stdout, repeatedCssGzip.stdout, css, 'system gzip -9 -n app.css');
+  assertCombinedGzipBudget(appGzip.stdout.length, cssGzip.stdout.length, 'system gzip -9 -n');
+  const combinedGzipBytes = appGzip.stdout.length + cssGzip.stdout.length;
+  assert.ok(
+    APP_GZIP_BUDGET_BYTES - combinedGzipBytes > 10_000,
+    `expected materially reclaimed headroom over 73-byte Fluent baseline; got ${APP_GZIP_BUDGET_BYTES - combinedGzipBytes} bytes`,
+  );
+  const legalText = legal.toString('utf8');
+  assert.match(legalText, /Bundled license information/);
+  assert.match(legalText, /React/);
+  assert.match(legalText, /@base-ui\/react/);
+  assert.match(legalText, /lucide-react/);
+  assert.match(legalText, /MIT License/i);
+  assert.match(legalText, /Third-party package licenses \(metafile-derived\)/);
+  assert.doesNotMatch(legalText, LEGACY_FRAMEWORK_PATTERN);
   console.log(JSON.stringify({
+    css: {
+      rawBytes: css.length,
+      rawSha256: sha256(css),
+      gzip9nBytes: cssGzip.stdout.length,
+      gzip9nSha256: sha256(cssGzip.stdout),
+    },
     app: {
       rawBytes: application.length,
       rawSha256: sha256(application),
-      gzip9nBytes: gzip.stdout.length,
-      gzip9nSha256: sha256(gzip.stdout),
-      gzip9nHeadroom: APP_GZIP_BUDGET_BYTES - gzip.stdout.length,
+      gzip9nBytes: appGzip.stdout.length,
+      gzip9nSha256: sha256(appGzip.stdout),
+    },
+    combined: {
+      gzip9nBytes: combinedGzipBytes,
+      budgetBytes: APP_GZIP_BUDGET_BYTES,
+      gzip9nHeadroom: APP_GZIP_BUDGET_BYTES - combinedGzipBytes,
     },
     legal: {
       bytes: legal.length,
@@ -1121,17 +1009,19 @@ test('shipped runtime gzip -9 -n budget and complete legal notice are auditable'
 });
 
 function t011Sources() {
+  assert.equal(fs.existsSync(path.join(FRONTEND_ROOT, 'styles.js')), false, 'legacy Griffel styles.js must remain removed');
   return {
     app: read('src/extensions/dude/frontend/app.jsx'),
     hook: read('src/extensions/dude/frontend/use-canvas-data.js'),
     needs: read('src/extensions/dude/frontend/needs-you.jsx'),
     review: read('src/extensions/dude/frontend/review.jsx'),
-    styles: read('src/extensions/dude/frontend/styles.js'),
+    styles: read('src/extensions/dude/frontend/styles.css'),
     theme: read('src/extensions/dude/frontend/theme.js'),
     workbench: read('src/extensions/dude/frontend/workbench.jsx'),
     featureView: read('src/extensions/dude/frontend/feature-view.jsx'),
     teamCatalog: read('src/extensions/dude/frontend/team-catalog.jsx'),
     diagrams: read('src/extensions/dude/frontend/diagrams.jsx'),
+    cssBundle: fs.readFileSync(path.join(ASSET_ROOT, 'app.css'), 'utf8'),
     bundle: fs.readFileSync(path.join(ASSET_ROOT, 'app.js'), 'utf8'),
   };
 }
@@ -1141,23 +1031,24 @@ function assertT011WorkspaceContract() {
   assert.match(app, /const VIEWS = \['overview', 'context', 'needs', 'new', 'specialists', 'skills', 'memory', 'settings'\]/);
   assert.match(app, /const TITLES = \{ overview: 'Workbench', context: 'Work item', needs: 'Inbox', new: 'New work', specialists: 'Specialists',\s*skills: 'Skills', packs: 'Packs', memory: 'Memory', settings: 'Settings' \}/);
   assert.equal((app.match(/<FindWork\b/g) ?? []).length, 1);
-  assert.equal((app.match(/<FluentProvider\b/g) ?? []).length, 1);
-  assert.match(app, /<TabList[\s\S]*?selectTabOnFocus=\{false\}/);
-  assert.match(app, /<header className=\{s\.topbar\}>[\s\S]*?<Toolbar className=\{s\.topRight\} aria-label="Workspace">[\s\S]*?<FindWork\b[\s\S]*?<\/header>[\s\S]*?<main ref=\{main\} id="dude-main" tabIndex=\{-1\} className=\{s\.product\} aria-label="Workspace">/);
+  assert.equal((app.match(/data-dude-canvas-root=""/g) ?? []).length, 1);
+  assert.match(app, /<TabsList[\s\S]*?activateOnFocus=\{false\}/);
+  assert.match(app, /<header className="dude-topbar">[\s\S]*?<Toolbar className="dude-top-right" aria-label="Workspace">[\s\S]*?<FindWork\b[\s\S]*?<\/header>[\s\S]*?<main ref=\{main\} id="dude-main" tabIndex=\{-1\} className="dude-product" aria-label="Workspace">/);
   assert.match(app, /<aside id="dude-context-pane"/);
   assert.match(app, /<ModalDrawer label="Navigation"/);
   assert.match(app, /<ModalDrawer label="Context pane"/);
-  assert.match(app, /<footer className=\{mergeClasses\(s\.statusbar, reviewActive && s\.focusedFooter, settingsActive && s\.settingsFooter\)\}[\s\S]*?aria-label="Workspace status"/);
+  assert.match(app, /<footer className=\{cn\('dude-statusbar', reviewActive && 'dude-focused-footer'[^)]*\)\}[\s\S]*?aria-label="Workspace status"/);
   assert.match(app, /<ReviewWorkspace[\s\S]*?active=\{reviewActive && !history\}/);
-  assert.doesNotMatch(app, /FeatureChooser|Browse features|Switch work|Dude — Now/);
+  assert.doesNotMatch(app, /FeatureChooser|Browse features|Switch work|Dude — Now|FluentProvider/);
   assert.match(workbench, /export function Workbench/);
   assert.match(featureView, /export function FeatureView/);
   assert.match(teamCatalog, /export function TeamCatalog/);
-  assert.match(styles, /makeStyles\(/);
-  assert.match(theme, /webDarkTheme, webLightTheme/);
+  assert.match(styles, /@import "tailwindcss";/);
+  assert.match(styles, /@theme inline \{/);
+  assert.doesNotMatch(theme, /webDarkTheme|webLightTheme|@fluentui/);
   assert.match(theme, /clearline: 'Clearline', dude: 'Dude', strata: 'Strata'/);
-  assert.match(needs, /MessageBar[\s\S]*?layout="multiline"/);
-  assert.match(review, /OverlayDrawer/);
+  assert.match(needs, /<UiNotice\b/);
+  assert.match(review, /<Drawer\b/);
   assert.deepEqual(
     [...hook.matchAll(/json\('([^']+)'/g)].map((match) => match[1]).sort(),
     [
@@ -1192,57 +1083,50 @@ function assertT011WorkspaceContract() {
 
 function assertT011AccessibleTokens() {
   const { styles, theme } = t011Sources();
-  assert.doesNotMatch(styles, /#[\da-f]{3,8}\b|rgba?\(|hsla?\(/i);
   // Anti-vibe guard: no gradients or backdrop blur in authored styles.
   assert.doesNotMatch(styles, /(?:linear|radial|conic)-gradient|backdropFilter|backdrop-filter/i);
-  assert.match(theme, /colorNeutralStroke1: theme\.colorNeutralStrokeAccessible/);
-  assert.match(theme, /colorNeutralStroke1Hover: theme\.colorNeutralStrokeAccessibleHover/);
-  assert.match(theme, /colorNeutralStroke1Pressed: theme\.colorNeutralStrokeAccessiblePressed/);
-  assert.match(theme, /colorNeutralStroke1Selected: theme\.colorNeutralStrokeAccessibleSelected/);
-  assert.match(styles, /color: tokens\.colorNeutralForeground1/);
-  assert.match(styles, /backgroundColor: tokens\.colorNeutralBackground1/);
-  assert.match(styles, /color: tokens\.colorNeutralForeground2/);
+  assert.match(theme, /const TEXT = 4\.5, BOUNDARY = 3, SPARE = 0\.02;/);
+  assert.match(theme, /'--dude-bg-surface':/);
+  assert.match(theme, /'--dude-fg-default':/);
+  assert.match(theme, /'--dude-border-control':/);
+  assert.match(theme, /'--dude-focus-ring':/);
+  assert.match(styles, /color:\s*var\(--dude-fg-default/);
+  assert.match(styles, /background-color:\s*var\(--dude-bg-surface/);
+  assert.match(styles, /color:\s*var\(--dude-fg-muted/);
+  assert.match(styles, /@media \(forced-colors: active\)/);
 }
 
 function assertT011CompiledBorders() {
-  const { styles, bundle } = t011Sources();
+  const { styles, cssBundle } = t011Sources();
   for (const name of [
-    'topbar', 'railFoot', 'paneHead', 'statusbar', 'scope', 'statusCard',
-    'taskDetail', 'response', 'reserved', 'drawingToolbar', 'historyImage',
+    'dude-topbar', 'dude-rail-foot', 'dude-pane-head', 'dude-statusbar', 'dude-scope', 'dude-status-card',
+    'dude-task-detail', 'dude-response', 'dude-reserved', 'dude-drawing-toolbar', 'dude-history-image',
   ]) {
-    const rule = styleRule(styles, name);
-    assert.match(rule, /\bborder(?:Top|Right|Bottom|Left)?(?:Width|Style|Color)?:|\.\.\.TILE/);
+    const rule = cssRule(styles, name);
+    assert.match(rule, /\bborder(?:-(?:top|right|bottom|left))?\s*:/, `.${name} defines an explicit border`);
   }
-  // Griffel's UNSUPPORTED_CSS_PROPERTIES drops borderColor, borderStyle, borderWidth, and every
-  // borderBlock* and borderInline* shorthand without emitting a rule, so a border declared with them
-  // never paints. Physical sides are used instead; Griffel flips Left and Right for RTL. The scan
-  // covers every declaration in the file, quoted or not, so none can return in any rule.
-  const dropped = [...styles.matchAll(/^.*?['"]?\b(border(?:Inline|Block)\w*|border(?:Width|Style|Color))['"]?\s*:.*$/gm)]
-    .map(([line, property]) => `${property}: ${line.trim()}`);
-  assert.deepEqual(dropped, [], 'styles.js declares no border shorthand Griffel drops (borderInline*, borderBlock*, borderWidth, borderStyle, borderColor)');
-  assert.match(bundle, /colorNeutralStroke2/);
-  assert.doesNotMatch(styles, /border:\s*['"`][^'"`]*(?:#|rgb|hsl)/i);
+  assert.match(cssBundle, /--dude-border-default/);
+  assert.match(cssBundle, /--dude-border-control/);
+  assert.match(cssBundle, /--colorNeutralStroke2/);
+  assert.doesNotMatch(styles, /(?<![-\w])border(?:-(?:top|right|bottom|left))?:\s*[^;]*(?:#|rgb|hsl)/i);
 }
 
 function assertT011TargetGeometry() {
   const { styles } = t011Sources();
-  assert.match(styleRule(styles, 'workItem'), /minHeight: '48px'/);
-  assert.match(styleRule(styles, 'workRow'), /minHeight: 'var\(--d-row-h, 36px\)'/);
-  assert.match(styleRule(styles, 'requestOption'), /minHeight: '48px'/);
-  assert.match(styleRule(styles, 'toolButton'), /minWidth: '36px', minHeight: '36px'/);
-  assert.match(styleRule(styles, 'topButton'), /minHeight: 'var\(--d-ctrl-h, 32px\)', minWidth: 'var\(--d-ctrl-h, 32px\)'/);
-  assert.match(styleRule(styles, 'back'), /flexShrink: 0/);
-  assert.match(styleRule(styles, 'app'), /minWidth: 0/);
-  assert.match(styleRule(styles, 'product'), /minHeight: 0, minWidth: 0/);
-  assert.match(styleRule(styles, 'detail'), /overflowY: 'auto', scrollbarGutter: 'stable'/);
-  assert.doesNotMatch(styles, /(?:^|\n)\s*(?:['"]?(?:\*|html|body)['"]?)\s*:\s*\{[\s\S]*?boxSizing:/);
+  assert.match(cssRule(styles, 'dude-work-row'), /min-height:\s*var\(--d-row-h,\s*36px\)/);
+  assert.match(cssRule(styles, 'dude-request-option'), /min-height:\s*48px/);
+  assert.match(cssRule(styles, 'dude-tool-button'), /min-width:\s*36px;[\s\S]*min-height:\s*36px/);
+  assert.match(cssRule(styles, 'dude-top-button'), /min-height:\s*var\(--d-ctrl-h,\s*32px\);[\s\S]*min-width:\s*var\(--d-ctrl-h,\s*32px\)/);
+  assert.match(cssRule(styles, 'dude-app'), /min-width:\s*0/);
+  assert.match(cssRule(styles, 'dude-product'), /min-height:\s*0;[\s\S]*min-width:\s*0/);
+  assert.match(cssRule(styles, 'dude-detail'), /overflow-y:\s*auto;[\s\S]*scrollbar-gutter:\s*stable/);
 }
 
 function assertT011LiteralProse() {
   const { app, needs, featureView, styles } = t011Sources();
-  assert.match(styleRule(styles, 'prose'), /whiteSpace: 'pre-wrap'/);
-  assert.match(styleRule(styles, 'markdownCode'), /whiteSpace: 'pre-wrap'/);
-  assert.match(styleRule(styles, 'code'), /whiteSpace: 'pre-wrap'/);
+  assert.match(cssRule(styles, 'dude-prose'), /white-space:\s*pre-wrap/);
+  assert.match(cssRule(styles, 'dude-markdown-code'), /white-space:\s*pre-wrap/);
+  assert.match(cssRule(styles, 'dude-code'), /white-space:\s*pre-wrap/);
   assert.match(featureView, /data-task-instruction=\{task\.taskKey\}>\{task\.instruction\.text\}/);
   assert.match(needs, /new TextEncoder\(\)\.encode\(value\)\.length/);
   assert.match(needs, /your text has not been truncated/);
@@ -1253,9 +1137,9 @@ function assertT011SingleFinder() {
   const { app, workbench } = t011Sources();
   const finder = app.slice(app.indexOf('function FindWork'), app.indexOf('function Rail'));
   const rows = workbench.slice(workbench.indexOf('export function rowsFor'), workbench.indexOf('function groupsFor'));
-  assert.match(finder, /<Popover open=\{open\} trapFocus/);
-  assert.match(finder, /<Input type="search" role="combobox"/);
-  assert.match(finder, /<Button disabled=\{!selection\} onClick=\{onClear\}[^>]*>Clear selection<\/Button>/);
+  assert.match(finder, /<Popover open=\{open\} modal="trap-focus"/);
+  assert.match(finder, /<Input ref=\{inputRef\} type="search" role="combobox"/);
+  assert.match(finder, /<Button disabled=\{!selection\} onClick=\{[^}]*onClear\(\);[^}]*\}[^>]*>Clear selection<\/Button>/);
   assert.match(finder, /Returns to all work\. Inbox answers, drafts, and Review markup stay\./);
   assert.match(workbench, /const SCOPES = \[\['open', 'Open'\], \['closed', 'Closed'\], \['all', 'All'\]\]/);
   assert.match(workbench, /const GROUP_BY = \[\['stage', 'Stage'\], \['workstreams', 'Workstreams \(dependencies\)'\], \['domain', 'Domain & Kind'\],\s*\['lane', 'Lane & Authority'\], \['epics', 'Epics'\]\]/);
@@ -1281,16 +1165,21 @@ function assertT011EpochAndFocus() {
   assert.match(hook, /const rootChanged = previous\.index/);
 }
 
-function assertT011FluentComposition() {
+function assertT011ComponentComposition() {
   const { app, needs, review, workbench, featureView, teamCatalog, diagrams, bundle } = t011Sources();
-  assert.match(app, /from '@fluentui\/react-components'/);
-  assert.match(app, /from '@fluentui\/react-icons'/);
-  assert.match(needs, /from '@fluentui\/react-components'/);
-  assert.match(review, /from '@fluentui\/react-components'/);
-  assert.match(workbench, /from '@fluentui\/react-components'/);
-  assert.match(featureView, /from '@fluentui\/react-components'/);
-  assert.match(teamCatalog, /from '@fluentui\/react-components'/);
-  assert.doesNotMatch(`${app}\n${needs}\n${review}`, /<svg\b|unicode icon|@fluentui\/react\/unstable/i);
+  for (const relative of filesBelow(FRONTEND_ROOT)) {
+    const content = fs.readFileSync(path.join(FRONTEND_ROOT, ...relative.split('/')), 'utf8');
+    assert.doesNotMatch(content, LEGACY_FRAMEWORK_PATTERN, `${relative} contains zero legacy UI framework references`);
+    assert.doesNotMatch(content, /\.fui-|data-fui-/, `${relative} contains zero legacy .fui-* selectors or attributes`);
+  }
+  assert.match(app, /from 'lucide-react'/);
+  assert.match(app, /from '\.\/components\/ui\//);
+  assert.match(needs, /from '\.\/components\/ui\//);
+  assert.match(review, /from '\.\/components\/ui\//);
+  assert.match(workbench, /from '\.\/components\/ui\//);
+  assert.match(featureView, /from '\.\/components\/ui\//);
+  assert.match(teamCatalog, /from '\.\/components\/ui\//);
+  assert.doesNotMatch(`${app}\n${needs}\n${review}`, /<svg\b|unicode icon/i);
   for (const visual of [
     'LifecycleTimeline', 'TaskFlowDiagram', 'PrerequisiteGraph',
     'ProcessLoopDiagram', 'TeamCoordinationMap', 'SegmentedProgressBar',
@@ -1316,17 +1205,17 @@ function assertT011ExactIdentity() {
 
 function assertT011StableNavigation() {
   const { app } = t011Sources();
-  const rail = app.slice(app.indexOf('function Rail'), app.indexOf('function ModalDrawer'));
+  const rail = app.slice(app.indexOf('function Rail'), app.indexOf('function PaneSplitter'));
   const modalDrawer = app.slice(app.indexOf('function ModalDrawer'), app.indexOf('function App'));
   const appBody = app.slice(app.indexOf('function App'));
   assert.equal((app.match(/const VIEWS =/g) ?? []).length, 1);
-  assert.match(rail, /section\('work', 'Work', \[\['overview', 'Workbench', GridRegular, counts\.overview\],\s*\['needs', 'Inbox', MailInboxRegular, counts\.needs/);
-  assert.match(rail, /section\('team', 'Team & knowledge', \[\['specialists', 'Specialists', PeopleRegular, counts\.specialists\],\s*\['skills', 'Skills', LibraryRegular, counts\.skills\], \['packs', 'Packs', PuzzlePieceRegular\],\s*\['memory', 'Memory', NotebookRegular, counts\.memory\]\]\)/);
-  assert.match(rail, /<div className=\{s\.railFoot\}>\{list\('Settings', \[\['settings', 'Settings', SettingsRegular\]\]\)\}<\/div>/);
+  assert.match(rail, /section\('work', 'Work', \[\['overview', 'Workbench', LayoutGrid, counts\.overview\],\s*\['needs', 'Inbox', Inbox, counts\.needs/);
+  assert.match(rail, /section\('team', 'Team & knowledge', \[\['specialists', 'Specialists', Users, counts\.specialists\],\s*\['skills', 'Skills', BookOpen, counts\.skills\], \['packs', 'Packs', Puzzle\],\s*\['memory', 'Memory', NotebookText, counts\.memory\]\]\)/);
+  assert.match(rail, /<div className="dude-rail-foot">\{list\('Settings', \[\['settings', 'Settings', SettingsIcon\]\]\)\}<\/div>/);
   const tabFn = rail.slice(rail.indexOf('const tab ='), rail.indexOf('const list ='));
-  assert.match(tabFn, /<Tab\b/);
+  assert.match(tabFn, /<TabsTrigger\b/);
   assert.doesNotMatch(tabFn, /\bdisabled\b/);
-  assert.match(rail, /<nav className=\{s\.railScroll\} aria-label="Canvas">/);
+  assert.match(rail, /<nav className="dude-rail-scroll" aria-label="Canvas">/);
   assert.match(rail, /aria-expanded=\{open\} aria-controls=\{`dude-nav-\$\{key\}-items`\}/);
   assert.match(modalDrawer, /role="dialog" aria-modal="true" aria-label=\{label\}/);
   assert.match(modalDrawer, /sibling\.inert = true/);
@@ -1379,9 +1268,9 @@ function assertT003TaskInspectionContract() {
   assert.doesNotMatch(`${app}\n${hook}\n${featureView}`, /dangerouslySetInnerHTML|\/api\/tasks?\b|\/api\/work-index\/[^'`"]+/);
   assert.doesNotMatch(taskDetail, />\s*(?:Run|Retry|Mark done|Edit task)\s*</i);
 
-  assert.match(styleRule(styles, 'kanban'), /gridTemplateColumns: 'repeat\(4, minmax\(0, 1fr\)\)'/);
-  assert.match(styleRule(styles, 'markdownCode'), /whiteSpace: 'pre-wrap'/);
-  assert.match(styleRule(styles, 'markdownCode'), /overflowWrap: 'anywhere'/);
+  assert.match(cssRule(styles, 'dude-kanban'), /grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(cssRule(styles, 'dude-markdown-code'), /white-space:\s*pre-wrap/);
+  assert.match(cssRule(styles, 'dude-markdown-code'), /overflow-wrap:\s*anywhere/);
   for (const marker of [
     'Canonical unit, read only',
     'Imported description only, read only',
@@ -1432,7 +1321,7 @@ function assertT011ClosedForms() {
   assert.match(needs, /No fixed choices were supplied with this request\. Write your answer below\./);
   // 089 direct lifecycle actions: confirmation dialog and collapsed Session prompt.
   assert.match(featureView, /const ACTIONS = \{ define: 'Define', ship: 'Ship', work: 'Start work', flag: 'Flag', reopen: 'Reopen', brainstorm: 'Keep brainstorming',\s*track: 'Track in Beads' \}/);
-  assert.match(featureView, /<details className=\{s\.disclosure\}><summary>Session prompt<\/summary>/);
+  assert.match(featureView, /<details className="dude-disclosure"><summary>Session prompt<\/summary>/);
   assert.match(teamCatalog, /Save memory update/);
   assert.match(review, /sending\.current = true/);
   assert.match(review, /await data\.respond\(entry\.record, sealed\.response\)/);
@@ -1442,60 +1331,8 @@ function assertT011ClosedForms() {
   assert.match(hook, /locks\.current\.add\('lifecycle'\)/);
 }
 
-test('T011 static frontend matches the approved interactive Fluent workspace contract', () => {
+test('T011 static frontend matches the approved interactive Canvas workspace contract', () => {
   assertT011WorkspaceContract();
-  return;
-  // Arrange
-  const app = read('src/extensions/dude/frontend/app.jsx');
-  const styles = read('src/extensions/dude/frontend/styles.js');
-  const theme = read('src/extensions/dude/frontend/theme.js');
-  const freshnessCheck = app.slice(app.indexOf('const checkFreshness'), app.indexOf('useEffect(() => {', app.indexOf('const checkFreshness')));
-  const shellRule = styles.slice(styles.indexOf('  shell: {'), styles.indexOf('  visuallyHidden: {'));
-  const fetchedPaths = [...app.matchAll(/fetch\('([^']+)'/g)].map((match) => match[1]);
-
-  // Act + Assert
-  assert.equal((app.match(/<FluentProvider\b/g) ?? []).length, 1);
-  assert.match(app, /from '@fluentui\/react-components'/);
-  assert.match(styles, /import \{ makeStyles, mergeClasses, tokens \} from '@fluentui\/react-components'/);
-  assert.match(theme, /import \{ webDarkTheme, webLightTheme \} from '@fluentui\/react-components'/);
-  assert.doesNotMatch(`${app}\n${styles}\n${theme}`, /@fluentui\/(?:react-icons|react\/|react-components\/unstable)/);
-  assert.match(styles, /makeStyles\(/);
-  assert.match(styles, /tokens\.colorNeutralStrokeAccessible/);
-  assert.match(theme, /colorNeutralStroke1: theme\.colorNeutralStrokeAccessible/);
-  assert.match(theme, /window\.matchMedia\(DARK_APPEARANCE_QUERY\)/);
-  assert.match(theme, /addEventListener\('change', onStoreChange\)/);
-
-  for (const landmark of ['<header ', '<nav ', '<main ', '<aside ', '<footer ']) {
-    assert.match(app, new RegExp(landmark.replace(/[<>]/g, '\\$&')), `missing ${landmark} landmark`);
-  }
-  assert.match(app, /<h1[^>]*>Dude — Now<\/h1>/);
-  for (const region of ['Next step', 'Lifecycle', 'Phases', 'Activity', 'Properties', 'Evidence', 'Freshness']) {
-    assert.match(app, new RegExp(region), `missing ${region} region`);
-  }
-  assert.match(theme, /activityRail: '48px'/);
-  assert.match(styles, /minWidth: 0/);
-  assert.match(styles, /overflowWrap: 'anywhere'/);
-  assert.match(styles, /gridTemplateColumns: 'minmax\(0, 1fr\)'/);
-  assert.match(theme, /medium: 720/);
-  assert.match(theme, /wide: 1080/);
-  assert.match(
-    styles,
-    /\[media\.mediumOnly\]: \{\s*gridTemplateColumns: `\$\{layout\.activityRail\} minmax\(0, 1fr\)`/,
-    'the medium rail/work grid is bounded by the medium-only query',
-  );
-  assert.doesNotMatch(shellRule, /maxWidth/);
-
-  assert.match(app, /onOptionSelect=\{async \(_event, data\) =>/);
-  assert.match(
-    app,
-    /const choices = projection\?\.complete === true && Array\.isArray\(projection\.choices\)[\s\S]*?<CommandBar[\s\S]*?choices=\{choices\}[\s\S]*?selected=\{projection\?\.selected\}/,
-    'every complete projected selection supplies the one command-bar chooser with its committed identity',
-  );
-  assert.match(app, /onClick=\{onRefresh\}/);
-  assert.match(app, /<Accordion collapsible>/);
-  assert.match(app, /if \(payload\.replaced === true\)/);
-  assert.doesNotMatch(freshnessCheck, /setProjection/);
-  assert.deepEqual(fetchedPaths, ['/api/projection', '/api/freshness', '/api/refresh']);
 });
 
 test('T003 static task inspection stays selected-only, inert, read-only, and freshness-bound', () => {
@@ -1554,7 +1391,7 @@ test('073 Add/import: one closed import route with exact bodies, four Packs view
   assert.doesNotMatch(view, /type="file"|Browse|<Dropdown|<Checkbox|<Radio|<Switch|<Link\b|<a /,
     'one Source field and one Request import action: no Browse, mode, adaptation, license, or documentation control');
   assert.equal((view.match(/<Input\b/g) ?? []).length, 1);
-  assert.match(view, /label=\{\{ children: 'Source', weight: 'semibold' \}\}/);
+  assert.match(view, /<FieldLabel htmlFor=\{`\$\{ids\}-source`\}>Source<\/FieldLabel>/);
   for (const exact of ['Import an agent or skill', 'Request import', 'Open Inbox', 'Back to Add/import', 'Show in Installed',
     'Reading Installed...', 'Project agents and skills could not be read', 'Not in Installed now',
     'An artifact import is in progress or needs owner reconciliation. Your draft stays here.',
@@ -1639,8 +1476,8 @@ test('T012 comment drawer names local capture without claiming delivery', () => 
   // Arrange
   const { review, bundle } = t011Sources();
   const drawer = review.slice(
-    review.indexOf('<OverlayDrawer'),
-    review.indexOf('</OverlayDrawer>') + '</OverlayDrawer>'.length,
+    review.indexOf('<Drawer '),
+    review.indexOf('</Drawer>') + '</Drawer>'.length,
   );
 
   // Act
@@ -1648,10 +1485,10 @@ test('T012 comment drawer names local capture without claiming delivery', () => 
   const sentWords = [...drawer.matchAll(/\bsent\b/gi)].map((match) => match[0].toLowerCase());
 
   // Assert
-  assert.ok(drawer.startsWith('<OverlayDrawer') && drawer.endsWith('</OverlayDrawer>'));
+  assert.ok(drawer.startsWith('<Drawer ') && drawer.endsWith('</Drawer>'));
   assert.match(
     drawer,
-    /<Badge[^>]*size="small"[^>]*appearance="tint"[^>]*color="informative">Not sent<\/Badge>/,
+    /<Badge[^>]*variant="info">Not sent<\/Badge>/,
   );
   assert.match(
     drawer,
@@ -1667,7 +1504,7 @@ test('T012 comment drawer names local capture without claiming delivery', () => 
   );
   assert.match(
     drawer,
-    /<Button appearance="primary" data-review-comments-done[\s\S]*?>Done<\/Button>/,
+    /<Button variant="default" data-review-comments-done=""[\s\S]*?>Done<\/Button>/,
   );
   assert.match(
     drawer,
@@ -1675,8 +1512,8 @@ test('T012 comment drawer names local capture without claiming delivery', () => 
   );
   assert.match(
     review,
-    /const finishComments = \(\) => \{\s*setInspector\(false\);\s*requestAnimationFrame\(\(\) => commentsAction\.current\?\.focus\(\{ preventScroll: true \}\)\);\s*\}/,
-    'Done closes first and then restores focus to the Comments count after Fluent restoration',
+    /const finishComments = \(\) => \{\s*setDrawerReturnFocus\(true\);\s*setInspector\(false\);\s*requestAnimationFrame\(\(\) => commentsAction\.current\?\.focus\(\{ preventScroll: true \}\)\);\s*\}/,
+    'Done closes first and then restores focus to the Comments count',
   );
   assert.equal(liveRegionCount, 1, 'the footer is the drawer’s sole live region');
   assert.doesNotMatch(drawer, /<Badge[^>]*\brole="status"/,
@@ -1696,1008 +1533,52 @@ test('T012 comment drawer names local capture without claiming delivery', () => 
   }
 });
 
-test('T011 accessible workspace colors use installed Fluent token pairings', (context) => {
+test('T011 accessible workspace colors use CSS-variable token pairings with WCAG enforcement', () => {
   assertT011AccessibleTokens();
-  return;
-  if (!installedScopedDependencyPath('@fluentui/react-components/package.json')) {
-    skipScopedDependencies(context);
-    return;
-  }
-
-  // Arrange
-  const styles = read('src/extensions/dude/frontend/styles.js');
-  const scopedRequire = createRequire(path.join(TOOL_ROOT, 'package.json'));
-  const { webDarkTheme, webLightTheme } = scopedRequire('@fluentui/react-components');
-  const stepComplete = styleRule(styles, 'stepComplete');
-  const segmentDone = styleRule(styles, 'segmentDone');
-  const surface = styleRule(styles, 'surface');
-
-  // Act + Assert
-  assert.match(stepComplete, /color: tokens\.colorNeutralForegroundOnBrand/);
-  assert.match(stepComplete, /backgroundColor: tokens\.colorPaletteGreenBackground3/);
-  assertBorderSides(stepComplete, 'stepComplete', 'Color', 'tokens.colorPaletteGreenBackground3');
-  assert.doesNotMatch(stepComplete, /colorPaletteGreenBorder2/);
-
-  assert.match(segmentDone, /backgroundColor: tokens\.colorPaletteGreenBorder2/);
-  assert.doesNotMatch(segmentDone, /colorPaletteGreenBackground3/);
-
-  assert.match(surface, /color: tokens\.colorNeutralForeground4/);
-  assert.doesNotMatch(surface, /colorNeutralForegroundDisabled/);
-
-  for (const [appearance, theme] of Object.entries({ light: webLightTheme, dark: webDarkTheme })) {
-    assert.equal(theme.colorNeutralForegroundOnBrand, '#ffffff', `${appearance} foreground is white`);
-    assert.equal(theme.colorPaletteGreenBackground3, '#107c10', `${appearance} complete background`);
-    assert.ok(
-      contrastRatio(theme.colorNeutralForegroundOnBrand, theme.colorPaletteGreenBackground3) >= 4.5,
-      `${appearance} white on GreenBackground3 must meet 4.5:1`,
-    );
-    assert.ok(
-      contrastRatio(theme.colorNeutralForeground4, theme.colorNeutralBackground2) >= 4.5,
-      `${appearance} dock text must meet 4.5:1 against its dock surface`,
-    );
-  }
-  assert.ok(
-    contrastRatio(webDarkTheme.colorNeutralForegroundOnBrand, webDarkTheme.colorPaletteGreenBorder2) < 4.5,
-    'dark GreenBorder2 is the forbidden insufficient-contrast former completion pairing',
-  );
 });
 
-test('T011 authored workspace borders compile from Fluent token declarations', (context) => {
+test('T011 authored workspace borders compile into static CSS from semantic tokens', () => {
   assertT011CompiledBorders();
-  return;
-  if (!installedScopedDependencyPath('@griffel/core/package.json')) {
-    skipScopedDependencies(context);
-    return;
-  }
-
-  // Arrange
-  const styles = read('src/extensions/dude/frontend/styles.js');
-  const composites = [
-    {
-      name: 'chooserSummaryBand',
-      declarations: {
-        borderTopStyle: 'solid',
-        borderTopWidth: 'var(--strokeWidthThin)',
-        borderTopColor: 'var(--colorNeutralStroke2)',
-        borderRightStyle: 'solid',
-        borderRightWidth: 'var(--strokeWidthThin)',
-        borderRightColor: 'var(--colorNeutralStroke2)',
-        borderBottomStyle: 'none',
-        borderBottomWidth: 0,
-        borderLeftStyle: 'solid',
-        borderLeftWidth: 'var(--strokeWidthThin)',
-        borderLeftColor: 'var(--colorNeutralStroke2)',
-      },
-    },
-    {
-      name: 'chooserListbox',
-      declarations: {
-        borderTopStyle: 'none',
-        borderTopWidth: 0,
-        borderRightStyle: 'solid',
-        borderRightWidth: 'var(--strokeWidthThin)',
-        borderRightColor: 'var(--colorNeutralStroke2)',
-        borderBottomStyle: 'solid',
-        borderBottomWidth: 'var(--strokeWidthThin)',
-        borderBottomColor: 'var(--colorNeutralStroke2)',
-        borderLeftStyle: 'solid',
-        borderLeftWidth: 'var(--strokeWidthThin)',
-        borderLeftColor: 'var(--colorNeutralStroke2)',
-      },
-    },
-    {
-      name: 'chooserEmpty',
-      declarations: {
-        borderTopStyle: 'none',
-        borderTopWidth: 0,
-        borderRightStyle: 'solid',
-        borderRightWidth: 'var(--strokeWidthThin)',
-        borderRightColor: 'var(--colorNeutralStroke2)',
-        borderBottomStyle: 'solid',
-        borderBottomWidth: 'var(--strokeWidthThin)',
-        borderBottomColor: 'var(--colorNeutralStroke2)',
-        borderLeftStyle: 'solid',
-        borderLeftWidth: 'var(--strokeWidthThin)',
-        borderLeftColor: 'var(--colorNeutralStroke2)',
-      },
-    },
-  ];
-
-  // Act + Assert
-  assert.doesNotMatch(
-    styles,
-    /\bborder(?:Color|Width|Style)\s*:/,
-    'authored Griffel styles contain no unsupported border color, width, or style shorthand',
-  );
-  for (const { name, declarations } of composites) {
-    const sourceRule = styleRule(styles, name);
-    const compiledCss = compileGriffelDeclarations(declarations);
-    for (const [property, value] of Object.entries(declarations)) {
-      const sourceValue = typeof value === 'number'
-        ? String(value)
-        : value.startsWith('var(--')
-          ? `tokens.${value.slice('var(--'.length, -1)}`
-          : `'${value}'`;
-      assert.match(
-        sourceRule,
-        new RegExp(`${property}: ${escapedRegex(sourceValue)}`),
-        `${name} retains ${property} in the authored source`,
-      );
-      assert.match(
-        compiledCss,
-        new RegExp(`${cssProperty(property)}:${escapedRegex(String(value))};`),
-        `${name} ${property} compiles through Griffel with its token value`,
-      );
-    }
-    assert.doesNotMatch(compiledCss, /currentColor/, `${name} strokes compile from explicit tokens`);
-  }
 });
 
 test('T011 responsive workspace owns explicit targets and bounded scroll geometry', () => {
   assertT011TargetGeometry();
-  return;
-  // Arrange
-  const styles = read('src/extensions/dude/frontend/styles.js');
-  const exactSizeBordered = {
-    commandBar: /minHeight: layout\.commandBar/,
-    contextIdentity: /minHeight: layout\.commandControl/,
-    phaseMark: /width: tokens\.spacingHorizontalXL[\s\S]*height: tokens\.spacingVerticalXL/,
-    statusBar: /minHeight: layout\.statusBar/,
-    stepMarker: /width: tokens\.spacingHorizontalXL[\s\S]*height: tokens\.spacingVerticalXL/,
-    trailNode: /width: tokens\.spacingHorizontalS[\s\S]*height: tokens\.spacingVerticalS/,
-  };
-  const chooserBoxes = {
-    chooserEmpty: /width: '100%'/,
-    chooserListbox: /maxHeight: `calc\(\$\{layout\.chooserRow\} \* 5\) !important`/,
-    chooserOption: /height: layout\.chooserRow[\s\S]*minHeight: layout\.chooserRow/,
-    chooserSummaryBand: /height: layout\.chooserSummary/,
-  };
-  const styleNames = [...styles.matchAll(/^  ([A-Za-z][A-Za-z0-9]*): \{/gm)].map(([, name]) => name);
-
-  // Act
-  const borderBoxRules = styleNames.filter((name) => /boxSizing: 'border-box'/.test(styleRule(styles, name)));
-
-  // Assert
-  assert.deepEqual(
-    borderBoxRules.sort(),
-    [...Object.keys(exactSizeBordered), ...Object.keys(chooserBoxes)].sort(),
-  );
-  for (const [name, size] of Object.entries(exactSizeBordered)) {
-    const rule = styleRule(styles, name);
-    assert.match(rule, size, `${name} retains its authored size`);
-    assert.match(rule, /border(?:Top|Bottom)?Style: 'solid'/, `${name} is bordered locally`);
-  }
-  for (const [name, size] of Object.entries(chooserBoxes)) {
-    assert.match(styleRule(styles, name), size, `${name} includes its authored chooser sizing`);
-  }
-  assert.doesNotMatch(
-    styles,
-    /(?:^|\n)\s*(?:['"](?:\*|html|body|:global\(\*\))['"]|(?:\*|html|body|:global\(\*\)))\s*:\s*\{[\s\S]*?\bboxSizing\s*:/,
-    'a global sizing reset would alter Fluent controls',
-  );
 });
 
-test('T011 literal intent, instruction, and receipt prose remains wrapping block flow', async () => {
+test('T011 literal intent, instruction, and receipt prose remains wrapping block flow', () => {
   assertT011LiteralProse();
-  return;
-  // Arrange
-  const app = read('src/extensions/dude/frontend/app.jsx');
-  const styles = read('src/extensions/dude/frontend/styles.js');
-  const sectionHead = app.slice(app.indexOf('function SectionHead'), app.indexOf('function UnavailableRegion'));
-  const freshness = app.slice(app.indexOf('function FreshnessSection'), app.indexOf('function PropertiesSection'));
-  const captionStyles = styles.slice(styles.indexOf('  caption: {'), styles.indexOf('  focalCard: {'));
-  const dockBodyStyles = styles.slice(styles.indexOf('  dockBody: {'), styles.indexOf('  dockSection: {'));
-  const captions = [...app.matchAll(/<Caption1\b[^>]*>/g)].map(([caption]) => caption);
-
-  // Act + Assert
-  assert.deepEqual(
-    captions.filter((caption) => !/\bblock\b/.test(caption)),
-    ['<Caption1 className={styles.caption}>'],
-    'only the compact SectionHead metadata remains inline',
-  );
-  assert.match(sectionHead, /<Caption1 className=\{styles\.caption\}>\{aside\}<\/Caption1>/);
-  assert.equal(
-    [...freshness.matchAll(/<Caption1\b[^>]*\bblock\b[^>]*className=\{styles\.caption\}[^>]*>/g)].length,
-    3,
-    'Freshness keeps message, last-complete-read, and recovery-location as three block lines',
-  );
-  assert.match(captionStyles, /maxWidth: layout\.proseMeasure/);
-  assert.match(captionStyles, /overflowWrap: 'anywhere'/);
-  assert.match(dockBodyStyles, /alignItems: 'start'/);
-  assert.match(
-    dockBodyStyles,
-    /gap: `\$\{tokens\.spacingVerticalNone\} \$\{tokens\.spacingHorizontalXXL\}`/,
-  );
-
-  if (hasFrontendTestRuntime()) {
-    const { frontend, dispose } = await loadFrontendForSsr({ useFluentTestDouble: false });
-    try {
-      const markup = renderFluentFrontend(frontend.FreshnessSection, {
-        busy: true,
-        freshness: {
-          message: 'This older freshness message must not replace busy copy.',
-          readAt: '2026-09-03T18:00:00.000Z',
-          state: 'current',
-        },
-        projection: { readAt: '2026-09-03T18:00:00.000Z' },
-        styles: renderStyles,
-      });
-      assert.match(markup, /Reading repository sources/);
-      assert.match(markup, /Sources are being read\. The current complete view remains in place\./);
-      assert.match(markup, /Last complete read:/);
-      assert.match(markup, /Refresh is in the command bar\./);
-      assert.doesNotMatch(markup, /This older freshness message must not replace busy copy\./);
-    } finally {
-      dispose();
-    }
-  }
 });
 
-test('T011 one work finder replaces the dual chooser without a modal Browse surface', async (context) => {
+test('T011 one work finder replaces the dual chooser without a modal Browse surface', () => {
   assertT011SingleFinder();
-  return;
-  if (!installedScopedDependencyPath(COMBOBOX_PACKAGE_MARKER)) {
-    skipScopedDependencies(context);
-    return;
-  }
-
-  // Arrange
-  const app = read('src/extensions/dude/frontend/app.jsx');
-  const styles = read('src/extensions/dude/frontend/styles.js');
-  const commandBar = app.slice(app.indexOf('function CommandBar'), app.indexOf('function ActivityRail'));
-  const chooser = app.slice(app.indexOf('function FeatureChooser'), app.indexOf('function CommandBar'));
-  const focalRegion = app.slice(app.indexOf('function FocalRegion'), app.indexOf('function LifecycleRegion'));
-  const comboboxRendererPath = path.join(TOOL_ROOT, 'node_modules', ...COMBOBOX_RENDERER_DEPENDENCY.split('/'));
-  const comboboxRenderer = fs.readFileSync(comboboxRendererPath, 'utf8');
-
-  // Act + Assert
-  assert.equal((app.match(/<FeatureChooser\b/g) ?? []).length, 1, 'only command-bar chooser is rendered');
-  assert.equal((app.match(/<Field\b/g) ?? []).length, 1, 'chooser has one Field');
-  assert.equal((app.match(/<Combobox\b/g) ?? []).length, 1, 'chooser has one Combobox');
-  assert.match(chooser, /<Field[\s\S]*?label="Feature"[\s\S]*?orientation="horizontal"[\s\S]*?<Combobox[\s\S]*?\bfreeform\b[\s\S]*?\binlinePopup\b/);
-  assert.match(
-    chooser,
-    /hint=\{open\s*\?\s*\{\s*'aria-live': 'polite',[\s\S]*?className: styles\.chooserSummaryBand,[\s\S]*?<span className=\{styles\.chooserSummary\} title=\{failureSummary \?\? undefined\}>\s*\{failureSummary \?\? matchSummary\}\s*<\/span>[\s\S]*?role: 'status',[\s\S]*?\}\s*:\s*undefined\}/,
-    'the Field hint root is the one polite live status and its child is presentational text',
-  );
-  assert.equal((chooser.match(/['"]aria-live['"]\s*:/g) ?? []).length, 1, 'chooser has one live-region root');
-  assert.doesNotMatch(chooser, /<span\s+aria-live=/, 'the summary child does not create a second live region');
-  assert.match(chooser, /input=\{\{\s*'aria-autocomplete': 'list',/);
-  assert.match(
-    app,
-    /const CHOOSER_POSITIONING = Object\.freeze\(\{\s*position: 'below',\s*align: 'start',\s*offset: Object\.freeze\(\{\s*crossAxis: 0,\s*mainAxis: layout\.chooserSummaryPx,\s*\}\),\s*\}\);/,
-    'the inline listbox positions below its control after the summary band',
-  );
-  assert.match(chooser, /positioning=\{CHOOSER_POSITIONING\}/);
-  assert.match(
-    styleRule(styles, 'contextField'),
-    /gridTemplateColumns: 'auto minmax\(0, 1fr\)'/,
-    'Field retains its label/control grid',
-  );
-  for (const name of ['chooserControl', 'chooserSummaryBand', 'chooserEmpty']) {
-    assert.match(styleRule(styles, name), /gridColumnStart: 2,[\s\S]*gridColumnEnd: 3/, `${name} aligns to the control column`);
-  }
-  const summaryBand = styleRule(styles, 'chooserSummaryBand');
-  assert.match(summaryBand, /height: layout\.chooserSummary/);
-  assert.match(summaryBand, /marginTop: 0/, 'the summary band adds no dead margin');
-  assert.doesNotMatch(styles, /\.fui-Field__hint/, 'the hint slot needs no internal Fluent selector');
-  assert.match(read('src/extensions/dude/frontend/theme.js'), /chooserSummary: '20px',\s*chooserSummaryPx: 20/);
-  assert.match(chooser, /onFocus: beginBrowse/);
-  assert.match(
-    chooser,
-    /const beginPointerOpen = useCallback\(\(event\) => \{\s*if \(busy \|\| listboxRef\.current\?\.contains\(event\.target\)\) return;[\s\S]*?onClickCapture: beginPointerOpen,[\s\S]*?onMouseDownCapture: beginPointerOpen/,
-    'a first pointer action opens the direct combobox while listbox targets cannot reopen it',
-  );
-  assert.match(
-    comboboxRenderer,
-    /state\.listbox && \(state\.inlinePopup \?[\s\S]*?state\.listbox[\s\S]*?:[\s\S]*?\bPortal\b/,
-    'the installed direct combobox branch keeps inlinePopup listboxes out of a portal',
-  );
-  assert.doesNotMatch(
-    `${app}\n${styles}`,
-    /(?:popover|portal|trapFocus)/i,
-    'authored source and styles contain no overlay implementation',
-  );
-  assert.doesNotMatch(chooser, /<Button\b|aria-haspopup|aria-modal|role="dialog"/);
-  assert.doesNotMatch(
-    focalRegion,
-    /<(?:Button|Combobox|FeatureChooser|Field)\b/,
-    'chooser explanation has no page-level interactive selector',
-  );
-  assert.match(
-    focalRegion,
-    /The feature list is the Feature box in the command bar at the top of this window\.\s*It is the only place a feature is chosen\./,
-  );
-
-  if (!hasFrontendTestRuntime()) {
-    skipScopedDependencies(context);
-    return;
-  }
-  const { frontend, dispose } = await loadFrontendForSsr({ open: true, useFluentTestDouble: false });
-  try {
-    const markup = renderFluentFrontend(frontend.CommandBar, {
-      busy: false,
-      choices: [{ ideaPath: '.dude/ideas/052-dude-canvas-ui.md', slug: 'dude-canvas-ui' }],
-      contextLabel: 'Dude Canvas UI',
-      onRefresh: () => {},
-      onSelect: () => {},
-      styles: renderStyles,
-    });
-    assert.match(markup, /<label\b[^>]*>Feature<\/label>/);
-    assert.match(markup, /\brole="combobox"/);
-    assert.match(markup, /\brole="listbox"/);
-    assert.equal((markup.match(/\brole="option"/g) ?? []).length, 1, 'the listbox has one selectable child');
-    assert.equal((markup.match(/\baria-live="polite"/g) ?? []).length, 1, 'Field hint root is the only chooser live region');
-    assert.match(markup, /\brole="status"/);
-    assert.match(markup, /<input\b[^>]*\baria-autocomplete="list"[^>]*>/);
-    assert.match(markup, /<input\b[^>]*\baria-describedby="[^"]+"[^>]*>/);
-    assert.match(
-      markup,
-      /1 features\. Scroll or type to narrow them\./,
-      'the Field hint slot renders the exact no-query live summary',
-    );
-    assert.match(markup, /052-dude-canvas-ui/);
-    assert.doesNotMatch(markup, /\.dude\/ideas\//, 'the raw path is not visible');
-    assert.doesNotMatch(markup, /\b(?:aria-haspopup|aria-modal|role="dialog"|data-portal-node)\b/);
-  } finally {
-    dispose();
-  }
 });
 
-test('T011 coalesced reads, epochs, synchronous locks, and focus retention stay explicit', async (context) => {
+test('T011 coalesced reads, epochs, synchronous locks, and focus retention stay explicit', () => {
   assertT011EpochAndFocus();
-  return;
-  // Arrange
-  const app = read('src/extensions/dude/frontend/app.jsx');
-  const styles = read('src/extensions/dude/frontend/styles.js');
-  const chooser = app.slice(app.indexOf('function FeatureChooser'), app.indexOf('function CommandBar'));
-  const chooserControl = chooser.slice(chooser.indexOf('<Combobox'), chooser.indexOf('</Combobox>'));
-  const changeHandler = chooser.slice(chooser.indexOf('onChange='), chooser.indexOf('onOptionSelect='));
-  const optionSelectHandler = chooser.slice(chooser.indexOf('onOptionSelect='), chooser.indexOf('placeholder='));
-  const runRefresh = app.slice(app.indexOf('const runRefresh'), app.indexOf('  useEffect(() => {', app.indexOf('const runRefresh')));
-  const focusEffect = app.slice(app.indexOf('  useEffect(() => {', app.indexOf('const runRefresh')), app.indexOf('  const view ='));
-  const nonReplacementResponse = runRefresh.slice(runRefresh.indexOf('} else {'), runRefresh.indexOf('} finally {'));
-  const refreshStyles = styles.slice(styles.indexOf('  refreshButton: {'), styles.indexOf('  icon: {'));
-  const chooserStyles = styles.slice(styles.indexOf('  chooserControl: {'), styles.indexOf('  chooserListbox: {'));
-  const identityStyles = styles.slice(styles.indexOf('  identityTitle: {'), styles.indexOf('  identityKey: {'));
-
-  // Act + Assert
-  assert.match(chooser, /<Field[\s\S]*?label="Feature"[\s\S]*?orientation="horizontal"/);
-  assert.match(chooserControl, /aria-busy=\{busy\}/);
-  assert.match(chooserControl, /aria-disabled=\{busy\}/);
-  assert.match(
-    chooserControl,
-    /root=\{\{\s*'aria-disabled': busy,[\s\S]*?onClick: endPointerOpen,[\s\S]*?onClickCapture: beginPointerOpen,[\s\S]*?onMouseDown: endPointerOpen,[\s\S]*?onMouseDownCapture: beginPointerOpen/,
-  );
-  assert.doesNotMatch(chooserControl, /(?:^|[\s<])disabled\s*=/);
-  assert.match(changeHandler, /if \(busy\) return;\s*setFailedIdentifier\(null\);\s*setQuery\(event\.target\.value\);/);
-  assert.match(
-    optionSelectHandler,
-    /if \(busy\) return;[\s\S]*?const accepted = await onSelect\(\s*selectedChoice\.choice\.slug,\s*selectedChoice\.identifier,\s*\);[\s\S]*?if \(accepted\) return;[\s\S]*?setFailedIdentifier\(selectedChoice\.identifier\);/,
-  );
-
-  for (const busyStyles of [refreshStyles, chooserStyles]) {
-    assert.match(busyStyles, /&\[aria-disabled="true"\]/);
-    assert.match(busyStyles, /color: tokens\.colorNeutralForeground2/);
-    assert.match(busyStyles, /backgroundColor: tokens\.colorNeutralBackground1Pressed/);
-    assertBorderSides(busyStyles, 'busy control', 'Color', 'tokens.colorNeutralStrokeAccessible');
-    assert.match(busyStyles, /cursor: 'progress'/);
-  }
-  assert.match(
-    chooserStyles,
-    /'&:has\(input:focus-visible\)': \{\s*outlineColor: tokens\.colorStrokeFocus2[\s\S]*?outlineOffset: tokens\.spacingHorizontalXXS[\s\S]*?outlineStyle: 'solid'[\s\S]*?outlineWidth: tokens\.strokeWidthThick/,
-    'the chooser control outlines itself when its text input is focus-visible',
-  );
-  assert.match(app, /<Subtitle2 as="h2"[^>]*tabIndex=\{-1\}/);
-  assert.match(identityStyles, /&:focus/);
-  assert.match(identityStyles, /outlineColor: tokens\.colorStrokeFocus2/);
-  assert.match(identityStyles, /outlineOffset: tokens\.spacingHorizontalXXS/);
-  assert.match(identityStyles, /outlineStyle: 'solid'/);
-  assert.match(identityStyles, /outlineWidth: tokens\.strokeWidthThick/);
-
-  assert.equal((runRefresh.match(/\bsetProjection\(/g) ?? []).length, 1);
-  assert.match(
-    runRefresh,
-    /if \(payload\.replaced === true\) \{\s*if \(focusFeature\) pendingFeatureFocusRef\.current = true;[\s\S]*?setProjection\(payload\.projection\);/,
-  );
-  assert.doesNotMatch(nonReplacementResponse, /\b(?:pendingFeatureFocusRef|setProjection|headingRef)\b/);
-  assert.match(
-    focusEffect,
-    /if \(!pendingFeatureFocusRef\.current \|\| !projection\?\.selected\) return;[\s\S]*?headingRef\.current\?\.focus\(\);/,
-  );
-  assert.equal((app.match(/runRefresh\(slug, true, identifier\)/g) ?? []).length, 1);
-  assert.match(
-    runRefresh,
-    /async \(target = null, focusFeature = false, identifier = null\)[\s\S]*?announce\(identifier \? `Reading \$\{identifier\}\.` : 'Reading repository sources\.'\)[\s\S]*?announce\(identifier \? `Opened \$\{identifier\}\.` : 'One complete projection replaced the previous view\.'\)/,
-    'selection announcements use the canonical display identifier while the request target remains separate',
-  );
-  assert.doesNotMatch(runRefresh, /(?:Reading|Opened) \$\{target\}/);
-
-  if (!hasFrontendTestRuntime()) {
-    skipScopedDependencies(context);
-    return;
-  }
-  const { frontend, dispose } = await loadFrontendForSsr({ useFluentTestDouble: false });
-  try {
-    const markup = renderFluentFrontend(frontend.FeatureChooser, {
-      busy: true,
-      choices: [{ ideaPath: '.dude/ideas/052-dude-canvas-ui.md', slug: 'dude-canvas-ui' }],
-      onSelect: () => {},
-      styles: renderStyles,
-    });
-    const combobox = markup.match(/<(?:div|input)\b[^>]*\brole="combobox"[^>]*>/i)?.[0];
-    const input = markup.match(/<input\b[^>]*>/i)?.[0];
-    assert.match(markup, /<label\b[^>]*>Feature<\/label>/);
-    assert.ok(combobox, 'Fluent SSR must preserve the combobox role');
-    assert.match(combobox, /aria-busy="true"/);
-    assert.match(combobox, /aria-disabled="true"/);
-    assert.ok(input, 'Fluent SSR must provide an input for the focusable combobox');
-    assert.doesNotMatch(input, /\sdisabled(?:=|(?=\s|>))/i);
-    assert.doesNotMatch(input, /\stabindex="-1"/i);
-  } finally {
-    dispose();
-  }
 });
 
-test('T011 Fluent composition and published bundle retain accessible named controls', () => {
-  assertT011FluentComposition();
-  return;
-  // Arrange
-  const app = read('src/extensions/dude/frontend/app.jsx');
-  const styles = read('src/extensions/dude/frontend/styles.js');
-  const theme = read('src/extensions/dude/frontend/theme.js');
-  const application = fs.readFileSync(path.join(ASSET_ROOT, 'app.js'), 'utf8');
-  const glyph = app.slice(app.indexOf('function Glyph'), app.indexOf('function selectedLabel'));
-  const commandBar = app.slice(app.indexOf('function CommandBar'), app.indexOf('function ActivityRail'));
-  const chooser = app.slice(app.indexOf('function FeatureChooser'), app.indexOf('function CommandBar'));
-  const rail = app.slice(app.indexOf('function ActivityRail'), app.indexOf('function BreadcrumbStrip'));
-  const breadcrumb = app.slice(app.indexOf('function BreadcrumbStrip'), app.indexOf('function IdentityStrip'));
-  const statusBar = app.slice(app.indexOf('function StatusBar'), app.indexOf('function App'));
-  const attention = app.slice(app.indexOf('function AttentionSection'), app.indexOf('function FreshnessSection'));
-  const iconStyles = styles.slice(styles.indexOf('  icon:'), styles.indexOf('  shellBody:'));
-  const currentRailStyles = styles.slice(styles.indexOf('  railCurrent:'), styles.indexOf('  railButtonLater:'));
-  const laterRailStyles = styles.slice(styles.indexOf('  railButtonLater:'), styles.indexOf('  railLater:'));
-  const keyboardStyles = styles.slice(styles.indexOf('  statusKeyboard:'), styles.indexOf('  statusPush:'));
-
-  // Act + Assert
-  assert.match(
-    glyph,
-    /<svg[\s\S]*?fill="none"[\s\S]*?stroke="currentColor"[\s\S]*?strokeLinecap="round"[\s\S]*?strokeLinejoin="round"[\s\S]*?strokeWidth="1\.5"/,
-  );
-  assert.doesNotMatch(iconStyles, /\b(?:color|fill|stroke|strokeLinecap|strokeLinejoin|strokeWidth)\b\s*:/);
-  assert.match(
-    application,
-    /createElement\("svg",\{"aria-hidden":"true",className:[\w$]+,fill:"none",focusable:"false",stroke:"currentColor",strokeLinecap:"round",strokeLinejoin:"round",strokeWidth:"1\.5"/,
-  );
-
-  assert.match(breadcrumb, /<BreadcrumbDivider\s*\/>/);
-  assert.doesNotMatch(breadcrumb, /<BreadcrumbDivider\b[^>]*>[\s\S]*?<\/BreadcrumbDivider>/);
-
-  assert.match(rail, /surface\.open \? styles\.railCurrent : styles\.railButtonLater/);
-  assertBorderSides(currentRailStyles, 'railCurrent', 'Color', 'tokens.colorCompoundBrandStroke');
-  assertBorderSides(laterRailStyles, 'railButtonLater', 'Style', "'dashed'");
-  assertBorderSides(laterRailStyles, 'railButtonLater', 'Color', 'tokens.colorNeutralStrokeDisabled');
-  assert.match(
-    application,
-    /railCurrent:\{color:[\w$]+\.colorBrandForeground1,borderTopColor:[\w$]+\.colorCompoundBrandStroke,borderRightColor:[\w$]+\.colorCompoundBrandStroke,borderBottomColor:[\w$]+\.colorCompoundBrandStroke,borderLeftColor:[\w$]+\.colorCompoundBrandStroke/,
-  );
-  assert.match(
-    application,
-    /railButtonLater:\{borderTopStyle:"dashed",borderRightStyle:"dashed",borderBottomStyle:"dashed",borderLeftStyle:"dashed",borderTopColor:[\w$]+\.colorNeutralStrokeDisabled,borderRightColor:[\w$]+\.colorNeutralStrokeDisabled,borderBottomColor:[\w$]+\.colorNeutralStrokeDisabled,borderLeftColor:[\w$]+\.colorNeutralStrokeDisabled\}/,
-  );
-
-  assert.match(
-    rail,
-    /!surface\.open \? \(\s*<span aria-hidden="true" className=\{styles\.railLater\}>\s*<Glyph className=\{styles\.smallIcon\} name="clock" \/>/,
-  );
-  assert.doesNotMatch(rail, /[\u{2600}-\u{27BF}\u{1F000}-\u{1FAFF}]/u);
-  assert.match(
-    rail,
-    /<li[\s\S]*?title=\{surface\.open \? undefined : `\$\{surface\.label\} — arrives in a later cycle`\}[\s\S]*?aria-label=\{surface\.open[\s\S]*?`\$\{surface\.label\} — arrives in a later cycle`/,
-  );
-  assert.match(application, /arrives in a later cycle[\s\S]{0,1000}name:"clock"/);
-
-  assert.match(commandBar, /<FeatureChooser[\s\S]*?onSelect=\{onSelect\}/);
-  assert.match(chooser, /<Field[\s\S]*?label="Feature"[\s\S]*?<Combobox[\s\S]*?\bfreeform\b[\s\S]*?\binlinePopup\b/);
-  assert.match(chooser, /onFocus: beginBrowse/);
-  assert.doesNotMatch(`${commandBar}\n${chooser}`, /\b(?:Popover|PopoverSurface|PopoverTrigger|Portal|trapFocus)\b/);
-  assert.doesNotMatch(chooser, /\b(?:aria-haspopup|aria-modal|role="dialog")\b/);
-  assert.match(application, /freeform:!0,input:\{[\s\S]{0,500}\},inlinePopup:!0,listbox:/);
-  assert.match(
-    attention,
-    /<MessageBar\b[\s\S]*?\blayout="multiline"/,
-    'attention messages use Fluent multiline layout so 360px copy wraps instead of overflowing',
-  );
-  assert.match(
-    commandBar,
-    /<p className=\{styles\.brand\}>\s*<span aria-hidden="true" className=\{styles\.brandMark\}>\s*<Glyph className=\{styles\.smallIcon\} name="window" \/>/,
-  );
-
-  assert.match(
-    statusBar,
-    /<span className=\{mergeClasses\(styles\.statusSegment, styles\.statusKeyboard, styles\.statusPush\)\}>\s*<Glyph className=\{styles\.smallIcon\} name="keyboard" \/>\s*<span><kbd>Tab<\/kbd> moves · <kbd>Enter<\/kbd> activates<\/span>/,
-  );
-  assert.doesNotMatch(statusBar, /\bon(?:Click|KeyDown|KeyUp|KeyPress|PointerDown)\s*=/);
-  assert.match(keyboardStyles, /display: 'none',[\s\S]*?\[media\.medium\]: \{\s*display: 'inline-flex',/);
-  assert.match(theme, /medium: 720/);
-  assert.match(application, /statusKeyboard:\{display:"none"[\s\S]{0,1000}display:"inline-flex"/);
-  assert.match(application, /"Tab"\)," moves · ",[\s\S]{0,100}"Enter"\)," activates"/);
+test('T011 owned Base UI composition and published bundle retain accessible named controls', () => {
+  assertT011ComponentComposition();
 });
 
 test('T011 browsing and preview entry require exact idea plus spec identity', () => {
   assertT011ExactIdentity();
-  return;
-  // Arrange
-  const app = read('src/extensions/dude/frontend/app.jsx');
-  const identity = app.slice(app.indexOf('function IdentityStrip'), app.indexOf('function SectionHead'));
-  const identifierSource = app.slice(
-    app.indexOf('function canonicalFeatureIdentifier'),
-    app.indexOf('function nextAuthorityReason'),
-  );
-  const canonicalFeatureIdentifier = Function(
-    `"use strict"; ${identifierSource}; return canonicalFeatureIdentifier;`,
-  )();
-
-  // Act
-  const valid = canonicalFeatureIdentifier('.dude/ideas/052-dude-canvas-ui.md');
-  const unavailable = [
-    undefined,
-    '.dude/ideas/52-dude-canvas-ui.md',
-    '.dude/ideas/052-dude-canvas-ui',
-    '.dude/ideas/052-Dude-canvas-ui.md',
-    '.dude/ideas/052-dude-canvas-ui.md/extra',
-  ].map((ideaPath) => canonicalFeatureIdentifier(ideaPath));
-
-  // Assert
-  assert.equal(valid, '052-dude-canvas-ui');
-  assert.deepEqual(unavailable, new Array(5).fill(null));
-  assert.match(identifierSource, /^\s*function canonicalFeatureIdentifier\(ideaPath\)/);
-  assert.match(identity, /canonicalFeatureIdentifier\(selected\?\.ideaPath\)/);
-  assert.match(
-    identity,
-    /<code className=\{styles\.identityKey\}>\{identifier \?\? 'Identifier unavailable'\}<\/code>/,
-  );
-  assert.match(read('src/extensions/dude/frontend/styles.js'), /identityKey:\s*\{/);
-  assert.doesNotMatch(
-    identity,
-    /selected\?\.slug|selectedLabel\(selected\)|ideaPath\s*\?\?/,
-    'the identity code must not disclose a path or guess from a slug',
-  );
 });
 
-test('T011 four stable workspace tabs replace the inert Now rail', async () => {
+test('T011 stable workspace navigation preserves rail, drawers, and review return', () => {
   assertT011StableNavigation();
-  return;
-  // Arrange
-  const app = read('src/extensions/dude/frontend/app.jsx');
-  const rail = app.slice(app.indexOf('function ActivityRail'), app.indexOf('function BreadcrumbStrip'));
-  const surfaces = [...app.matchAll(
-    /Object\.freeze\(\{ label: '([^']+)', open: (true|false), glyph: '([^']+)' \}\)/g,
-  )].map(([, label, open, glyph]) => ({ glyph, label, open: open === 'true' }));
-  const server = read('src/extensions/dude/lib/canvas-server.mjs');
-
-  // Act + Assert
-  assert.deepEqual(surfaces, [
-    { glyph: 'now', label: 'Now', open: true },
-    { glyph: 'work', label: 'Work', open: false },
-    { glyph: 'document', label: 'Artifacts', open: false },
-    { glyph: 'review', label: 'Review', open: false },
-    { glyph: 'memory', label: 'Memory', open: false },
-    { glyph: 'team', label: 'Team', open: false },
-  ]);
-  assert.match(rail, /<nav aria-label="Surfaces"/);
-  assert.match(rail, /disabled=\{!surface\.open\}/);
-  assert.match(
-    rail,
-    /onClick=\{surface\.open\s*\? \(\) => announce\('Now is already the open surface\.'\)\s*: undefined\}/,
-  );
-  assert.match(rail, /aria-label=\{surface\.open[\s\S]*?arrives in a later cycle/);
-  assert.doesNotMatch(
-    rail,
-    /\b(?:fetch|href|location|navigate|runRefresh|onSelect|setProjection|setFreshness)\b/,
-    'rail chrome must not navigate or acquire a capability',
-  );
-  assert.match(app, /label: 'Review', open: false, glyph: 'review'/);
-  assert.doesNotMatch(
-    app,
-    /\b(?:ReviewPanel|ReviewRoute|ReviewState|reviewRoute|reviewState|openReview|setReview)\b/,
-  );
-  assert.match(
-    server,
-    /'\/api\/needs-you\/review\/open'[\s\S]*'\/api\/needs-you\/review\/save'[\s\S]*'\/api\/needs-you\/review\/seal'/,
-    'T010 adds only the provider-bound Review adapter routes before T011 wires shell entry',
-  );
-  assert.doesNotMatch(server, /pathname\s*===\s*['"]\/api\/review(?:\/|['"])/);
-
-  if (hasFrontendTestRuntime()) {
-    const { frontend, dispose } = await loadFrontendForSsr({ useFluentTestDouble: false });
-    try {
-      const buttons = [...renderFluentFrontend(frontend.ActivityRail, {
-        announce: () => {},
-        styles: renderStyles,
-      }).matchAll(/<button\b[^>]*>/g)].map(([button]) => button);
-      assert.equal(buttons.length, 6);
-      assert.match(buttons[0], /aria-current="page"/);
-      assert.doesNotMatch(buttons[0], /\bdisabled(?:=""|(?=[\s>]))/);
-      for (const button of buttons.slice(1)) {
-        assert.match(button, /\bdisabled(?:=""|(?=[\s>]))/);
-        assert.doesNotMatch(button, /\btabindex=/i, 'disabled future chrome must be absent from tab order');
-      }
-    } finally {
-      dispose();
-    }
-  }
 });
 
-test('T011 current task instructions require matching source authority and blockers stay nonrequests', async (context) => {
+test('T011 current task instructions require matching source authority and blockers stay nonrequests', () => {
   assertT011CurrentWorkAuthority();
-  return;
-  // Arrange
-  if (!hasFrontendTestRuntime()) {
-    skipScopedDependencies(context);
-    return;
-  }
-  const { frontend, dispose } = await loadFrontendForSsr();
-  const readyProjection = {
-    authority: 'tracked',
-    blockers: [{ reason: 'Unrelated blocker text must remain in Attention.' }],
-    complete: true,
-    next: { description: 'Open the exact selected work item.' },
-    nextReason: 'No ready work exists.',
-    status: 'ok',
-  };
-  const noNextProjection = {
-    authority: 'lightweight',
-    blockers: [{ reason: 'The task board records a blocked dependency.' }],
-    complete: true,
-    next: null,
-    nextReason: 'No task is ready until its dependency is complete.',
-    status: 'ok',
-  };
-
-  try {
-    // Act
-    const ready = renderFrontend(frontend.FocalRegion, {
-      busy: false,
-      choices: [],
-      onSelect: () => {},
-      projection: readyProjection,
-      styles: renderStyles,
-      view: { mode: 'feature', stage: 'In progress', title: 'Tracked fixture' },
-    });
-    const noNext = renderFrontend(frontend.FocalRegion, {
-      busy: false,
-      choices: [],
-      onSelect: () => {},
-      projection: noNextProjection,
-      styles: renderStyles,
-      view: { mode: 'feature', stage: 'Blocked', title: 'Lightweight fixture' },
-    });
-    const attention = renderFrontend(frontend.AttentionSection, {
-      freshness: { state: 'current' },
-      projection: noNextProjection,
-      styles: renderStyles,
-      view: { mode: 'feature', stage: 'Blocked', title: 'Lightweight fixture' },
-    });
-
-    // Assert
-    assert.match(ready, /Open the exact selected work item\./);
-    assert.match(ready, /The active work tracker identifies this as the next safe step\./);
-    assert.doesNotMatch(ready, /Unrelated blocker text must remain in Attention\./);
-    assert.match(noNext, /No task is ready until its dependency is complete\./);
-    assert.doesNotMatch(noNext, /The task board records a blocked dependency\./);
-    assert.match(attention, /Authoritative blocker/);
-    assert.match(attention, /The task board records a blocked dependency\./);
-  } finally {
-    dispose();
-  }
 });
 
-test('T011 work rows preserve complete inventory, closed semantics, and unknown fallback', async (context) => {
+test('T011 work rows preserve complete inventory, closed semantics, and unknown fallback', () => {
   assertT011CompleteRowSemantics();
-  return;
-  // Arrange
-  if (!hasFrontendTestRuntime()) {
-    skipScopedDependencies(context);
-    return;
-  }
-  const app = read('src/extensions/dude/frontend/app.jsx');
-  const styles = read('src/extensions/dude/frontend/styles.js');
-  const chooser = app.slice(app.indexOf('function FeatureChooser'), app.indexOf('function CommandBar'));
-  const inputSlot = chooser.slice(chooser.indexOf('input={{'), chooser.indexOf('inlinePopup'));
-  const optionSelectHandler = chooser.slice(chooser.indexOf('onOptionSelect='), chooser.indexOf('placeholder='));
-  const validChoices = app.slice(
-    app.indexOf('function selectableFeatureChoices'),
-    app.indexOf('function nextAuthorityReason'),
-  );
-  const focalRegion = app.slice(app.indexOf('function FocalRegion'), app.indexOf('function LifecycleRegion'));
-  const propertiesSection = app.slice(app.indexOf('function PropertiesSection'), app.indexOf('function SurfacesSection'));
-  const choices = Array.from({ length: 50 }, (_unused, index) => {
-    const ordinal = index + 1;
-    const number = index === 47 ? '052' : index === 48 ? '053' : index === 49
-      ? '054'
-      : String(ordinal).padStart(3, '0');
-    const slug = index === 47
-      ? 'dude-canvas-ui'
-      : index === 48
-        ? 'feature-slug-target'
-        : `feature-${String(ordinal).padStart(2, '0')}`;
-    return {
-      ideaPath: `.dude/ideas/${number}-${slug}.md`,
-      slug,
-    };
-  });
-  const projectedChoices = choices;
-  const [all, features, identifier, dude, slug, empty, escaped] = await Promise.all([
-    loadFrontendForSsr({ open: true }),
-    loadFrontendForSsr({ open: true, query: 'FEATURE' }),
-    loadFrontendForSsr({ open: true, query: '052' }),
-    loadFrontendForSsr({ open: true, query: 'dude' }),
-    loadFrontendForSsr({ open: true, query: 'slug' }),
-    loadFrontendForSsr({ open: true, query: 'nothing-matches' }),
-    loadFrontendForSsr({ open: true, query: '<&' }),
-  ]);
-
-  try {
-    // Act
-    const allMarkup = renderFrontend(all.frontend.FeatureChooser, {
-      choices: projectedChoices,
-      onSelect: () => {},
-      styles: renderStyles,
-    });
-    const featureMarkup = renderFrontend(features.frontend.FeatureChooser, {
-      choices: projectedChoices,
-      onSelect: () => {},
-      styles: renderStyles,
-    });
-    const identifierMarkup = renderFrontend(identifier.frontend.FeatureChooser, {
-      choices: projectedChoices,
-      onSelect: () => {},
-      styles: renderStyles,
-    });
-    const dudeMarkup = renderFrontend(dude.frontend.FeatureChooser, {
-      choices: projectedChoices,
-      onSelect: () => {},
-      styles: renderStyles,
-    });
-    const slugMarkup = renderFrontend(slug.frontend.FeatureChooser, {
-      choices: projectedChoices,
-      onSelect: () => {},
-      styles: renderStyles,
-    });
-    const emptyMarkup = renderFrontend(empty.frontend.FeatureChooser, {
-      choices: projectedChoices,
-      onSelect: () => {},
-      styles: renderStyles,
-    });
-    const escapedMarkup = renderFrontend(escaped.frontend.FeatureChooser, {
-      choices: projectedChoices,
-      onSelect: () => {},
-      styles: renderStyles,
-    });
-    const focalMarkup = renderFrontend(all.frontend.FocalRegion, {
-      choices: projectedChoices,
-      projection: null,
-      styles: renderStyles,
-      view: { mode: 'choose', stage: null, title: 'Choose a feature' },
-    });
-    const propertiesMarkup = renderFrontend(all.frontend.PropertiesSection, {
-      freshness: null,
-      projection: null,
-      styles: renderStyles,
-      view: { choices: projectedChoices, mode: 'choose', stage: null, title: 'Choose a feature' },
-    });
-
-    // Assert
-    assert.match(chooser, /const \[query, setQuery\] = useState\(null\)/, 'committed selection is not a query');
-    assert.match(chooser, /const \[pendingIdentifier, setPendingIdentifier\] = useState\(null\)/);
-    assert.match(chooser, /const normalizedQuery = \(query \?\? ''\)\.trim\(\)\.toLowerCase\(\)/);
-    assert.match(
-      chooser,
-      /const matchSummary = query === null \|\| !normalizedQuery\s*\? `\$\{selectableChoices\.length\} features\.\$\{selectedSummary\} Scroll or type to narrow them\.`\s*: `\$\{matchingChoices\.length\} of \$\{selectableChoices\.length\} features match "\$\{query\}"\.\$\{committedChoice \? ` \$\{committedIdentifier\} stays selected\.` : ''\}`/,
-      'the approved no-query and filter-count status copy is exact',
-    );
-    assert.match(
-      chooser,
-      /<Caption1 block className=\{styles\.chooserEmpty\}>\s*\{`No features match "\$\{query\}"\.`\}\s*<\/Caption1>/,
-      'the approved zero-match caption copy is exact',
-    );
-    assert.match(
-      chooser,
-      /hint=\{open\s*\?\s*\{[\s\S]*?'aria-live': 'polite',[\s\S]*?className: styles\.chooserSummaryBand,[\s\S]*?role: 'status',[\s\S]*?\}\s*:\s*undefined\}/,
-      'one supported Field hint root owns status announcements',
-    );
-    assert.doesNotMatch(chooser, /<Caption1[^>]*aria-live=/, 'zero-match caption is not a second live region');
-    assert.doesNotMatch(chooser, /\bMatches:|No features match this query\./);
-    assert.match(validChoices, /function selectableFeatureChoices\(choices\)[\s\S]*?canonicalFeatureIdentifier\(choice\.ideaPath\)[\s\S]*?\.filter\(\(\{ choice, identifier \}\) => \(\s*identifier !== null && typeof choice\.slug === 'string'/);
-    assert.equal(
-      (app.match(/const selectableChoices = selectableFeatureChoices\(choices\);/g) ?? []).length,
-      2,
-      'FeatureChooser and FocalRegion use the one canonical valid-choice helper',
-    );
-    assert.match(
-      propertiesSection,
-      /rows\.push\(\['Features', `\$\{selectableFeatureChoices\(view\.choices \?\? \[\]\)\.length\} available`\]\);/,
-      'Properties derives its available count from the canonical valid-choice helper',
-    );
-    assert.match(
-      chooser,
-      /identifier\.toLowerCase\(\)\.includes\(normalizedQuery\)\s*\|\|\s*choice\.slug\.toLowerCase\(\)\.includes\(normalizedQuery\)/,
-    );
-    assert.match(validChoices, /canonicalFeatureIdentifier\(choice\.ideaPath\)/);
-    assert.match(validChoices, /\.filter\(\(\{ choice, identifier \}\) => \(/);
-    assert.match(chooser, /matchingChoices\.map\(\(\{ choice, identifier \}\) => \(/);
-    assert.doesNotMatch(chooser, /\bmatchingChoices\.(?:slice|window)\b/);
-    assert.equal(
-      (chooser.match(/onKeyDownCapture/g) ?? []).length,
-      1,
-      'the Combobox chooser has one authoritative capture-phase Tab handler',
-    );
-    assert.match(
-      inputSlot,
-      /onKeyDownCapture: \(event\) => \{\s*if \(busy \|\| event\.key !== 'Tab'\) return;\s*setFailedIdentifier\(null\);\s*setOpen\(false\);\s*setQuery\(null\);\s*event\.stopPropagation\(\);\s*\}/,
-      'capture-phase Tab resets and closes the chooser before Fluent’s root bubble handler',
-    );
-    assert.doesNotMatch(
-      inputSlot,
-      /preventDefault/,
-      'capture-phase Tab preserves the browser’s native focus traversal',
-    );
-    assert.doesNotMatch(
-      optionSelectHandler,
-      /\b(?:_event|event)\.key\s*(?:===|!==)\s*['"]Tab['"]/,
-      'onOptionSelect has no redundant Tab guard after the input capture handler owns Tab',
-    );
-    assert.match(
-      optionSelectHandler,
-      /onOptionSelect=\{async \(_event, data\) => \{\s*if \(busy\) return;[\s\S]*?selectableChoices\.find\(\s*\(\{ choice \}\) => choice\.slug === data\.optionValue,[\s\S]*?setQuery\(null\);[\s\S]*?setOpen\(false\);[\s\S]*?setPendingIdentifier\(selectedChoice\.identifier\);[\s\S]*?onSelect\(\s*selectedChoice\.choice\.slug,\s*selectedChoice\.identifier,\s*\)/,
-      'option selection retains its non-Tab success and failure behavior',
-    );
-    assert.match(
-      chooser,
-      /const committedSlug = typeof selected\?\.slug === 'string' \? selected\.slug : null;[\s\S]*?const committedIdentifier = canonicalFeatureIdentifier\(selected\?\.ideaPath\);[\s\S]*?const committedChoice = committedSlug && committedIdentifier\s*\? selectableChoices\.find\(\(\{ choice, identifier \}\) => \(\s*choice\.slug === committedSlug && identifier === committedIdentifier\s*\)\)\s*:\s*null;[\s\S]*?const selectedOptions = committedChoice \? \[committedChoice\.choice\.slug\] : \[\];[\s\S]*?const selectedSummary = committedChoice \? ` \$\{committedIdentifier\} is selected\.` : '';/,
-      'selectedOptions and selected summary require exact slug and canonical identifier membership',
-    );
-    assert.doesNotMatch(chooser, /setQuery\(selectedChoice\.identifier\)/, 'submitting an option cannot optimistically commit its display');
-    assert.match(
-      chooser,
-      /onChange=\{\(event\) => \{\s*if \(busy\) return;\s*setFailedIdentifier\(null\);\s*setQuery\(event\.target\.value\);\s*\}\}/,
-    );
-    assert.equal((app.match(/<FeatureChooser\b/g) ?? []).length, 1, 'only command bar renders the chooser');
-    assert.match(
-      styleRule(styles, 'chooserListbox'),
-      /maxHeight: `calc\(\$\{layout\.chooserRow\} \* 5\) !important`[\s\S]*overflowY: 'auto'[\s\S]*?\[media\.tall\]: \{\s*maxHeight: `calc\(\$\{layout\.chooserRow\} \* 8\) !important`/,
-      'listbox capacity derives from the shared chooser row token at both viewport heights',
-    );
-    assert.match(styleRule(styles, 'chooserOption'), /height: layout\.chooserRow[\s\S]*minHeight: layout\.chooserRow/);
-    assert.match(read('src/extensions/dude/frontend/theme.js'), /chooserRow: '36px'/);
-    assert.match(
-      chooser,
-      /<Option[\s\S]*?className=\{styles\.chooserOption\}[\s\S]*?text=\{identifier\}[\s\S]*?value=\{choice\.slug\}[\s\S]*?>\s*<span className=\{styles\.chooserOptionText\}>\{identifier\}<\/span>/,
-      'the full canonical Option text remains separate from its visibly clipped child span',
-    );
-    const optionLabel = styleRule(styles, 'chooserOptionText');
-    assert.match(
-      optionLabel,
-      /display: 'block',[\s\S]*minWidth: 0,[\s\S]*overflow: 'hidden',[\s\S]*textOverflow: 'ellipsis',[\s\S]*whiteSpace: 'nowrap'/,
-      'the inner option label, not the Fluent Option root, owns its ellipsis contract',
-    );
-    assert.doesNotMatch(
-      styleRule(styles, 'chooserOption'),
-      /\b(?:overflow|textOverflow|whiteSpace)\b/,
-      'the option root has no false root-only ellipsis contract',
-    );
-    const optionStyles = styleRule(styles, 'chooserOption');
-    assert.match(
-      optionStyles,
-      /['"]&\[aria-selected="true"]['"]: \{\s*backgroundColor: tokens\.colorNeutralBackground1Selected,[\s\S]*?['"]&\[aria-selected="true"] \.fui-Option__checkIcon['"]: \{\s*color: tokens\.colorBrandForeground1/,
-      'the selected row owns its local fill and check treatment',
-    );
-    assert.match(
-      optionStyles,
-      /['"]&\[aria-selected="true"\]\[data-activedescendant-focusvisible\]['"]: \{\s*backgroundColor: tokens\.colorNeutralBackground1Selected/,
-      'active navigation cannot replace the committed row fill',
-    );
-    for (const exactCopy of [
-      /Scroll the list to reach any feature, or type a number or name to filter it—for example, 052 or dude\./,
-      /<span className=\{styles\.factLabel\}>Canonical identifier<\/span>\s*<span className=\{styles\.factValue\}>Number and name exactly as filed; the slug remains the internal target\.<\/span>/,
-    ]) assert.match(focalRegion, exactCopy);
-    assert.doesNotMatch(focalRegion, /(?:slug-only|type a slug|filter by slug)/i);
-
-    assert.equal((allMarkup.match(/role="option"/g) ?? []).length, 50, 'the complete canonical inventory is rendered');
-    assert.match(allMarkup, /50 features\. Scroll or type to narrow them\./);
-    assert.match(focalMarkup, /50 features from the complete projected inventory/);
-    assert.match(chooser, /placeholder=\{`Choose from \$\{selectableChoices\.length\} features`\}/);
-    assert.match(propertiesMarkup, /<dt>Features<\/dt><dd>50 available<\/dd>/);
-    assert.equal((featureMarkup.match(/role="option"/g) ?? []).length, 49);
-    assert.match(featureMarkup, /49 of 50 features match &quot;FEATURE&quot;\./);
-    assert.ok(
-      featureMarkup.indexOf('001-feature-01') < featureMarkup.indexOf('002-feature-02')
-        && featureMarkup.indexOf('046-feature-46') < featureMarkup.indexOf('047-feature-47')
-        && featureMarkup.indexOf('053-feature-slug-target') < featureMarkup.indexOf('054-feature-50'),
-      'every filtered option retains projection source order rather than sorting choices',
-    );
-    assert.equal(featureMarkup.includes('054-feature-50'), true, 'unwindowed filter renders the final matching row');
-    assert.doesNotMatch(featureMarkup, /\.dude\/ideas\//);
-    assert.deepEqual(
-      [...identifierMarkup.matchAll(/role="option">\s*<span[^>]*>([^<]+)</g)].map(([, text]) => text),
-      ['052-dude-canvas-ui'],
-      'identifier filtering preserves the canonical visible label',
-    );
-    assert.equal((dudeMarkup.match(/role="option"/g) ?? []).length, 1);
-    assert.match(dudeMarkup, /052-dude-canvas-ui/);
-    assert.deepEqual(
-      [...slugMarkup.matchAll(/role="option">\s*<span[^>]*>([^<]+)</g)].map(([, text]) => text),
-      ['053-feature-slug-target'],
-      'slug filtering retains a canonical visible label',
-    );
-    assert.equal((emptyMarkup.match(/role="option"/g) ?? []).length, 0);
-    assert.match(emptyMarkup, /0 of 50 features match &quot;nothing-matches&quot;\./);
-    assert.equal((emptyMarkup.match(/No features match &quot;nothing-matches&quot;\./g) ?? []).length, 1);
-    assert.match(
-      escapedMarkup,
-      /No features match &quot;&lt;&amp;&quot;\./,
-      'React escapes a reachable punctuation-only query instead of parsing it as markup',
-    );
-    assert.doesNotMatch(escapedMarkup, /No features match "<&"\./, 'the raw query is never serialized as markup');
-  } finally {
-    all.dispose();
-    features.dispose();
-    identifier.dispose();
-    dude.dispose();
-    slug.dispose();
-    empty.dispose();
-    escaped.dispose();
-  }
 });
 
 test('T011 six closed forms retain exact permission, capture, Review, and history boundaries', () => {
   assertT011ClosedForms();
-  return;
-  // Arrange
-  const styles = read('src/extensions/dude/frontend/styles.js');
-  const summaryBand = styleRule(styles, 'chooserSummaryBand');
-  const listbox = styleRule(styles, 'chooserListbox');
-  const empty = styleRule(styles, 'chooserEmpty');
-
-  // Act + Assert
-  assert.match(
-    summaryBand,
-    /backgroundColor: tokens\.colorNeutralBackground1,[\s\S]*borderTopLeftRadius: tokens\.borderRadiusMedium,[\s\S]*borderTopRightRadius: tokens\.borderRadiusMedium,[\s\S]*borderTopStyle: 'solid',[\s\S]*borderLeftStyle: 'solid',[\s\S]*borderRightStyle: 'solid',[\s\S]*borderBottomStyle: 'none',[\s\S]*boxShadow: tokens\.shadow16/,
-    'the summary owns the raised, rounded top edge of the composite surface',
-  );
-  for (const side of ['Top', 'Right', 'Left']) {
-    assert.match(summaryBand, new RegExp(`border${side}Color: tokens\\.colorNeutralStroke2`));
-  }
-  assert.match(summaryBand, /borderBottomWidth: 0/);
-  assert.match(
-    listbox,
-    /padding: 0,[\s\S]*borderTopLeftRadius: 0,[\s\S]*borderTopRightRadius: 0,[\s\S]*borderTopStyle: 'none',[\s\S]*borderTopWidth: 0/,
-    'the listbox cannot expose a second rounded top edge',
-  );
-  for (const side of ['Right', 'Bottom', 'Left']) {
-    assert.match(listbox, new RegExp(`border${side}Style: 'solid'`));
-    assert.match(listbox, new RegExp(`border${side}Width: tokens\\.strokeWidthThin`));
-    assert.match(listbox, new RegExp(`border${side}Color: tokens\\.colorNeutralStroke2`));
-  }
-  assert.match(
-    empty,
-    /backgroundColor: tokens\.colorNeutralBackground1,[\s\S]*borderTopLeftRadius: 0,[\s\S]*borderTopRightRadius: 0,[\s\S]*borderBottomLeftRadius: tokens\.borderRadiusMedium,[\s\S]*borderBottomRightRadius: tokens\.borderRadiusMedium,[\s\S]*boxShadow: tokens\.shadow16,[\s\S]*fontSize: tokens\.fontSizeBase300,[\s\S]*lineHeight: tokens\.lineHeightBase300/,
-    'the zero-match surface owns the lower radius, approved type, and elevation',
-  );
-  assert.match(empty, /paddingBlock: tokens\.spacingVerticalS,[\s\S]*paddingInline: tokens\.spacingHorizontalS/);
-  for (const side of ['Right', 'Bottom', 'Left']) {
-    assert.match(empty, new RegExp(`border${side}Style: 'solid'`));
-    assert.match(empty, new RegExp(`border${side}Width: tokens\\.strokeWidthThin`));
-    assert.match(empty, new RegExp(`border${side}Color: tokens\\.colorNeutralStroke2`));
-  }
-  for (const [name, rule] of Object.entries({ summaryBand, empty })) {
-    assert.doesNotMatch(
-      rule,
-      /(?:#[\da-f]{3,8}\b|rgb\(|hsl\(|boxShadow:\s*['"`])/i,
-      `${name} contains no locally invented color or shadow value`,
-    );
-  }
 });
 
 test('two clean fixture builds remove stale assets and preserve every non-asset byte', (context) => {
@@ -2902,7 +1783,7 @@ test('browser prerequisite fails required mode without scoped dependencies', (co
       // Assert
       assert.equal(result.error, undefined);
       assert.equal(result.status, required === '1' ? 1 : 0, result.stdout + result.stderr);
-      assert.match(result.stdout, /Existing scoped Fluent dependencies are unavailable/);
+      assert.match(result.stdout, /Existing scoped Canvas UI dependencies are unavailable/);
       if (required === '0') assert.match(result.stdout, /# SKIP/);
       else assert.doesNotMatch(result.stdout, /# SKIP/);
       assert.equal(fs.existsSync(path.join(repo, 'scripts/dude-canvas-ui/node_modules')), false);
@@ -2918,7 +1799,7 @@ test('browser launch failures retain isolated evidence under one parent and defa
     context.skip('browser launch probe needs Node 22+ with global WebSocket');
     return;
   }
-  if (!installedScopedDependencyPath('@fluentui/react-components/package.json')) {
+  if (!installedScopedDependencyPath('@base-ui/react/package.json')) {
     skipScopedDependencies(context);
     return;
   }

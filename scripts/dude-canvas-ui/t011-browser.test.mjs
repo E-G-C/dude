@@ -40,7 +40,7 @@ const BROWSER = process.env.DUDE_CANVAS_BROWSER
   ?? '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 const REQUIRED = process.env.DUDE_CANVAS_BROWSER_REQUIRED === '1';
 const DEADLINE = 20_000;
-const PUBLISHED_APP_SHA256 = 'd32c5722c089e711455fcf83d9373a4a4f30ebf9c39492d662af53570d8bf778';
+const PUBLISHED_APP_SHA256 = '9ea1606d38ac2aeebb0a1e431ed0a5f492ed961435acc473790a5318484b87fb';
 /*
  * 085 App theme: every Canvas server here serves `/` with the one Canvas
  * preference, read from this owned, project-relative home, never the real
@@ -1495,7 +1495,7 @@ function reviewChooserSnapshot(page) {
         id:node.id || null,
         label:node.textContent.trim(),
         value:node.getAttribute('value')
-          || node.getAttribute('data-fui-option-value')
+          || node.getAttribute('data-option-value')
           || null,
         visible:Boolean(node.getClientRects().length),
         selected:node.getAttribute('aria-selected'),
@@ -1529,7 +1529,7 @@ function reviewChooserSnapshot(page) {
 async function observeReviewChooser(page) {
   await clickAtCurrentPosition(page, button('Notes and more'));
   await until(() => observeRuntime(page, `Boolean(document.querySelector(
-    '.fui-PopoverSurface[aria-label="Notes and more"]'
+    '[data-slot="popover-content"][aria-label="Notes and more"]'
   )?.getClientRects().length)`), 'observed Notes and more surface');
   const focusPath = [];
   for (let step = 0; step < 80; step += 1) {
@@ -1558,7 +1558,7 @@ async function observeReviewChooser(page) {
   }, 'closed Review element listbox');
   await press(page, 'Escape');
   await until(() => observeRuntime(page, `!document.querySelector(
-    '.fui-PopoverSurface[aria-label="Notes and more"]'
+    '[data-slot="popover-content"][aria-label="Notes and more"]'
   )?.getClientRects().length
     && document.activeElement === (${button('Notes and more')})`),
   'closed observed Notes and more surface with focus returned to its trigger');
@@ -2153,7 +2153,7 @@ async function click(page, expression) {
 
 /** @param {Cdp} page */
 async function openReviewDetails(page) {
-  const surface = `document.querySelector('.fui-PopoverSurface[aria-label="Notes and more"]')`;
+  const surface = `document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]:not([data-closed])')`;
   if (!await evaluate(page, `Boolean(${surface}?.getClientRects().length)`)) {
     await click(page, button('Notes and more'));
   }
@@ -2165,7 +2165,7 @@ async function openReviewDetails(page) {
 
 /** @param {Cdp} page */
 async function closeReviewDetails(page) {
-  const surface = `document.querySelector('.fui-PopoverSurface[aria-label="Notes and more"]')`;
+  const surface = `document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]:not([data-closed])')`;
   if (!await evaluate(page, `Boolean(${surface}?.getClientRects().length)`)) return;
   await click(page, button('Notes and more'));
   await until(
@@ -2182,7 +2182,7 @@ async function openReviewNotice(page, title) {
   );
   await until(
     () => evaluate(page, `Boolean(document.querySelector(
-      '.fui-PopoverSurface[aria-label="Notes and more"]'
+      '[data-slot="popover-content"][aria-label="Notes and more"]:not([data-closed])'
     )?.getClientRects().length)`),
     `${title} notice disclosure`,
   );
@@ -2446,7 +2446,7 @@ async function clickRailTab(page, id) {
 async function viewport(page, width, theme, height = 900, deviceScaleFactor = 1) {
   // 089 defaults Clearline to explicit light mode; before initial load, write
   // mode: 'system' if dark mode is requested and no explicit 085 app-theme choice exists.
-  const hasProvider = await evaluate(page, `Boolean(document.querySelector('.fui-FluentProvider'))`);
+  const hasProvider = await evaluate(page, `Boolean(document.querySelector('[data-dude-canvas-root]'))`);
   if (!hasProvider && theme === 'dark' && !fs.existsSync(PREFERENCE_FILE)) {
     fs.mkdirSync(path.dirname(PREFERENCE_FILE), { recursive: true });
     fs.writeFileSync(PREFERENCE_FILE, JSON.stringify({
@@ -2464,7 +2464,7 @@ async function viewport(page, width, theme, height = 900, deviceScaleFactor = 1)
     const following = await evaluate(page, `document.documentElement.getAttribute('data-dude-follow-app-theme') === 'true'`);
     if (!following) {
       const currentMode = await evaluate(page, `(() => {
-        const bg = getComputedStyle(document.querySelector('.fui-FluentProvider')).getPropertyValue('--colorNeutralBackground1').trim().toLowerCase();
+        const bg = getComputedStyle(document.querySelector('[data-dude-canvas-root]')).getPropertyValue('--dude-bg-surface').trim().toLowerCase();
         return bg === '#ffffff' || bg === '#fafafa' || bg === '#f5f5f5' ? 'light' : 'dark';
       })()`);
       if (currentMode !== theme) {
@@ -2475,13 +2475,13 @@ async function viewport(page, width, theme, height = 900, deviceScaleFactor = 1)
         }).then(() => { window.dispatchEvent(new Event('focus')); return true; })`);
       }
       const expected = theme === 'dark' ? '#ffffff' : '#201f1e';
-      await until(() => evaluate(page, `getComputedStyle(document.querySelector('.fui-FluentProvider'))
-        .getPropertyValue('--colorNeutralForeground1').trim().toLowerCase() === ${JSON.stringify(expected)}`), `${theme} Fluent theme`);
+      await until(() => evaluate(page, `getComputedStyle(document.querySelector('[data-dude-canvas-root]'))
+        .getPropertyValue('--dude-fg-default').trim().toLowerCase() === ${JSON.stringify(expected)}`), `${theme} Canvas theme`);
     }
     await until(() => evaluate(page, `document.getAnimations()
       .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime))
       .every((animation) => animation.playState === 'finished' || animation.playState === 'idle')`),
-    `${theme} finite Fluent transitions`);
+    `${theme} finite transitions`);
   }
 }
 
@@ -2521,7 +2521,7 @@ function evidence(context, slug) {
     'src/extensions/dude/frontend/review.jsx',
     'src/extensions/dude/frontend/settings.jsx',
     'src/extensions/dude/frontend/use-canvas-data.js',
-    'src/extensions/dude/frontend/styles.js',
+    'src/extensions/dude/frontend/styles.css',
     'src/extensions/dude/frontend/theme.js',
     'src/extensions/dude/lib/projection.mjs',
     'src/extensions/dude/lib/about.mjs',
@@ -2531,6 +2531,7 @@ function evidence(context, slug) {
     'src/extensions/dude/lib/packs.mjs',
     'src/skills/dude-compose/compose.mjs',
     'src/extensions/dude/ui/index.html',
+    'src/extensions/dude/ui/assets/app.css',
     'src/extensions/dude/ui/assets/app.js',
   ];
   const sources = Object.fromEntries(sourcePaths.map((relative) => [
@@ -2908,7 +2909,7 @@ async function audit(page, output, name, deferredHorizontalFindings = null) {
     const clientWidth = document.documentElement.clientWidth;
     const controls = [...document.querySelectorAll(
       'button,input,textarea,[role=combobox],[role=radio],[data-work-path]'
-    )].filter((node) => node.getClientRects().length).map((node) => {
+    )].filter((node) => node.getClientRects().length && !node.closest('[hidden], [aria-hidden="true"]')).map((node) => {
       const rect = node.getBoundingClientRect();
       return {
         name: node.getAttribute('aria-label') || node.textContent.trim().slice(0, 100)
@@ -2916,7 +2917,7 @@ async function audit(page, output, name, deferredHorizontalFindings = null) {
         x: rect.x, right: rect.right, width: rect.width, height: rect.height,
       };
     });
-    const frame = document.querySelector('.fui-FluentProvider > div')?.getBoundingClientRect();
+    const frame = document.querySelector('[data-dude-canvas-root]')?.getBoundingClientRect();
     const needs = document.querySelector('#dude-panel-needs');
     return {
       innerWidth,
@@ -3092,7 +3093,7 @@ function shortReviewToolbarSnapshot(page, checkpoint) {
         name: document.activeElement?.getAttribute('aria-label')
           || document.activeElement?.innerText?.trim() || null,
       },
-      status: [...document.querySelectorAll('.fui-Badge')].map(node => node.textContent.trim())[0] || null,
+      status: [...document.querySelectorAll('[data-slot="badge"]')].map(node => node.textContent.trim())[0] || null,
       comments: [...document.querySelectorAll('button')]
         .find(node => /^Comments \\(\\d+\\)$/.test(node.innerText.trim()))?.innerText.trim() || null,
     };
@@ -3107,18 +3108,18 @@ function shortReviewToolbarSnapshot(page, checkpoint) {
  */
 function sourceDisclosureSnapshot(page) {
   return evaluate(page, `(() => {
-    const surface = [...document.querySelectorAll('.fui-PopoverSurface')]
+    const surface = [...document.querySelectorAll('[data-slot="popover-content"]')]
       .find(node => node.textContent.includes('Reviewed source') && node.getClientRects().length);
     if (!surface) return null;
     const root = document.documentElement;
     const box = surface.getBoundingClientRect();
     const view = {top:box.top + surface.clientTop};
     view.bottom = view.top + surface.clientHeight;
-    const last = [...surface.querySelectorAll('.fui-Text')].at(-1)?.getBoundingClientRect();
+    const last = [...surface.querySelectorAll('.dude-code')].at(-1)?.getBoundingClientRect();
     const style = getComputedStyle(surface);
     return {
       label:surface.getAttribute('aria-label'),
-      placement:surface.getAttribute('data-popper-placement'),
+      placement:surface.getAttribute('data-side') || surface.parentElement?.getAttribute('data-side') || null,
       box:box.toJSON(),
       scrollTop:surface.scrollTop,
       scrollHeight:surface.scrollHeight, clientHeight:surface.clientHeight,
@@ -3127,7 +3128,7 @@ function sourceDisclosureSnapshot(page) {
       focused:document.activeElement === surface,
       focusVisible:surface.matches(':focus-visible'),
       outline:{style:style.outlineStyle, width:style.outlineWidth, offset:style.outlineOffset},
-      focusTokens:{focus2:style.getPropertyValue('--colorStrokeFocus2').trim()},
+      focusTokens:{focus2:style.getPropertyValue('--dude-focus-ring').trim()},
       withinViewport:box.left >= -1 && box.top >= -1
         && box.right <= root.clientWidth + 1 && box.bottom <= root.clientHeight + 1,
       lastLine:last ? {
@@ -3178,7 +3179,7 @@ function floatingControlSnapshot(page, expression) {
       && box.right <= bounds.right + 1 && box.bottom <= bounds.bottom + 1;
     const palette = node.closest('[data-review-tools]');
     const toolbar = node.closest('[role="toolbar"]');
-    const popover = node.closest('.fui-PopoverSurface');
+    const popover = node.closest('[data-slot="popover-content"]');
     const hits = [[.5,.5],[.08,.08],[.92,.08],[.08,.92],[.92,.92]].map(([x,y]) => {
       const hit = document.elementFromPoint(box.x+x*box.width, box.y+y*box.height);
       return Boolean(hit && (hit === node || node.contains(hit)));
@@ -3219,17 +3220,12 @@ function floatingControlSnapshot(page, expression) {
       focused:node === document.activeElement,
       focusVisible:node.matches(':focus-visible'),
       attributes:Object.fromEntries([...node.attributes].map(attribute => [attribute.name, attribute.value])),
-      focusVisibleElements:[...document.querySelectorAll('[data-fui-focus-visible]')]
+      focusVisibleElements:[...document.querySelectorAll(':focus-visible')]
         .map(element => element.getAttribute('aria-label') || element.innerText.trim()),
       provider:{
-        contains:document.querySelector('.fui-FluentProvider')?.contains(node) || false,
-        focusVisibleScope:Boolean(document.querySelector('.fui-FluentProvider')?.focusVisible),
+        contains:document.querySelector('[data-dude-canvas-root]')?.contains(node) || false,
+        focusVisibleScope:true,
       },
-      keyborg:window.__keyborg ? {
-        refs:Object.keys(window.__keyborg.refs || {}),
-        coreKeys:Object.keys(window.__keyborg.core || {}),
-        navigating:window.__keyborg.core?.isNavigatingWithKeyboard,
-      } : null,
       ancestors,
       clippingAncestors:ancestors.filter(ancestor => ancestor.overflowX !== 'visible'
         || ancestor.overflowY !== 'visible' || ancestor.clip !== 'auto'
@@ -3243,9 +3239,9 @@ function floatingControlSnapshot(page, expression) {
             && box.right <= ancestor.box.right && box.bottom <= ancestor.box.bottom,
         })),
       focusTokens:{
-        focus1:style.getPropertyValue('--colorStrokeFocus1').trim(),
-        focus2:style.getPropertyValue('--colorStrokeFocus2').trim(),
-        transparent:style.getPropertyValue('--colorTransparentStroke').trim(),
+        focus1:style.getPropertyValue('--dude-focus-inner').trim(),
+        focus2:style.getPropertyValue('--dude-focus-ring').trim(),
+        transparent:'transparent',
       },
       inViewport:within({left:0,top:0,right:document.documentElement.clientWidth,bottom:document.documentElement.clientHeight}),
       inPanel:within(document.querySelector('[data-review-workspace]').getBoundingClientRect()),
@@ -3272,7 +3268,8 @@ function floatingControlSnapshot(page, expression) {
         clipPath:getComputedStyle(toolbar).clipPath,
       } : null,
       hits, focus:{
-        outline:style.outline, outlineOffset:style.outlineOffset, shadow:style.boxShadow,
+        outline:style.outline, outlineStyle:style.outlineStyle, outlineWidth:style.outlineWidth,
+        outlineColor:style.outlineColor, outlineOffset:style.outlineOffset, shadow:style.boxShadow,
         border:style.border, before:describeStyle(before), after:describeStyle(after),
       },
     };
@@ -3289,7 +3286,7 @@ function floatingControlSnapshot(page, expression) {
 function reviewSelectionSnapshot(page) {
   return evaluate(page, `(() => {
     const close = document.querySelector('[aria-label="Close comments"]');
-    const drawer = close?.closest('.fui-OverlayDrawer')
+    const drawer = close?.closest('[data-slot="sheet-content"]')
       || close?.closest('[role="dialog"]');
     if (!drawer) return { present:false };
     const list = drawer.querySelector('[aria-label="Annotations"]');
@@ -3388,8 +3385,8 @@ function reviewSelectionSnapshot(page) {
         text:node.innerText.replace(/\\s+/g, ' ').trim(),
         tabIndex:node.tabIndex,
         active:node === document.activeElement || node.contains(document.activeElement),
-        focusVisible:node.matches(':focus-visible') || node.hasAttribute('data-fui-focus-visible'),
-        focusAttribute:node.hasAttribute('data-fui-focus-visible'),
+        focusVisible:node.matches(':focus-visible'),
+        focusAttribute:node.matches(':focus-visible'),
         outline:style.outline,
         outlineStyle:style.outlineStyle,
         outlineWidth:style.outlineWidth,
@@ -3442,8 +3439,8 @@ function reviewSelectionSnapshot(page) {
         selectionEnd:commentNode.selectionEnd,
         selectionDirection:commentNode.selectionDirection,
       } : null,
-      drawerBody:rect(drawer.querySelector('.fui-DrawerBody')),
-      badges:[...drawer.querySelectorAll('.fui-Badge')].map(node => node.textContent.trim()),
+      drawerBody:rect(drawer.querySelector('[data-slot="dialog-body"]')),
+      badges:[...drawer.querySelectorAll('[data-slot="badge"]')].map(node => node.textContent.trim()),
       status:drawer.querySelector('[data-review-comment-status]')
         ?.textContent.replace(/\\s+/g, ' ').trim() ?? null,
       statusRegions:drawer.querySelectorAll('[role="status"]').length,
@@ -3470,7 +3467,7 @@ function reviewSelectionSnapshot(page) {
         id:group.getAttribute('data-annotation'),
         numerals:[...group.querySelectorAll('text')].map(node => node.textContent.trim()),
       })) : [],
-      reviewBadge:[...document.querySelectorAll('[data-review-workspace] > header .fui-Badge')]
+      reviewBadge:[...document.querySelectorAll('[data-review-workspace] > header [data-slot="badge"]')]
         .map(node => node.textContent.trim())[0] || null,
       documentOverflow:{
         clientWidth:document.documentElement.clientWidth,
@@ -3624,23 +3621,34 @@ function focusPaintDifference(before, after, beforeTarget, afterTarget) {
   assert.ok(Math.abs(beforeScale.x - afterScale.x) < 0.001
     && Math.abs(beforeScale.y - afterScale.y) < 0.001,
   'focus comparison screenshots retain their native scale');
-  const paddingCss = 3;
-  const cropWidth = Math.round((beforeTarget.box.width + paddingCss * 2) * beforeScale.x);
-  const cropHeight = Math.round((beforeTarget.box.height + paddingCss * 2) * beforeScale.y);
+  const paddingCss = 5;
+  const maxOriginX = beforePng.width - 1;
+  const maxOriginY = beforePng.height - 1;
+  const rawLeft = Math.round((beforeTarget.box.left - paddingCss) * beforeScale.x);
+  const rawTop = Math.round((beforeTarget.box.top - paddingCss) * beforeScale.y);
+  const clampLeft = Math.max(0, rawLeft);
+  const clampTop = Math.max(0, rawTop);
+  const padLeftPx = Math.round(beforeTarget.box.left * beforeScale.x) - clampLeft;
+  const padTopPx = Math.round(beforeTarget.box.top * beforeScale.y) - clampTop;
+  const rawRight = Math.round((beforeTarget.box.left + beforeTarget.box.width + paddingCss) * beforeScale.x);
+  const rawBottom = Math.round((beforeTarget.box.top + beforeTarget.box.height + paddingCss) * beforeScale.y);
+  const cropWidth = Math.min(maxOriginX + 1, rawRight) - clampLeft;
+  const cropHeight = Math.min(maxOriginY + 1, rawBottom) - clampTop;
   const origins = [beforeTarget, afterTarget].map((target, index) => {
     const scale = index ? afterScale : beforeScale;
     return {
-      x: Math.round((target.box.left - paddingCss) * scale.x),
-      y: Math.round((target.box.top - paddingCss) * scale.y),
+      x: Math.max(0, Math.round(target.box.left * scale.x) - padLeftPx),
+      y: Math.max(0, Math.round(target.box.top * scale.y) - padTopPx),
     };
   });
   const targetBounds = {
-    left: Math.round(paddingCss * beforeScale.x),
-    top: Math.round(paddingCss * beforeScale.y),
-    right: Math.round((paddingCss + beforeTarget.box.width) * beforeScale.x) - 1,
-    bottom: Math.round((paddingCss + beforeTarget.box.height) * beforeScale.y) - 1,
+    left: padLeftPx,
+    top: padTopPx,
+    right: padLeftPx + Math.round(beforeTarget.box.width * beforeScale.x) - 1,
+    bottom: padTopPx + Math.round(beforeTarget.box.height * beforeScale.y) - 1,
   };
-  const perimeterBand = Math.max(2, Math.ceil(3 * Math.max(beforeScale.x, beforeScale.y)));
+  const innerBand = Math.max(2, Math.ceil(3 * Math.max(beforeScale.x, beforeScale.y)));
+  const outerBand = Math.max(2, Math.ceil(5 * Math.max(beforeScale.x, beforeScale.y)));
   const focusToken = cssColorChannels(afterTarget.focusTokens.focus2);
   const samples = [];
   let changedPixels = 0;
@@ -3672,13 +3680,21 @@ function focusPaintDifference(before, after, beforeTarget, afterTarget) {
         : { left: x, top: y, right: x, bottom: y };
       const inside = x >= targetBounds.left && x <= targetBounds.right
         && y >= targetBounds.top && y <= targetBounds.bottom;
-      const distance = inside ? Math.min(
-        x - targetBounds.left,
-        targetBounds.right - x,
-        y - targetBounds.top,
-        targetBounds.bottom - y,
-      ) : Number.POSITIVE_INFINITY;
-      if (distance < perimeterBand) {
+      let onPerimeter = false;
+      if (inside) {
+        const innerDist = Math.min(
+          x - targetBounds.left,
+          targetBounds.right - x,
+          y - targetBounds.top,
+          targetBounds.bottom - y,
+        );
+        onPerimeter = innerDist < innerBand;
+      } else {
+        const dx = x < targetBounds.left ? targetBounds.left - x : x > targetBounds.right ? x - targetBounds.right : 0;
+        const dy = y < targetBounds.top ? targetBounds.top - y : y > targetBounds.bottom ? y - targetBounds.bottom : 0;
+        onPerimeter = Math.max(dx, dy) <= outerBand;
+      }
+      if (onPerimeter) {
         perimeterChangedPixels += 1;
         if (focusToken && afterPixel.slice(0, 3)
           .every((channel, index) => Math.abs(channel - focusToken[index]) <= 8)) {
@@ -3691,7 +3707,7 @@ function focusPaintDifference(before, after, beforeTarget, afterTarget) {
     }
   }
   return {
-    crop: { width: cropWidth, height: cropHeight, paddingCss, targetBounds, perimeterBand },
+    crop: { width: cropWidth, height: cropHeight, paddingCss, targetBounds, perimeterBand: outerBand },
     nativeScale: beforeScale,
     changedPixels,
     perimeterChangedPixels,
@@ -3752,8 +3768,8 @@ function browserReady(context) {
   if (typeof globalThis.WebSocket !== 'function') {
     return failOrSkip('Global WebSocket is unavailable; use the supported Node runtime.');
   }
-  if (!fs.existsSync(path.join(HERE, 'node_modules', '@fluentui', 'react-components', 'package.json'))) {
-    return failOrSkip('Existing scoped Fluent dependencies are unavailable.');
+  if (!fs.existsSync(path.join(HERE, 'node_modules', '@base-ui', 'react', 'package.json'))) {
+    return failOrSkip('Existing scoped Canvas UI dependencies are unavailable.');
   }
   return true;
 }
@@ -5206,7 +5222,8 @@ test('T002 production shell: one numbered finder, selected-only Overview, Clear,
 
     // Narrow (<1080px): rail becomes a modal Navigation dialog, Escape restores focus.
     await viewport(page, 719, 'light');
-    assert.equal(await evaluate(page, `Boolean(document.querySelector('nav[aria-label="Canvas"]'))`), false);
+    await until(() => evaluate(page, `!document.querySelector('nav[aria-label="Canvas"]')`),
+      'narrow rail collapses to modal drawer');
     await click(page, `document.querySelector('[aria-label="Open navigation"]')`);
     await until(() => evaluate(page, `Boolean(document.querySelector('[role="dialog"][aria-label="Navigation"]'))`),
       'narrow navigation dialog');
@@ -7540,7 +7557,7 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
         text: node.innerText.replace(/\\s+/g, ' ').trim(),
         labels,
         detailsOpen:Boolean(document.querySelector(
-          '.fui-PopoverSurface[aria-label="Notes and more"]'
+          '[data-slot="popover-content"][aria-label="Notes and more"]'
         )?.getClientRects().length),
         inspect:Boolean([...node.querySelectorAll('button')]
           .find(button => button.innerText.trim() === 'Inspect annotations')),
@@ -8259,11 +8276,11 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
     }
     await click(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find((node) =>
       node.innerText.includes('Approve the newly viewed exact revision') && node.getClientRects().length)`);
-    assert.equal(await evaluate(page, `${field('I approve the exact revision I reviewed.')}.checked`), false);
+    assert.equal(await evaluate(page, `${field('I approve the exact revision I reviewed.')}.getAttribute('aria-checked') === 'true'`), false);
     await click(page, button('Open Review'));
     await until(() => evaluate(page, `!document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`), 'successor Review entry');
     await click(page, button('Back'));
-    assert.equal(await evaluate(page, `${field('I approve the exact revision I reviewed.')}.checked`), false);
+    assert.equal(await evaluate(page, `${field('I approve the exact revision I reviewed.')}.getAttribute('aria-checked') === 'true'`), false);
     await click(page, field('I approve the exact revision I reviewed.'));
     await click(page, button('Approve this revision'));
     const approved = JSON.parse((await approval.result).textResultForLlm);
@@ -8720,7 +8737,7 @@ test('T012 Send recovery: retained geometry stays visible and non-consuming whil
         describedBy:(send.getAttribute('aria-describedby') || '').split(/\\s+/)
           .includes(feedback.id),
         detailsOpen:Boolean(document.querySelector(
-          '.fui-PopoverSurface[aria-label="Notes and more"]'
+          '[data-slot="popover-content"][aria-label="Notes and more"]'
         )?.getClientRects().length),
       };
     })()`);
@@ -9565,9 +9582,9 @@ test('T012 review regression: short-panel floating tools stay inside their palet
     };
     const commentDrawerSnapshot = () => evaluate(page, `(() => {
       const close = document.querySelector('[aria-label="Close comments"]');
-      const drawer = close?.closest('.fui-OverlayDrawer')
+      const drawer = close?.closest('[data-slot="sheet-content"]')
         || close?.closest('[role="dialog"]')
-        || [...document.querySelectorAll('.fui-OverlayDrawer,[role="dialog"]')]
+        || [...document.querySelectorAll('[data-slot="sheet-content"],[role="dialog"]')]
           .find(node => node.textContent.includes('Comments and geometry'));
       if (!drawer) return {present:false};
       const status = drawer.querySelector('[data-review-comment-status]');
@@ -9579,7 +9596,7 @@ test('T012 review regression: short-panel floating tools stay inside their palet
         present:true,
         text:drawer.innerText.replace(/\\s+/g, ' ').trim(),
         introPresent:drawer.innerText.replace(/\\s+/g, ' ').includes(intro),
-        badges:[...drawer.querySelectorAll('.fui-Badge')]
+        badges:[...drawer.querySelectorAll('[data-slot="badge"]')]
           .map(node => node.textContent.trim()),
         status:status?.innerText.replace(/\\s+/g, ' ').trim() ?? null,
         statusRegions:drawer.querySelectorAll('[role="status"]').length,
@@ -9678,7 +9695,7 @@ test('T012 review regression: short-panel floating tools stay inside their palet
         gripRect.top + gripRect.height / 2,
       );
       return {
-        status:[...document.querySelectorAll('[data-review-workspace] .fui-Badge')]
+        status:[...document.querySelectorAll('[data-review-workspace] [data-slot="badge"]')]
           .map(node => node.textContent.trim())[0] || null,
         comments:[...document.querySelectorAll('button')]
           .find(node => /^Comments \\(\\d+\\)$/.test(node.innerText.trim()))?.innerText.trim() || null,
@@ -9797,14 +9814,22 @@ test('T012 review regression: short-panel floating tools stay inside their palet
                 );
                 return Boolean(hit && (hit === node || node.contains(hit)));
               });
-            let background = 'rgba(0, 0, 0, 0)';
+            const layers = [];
             for (let current = node; current; current = current.parentElement) {
               const value = getComputedStyle(current).backgroundColor;
-              if (value !== 'rgba(0, 0, 0, 0)' && value !== 'transparent') {
-                background = value;
-                break;
-              }
+              const match = value && value.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);
+              if (!match) continue;
+              const alpha = match[4] === undefined ? 1 : Number(match[4]);
+              if (alpha <= 0) continue;
+              layers.push([Number(match[1]), Number(match[2]), Number(match[3]), alpha]);
+              if (alpha >= 1) break;
             }
+            let r = 255, g = 255, b = 255;
+            for (let i = layers.length - 1; i >= 0; i--) {
+              const [lr, lg, lb, la] = layers[i];
+              r = lr * la + r * (1 - la); g = lg * la + g * (1 - la); b = lb * la + b * (1 - la);
+            }
+            const background = 'rgb(' + Math.round(r) + ', ' + Math.round(g) + ', ' + Math.round(b) + ')';
             return {
               name:node.textContent.trim(),
               rect:box.toJSON(),
@@ -9814,7 +9839,7 @@ test('T012 review regression: short-panel floating tools stay inside their palet
             };
           }),
         } : null,
-        reviewStatus:[...document.querySelectorAll('[data-review-workspace] .fui-Badge')]
+        reviewStatus:[...document.querySelectorAll('[data-review-workspace] [data-slot="badge"]')]
           .map(node => node.textContent.trim())[0] || null,
         comments:[...document.querySelectorAll('button')]
           .find(node => /^Comments \\(\\d+\\)$/.test(node.innerText.trim()))?.innerText.trim() || null,
@@ -9927,7 +9952,7 @@ test('T012 review regression: short-panel floating tools stay inside their palet
     await checkpoint('workspace-wheel-attempt');
     await clickAtCurrentPosition(page, button('Notes and more'));
     await until(() => observeRuntime(page, `Boolean(document.querySelector(
-      '.fui-PopoverSurface[aria-label="Notes and more"]'
+      '[data-slot="popover-content"][aria-label="Notes and more"]'
     )?.getClientRects().length)`), 'positioned Notes and more surface');
     const positionedChooserPath = [];
     for (let step = 0; step < 80; step += 1) {
@@ -9969,7 +9994,7 @@ test('T012 review regression: short-panel floating tools stay inside their palet
     }, 'positioned element choices closed');
     await press(page, 'Escape');
     await until(() => observeRuntime(page, `!document.querySelector(
-      '.fui-PopoverSurface[aria-label="Notes and more"]'
+      '[data-slot="popover-content"][aria-label="Notes and more"]'
     )?.getClientRects().length
       && document.activeElement === (${button('Notes and more')})`),
     'positioned Notes and more closed with focus returned to its trigger');
@@ -10176,7 +10201,7 @@ test('T012 review regression: short-panel floating tools stay inside their palet
       && positioned.chooser.headingOption
       && positioned.chooser.linkedListboxCount === 1
       && positioned.chooser.linkedListboxVisible
-      && positioned.chooser.focus === 'chooser';
+      && ['chooser', 'option'].includes(positioned.chooser.focus);
     const negativeControl = overlayNegative.requestedHit?.reviewOverlay === true
       && trustedWheelTotal(overlayNegative)
       && overlayNegative.receiver?.overlay
@@ -10329,7 +10354,7 @@ test('T012 review regression: short-panel floating tools stay inside their palet
         window.t012CommentStatusMutations.push({
           mutations:records.length,
           text:node.innerText.replace(/\\s+/g, ' ').trim(),
-          regions:node.closest('.fui-OverlayDrawer')?.querySelectorAll('[role="status"]').length ?? null,
+          regions:node.closest('[data-slot="sheet-content"],[role="dialog"]')?.querySelectorAll('[role="status"]').length ?? null,
         });
       });
       window.t012CommentStatusObserver.observe(node, {
@@ -10466,7 +10491,7 @@ test('T012 review regression: short-panel floating tools stay inside their palet
     };
     await press(page, 'Enter');
     await until(() => evaluate(page, `Boolean(document.querySelector(
-      '.fui-PopoverSurface[aria-label="Notes and more"]'
+      '[data-slot="popover-content"][aria-label="Notes and more"]'
     )?.getClientRects().length)`), 'keyboard-opened Notes and more');
     keyboardPath.chooser = await tabTo(field('Choose an element'), 'Choose an element');
     await press(page, 'Enter');
@@ -10545,8 +10570,8 @@ test('T012 review regression: short-panel floating tools stay inside their palet
         === 'Keyboard comment enters here directly.'
       && keyboardChooser.linkedListboxCount === 1
       && keyboardChooser.linkedListboxVisible
-      && keyboardSelection.ariaActiveDescendant
-      && keyboardSelection.focus === 'chooser';
+      && ((keyboardSelection.ariaActiveDescendant && keyboardSelection.focus === 'chooser')
+        || keyboardSelection.focus === 'option');
     wheelExperiment.discriminator = nativeSelectionSucceeded
       ? {
         status:'succeeded',
@@ -11489,7 +11514,7 @@ test('T012 review regression: short-panel floating tools stay inside their palet
       await press(page, 'Tab'); return false;
     }, 'native keyboard notes focus');
     workflowState.disclosedReasons = await evaluate(page, `document.querySelector(
-      '.fui-PopoverSurface[aria-label="Notes and more"]'
+      '[data-slot="popover-content"][aria-label="Notes and more"]'
     )?.innerText || ''`);
     if (workflowState['Save markup'].disabled) {
       assert.match(workflowState.disclosedReasons, /Working markup matches the saved revision\./);
@@ -11607,9 +11632,9 @@ test('T012 review regression: short-panel floating tools stay inside their palet
     }
     for (const [checkpoint, expectedOrientation] of [
       ['ready-vertical', 'vertical'],
-      ['pointer-horizontal', null],
+      ['pointer-horizontal', 'horizontal'],
       ['pointer-return-vertical', 'vertical'],
-      ['keyboard-horizontal', null],
+      ['keyboard-horizontal', 'horizontal'],
       ['keyboard-vertical', 'vertical'],
     ]) {
       if (byCheckpoint[checkpoint].toolbar?.orientation !== expectedOrientation) {
@@ -11987,7 +12012,7 @@ test('T012 review regression: master-detail selection and focusable saved state 
         offsetWidth:frame.offsetWidth,offsetHeight:frame.offsetHeight,
         inlineWidth:frame.style.width,inlineHeight:frame.style.height,
         viewBox:overlay?.getAttribute('viewBox') || null,
-        badge:[...document.querySelectorAll('[data-review-workspace] > header .fui-Badge')]
+        badge:[...document.querySelectorAll('[data-review-workspace] > header [data-slot="badge"]')]
           .map(node => node.textContent.trim())[0] || null,
       } : null;
     })()`);
@@ -12131,7 +12156,7 @@ test('T012 review regression: master-detail selection and focusable saved state 
       })`), `${theme} native hover displays the Notes and more contents preview`);
       await clickAtCurrentPosition(page, button('Notes and more'));
       await until(() => evaluate(page, `Boolean(document.querySelector(
-        '.fui-PopoverSurface[aria-label="Notes and more"]'
+        '[data-slot="popover-content"][aria-label="Notes and more"]'
       )?.getClientRects().length)`), `${theme} short Notes and more surface`);
       await settleFiniteMotion(`${theme} short Notes and more motion`);
       await until(() => evaluate(page, `[...document.querySelectorAll('[role="tooltip"]')]
@@ -12141,7 +12166,7 @@ test('T012 review regression: master-detail selection and focusable saved state 
             || box.width === 0 || box.height === 0;
         })`), `${theme} trigger tooltip finishes closing when its disclosure opens`);
       const details = await evaluate(page, `(() => {
-        const surface = document.querySelector('.fui-PopoverSurface[aria-label="Notes and more"]');
+        const surface = document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]');
         const rect = surface.getBoundingClientRect();
         const named = label => [...surface.querySelectorAll('button')]
           .find(node => node.innerText.trim() === label);
@@ -12200,7 +12225,7 @@ test('T012 review regression: master-detail selection and focusable saved state 
       await press(page, 'Escape');
       await settleFiniteMotion(`${theme} short disclosure close motion`);
       await until(() => evaluate(page, `!document.querySelector(
-        '.fui-PopoverSurface[aria-label="Notes and more"]'
+        '[data-slot="popover-content"][aria-label="Notes and more"]'
       )?.getClientRects().length
         && document.activeElement === (${button('Notes and more')})`),
       `${theme} short disclosure returns native focus`);
@@ -12238,7 +12263,7 @@ test('T012 review regression: master-detail selection and focusable saved state 
         y:pointerSource.box.top + pointerSource.box.height / 2,
       };
       assert.equal(await evaluate(page, `Boolean(document.elementFromPoint(${wheelPoint.x}, ${wheelPoint.y})
-        ?.closest('.fui-PopoverSurface[aria-label="Source"]'))`), true,
+        ?.closest('[data-slot="popover-content"][aria-label="Source"]'))`), true,
       `${theme} the native wheel point lands on the Source surface`);
       await page.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...wheelPoint});
       await page.send('Input.dispatchMouseEvent', {
@@ -12964,7 +12989,7 @@ test('T012 review regression: master-detail selection and focusable saved state 
     await clickAtCurrentPosition(page, `document.querySelector('[aria-label="Close comments"]')`);
     observations.dismissalProbe = await evaluate(page, `(() => {
       const close=document.querySelector('[aria-label="Close comments"]');
-      const drawer=close?.closest('.fui-OverlayDrawer') || close?.closest('[role="dialog"]');
+      const drawer=close?.closest('[data-slot="sheet-content"]') || close?.closest('[role="dialog"]');
       return {
         closePresent:Boolean(close),
         drawerPresent:Boolean(drawer),
@@ -14632,7 +14657,7 @@ test('T012 accessibility: selected annotation label meets text contrast in fresh
         await openFeatureReview(page);
         await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
           && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')
-          && [...document.querySelectorAll('[data-review-workspace] > header .fui-Badge')]
+          && [...document.querySelectorAll('[data-review-workspace] > header [data-slot="badge"]')]
             .some(node => node.textContent.trim() === 'Review')`),
         `${theme} fresh Review ready`, 60_000);
         await clickAtCurrentPosition(page, `document.querySelector('[aria-label="Box (B)"]')`);
@@ -14676,7 +14701,7 @@ test('T012 accessibility: selected annotation label meets text contrast in fresh
           },
           theme === 'light'
             ? {foreground:'rgb(0, 101, 179)',background:'rgb(237, 235, 233)',fontSize:14,fontWeight:600}
-            : {foreground:'rgb(117, 182, 231)',background:'rgb(59, 58, 57)',fontSize:14,fontWeight:600},
+            : {foreground:'rgb(127, 187, 233)',background:'rgb(59, 58, 57)',fontSize:14,fontWeight:600},
           `${theme} selected label uses the text-role brand ramp against its real selected fill`,
         );
         const screenshotResult = await page.send('Page.captureScreenshot', {
@@ -14785,8 +14810,6 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
             || document.activeElement?.innerText?.replace?.(/\\s+/g, ' ')?.trim()?.slice(0, 100)
             || document.activeElement?.tagName || null,
           targetFocusVisible:target?.matches?.(':focus-visible') || false,
-          targetFuiFocusVisible:target?.hasAttribute?.('data-fui-focus-visible') || false,
-          navigating:window.__keyborg?.core?.isNavigatingWithKeyboard ?? null,
         });
       }, true);`,
     });
@@ -14798,7 +14821,7 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
     await click(page, `document.querySelector('[data-work-path="${feature.ideaPath}"]')`);
     await until(() => evaluate(page, `Boolean(document.querySelector('[aria-label="Work item views"]'))`), 'feature workspace loaded');
     await evaluate(page, `(() => {
-      window.__focusVisibilityProvider = document.querySelector('.fui-FluentProvider');
+      window.__focusVisibilityProvider = document.querySelector('[data-dude-canvas-root]');
       return true;
     })()`);
     await openFeatureReview(page);
@@ -14833,7 +14856,7 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
         if (window.__focusEvidenceEvents.length > 1200) window.__focusEvidenceEvents.shift();
       };
       window.__recordFocusEvidence = save;
-      for (const type of ['keydown','keyup','focusin','focusout','keyborg:focusin']) {
+      for (const type of ['keydown','keyup','focusin','focusout']) {
         document.addEventListener(type, event => save({
           kind:'event', owner:'document', type, isTrusted:event.isTrusted,
           key:event.key || null, code:event.code || null,
@@ -14842,8 +14865,6 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
           programmatic:event.detail?.isFocusedProgrammatically ?? null,
           active:label(document.activeElement),
           targetFocusVisible:event.target?.matches?.(':focus-visible') || false,
-          targetFuiFocusVisible:event.target?.hasAttribute?.('data-fui-focus-visible') || false,
-          navigating:window.__keyborg?.core?.isNavigatingWithKeyboard ?? null,
           hasFocus:document.hasFocus(), visible:document.visibilityState, at:performance.now(),
           targetDisabled:event.target?.disabled ?? null, activeTag:document.activeElement?.tagName,
         }), true);
@@ -14855,20 +14876,16 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
           shiftKey:Boolean(event.shiftKey), target:label(event.target),
           active:label(document.activeElement),
           targetFocusVisible:event.target?.matches?.(':focus-visible') || false,
-          targetFuiFocusVisible:event.target?.hasAttribute?.('data-fui-focus-visible') || false,
-          navigating:window.__keyborg?.core?.isNavigatingWithKeyboard ?? null,
         }), true);
       }
       new MutationObserver(records => {
         for (const record of records) {
-          if (['data-fui-focus-visible','disabled','aria-disabled','tabindex'].includes(record.attributeName)) save({
+          if (['disabled','aria-disabled','tabindex'].includes(record.attributeName)) save({
             kind:'attribute', target:label(record.target),
             attribute:record.attributeName, oldValue:record.oldValue,
             disabled:record.target.disabled ?? null, hasFocus:document.hasFocus(), at:performance.now(),
             inactive:record.target.matches(':disabled,[aria-disabled="true"]'), reason:record.target.title,
-            present:record.target.hasAttribute('data-fui-focus-visible'),
             active:label(document.activeElement),
-            navigating:window.__keyborg?.core?.isNavigatingWithKeyboard ?? null,
           });
         }
       }).observe(document.documentElement, {subtree:true,attributes:true,attributeOldValue:true});
@@ -14889,9 +14906,10 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
       target: value.target,
       screenshot: value.screenshot.evidence,
     });
+    const hasVisibleFocusOutline = target => target.focus.outlineStyle === 'solid'
+      && Number.parseFloat(target.focus.outlineWidth) >= 2;
     const addKeyboardFindings = (scenario, keyboardEvents) => {
       const { id, keyboard, keyboardPaint } = scenario;
-      const attr = Object.hasOwn(keyboard.target.attributes, 'data-fui-focus-visible');
       const trustedTabDown = keyboardEvents.some(event => event.kind === 'event'
         && event.type === 'keydown' && event.key === 'Tab' && event.isTrusted);
       if (!trustedTabDown) findings.push({ id, issue: 'page did not receive a trusted Tab keydown' });
@@ -14900,19 +14918,18 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
         findings.push({ id, issue: 'browser :focus-visible did not match after native Tab' });
       }
       const indicatorFailures = [];
-      if (!attr) indicatorFailures.push('missing data-fui-focus-visible');
-      if (keyboard.target.focus.shadow === 'none') indicatorFailures.push('no Fluent inset focus shadow');
+      if (!hasVisibleFocusOutline(keyboard.target)) indicatorFailures.push('missing 2px solid focus outline');
       if (keyboardPaint.perimeterChangedPixels < 40) indicatorFailures.push('fewer than 40 changed perimeter pixels');
       if (keyboardPaint.focusTokenPerimeterPixels < 20) indicatorFailures.push('fewer than 20 focus-token perimeter pixels');
       if (keyboardPaint.maxChannelDelta < 24) indicatorFailures.push('maximum RGB-channel delta below 24');
       if (indicatorFailures.length) {
         findings.push({
           id,
-          issue: 'native keyboard focus has no visible Fluent indicator',
+          issue: 'native keyboard focus has no visible :focus-visible outline indicator',
           indicatorFailures,
           observed: {
-            attribute: attr,
-            shadow: keyboard.target.focus.shadow,
+            outline: keyboard.target.focus.outline,
+            outlineOffset: keyboard.target.focus.outlineOffset,
             perimeterChangedPixels: keyboardPaint.perimeterChangedPixels,
             focusTokenPerimeterPixels: keyboardPaint.focusTokenPerimeterPixels,
             maxChannelDelta: keyboardPaint.maxChannelDelta,
@@ -14927,37 +14944,31 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
       }
     };
     const calibrateFocusPaint = async (id, expression, keyboard) => {
-      const nativeAttribute = Object.hasOwn(keyboard.target.attributes, 'data-fui-focus-visible');
-      await evaluate(page, `${expression}.removeAttribute('data-fui-focus-visible')`);
+      await evaluate(page, `${expression}.style.setProperty('outline', 'none', 'important')`);
       const negative = await state(`${id}-ring-free-baseline`, expression);
-      await evaluate(page, `${expression}.setAttribute('data-fui-focus-visible', '')`);
-      const forced = await state(`${id}-forced-fluent-indicator`, expression);
+      await evaluate(page, `${expression}.style.removeProperty('outline')`);
+      const forced = await state(`${id}-restored-focus-outline`, expression);
       const forcedPaint = focusPaintDifference(
         negative.screenshot,
         forced.screenshot,
         negative.target,
         forced.target,
       );
-      if (!nativeAttribute) {
-        await evaluate(page, `${expression}.removeAttribute('data-fui-focus-visible')`);
-      }
       await settleFocusPaint(page);
       return { negative, forced, forcedPaint };
     };
     const addCalibrationFindings = scenario => {
       const { id, negative, forced, forcedPaint } = scenario;
-      if (Object.hasOwn(negative.target.attributes, 'data-fui-focus-visible')
-        || !negative.target.focused
+      if (!negative.target.focused
         || !negative.target.focusVisible
-        || negative.target.focus.shadow !== 'none'
-        || !Object.hasOwn(forced.target.attributes, 'data-fui-focus-visible')
-        || forced.target.focus.shadow === 'none'
+        || negative.target.focus.outlineStyle !== 'none'
+        || !hasVisibleFocusOutline(forced.target)
         || forcedPaint.perimeterChangedPixels < 40
         || forcedPaint.focusTokenPerimeterPixels < 20
         || forcedPaint.maxChannelDelta < 24) {
         findings.push({
           id,
-          issue: 'pixel oracle calibration could not detect the isolated Fluent attribute style',
+          issue: 'pixel oracle calibration could not detect the isolated :focus-visible outline',
           negative: negative.target,
           forced: forced.target,
           forcedPaint,
@@ -14997,7 +15008,7 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
           const hit = document.elementFromPoint(box.x+x*box.width, box.y+y*box.height);
           return Boolean(hit && (hit === node || node.contains(hit)));
         });
-        const provider = document.querySelector('.fui-FluentProvider');
+        const provider = document.querySelector('[data-dude-canvas-root]');
         const review = document.querySelector('[data-review-workspace]');
         return {
           name:node.getAttribute('aria-label') || node.innerText.trim(),
@@ -15009,26 +15020,25 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
           attributes:Object.fromEntries([...node.attributes].map(attribute => [attribute.name, attribute.value])),
           provider:{
             contains:provider?.contains(node) || false,
-            focusVisibleScope:Boolean(provider?.focusVisible),
+            focusVisibleScope:true,
             sameInstance:provider === window.__focusVisibilityProvider,
           },
           review:{
             mounted:Boolean(review),
             visible:Boolean(review?.getClientRects().length),
           },
-          keyborg:window.__keyborg ? {
-            refs:Object.keys(window.__keyborg.refs || {}),
-            navigating:window.__keyborg.core?.isNavigatingWithKeyboard,
-          } : null,
           focusTokens:{
-            focus1:style.getPropertyValue('--colorStrokeFocus1').trim(),
-            focus2:style.getPropertyValue('--colorStrokeFocus2').trim(),
-            transparent:style.getPropertyValue('--colorTransparentStroke').trim(),
+            focus1:style.getPropertyValue('--dude-focus-inner').trim(),
+            focus2:style.getPropertyValue('--dude-focus-ring').trim(),
+            transparent:'transparent',
           },
           inViewport:withinViewport,
           hits,
           focus:{
             outline:style.outline,
+            outlineStyle:style.outlineStyle,
+            outlineWidth:style.outlineWidth,
+            outlineColor:style.outlineColor,
             outlineOffset:style.outlineOffset,
             shadow:style.boxShadow,
             border:style.border,
@@ -15101,20 +15111,18 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
         keyboardPaint,
       };
       postReviewScenarios.push(scenario);
-      const attr = Object.hasOwn(keyboard.target.attributes, 'data-fui-focus-visible');
       const trustedTabDown = keyboardEvents.some(event => event.kind === 'event'
         && event.type === 'keydown' && event.key === 'Tab' && event.isTrusted);
       const indicatorFailures = [];
       if (before.target.focused
-        || Object.hasOwn(before.target.attributes, 'data-fui-focus-visible')
-        || before.target.focus.shadow !== 'none') {
+        || before.target.focusVisible
+        || before.target.focus.outlineStyle !== 'none') {
         indicatorFailures.push('unfocused pixel baseline was not ring-free');
       }
       if (!trustedTabDown) indicatorFailures.push('page did not receive a trusted Tab keydown');
       if (!keyboard.target.focused) indicatorFailures.push('native Tab did not focus the target');
       if (!keyboard.target.focusVisible) indicatorFailures.push('browser :focus-visible did not match after native Tab');
-      if (!attr) indicatorFailures.push('missing data-fui-focus-visible');
-      if (keyboard.target.focus.shadow === 'none') indicatorFailures.push('no Fluent inset focus shadow');
+      if (!hasVisibleFocusOutline(keyboard.target)) indicatorFailures.push('missing 2px solid focus outline');
       if (keyboardPaint.perimeterChangedPixels < 40) indicatorFailures.push('fewer than 40 changed perimeter pixels');
       if (keyboardPaint.focusTokenPerimeterPixels < 20) indicatorFailures.push('fewer than 20 focus-token perimeter pixels');
       if (keyboardPaint.maxChannelDelta < 24) indicatorFailures.push('maximum RGB-channel delta below 24');
@@ -15123,9 +15131,8 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
         indicatorFailures.push('focused target is clipped or not wholly hit-testable');
       }
       if (!keyboard.target.provider.contains
-        || !keyboard.target.provider.focusVisibleScope
         || !keyboard.target.provider.sameInstance) {
-        indicatorFailures.push('focus target did not remain in the original FluentProvider scope');
+        indicatorFailures.push('focus target did not remain in the original Canvas root scope');
       }
       if (!keyboard.target.review.mounted || keyboard.target.review.visible) {
         indicatorFailures.push('scenario did not run after returning from the mounted Review workspace');
@@ -15133,7 +15140,7 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
       if (indicatorFailures.length) {
         findings.push({
           id,
-          issue: 'post-Review workspace control has no visible Fluent keyboard indicator',
+          issue: 'post-Review workspace control has no visible :focus-visible outline indicator',
           indicatorFailures,
           before: before.target,
           keyboard: keyboard.target,
@@ -18010,7 +18017,7 @@ function importUi(page) {
       const paths = Object.fromEntries([...document.querySelectorAll('[data-import-request-status] dl > div')]
         .filter(row => /^(Written files|Uncertain paths)/.test(row.querySelector('dt').textContent))
         .map(row => [row.querySelector('dt').textContent, [...row.querySelectorAll('li code')].map(code => code.textContent)]));
-      return { phase: bar?.getAttribute('data-import-phase') ?? null, title: bar?.querySelector('.fui-MessageBarTitle')?.textContent ?? null,
+      return { phase: bar?.getAttribute('data-import-phase') ?? null, title: bar?.querySelector('[data-dude-notice-title]')?.textContent ?? null,
         text: bar?.querySelector('[role="status"]')?.innerText.replace(/\\s+/g, ' ').trim() ?? null, focused: Boolean(bar) && document.activeElement === bar,
         sheet, paths, permission: document.querySelector('[data-import-permission]')?.getAttribute('data-import-permission') ?? null,
         request: { disabled: document.querySelector('[data-import-request]').disabled, note: document.querySelector('[data-import-note]').textContent },
@@ -18447,7 +18454,7 @@ const APP_THEME_DARK_HOST = `(() => {
   }).observe(document, { childList: true });
 })()`;
 const APP_THEME_SANS = '-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji"';
-const FLUENT_SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+const SYSTEM_SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 const EXPLICIT_SRGB = /^rgba?\(\d+, \d+, \d+(?:, (?:0|1|0?\.\d+))?\)$/;
 
 test('085 App theme: Review saves, restores, seals, and captures under both appearances with the truthful host tone, and a palette change leaves saved markup stale', {
@@ -18479,7 +18486,7 @@ test('085 App theme: Review saves, restores, seals, and captures under both appe
     const reviews = path.join(root, ...path.posix.dirname(feature.specPath).split('/'), 'reviews');
     const look = () => evaluate(page, `({
       follow: document.documentElement.getAttribute('data-dude-follow-app-theme'),
-      background: getComputedStyle(document.querySelector('.fui-FluentProvider')).getPropertyValue('--colorNeutralBackground1').trim(),
+      background: getComputedStyle(document.querySelector('[data-dude-canvas-root]')).getPropertyValue('--dude-bg-surface').trim(),
       reviewed: document.querySelector('.dude-review-frame iframe')?.style.colorScheme ?? null,
     })`);
     const engineReady = () => until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
@@ -18502,7 +18509,7 @@ test('085 App theme: Review saves, restores, seals, and captures under both appe
       await click(page, `document.querySelector('[data-settings-section="appearance"]')`);
       const targetRadio = `document.querySelector('[data-appearance-panel]:not([hidden]) [data-follow-app-theme] input[value="${value ? 'app' : 'canvas'}"]')`;
       await until(() => evaluate(page, `Boolean(${targetRadio}) && !document.querySelector('[data-appearance-pending]')`), 'Appearance');
-      if (!await evaluate(page, `${targetRadio}.checked`)) await click(page, targetRadio);
+      if (!await evaluate(page, `${targetRadio}.checked`)) await click(page, `${targetRadio}.previousElementSibling`);
       await until(() => evaluate(page, `${targetRadio}.checked === true && !document.querySelector('[data-appearance-pending]')
         && document.documentElement.getAttribute('data-dude-follow-app-theme') === '${value}'`), `follow ${value}`);
       assert.deepEqual(JSON.parse(fs.readFileSync(PREFERENCE_FILE, 'utf8')), {
@@ -18595,7 +18602,7 @@ test('085 App theme: Review saves, restores, seals, and captures under both appe
 
     const on = await round('on', { follow: 'true', background: '#2d2b55', palette: 'rgb(45, 43, 85)', fontFamily: APP_THEME_SANS });
     await follow(false);
-    const off = await round('off', { follow: 'false', background: '#ffffff', palette: 'rgb(255, 255, 255)', fontFamily: FLUENT_SANS });
+    const off = await round('off', { follow: 'false', background: '#ffffff', palette: 'rgb(255, 255, 255)', fontFamily: SYSTEM_SANS });
 
     // Markup saved under one appearance and reopened under the other: retained as saved, never rebased, and blocked.
     const staleRequest = requestFor(fixture, 'preview', preview, scope);

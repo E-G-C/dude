@@ -1,20 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
-import { webDarkTheme, webLightTheme } from '@fluentui/react-components';
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 
 const DARK_APPEARANCE_QUERY = '(prefers-color-scheme: dark)';
-
-function accessibleInteractiveTheme(theme) {
-  return Object.freeze({
-    ...theme,
-    colorNeutralStroke1: theme.colorNeutralStrokeAccessible,
-    colorNeutralStroke1Hover: theme.colorNeutralStrokeAccessibleHover,
-    colorNeutralStroke1Pressed: theme.colorNeutralStrokeAccessiblePressed,
-    colorNeutralStroke1Selected: theme.colorNeutralStrokeAccessibleSelected,
-  });
-}
-
-export const lightTheme = accessibleInteractiveTheme(webLightTheme);
-export const darkTheme = accessibleInteractiveTheme(webDarkTheme);
 
 /* ------------------------------------------------------------------ The saved choices */
 
@@ -404,175 +390,6 @@ function colorReader() {
   };
 }
 
-const SIZE_STEPS = Object.freeze(['Base100', 'Base200', 'Base300', 'Base400', 'Base500', 'Base600',
-  'Hero700', 'Hero800', 'Hero900', 'Hero1000']);
-
-/**
- * The host-adapted Fluent theme for the host tone. Each documented value maps
- * only onto its own Fluent roles: as is, as `var(<documented>, <each token's
- * Fluent value>)`; as a `color-mix()` of the supplied values a derived state
- * starts from; and as a computed color where a pairing with a supplied color
- * would miss its WCAG minimum against the surfaces the role actually sits on.
- * A role whose value is missing or unusable, or a derived state missing one
- * of its seeds, keeps each of its tokens' default values (089: Clearline for
- * the host tone, Canvas's default appearance), so a host that supplies only
- * type changes no color, and one that supplies only colors changes no type.
- * Spacing, radii, strokes, motion, and component geometry stay the default's.
- */
-function followTheme({ hostTone, values }) {
-  const base = appearanceTheme('clearline', hostTone);
-  const reader = colorReader();
-  try {
-    const mixes = CSS.supports('color', 'color-mix(in srgb, red, blue)');
-    const own = token => over(reader.color(base[token]) ?? [0, 0, 0, 1], WHITE);
-    // A role is the color one or more Fluent tokens take. A supplied role paints every one of its tokens with
-    // its one color; any other leaves each token its own Fluent value. `color(token)` is what a token paints.
-    const fluent = tokens => ({ tokens, supplied: false, css: token => base[token], color: own });
-    const supplied = (tokens, color, css) => ({ tokens, supplied: true, css, color: () => color });
-    const fixed = (tokens, color) => supplied(tokens, color, () => hex(color));
-    const main = role => role.color(role.tokens[0]);
-    /** A documented color, a reference with each token's Fluent value as its fallback. A translucent one is composited on `under` once. */
-    const documented = (key, tokens, under = null) => {
-      const color = reader.color(values[key]);
-      if (!color || color[3] === 0) return fluent(tokens);
-      if (color[3] >= 1) return supplied(tokens, color.slice(0, 3), token => `var(${HOST[key]}, ${base[token]})`);
-      return under ? fixed(tokens, over(color, under)) : fluent(tokens);
-    };
-    /** A derived state: `percent` of `to` mixed into `from` when both are supplied, else each token's own Fluent state. */
-    const mixed = (tokens, from, to, percent) => (mixes && from.supplied && to.supplied
-      ? supplied(tokens, mix(main(from), main(to), percent / 100),
-        token => `color-mix(in srgb, ${from.css(token)}, ${to.css(token)} ${percent}%)`)
-      : fluent(tokens));
-    /** Every color the roles paint, each marked with whether a supplied value set it. */
-    const painted = (...roles) => roles.flatMap(role => role.tokens.map(token => ({ color: role.color(token), supplied: role.supplied })));
-    /**
-     * `role`, with a computed replacement wherever it misses `min` on `surfaces`. Only a pairing that
-     * involves a supplied color is judged: two Fluent values keep the pairing Fluent designed, and a
-     * Fluent token judged against a supplied surface is replaced on its own.
-     */
-    const enforce = (role, surfaces, min, toward = null) => {
-      if (role.supplied) {
-        const replacement = replacementFor(main(role), surfaces.map(surface => surface.color), min, toward);
-        return replacement ? fixed(role.tokens, replacement) : role;
-      }
-      const against = surfaces.filter(surface => surface.supplied).map(surface => surface.color);
-      if (!against.length) return role;
-      const replaced = new Map(role.tokens.map(token => [token, replacementFor(role.color(token), against, min, toward)]));
-      return { ...role, replaced: token => Boolean(replaced.get(token)),
-        css: token => (replaced.get(token) ? hex(replaced.get(token)) : role.css(token)), color: token => replaced.get(token) ?? role.color(token) };
-    };
-    /** The first role that reaches `min` on every fill for each of its tokens. */
-    const pairedOn = (fills, min, candidates) => candidates.find(role => role.tokens.every(token => worst(role.color(token), fills) >= min + SPARE));
-    /** A supplied role's color for other tokens, keeping its reference and their own fallbacks. */
-    const as = (tokens, role) => supplied(tokens, main(role), role.css);
-
-    const page = documented('background', ['colorNeutralBackground1', 'colorNeutralBackground2', 'colorNeutralCardBackground']);
-    const text = documented('text', ['colorNeutralForeground1', 'colorNeutralForeground1Hover', 'colorNeutralForeground1Pressed',
-      'colorNeutralForeground1Selected', 'colorNeutralForeground2Hover', 'colorNeutralForeground2Pressed',
-      'colorNeutralForeground2Selected', 'colorNeutralForeground3Hover', 'colorNeutralForeground3Pressed',
-      'colorNeutralForeground3Selected'], main(page));
-    const surface = (tokens, percent) => mixed(tokens, page, text, percent);
-    const hover = surface(['colorNeutralBackground1Hover', 'colorNeutralBackground2Hover', 'colorSubtleBackgroundHover'], 6);
-    const pressed = surface(['colorNeutralBackground1Pressed', 'colorNeutralBackground2Pressed', 'colorSubtleBackgroundPressed'], 10);
-    const selected = surface(['colorNeutralBackground1Selected', 'colorNeutralBackground2Selected', 'colorSubtleBackgroundSelected'], 12);
-    const inset3 = surface(['colorNeutralBackground3'], 4), inset4 = surface(['colorNeutralBackground4'], 6);
-    const neutral = painted(page, hover, pressed, selected, inset3, inset4);
-    const status = painted(fluent(['colorStatusSuccessBackground1', 'colorStatusWarningBackground1', 'colorStatusDangerBackground1']));
-
-    const foreground = enforce(text, [...neutral, ...status], TEXT);
-    const strong = main(foreground);
-    const muted = enforce(documented('muted', ['colorNeutralForeground2', 'colorNeutralForeground3', 'colorNeutralForeground4'], main(page)),
-      neutral, TEXT, strong);
-    // Control borders take the muted text color, as Fluent pairs its accessible stroke with its muted text.
-    const stroke = enforce(documented('muted', ['colorNeutralStroke1', 'colorNeutralStroke1Selected', 'colorNeutralStroke4',
-      'colorNeutralStroke4Selected', 'colorNeutralStrokeAccessible', 'colorNeutralStrokeAccessibleSelected'], main(page)), neutral, BOUNDARY, strong);
-    const strokeHover = enforce(mixed(['colorNeutralStroke1Hover', 'colorNeutralStroke4Hover', 'colorNeutralStrokeAccessibleHover'],
-      stroke, foreground, 15), neutral, BOUNDARY, strong);
-    const strokePressed = enforce(mixed(['colorNeutralStroke1Pressed', 'colorNeutralStroke4Pressed', 'colorNeutralStrokeAccessiblePressed'],
-      stroke, foreground, 30), neutral, BOUNDARY, strong);
-    const accent = tokens => documented('accent', tokens, main(page));
-    const focus = enforce(accent(['colorStrokeFocus2', 'colorBrandStroke1', 'colorCompoundBrandStroke']), neutral, BOUNDARY);
-    const tint = mixed(['colorBrandBackground2'], page, accent(['colorBrandBackground2']), 15);
-    const tinted = [...neutral, ...painted(tint)];
-    const brandText = enforce(accent(['colorBrandForeground1', 'colorBrandForeground2', 'colorBrandForegroundLink',
-      'colorBrandForegroundLinkSelected', 'colorCompoundBrandForeground1', 'colorNeutralForeground2BrandHover',
-      'colorNeutralForeground2BrandSelected']), tinted, TEXT);
-    const brandTextHover = enforce(mixed(['colorBrandForeground2Hover', 'colorBrandForegroundLinkHover', 'colorCompoundBrandForeground1Hover'],
-      brandText, foreground, 15), tinted, TEXT);
-    const brandTextPressed = enforce(mixed(['colorBrandForeground2Pressed', 'colorBrandForegroundLinkPressed',
-      'colorCompoundBrandForeground1Pressed', 'colorNeutralForeground2BrandPressed'], brandText, foreground, 30), tinted, TEXT);
-    const fill = enforce(accent(['colorBrandBackground', 'colorCompoundBrandBackground']), painted(page, hover, inset3), BOUNDARY);
-    const fillHover = mixed(['colorBrandBackgroundHover', 'colorBrandBackgroundSelected', 'colorCompoundBrandBackgroundHover'],
-      fill, foreground, 10);
-    const fillPressed = mixed(['colorBrandBackgroundPressed', 'colorCompoundBrandBackgroundPressed'], fill, foreground, 20);
-    const fills = painted(fill, fillHover, fillPressed).map(surface => surface.color);
-    // Text and the checked switch thumb on the app's accent fills: --color-white only where it passes on
-    // every fill, else a supplied neutral or black or white that does. Fluent's own fills keep Fluent's pairs.
-    const neutrals = tokens => [page, foreground].filter(role => role.supplied).map(role => as(tokens, role));
-    const onBrand = ['colorNeutralForegroundOnBrand', 'colorNeutralForegroundInverted'];
-    const onFill = !fill.supplied ? fluent(onBrand) : pairedOn(fills, TEXT,
-      [documented('white', onBrand, main(page)), ...neutrals(onBrand), fixed(onBrand, BLACK), fixed(onBrand, WHITE)]) ?? fixed(onBrand, BLACK);
-    const innerFocus = !fill.supplied ? fluent(['colorStrokeFocus1']) : pairedOn(fills, BOUNDARY,
-      [...neutrals(['colorStrokeFocus1']), fluent(['colorStrokeFocus1']), fixed(['colorStrokeFocus1'], BLACK),
-        fixed(['colorStrokeFocus1'], WHITE)]) ?? fluent(['colorStrokeFocus1']);
-    const focusHover = enforce(mixed(['colorCompoundBrandStrokeHover'], focus, foreground, 15), neutral, BOUNDARY);
-    const focusPressed = enforce(mixed(['colorCompoundBrandStrokePressed'], focus, foreground, 30), neutral, BOUNDARY);
-    // Fluent's tone-matched status hues stay; only exposed text, borders, and icons are strengthened.
-    const red = enforce(fluent(['colorPaletteRedForeground1', 'colorStatusDangerForeground1']), neutral, TEXT);
-    const redBorder = enforce(fluent(['colorPaletteRedBorder2']), neutral, BOUNDARY);
-    const warningIcon = enforce(fluent(['colorStatusWarningForeground3']),
-      [...neutral, ...painted(fluent(['colorStatusWarningBackground1']))], BOUNDARY);
-    const warningGlyph = enforce(fluent(['colorStatusWarningForeground1']), neutral, TEXT);
-    const successGlyph = enforce(fluent(['colorStatusSuccessForeground1']), neutral, TEXT);
-
-    const theme = {};
-    for (const role of [page, hover, pressed, selected, inset3, inset4, surface(['colorNeutralBackground5'], 8),
-      surface(['colorNeutralBackground6'], 10), surface(['colorNeutralBackgroundDisabled'], 5), foreground, muted,
-      surface(['colorNeutralForegroundDisabled'], 38), onFill, stroke, strokeHover, strokePressed, surface(['colorNeutralStrokeDisabled'], 18),
-      focus, innerFocus, focusHover, focusPressed, mixed(['colorBrandStroke2'], page, accent(['colorBrandStroke2']), 40), brandText,
-      brandTextHover, brandTextPressed, fill, fillHover, fillPressed, tint, red, redBorder, warningIcon, warningGlyph, successGlyph]) {
-      for (const token of role.tokens) if (role.supplied || role.replaced?.(token)) theme[token] = role.css(token);
-    }
-    // The supplied border is decorative only: faint rules, never an essential control boundary.
-    if (reader.color(values.border)?.[3] > 0) {
-      for (const token of ['colorNeutralStroke2', 'colorNeutralStroke3', 'colorNeutralStrokeSubtle']) {
-        theme[token] = `var(${HOST.border}, ${base[token]})`;
-      }
-    }
-    // The rail, table header, and pager share the app's page background, so its faint rules separate them.
-    if (page.supplied) theme['dude-separator-style'] = 'solid';
-
-    // Type: families and semibold as supplied; Base300 from the body size, and
-    // every other size and line height by its Fluent ratio to Base300. Line
-    // heights are lengths, since layout adds them in height calculations.
-    if (CSS.supports('font-family', values.sans)) {
-      theme.fontFamilyBase = `var(${HOST.sans}, ${base.fontFamilyBase})`;
-      theme.fontFamilyNumeric = `var(${HOST.sans}, ${base.fontFamilyNumeric})`;
-    }
-    if (CSS.supports('font-family', values.mono)) theme.fontFamilyMonospace = `var(${HOST.mono}, ${base.fontFamilyMonospace})`;
-    if (CSS.supports('font-weight', values.semibold)) theme.fontWeightSemibold = `var(${HOST.semibold}, ${base.fontWeightSemibold})`;
-    // Page titles take the display face at Dude's own title sizes.
-    if (CSS.supports('font-family', values.display)) {
-      theme['dude-font-display'] = `var(${HOST.display}, ${theme.fontFamilyBase ?? base.fontFamilyBase})`;
-    }
-    // Inline code keeps the supplied size's relative meaning: a share of the surrounding text.
-    if (/^\d*\.?\d+em$/.test(values.code)) theme['dude-code-inline'] = `var(${HOST.code}, var(--fontSizeBase200))`;
-    const fluentBody = parseFloat(base.fontSizeBase300), fluentLine = parseFloat(base.lineHeightBase300);
-    const body = reader.fontSize(values.body);
-    const line = reader.lineHeight(values.leading, body ?? fluentBody);
-    if (body || line) {
-      const scale = (body ?? fluentBody) / fluentBody, lineScale = (line ?? fluentLine * scale) / fluentLine;
-      for (const step of SIZE_STEPS) {
-        theme[`fontSize${step}`] = `${round2(parseFloat(base[`fontSize${step}`]) * scale)}px`;
-        theme[`lineHeight${step}`] = `${round2(parseFloat(base[`lineHeight${step}`]) * lineScale)}px`;
-      }
-    }
-    return Object.freeze({ ...base, ...theme });
-  } finally {
-    reader.close();
-  }
-}
-
 /* ------------------------------------------------------------- The baked Canvas themes */
 
 // Clearline (default), Dude, and Strata, light and dark: validated copies of
@@ -687,154 +504,367 @@ export function fontStacks(themeId, fontSource) {
   return fontSource === 'theme' ? BAKED_THEMES[themeId]?.fonts ?? SYSTEM_FONTS : SYSTEM_FONTS;
 }
 
-/**
- * The full Fluent v9 theme for one baked palette: Fluent's own theme for the
- * tone, with every color role, radius, and elevation mapped from the palette.
- * Each text role is checked against every plane it can sit on and nudged only
- * where it would miss 4.5:1 (WCAG 2.2 AA), each essential stroke and focus
- * ring only where it would miss 3:1, and the text on the accent fill against
- * all its states. Cards and rows take no shadow; floating surfaces take the
- * theme's overlay elevation, which Strata leaves at none.
- */
-const paletteCache = new Map();
-function paletteTheme(themeId, tone) {
-  const key = `${themeId}:${tone}`;
-  if (paletteCache.has(key)) return paletteCache.get(key);
-  const spec = BAKED_THEMES[themeId] ?? BAKED_THEMES.clearline, c = spec.modes[tone] ?? spec.modes.light;
-  const base = tone === 'dark' ? darkTheme : lightTheme;
-  const surface = parseColor(c['bg.surface']).slice(0, 3);
-  const solid = token => over(parseColor(c[token]), surface);
-  const ink = solid('fg.default'), hover = parseColor(c['bg.hover']);
-  const hovered = plane => hex(over(hover, plane));
-  const pressed = plane => hex(hover[3] < 1 ? over([...hover.slice(0, 3), Math.min(1, hover[3] * 1.8)], plane)
-    : mix(over(hover, plane), ink, 0.06));
-  const planes = ['bg.surface', 'bg.nav', 'bg.raised', 'bg.sunken', 'bg.selected', 'bg.canvas'].map(solid);
-  planes.push(over(hover, surface));
-  const fit = (token, min, on = planes) => hex(replacementFor(solid(token), on, min) ?? solid(token));
-  const fg = fit('fg.default', TEXT), muted = fit('fg.muted', TEXT), subtle = fit('fg.subtle', TEXT);
-  const accentText = fit('accent.fg', TEXT), link = fit('fg.link', TEXT);
-  const control = fit('border.control', BOUNDARY), focus = fit('focus.ring', BOUNDARY);
-  const danger = fit('danger.fg', TEXT), success = fit('success.fg', TEXT), warning = fit('attention.fg', TEXT);
-  const emphasis = solid('accent.emphasis');
-  const fills = [emphasis, mix(emphasis, ink, 0.12), mix(emphasis, ink, 0.24)].map(rounded);
-  const onAccent = hex(replacementFor(solid('fg.onAccent'), fills, TEXT) ?? solid('fg.onAccent'));
-  const [fill, fillHover, fillPressed] = fills.map(hex);
-  const strokeHover = hex(mix(parseColor(control), ink, 0.15)), strokePressed = hex(mix(parseColor(control), ink, 0.3));
-  const theme = { ...base };
-  const put = (value, ...tokens) => { for (const token of tokens) theme[token] = value; };
-  const expand = (prefixes, suffixes) => prefixes.flatMap(p => suffixes.map(s => `${p}${s}`));
-  const HPS = ['Hover', 'Pressed', 'Selected'], F13 = ['Foreground1', 'Foreground2', 'Foreground3'], B12 = ['Border1', 'Border2'];
-  const plane = (token, name, states = true) => {
-    const color = solid(token);
-    put(hex(color), name);
-    if (states) { put(hovered(color), `${name}Hover`); put(pressed(color), `${name}Pressed`); put(c['bg.selected'], `${name}Selected`); }
-  };
-  for (const [token, name, states] of [['bg.surface', 'colorNeutralBackground1'], ['bg.nav', 'colorNeutralBackground2'],
-    ['bg.sunken', 'colorNeutralBackground3'], ['bg.sunken', 'colorNeutralBackground4'], ['bg.canvas', 'colorNeutralBackground5'],
-    ['bg.canvas', 'colorNeutralBackground6', false], ['bg.raised', 'colorNeutralCardBackground']]) plane(token, name, states);
-  put(c['bg.hover'], 'colorSubtleBackgroundHover');
-  put(pressed(surface), 'colorSubtleBackgroundPressed');
-  put(c['bg.selected'], 'colorSubtleBackgroundSelected');
-  put(hex(solid('bg.sunken')), 'colorNeutralBackgroundDisabled');
-  put(c.scrim, 'colorBackgroundOverlay');
-  put(fg, 'colorNeutralForeground1', ...expand(['colorNeutralForeground1', 'colorNeutralForeground2', 'colorNeutralForeground3'], HPS));
-  put(muted, 'colorNeutralForeground2');
-  put(subtle, 'colorNeutralForeground3', 'colorNeutralForeground4');
-  put(onAccent, 'colorNeutralForegroundOnBrand', 'colorNeutralForegroundInverted');
-  put(accentText, 'colorBrandForeground1', ...expand(['colorBrandForeground2', 'colorCompoundBrandForeground1'], ['', 'Hover', 'Pressed']),
-    ...expand(['colorNeutralForeground2Brand', 'colorNeutralForeground3Brand'], HPS));
-  put(link, ...expand(['colorBrandForegroundLink'], ['', ...HPS]));
-  // Essential control boundaries take the accessible stroke; the 1px rules between planes take the theme's rule.
-  put(control, ...expand(['colorNeutralStroke1', 'colorNeutralStrokeAccessible'], ['', 'Selected']));
-  put(strokeHover, 'colorNeutralStroke1Hover', 'colorNeutralStrokeAccessibleHover');
-  put(strokePressed, 'colorNeutralStroke1Pressed', 'colorNeutralStrokeAccessiblePressed');
-  put(c['border.default'], 'colorNeutralStroke2', ...expand(['colorNeutralStroke4'], ['', ...HPS]));
-  put(c['border.muted'], 'colorNeutralStroke3', 'colorNeutralStrokeSubtle');
-  put(fill, 'colorBrandStroke1', 'colorCompoundBrandStroke', 'colorBrandBackground', 'colorCompoundBrandBackground', 'colorBrandBackgroundStatic');
-  put(fillHover, 'colorCompoundBrandStrokeHover', 'colorBrandBackgroundHover', 'colorBrandBackgroundSelected', 'colorCompoundBrandBackgroundHover');
-  put(fillPressed, 'colorCompoundBrandStrokePressed', 'colorBrandBackgroundPressed', 'colorCompoundBrandBackgroundPressed');
-  put(c['accent.subtle'], 'colorBrandStroke2', 'colorBrandBackground2');
-  put(hovered(parseColor(c['accent.subtle'])), 'colorBrandBackground2Hover');
-  put(pressed(parseColor(c['accent.subtle'])), 'colorBrandBackground2Pressed');
-  put(hex(surface), 'colorStrokeFocus1');
-  put(focus, 'colorStrokeFocus2');
-  put(danger, ...expand(['colorPaletteRed', 'colorStatusDanger'], [...F13, ...B12]));
-  put(c['danger.subtle'], ...expand(['colorPaletteRed', 'colorStatusDanger'], ['Background1', 'Background2']));
-  put(success, ...expand(['colorPaletteGreen', 'colorStatusSuccess'], F13), 'colorPaletteGreenBorder1', ...expand(['colorStatusSuccess'], B12));
-  put(c['success.subtle'], 'colorPaletteGreenBackground1', ...expand(['colorStatusSuccess'], ['Background1', 'Background2']));
-  put(warning, ...expand(['colorPaletteYellow', 'colorPaletteDarkOrange', 'colorStatusWarning'], F13),
-    'colorPaletteDarkOrangeBorder1', ...expand(['colorStatusWarning'], B12));
-  put(c['attention.subtle'], 'colorPaletteDarkOrangeBackground1', ...expand(['colorStatusWarning'], ['Background1', 'Background2']));
-  put('none', ...expand(['shadow2', 'shadow4', 'shadow8'], ['', 'Brand']));
-  put(c['shadow.overlay'] === 'none' ? 'none' : c['shadow.overlay'], ...expand(['shadow16', 'shadow28', 'shadow64'], ['', 'Brand']));
-  put(spec.shape.radiusSm, 'borderRadiusSmall');
-  put(spec.shape.radiusMd, 'borderRadiusMedium');
-  put(spec.shape.radiusLg, 'borderRadiusLarge');
-  put(spec.shape.radiusXl, 'borderRadiusXLarge');
-  const result = Object.freeze(theme);
-  paletteCache.set(key, result);
-  return result;
-}
-
-/** Every Fluent type size and line height, scaled from Fluent's 14px body to `textScale` px. */
-function scaledType(base, textScale) {
-  const scale = textScale / parseFloat(base.fontSizeBase300);
-  if (scale === 1) return {};
-  return Object.fromEntries(SIZE_STEPS.flatMap(step => [
-    [`fontSize${step}`, `${round2(parseFloat(base[`fontSize${step}`]) * scale)}px`],
-    [`lineHeight${step}`, `${round2(parseFloat(base[`lineHeight${step}`]) * scale)}px`],
-  ]));
-}
-
-const appearanceCache = new Map();
-/** The Fluent theme for one Canvas appearance: a baked palette, its tone, the font source, and the text size. */
-export function appearanceTheme(themeId, tone, fontSource = 'system', textScale = 14) {
-  const key = [themeId, tone, fontSource, textScale].join(':');
-  if (appearanceCache.has(key)) return appearanceCache.get(key);
-  const base = paletteTheme(themeId, tone), fonts = fontStacks(themeId, fontSource);
-  const theme = Object.freeze({ ...base, fontFamilyBase: fonts.ui, fontFamilyNumeric: fonts.ui, fontFamilyMonospace: fonts.mono,
-    ...scaledType(base, textScale) });
-  appearanceCache.set(key, theme);
-  return theme;
-}
-
 // Comfortable (default) and Compact: control, row, header, and spacing sizes.
 // Targets stay at least 24px in both.
 const DENSITY = Object.freeze({
   comfortable: Object.freeze({ ctrl: 32, row: 36, rowPy: 5, hdr: 46, pad: 20, gap: 12 }),
   compact: Object.freeze({ ctrl: 28, row: 30, rowPy: 3, hdr: 42, pad: 14, gap: 8 }),
 });
-/**
- * The shell's density custom properties. Fluent tokens carry every color and
- * font, so only the sizes live here; the theme argument keeps the signature.
- */
-export function shellVariables(_theme, density) {
+/** Density custom properties (`--d-*`); targets stay at least 24px in both modes. */
+export function densityVariables(density) {
   const size = DENSITY[density] ?? DENSITY.comfortable;
-  return {
+  return Object.freeze({
     '--d-ctrl-h': `${size.ctrl}px`, '--d-row-h': `${size.row}px`, '--d-row-py': `${size.rowPy}px`,
     '--d-hdr-h': `${size.hdr}px`, '--d-pad': `${size.pad}px`, '--d-gap': `${size.gap}px`,
-  };
+  });
+}
+
+/* ----------------------------------------------------- Semantic CSS-variable theme engine */
+
+// Type scale anchored to the 14px body baseline (100..600).
+const BASE_TYPE_SCALE = Object.freeze({
+  100: Object.freeze({ size: 10, leading: 14 }),
+  200: Object.freeze({ size: 12, leading: 16 }),
+  300: Object.freeze({ size: 14, leading: 20 }),
+  400: Object.freeze({ size: 16, leading: 22 }),
+  500: Object.freeze({ size: 20, leading: 28 }),
+  600: Object.freeze({ size: 24, leading: 32 }),
+});
+const TYPE_STEPS = Object.freeze([100, 200, 300, 400, 500, 600]);
+const BASE_BODY_SIZE = 14;
+const BASE_BODY_LEADING = 20;
+const BASE_FONT_WEIGHT_SEMIBOLD = '600';
+
+/** Scaled `--dude-text-*` and `--dude-leading-*` CSS custom properties. */
+function typeCssVariables(sizeScale = 1, lineScale = sizeScale) {
+  const vars = {};
+  for (const step of TYPE_STEPS) {
+    const base = BASE_TYPE_SCALE[step];
+    vars[`--dude-text-${step}`] = `${round2(base.size * sizeScale)}px`;
+    vars[`--dude-leading-${step}`] = `${round2(base.leading * lineScale)}px`;
+  }
+  return vars;
+}
+
+const paletteVarsCache = new Map();
+/**
+ * Semantic palette, border, accent, focus, status, elevation, and radius CSS
+ * custom properties for one baked Canvas theme and tone, with WCAG 2.2 AA
+ * contrast enforcement (4.5:1 text, 3:1 boundaries/focus, 0.02 spare).
+ */
+function paletteCssVariables(themeId, tone) {
+  const key = `${themeId}:${tone}`;
+  if (paletteVarsCache.has(key)) return paletteVarsCache.get(key);
+  const spec = BAKED_THEMES[themeId] ?? BAKED_THEMES.clearline;
+  const c = spec.modes[tone] ?? spec.modes.light;
+  const surface = parseColor(c['bg.surface']).slice(0, 3);
+  const solid = token => over(parseColor(c[token]), surface);
+  const ink = solid('fg.default');
+  const hover = parseColor(c['bg.hover']);
+  const pressedAlpha = round2(Math.min(1, hover[3] * 1.8));
+  const pressedRgb = rounded(hover[3] < 1
+    ? over([...hover.slice(0, 3), pressedAlpha], surface)
+    : mix(over(hover, surface), ink, 0.06));
+  const bgPressed = hover[3] < 1
+    ? `rgba(${hover[0]}, ${hover[1]}, ${hover[2]}, ${pressedAlpha})`
+    : hex(pressedRgb);
+  const planes = ['bg.surface', 'bg.nav', 'bg.raised', 'bg.sunken', 'bg.selected', 'bg.canvas'].map(solid);
+  planes.push(over(hover, surface), pressedRgb);
+  const statusSurfaces = ['success.subtle', 'attention.subtle', 'danger.subtle', 'info.subtle', 'accent.subtle'].map(solid);
+  const fit = (token, min, on = planes) => hex(replacementFor(solid(token), on, min) ?? solid(token));
+  const fg = fit('fg.default', TEXT, [...planes, ...statusSurfaces]);
+  const muted = fit('fg.muted', TEXT, planes);
+  const subtle = fit('fg.subtle', TEXT, planes);
+  const accentText = fit('accent.fg', TEXT, [...planes, solid('accent.subtle')]);
+  const link = fit('fg.link', TEXT, [...planes, solid('accent.subtle')]);
+  const control = fit('border.control', BOUNDARY, planes);
+  const focus = fit('focus.ring', BOUNDARY, planes);
+  const success = fit('success.fg', TEXT, [...planes, solid('success.subtle')]);
+  const attention = fit('attention.fg', TEXT, [...planes, solid('attention.subtle')]);
+  const danger = fit('danger.fg', TEXT, [...planes, solid('danger.subtle')]);
+  const info = fit('info.fg', TEXT, [...planes, solid('info.subtle')]);
+  const emphasisBase = solid('accent.emphasis');
+  const emphasisFit = replacementFor(emphasisBase, [surface, solid('bg.nav'), solid('bg.sunken')], BOUNDARY) ?? emphasisBase;
+  const fills = [emphasisFit, mix(emphasisFit, ink, 0.12), mix(emphasisFit, ink, 0.24)].map(rounded);
+  const onAccent = hex(replacementFor(solid('fg.onAccent'), fills, TEXT) ?? solid('fg.onAccent'));
+  const [accentEmphasis, accentEmphasisHover, accentEmphasisPressed] = fills.map(hex);
+  const controlRgb = parseColor(control).slice(0, 3);
+  const controlHoverRgb = rounded(mix(controlRgb, ink, 0.15));
+  const controlPressedRgb = rounded(mix(controlRgb, ink, 0.3));
+  const controlHover = hex(replacementFor(controlHoverRgb, planes, BOUNDARY) ?? controlHoverRgb);
+  const controlPressed = hex(replacementFor(controlPressedRgb, planes, BOUNDARY) ?? controlPressedRgb);
+  const result = Object.freeze({
+    '--dude-bg-canvas': hex(solid('bg.canvas')),
+    '--dude-bg-nav': hex(solid('bg.nav')),
+    '--dude-bg-surface': hex(surface),
+    '--dude-bg-raised': hex(solid('bg.raised')),
+    '--dude-bg-sunken': hex(solid('bg.sunken')),
+    '--dude-bg-hover': c['bg.hover'],
+    '--dude-bg-pressed': bgPressed,
+    '--dude-bg-selected': hex(solid('bg.selected')),
+    '--dude-bg-disabled': hex(solid('bg.sunken')),
+    '--dude-fg-default': fg,
+    '--dude-fg-muted': muted,
+    '--dude-fg-subtle': subtle,
+    '--dude-fg-disabled': hex(rounded(mix(surface, ink, 0.38))),
+    '--dude-fg-on-accent': onAccent,
+    '--dude-fg-link': link,
+    '--dude-border-default': c['border.default'],
+    '--dude-border-muted': c['border.muted'],
+    '--dude-border-control': control,
+    '--dude-border-control-hover': controlHover,
+    '--dude-border-control-pressed': controlPressed,
+    '--dude-border-disabled': hex(rounded(mix(surface, ink, 0.18))),
+    '--dude-accent-fg': accentText,
+    '--dude-accent-emphasis': accentEmphasis,
+    '--dude-accent-emphasis-hover': accentEmphasisHover,
+    '--dude-accent-emphasis-pressed': accentEmphasisPressed,
+    '--dude-accent-subtle': hex(solid('accent.subtle')),
+    '--dude-focus-ring': focus,
+    '--dude-focus-inner': hex(surface),
+    '--dude-success-fg': success,
+    '--dude-success-subtle': hex(solid('success.subtle')),
+    '--dude-attention-fg': attention,
+    '--dude-attention-subtle': hex(solid('attention.subtle')),
+    '--dude-danger-fg': danger,
+    '--dude-danger-subtle': hex(solid('danger.subtle')),
+    '--dude-info-fg': info,
+    '--dude-info-subtle': hex(solid('info.subtle')),
+    '--dude-shadow-overlay': c['shadow.overlay'],
+    '--dude-scrim': c.scrim,
+    '--dude-radius-sm': spec.shape.radiusSm,
+    '--dude-radius-md': spec.shape.radiusMd,
+    '--dude-radius-lg': spec.shape.radiusLg,
+    '--dude-radius-xl': spec.shape.radiusXl,
+  });
+  paletteVarsCache.set(key, result);
+  return result;
+}
+
+const themeVarsCache = new Map();
+/**
+ * Complete semantic CSS custom-property map (`--dude-*` and `--d-*`) for one
+ * baked Canvas appearance. Pure and cached so it works for both `document.body`
+ * and scoped containers such as `AppearanceLivePreview`.
+ */
+export function themeCssVariables(themeId, tone, fontSource = 'system', textScale = 14, density = 'comfortable') {
+  const key = [themeId, tone, fontSource, textScale, density].join(':');
+  if (themeVarsCache.has(key)) return themeVarsCache.get(key);
+  const palette = paletteCssVariables(themeId, tone);
+  const fonts = fontStacks(themeId, fontSource);
+  const typeVars = typeCssVariables(textScale / BASE_BODY_SIZE);
+  const result = Object.freeze({
+    ...palette,
+    '--dude-font-ui': fonts.ui,
+    '--dude-font-display': fonts.ui,
+    '--dude-font-mono': fonts.mono,
+    '--dude-font-weight-semibold': BASE_FONT_WEIGHT_SEMIBOLD,
+    ...typeVars,
+    '--dude-code-inline': typeVars['--dude-text-200'],
+    ...densityVariables(density),
+  });
+  themeVarsCache.set(key, result);
+  return result;
 }
 
 /**
- * The one Canvas appearance, for the App's single FluentProvider. A Canvas
- * theme paints its baked palette in light, dark, or the device's tone. Follow
- * GitHub app theme follows the host tone and every documented host value,
- * falling back to Clearline for that tone wherever the host supplies nothing.
- * Review gets only the truthful host tone, whatever the choice. The confirmed
- * choices are mirrored on <html> for first paint, and read again on visible
- * focus; live host changes never read or save them.
+ * Host-adapted semantic CSS custom properties (`--dude-*` and `--d-*`) for
+ * Follow GitHub app theme. Reads only the documented `HOST` tokens, falls back
+ * to Clearline for `hostTone` wherever a host token is missing or unusable,
+ * composites translucent host tokens onto the resolved surface, and enforces
+ * WCAG 2.2 AA contrast (4.5:1 text, 3:1 boundaries/focus, 0.02 spare) on every
+ * pairing involving a supplied host color.
+ */
+export function followCssVariables(current, density = 'comfortable') {
+  const hostTone = current?.hostTone === 'dark' ? 'dark' : 'light';
+  const values = current?.values ?? {};
+  const base = themeCssVariables('clearline', hostTone, 'system', BASE_BODY_SIZE, density);
+  if (!current?.supplied) return base;
+  const reader = colorReader();
+  try {
+    const mixes = CSS.supports('color', 'color-mix(in srgb, red, blue)');
+    const baseSurface = over(reader.color(base['--dude-bg-surface']) ?? [255, 255, 255, 1], WHITE);
+    const own = token => over(reader.color(base[token]) ?? [0, 0, 0, 1], baseSurface);
+    const fallback = tokens => ({ tokens, supplied: false, css: token => base[token], color: own });
+    const supplied = (tokens, color, css) => ({ tokens, supplied: true, css, color: () => color });
+    const fixed = (tokens, color) => supplied(tokens, color, () => hex(color));
+    const main = role => role.color(role.tokens[0]);
+    const documented = (key, tokens, under = null) => {
+      const color = reader.color(values[key]);
+      if (!color || color[3] === 0) return fallback(tokens);
+      if (color[3] >= 1) return supplied(tokens, color.slice(0, 3), token => `var(${HOST[key]}, ${base[token]})`);
+      return under ? fixed(tokens, over(color, under)) : fallback(tokens);
+    };
+    const mixed = (tokens, from, to, percent) => (mixes && from.supplied && to.supplied
+      ? supplied(tokens, mix(main(from), main(to), percent / 100),
+        token => `color-mix(in srgb, ${from.css(token)}, ${to.css(token)} ${percent}%)`)
+      : fallback(tokens));
+    const painted = (...roles) => roles.flatMap(role => role.tokens.map(token => ({ color: role.color(token), supplied: role.supplied })));
+    const enforce = (role, surfaces, min, toward = null) => {
+      if (role.supplied) {
+        const replacement = replacementFor(main(role), surfaces.map(surface => surface.color), min, toward);
+        return replacement ? fixed(role.tokens, replacement) : role;
+      }
+      const against = surfaces.filter(surface => surface.supplied).map(surface => surface.color);
+      if (!against.length) return role;
+      const replaced = new Map(role.tokens.map(token => [token, replacementFor(role.color(token), against, min, toward)]));
+      return {
+        ...role,
+        replaced: token => Boolean(replaced.get(token)),
+        css: token => (replaced.get(token) ? hex(replaced.get(token)) : role.css(token)),
+        color: token => replaced.get(token) ?? role.color(token),
+      };
+    };
+    const pairedOn = (fills, min, candidates) => candidates.find(role => role.tokens.every(token => worst(role.color(token), fills) >= min + SPARE));
+    const as = (tokens, role) => supplied(tokens, main(role), role.css);
+
+    const page = documented('background', ['--dude-bg-surface', '--dude-bg-nav', '--dude-bg-raised']);
+    const text = documented('text', ['--dude-fg-default'], main(page));
+    const surface = (tokens, percent) => mixed(tokens, page, text, percent);
+    const hover = surface(['--dude-bg-hover'], 6);
+    const pressed = surface(['--dude-bg-pressed'], 10);
+    const selected = surface(['--dude-bg-selected'], 12);
+    const sunken = surface(['--dude-bg-sunken'], 4);
+    const canvas = surface(['--dude-bg-canvas'], 8);
+    const bgDisabled = surface(['--dude-bg-disabled'], 5);
+    const neutral = painted(page, hover, pressed, selected, sunken, canvas);
+    const statusSurfaces = painted(fallback([
+      '--dude-success-subtle', '--dude-attention-subtle', '--dude-danger-subtle', '--dude-info-subtle',
+    ]));
+    const accent = tokens => documented('accent', tokens, main(page));
+    const accentSubtle = mixed(['--dude-accent-subtle'], page, accent(['--dude-accent-subtle']), 15);
+    const tinted = [...neutral, ...painted(accentSubtle)];
+
+    const foreground = enforce(text, [...neutral, ...statusSurfaces, ...painted(accentSubtle)], TEXT);
+    const strong = main(foreground);
+    const muted = enforce(documented('muted', ['--dude-fg-muted', '--dude-fg-subtle'], main(page)), neutral, TEXT, strong);
+    const fgDisabled = surface(['--dude-fg-disabled'], 38);
+    const control = enforce(documented('muted', ['--dude-border-control'], main(page)), neutral, BOUNDARY, strong);
+    const controlHover = enforce(mixed(['--dude-border-control-hover'], control, foreground, 15), neutral, BOUNDARY, strong);
+    const controlPressed = enforce(mixed(['--dude-border-control-pressed'], control, foreground, 30), neutral, BOUNDARY, strong);
+    const borderDisabled = surface(['--dude-border-disabled'], 18);
+    const focus = enforce(accent(['--dude-focus-ring']), neutral, BOUNDARY);
+    const accentText = enforce(accent(['--dude-accent-fg', '--dude-fg-link']), tinted, TEXT);
+    const emphasisSurfaces = painted(page, hover, sunken);
+    const emphasis = enforce(accent(['--dude-accent-emphasis']), emphasisSurfaces, BOUNDARY);
+    const emphasisHover = enforce(mixed(['--dude-accent-emphasis-hover'], emphasis, foreground, 10), emphasisSurfaces, BOUNDARY);
+    const emphasisPressed = enforce(mixed(['--dude-accent-emphasis-pressed'], emphasis, foreground, 20), emphasisSurfaces, BOUNDARY);
+    const fills = painted(emphasis, emphasisHover, emphasisPressed).map(item => item.color);
+    const neutrals = tokens => [page, foreground].filter(role => role.supplied).map(role => as(tokens, role));
+    const emphasisReplaced = Boolean(
+      emphasis.replaced?.('--dude-accent-emphasis')
+      || emphasisHover.replaced?.('--dude-accent-emphasis-hover')
+      || emphasisPressed.replaced?.('--dude-accent-emphasis-pressed'),
+    );
+    const onAccent = !emphasis.supplied && !emphasisReplaced ? fallback(['--dude-fg-on-accent']) : pairedOn(fills, TEXT, [
+      documented('white', ['--dude-fg-on-accent'], main(page)),
+      ...neutrals(['--dude-fg-on-accent']),
+      fixed(['--dude-fg-on-accent'], BLACK),
+      fixed(['--dude-fg-on-accent'], WHITE),
+    ]) ?? fixed(['--dude-fg-on-accent'], BLACK);
+    const focusInner = !emphasis.supplied && !emphasisReplaced ? fallback(['--dude-focus-inner']) : pairedOn(fills, BOUNDARY, [
+      ...neutrals(['--dude-focus-inner']),
+      fallback(['--dude-focus-inner']),
+      fixed(['--dude-focus-inner'], BLACK),
+      fixed(['--dude-focus-inner'], WHITE),
+    ]) ?? fallback(['--dude-focus-inner']);
+    const successFg = enforce(fallback(['--dude-success-fg']), [...neutral, ...painted(fallback(['--dude-success-subtle']))], TEXT);
+    const attentionFg = enforce(fallback(['--dude-attention-fg']), [...neutral, ...painted(fallback(['--dude-attention-subtle']))], TEXT);
+    const dangerFg = enforce(fallback(['--dude-danger-fg']), [...neutral, ...painted(fallback(['--dude-danger-subtle']))], TEXT);
+    const infoFg = enforce(fallback(['--dude-info-fg']), [...neutral, ...painted(fallback(['--dude-info-subtle']))], TEXT);
+
+    const vars = { ...base };
+    for (const role of [
+      page, hover, pressed, selected, sunken, canvas, bgDisabled,
+      foreground, muted, fgDisabled, onAccent,
+      control, controlHover, controlPressed, borderDisabled,
+      focus, focusInner, accentSubtle, accentText, emphasis, emphasisHover, emphasisPressed,
+      successFg, attentionFg, dangerFg, infoFg,
+    ]) {
+      for (const token of role.tokens) if (role.supplied || role.replaced?.(token)) vars[token] = role.css(token);
+    }
+    if (reader.color(values.border)?.[3] > 0) {
+      vars['--dude-border-default'] = `var(${HOST.border}, ${base['--dude-border-default']})`;
+      vars['--dude-border-muted'] = `var(${HOST.border}, ${base['--dude-border-muted']})`;
+    }
+    if (page.supplied) vars['--dude-separator-style'] = 'solid';
+
+    if (CSS.supports('font-family', values.sans)) {
+      vars['--dude-font-ui'] = `var(${HOST.sans}, ${base['--dude-font-ui']})`;
+      vars['--dude-font-display'] = `var(${HOST.sans}, ${base['--dude-font-ui']})`;
+    }
+    if (CSS.supports('font-family', values.display)) {
+      vars['--dude-font-display'] = `var(${HOST.display}, ${vars['--dude-font-ui']})`;
+    }
+    if (CSS.supports('font-family', values.mono)) {
+      vars['--dude-font-mono'] = `var(${HOST.mono}, ${base['--dude-font-mono']})`;
+    }
+    if (CSS.supports('font-weight', values.semibold)) {
+      vars['--dude-font-weight-semibold'] = `var(${HOST.semibold}, ${base['--dude-font-weight-semibold']})`;
+    }
+    const body = reader.fontSize(values.body);
+    const line = reader.lineHeight(values.leading, body ?? BASE_BODY_SIZE);
+    if (body || line) {
+      const scale = (body ?? BASE_BODY_SIZE) / BASE_BODY_SIZE;
+      const lineScale = (line ?? BASE_BODY_LEADING * scale) / BASE_BODY_LEADING;
+      Object.assign(vars, typeCssVariables(scale, lineScale));
+    }
+    vars['--dude-code-inline'] = /^\d*\.?\d+em$/.test(values.code)
+      ? `var(${HOST.code}, ${vars['--dude-text-200']})`
+      : vars['--dude-text-200'];
+    return Object.freeze(vars);
+  } finally {
+    reader.close();
+  }
+}
+
+/**
+ * Resolve the active tone and full semantic CSS custom-property map for either
+ * Follow GitHub app theme or a baked Canvas appearance. Shared by
+ * `useCanvasTheme()` and scoped containers such as `AppearanceLivePreview`.
+ */
+export function resolvedAppearance(choices, current, followed = Boolean(choices?.followAppTheme)) {
+  const safeChoices = choices ?? DEFAULT_PREFERENCES;
+  const hostState = current ?? { hostTone: 'light', deviceDark: false, supplied: false, values: {} };
+  const tone = followed
+    ? hostState.hostTone
+    : safeChoices.mode === 'system'
+      ? (hostState.deviceDark ? 'dark' : 'light')
+      : safeChoices.mode;
+  const variables = followed
+    ? hostState.supplied
+      ? followCssVariables(hostState, safeChoices.density)
+      : themeCssVariables('clearline', tone, 'system', BASE_BODY_SIZE, safeChoices.density)
+    : themeCssVariables(safeChoices.theme, tone, safeChoices.fontSource, safeChoices.textScale, safeChoices.density);
+  return Object.freeze({ tone, variables, followed });
+}
+
+/**
+ * Return an inline-style CSS custom-property object for a scoped container
+ * (such as `AppearanceLivePreview`), optionally overriding specific preference
+ * choices without mutating `document.body`.
+ */
+export function scopedThemeStyle(overrides = null) {
+  const { confirmed, choices } = getPreference();
+  const current = getHost();
+  const merged = overrides ? { ...choices, ...overrides } : choices;
+  const followed = overrides && Object.hasOwn(overrides, 'followAppTheme')
+    ? Boolean(overrides.followAppTheme)
+    : confirmed;
+  return resolvedAppearance(merged, current, followed).variables;
+}
+
+/**
+ * The one Canvas appearance. Writes every semantic `--dude-*` and density
+ * `--d-*` custom property directly onto `document.body` and mirrors confirmed
+ * choices on `<html>` for first paint. Review gets only the truthful
+ * `hostTone`, whatever the Canvas choice.
  */
 export function useCanvasTheme() {
   const { confirmed, choices } = useSyncExternalStore(subscribePreference, getPreference);
   const current = useSyncExternalStore(subscribeHost, getHost);
-  const tone = confirmed ? current.hostTone
-    : choices.mode === 'system' ? (current.deviceDark ? 'dark' : 'light') : choices.mode;
-  const theme = useMemo(() => (confirmed
-    ? current.supplied ? followTheme(current) : appearanceTheme('clearline', tone)
-    : appearanceTheme(choices.theme, tone, choices.fontSource, choices.textScale)),
-  [confirmed, current, tone, choices.theme, choices.fontSource, choices.textScale]);
-  const variables = useMemo(() => shellVariables(theme, choices.density), [theme, choices.density]);
+  const appearance = useMemo(() => resolvedAppearance(choices, current, confirmed), [choices, current, confirmed]);
+  const { tone, variables } = appearance;
   useLayoutEffect(() => {
     const root = document.documentElement;
     const attributes = { 'follow-app-theme': confirmed, theme: choices.theme, mode: choices.mode,
@@ -843,10 +873,16 @@ export function useCanvasTheme() {
     // Native controls and scrollbars use the tone Canvas paints in.
     root.style.setProperty('color-scheme', tone);
   }, [confirmed, tone, choices]);
+  const appliedKeys = useRef(new Set());
   useLayoutEffect(() => {
     // On body, where the host's documented values resolve, so portals inherit them too.
     const body = document.body;
+    const nextKeys = new Set(Object.keys(variables));
+    for (const previous of appliedKeys.current) {
+      if (!nextKeys.has(previous)) body.style.removeProperty(previous);
+    }
     for (const [name, value] of Object.entries(variables)) body.style.setProperty(name, value);
+    appliedKeys.current = nextKeys;
   }, [variables]);
   useEffect(() => {
     const reread = () => { if (document.visibilityState !== 'hidden') void rereadPreference(); };
@@ -858,7 +894,7 @@ export function useCanvasTheme() {
       document.removeEventListener('visibilitychange', reread);
     };
   }, []);
-  return { theme, hostTone: current.hostTone, tone, density: choices.density, followed: confirmed };
+  return { variables, hostTone: current.hostTone, tone, density: choices.density, followed: confirmed };
 }
 
 /**

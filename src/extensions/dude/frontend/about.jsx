@@ -1,7 +1,11 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { Button, Field, Link, MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle, Spinner, Switch } from '@fluentui/react-components';
-import { CheckmarkCircle20Filled, Info20Filled, Open16Regular, Warning20Filled } from '@fluentui/react-icons';
-import { mergeClasses, useCanvasStyles } from './styles.js';
+import { AlertTriangle, CheckCircle2, ExternalLink, Info } from 'lucide-react';
+import { Button } from './components/ui/button.jsx';
+import { Field, FieldDescription, FieldLabel } from './components/ui/field.jsx';
+import { Notice } from './components/ui/notice.jsx';
+import { Spinner } from './components/ui/spinner.jsx';
+import { Switch } from './components/ui/switch.jsx';
+import { cn } from './lib/utils.js';
 import { rereadPreference, retryPreferenceRead, toggleUpdateCheck, useUpdateCheckSetting } from './theme.js';
 
 // Product identity comes from the accepted idea, not the installation record,
@@ -72,11 +76,10 @@ export const sentence = text => {
 
 /** What's new: the selected release's page, in a new tab. @param {{ url: string, tag: string }} props */
 export function WhatsNew({ url, tag }) {
-  const s = useCanvasStyles();
-  return <Link inline href={url} target="_blank" rel="noopener noreferrer" className={s.aboutLink}
-    aria-label={`What's new in ${tag} (opens in a new tab)`} data-whats-new>
-    What&apos;s new<Open16Regular className={s.updateLinkIcon} aria-hidden="true" />
-  </Link>;
+  return <a href={url} target="_blank" rel="noopener noreferrer" className="dude-link"
+    aria-label={`What's new in ${tag} (opens in a new tab)`} data-whats-new="">
+    What&apos;s new<ExternalLink className="dude-update-link-icon inline-block size-3.5" aria-hidden="true" />
+  </a>;
 }
 
 /**
@@ -90,22 +93,21 @@ export function WhatsNew({ url, tag }) {
  * @param {{ kept: { root: string, reason: string }[] }} props
  */
 export function KeptFolders({ kept }) {
-  const s = useCanvasStyles();
+  const id = useId();
   const one = kept.length === 1;
-  return <MessageBar intent="warning" layout="multiline" politeness="polite" className={mergeClasses(s.notice, s.narrowBar)}
+  return <Notice intent="warning" role="group" politeness="polite" narrow
+    title={one ? 'Temporary folder kept' : `${kept.length} temporary folders kept`}
+    titleId={`${id}-title`} aria-labelledby={`${id}-title`}
     data-update-kept={kept.length}>
-    <MessageBarBody>
-      <MessageBarTitle>{one ? 'Temporary folder kept' : `${kept.length} temporary folders kept`}</MessageBarTitle>
-      <div className={s.tight}>
-        <span>{one ? "Dude couldn't confirm that an update it started is done with this folder, so it left the folder in place:"
-          : "Dude couldn't confirm that the updates it started are done with these folders, so it left them in place:"}</span>
-        <ul className={mergeClasses(s.pathList, s.updatePaths, s.updateKept)}>
-          {kept.map(entry => <li key={entry.root}><code className={s.code}>{entry.root}</code><span>{entry.reason}</span></li>)}
-        </ul>
-        <span>{one ? "Dude won't remove it or repeat the update on its own." : "Dude won't remove them or repeat an update on its own."}</span>
-      </div>
-    </MessageBarBody>
-  </MessageBar>;
+    <div className="flex flex-col gap-1 min-w-0">
+      <span>{one ? "Dude couldn't confirm that an update it started is done with this folder, so it left the folder in place:"
+        : "Dude couldn't confirm that the updates it started are done with these folders, so it left them in place:"}</span>
+      <ul className="dude-path-list dude-update-paths dude-update-kept">
+        {kept.map(entry => <li key={entry.root}><code className="dude-code">{entry.root}</code><span>{entry.reason}</span></li>)}
+      </ul>
+      <span>{one ? "Dude won't remove it or repeat the update on its own." : "Dude won't remove them or repeat an update on its own."}</span>
+    </div>
+  </Notice>;
 }
 
 /** A polite announcement that repeats even when its words do. */
@@ -177,7 +179,7 @@ function updateCheckMessage(message, choice, checked) {
  * nothing. Update opens the one update dialog.
  */
 function Updates({ updates, updatesError, onAction, onUpdate, shown }) {
-  const s = useCanvasStyles(), id = useId();
+  const id = useId();
   const choice = useUpdateCheckSetting();
   const toggle = useRef(null), focusRequest = useRef(choice.focusSwitch);
   const [said, say] = useAnnouncement();
@@ -202,70 +204,69 @@ function Updates({ updates, updatesError, onAction, onUpdate, shown }) {
     if (!answer.ok) say("Couldn't start a check for updates. Nothing changed.");
   };
   const unknown = choice.updateCheck === null;
+  const switchDisabled = Boolean(choice.pending) || !choice.readable || unknown;
   const pendingText = choice.pending && choice.pendingKey === 'checkForUpdatesOnSessionStart' ? UPDATE_PENDING[choice.pending]
     : unknown && choice.readable ? UPDATE_PENDING.reading : null;
   const message = updateCheckMessage(choice.updateMessage, Boolean(choice.updateCheck),
     Boolean(updates?.check || updates?.checking));
-  const Icon = model.tone === 'current' ? CheckmarkCircle20Filled : model.tone === 'warning' ? Warning20Filled : Info20Filled;
-  return <section className={s.aboutUpdates} aria-labelledby={`${id}-updates`} data-about-updates>
-    <h3 id={`${id}-updates`} className={s.subheading} tabIndex={-1}>Updates</h3>
-    <div className={s.updateStatus} data-update-status={model.tone ?? (model.spinner ? 'busy' : 'info')}>
-      <span className={mergeClasses(s.updateStatusIcon, model.tone === 'available' && s.updateStatusAvailable,
-        model.tone === 'current' && s.updateStatusCurrent, model.tone === 'warning' && s.updateStatusWarning)} aria-hidden="true">
-        {model.spinner ? <Spinner size="extra-tiny" /> : <Icon />}
+  const Icon = model.tone === 'current' ? CheckCircle2 : model.tone === 'warning' ? AlertTriangle : Info;
+  return <section className="dude-about-updates" aria-labelledby={`${id}-updates`} data-about-updates="">
+    <h3 id={`${id}-updates`} className="dude-subheading" tabIndex={-1}>Updates</h3>
+    <div className="dude-update-status" data-update-status={model.tone ?? (model.spinner ? 'busy' : 'info')}>
+      <span className={cn('dude-update-status-icon', model.tone === 'available' && 'dude-update-status-available',
+        model.tone === 'current' && 'dude-update-status-current', model.tone === 'warning' && 'dude-update-status-warning')} aria-hidden="true">
+        {model.spinner ? <Spinner size="xs" aria-hidden="true" /> : <Icon className="size-4" />}
       </span>
-      <div className={s.updateStatusText}>
-        <p data-update-line>{model.text}{model.link && <> <WhatsNew url={model.link} tag={model.tag} /></>}</p>
-        {(model.detail || model.at) && <p className={s.eyebrow} data-update-detail>{model.detail ?? <>
+      <div className="dude-update-status-text">
+        <p data-update-line="">{model.text}{model.link && <> <WhatsNew url={model.link} tag={model.tag} /></>}</p>
+        {(model.detail || model.at) && <p className="dude-eyebrow" data-update-detail="">{model.detail ?? <>
           {model.reason && `${model.reason} `}{model.tried ? 'Tried' : 'Checked'} at <time dateTime={model.at.iso}>{model.at.time}</time>.
         </>}</p>}
       </div>
     </div>
-    {(model.update || model.check) && <div className={mergeClasses(s.actions, s.updateActions)} data-update-actions>
-      {model.update && <Button appearance="primary" aria-haspopup="dialog" data-update-open
+    {(model.update || model.check) && <div className="flex flex-wrap items-center gap-2 dude-update-actions" data-update-actions="">
+      {model.update && <Button variant="default" aria-haspopup="dialog" data-update-open=""
         onClick={event => onUpdate(event.currentTarget)}>Update to {model.tag}</Button>}
-      {model.check && <Button disabledFocusable={checking} data-update-check onClick={() => void check()}>Check for updates</Button>}
+      {model.check && <Button disabled={checking} focusableWhenDisabled data-update-check="" onClick={() => void check()}>Check for updates</Button>}
     </div>}
     {updates?.kept?.length > 0 && <KeptFolders kept={updates.kept} />}
-    <Field hint={UPDATE_HINT}>
-      <Switch ref={toggle} checked={Boolean(choice.updateCheck)} label={UPDATE_SWITCH} className={s.followSwitch}
-        disabledFocusable={Boolean(choice.pending) || !choice.readable || unknown}
-        onChange={() => void toggleUpdateCheck()} data-update-switch />
+    <Field data-disabled={switchDisabled ? '' : undefined}>
+      <div className="dude-follow-switch">
+        <Switch ref={toggle} id={`${id}-switch`} checked={Boolean(choice.updateCheck)}
+          disabled={switchDisabled} focusableWhenDisabled
+          onCheckedChange={() => void toggleUpdateCheck()} data-update-switch="" />
+        <FieldLabel htmlFor={`${id}-switch`} className={cn('font-normal', switchDisabled ? 'cursor-default' : 'cursor-pointer')}>
+          {UPDATE_SWITCH}
+        </FieldLabel>
+      </div>
+      <FieldDescription>{UPDATE_HINT}</FieldDescription>
     </Field>
-    {pendingText && <Spinner size="extra-tiny" label={pendingText} className={s.appearancePending}
+    {pendingText && <Spinner size="xs" label={pendingText} className="dude-appearance-pending"
       data-update-pending={choice.pending ?? 'reading'} />}
-    {message && <MessageBar intent={message.intent} layout="multiline" className={mergeClasses(s.notice, s.narrowBar)}
-      data-update-message={choice.updateMessage}>
-      <MessageBarBody>
-        <MessageBarTitle>{message.title}</MessageBarTitle>
-        <div>{message.text}</div>
-      </MessageBarBody>
-      {message.retry && <MessageBarActions className={s.narrowBarActions}>
-        <Button appearance="primary" size="medium" disabledFocusable={Boolean(choice.pending)} data-update-retry
-          onClick={() => void retryPreferenceRead('checkForUpdatesOnSessionStart')}>Retry</Button>
-      </MessageBarActions>}
-    </MessageBar>}
-    <p className={s.visuallyHidden} role="status" aria-live="polite" aria-atomic="true" data-update-said>{said}</p>
-    <p className={s.visuallyHidden} role="status" aria-live="polite" aria-atomic="true" data-update-switch-status>{choice.updateStatus}</p>
-    <p className={s.visuallyHidden} role="alert" aria-atomic="true" data-update-switch-alert>{choice.updateAlert}</p>
+    {message && <Notice intent={message.intent} narrow title={message.title}
+      data-update-message={choice.updateMessage}
+      actions={message.retry && <Button variant="default" disabled={Boolean(choice.pending)} focusableWhenDisabled data-update-retry=""
+        onClick={() => void retryPreferenceRead('checkForUpdatesOnSessionStart')}>Retry</Button>}>
+      <div>{message.text}</div>
+    </Notice>}
+    <p className="dude-visually-hidden" role="status" aria-live="polite" aria-atomic="true" data-update-said="">{said}</p>
+    <p className="dude-visually-hidden" role="status" aria-live="polite" aria-atomic="true" data-update-switch-status="">{choice.updateStatus}</p>
+    <p className="dude-visually-hidden" role="alert" aria-atomic="true" data-update-switch-alert="">{choice.updateAlert}</p>
   </section>;
 }
 
 function RecordedValue({ label, text, reading }) {
-  const s = useCanvasStyles();
   // The label, not the text-less ring, sets the value's baseline, so a reading
   // row keeps the same height as a recorded one.
-  return <div className={s.aboutRow}><dt>{label}</dt>
-    <dd className={!reading && !text ? s.aboutUnavailable : undefined}>
-      {reading ? <Spinner size="extra-tiny" label={{ children: 'Reading…', className: s.aboutReadingLabel }}
-        className={s.aboutReading} /> : text || 'Unavailable'}
+  return <div className="dude-about-row"><dt>{label}</dt>
+    <dd className={!reading && !text ? 'dude-quiet' : undefined}>
+      {reading ? <Spinner size="xs" label="Reading…" labelClassName="self-baseline" className="justify-start gap-1.5" /> : text || 'Unavailable'}
     </dd></div>;
 }
 
 // Mounted once per About entry: it reads fresh, starts from Reading with no
 // earlier values, and aborts on exit so a late result has nowhere to land.
 function AboutFacts({ readAbout, onRead, updates }) {
-  const s = useCanvasStyles();
   const [read, setRead] = useState(READING);
   useEffect(() => {
     const controller = new AbortController();
@@ -287,26 +288,26 @@ function AboutFacts({ readAbout, onRead, updates }) {
   useEffect(() => { void rereadPreference(); }, []);
   const reading = read.state === 'reading';
   const record = read.state === 'current' ? read.record : null;
-  return <div className={s.aboutBody}>
-    <h2 className={s.aboutIdentity}>Dude</h2>
-    <dl className={s.aboutFacts} aria-busy={reading} data-about-facts>
+  return <div className="dude-about-body">
+    <h2 className="dude-about-identity">Dude</h2>
+    <dl className="dude-about-facts" aria-busy={reading} data-about-facts="">
       <RecordedValue label="Dude version" reading={reading}
         text={record?.installedRef ? versionText(record.installedRef, record.baseRelease) : null} />
-      <div className={s.aboutRow}><dt>Author</dt><dd>Enrique Gonzalez</dd></div>
-      <div className={s.aboutRow}><dt>Repository</dt><dd>
-        <Link inline href={REPOSITORY} target="_blank" rel="noopener noreferrer" className={s.aboutLink}
-          aria-label={`${REPOSITORY} (opens in a new tab)`} data-about-repository>
-          https://<wbr />github.com/<wbr /><span className={s.nowrap}>E-G-C/dude<Open16Regular
-            className={s.aboutLinkIcon} aria-hidden="true" /></span>
-        </Link>
+      <div className="dude-about-row"><dt>Author</dt><dd>Enrique Gonzalez</dd></div>
+      <div className="dude-about-row"><dt>Repository</dt><dd>
+        <a href={REPOSITORY} target="_blank" rel="noopener noreferrer" className="dude-link"
+          aria-label={`${REPOSITORY} (opens in a new tab)`} data-about-repository="">
+          https://<wbr />github.com/<wbr /><span className="whitespace-nowrap">E-G-C/dude<ExternalLink
+            className="dude-link-icon size-3.5" aria-hidden="true" /></span>
+        </a>
       </dd></div>
       <RecordedValue label="Update channel" reading={reading}
         text={record?.sourceRef ? channelText(record.sourceRef) : null} />
     </dl>
-    <p className={mergeClasses(s.eyebrow, s.aboutNote)} data-about-note>
+    <p className="dude-eyebrow m-0" data-about-note="">
       {read.state === 'unavailable' ? UNAVAILABLE_NOTE : NOTE}
     </p>
-    <p className={s.visuallyHidden} role="status" aria-live="polite">
+    <p className="dude-visually-hidden" role="status" aria-live="polite">
       {reading ? 'Reading recorded installation metadata.'
         : read.state === 'unavailable' ? 'Recorded installation metadata is unavailable.' : ''}
     </p>
@@ -322,7 +323,7 @@ function AboutFacts({ readAbout, onRead, updates }) {
  * receives each entry's installation read for the footer.
  */
 export function AboutPanel({ id, labelledBy, shown, readAbout, onRead, updates }) {
-  const s = useCanvasStyles(), panel = useRef(null);
+  const panel = useRef(null);
   const [scrolls, setScrolls] = useState(false);
   useLayoutEffect(() => {
     const node = panel.current;
@@ -334,7 +335,7 @@ export function AboutPanel({ id, labelledBy, shown, readAbout, onRead, updates }
     return () => observer.disconnect();
   }, [shown]);
   return <div ref={panel} role="tabpanel" id={id} aria-labelledby={labelledBy} hidden={!shown}
-    tabIndex={shown && scrolls ? 0 : undefined} className={s.aboutPanel} data-about-panel>
+    tabIndex={shown && scrolls ? 0 : undefined} className="dude-about-panel" data-about-panel="">
     {shown && <AboutFacts readAbout={readAbout} onRead={onRead} updates={updates} />}
   </div>;
 }

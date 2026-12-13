@@ -58,6 +58,7 @@ const UI_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'u
 /** Closed allowlist of served assets: request path -> `ui/`-relative file. */
 export const ASSET_ROUTES = Object.freeze({
   '/': 'index.html',
+  '/assets/app.css': 'assets/app.css',
   '/assets/app.js': 'assets/app.js',
   '/assets/app.js.LEGAL.txt': 'assets/app.js.LEGAL.txt',
 });
@@ -77,6 +78,7 @@ export const REVIEW_ASSET_ROUTES = Object.freeze({
 
 const ASSET_MIME_TYPES = Object.freeze({
   '/': 'text/html; charset=utf-8',
+  '/assets/app.css': 'text/css; charset=utf-8',
   '/assets/app.js': 'text/javascript; charset=utf-8',
   '/assets/app.js.LEGAL.txt': 'text/plain; charset=utf-8',
   '/review/engine.mjs': 'text/javascript; charset=utf-8',

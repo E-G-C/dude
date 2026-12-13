@@ -1,8 +1,7 @@
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
-import { Button } from '@fluentui/react-components';
-import { Person20Regular } from '@fluentui/react-icons';
-import { mergeClasses, useCanvasStyles } from './styles.js';
-
+import { User } from 'lucide-react';
+import { Button } from './components/ui/button.jsx';
+import { cn } from './lib/utils.js';
 
 /*
  * 089: shared work vocabulary and the six accessible visual elements (FR-018).
@@ -26,29 +25,29 @@ const ICONS = {
   restore: ['M3.5 6.5A5 5 0 1 1 3 9M3.25 3v3.5h3.5'],
   epic: ['M8 2.25 13.75 5.25 8 8.25 2.25 5.25zM2.25 8.25 8 11.25l5.75-3M2.25 11 8 14l5.75-3'],
 };
-export function Ico({ n }) {
-  const s = useCanvasStyles(), [d, f] = ICONS[n];
-  return <svg className={s.ico} viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d={d} />{f && <path d={f} data-f="" />}</svg>;
+export function Ico({ n, 'data-icon': dataIcon }) {
+  const [d, f] = ICONS[n];
+  return <svg className="dude-ico" data-icon={dataIcon} viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d={d} />{f && <path d={f} data-f="" />}</svg>;
 }
 
 /** A state as an icon and a word, never colour alone. */
 export function Pill({ n, word }) {
-  return <span className={useCanvasStyles().stagePill} data-stage={n}><Ico n={n} />{word}</span>;
+  return <span className="dude-stage-pill" data-stage={n}><Ico n={n} />{word}</span>;
 }
 const STAGE_ICON = { Captured: 'captured', Defined: 'defined', 'In progress': 'progress', Blocked: 'blocked', Completed: 'done', Closed: 'closed' };
 /** The shared 067 stage; null is unavailable. */
 export const StagePill = ({ stage }) => <Pill n={STAGE_ICON[stage] || 'warn'} word={stage || 'Stage unavailable'} />;
 /** A group of pressed-state buttons choosing one value: [key, word, icon, count]. */
 export function Segmented({ label, value, options, onChange }) {
-  const s = useCanvasStyles();
-  return <div role="group" aria-label={label} className={s.seg}>{options.map(([key, word, icon, count]) => <Button key={key} size="small"
-    appearance="subtle" aria-pressed={value === key} icon={icon} onClick={() => onChange(key)}>{word}{count !== undefined
-      && <span className={s.count}>{count}</span>}</Button>)}</div>;
+  return <div role="group" aria-label={label} className="dude-seg">{options.map(([key, word, icon, count]) => <Button key={key} size="sm"
+    variant="ghost" aria-pressed={value === key}
+    className={cn('min-h-6 px-2.5 py-0.5', value === key && 'bg-selected text-foreground font-semibold')}
+    onClick={() => onChange(key)}>{icon}{word}{count !== undefined
+      && <span className="dude-count">{count}</span>}</Button>)}</div>;
 }
 /** Quiet recorded classification beside a title (FR-011): plain words, or nothing at all. */
 export function Words({ row }) {
-  const s = useCanvasStyles();
-  return row.words?.length ? <span className={s.words} data-work-intent={row.intent || undefined}
+  return row.words?.length ? <span className="dude-words" data-work-intent={row.intent || undefined}
     data-work-domain={row.domain || undefined}>{row.words.join(' · ')}</span> : null;
 }
 export const LANE = { tracked: 'Tracked · Beads (live)', lightweight: 'Lightweight · tasks.md', definition: 'Definition only' };
@@ -98,15 +97,13 @@ const GLYPHS = {
 };
 const GLYPH_WORD = { done: 'Done', cur: 'Current', blk: 'Blocked', gate: 'Waiting on you', up: 'Upcoming', res: 'Closed', paused: 'Paused' };
 export function Glyph({ k }) {
-  const s = useCanvasStyles();
-  return <svg className={s.glyph} data-k={k} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+  return <svg className="dude-glyph" data-k={k} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
     {GLYPHS[k].map(([d, m]) => <path key={d} d={d} data-m={m} />)}</svg>;
 }
 
 /** The two hatches, defined once per page so every bar shares them. */
 export function DiagramDefs() {
-  const s = useCanvasStyles();
-  return <svg className={s.defs} width="0" height="0" aria-hidden="true" focusable="false"><defs>
+  return <svg className="dude-defs" width="0" height="0" aria-hidden="true" focusable="false"><defs>
     <pattern id="dude-pt-prog" width="3" height="3" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
       <rect width="3" height="3" data-p="bg" /><rect width="1.6" height="3" data-p="prog" /></pattern>
     <pattern id="dude-pt-blk" width="3" height="6" patternUnits="userSpaceOnUse">
@@ -133,23 +130,20 @@ function Segments({ c, w, h = 6 }) {
  * vertical hatch, Open hollow). Its counts in words beside it are its text equivalent.
  */
 export function SegmentedProgressBar({ c, w = 96 }) {
-  const s = useCanvasStyles();
-  return c?.total ? <span className={s.prog}><svg className={s.pbar} width={w} height="6" viewBox={`0 0 ${w} 6`} aria-hidden="true">
+  return c?.total ? <span className="dude-prog"><svg className="dude-pbar" width={w} height="6" viewBox={`0 0 ${w} 6`} aria-hidden="true">
     <Segments c={c} w={w} /></svg>{progressText(c)}</span> : null;
 }
 /** The key to the four segment styles. */
 function ProgressKey() {
-  const s = useCanvasStyles();
-  return <p className={s.legend} aria-label="Progress bar key">{[['done', 'Done'], ['inProgress', 'In progress'], ['blocked', 'Blocked'],
-    ['open', 'Open']].map(([key, word]) => <span key={key}><svg className={s.pbar} width="14" height="8" viewBox="0 0 14 8" aria-hidden="true">
+  return <p className="dude-legend" aria-label="Progress bar key">{[['done', 'Done'], ['inProgress', 'In progress'], ['blocked', 'Blocked'],
+    ['open', 'Open']].map(([key, word]) => <span key={key}><svg className="dude-pbar" width="14" height="8" viewBox="0 0 14 8" aria-hidden="true">
     <Segments c={{ total: 1, [key]: 1 }} w={14} h={8} /></svg>{word}</span>)}</p>;
 }
 
 /** One read-only board column: a heading with its count, then its cards (or None). */
 export function BoardColumn({ title, icon, items }) {
-  const s = useCanvasStyles();
-  return <section className={s.column} aria-label={`${title}, ${items.length}`}><h3>{icon}{title}<span className={s.pill}>{items.length}</span></h3>
-    <ul>{items.length ? items : <li className={s.quiet}>None</li>}</ul></section>;
+  return <section className="dude-kanban-col" aria-label={`${title}, ${items.length}`}><h3>{icon}{title}<span className="dude-pill">{items.length}</span></h3>
+    <ul>{items.length ? items : <li className="dude-quiet">None</li>}</ul></section>;
 }
 /** A recorded date as the reader's local date and time; text that is not a date stays as written. */
 export const When = ({ at }) => <time dateTime={at}>{Number.isNaN(Date.parse(at)) ? at
@@ -157,8 +151,7 @@ export const When = ({ at }) => <time dateTime={at}>{Number.isNaN(Date.parse(at)
 
 /** A collapsed list that says in words what a diagram draws. */
 function TextVersion({ lines }) {
-  const s = useCanvasStyles();
-  return <details className={s.disclosure}><summary>Text version</summary><ul>{lines.map((line, i) => <li key={i}>{line}</li>)}</ul></details>;
+  return <details className="dude-disclosure"><summary>Text version</summary><ul>{lines.map((line, i) => <li key={i}>{line}</li>)}</ul></details>;
 }
 
 /**
@@ -166,8 +159,8 @@ function TextVersion({ lines }) {
  * (current, waiting on you, or blocked). Each step opens its matching view.
  */
 export function LifecycleTimeline({ title, steps, onPick, caption }) {
-  const s = useCanvasStyles(), id = useId();
-  return <figure className={s.timeline} aria-labelledby={id}>
+  const id = useId();
+  return <figure className="dude-timeline" aria-labelledby={id}>
     <ol aria-label={`Lifecycle of ${title}`}>{steps.map((step, i) => <li key={step.id} data-k={step.k} data-next={steps[i + 1]?.k}>
       <button type="button" aria-current={['cur', 'gate', 'blk'].includes(step.k) ? 'step' : undefined}
         aria-label={`${step.label}, ${GLYPH_WORD[step.k]}${step.sub ? `, ${step.sub}` : ''}. Open the ${step.tabLabel} view.`}
@@ -179,10 +172,10 @@ export function LifecycleTimeline({ title, steps, onPick, caption }) {
 
 /** A diagram node: HTML, so text reflows and keeps contrast; arrows are drawn between nodes. */
 export function DagNode({ id, k, label, sub, name, onClick, selected, icon }) {
-  const s = useCanvasStyles(), Tag = onClick ? 'button' : 'div';
-  return <Tag type={onClick ? 'button' : undefined} data-n={id} data-k={k} className={s.dagNode} onClick={onClick}
+  const Tag = onClick ? 'button' : 'div';
+  return <Tag type={onClick ? 'button' : undefined} data-n={id} data-k={k} className="dude-dag-node" onClick={onClick}
     aria-label={onClick ? name : undefined} aria-current={selected ? 'true' : undefined}>
-    {icon || <Glyph k={k} />}<span className={s.dagLabel}>{label}</span>{sub && <span className={s.dagSub}>{sub}</span>}</Tag>;
+    {icon || <Glyph k={k} />}<span className="dude-dag-label">{label}</span>{sub && <span className="dude-dag-sub">{sub}</span>}</Tag>;
 }
 /**
  * A directed diagram: HTML nodes laid out by CSS, and one SVG of arrows
@@ -190,7 +183,7 @@ export function DagNode({ id, k, label, sub, name, onClick, selected, icon }) {
  * edge is [from, to, classes, label]; `loop` runs under, `down` leaves the bottom.
  */
 export function Dag({ label, edges, className, children }) {
-  const s = useCanvasStyles(), box = useRef(null), marker = useId().replace(/[^\w-]/g, ''), draw = useRef(null);
+  const box = useRef(null), marker = useId().replace(/[^\w-]/g, ''), draw = useRef(null);
   const [art, setArt] = useState(null);
   draw.current = () => {
     const el = box.current, b = el?.getBoundingClientRect();
@@ -231,8 +224,8 @@ export function Dag({ label, edges, className, children }) {
     observer.observe(box.current);
     return () => observer.disconnect();
   }, []);
-  return <div ref={box} role="group" aria-label={label} className={mergeClasses(s.dag, className)}>
-    {art && <svg className={s.dagEdges} width={art.w} height={art.h} aria-hidden="true" focusable="false">
+  return <div ref={box} role="group" aria-label={label} className={cn('dude-dag', className)}>
+    {art && <svg className="dude-dag-edges" width={art.w} height={art.h} aria-hidden="true" focusable="false">
       <defs><marker id={marker} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse"
         orient="auto-start-reverse"><path data-mk="" d="M0 0L10 5L0 10z" /></marker></defs>
       {art.paths.map(([d, cls, lx, ly, text]) => <React.Fragment key={d}>
@@ -243,8 +236,7 @@ export function Dag({ label, edges, className, children }) {
   </div>;
 }
 function Column({ heading, extra, children }) {
-  const s = useCanvasStyles();
-  return <div className={s.dagCol}><p className={s.dagHead}><span>{heading}</span>{extra}</p>{children}</div>;
+  return <div className="dude-dag-col"><p className="dude-dag-head"><span>{heading}</span>{extra}</p>{children}</div>;
 }
 
 export const TASK_WORD = { todo: 'Open', 'in-progress': 'In progress', blocked: 'Blocked', done: 'Done' };
@@ -268,15 +260,14 @@ export function phaseGroups(tasks) {
  * removes nodes; an arrow shows only when both ends are shown.
  */
 export function TaskFlowDiagram({ tasks, filter, selected, onSelect, title }) {
-  const s = useCanvasStyles();
   const shown = tasks.filter(task => filter === 'all' || task.state === filter);
   const keys = new Set(shown.map(task => task.taskKey)), state = new Map(tasks.map(task => [task.taskKey, task.state]));
   const columns = phaseGroups(tasks);
   const edges = shown.flatMap(task => (task.deps || []).filter(key => keys.has(key))
     .map(key => [key, task.taskKey, state.get(key) === 'done' ? 'done' : '']));
   const after = task => (task.deps?.length ? `after ${task.deps.map(shortKey).join(', ')}` : 'no dependencies');
-  return <figure className={s.figure} aria-label={`Task flow for ${title}`}>
-    <Dag label={`Task flow: ${plural(shown.length, 'task')}${filter === 'all' ? '' : `, ${TASK_WORD[filter]} only`}`} edges={edges} className={s.dagCols}>
+  return <figure className="dude-figure" aria-label={`Task flow for ${title}`}>
+    <Dag label={`Task flow: ${plural(shown.length, 'task')}${filter === 'all' ? '' : `, ${TASK_WORD[filter]} only`}`} edges={edges} className="dude-dag-cols">
       {columns.map(([heading, list], i) => list.some(task => keys.has(task.taskKey)) && <Column key={i} heading={heading}
         extra={<SegmentedProgressBar c={taskCounts(list)} w={80} />}>
         {list.filter(task => keys.has(task.taskKey)).map(task => <DagNode key={task.taskKey} id={task.taskKey} k={TASK_K[task.state]}
@@ -297,7 +288,6 @@ const STAGE_K = { Completed: 'done', Closed: 'res', 'In progress': 'cur', Blocke
  * Follows it. Otherwise one whole workstream in prerequisite-first levels.
  */
 export function PrerequisiteGraph({ rows, links, focus, onOpen, label }) {
-  const s = useCanvasStyles();
   let columns;
   if (focus) {
     columns = [['Prerequisites', links.prereqs(focus)], ['This work item', [focus]], ['Follows', links.dependents(focus)]];
@@ -318,15 +308,15 @@ export function PrerequisiteGraph({ rows, links, focus, onOpen, label }) {
     .map(other => [other.ideaPath, row.ideaPath, other.stage === 'Completed' ? 'done' : '']));
   const sub = row => `${row.stage || 'Stage unavailable'}${row.counts?.total ? ` · ${row.counts.done}/${row.counts.total}` : ''}`;
   const after = row => links.prereqs(row).map(other => other.number).join(' and ');
-  return <figure className={s.figure} aria-label={label}>
-    <Dag label={`${label}: prerequisites first, then the work that follows`} edges={edges} className={s.dagCols}>
+  return <figure className="dude-figure" aria-label={label}>
+    <Dag label={`${label}: prerequisites first, then the work that follows`} edges={edges} className="dude-dag-cols">
       {columns.map(([heading, list], i) => list.length > 0 && <Column key={i} heading={heading}>
         {list.map(row => <DagNode key={row.ideaPath} id={row.ideaPath} k={STAGE_K[row.stage] || 'up'} label={`${row.number} ${row.title}`}
           sub={sub(row)} onClick={row === focus ? undefined : () => onOpen(row)}
           name={`${row.number} ${row.title}, ${sub(row)}${after(row) ? `, after ${after(row)}` : ''}. Open work item.`} />)}
       </Column>)}
     </Dag>
-    <figcaption className={s.eyebrow}>Arrows mean “is a prerequisite of”: declared <code>depends-on:</code> links, not parentage.</figcaption>
+    <figcaption className="dude-eyebrow">Arrows mean “is a prerequisite of”: declared <code>depends-on:</code> links, not parentage.</figcaption>
   </figure>;
 }
 
@@ -334,15 +324,14 @@ const DESIGN_STEPS = [['ex', 'Exploring', 'Mock loop, no gate'], ['pr', 'Propose
   ['rv', 'Review & revision', 'Annotate in Review, then revise'], ['ap', 'Approved', 'Exact revision approved']];
 /** The design process loop, with its one recorded status marked. */
 export function ProcessLoopDiagram({ status }) {
-  const s = useCanvasStyles();
   const at = ['exploring', 'proposed'].indexOf(status), ok = status === 'approved';
   const k = i => (ok || i < at ? 'done' : i === at ? (at ? 'gate' : 'cur') : 'up');
-  return <figure className={s.figure} aria-label="Design loop">
-    <Dag label={`Design loop; recorded status: ${status}`} className={s.dagFlow} edges={[['ex', 'pr', at > 0 || ok ? 'done' : ''],
+  return <figure className="dude-figure" aria-label="Design loop">
+    <Dag label={`Design loop; recorded status: ${status}`} className="dude-dag-flow" edges={[['ex', 'pr', at > 0 || ok ? 'done' : ''],
       ['pr', 'rv', ok ? 'done' : ''], ['rv', 'ap', ok ? 'done' : ''], ['rv', 'pr', 'loop', 'revise'], ['ap', 'pr', 'loop warn', 'design-gap reopens']]}>
       {DESIGN_STEPS.map(([id, word, sub], i) => <DagNode key={id} id={id} k={k(i)} label={word} sub={sub} />)}
     </Dag>
-    <figcaption className={s.eyebrow}>A later <code>design-gap</code> blocker returns the design to Proposed until the revision is approved.</figcaption>
+    <figcaption className="dude-eyebrow">A later <code>design-gap</code> blocker returns the design to Proposed until the revision is approved.</figcaption>
     <TextVersion lines={DESIGN_STEPS.map(([, word, sub], i) => `${word}: ${sub} (${GLYPH_WORD[k(i)].toLowerCase()})`)} />
   </figure>;
 }
@@ -354,25 +343,24 @@ const tierWord = tier => `${tier[0].toUpperCase()}${tier.slice(1)} specialists`;
  * working on what. Selecting a node opens that specialist.
  */
 export function TeamCoordinationMap({ items, onPick }) {
-  const s = useCanvasStyles();
   const name = item => (item.declaredName?.state === 'read' ? item.declaredName.value : item.name);
   const dude = items.find(item => item.name === 'dude');
   const bands = [...new Set(items.filter(item => item !== dude).map(item => item.tier || 'other'))]
     .map(tier => [tier, items.filter(item => item !== dude && (item.tier || 'other') === tier)]);
   const node = (item, k, sub) => <DagNode key={item.key} id={item.key} k={k} label={name(item)} sub={sub}
-    icon={k ? undefined : <Person20Regular />} onClick={() => onPick(item)} name={`${name(item)}, ${sub || tierWord(item.tier || 'other')}. Open specialist.`} />;
-  return <details className={s.disclosure} open>
+    icon={k ? undefined : <User aria-hidden="true" />} onClick={() => onPick(item)} name={`${name(item)}, ${sub || tierWord(item.tier || 'other')}. Open specialist.`} />;
+  return <details className="dude-disclosure" open>
     <summary>Team coordination map</summary>
-    <figure className={s.figure} aria-label="Team coordination map">
+    <figure className="dude-figure" aria-label="Team coordination map">
       <Dag label="Team coordination map" edges={[...(dude ? [['you', dude.key, 'strong both']] : []),
         ...(dude ? bands.map(([tier]) => [dude.key, `band:${tier}`, 'down']) : [])]}>
-        <div className={s.teamTop}><DagNode id="you" k="up" label="You" sub="Ask in chat or act in Canvas" icon={<Person20Regular />} />
+        <div className="dude-team-top"><DagNode id="you" k="up" label="You" sub="Ask in chat or act in Canvas" icon={<User aria-hidden="true" />} />
           {dude && node(dude, 'cur', 'Coordinator')}</div>
-        <div className={s.teamBands}>{bands.map(([tier, list]) => <div key={tier} data-n={`band:${tier}`} role="group"
-          aria-label={tierWord(tier)} className={s.band}><p>{tierWord(tier)}</p>
+        <div className="dude-team-bands">{bands.map(([tier, list]) => <div key={tier} data-n={`band:${tier}`} role="group"
+          aria-label={tierWord(tier)} className="dude-band"><p>{tierWord(tier)}</p>
           {list.map(item => node(item, '', ''))}</div>)}</div>
       </Dag>
-      <figcaption className={s.eyebrow}>Installed roles in <code>.github/agents</code>, which Dude dispatches; never live assignment.</figcaption>
+      <figcaption className="dude-eyebrow">Installed roles in <code>.github/agents</code>, which Dude dispatches; never live assignment.</figcaption>
     </figure>
   </details>;
 }

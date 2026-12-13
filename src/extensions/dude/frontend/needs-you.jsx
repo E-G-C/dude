@@ -1,30 +1,42 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import {
-  Button, Checkbox, Dropdown, Field, Input, MessageBar, MessageBarBody, MessageBarTitle,
-  Option, Radio, RadioGroup, Spinner, Tab, TabList, Text, Textarea, Toolbar, ToolbarButton,
-} from '@fluentui/react-components';
-import {
-  ArrowLeftRegular, ChevronLeftRegular, ChevronRightRegular, CommentRegular, MailReadRegular, MailRegular, SearchRegular,
-} from '@fluentui/react-icons';
-import { mergeClasses, useCanvasStyles } from './styles.js';
+import { ArrowLeft, ChevronLeft, ChevronRight, Mail, MailOpen, MessageSquare, Search } from 'lucide-react';
+import { Button } from './components/ui/button.jsx';
+import { Checkbox } from './components/ui/checkbox.jsx';
+import { Field, FieldDescription, FieldError, FieldLabel, FieldTitle } from './components/ui/field.jsx';
+import { Input } from './components/ui/input.jsx';
+import { Notice as UiNotice } from './components/ui/notice.jsx';
+import { RadioGroup, RadioGroupItem } from './components/ui/radio-group.jsx';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from './components/ui/select.jsx';
+import { Spinner } from './components/ui/spinner.jsx';
+import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs.jsx';
+import { Textarea } from './components/ui/textarea.jsx';
+import { Toolbar, ToolbarButton } from './components/ui/toolbar.jsx';
+import { cn } from './lib/utils.js';
 import { authorityKey, lifecycleBlocker, requestKey } from './use-canvas-data.js';
 
-export function Notice({ title, children, intent = 'info', focusRef }) {
-  const s = useCanvasStyles();
-  return <MessageBar intent={intent} layout="multiline" className={s.notice}
-    ref={focusRef} tabIndex={focusRef ? -1 : undefined} aria-label={focusRef ? 'Response status' : undefined}>
-    <MessageBarBody>{title && <MessageBarTitle>{title}</MessageBarTitle>}{children}</MessageBarBody>
-  </MessageBar>;
+export function Notice({ title, children, intent = 'info', focusRef, ...props }) {
+  return <UiNotice intent={intent} title={title} focusRef={focusRef}
+    aria-label={focusRef ? 'Response status' : undefined} {...props}>{children}</UiNotice>;
 }
 
 export function SelectField({ label, value, options, onChange, disabled = false }) {
-  const s = useCanvasStyles();
-  return <Field label={label}>
-    <Dropdown className={s.control} value={options.find(([id]) => id === value)?.[1] || ''}
-      selectedOptions={value ? [value] : []} placeholder="Choose an option" disabled={disabled}
-      onOptionSelect={(_, data) => onChange(data.optionValue)}>
-      {options.map(([id, text]) => <Option key={id} value={id} text={text}>{text}</Option>)}
-    </Dropdown>
+  const id = useId();
+  const items = [{ value: null, label: 'Choose an option' }, ...options.map(([optionId, text]) => ({ value: optionId, label: text }))];
+  return <Field disabled={disabled || undefined} data-disabled={disabled ? '' : undefined}>
+    <FieldLabel id={`${id}-label`} htmlFor={`${id}-trigger`}>{label}</FieldLabel>
+    <Select items={items} value={value || null} disabled={disabled}
+      onValueChange={next => { if (next != null) onChange(next); }}>
+      <SelectTrigger id={`${id}-trigger`} aria-labelledby={`${id}-label`} className="min-w-0 w-full">
+        <SelectValue placeholder="Choose an option" />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectGroup>
+          {options.map(([optionId, text]) => <SelectItem key={optionId} value={optionId} label={text} data-option-value={optionId}>
+            {text}
+          </SelectItem>)}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
   </Field>;
 }
 
@@ -95,14 +107,13 @@ export function scopeLabel(scope) {
 }
 
 export function ScopeIdentity({ scope, title, browsingLabel }) {
-  const s = useCanvasStyles();
-  return <div className={s.tight}>
-    <Text weight="semibold">{title || scopeLabel(scope)}</Text>
-    {scope.kind !== 'session' && <Text className={s.code}>
+  return <div className="flex flex-col gap-1 min-w-0">
+    <span className="font-semibold">{title || scopeLabel(scope)}</span>
+    {scope.kind !== 'session' && <span className="dude-code">
       {scope.ideaPath}{scope.kind === 'feature' ? `\n${scope.specPath}` : ''}
-    </Text>}
-    {browsingLabel && <Text className={s.eyebrow}>You are browsing {browsingLabel}.
-      {' '}Your work selection stays separate from this scope.</Text>}
+    </span>}
+    {browsingLabel && <span className="dude-eyebrow">You are browsing {browsingLabel}.
+      {' '}Your work selection stays separate from this scope.</span>}
   </div>;
 }
 
@@ -137,7 +148,6 @@ function responsePhase(record, phase) {
 }
 
 export function ResponseStatus({ record, attempt, capture = false, focusRef }) {
-  const s = useCanvasStyles();
   const receipt = record?.receipt || attempt?.receipt;
   const acknowledgment = receipt?.acknowledgment;
   const prior = acknowledgment && !receipt.current;
@@ -171,12 +181,12 @@ export function ResponseStatus({ record, attempt, capture = false, focusRef }) {
   };
   const attemptMessage = !record || ['pending', 'publishing', attempt?.phase].includes(record.phase) ? attempt?.message : null;
   return <Notice title={title} intent={intent} focusRef={focusRef}>
-    <div className={s.tight}>
-      <Text>{saved ? 'Dude confirmed it and Canvas read the saved work item back.'
+    <div className="flex flex-col gap-1 min-w-0">
+      <span>{saved ? 'Dude confirmed it and Canvas read the saved work item back.'
         : prior ? 'This is a recorded past outcome. Its source or provider is no longer current; that does not undo the earlier capture or application.'
-          : attemptMessage || copy[phase] || 'Current owner confirmation is required.'}</Text>
-      {acknowledgment?.note && <p className={s.prose}>{acknowledgment.note}</p>}
-      {receipt?.reread?.canonicalIdeaPath && <Text className={s.code}>{receipt.reread.canonicalIdeaPath}</Text>}
+          : attemptMessage || copy[phase] || 'Current owner confirmation is required.'}</span>
+      {acknowledgment?.note && <p className="dude-prose">{acknowledgment.note}</p>}
+      {receipt?.reread?.canonicalIdeaPath && <span className="dude-code">{receipt.reread.canonicalIdeaPath}</span>}
     </div>
   </Notice>;
 }
@@ -190,7 +200,7 @@ export function ResponseStatus({ record, attempt, capture = false, focusRef }) {
  * applicable reason, in the shared fixed order.
  */
 export function NewIdea({ value, onChange, onCancel, onInbox, data }) {
-  const s = useCanvasStyles(), reasonId = useId();
+  const id = useId(), reasonId = useId();
   const [validation, setValidation] = useState('');
   const feed = data.needs, key = `${authorityKey(feed)}|capture|new`;
   const attempt = data.attempts[key];
@@ -219,30 +229,35 @@ export function NewIdea({ value, onChange, onCancel, onInbox, data }) {
     void data.capture(value, continuation);
   };
   const phase = ack?.outcome || attempt?.phase;
-  return <div className={s.measure} data-base-capture>
-    <Field label="Describe the work" size="large" hint="Your exact text is carried unchanged to Dude."
-      validationState={validation ? 'error' : 'none'} validationMessage={validation || undefined}>
-      <Textarea value={value} className={s.control} resize="vertical" rows={7} readOnly={done}
+  return <div className="dude-measure" data-base-capture="">
+    <Field invalid={Boolean(validation) || undefined} data-invalid={validation ? '' : undefined}>
+      <FieldLabel htmlFor={`${id}-idea`} className="text-[length:var(--dude-text-400,16px)] leading-[var(--dude-leading-400,22px)]">
+        Describe the work
+      </FieldLabel>
+      <Textarea id={`${id}-idea`} value={value} className="min-w-0 w-full" rows={7} readOnly={done}
+        aria-invalid={validation ? 'true' : undefined}
         placeholder="Describe what you want to build, fix, or change in your own words."
-        onChange={(_, input) => { onChange(input.value); setValidation(''); }} />
+        onChange={event => { onChange(event.target.value); setValidation(''); }} />
+      <FieldDescription>Your exact text is carried unchanged to Dude.</FieldDescription>
+      {validation && <FieldError>{validation}</FieldError>}
     </Field>
     {done ? <Notice intent="success" title="Saved">
-      <div className={s.tight}><Text className={s.code}>{capture.receipt.reread.canonicalIdeaPath}</Text>
-        {ack.note && <p className={s.prose}>Dude's note: {ack.note}</p>}
-        <Button className={s.back} onClick={() => onChange('')}>Describe more work</Button></div>
+      <div className="flex flex-col gap-1 min-w-0"><span className="dude-code">{capture.receipt.reread.canonicalIdeaPath}</span>
+        {ack.note && <p className="dude-prose">Dude's note: {ack.note}</p>}
+        <Button className="self-start shrink-0" onClick={() => onChange('')}>Describe more work</Button></div>
     </Notice> : <>
-      <div className={s.actions}>
-        <Button appearance="primary" disabledFocusable={Boolean(why)} aria-describedby={why ? reasonId : undefined}
+      <div className="flex flex-wrap items-center gap-2 pt-2">
+        <Button variant="default" disabled={Boolean(why)} focusableWhenDisabled aria-describedby={why ? reasonId : undefined}
           onClick={() => submit('brainstorm')}>Submit</Button>
-        <Button disabledFocusable={Boolean(why)} aria-describedby={why ? reasonId : undefined}
+        <Button disabled={Boolean(why)} focusableWhenDisabled aria-describedby={why ? reasonId : undefined}
           onClick={() => submit('capture_only')}>Save</Button>
-        <Button appearance="subtle" onClick={onCancel}>Cancel</Button>
+        <Button variant="ghost" onClick={onCancel}>Cancel</Button>
       </div>
-      {why && <p id={reasonId} className={s.why} role="status">{why}{blocker?.inbox
-        && <Button size="small" appearance="transparent" onClick={onInbox}>Open Inbox</Button>}</p>}
+      {why && <p id={reasonId} className="dude-why" role="status">{why}{blocker?.inbox
+        && <Button size="sm" variant="ghost" onClick={onInbox}>Open Inbox</Button>}</p>}
       {otherCapture ? <Notice title="Another capture used this send" intent="warning">
         Your draft was not the text recorded for it. Nothing will be sent automatically.
-      </Notice> : phase === 'responding' ? <Spinner size="tiny" label="Sending to your Dude session…" />
+      </Notice> : phase === 'responding' ? <Spinner size="xs" label="Sending to your Dude session…" />
         : phase === 'uncertain' ? <Notice intent="warning" title="Delivery uncertain">Canvas couldn't confirm that Dude received your
           description and will not send it again. Your draft stays here; check with Dude in chat.</Notice>
           : ['awaiting_acknowledgment', 'accepted'].includes(phase) ? <Notice title="Sent to Dude">Saved appears only after Dude
@@ -250,7 +265,7 @@ export function NewIdea({ value, onChange, onCancel, onInbox, data }) {
             : phase && !capture?.saved && <Notice intent="warning" title={PHASES[phase] || 'Not sent'}>{attempt?.message
               || 'Nothing is confirmed as saved. Your draft stays here.'}</Notice>}
     </>}
-    <Text className={s.eyebrow}>Submit continues with Dude in chat; Save keeps it for later. Cancel keeps your draft in this tab.</Text>
+    <span className="dude-eyebrow">Submit continues with Dude in chat; Save keeps it for later. Cancel keeps your draft in this tab.</span>
   </div>;
 }
 
@@ -258,7 +273,7 @@ const CLARIFY = ' clarify';
 const drafted = value => Boolean(value && ['text', 'option', 'confirmation', 'captureText', 'deferText'].some(key => value[key]?.trim?.()));
 
 function RequestForm({ record, data, value, onChange, onReview, reviewed }) {
-  const s = useCanvasStyles(), id = useId();
+  const id = useId();
   const request = record.request, fields = request.fields, cls = request.class;
   const statusFocus = useRef(null);
   // A bound import permission moves focus to its live outcome once consumed.
@@ -313,22 +328,39 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed }) {
       } else setError('Choose an option or ask for clarification.');
     }
   };
-  const field = (label, prop) => <Field label={label}><Textarea className={s.control} value={value[prop] || ''} rows={3}
-    resize="vertical" disabled={disabled} onChange={(_, input) => set({ [prop]: input.value })} /></Field>;
+  const field = (label, prop) => <Field disabled={disabled || undefined} data-disabled={disabled ? '' : undefined}>
+    <FieldLabel htmlFor={`${id}-${prop}`}>{label}</FieldLabel>
+    <Textarea id={`${id}-${prop}`} className="min-w-0 w-full" value={value[prop] || ''} rows={3}
+      disabled={disabled} onChange={event => set({ [prop]: event.target.value })} />
+  </Field>;
   // The primary response space (FR-024): the owner's own choices, or an honest
   // reserved region where none were supplied. Free text sits in the note below.
   const region = (heading, children, reserved = false) => <section aria-labelledby={`${id}-o`}
-    className={mergeClasses(s.response, reserved && s.reserved)}><h2 id={`${id}-o`}>{heading}</h2>{children}</section>;
+    className={cn('dude-response', reserved && 'dude-reserved')}><h2 id={`${id}-o`}>{heading}</h2>{children}</section>;
   const radios = (choices, checked, pick) => <RadioGroup aria-labelledby={`${id}-o`} value={checked || ''} disabled={disabled}
-    onChange={(_, input) => pick(input.value)}>{choices.map(([choice, label]) => <Radio key={choice} value={choice} label={label} />)}</RadioGroup>;
+    onValueChange={next => pick(next)}>
+    {choices.map(([choice, label]) => <label key={choice}
+      className={cn('inline-flex items-start gap-2 max-w-full', disabled ? 'cursor-default text-disabled-foreground' : 'cursor-pointer text-foreground')}>
+      <RadioGroupItem value={choice} />
+      <span className="min-w-0 flex-1 break-words pt-0.5">{label}</span>
+    </label>)}
+  </RadioGroup>;
+  const checkbox = (suffix, checked, isDisabled, onChecked, labelText) => <div className="inline-flex items-start gap-2 max-w-full">
+    <Checkbox id={`${id}-${suffix}`} checked={checked} disabled={isDisabled}
+      onCheckedChange={next => onChecked(next === true)} />
+    <label htmlFor={`${id}-${suffix}`}
+      className={cn('min-w-0 break-words pt-0.5', isDisabled ? 'cursor-default text-disabled-foreground' : 'cursor-pointer text-foreground')}>
+      {labelText}
+    </label>
+  </div>;
   const note = (label, required = false) => {
     const open = value.noteOpen ?? (required || Boolean(value.text));
-    return <details className={s.disclosure} open={open}
+    return <details className="dude-disclosure" open={open}
       onToggle={event => event.currentTarget.open !== open && set({ noteOpen: event.currentTarget.open })}>
       <summary>{label}</summary>
-      <Textarea aria-label={label} className={s.control} value={value.text || ''} rows={4} resize="vertical" disabled={disabled}
-        onChange={(_, input) => set({ text: input.value })} />
-      <Text className={s.eyebrow}>Kept in this tab until you send it.</Text>
+      <Textarea aria-label={label} className="min-w-0 w-full" value={value.text || ''} rows={4} disabled={disabled}
+        onChange={event => set({ text: event.target.value })} />
+      <span className="dude-eyebrow">Kept in this tab until you send it.</span>
     </details>;
   };
   const sourceBacked = request.scope.kind !== 'session';
@@ -340,104 +372,107 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed }) {
     kind: 'feature', status: 'defined', ...request.scope,
   }, data) : null;
   const owned = `Options from ${request.owner}`;
-  return <div className={s.stack}>
+  return <div className="flex flex-col gap-3 min-w-0">
     {(attempt || !current || action) && <ResponseStatus record={record} attempt={attempt} focusRef={action ? statusFocus : undefined} />}
-    <form className={s.stack} onSubmit={submit}>
+    <form className="flex flex-col gap-3 min-w-0" onSubmit={submit}>
       {(cls === 'fact' || cls === 'onboarding') && (fields.input.kind === 'text' ? <>
-        {region('Response', <p className={s.quiet}>No fixed choices were supplied with this request. Write your answer below.</p>, true)}
+        {region('Response', <p className="dude-quiet">No fixed choices were supplied with this request. Write your answer below.</p>, true)}
         {note('Write your answer', true)}
       </> : region(owned, radios(fields.input.options.map(option => [option.id, option.label]), value.option, option => set({ option }))))}
       {cls === 'scope_choice' && <>
         {region(owned, radios([...fields.options.map(option => [option.id, <><b>{option.label}</b><br />
-          <span className={s.quiet}>{option.consequence}</span></>]), [CLARIFY, 'Ask for clarification instead']],
+          <span className="dude-quiet">{option.consequence}</span></>]), [CLARIFY, 'Ask for clarification instead']],
         value.clarify ? CLARIFY : value.option, choice => set(choice === CLARIFY ? { clarify: true, noteOpen: true }
           : { clarify: false, option: choice })))}
         {note(value.clarify ? 'What needs clarification?' : 'Add a note (optional)', value.clarify)}
       </>}
       {cls === 'manual_observation' && <>
-        <p className={s.prose}>{fields.automationUnavailable}</p>
-        <ol>{fields.steps.map((step, index) => <li key={index}><p className={s.prose}>{step}</p></li>)}</ol>
-        <p className={s.prose}>{fields.evidenceRequired}</p>
+        <p className="dude-prose">{fields.automationUnavailable}</p>
+        <ol>{fields.steps.map((step, index) => <li key={index}><p className="dude-prose">{step}</p></li>)}</ol>
+        <p className="dude-prose">{fields.evidenceRequired}</p>
         {region('Result', <>{radios([['completed', 'Completed the steps'], ['problem', 'Problem'], ['observation', 'Observation']],
           value.result || 'observation', result => set({ result }))}
-        {request.source.kind === 'file' ? <Checkbox checked={Boolean(value.includeSource)} disabled={disabled}
-          onChange={(_, input) => set({ includeSource: input.checked === true })}
-          label={`Include the supplied source revision: ${request.source.path} (${request.source.revision})`} />
-          : <Text className={s.eyebrow}>No file revision was supplied. Report your observation; the owner verifies the result.</Text>}</>)}
+        {request.source.kind === 'file' ? checkbox('source', Boolean(value.includeSource), disabled,
+          includeSource => set({ includeSource }),
+          `Include the supplied source revision: ${request.source.path} (${request.source.revision})`)
+          : <span className="dude-eyebrow">No file revision was supplied. Report your observation; the owner verifies the result.</span>}</>)}
         {note('What you observed', true)}
       </>}
       {cls === 'permission' && <>
-        <section className={mergeClasses(s.scope, s.needsScope)} aria-label="Exact operation">
-          <Text weight="semibold">{fields.operation}</Text>
+        <section className="dude-scope dude-needs-scope" aria-label="Exact operation">
+          <span className="font-semibold">{fields.operation}</span>
           <ol>{fields.targets.map((target, index) => <li key={index}>
-            <p className={s.code}>{target.target}{'\n'}Revision: {target.revision}</p>
+            <p className="dude-code">{target.target}{'\n'}Revision: {target.revision}</p>
           </li>)}</ol>
-          <p className={s.prose}>{fields.consequences}</p>
-          <Text weight="semibold">Owner eligibility context</Text><p className={s.prose}>{fields.eligibility}</p>
+          <p className="dude-prose">{fields.consequences}</p>
+          <span className="font-semibold">Owner eligibility context</span><p className="dude-prose">{fields.eligibility}</p>
         </section>
         {current && <>
-          <Field label="Required literal confirmation">
-            <p className={s.code}>{fields.confirmation}</p>
+          <Field>
+            <FieldTitle>Required literal confirmation</FieldTitle>
+            <p className="dude-code">{fields.confirmation}</p>
           </Field>
-          <Field label="Enter the exact confirmation">
-            <Textarea className={s.control} value={value.confirmation || ''} autoComplete="off" disabled={disabled}
-              onChange={(_, input) => set({ confirmation: input.value })} />
+          <Field disabled={disabled || undefined} data-disabled={disabled ? '' : undefined}>
+            <FieldLabel htmlFor={`${id}-confirm`}>Enter the exact confirmation</FieldLabel>
+            <Textarea id={`${id}-confirm`} className="min-w-0 w-full" value={value.confirmation || ''} autoComplete="off" disabled={disabled}
+              onChange={event => set({ confirmation: event.target.value })} />
           </Field>
-          <Checkbox checked={Boolean(value.assent)} disabled={disabled} className={s.consent}
-            onChange={(_, input) => set({ assent: input.checked === true })}
-            label={{ children: 'I grant permission for this operation on these exact targets.', className: s.packActionItemName }} />
+          {checkbox('assent', Boolean(value.assent), disabled, assent => set({ assent }),
+            'I grant permission for this operation on these exact targets.')}
         </>}
-        <Text className={s.eyebrow}>The operation owner revalidates safety and executes or refuses. Canvas does not execute this operation.</Text>
+        <span className="dude-eyebrow">The operation owner revalidates safety and executes or refuses. Canvas does not execute this operation.</span>
       </>}
       {cls === 'preview' && <>
-        <Text className={s.code}>{fields.artifact.path}{'\n'}Revision: {fields.artifact.revision}</Text>
-        <p className={s.prose}>Open the exact canonical mock in Review. Annotations ask the design owner for a revision.
+        <span className="dude-code">{fields.artifact.path}{'\n'}Revision: {fields.artifact.revision}</span>
+        <p className="dude-prose">Open the exact canonical mock in Review. Annotations ask the design owner for a revision.
           Approving this revision is a separate response.</p>
         {preview.records.some(item => item.requestHandle === record.requestHandle)
-          ? <Button className={s.back} data-review-entry={record.requestHandle} icon={<CommentRegular />} disabled={disabled}
-            onClick={onReview}>Open Review</Button>
+          ? <Button className="self-start shrink-0" data-review-entry={record.requestHandle} disabled={disabled} onClick={onReview}>
+            <MessageSquare data-icon="inline-start" aria-hidden="true" />
+            Open Review
+          </Button>
           : <Notice title="Review unavailable">{preview.reason}</Notice>}
-        {!reviewed && <Text className={s.eyebrow}>View this exact revision before approving it. A changed source clears that confirmation.</Text>}
-        <Checkbox label="I approve the exact revision I reviewed." checked={Boolean(value.approval && reviewed)}
-          disabled={disabled || !reviewed} onChange={(_, input) => set({ approval: input.checked === true })} />
-        <Button className={s.back} appearance="primary" disabled={disabled || !reviewed || !value.approval}
+        {!reviewed && <span className="dude-eyebrow">View this exact revision before approving it. A changed source clears that confirmation.</span>}
+        {checkbox('approve', Boolean(value.approval && reviewed), disabled || !reviewed,
+          approval => set({ approval }), 'I approve the exact revision I reviewed.')}
+        <Button className="self-start shrink-0" variant="default" disabled={disabled || !reviewed || !value.approval}
           onClick={() => send({ class: 'preview', action: 'approve', artifactRevision: fields.artifact.revision })}>
           Approve this revision
         </Button>
       </>}
       {error && <Notice intent="error" title="Response not sent">{error}</Notice>}
-      {cls !== 'preview' && <div className={s.actions}>
-        <Button type="submit" appearance="primary" disabled={disabled}>
+      {cls !== 'preview' && <div className="flex flex-wrap items-center gap-2 pt-2">
+        <Button type="submit" variant="default" disabled={disabled}>
           {cls === 'permission' ? 'Send permission' : 'Send response'}
         </Button>
         {cls === 'permission' && <Button disabled={disabled} onClick={() => set({ declining: !value.declining })}>Decline</Button>}
       </div>}
     </form>
-    {value.declining && current && <section className={s.stack} aria-label="Decline permission">
+    {value.declining && current && <section className="flex flex-col gap-3 min-w-0" aria-label="Decline permission">
       {field('Reason for declining', 'text')}
-      <Button className={s.back} disabled={disabled} onClick={() => {
+      <Button className="self-start shrink-0" disabled={disabled} onClick={() => {
         if (requireText(value.text)) send({ class: 'permission', action: 'decline', text: value.text });
       }}>Send decline</Button>
     </section>}
     {current && !importBound && <>
-      <div className={s.actions}>
+      <div className="flex flex-wrap items-center gap-2 pt-2">
         <Button disabled={disabled} aria-expanded={Boolean(value.deferring)} onClick={() => set({ deferring: !value.deferring })}>Defer</Button>
-        {!sourceBacked && <Button appearance="subtle" disabled={disabled} aria-expanded={Boolean(value.capturing)}
+        {!sourceBacked && <Button variant="ghost" disabled={disabled} aria-expanded={Boolean(value.capturing)}
           onClick={() => set({ capturing: !value.capturing })}>Save as work item</Button>}
       </div>
-      {!sourceBacked && <Text className={s.eyebrow}>Save as work item keeps this text for later. It does not answer the request or grant permission.</Text>}
-      {value.deferring && <section className={s.stack} aria-label="Deferral">
+      {!sourceBacked && <span className="dude-eyebrow">Save as work item keeps this text for later. It does not answer the request or grant permission.</span>}
+      {value.deferring && <section className="flex flex-col gap-3 min-w-0" aria-label="Deferral">
         <Notice title={sourceBacked ? 'Request a source-backed deferral' : 'This request is not saved'}>
           {sourceBacked ? 'The owner must record and acknowledge the disposition in its existing source. Defer does not duplicate this work item.'
             : 'Defer asks Dude to wait. It does not save anything as a work item or restore this request after a restart.'}
         </Notice>
         {field('Deferral note (optional)', 'deferText')}
-        <Button className={s.back} disabled={disabled} onClick={() => send({ class: cls, action: 'defer',
+        <Button className="self-start shrink-0" disabled={disabled} onClick={() => send({ class: cls, action: 'defer',
           ...(value.deferText?.trim() ? { text: value.deferText } : {}) })}>Request deferral</Button>
       </section>}
-      {value.capturing && !sourceBacked && <section className={s.stack} aria-label="Save as work item">
+      {value.capturing && !sourceBacked && <section className="flex flex-col gap-3 min-w-0" aria-label="Save as work item">
         {field('Text to save', 'captureText')}
-        <Button className={s.back} disabled={disabled || Boolean(captureAttempt && !captureAttempt.retryable)} onClick={() => {
+        <Button className="self-start shrink-0" disabled={disabled || Boolean(captureAttempt && !captureAttempt.retryable)} onClick={() => {
           if (requireText(value.captureText)) void data.capture(value.captureText, 'capture_only', record);
         }}>Save this text</Button>
       </section>}
@@ -455,7 +490,7 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed }) {
  */
 export function NeedsYou({ data, selected, onSelect, drafts, onDraft, onReview, reviewedKey, scopeTitle, scopeName, browsingLabel,
   onReturn, returnLabel, read, onRead }) {
-  const s = useCanvasStyles(), id = useId();
+  const id = useId();
   const [tab, setTab] = useState('all'), [query, setQuery] = useState('');
   const feed = data.needs;
   const records = feed?.requests || [];
@@ -467,29 +502,44 @@ export function NeedsYou({ data, selected, onSelect, drafts, onDraft, onReview, 
   const outcome = item => PHASES[responsePhase(item, item.phase)] || item.phase;
   const openKey = record?.phase === 'pending' ? key(record) : null;
   useEffect(() => { if (openKey) onRead([openKey], true); }, [openKey]);
-  const back = onReturn && <Button className={s.back} icon={<ArrowLeftRegular />} onClick={onReturn}>{returnLabel}</Button>;
+  const back = onReturn && <Button className="self-start shrink-0" onClick={onReturn}>
+    <ArrowLeft data-icon="inline-start" aria-hidden="true" />
+    {returnLabel}
+  </Button>;
   if (record) {
     const request = record.request, at = pending.indexOf(record);
     const previous = pending[at - 1], next = at < 0 ? pending[0] : pending[at + 1];
-    return <div className={s.measure}>
+    return <div className="dude-measure">
       {back}
-      <Toolbar aria-label="Message actions" className={s.row}>
-        <ToolbarButton icon={<ArrowLeftRegular />} onClick={() => onSelect(null, selected)}>Inbox</ToolbarButton>
-        <ToolbarButton icon={<MailRegular />} disabled={at < 0} onClick={() => { onRead([selected], false); onSelect(null, selected); }}>Mark as unread</ToolbarButton>
-        <span className={s.grow} />
-        {at >= 0 && <Text className={s.eyebrow}>{at + 1} of {pending.length}</Text>}
-        <ToolbarButton icon={<ChevronLeftRegular />} disabled={!previous} onClick={() => onSelect(key(previous))}>Previous</ToolbarButton>
-        <ToolbarButton icon={<ChevronRightRegular />} iconPosition="after" disabled={!next} onClick={() => onSelect(key(next))}>Next</ToolbarButton>
+      <Toolbar aria-label="Message actions" className="flex flex-wrap items-center gap-2 min-w-0">
+        <ToolbarButton onClick={() => onSelect(null, selected)}>
+          <ArrowLeft data-icon="inline-start" aria-hidden="true" />
+          Inbox
+        </ToolbarButton>
+        <ToolbarButton disabled={at < 0} onClick={() => { onRead([selected], false); onSelect(null, selected); }}>
+          <Mail data-icon="inline-start" aria-hidden="true" />
+          Mark as unread
+        </ToolbarButton>
+        <span className="grow min-w-0" />
+        {at >= 0 && <span className="dude-eyebrow">{at + 1} of {pending.length}</span>}
+        <ToolbarButton disabled={!previous} onClick={() => onSelect(key(previous))}>
+          <ChevronLeft data-icon="inline-start" aria-hidden="true" />
+          Previous
+        </ToolbarButton>
+        <ToolbarButton disabled={!next} onClick={() => onSelect(key(next))}>
+          Next
+          <ChevronRight data-icon="inline-end" aria-hidden="true" />
+        </ToolbarButton>
       </Toolbar>
-      <header className={s.stage}>
-        <p className={s.meta}><span>{CLASSES[request.class]}</span><span>{request.blocking ? 'Blocking' : 'Advisory'}</span>
+      <header className="flex flex-col gap-2 min-w-0">
+        <p className="dude-meta"><span>{CLASSES[request.class]}</span><span>{request.blocking ? 'Blocking' : 'Advisory'}</span>
           <span>From {request.owner}</span>{at < 0 && <b>{outcome(record)}</b>}</p>
-        <h1 className={s.title}>{request.prompt}</h1>
+        <h1 className="dude-title">{request.prompt}</h1>
       </header>
-      <section className={mergeClasses(s.scope, s.needsScope)} aria-label="Request scope">
+      <section className="dude-scope dude-needs-scope" aria-label="Request scope">
         <ScopeIdentity scope={request.scope} title={scopeTitle} browsingLabel={browsingLabel} />
-        <Text className={s.code}>Request: {request.requestRef} · Revision: {request.revision}{'\n'}Source: {request.source.kind === 'file'
-          ? request.source.path : request.source.kind} · {request.source.revision}</Text>
+        <span className="dude-code">Request: {request.requestRef} · Revision: {request.revision}{'\n'}Source: {request.source.kind === 'file'
+          ? request.source.path : request.source.kind} · {request.source.revision}</span>
       </section>
       {unavailable && <Notice intent="warning" title="Current request coverage unavailable">
         {data.issues.needs || 'Canvas cannot reach your Dude session right now.'} Your input stays here.
@@ -511,36 +561,46 @@ export function NeedsYou({ data, selected, onSelect, drafts, onDraft, onReview, 
   const row = item => {
     const k = key(item), r = item.request, unread = isUnread(item), open = item.phase === 'pending';
     const note = open ? null : item.receipt?.acknowledgment?.note;
-    return <li key={k} className={s.mail} data-unread={unread || undefined}>
-      <button type="button" className={s.requestOption} data-request-key={k} onClick={() => onSelect(k)}>
-        <span className={unread ? s.mailDot : undefined} aria-hidden="true" />
-        <span className={s.tight}>
-          <span className={mergeClasses(s.mailLine, unread && s.mailBold)}>{unread && <span className={s.visuallyHidden}>Unread. </span>}
-            <span className={s.mailFrom}>{r.owner}</span> <span>{r.prompt}</span></span>
-          <span className={s.meta}><span>{CLASSES[r.class]}</span><span>{scopeOf(r.scope)}</span>
-            {open ? r.blocking ? <span className={s.waitFlag}>Blocking</span> : <span>Advisory</span> : <b>{outcome(item)}</b>}
+    return <li key={k} className="dude-mail" data-unread={unread ? 'true' : undefined}>
+      <button type="button" className="dude-request-option" data-request-key={k} onClick={() => onSelect(k)}>
+        <span className={unread ? 'dude-mail-dot' : undefined} aria-hidden="true" />
+        <span className="flex flex-col gap-1 min-w-0">
+          <span className={cn('dude-mail-line', unread && 'dude-mail-bold')}>{unread && <span className="dude-visually-hidden">Unread. </span>}
+            <span className="dude-mail-from">{r.owner}</span> <span>{r.prompt}</span></span>
+          <span className="dude-meta"><span>{CLASSES[r.class]}</span><span>{scopeOf(r.scope)}</span>
+            {open ? r.blocking ? <span className="dude-wait-flag">Blocking</span> : <span>Advisory</span> : <b>{outcome(item)}</b>}
             {open && drafted(drafts[k]) && <span>Draft kept</span>}{note && <span>{note}</span>}</span>
         </span>
       </button>
-      {open && <Button appearance="subtle" icon={unread ? <MailReadRegular /> : <MailRegular />} title={unread ? 'Mark as read' : 'Mark as unread'}
-        aria-label={`${unread ? 'Mark as read' : 'Mark as unread'}: ${r.prompt}`} onClick={() => onRead([k], unread)} />}
+      {open && <Button variant="ghost" size="icon" title={unread ? 'Mark as read' : 'Mark as unread'}
+        aria-label={`${unread ? 'Mark as read' : 'Mark as unread'}: ${r.prompt}`} onClick={() => onRead([k], unread)}>
+        {unread ? <MailOpen aria-hidden="true" /> : <Mail aria-hidden="true" />}
+      </Button>}
     </li>;
   };
-  return <div className={s.measure}>
+  return <div className="dude-measure">
     {back}
-    <h1 className={s.visuallyHidden}>Inbox</h1>
-    <TabList className={s.tabs} selectedValue={tab} onTabSelect={(_, input) => setTab(input.value)} aria-label="Inbox filters">
-      {[['all', 'All'], ['unread', 'Unread'], ['blocking', 'Blocking'], ['history', 'History']].map(([value, word]) => <Tab key={value}
-        value={value} id={`${id}-${value}`} aria-controls={`${id}-p`}>{word}{(!unavailable || value === 'history')
-          && <span className={s.count}> {lists[value].length}</span>}</Tab>)}
-    </TabList>
-    <div className={s.row}>
-      <Field className={s.searchField} label={{ children: 'Filter inbox', className: s.visuallyHidden }}>
-        <Input type="search" value={query} contentBefore={<SearchRegular />} placeholder="Filter inbox…"
-          onChange={(_, input) => setQuery(input.value)} />
+    <h1 className="dude-visually-hidden">Inbox</h1>
+    <Tabs value={tab} onValueChange={next => next && setTab(next)} className="gap-0">
+      <TabsList aria-label="Inbox filters">
+        {[['all', 'All'], ['unread', 'Unread'], ['blocking', 'Blocking'], ['history', 'History']].map(([value, word]) => <TabsTrigger key={value}
+          value={value} id={`${id}-${value}`} aria-controls={`${id}-p`}>{word}{(!unavailable || value === 'history')
+            && <span className="dude-count"> {lists[value].length}</span>}</TabsTrigger>)}
+      </TabsList>
+    </Tabs>
+    <div className="flex flex-wrap items-center gap-2 min-w-0">
+      <Field className="flex-1 min-w-0">
+        <FieldLabel htmlFor={`${id}-search`} className="sr-only">Filter inbox</FieldLabel>
+        <div className="relative flex items-center min-w-0">
+          <Search aria-hidden="true" className="pointer-events-none absolute start-2.5 size-4 text-muted-foreground" />
+          <Input id={`${id}-search`} className="ps-8" type="search" value={query} placeholder="Filter inbox…"
+            onChange={event => setQuery(event.target.value)} />
+        </div>
       </Field>
-      <Button icon={<MailReadRegular />} disabled={!lists.unread.length}
-        onClick={() => onRead(lists.unread.map(key), true)}>Mark all read</Button>
+      <Button disabled={!lists.unread.length} onClick={() => onRead(lists.unread.map(key), true)}>
+        <MailOpen data-icon="inline-start" aria-hidden="true" />
+        Mark all read
+      </Button>
     </div>
     {selected && <Notice title="The previous request is no longer current" intent="warning">
       The session changed, so that request cannot be restored. Nothing was resent.
@@ -551,7 +611,7 @@ export function NeedsYou({ data, selected, onSelect, drafts, onDraft, onReview, 
       Part of the request feed could not be read. Items shown are current; others may be waiting.
     </Notice>)}
     <div id={`${id}-p`} role="tabpanel" aria-labelledby={`${id}-${tab}`}>
-      {shown.length ? <ul className={s.catalogList}>{shown.map(row)}</ul> : empty && <p className={s.quiet}>{empty}</p>}
+      {shown.length ? <ul className="dude-catalog-list">{shown.map(row)}</ul> : empty && <p className="dude-quiet">{empty}</p>}
     </div>
   </div>;
 }

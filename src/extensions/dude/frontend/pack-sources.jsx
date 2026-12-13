@@ -1,10 +1,11 @@
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
-import {
-  Button, createTableColumn, DataGrid, DataGridBody, DataGridCell, DataGridHeader, DataGridHeaderCell, DataGridRow,
-  Field, Input, Link, MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle, Spinner, Text,
-} from '@fluentui/react-components';
-import { AddRegular, CheckmarkCircleFilled, DismissRegular, InfoRegular, WarningFilled } from '@fluentui/react-icons';
-import { mergeClasses, useCanvasStyles } from './styles.js';
+import { AlertTriangle, CheckCircle2, Info, Plus, X } from 'lucide-react';
+import { Button } from './components/ui/button.jsx';
+import { Field, FieldDescription, FieldError, FieldLabel } from './components/ui/field.jsx';
+import { Input } from './components/ui/input.jsx';
+import { Notice, NoticeTitle } from './components/ui/notice.jsx';
+import { Spinner } from './components/ui/spinner.jsx';
+import { cn } from './lib/utils.js';
 
 /* ---------------------------------------------------------------- words and labels */
 
@@ -280,7 +281,7 @@ function refusalOf({ code, message }, sources, key, location, login = null) {
 // every host, as the pack action dialog does; inputs are stops too.
 function trapFocus(event, dialog) {
   if (event.key !== 'Tab') return;
-  const stops = [...dialog.querySelectorAll('button:not(:disabled), input:not(:disabled), summary, [tabindex="0"]')]
+  const stops = [...dialog.querySelectorAll('button:not(:disabled):not([tabindex="-1"]), input:not(:disabled):not([tabindex="-1"]), summary, [tabindex="0"]')]
     .filter(node => node.getClientRects().length);
   if (!stops.length) { event.preventDefault(); return; }
   const first = stops[0], last = stops.at(-1);
@@ -311,15 +312,13 @@ function backdropHandlers(dialog, blocked, dismiss) {
 }
 
 function Glyph({ kind }) {
-  const s = useCanvasStyles();
-  return kind === 'read' ? <CheckmarkCircleFilled className={s.sourceGlyph} aria-hidden="true" />
-    : kind === 'unavailable' ? <WarningFilled className={mergeClasses(s.sourceGlyph, s.sourceGlyphWarn)} aria-hidden="true" />
-      : <InfoRegular className={s.sourceGlyph} aria-hidden="true" />;
+  return kind === 'read' ? <CheckCircle2 className="dude-source-glyph" aria-hidden="true" />
+    : kind === 'unavailable' ? <AlertTriangle className="dude-source-glyph dude-source-glyph-warn" aria-hidden="true" />
+      : <Info className="dude-source-glyph" aria-hidden="true" />;
 }
 
 function CellLabel({ children }) {
-  const s = useCanvasStyles();
-  return <span className={s.packCellLabel}>{children}</span>;
+  return <span className="dude-pack-cell-label">{children}</span>;
 }
 
 // A location wraps between path segments instead of inside one when it can.
@@ -329,29 +328,27 @@ function Breakable({ text }) {
 }
 
 function SourceCell({ item }) {
-  const s = useCanvasStyles();
-  return <span className={s.sourceStack}><Text weight="semibold">{item.name}</Text>
-    <Text className={s.packRowNote}>{sourceType(item)}</Text></span>;
+  return <span className="dude-source-stack"><span className="font-semibold">{item.name}</span>
+    <span className="dude-pack-row-note">{sourceType(item)}</span></span>;
 }
 function WhereCell({ item }) {
-  const s = useCanvasStyles();
   const ref = item.type === 'remote' ? item.ref : null;
-  return <span className={s.sourceStack}><span><CellLabel>Location</CellLabel>{' '}<code className={s.sourceWhere}><Breakable text={whereOf(item)} /></code>
-    {ref && <code className={mergeClasses(s.sourceWhere, s.sourceRef)}>Ref {ref}</code>}</span></span>;
+  return <span className="dude-source-stack"><span><CellLabel>Location</CellLabel>{' '}<code className="dude-source-where"><Breakable text={whereOf(item)} /></code>
+    {ref && <code className="dude-source-where dude-source-ref">Ref {ref}</code>}</span></span>;
 }
 function StatusCell({ item }) {
-  const s = useCanvasStyles(), status = sourceStatus(item);
-  return <><CellLabel>Status</CellLabel>{' '}<span className={s.sourceStatus}><Glyph kind={status.kind} />
+  const status = sourceStatus(item);
+  return <><CellLabel>Status</CellLabel>{' '}<span className="dude-source-status"><Glyph kind={status.kind} />
     <span>{status.text}</span></span></>;
 }
 function ScopeCell({ item }) {
-  return <><CellLabel>Scope</CellLabel>{' '}<Text>{scopeOf(item)}</Text></>;
+  return <><CellLabel>Scope</CellLabel>{' '}<span>{scopeOf(item)}</span></>;
 }
 const SOURCE_COLUMNS = [
-  createTableColumn({ columnId: 'source', renderHeaderCell: () => 'Source', renderCell: item => <SourceCell item={item} /> }),
-  createTableColumn({ columnId: 'where', renderHeaderCell: () => 'Location and ref', renderCell: item => <WhereCell item={item} /> }),
-  createTableColumn({ columnId: 'status', renderHeaderCell: () => 'Status', renderCell: item => <StatusCell item={item} /> }),
-  createTableColumn({ columnId: 'scope', renderHeaderCell: () => 'Scope', renderCell: item => <ScopeCell item={item} /> }),
+  { columnId: 'source', header: 'Source', renderCell: item => <SourceCell item={item} /> },
+  { columnId: 'where', header: 'Location and ref', renderCell: item => <WhereCell item={item} /> },
+  { columnId: 'status', header: 'Status', renderCell: item => <StatusCell item={item} /> },
+  { columnId: 'scope', header: 'Scope', renderCell: item => <ScopeCell item={item} /> },
 ];
 const sourceRowLabel = item => {
   const ref = item.type === 'remote' ? item.ref : null;
@@ -359,21 +356,19 @@ const sourceRowLabel = item => {
 };
 
 /**
- * One MessageBar for an outcome: its title and words are one live announcement,
+ * One Notice for an outcome: its title and words are one live announcement,
  * and a source's outcome is never conveyed by color or an icon alone.
  */
 function Outcome({ barRef, intent, title, text, children, actions, reading = false, ...rest }) {
-  const s = useCanvasStyles(), ids = useId();
-  return <MessageBar ref={barRef} tabIndex={-1} layout="multiline" intent={intent} className={mergeClasses(s.notice, s.sourceOutcome)}
-    icon={reading ? <Spinner size="extra-tiny" /> : undefined} aria-labelledby={`${ids}-title`} aria-describedby={`${ids}-text`} {...rest}>
-    <MessageBarBody>
-      <div role="status" aria-live="polite" aria-atomic="true" className={s.tight}>
-        <MessageBarTitle id={`${ids}-title`}>{title}</MessageBarTitle>
-        <div id={`${ids}-text`} className={s.tight}><span>{text}</span>{children}</div>
-      </div>
-    </MessageBarBody>
-    {actions && <MessageBarActions className={s.sourceOutcomeActions}>{actions}</MessageBarActions>}
-  </MessageBar>;
+  const ids = useId();
+  return <Notice focusRef={barRef} role="group" intent={intent} className="dude-source-outcome"
+    icon={reading ? <Spinner size="xs" aria-hidden="true" /> : undefined}
+    aria-labelledby={`${ids}-title`} aria-describedby={`${ids}-text`} actions={actions} {...rest}>
+    <div role="status" aria-live="polite" aria-atomic="true" className="flex flex-col gap-1 min-w-0">
+      <NoticeTitle id={`${ids}-title`}>{title}</NoticeTitle>
+      <div id={`${ids}-text`} className="flex flex-col gap-1 min-w-0"><span>{text}</span>{children}</div>
+    </div>
+  </Notice>;
 }
 
 /* --------------------------------------------------------------------- Add source */
@@ -383,7 +378,6 @@ function Outcome({ barRef, intent, title, text, children, actions, reading = fal
  * dies with the dialog. Every refusal stays here with the typed Location and Ref.
  */
 function AddSourceForm({ data, packs, reason, onReading, onSaved, onReload, locationRef, ids }) {
-  const s = useCanvasStyles();
   const [location, setLocation] = useState(''), [ref, setRef] = useState('');
   const [errors, setErrors] = useState({ location: '', ref: '' });
   const [status, setStatus] = useState(null);
@@ -432,35 +426,39 @@ function AddSourceForm({ data, packs, reason, onReading, onSaved, onReload, loca
   const clear = which => { setErrors(previous => ({ ...previous, [which]: '' })); };
 
   const actions = status?.phase === 'refused' && (status.reload || status.lost)
-    ? <Button appearance="primary" onClick={() => reread(Boolean(status.lost))}>{status.lost ? 'Read again' : 'Reload packs'}</Button> : null;
+    ? <Button variant="default" onClick={() => reread(Boolean(status.lost))}>{status.lost ? 'Read again' : 'Reload packs'}</Button> : null;
 
-  return <form id={ids.form} className={s.importForm} onSubmit={submit} noValidate data-source-form>
+  return <form id={ids.form} className="flex flex-col gap-3 min-w-0" onSubmit={submit} noValidate data-source-form="">
     {status && <Outcome barRef={bar} intent={status.phase === 'rereading' ? 'info' : status.intent} reading={status.phase === 'reading' || status.phase === 'rereading'}
       title={status.phase === 'rereading' ? 'Reading pack sources' : status.title}
       text={status.phase === 'rereading' ? 'Reading the saved source list again. Nothing is saved or replayed.' : status.text}
-      actions={actions} data-source-add-status data-source-add-phase={status.phase} />}
-    <Field label={{ children: 'Location', weight: 'semibold' }} validationState={errors.location ? 'error' : 'none'}
-      validationMessage={errors.location || undefined}
-      hint={LOCATION_HINT}>
-      <Input ref={locationRef} className={s.control} value={location} placeholder="GitHub repository URL or local folder" autoComplete="off"
-        autoCapitalize="off" spellCheck={false} readOnly={reading} data-source-location
-        onChange={(_, next) => { setLocation(next.value); clear('location'); }} />
+      actions={actions} data-source-add-status="" data-source-add-phase={status.phase} />}
+    <Field invalid={Boolean(errors.location) || undefined} data-invalid={errors.location ? '' : undefined}>
+      <FieldLabel htmlFor={`${ids.form}-location`}>Location</FieldLabel>
+      <Input ref={locationRef} id={`${ids.form}-location`} className="min-w-0 w-full" value={location}
+        placeholder="GitHub repository URL or local folder" autoComplete="off" autoCapitalize="off" spellCheck={false}
+        readOnly={reading} aria-invalid={errors.location ? 'true' : undefined} data-source-location=""
+        onChange={event => { setLocation(event.target.value); clear('location'); }} />
+      <FieldDescription>{LOCATION_HINT}</FieldDescription>
+      {errors.location && <FieldError>{errors.location}</FieldError>}
     </Field>
-    <dl className={s.sourceForms} aria-label="Accepted source forms">
+    <dl className="dude-source-forms" aria-label="Accepted source forms">
       {SOURCE_FORMS.map(([term, form]) => <React.Fragment key={term}><dt>{term}</dt><dd><Breakable text={form} /></dd></React.Fragment>)}
     </dl>
-    <Field label={{ children: 'Ref (optional)', weight: 'semibold' }} validationState={errors.ref ? 'error' : 'none'}
-      validationMessage={errors.ref || undefined}
-      hint={REF_HINT}>
-      <Input ref={refInput} className={mergeClasses(s.control, s.shortControl)} value={ref} placeholder="main" autoComplete="off"
-        autoCapitalize="off" spellCheck={false} readOnly={reading} data-source-ref
-        onChange={(_, next) => { setRef(next.value); clear('ref'); }} />
+    <Field invalid={Boolean(errors.ref) || undefined} data-invalid={errors.ref ? '' : undefined}>
+      <FieldLabel htmlFor={`${ids.form}-ref`}>Ref (optional)</FieldLabel>
+      <Input ref={refInput} id={`${ids.form}-ref`} className="min-w-0 w-full dude-short-control" value={ref} placeholder="main"
+        autoComplete="off" autoCapitalize="off" spellCheck={false} readOnly={reading}
+        aria-invalid={errors.ref ? 'true' : undefined} data-source-ref=""
+        onChange={event => { setRef(event.target.value); clear('ref'); }} />
+      <FieldDescription>{REF_HINT}</FieldDescription>
+      {errors.ref && <FieldError>{errors.ref}</FieldError>}
     </Field>
   </form>;
 }
 
 function AddSourceDialog({ open, reading, reason, onClose, ...form }) {
-  const s = useCanvasStyles(), ids = useId();
+  const ids = useId();
   const dialog = useRef(null), locationRef = useRef(null);
   const names = { heading: `${ids}-heading`, note: `${ids}-note`, form: `${ids}-form` };
   const sources = form.packs?.sources;
@@ -470,8 +468,8 @@ function AddSourceDialog({ open, reading, reason, onClose, ...form }) {
     else if (!open && node.open) node.close();
   }, [open]);
   const dismiss = () => { if (!reading) onClose(); };
-  return <dialog ref={dialog} className={mergeClasses(s.packDialog, s.sourceDialog)} aria-labelledby={names.heading}
-    aria-describedby={names.note} data-source-add-dialog
+  return <dialog ref={dialog} className="dude-pack-dialog" aria-labelledby={names.heading}
+    aria-describedby={names.note} data-source-add-dialog=""
     onCancel={event => { event.preventDefault(); dismiss(); }}
     onKeyDown={event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); dismiss(); }
@@ -479,25 +477,27 @@ function AddSourceDialog({ open, reading, reason, onClose, ...form }) {
     }}
     {...backdropHandlers(dialog, reading, dismiss)}>
     {open && <>
-      <header className={s.packDetailHeader}>
-        <div className={s.grow}><Text className={s.eyebrow}>Pack sources</Text>
-          <h2 id={names.heading} className={s.subheading}>Add source</h2></div>
-        <Button appearance="subtle" icon={<DismissRegular />} aria-label="Close without adding" aria-describedby={names.note}
-          disabled={reading} data-source-add-close onClick={dismiss} />
+      <header className="dude-pack-detail-header">
+        <div className="flex-1 min-w-0"><span className="dude-eyebrow">Pack sources</span>
+          <h2 id={names.heading} className="dude-subheading">Add source</h2></div>
+        <Button variant="subtle" size="icon-sm" aria-label="Close without adding" aria-describedby={names.note}
+          disabled={reading} data-source-add-close="" onClick={dismiss}>
+          <X aria-hidden="true" />
+        </Button>
       </header>
-      <div className={s.packDetailBody} tabIndex={0} role="region" aria-label="Add source form">
+      <div className="dude-pack-detail-body" tabIndex={0} role="region" aria-label="Add source form">
         <AddSourceForm {...form} reason={reason} locationRef={locationRef} ids={names} />
-        <Text id={names.note} className={s.eyebrow} data-source-add-note>{reason || ADD_NOTE}</Text>
-        <ul className={s.formNotes}>
+        <span id={names.note} className="dude-eyebrow" data-source-add-note="">{reason || ADD_NOTE}</span>
+        <ul className="dude-form-notes">
           {ADD_FIELD_NOTES.map(note => <li key={note}>{note}</li>)}
           <li>{`You can add up to ${sources?.limit ?? DEFAULT_LIMIT} sources. ${sources?.state === 'current'
             ? `${sources.items.filter(item => item.scope === 'project').length} added.` : 'The saved list could not be read.'}`}</li>
         </ul>
       </div>
-      <footer className={mergeClasses(s.packDetailFooter, s.sourceDialogFooter)}>
-        <Button disabled={reading} aria-describedby={names.note} data-source-add-cancel onClick={dismiss}>Cancel</Button>
-        <Button type="submit" form={names.form} appearance="primary" disabled={Boolean(reason) || reading}
-          aria-describedby={names.note} data-source-add-submit>Add source</Button>
+      <footer className="dude-pack-detail-footer dude-source-dialog-footer">
+        <Button disabled={reading} aria-describedby={names.note} data-source-add-cancel="" onClick={dismiss}>Cancel</Button>
+        <Button type="submit" form={names.form} variant="default" disabled={Boolean(reason) || reading}
+          aria-describedby={names.note} data-source-add-submit="">Add source</Button>
       </footer>
     </>}
   </dialog>;
@@ -510,14 +510,10 @@ function AddSourceDialog({ open, reading, reason, onClose, ...form }) {
  * (089), in the mock's note position, title and words only.
  */
 function RefusalNote({ title, text, ...rest }) {
-  const s = useCanvasStyles();
-  return <div className={s.githubRateNote} {...rest}>
-    <MessageBar intent="warning" layout="multiline" className={mergeClasses(s.notice, s.narrowBar)}>
-      <MessageBarBody>
-        <MessageBarTitle>{title}</MessageBarTitle>
-        <div>{text}</div>
-      </MessageBarBody>
-    </MessageBar>
+  return <div className="dude-github-rate-note" {...rest}>
+    <Notice intent="warning" narrow title={title}>
+      <div>{text}</div>
+    </Notice>
   </div>;
 }
 
@@ -534,7 +530,7 @@ function RefusalNote({ title, text, ...rest }) {
  */
 export function SourcesPanel({ id, labelledBy, shown, data, packs, loading, rows, selectedKey, onSelect, note, onNote,
   onAdded, noteRef, scrollRef, headingRef, addRef, onAccounts }) {
-  const s = useCanvasStyles(), ids = useId();
+  const ids = useId();
   const [adding, setAdding] = useState(false), [reading, setReading] = useState(false);
   const returnFocus = useRef(false);
   const sources = packs?.sources;
@@ -567,60 +563,78 @@ export function SourcesPanel({ id, labelledBy, shown, data, packs, loading, rows
   };
 
   return <>
-    <div role="tabpanel" id={id} aria-labelledby={labelledBy} hidden={!shown} className={s.packPanel} data-sources-panel>
-      <div className={mergeClasses(s.packToolbar, s.sourcesToolbar)} data-sources-toolbar>
-        <Button ref={addRef} appearance="primary" icon={<AddRegular />} disabled={Boolean(reason)} aria-haspopup="dialog"
-          aria-describedby={`${ids}-note`} data-sources-add onClick={() => setAdding(true)}>Add source</Button>
-        <Text id={`${ids}-note`} className={s.eyebrow} data-sources-note>{reason || SOURCES_INTRO}</Text>
+    <div role="tabpanel" id={id} aria-labelledby={labelledBy} hidden={!shown} className="dude-pack-panel" data-sources-panel="">
+      <div className="dude-pack-toolbar dude-sources-toolbar" data-sources-toolbar="">
+        <Button ref={addRef} variant="default" disabled={Boolean(reason)} aria-haspopup="dialog"
+          aria-describedby={`${ids}-note`} data-sources-add="" onClick={() => setAdding(true)}>
+          <Plus data-icon="inline-start" aria-hidden="true" />
+          Add source
+        </Button>
+        <span id={`${ids}-note`} className="dude-eyebrow" data-sources-note="">{reason || SOURCES_INTRO}</span>
       </div>
-      <h2 ref={headingRef} className={s.visuallyHidden} tabIndex={-1}>Pack sources</h2>
-      <div ref={scrollRef} className={s.packScroll} data-sources-scroll aria-busy={loading}>
-        {note && <div className={s.sourceNote}>
-          <Outcome barRef={noteRef} intent={note.intent} title={note.title} text={note.text} data-source-status
+      <h2 ref={headingRef} className="dude-visually-hidden" tabIndex={-1}>Pack sources</h2>
+      <div ref={scrollRef} className="dude-pack-scroll" data-sources-scroll="" aria-busy={loading}>
+        {note && <div className="dude-source-note">
+          <Outcome barRef={noteRef} intent={note.intent} title={note.title} text={note.text} data-source-status=""
             data-source-status-title={note.title} />
         </div>}
-        {unreadable && <div className={s.packReadNotice} role="status" data-sources-coverage>
-          <Text weight="semibold">Added sources are unavailable</Text>
-          <Text>The saved source list, {SAVED_FILE}, could not be read. It is not treated as empty, and nothing was reset.
-            {sources.message ? ` ${sources.message}.` : ''} Fix or restore the file, then choose Reload packs.</Text>
+        {unreadable && <div className="dude-pack-read-notice" role="status" data-sources-coverage="">
+          <span className="font-semibold">Added sources are unavailable</span>
+          <span>The saved source list, {SAVED_FILE}, could not be read. It is not treated as empty, and nothing was reset.
+            {sources.message ? ` ${sources.message}.` : ''} Fix or restore the file, then choose Reload packs.</span>
         </div>}
-        {!unreadable && unread && <div className={s.packReadNotice} role="status" data-sources-coverage>
-          <Text weight="semibold">Catalog: not read</Text>
-          <Text>Nothing is read until you choose Reload packs, so no source shows a pack count yet.</Text>
+        {!unreadable && unread && <div className="dude-pack-read-notice" role="status" data-sources-coverage="">
+          <span className="font-semibold">Catalog: not read</span>
+          <span>Nothing is read until you choose Reload packs, so no source shows a pack count yet.</span>
         </div>}
-        {rateLimited && <RefusalNote title={GITHUB_RATE_TITLE} text={rateLimitText(login)} data-sources-rate-limit />}
-        {rejected && <RefusalNote title={SIGN_IN_REJECTED_TITLE} text={SIGN_IN_REJECTED_NOTE} data-sources-rejected />}
-        <p className={s.sourcesAccounts} data-sources-accounts-note>GitHub sign-in is managed in <Link as="span" inline
-          className={mergeClasses(s.aboutLink, s.paddedLink)} onClick={onAccounts} data-sources-accounts>
-          <span className={s.paddedLinkTarget}>Settings &gt; Accounts</span></Link>.</p>
-        {shown && (rows.length ? <DataGrid items={rows} columns={SOURCE_COLUMNS} getRowId={item => item.key} focusMode="composite"
-          aria-label="Pack sources">
-          <DataGridHeader className={s.packTableHeader}><DataGridRow>
-            {({ columnId, renderHeaderCell }) => <DataGridHeaderCell focusMode="none"
-              className={mergeClasses(s.packCell, s[`source_${columnId}`])}>{renderHeaderCell()}</DataGridHeaderCell>}
-          </DataGridRow></DataGridHeader>
-          <DataGridBody>{({ item, rowId }) => <DataGridRow key={rowId} data-source-row={item.key}
-            aria-label={sourceRowLabel(item)} aria-selected={selectedKey === item.key}
-            className={mergeClasses(s.packRow, selectedKey === item.key && s.workSelected)}
-            onClick={() => onSelect(item.key)}
-            onKeyDown={event => {
-              if (event.key !== 'Enter' || event.target !== event.currentTarget) return;
-              event.preventDefault(); onSelect(item.key);
-            }}>
-            {({ columnId, renderCell }) => <DataGridCell focusMode="none"
-              className={mergeClasses(s.packCell, s[`source_${columnId}`])}>{renderCell(item)}</DataGridCell>}
-          </DataGridRow>}</DataGridBody>
-        </DataGrid> : <div className={s.empty} data-sources-empty>
-          <Text weight="semibold">{loading ? 'Pack sources loading' : 'Pack sources unavailable'}</Text>
-          <Text>This is not a confirmed empty list.</Text>
+        {rateLimited && <RefusalNote title={GITHUB_RATE_TITLE} text={rateLimitText(login)} data-sources-rate-limit="" />}
+        {rejected && <RefusalNote title={SIGN_IN_REJECTED_TITLE} text={SIGN_IN_REJECTED_NOTE} data-sources-rejected="" />}
+        <p className="dude-sources-accounts" data-sources-accounts-note="">GitHub sign-in is managed in <span role="button" tabIndex={0}
+          className="dude-link dude-padded-link cursor-pointer" onClick={onAccounts}
+          onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onAccounts(); } }}
+          data-sources-accounts=""><span className="dude-padded-link-target">Settings &gt; Accounts</span></span>.</p>
+        {shown && (rows.length ? <div role="grid" aria-label="Pack sources" className="min-w-0">
+          <div role="rowgroup" className="dude-pack-table-header">
+            <div role="row">
+              {SOURCE_COLUMNS.map(col => <div key={col.columnId} role="columnheader"
+                className={cn('dude-pack-cell', `dude-source-col-${col.columnId}`)}>
+                {col.header}
+              </div>)}
+            </div>
+          </div>
+          <div role="rowgroup">
+            {rows.map((item, rowIndex) => <div key={item.key} role="row" tabIndex={0} data-source-row={item.key}
+              aria-label={sourceRowLabel(item)} aria-selected={selectedKey === item.key}
+              className={cn('dude-pack-row', selectedKey === item.key && 'dude-work-selected')}
+              onClick={() => onSelect(item.key)}
+              onKeyDown={event => {
+                if (event.target !== event.currentTarget) return;
+                if (event.key === 'Enter') { event.preventDefault(); onSelect(item.key); }
+                else if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+                  event.preventDefault();
+                  const all = [...event.currentTarget.parentElement.querySelectorAll('[role="row"]')];
+                  const next = event.key === 'Home' ? 0 : event.key === 'End' ? all.length - 1
+                    : Math.max(0, Math.min(all.length - 1, rowIndex + (event.key === 'ArrowDown' ? 1 : -1)));
+                  all[next]?.focus();
+                }
+              }}>
+              {SOURCE_COLUMNS.map(col => <div key={col.columnId} role="gridcell"
+                className={cn('dude-pack-cell', `dude-source-col-${col.columnId}`)}>
+                {col.renderCell(item)}
+              </div>)}
+            </div>)}
+          </div>
+        </div> : <div className="dude-empty" data-sources-empty="">
+          <span className="font-semibold">{loading ? 'Pack sources loading' : 'Pack sources unavailable'}</span>
+          <span>This is not a confirmed empty list.</span>
         </div>)}
-        {shown && !unreadable && rows.length > 0 && !added.length && <div className={s.empty} data-sources-no-added>
-          <Text weight="semibold">No sources added yet</Text>
-          <Text>Choose Add source to add a public GitHub repository or a local folder. Nothing is listed here until you do.</Text>
+        {shown && !unreadable && rows.length > 0 && !added.length && <div className="dude-empty" data-sources-no-added="">
+          <span className="font-semibold">No sources added yet</span>
+          <span>Choose Add source to add a public GitHub repository or a local folder. Nothing is listed here until you do.</span>
         </div>}
       </div>
-      <div className={s.sourcesFoot}>
-        <p className={s.packMetrics} data-sources-count>
+      <div className="dude-sources-foot">
+        <p className="dude-pack-metrics m-0" data-sources-count="">
           {rows.length ? `${rows.length} ${rows.length === 1 ? 'source' : 'sources'} · ${rows.length - added.length} built in · ${
             unreadable ? 'added sources unavailable' : `${added.length} of ${limit} added`}` : 'Count unavailable'}
         </p>
@@ -642,7 +656,7 @@ const PACKS_FOUND_NOTE = 'Counts include names you already have installed. Avail
  * source has no provenance, files, or documents, and no link to its repository.
  */
 export function SourceBody({ item, sources, shown, uses, reason: writeReason, onShow, onRemove, removeRef, reasonRef }) {
-  const s = useCanvasStyles(), ids = useId();
+  const ids = useId();
   const status = sourceStatus(item), show = showPacksState(item, shown), builtin = item.scope === 'builtin';
   const blocked = builtin ? null : writeReason || (inUse(uses) ? inUseReason(uses) : null);
   const reasons = [...new Set([show.ok ? '' : show.why, blocked || ''].filter(Boolean))];
@@ -651,48 +665,48 @@ export function SourceBody({ item, sources, shown, uses, reason: writeReason, on
   const unlisted = sources?.unmatched?.unlisted ?? 0, unknown = sources?.unmatched?.unknown ?? 0;
   const ref = item.type === 'remote' ? item.ref : null;
   return <>
-    {(status.kind === 'unread' || status.kind === 'unavailable') && <div className={s.packReadNotice} data-source-notice>
-      <Text weight="semibold">{status.kind === 'unread' ? 'Status: not read' : 'Status: unavailable'}</Text>
-      <Text>{status.kind === 'unread' ? 'Choose Reload packs to read this source. Until then its packs are unknown.'
-        : `This source could not be read: ${status.reason} Its packs are not listed under Available.`}</Text>
+    {(status.kind === 'unread' || status.kind === 'unavailable') && <div className="dude-pack-read-notice" data-source-notice="">
+      <span className="font-semibold">{status.kind === 'unread' ? 'Status: not read' : 'Status: unavailable'}</span>
+      <span>{status.kind === 'unread' ? 'Choose Reload packs to read this source. Until then its packs are unknown.'
+        : `This source could not be read: ${status.reason} Its packs are not listed under Available.`}</span>
     </div>}
-    <p className={s.prose} data-source-description>
-      {item.builtin === 'local-library' ? <>The folder <code className={s.code}>{item.location}</code> in this development bundle. It is derived from this installation each time, so it cannot be edited here.</>
-        : builtin ? <>{item.folder ? <>The folder <code className={s.code}>{item.folder}</code> in the public GitHub repository </> : 'The public GitHub repository '}<code className={s.code}>{item.repository}</code> at ref <code className={s.code}>{ref}</code>. It is derived from this
+    <p className="dude-prose" data-source-description="">
+      {item.builtin === 'local-library' ? <>The folder <code className="dude-code">{item.location}</code> in this development bundle. It is derived from this installation each time, so it cannot be edited here.</>
+        : builtin ? <>{item.folder ? <>The folder <code className="dude-code">{item.folder}</code> in the public GitHub repository </> : 'The public GitHub repository '}<code className="dude-code">{item.repository}</code> at ref <code className="dude-code">{ref}</code>. It is derived from this
           installation each time and managed by bundle upgrade, so it cannot be edited here.{item.default
             ? ' This installation has no local library, so Bundle upstream supplies the default catalog.'
             : UPSTREAM_DESCRIPTION}</>
-          : item.type === 'remote' ? <>{item.folder ? <>The folder <code className={s.code}>{item.folder}</code> in the public GitHub repository </> : 'The public GitHub repository '}<code className={s.code}>{item.repository}</code>, tracked at ref <code className={s.code}>{ref}</code>.
+          : item.type === 'remote' ? <>{item.folder ? <>The folder <code className="dude-code">{item.folder}</code> in the public GitHub repository </> : 'The public GitHub repository '}<code className="dude-code">{item.repository}</code>, tracked at ref <code className="dude-code">{ref}</code>.
             Added to this project, so it is saved with the project and can be committed and shared.</>
-            : <>The folder <code className={s.code}>{item.location}</code> on this computer.
+            : <>The folder <code className="dude-code">{item.location}</code> on this computer.
               Added to this project, so it is saved with the project and can be committed and shared.</>}
     </p>
-    <div className={s.tight}>
-      <div className={s.actions} data-source-actions>
-        <Button disabled={!show.ok} aria-describedby={`${ids}-reason`} data-source-show onClick={() => onShow(item.key)}>Show packs in Available</Button>
+    <div className="flex flex-col gap-1 min-w-0">
+      <div className="flex flex-wrap items-center gap-2 pt-2" data-source-actions="">
+        <Button disabled={!show.ok} aria-describedby={`${ids}-reason`} data-source-show="" onClick={() => onShow(item.key)}>Show packs in Available</Button>
         {!builtin && <Button ref={removeRef} disabled={Boolean(blocked)} aria-label={`Remove ${item.name}`}
-          aria-describedby={`${ids}-reason`} data-source-remove onClick={event => onRemove(item, event.currentTarget)}>Remove</Button>}
+          aria-describedby={`${ids}-reason`} data-source-remove="" onClick={event => onRemove(item, event.currentTarget)}>Remove</Button>}
       </div>
-      <Text id={`${ids}-reason`} ref={reasonRef} tabIndex={-1} className={s.eyebrow} data-source-reason>
+      <span id={`${ids}-reason`} ref={reasonRef} tabIndex={-1} className="dude-eyebrow" data-source-reason="">
         {reasons.join(' ') || (builtin ? SHOW_NOTE : `${SHOW_NOTE} ${REMOVE_NOTE}`)}
-      </Text>
-      {builtin && <Text className={s.eyebrow} data-source-readonly>{READ_ONLY_NOTE}</Text>}
+      </span>
+      {builtin && <span className="dude-eyebrow" data-source-readonly="">{READ_ONLY_NOTE}</span>}
     </div>
-    <dl className={s.packMetadata}>
+    <dl className="dude-pack-metadata">
       <dt>Status</dt><dd>{status.text}</dd>
       <dt>Packs found</dt>
-      <dd className={s.tight}>{item.status === 'read' ? <>
+      <dd className="flex flex-col gap-1 min-w-0">{item.status === 'read' ? <>
         <span>{!item.count ? '0' : beside ? `${item.count} (${open ? `${open} in Available` : 'none in Available'})`
           : open === item.count ? `${item.count} (none installed)` : open === 0 ? `${item.count} (all installed)`
             : `${item.count} (${open} not installed)`}</span>
-        {item.count > 0 && <Text className={s.eyebrow}>{beside ? UPSTREAM_FOUND_NOTE : PACKS_FOUND_NOTE}</Text>}</> : 'Unknown'}</dd>
+        {item.count > 0 && <span className="dude-eyebrow">{beside ? UPSTREAM_FOUND_NOTE : PACKS_FOUND_NOTE}</span>}</> : 'Unknown'}</dd>
       <dt>Installed from this source</dt>
-      <dd className={s.tight}>{installed === null ? 'Unavailable' : <span>{installed.length ? `${installed.length}: ${installed.join(', ')}` : '0'}</span>}
-        {unlisted > 0 && <Text className={s.eyebrow}>{`${unlisted} installed ${unlisted === 1 ? 'pack records' : 'packs record'} an unlisted source.`}</Text>}
-        {unknown > 0 && <Text className={s.eyebrow}>{`${unknown} installed ${unknown === 1 ? 'pack has' : 'packs have'} a source record that could not be matched.`}</Text>}</dd>
+      <dd className="flex flex-col gap-1 min-w-0">{installed === null ? 'Unavailable' : <span>{installed.length ? `${installed.length}: ${installed.join(', ')}` : '0'}</span>}
+        {unlisted > 0 && <span className="dude-eyebrow">{`${unlisted} installed ${unlisted === 1 ? 'pack records' : 'packs record'} an unlisted source.`}</span>}
+        {unknown > 0 && <span className="dude-eyebrow">{`${unknown} installed ${unknown === 1 ? 'pack has' : 'packs have'} a source record that could not be matched.`}</span>}</dd>
       <dt>Saved in</dt>
       <dd>{builtin ? `Not saved. Derived from this installation each time.${item.builtin === 'bundle-upstream' ? ' Managed by bundle upgrade.' : ''}${item.default ? ' Default catalog.' : ''}`
-        : <code className={s.code}>{SAVED_FILE}</code>}</dd>
+        : <code className="dude-code">{SAVED_FILE}</code>}</dd>
     </dl>
   </>;
 }
@@ -706,7 +720,7 @@ export function SourceBody({ item, sources, shown, uses, reason: writeReason, on
  * it returns focus to.
  */
 export function RemoveSourceDialog({ source, busy, refusal, onConfirm, onClose, onReload }) {
-  const s = useCanvasStyles(), ids = useId();
+  const ids = useId();
   const dialog = useRef(null), bar = useRef(null), cancel = useRef(null);
   const open = Boolean(source);
   useLayoutEffect(() => {
@@ -717,8 +731,8 @@ export function RemoveSourceDialog({ source, busy, refusal, onConfirm, onClose, 
   useLayoutEffect(() => { if (refusal) bar.current?.focus({ preventScroll: true }); }, [refusal]);
   const dismiss = () => { if (!busy) onClose(); };
   const ref = source?.type === 'remote' ? source.ref : null;
-  return <dialog ref={dialog} className={mergeClasses(s.packDialog, s.sourceDialog)} aria-labelledby={`${ids}-title`}
-    aria-describedby={`${ids}-text`} data-source-remove-dialog
+  return <dialog ref={dialog} className="dude-pack-dialog" aria-labelledby={`${ids}-title`}
+    aria-describedby={`${ids}-text`} data-source-remove-dialog=""
     onCancel={event => { event.preventDefault(); dismiss(); }}
     onKeyDown={event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); dismiss(); }
@@ -726,32 +740,34 @@ export function RemoveSourceDialog({ source, busy, refusal, onConfirm, onClose, 
     }}
     {...backdropHandlers(dialog, busy, dismiss)}>
     {source && <>
-      <header className={s.packDetailHeader}>
-        <div className={s.grow}><Text className={s.eyebrow}>Remove source</Text>
-          <h2 id={`${ids}-title`} className={s.subheading}>Remove {source.name}?</h2></div>
-        <Button appearance="subtle" icon={<DismissRegular />} aria-label="Close without removing" disabled={busy} onClick={dismiss} />
+      <header className="dude-pack-detail-header">
+        <div className="flex-1 min-w-0"><span className="dude-eyebrow">Remove source</span>
+          <h2 id={`${ids}-title`} className="dude-subheading">Remove {source.name}?</h2></div>
+        <Button variant="subtle" size="icon-sm" aria-label="Close without removing" disabled={busy} onClick={dismiss}>
+          <X aria-hidden="true" />
+        </Button>
       </header>
-      <div className={s.packDetailBody} tabIndex={0} role="region" aria-label="Remove source">
+      <div className="dude-pack-detail-body" tabIndex={0} role="region" aria-label="Remove source">
         {refusal && <Outcome barRef={bar} intent="error" title={refusal.title} text={refusal.text}
-          actions={refusal.reload ? <Button appearance="primary" onClick={onReload}>{refusal.lost ? 'Read again' : 'Reload packs'}</Button> : null}
-          data-source-remove-status>
-          {refusal.blockers && refusal.blockers.installed.length > 0 && <div className={s.tight}>
-            <Text weight="semibold">Installed packs recorded from this source ({refusal.blockers.installed.length})</Text>
-            <ul className={s.formNotes}>{refusal.blockers.installed.map(name => <li key={name}>{name}</li>)}</ul></div>}
+          actions={refusal.reload ? <Button variant="default" onClick={onReload}>{refusal.lost ? 'Read again' : 'Reload packs'}</Button> : null}
+          data-source-remove-status="">
+          {refusal.blockers && refusal.blockers.installed.length > 0 && <div className="flex flex-col gap-1 min-w-0">
+            <span className="font-semibold">Installed packs recorded from this source ({refusal.blockers.installed.length})</span>
+            <ul className="dude-form-notes">{refusal.blockers.installed.map(name => <li key={name}>{name}</li>)}</ul></div>}
         </Outcome>}
-        {!refusal?.blockers && <p id={`${ids}-text`} className={s.prose}>
-          This removes the source from this project's saved source list. Packs already installed from it stay installed, no files are deleted,
+        {!refusal?.blockers && <p id={`${ids}-text`} className="dude-prose">
+          This removes the source from this project&apos;s saved source list. Packs already installed from it stay installed, no files are deleted,
           and its packs no longer appear under Available. You can add it again later.</p>}
         {refusal?.blockers && <span id={`${ids}-text`} hidden>Nothing was changed.</span>}
-        <dl className={s.packMetadata}>
+        <dl className="dude-pack-metadata">
           <dt>Type</dt><dd>{sourceType(source)}</dd>
-          <dt>Location</dt><dd><code className={s.code}>{whereOf(source)}</code></dd>
-          {ref && <><dt>Ref</dt><dd><code className={s.code}>{ref}</code></dd></>}
+          <dt>Location</dt><dd><code className="dude-code">{whereOf(source)}</code></dd>
+          {ref && <><dt>Ref</dt><dd><code className="dude-code">{ref}</code></dd></>}
         </dl>
       </div>
-      <footer className={mergeClasses(s.packDetailFooter, s.sourceDialogFooter)}>
-        <Button ref={cancel} disabled={busy} data-source-remove-cancel onClick={dismiss}>{refusal ? 'Close' : 'Cancel'}</Button>
-        <Button appearance="primary" disabled={busy || Boolean(refusal)} data-source-remove-confirm
+      <footer className="dude-pack-detail-footer dude-source-dialog-footer">
+        <Button ref={cancel} disabled={busy} data-source-remove-cancel="" onClick={dismiss}>{refusal ? 'Close' : 'Cancel'}</Button>
+        <Button variant="default" disabled={busy || Boolean(refusal)} data-source-remove-confirm=""
           onClick={() => onConfirm(source)}>{busy ? 'Removing…' : 'Remove source'}</Button>
       </footer>
     </>}

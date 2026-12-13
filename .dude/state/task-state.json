@@ -842,5 +842,21 @@
       "T003@k6t2w8d4": "x"
     },
     "updated_at": "2026-11-30T19:49:37.000Z"
+  },
+  ".dude/specs/110-shadcn-pack-managed-skill/tasks.md": {
+    "glyphs": {
+      "T001@8f3a2c71": "x",
+      "T002@4d9e6b18": "x"
+    },
+    "updated_at": "2026-12-12T22:24:32.259Z"
+  },
+  ".dude/specs/111-canvas-shadcn-migration/tasks.md": {
+    "glyphs": {
+      "T001@c4a91e2b": "x",
+      "T002@7d3f8b54": "x",
+      "T003@2e6c0a91": "x",
+      "T004@9b51f4d8": "x"
+    },
+    "updated_at": "2026-12-13T07:27:25.763Z"
   }
 }

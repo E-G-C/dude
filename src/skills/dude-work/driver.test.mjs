@@ -3952,3 +3952,139 @@ test('terminal-work installed: synthetic old Feature 089 facts stay refused with
   // Test-owned disposal of this fixture's own bounded pair after its runner exited.
   for (const file of Object.keys(pairBefore)) fs.rmSync(path.join(store, file));
 });
+
+test('snapshot and diff ignore the real .dude/cache directory while recording .dude/cache symlinks and other .dude or cache paths', {
+  timeout: 120_000,
+}, async (t) => {
+  const fixture = makeFixture(t);
+  seed(fixture.ws, {
+    extra: {
+      '.dude/memory/decisions.md': '# Decisions\n',
+      'src/cache/existing.txt': 'before\n',
+    },
+  });
+  const ws = fs.realpathSync(fixture.ws);
+
+  const claimed = expectExit(await call(fixture, [
+    'claim', '--root', ws, '--spec', SPEC, '--task', T1, '--out', path.join(fixture.io, 'claim'), '--', ...FINITE_ARGS,
+  ]), 0, 'claim');
+  const dir = path.join(fixture.io, 'exchange');
+  const runner = start(fixture, ['run', '--request', claimed.runnerRequest, '--dir', dir]);
+  const first = await waitForStatus(dir, (status) => status.state === 'waiting' && status.n === 1, 'assessment');
+  expectExit(await call(fixture, [
+    'assess', '--root', ws, '--challenge', first.challenge, '--input', writeJson(path.join(fixture.io, 'assessment.json'), {
+      action: 'execute-task',
+      targets: ['src/demo.txt'],
+      summary: 'Change the demo product file.',
+      intent: 'unchanged',
+      equivalence: 'none',
+      retention: 'transient',
+    }),
+  ]), 0, 'assess');
+  const pair = await waitForStatus(dir, (status) => status.state === 'waiting' && status.n === 2, 'specialist pair');
+
+  // Pre-existing real .dude/cache directory: excluded from snapshot, and edits/additions inside it stay invisible to diff.
+  write(ws, '.dude/cache/.gitignore', '*\n');
+  write(ws, '.dude/cache/shadcn-meta.json', '{"lastCheckedAt":"2026-12-12T00:00:00Z"}\n');
+  write(ws, '.dude/cache/shadcn/SKILL.md', '# Shadcn v1\n');
+  const baselineExisting = path.join(fixture.io, 'baseline-existing.json');
+  expectExit(await call(fixture, ['snapshot', '--root', ws, '--out', baselineExisting]), 0, 'snapshot with .dude/cache');
+  const existingFiles = readJson(baselineExisting).files;
+  assert.deepEqual(
+    Object.keys(existingFiles).filter((file) => file === '.dude/cache' || file.startsWith('.dude/cache/')),
+    [],
+    'snapshot excludes the real .dude/cache directory and all nested files',
+  );
+  assert.equal(Object.hasOwn(existingFiles, '.dude/memory/decisions.md'), true, 'snapshot keeps .dude/memory files');
+  assert.equal(Object.hasOwn(existingFiles, 'src/cache/existing.txt'), true, 'snapshot keeps unrelated cache directories');
+
+  write(ws, '.dude/cache/shadcn-meta.json', '{"lastCheckedAt":"2026-12-12T01:00:00Z"}\n');
+  write(ws, '.dude/cache/shadcn/SKILL.md', '# Shadcn v2\n');
+  write(ws, '.dude/cache/shadcn/components/button.md', '# Button\n');
+  write(ws, 'src/demo.txt', 'after-1\n');
+  const changedExisting = path.join(fixture.io, 'changed-existing.json');
+  const deltaExisting = expectExit(await call(fixture, [
+    'diff', '--root', ws, '--baseline', baselineExisting, '--challenge', pair.challenge, '--out', changedExisting,
+  ]), 0, 'diff ignores modifications and additions inside .dude/cache');
+  assert.deepEqual(deltaExisting.changes, [{ path: 'src/demo.txt', change: 'modified' }]);
+  assert.deepEqual(readJson(changedExisting), ['src/demo.txt']);
+
+  // Creating a real .dude/cache directory from scratch after baseline is also ignored by diff.
+  fs.rmSync(path.join(ws, '.dude', 'cache'), { recursive: true });
+  const baselineAbsent = path.join(fixture.io, 'baseline-absent.json');
+  expectExit(await call(fixture, ['snapshot', '--root', ws, '--out', baselineAbsent]), 0, 'snapshot without .dude/cache');
+  write(ws, '.dude/cache/.gitignore', '*\n');
+  write(ws, '.dude/cache/shadcn-meta.json', '{"lastCheckedAt":"2026-12-12T02:00:00Z"}\n');
+  write(ws, '.dude/cache/shadcn/SKILL.md', '# Shadcn created after baseline\n');
+  write(ws, 'src/demo.txt', 'after-2\n');
+  const changedCreated = path.join(fixture.io, 'changed-created.json');
+  const deltaCreated = expectExit(await call(fixture, [
+    'diff', '--root', ws, '--baseline', baselineAbsent, '--challenge', pair.challenge, '--out', changedCreated,
+  ]), 0, 'diff ignores .dude/cache created after baseline');
+  assert.deepEqual(deltaCreated.changes, [{ path: 'src/demo.txt', change: 'modified' }]);
+  assert.deepEqual(readJson(changedCreated), ['src/demo.txt']);
+
+  // Unauthorized edits in .dude/memory/ remain detected.
+  write(ws, '.dude/memory/decisions.md', '# Decisions\n- unauthorized\n');
+  const memoryOut = path.join(fixture.io, 'changed-memory.json');
+  const outsideMemory = expectExit(await call(fixture, [
+    'diff', '--root', ws, '--baseline', baselineAbsent, '--challenge', pair.challenge, '--out', memoryOut,
+  ]), 1, 'unauthorized edit in .dude/memory');
+  assert.deepEqual(outsideMemory.unauthorized, ['.dude/memory/decisions.md']);
+  assert.equal(fs.existsSync(memoryOut), false);
+  write(ws, '.dude/memory/decisions.md', '# Decisions\n');
+
+  // Unauthorized edits in an unrelated cache directory remain detected.
+  write(ws, 'src/cache/existing.txt', 'unauthorized\n');
+  const cacheOut = path.join(fixture.io, 'changed-src-cache.json');
+  const outsideCache = expectExit(await call(fixture, [
+    'diff', '--root', ws, '--baseline', baselineAbsent, '--challenge', pair.challenge, '--out', cacheOut,
+  ]), 1, 'unauthorized edit in src/cache');
+  assert.deepEqual(outsideCache.unauthorized, ['src/cache/existing.txt']);
+  assert.equal(fs.existsSync(cacheOut), false);
+  write(ws, 'src/cache/existing.txt', 'before\n');
+
+  // A symlink planted at .dude/cache is still recorded without following and caught by diff.
+  fs.rmSync(path.join(ws, '.dude', 'cache'), { recursive: true });
+  const externalCache = path.join(fixture.io, 'external-cache');
+  write(externalCache, 'secret.txt', 'outside\n');
+  fs.symlinkSync(externalCache, path.join(ws, '.dude', 'cache'), process.platform === 'win32' ? 'junction' : 'dir');
+  const linkSnapshot = path.join(fixture.io, 'baseline-link.json');
+  expectExit(await call(fixture, ['snapshot', '--root', ws, '--out', linkSnapshot]), 0, 'snapshot with .dude/cache symlink');
+  const linkFiles = readJson(linkSnapshot).files;
+  assert.match(linkFiles['.dude/cache'] ?? '', /^link:/, 'snapshot records a symlink at .dude/cache');
+  assert.deepEqual(
+    Object.keys(linkFiles).filter((file) => file.startsWith('.dude/cache/')),
+    [],
+    'snapshot never follows a symlink at .dude/cache',
+  );
+  const linkOut = path.join(fixture.io, 'changed-link.json');
+  const outsideLink = expectExit(await call(fixture, [
+    'diff', '--root', ws, '--baseline', baselineAbsent, '--challenge', pair.challenge, '--out', linkOut,
+  ]), 1, 'symlink planted at .dude/cache');
+  assert.deepEqual(outsideLink.unauthorized, ['.dude/cache']);
+  assert.equal(fs.existsSync(linkOut), false);
+  fs.unlinkSync(path.join(ws, '.dude', 'cache'));
+
+  // A regular file planted at .dude/cache is also caught (only a real directory is skipped).
+  write(ws, '.dude/cache', 'not a directory\n');
+  const fileOut = path.join(fixture.io, 'changed-file.json');
+  const outsideFile = expectExit(await call(fixture, [
+    'diff', '--root', ws, '--baseline', baselineAbsent, '--challenge', pair.challenge, '--out', fileOut,
+  ]), 1, 'regular file planted at .dude/cache');
+  assert.deepEqual(outsideFile.unauthorized, ['.dude/cache']);
+  assert.equal(fs.existsSync(fileOut), false);
+  fs.rmSync(path.join(ws, '.dude', 'cache'));
+
+  // Settle cleanly so the live runner exits and releases its ownership pair.
+  expectExit(await call(fixture, [
+    'respond', '--root', ws, '--challenge', pair.challenge,
+    '--tester', writeJson(path.join(fixture.io, 'tester.json'), { checks: [check('cache-skip')] }),
+    '--reviewer', writeJson(path.join(fixture.io, 'reviewer.json'), { verdict: 'accepted', findings: [] }),
+    '--changed', changedCreated,
+  ]), 0, 'respond');
+  const done = await runner.exit;
+  assert.equal(done.code, 0, done.stderr);
+  const status = readJson(path.join(dir, 'status.json'));
+  assert.deepEqual([status.outcome, status.reason], ['ended', 'task-settled']);
+});

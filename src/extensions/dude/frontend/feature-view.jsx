@@ -1,9 +1,11 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import {
-  Button, Field, Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Spinner, Tab, TabList, Text, Textarea,
-} from '@fluentui/react-components';
-import { ChevronDownRegular, CommentRegular, DismissRegular, MailInboxRegular } from '@fluentui/react-icons';
-import { useCanvasStyles } from './styles.js';
+import { ChevronDown, Inbox, MessageSquare, X } from 'lucide-react';
+import { Button } from './components/ui/button.jsx';
+import { Field, FieldLabel } from './components/ui/field.jsx';
+import { Menu, MenuContent, MenuGroup, MenuItem, MenuTrigger } from './components/ui/menu.jsx';
+import { Spinner } from './components/ui/spinner.jsx';
+import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs.jsx';
+import { Textarea } from './components/ui/textarea.jsx';
 import { currentRequests, Notice, previewEligibility } from './needs-you.jsx';
 import { lifecycleBlocker } from './use-canvas-data.js';
 import { Markdown } from './markdown.jsx';
@@ -64,7 +66,7 @@ function fingerprint(data, row, p) {
 }
 
 function StatusCard({ data, row, p, design, requests, preview, view, onView, onInbox, onRequest, onReview }) {
-  const s = useCanvasStyles(), id = useId(), dialog = useRef(null);
+  const id = useId(), dialog = useRef(null);
   const stage = p?.stage ?? row.stage, c = p?.tasks || row.counts, act = view.act;
   // The confirmation is a native modal dialog: the page behind is inert, Escape cancels, and focus returns to the action.
   useEffect(() => {
@@ -92,7 +94,9 @@ function StatusCard({ data, row, p, design, requests, preview, view, onView, onI
   // While design approval is open, execution is paused, so Work is not offered.
   const list = actionsFor(stage, row).filter(action => !gate || action !== 'work');
   const shown = list.slice(0, gate || requests.length ? 1 : 3), more = list.slice(shown.length);
-  const icon = action => (action === 'brainstorm' ? <CommentRegular /> : <Ico n={ICON[action]} />);
+  const icon = (action, inline) => (action === 'brainstorm'
+    ? <MessageSquare data-icon={inline ? 'inline-start' : undefined} aria-hidden="true" />
+    : <Ico n={ICON[action]} data-icon={inline ? 'inline-start' : undefined} />);
   const [glyph, headline, who, note] = gate ? ['gate', 'Waiting on you: approve the design', 'You',
     design?.status ? `Design status is ${design.status}; execution waits for design approval, the only required gate.`
       : 'Execution waits for design approval, the only required gate.']
@@ -102,49 +106,70 @@ function StatusCard({ data, row, p, design, requests, preview, view, onView, onI
   const applied = Boolean(act?.phase === 'sent' && act.before !== null && act.before !== undefined && currentFp !== null && currentFp !== act.before);
   const previewAction = view.compose || view.confirm || act?.action || list[0];
   const previewNote = view.compose ? view.note : (!view.confirm && act?.action === previewAction ? act?.note : '');
-  return <section className={s.statusCard} aria-labelledby={`${id}-h`}>
-    <div className={s.row}><Glyph k={glyph} /><h2 id={`${id}-h`}>{headline}</h2><span className={s.quiet}>Who acts: {who}</span></div>
+  return <section className="dude-status-card" aria-labelledby={`${id}-h`}>
+    <div className="flex flex-wrap items-center gap-2 min-w-0"><Glyph k={glyph} /><h2 id={`${id}-h`}>{headline}</h2><span className="dude-quiet">Who acts: {who}</span></div>
     <p>{context}</p>
-    {requests.length > 0 && <p className={s.quiet}>{plural(requests.length, 'open Inbox request')} for this work item.</p>}
-    <div className={s.actions}>
-      {gate && preview.records.length > 0 && <Button appearance="primary" icon={<CommentRegular />} data-review-entry={preview.records.length === 1
-        ? preview.records[0].requestHandle : 'choices'} onClick={() => onReview(preview.records)}>Open in Review</Button>}
-      {requests.length > 0 && <Button icon={<MailInboxRegular />} data-request-entry={requests.length === 1 ? requests[0].requestHandle : 'choices'}
-        onClick={onRequest}>Open Inbox ({requests.length})</Button>}
-      {shown.map((action, i) => <Button key={action} appearance={i || gate || requests.length ? 'secondary' : 'primary'} icon={icon(action)}
-        disabledFocusable={Boolean(why)} aria-describedby={why ? `${id}-why` : undefined} onClick={() => start(action)}>{label(action)}</Button>)}
-      {more.length > 0 && <Menu><MenuTrigger disableButtonEnhancement>
-        <Button icon={<ChevronDownRegular />} iconPosition="after">More work actions</Button></MenuTrigger>
-        <MenuPopover><MenuList>{more.map(action => <MenuItem key={action} icon={icon(action)} disabled={Boolean(why)}
-          onClick={() => start(action)}>{label(action)}</MenuItem>)}</MenuList></MenuPopover></Menu>}
+    {requests.length > 0 && <p className="dude-quiet">{plural(requests.length, 'open Inbox request')} for this work item.</p>}
+    <div className="flex flex-wrap items-center gap-2 pt-2">
+      {gate && preview.records.length > 0 && <Button variant="default" data-review-entry={preview.records.length === 1
+        ? preview.records[0].requestHandle : 'choices'} onClick={() => onReview(preview.records)}>
+        <MessageSquare data-icon="inline-start" aria-hidden="true" />
+        Open in Review
+      </Button>}
+      {requests.length > 0 && <Button data-request-entry={requests.length === 1 ? requests[0].requestHandle : 'choices'}
+        onClick={onRequest}>
+        <Inbox data-icon="inline-start" aria-hidden="true" />
+        Open Inbox ({requests.length})
+      </Button>}
+      {shown.map((action, i) => <Button key={action} variant={i || gate || requests.length ? 'secondary' : 'default'}
+        disabled={Boolean(why)} focusableWhenDisabled aria-describedby={why ? `${id}-why` : undefined} onClick={() => start(action)}>
+        {icon(action, true)}{label(action)}
+      </Button>)}
+      {more.length > 0 && <Menu>
+        <MenuTrigger render={<Button />}>
+          More work actions
+          <ChevronDown data-icon="inline-end" aria-hidden="true" />
+        </MenuTrigger>
+        <MenuContent>
+          <MenuGroup>
+            {more.map(action => <MenuItem key={action} disabled={Boolean(why)} onClick={() => start(action)}>
+              {icon(action, false)}
+              <span>{label(action)}</span>
+            </MenuItem>)}
+          </MenuGroup>
+        </MenuContent>
+      </Menu>}
     </div>
-    {why && <p id={`${id}-why`} className={s.why}><Ico n="warn" />{why}{blocker?.inbox
-      && <Button size="small" appearance="transparent" onClick={onInbox}>Open Inbox</Button>}</p>}
-    {view.compose && <div className={s.measure}>
-      <Field label={`${ACTIONS[view.compose]}: note for Dude (optional)`}>
-        <Textarea value={view.note || ''} rows={3} resize="vertical" onChange={(_, input) => onView({ note: input.value })} />
+    {why && <p id={`${id}-why`} className="dude-why"><Ico n="warn" />{why}{blocker?.inbox
+      && <Button size="sm" variant="ghost" onClick={onInbox}>Open Inbox</Button>}</p>}
+    {view.compose && <div className="dude-measure">
+      <Field>
+        <FieldLabel htmlFor={`${id}-note`}>{ACTIONS[view.compose]}: note for Dude (optional)</FieldLabel>
+        <Textarea id={`${id}-note`} value={view.note || ''} rows={3} onChange={event => onView({ note: event.target.value })} />
       </Field>
-      <div className={s.actions}><Button appearance="primary" disabledFocusable={Boolean(why)} aria-describedby={why ? `${id}-why` : undefined}
-        onClick={() => !why && void send(view.compose, view.note)}>Send {ACTIONS[view.compose]}</Button>
+      <div className="flex flex-wrap items-center gap-2 pt-2">
+        <Button variant="default" disabled={Boolean(why)} focusableWhenDisabled aria-describedby={why ? `${id}-why` : undefined}
+          onClick={() => !why && void send(view.compose, view.note)}>Send {ACTIONS[view.compose]}</Button>
         <Button onClick={() => onView({ compose: null, note: '' })}>Cancel</Button>
-        <Text className={s.quiet}>Sent once, as data, to your active Copilot session.</Text></div>
+        <span className="dude-quiet">Sent once, as data, to your active Copilot session.</span>
+      </div>
     </div>}
-    <div role="status" aria-live="polite">{act && (act.phase === 'sending' ? <Spinner size="tiny" label={`Sending ${ACTIONS[act.action]} to your Dude session…`} />
+    <div role="status" aria-live="polite">{act && (act.phase === 'sending' ? <Spinner size="xs" label={`Sending ${ACTIONS[act.action]} to your Dude session…`} />
       : act.phase === 'sent' ? <Notice intent={applied ? 'success' : 'info'} title={applied ? `${ACTIONS[act.action]}: recorded update read back`
         : `${ACTIONS[act.action]}: sent to Dude`}>{applied ? 'Canvas reread this work item and found a recorded change.'
           : 'Sent to Dude. Waiting for recorded workspace update...'}</Notice>
         : <Notice intent="warning" title={act.phase === 'uncertain' ? 'Delivery uncertain' : `${ACTIONS[act.action]} was not sent`}>{act.reason}</Notice>)}</div>
-    <details className={s.disclosure}><summary>Session prompt</summary>
-      <pre className={s.markdownCode}>{JSON.stringify(bodyFor(previewAction, row, previewNote), null, 1)}</pre></details>
-    <dialog ref={dialog} aria-labelledby={`${id}-c`} aria-describedby={`${id}-d`} className={s.confirm} onClose={() => onView({ confirm: null })}>
-        {view.confirm && <>
-          <h2 id={`${id}-c`}>Confirm: {ACTIONS[view.confirm]}</h2>
-          <div id={`${id}-d`}><p>{ACTIONS[view.confirm]} <b>{row.number} {row.title}</b>. {CONFIRM[view.confirm]}</p>
-            <p className={s.quiet}>Cancel leaves your session and workspace unchanged.</p>
-            {why && <p className={s.why}><Ico n="warn" />{why}</p>}</div>
-          <div className={s.actions}><Button onClick={() => onView({ confirm: null })}>Cancel</Button>
-            <Button appearance="primary" disabledFocusable={Boolean(why)} onClick={() => !why && void send(view.confirm)}>{ACTIONS[view.confirm]}</Button></div>
-        </>}
+    <details className="dude-disclosure"><summary>Session prompt</summary>
+      <pre className="dude-markdown-code">{JSON.stringify(bodyFor(previewAction, row, previewNote), null, 1)}</pre></details>
+    <dialog ref={dialog} aria-labelledby={`${id}-c`} aria-describedby={`${id}-d`} className="dude-confirm" onClose={() => onView({ confirm: null })}>
+      {view.confirm && <>
+        <h2 id={`${id}-c`}>Confirm: {ACTIONS[view.confirm]}</h2>
+        <div id={`${id}-d`}><p>{ACTIONS[view.confirm]} <b>{row.number} {row.title}</b>. {CONFIRM[view.confirm]}</p>
+          <p className="dude-quiet">Cancel leaves your session and workspace unchanged.</p>
+          {why && <p className="dude-why"><Ico n="warn" />{why}</p>}</div>
+        <div className="flex flex-wrap items-center gap-2 pt-2"><Button onClick={() => onView({ confirm: null })}>Cancel</Button>
+          <Button variant="default" disabled={Boolean(why)} focusableWhenDisabled onClick={() => !why && void send(view.confirm)}>{ACTIONS[view.confirm]}</Button></div>
+      </>}
     </dialog>
   </section>;
 }
@@ -160,8 +185,7 @@ const STATUS = {
 const UNKNOWN = { phases: 'current phase', design: 'design status', gates: 'required gate' };
 /** The assembled read-only progress report: every part names its source; what is unrecorded is one plain sentence. */
 function ProgressReport({ progress: pr, data }) {
-  const s = useCanvasStyles();
-  if (!pr) return <section className={s.section}><h2>Progress report</h2><p>Not available in this read.</p></section>;
+  if (!pr) return <section className="dude-section"><h2>Progress report</h2><p>Not available in this read.</p></section>;
   const feed = data?.needs;
   const needsUnavailable = Boolean(data?.issues?.needs || data?.issues?.projection
     || feed?.coverage?.state === 'unavailable'
@@ -190,10 +214,10 @@ function ProgressReport({ progress: pr, data }) {
       ? ` Partial coverage: ${rq.reason}` : ''}`,
   rq.source === 'needs-you' ? 'Live Inbox feed' : rq.source]);
   const unknown = pr.unknown.map(part => UNKNOWN[part]).filter(Boolean);
-  return <section className={s.section} data-progress-report><h2>Progress report</h2>
-    <dl className={s.fontReport}>{rows.map(([term, value, source]) => <React.Fragment key={term}><dt>{term}</dt>
-      <dd>{value}{source && <> <code className={s.code}>{source}</code></>}</dd></React.Fragment>)}</dl>
-    {unknown.length > 0 && <p className={s.quiet}>No {oxford(unknown)} is recorded.</p>}
+  return <section className="dude-section" data-progress-report=""><h2>Progress report</h2>
+    <dl className="dude-font-report">{rows.map(([term, value, source]) => <React.Fragment key={term}><dt>{term}</dt>
+      <dd>{value}{source && <> <code className="dude-code">{source}</code></>}</dd></React.Fragment>)}</dl>
+    {unknown.length > 0 && <p className="dude-quiet">No {oxford(unknown)} is recorded.</p>}
   </section>;
 }
 
@@ -202,36 +226,36 @@ const FILTERS = [['all', 'All'], ...COLUMNS];
 const after = task => (task.deps?.length ? `After ${task.deps.map(shortKey).join(', ')}` : '');
 /** Read-only Tasks: a four-column Board, a Checklist, and the Flow diagram, one status filter for all three. */
 function Tasks({ p, row, view, onView }) {
-  const s = useCanvasStyles(), trigger = useRef(null), focus = useRef(false);
+  const trigger = useRef(null), focus = useRef(false);
   const tasks = p?.taskDetails?.coverage.state === 'available' ? p.taskDetails.items : null;
   if (!tasks) return <p>{p?.taskDetails?.coverage.reason || 'Task detail is unavailable in this read.'}</p>;
   const counts = taskCounts(tasks), shown = tasks.filter(task => view.tf === 'all' || task.state === view.tf);
   const selected = shown.find(task => task.taskKey === view.task);
   const pick = key => { trigger.current = document.activeElement; focus.current = true; onView({ task: key }); };
   // One read-only task button for the board (a card with its phase) and the checklist (a row with its state).
-  const task = (item, board) => <button type="button" className={board ? s.card : s.taskRow} data-task-key={item.taskKey}
+  const task = (item, board) => <button type="button" className={board ? 'dude-kanban-card' : 'dude-task-row'} data-task-key={item.taskKey}
     aria-current={view.task === item.taskKey ? 'true' : undefined} onClick={() => pick(item.taskKey)}>
-    <span className={s.row}><b>{shortKey(item.taskKey)}</b>{board && <span className={s.pill}>{item.phase?.heading.match(/^Phase\s+\d+/i)?.[0]
+    <span className="flex flex-wrap items-center gap-2 min-w-0"><b>{shortKey(item.taskKey)}</b>{board && <span className="dude-pill">{item.phase?.heading.match(/^Phase\s+\d+/i)?.[0]
       || item.phase?.heading || 'Phase not exposed'}</span>}{item.parallel && '[P]'}</span><span>{item.title}</span>
-    <span className={s.meta}>{!board && <Pill n={COLUMNS.find(([key]) => key === item.state)[2]} word={TASK_WORD[item.state]} />}{after(item)}
+    <span className="dude-meta">{!board && <Pill n={COLUMNS.find(([key]) => key === item.state)[2]} word={TASK_WORD[item.state]} />}{after(item)}
       {item.state === 'blocked' && item.blockedBy && `Blocked: ${item.blockedBy}`}</span>
   </button>;
-  return <section className={s.section} aria-label="Tasks">
-    <div className={s.between}><h2>Tasks</h2><Text className={s.quiet}>{`${counts.done} of ${counts.total} done · read only; ${row.lane === 'tracked'
-      ? 'Beads' : 'tasks.md'} holds task state`}</Text></div>
-    <div className={s.actions}>
+  return <section className="dude-section" aria-label="Tasks">
+    <div className="flex flex-wrap items-center justify-between gap-3"><h2>Tasks</h2><span className="dude-quiet">{`${counts.done} of ${counts.total} done · read only; ${row.lane === 'tracked'
+      ? 'Beads' : 'tasks.md'} holds task state`}</span></div>
+    <div className="flex flex-wrap items-center gap-2 pt-2">
       <Segmented label="Task view" value={view.tv} onChange={tv => onView({ tv })} options={[['board', 'Board'], ['checklist', 'Checklist'], ['flow', 'Flow']]} />
       <Segmented label="Filter tasks by status" value={view.tf} onChange={tf => onView({ tf })}
         options={FILTERS.map(([key, word]) => [key, word, undefined, key === 'all' ? counts.total : tasks.filter(task => task.state === key).length])} />
     </div>
-    {view.tf !== 'all' && <p className={s.quiet} role="status">Showing {shown.length} of {plural(counts.total, 'task')}: {TASK_WORD[view.tf]}.{' '}
-      <Button size="small" appearance="transparent" onClick={() => onView({ tf: 'all' })}>Show all tasks</Button></p>}
+    {view.tf !== 'all' && <p className="dude-quiet" role="status">Showing {shown.length} of {plural(counts.total, 'task')}: {TASK_WORD[view.tf]}.{' '}
+      <Button size="sm" variant="ghost" onClick={() => onView({ tf: 'all' })}>Show all tasks</Button></p>}
     {view.tv === 'flow' ? (shown.length ? <TaskFlowDiagram tasks={tasks} filter={view.tf} selected={view.task} onSelect={pick} title={`${row.number} ${row.title}`} />
       : <p>No tasks match this filter.</p>)
-      : view.tv === 'checklist' ? <div className={s.stack}>{phaseGroups(shown).map(([heading, list]) => <section key={heading} aria-label={heading}>
-        <div className={s.between}><h3>{heading}</h3><SegmentedProgressBar c={taskCounts(tasks.filter(task => (task.phase?.heading || 'Tasks') === heading))} w={80} /></div>
-        <ul className={s.plain}>{list.map(item => <li key={item.taskKey}>{task(item)}</li>)}</ul></section>)}{!shown.length && <p>No tasks match this filter.</p>}</div>
-        : <div className={s.kanban} role="region" aria-label={`Task board for ${row.number} ${row.title}`}>{COLUMNS.map(([key, word, icon]) => <BoardColumn
+      : view.tv === 'checklist' ? <div className="flex flex-col gap-3 min-w-0">{phaseGroups(shown).map(([heading, list]) => <section key={heading} aria-label={heading}>
+        <div className="flex flex-wrap items-center justify-between gap-3"><h3>{heading}</h3><SegmentedProgressBar c={taskCounts(tasks.filter(task => (task.phase?.heading || 'Tasks') === heading))} w={80} /></div>
+        <ul className="list-none m-0 p-0 min-w-0">{list.map(item => <li key={item.taskKey}>{task(item)}</li>)}</ul></section>)}{!shown.length && <p>No tasks match this filter.</p>}</div>
+        : <div className="dude-kanban" role="region" aria-label={`Task board for ${row.number} ${row.title}`}>{COLUMNS.map(([key, word, icon]) => <BoardColumn
           key={key} title={word} icon={<Ico n={icon} />} items={shown.filter(item => item.state === key).map(item => <li key={item.taskKey}>{task(item, true)}</li>)} />)}</div>}
     {selected && <TaskDetail task={selected} tasks={tasks} focus={focus} onClose={() => {
       onView({ task: null });
@@ -240,7 +264,7 @@ function Tasks({ p, row, view, onView }) {
   </section>;
 }
 function TaskDetail({ task, tasks, focus, onClose }) {
-  const s = useCanvasStyles(), id = useId(), ref = useRef(null);
+  const id = useId(), ref = useRef(null);
   useLayoutEffect(() => {
     if (!focus.current) return;
     focus.current = false;
@@ -248,38 +272,40 @@ function TaskDetail({ task, tasks, focus, onClose }) {
     ref.current.scrollIntoView({ block: 'nearest' });
   });
   const tracked = task.source.kind === 'tracked';
-  return <section ref={ref} tabIndex={-1} className={s.taskDetail} aria-labelledby={id} data-task-detail={task.taskKey}>
-    <div className={s.between}><h3 id={id}><code>{task.taskKey}</code> · {TASK_WORD[task.state]}</h3>
-      <Button appearance="subtle" icon={<DismissRegular />} onClick={onClose}>Close task detail</Button></div>
-    <dl className={s.fontReport}>
+  return <section ref={ref} tabIndex={-1} className="dude-task-detail" aria-labelledby={id} data-task-detail={task.taskKey}>
+    <div className="flex flex-wrap items-center justify-between gap-3"><h3 id={id}><code>{task.taskKey}</code> · {TASK_WORD[task.state]}</h3>
+      <Button variant="ghost" onClick={onClose}>
+        <X data-icon="inline-start" aria-hidden="true" />
+        Close task detail
+      </Button></div>
+    <dl className="dude-font-report">
       <dt>Phase</dt><dd>{task.phase?.heading || 'Not exposed'}</dd>
       <dt>Parallel</dt><dd>{task.parallel ? '[P] can run in parallel' : 'Not marked [P]'}</dd>
       <dt>Depends on</dt><dd>{task.deps?.length ? task.deps.map(key => `${key} (${TASK_WORD[tasks.find(other => other.taskKey === key)?.state]
         || 'state not exposed'})`).join(', ') : tracked && task.deps === null ? 'Not exposed by this source' : 'No dependencies recorded'}</dd>
       <dt>Blocked by</dt><dd>{task.blockedBy || (task.state === 'blocked' ? 'Blocked; no reason is recorded' : 'Nothing recorded')}</dd>
-      <dt>Evidence</dt><dd>{task.evidenceNotes?.length ? <ul className={s.plain}>{task.evidenceNotes.map((note, i) => <li key={i}>{note}</li>)}</ul>
+      <dt>Evidence</dt><dd>{task.evidenceNotes?.length ? <ul className="list-none m-0 p-0 min-w-0">{task.evidenceNotes.map((note, i) => <li key={i}>{note}</li>)}</ul>
         : 'None recorded'}</dd>
       <dt>Source</dt><dd><code>{task.source.path || task.source.command}</code></dd>
     </dl>
     <h4>{task.instruction.coverage === 'full-unit' ? 'Canonical unit, read only' : 'Imported description only, read only'}</h4>
-    <pre className={s.markdownCode} data-task-instruction={task.taskKey}>{task.instruction.text}</pre>
+    <pre className="dude-markdown-code" data-task-instruction={task.taskKey}>{task.instruction.text}</pre>
     {Object.entries(task.instruction.extraText || {}).map(([field, text]) => <React.Fragment key={field}>
-      <h4>{field === 'acceptance_criteria' ? 'Acceptance criteria' : field === 'design' ? 'Design' : 'Notes'}</h4><pre className={s.markdownCode}>{text}</pre>
+      <h4>{field === 'acceptance_criteria' ? 'Acceptance criteria' : field === 'design' ? 'Design' : 'Notes'}</h4><pre className="dude-markdown-code">{text}</pre>
     </React.Fragment>)}
   </section>;
 }
 
 function Doc({ title, excerpt }) {
-  const s = useCanvasStyles();
-  return excerpt?.state === 'read' ? <details className={s.disclosure} open><summary>{title} · <code>{excerpt.path}</code></summary>
+  return excerpt?.state === 'read' ? <details className="dude-disclosure" open><summary>{title} · <code>{excerpt.path}</code></summary>
     {excerpt.truncated && <Notice title="Excerpt only">Canvas read the first 64 KiB. The rest is in the file.</Notice>}
     <Markdown text={excerpt.text} /></details>
-    : <section className={s.section}><h3>{title}</h3><p>{excerpt?.state === 'absent' ? 'Not defined' : 'Unavailable'}: {excerpt?.reason
+    : <section className="dude-section"><h3>{title}</h3><p>{excerpt?.state === 'absent' ? 'Not defined' : 'Unavailable'}: {excerpt?.reason
       || 'Not in this read.'}{excerpt?.path && <> <code>{excerpt.path}</code></>}</p></section>;
 }
 
 function Design({ data, row, design, preview, onReview, onHistory, onHistoryReady }) {
-  const s = useCanvasStyles(), context = row.context;
+  const context = row.context;
   const [result, setResult] = useState(null);
   const canRead = Boolean(context.specPath && context.coverage.state !== 'unavailable');
   const history = canRead && result?.scope.ideaPath === context.ideaPath && result.scope.specPath === context.specPath ? result : null;
@@ -291,21 +317,25 @@ function Design({ data, row, design, preview, onReview, onHistory, onHistoryRead
       .catch(error => !controller.signal.aborted && setResult({ scope, error: error.message }));
     return () => controller.abort();
   }, [context.ideaPath, context.specPath, canRead, data.index?.readAt, data.readHistory]);
-  return <section className={s.section} aria-label="Design" data-history-loading={canRead && !history ? '' : undefined}>
+  return <section className="dude-section" aria-label="Design" data-history-loading={canRead && !history ? '' : undefined}>
     <h2>Design</h2>
-    <dl className={s.fontReport}><dt>Status</dt><dd>{design ? <code>design_status: {design.status}</code> : 'No design status is recorded.'}</dd>
+    <dl className="dude-font-report"><dt>Status</dt><dd>{design ? <code>design_status: {design.status}</code> : 'No design status is recorded.'}</dd>
       {design?.source && <><dt>Source</dt><dd><code>{design.source}</code></dd></>}</dl>
-    <div className={s.actions}>{preview.records.length ? <Button appearance="primary" icon={<CommentRegular />} data-review-entry={preview.records.length === 1
-      ? preview.records[0].requestHandle : 'choices'} onClick={() => onReview(preview.records)}>Open in Review</Button>
-      : <Text className={s.quiet}>{preview.reason}</Text>}</div>
+    <div className="flex flex-wrap items-center gap-2 pt-2">{preview.records.length ? <Button variant="default" data-review-entry={preview.records.length === 1
+      ? preview.records[0].requestHandle : 'choices'} onClick={() => onReview(preview.records)}>
+      <MessageSquare data-icon="inline-start" aria-hidden="true" />
+      Open in Review
+    </Button>
+      : <span className="dude-quiet">{preview.reason}</span>}</div>
     {design && <ProcessLoopDiagram status={design.status} />}
     <h3>Sealed feedback history</h3>
     {history?.error ? <Notice intent="warning" title="Review history unavailable">{history.error}</Notice>
-      : !history ? <Text className={s.quiet}>{canRead ? 'Reading…' : 'None.'}</Text>
-        : history.items?.length ? <ul className={s.plain}>{history.items.map(item => <li key={item.submissionId}>
-          <Button appearance="subtle" data-history-entry={item.submissionId} onClick={() => onHistory(history.scope, item.submissionId)}>
+      : !history ? <span className="dude-quiet">{canRead ? 'Reading…' : 'None.'}</span>
+        : history.items?.length ? <ul className="list-none m-0 p-0 min-w-0">{history.items.map(item => <li key={item.submissionId}>
+          <Button variant="ghost" className="justify-start text-start max-w-full whitespace-normal h-auto"
+            data-history-entry={item.submissionId} onClick={() => onHistory(history.scope, item.submissionId)}>
             Open sealed feedback · {item.submissionId} · {item.preview.artifact.revision}</Button></li>)}</ul>
-          : <Text className={s.quiet}>None.</Text>}
+          : <span className="dude-quiet">None.</span>}
     {history?.coverage?.state === 'partial' && <Notice intent="warning" title="Review history is partial">{history.coverage.reason}</Notice>}
   </section>;
 }
@@ -316,7 +346,7 @@ function Design({ data, row, design, preview, onReview, onHistory, onHistoryRead
  * Dude's paragraphs. Every other character stays as written.
  */
 function IntentBlocks({ text }) {
-  const s = useCanvasStyles(), blocks = [];
+  const blocks = [];
   let block = null;
   for (const line of text.split('\n')) {
     const quote = line[0] === '>';
@@ -324,9 +354,9 @@ function IntentBlocks({ text }) {
     else if (block?.quote === quote) block.lines.push(line);
     else blocks.push(block = { quote, lines: [line] });
   }
-  return <div className={s.intentBlocks}>{blocks.map(({ quote, lines }, i) => (quote
-    ? <blockquote key={i} className={s.intentQuote}>{lines.map(line => line.replace(/^> ?/, '')).join('\n')}</blockquote>
-    : <p key={i} className={!lines[1] && blocks[i + 1]?.quote && /\d\dT\d\d:\d\d.*:\s*$/.test(lines[0]) ? s.intentProv : s.prose}>
+  return <div className="dude-intent-blocks">{blocks.map(({ quote, lines }, i) => (quote
+    ? <blockquote key={i} className="dude-intent-quote">{lines.map(line => line.replace(/^> ?/, '')).join('\n')}</blockquote>
+    : <p key={i} className={!lines[1] && blocks[i + 1]?.quote && /\d\dT\d\d:\d\d.*:\s*$/.test(lines[0]) ? 'dude-intent-prov' : 'dude-prose'}>
       {lines.join('\n')}</p>))}</div>;
 }
 
@@ -341,15 +371,15 @@ function firstSentence(text) {
  * event's label; an event over 240 characters shows its first sentence with the full text one disclosure away.
  */
 function Activity({ p, row }) {
-  const s = useCanvasStyles(), log = p?.activity;
-  return <section className={s.section} aria-label="Activity"><h2>Activity</h2>
-    <Text className={s.quiet}>{log ? `${log.recent.length < log.total ? `Latest ${log.recent.length} of ` : ''}${plural(log.total, 'event')} in the Coordinator Log of `
-      : 'No dated Coordinator Log events in '}<code>{row.ideaPath}</code></Text>
-    {log && <ol className={s.events}>{log.recent.map((event, i) => {
+  const log = p?.activity;
+  return <section className="dude-section" aria-label="Activity"><h2>Activity</h2>
+    <span className="dude-quiet">{log ? `${log.recent.length < log.total ? `Latest ${log.recent.length} of ` : ''}${plural(log.total, 'event')} in the Coordinator Log of `
+      : 'No dated Coordinator Log events in '}<code>{row.ideaPath}</code></span>
+    {log && <ol className="dude-events">{log.recent.map((event, i) => {
       const [, kind, text = event.text] = /^([a-z][a-z-]*): ([\s\S]+)/.exec(event.text) ?? [];
-      return <li key={i}><span className={s.row}>{kind && <b>{kind}</b>}<When at={event.date} /></span>
-        {event.text.length > 240 ? <>{firstSentence(text)}<details className={s.disclosure}><summary>Full text</summary>
-          <p className={s.prose}>{event.text}</p></details></> : text}</li>;
+      return <li key={i}><span className="flex flex-wrap items-center gap-2 min-w-0">{kind && <b>{kind}</b>}<When at={event.date} /></span>
+        {event.text.length > 240 ? <>{firstSentence(text)}<details className="dude-disclosure"><summary>Full text</summary>
+          <p className="dude-prose">{event.text}</p></details></> : text}</li>;
     })}</ol>}
   </section>;
 }
@@ -376,7 +406,7 @@ function lifecycleSteps(row, p, design, preview, has) {
 
 /** The selected work item: header, Lifecycle Timeline, and five views. */
 export function FeatureView({ data, row, links, p, view, onView, onOpen, onInbox, onRequest, onReview, onHistory, onHistoryReady }) {
-  const s = useCanvasStyles(), id = useId();
+  const id = useId();
   const stage = p?.stage ?? row.stage, c = p?.tasks || row.counts;
   const design = p?.design && p.design.status !== 'unavailable' ? p.design : null;
   const preview = previewEligibility(row.context, data), requests = currentRequests(row.context, data);
@@ -385,33 +415,35 @@ export function FeatureView({ data, row, links, p, view, onView, onOpen, onInbox
   const tab = has[view.tab] ? view.tab : 'overview', events = p?.activity?.total;
   const badge = { tasks: c?.total ? `${c.done}/${c.total}` : '', design: design ? designWord(design.status) : 'Requested', activity: events || '' };
   const onTab = next => onView({ tab: next });
-  return <article className={s.stack}>
-    <header className={s.section}>
-      <h1 className={s.title} tabIndex={-1}><span className={s.num}>{row.number}</span> {row.title}</h1>
-      <p className={s.meta}><Words row={row} /><StagePill stage={stage} />{row.lane && <span className={s.pill}>{LANE[row.lane]}</span>}</p>
+  return <article className="flex flex-col gap-3 min-w-0">
+    <header className="dude-section">
+      <h1 className="dude-title" tabIndex={-1}><span className="dude-num">{row.number}</span> {row.title}</h1>
+      <p className="dude-meta"><Words row={row} /><StagePill stage={stage} />{row.lane && <span className="dude-pill">{LANE[row.lane]}</span>}</p>
     </header>
     <LifecycleTimeline title={`${row.number} ${row.title}`} steps={lifecycleSteps(row, p, design, preview.records.length > 0, has)} onPick={onTab}
       caption={p?.latestEvent ? <>Latest recorded event <When at={p.latestEvent.date} /></> : 'Dates appear only where the record shows them'} />
-    <TabList selectedValue={tab} onTabSelect={(_, input) => onTab(input.value)} aria-label="Work item views" className={s.tabs}>
-      {Object.entries(has).map(([key, word]) => <Tab key={key} value={key} id={`${id}-${key}`} aria-controls={`${id}-panel`}>{word}
-        {badge[key] ? <span className={s.count}>{badge[key]}</span> : null}</Tab>)}
-    </TabList>
-    <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${tab}`} className={s.stack}>
-      {data.selecting && <Spinner size="tiny" label="Reading this exact work item" />}
+    <Tabs value={tab} onValueChange={next => next && onTab(next)} className="gap-0">
+      <TabsList aria-label="Work item views">
+        {Object.entries(has).map(([key, word]) => <TabsTrigger key={key} value={key} id={`${id}-${key}`} aria-controls={`${id}-panel`}>{word}
+          {badge[key] ? <span className="dude-count">{badge[key]}</span> : null}</TabsTrigger>)}
+      </TabsList>
+    </Tabs>
+    <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${tab}`} className="flex flex-col gap-3 min-w-0">
+      {data.selecting && <Spinner size="xs" label="Reading this exact work item" />}
       {!p && !data.selecting && <Notice intent="warning" title="Current details unavailable">{data.issues.orientation
         || 'The selected read and the work index do not agree yet. Refresh to read again.'}</Notice>}
       {tab === 'overview' ? <>
         <StatusCard data={data} row={row} p={p} design={design} requests={requests} preview={preview} view={view} onView={onView}
           onInbox={onInbox} onRequest={() => onRequest(row.context)} onReview={onReview} />
         {p && <ProgressReport progress={p.progress} data={data} />}
-        <section className={s.section}><h2>Captured intent</h2>
+        <section className="dude-section"><h2>Captured intent</h2>
           <IntentBlocks text={row.context.intent?.text || 'The captured intent could not be read.'} />
-          {row.context.intent?.truncated && <Text className={s.quiet}>Excerpt only. The work record holds the full text.</Text>}</section>
-        <section className={s.section}><h2>Recorded questions</h2><p>{p?.unansweredQuestions == null ? 'Not exposed by this read.'
+          {row.context.intent?.truncated && <span className="dude-quiet">Excerpt only. The work record holds the full text.</span>}</section>
+        <section className="dude-section"><h2>Recorded questions</h2><p>{p?.unansweredQuestions == null ? 'Not exposed by this read.'
           : `${plural(p.unansweredQuestions, 'recorded question')} unanswered. These are not Inbox requests; answer with Keep brainstorming.`}</p></section>
-        <section className={s.section}><h2>Declared prerequisites</h2>{links.prereqs(row).length || links.dependents(row).length
+        <section className="dude-section"><h2>Declared prerequisites</h2>{links.prereqs(row).length || links.dependents(row).length
           ? <PrerequisiteGraph focus={row} links={links} onOpen={other => onOpen(other.context)} label={`Prerequisite graph for ${row.number} ${row.title}`} />
-          : <p className={s.quiet}>No <code>depends-on:</code> prerequisites are declared for this work item.</p>}</section>
+          : <p className="dude-quiet">No <code>depends-on:</code> prerequisites are declared for this work item.</p>}</section>
       </> : tab === 'tasks' ? <Tasks p={p} row={row} view={view} onView={onView} />
         : tab === 'spec' ? <><Doc title="Spec" excerpt={p?.specExcerpt} /><Doc title="Plan" excerpt={p?.planExcerpt} /></>
           : tab === 'design' ? <Design data={data} row={row} design={design} preview={preview} onReview={onReview} onHistory={onHistory}
@@ -423,37 +455,42 @@ export function FeatureView({ data, row, links, p, view, onView, onOpen, onInbox
 
 /** The context pane beside a selected work item: sources, its exact Inbox items, declared prerequisites, and the selected task. */
 export function FeatureDetails({ data, row, p, links, view, onOpen, onSelectRequest }) {
-  const s = useCanvasStyles(), feed = data.needs;
+  const feed = data.needs;
   const requests = currentRequests(row.context, data), task = view.tab === 'tasks' && p?.taskDetails?.items?.find(item => item.taskKey === view.task);
   const before = links.prereqs(row), next = links.dependents(row);
   const inboxUnavailable = !feed || data.issues.needs || feed.coverage.state === 'unavailable'
     || ['stale', 'unavailable'].includes(row.context.coverage?.state)
     || Boolean(data.index && data.index.workspaceId !== feed.workspaceId);
   return <>
-    {task && <section className={s.paneSection}><h3>Selected task</h3><p><code>{task.taskKey}</code> · {TASK_WORD[task.state]}</p>
-      <p className={s.quiet}>{task.phase?.heading || 'Phase not exposed'}{task.deps?.length ? ` · after ${task.deps.map(shortKey).join(', ')}` : ''}</p></section>}
-    <section className={s.paneSection}><h3>Sources and freshness</h3>
+    {task && <section className="dude-pane-section"><h3>Selected task</h3><p><code>{task.taskKey}</code> · {TASK_WORD[task.state]}</p>
+      <p className="dude-quiet">{task.phase?.heading || 'Phase not exposed'}{task.deps?.length ? ` · after ${task.deps.map(shortKey).join(', ')}` : ''}</p></section>}
+    <section className="dude-pane-section"><h3>Sources and freshness</h3>
       {(p?.sources || []).filter(source => source.role !== 'discovery').map((source, i) => <p key={i}>{source.label}<br />
-        <code className={s.code}>{source.path || source.command || source.paths?.join(', ')}</code></p>)}
-      <p className={s.quiet}>{p?.readAt ? <>Selected read <When at={p.readAt} /></> : 'No agreeing selected read.'} · Freshness: {data.selecting
+        <code className="dude-code">{source.path || source.command || source.paths?.join(', ')}</code></p>)}
+      <p className="dude-quiet">{p?.readAt ? <>Selected read <When at={p.readAt} /></> : 'No agreeing selected read.'} · Freshness: {data.selecting
         ? 'reading selected work' : data.freshness?.state || 'unavailable'}</p></section>
-    <section className={s.paneSection}><h3>Inbox</h3>
-      {inboxUnavailable ? <p className={s.quiet}>Can’t confirm Inbox requests right now.</p> : <>
-        {requests.map(record => <Button key={record.requestHandle} appearance="subtle" icon={<MailInboxRegular />} onClick={() => onSelectRequest(record)}>
-          {REQUEST_CLASS[record.request.class] || record.request.class} · {record.request.blocking ? 'blocking' : 'advisory'}</Button>)}
+    <section className="dude-pane-section"><h3>Inbox</h3>
+      {inboxUnavailable ? <p className="dude-quiet">Can’t confirm Inbox requests right now.</p> : <>
+        {requests.map(record => <Button key={record.requestHandle} variant="ghost"
+          className="justify-start text-start max-w-full whitespace-normal h-auto" onClick={() => onSelectRequest(record)}>
+          <Inbox data-icon="inline-start" aria-hidden="true" />
+          {REQUEST_CLASS[record.request.class] || record.request.class} · {record.request.blocking ? 'blocking' : 'advisory'}
+        </Button>)}
         {!requests.length && feed.coverage.state === 'partial'
-          ? <p className={s.quiet}>No matching request was read; part of the request feed could not be read, so others may be waiting.</p>
+          ? <p className="dude-quiet">No matching request was read; part of the request feed could not be read, so others may be waiting.</p>
           : <>
-            {!requests.length && <p className={s.quiet}>Nothing in Inbox for this work item.</p>}
-            {feed.coverage.state === 'partial' && <p className={s.quiet}>Part of the request feed could not be read; others may be waiting.</p>}
+            {!requests.length && <p className="dude-quiet">Nothing in Inbox for this work item.</p>}
+            {feed.coverage.state === 'partial' && <p className="dude-quiet">Part of the request feed could not be read; others may be waiting.</p>}
           </>}
       </>}
     </section>
-    <section className={s.paneSection}><h3>Follows</h3>
-      {before.length || next.length ? <>{before.map(other => <Button key={other.ideaPath} appearance="subtle" onClick={() => onOpen(other.context)}>
+    <section className="dude-pane-section"><h3>Follows</h3>
+      {before.length || next.length ? <>{before.map(other => <Button key={other.ideaPath} variant="ghost"
+        className="justify-start text-start max-w-full whitespace-normal h-auto" onClick={() => onOpen(other.context)}>
         Depends on {other.number} {other.title} · {other.stage || 'Stage unavailable'}</Button>)}
-        {next.map(other => <Button key={other.ideaPath} appearance="subtle" onClick={() => onOpen(other.context)}>{other.number} {other.title} follows this</Button>)}
-        <p className={s.quiet}>Declared prerequisites, not parentage.</p></> : <p className={s.quiet}>No <code>depends-on:</code> declared.</p>}
+        {next.map(other => <Button key={other.ideaPath} variant="ghost"
+          className="justify-start text-start max-w-full whitespace-normal h-auto" onClick={() => onOpen(other.context)}>{other.number} {other.title} follows this</Button>)}
+        <p className="dude-quiet">Declared prerequisites, not parentage.</p></> : <p className="dude-quiet">No <code>depends-on:</code> declared.</p>}
     </section>
   </>;
 }

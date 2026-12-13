@@ -1,11 +1,11 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import {
-  Button, Checkbox, MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle, Spinner, Text,
-} from '@fluentui/react-components';
-import { ArrowRight20Regular, DismissRegular } from '@fluentui/react-icons';
+import { ArrowRight, X } from 'lucide-react';
+import { Button } from './components/ui/button.jsx';
+import { Checkbox } from './components/ui/checkbox.jsx';
+import { Notice } from './components/ui/notice.jsx';
+import { Spinner } from './components/ui/spinner.jsx';
 import { KeptFolders, releasePage, sentence, WhatsNew } from './about.jsx';
-import { mergeClasses, useCanvasStyles } from './styles.js';
 
 /*
  * 072: updating Dude from Canvas. A quiet notice in Needs you, one dialog that
@@ -53,11 +53,10 @@ function groupsOf(update) {
  * its next sibling and keeps the reading and Tab order of what is shown.
  */
 function UnderTitle({ panel, children }) {
-  const s = useCanvasStyles();
   const [slot] = useState(() => document.createElement('div'));
   const [placed, setPlaced] = useState(false);
   useLayoutEffect(() => {
-    slot.className = s.noticeSlot;
+    slot.className = 'dude-notice-slot';
     const title = panel.current?.querySelector(':scope > div > h1');
     if (title && title.nextSibling !== slot) title.after(slot);
     else if (!title) slot.remove();
@@ -68,26 +67,23 @@ function UnderTitle({ panel, children }) {
 }
 
 /**
- * The Needs you notice: Fluent's informational MessageBar under the page
- * title, outside the request cards and their counts. It shows exactly while
- * the server's notice does, which Later ends for this session. Review update
- * opens the update dialog.
+ * The Needs you notice: informational Notice under the page title, outside the
+ * request cards and their counts. It shows exactly while the server's notice
+ * does, which Later ends for this session. Review update opens the update dialog.
  */
 function UpdateNotice({ notice, onReview, onLater }) {
-  const s = useCanvasStyles(), id = useId();
+  const id = useId();
   const link = releasePage(notice.releaseUrl);
-  return <MessageBar intent="info" layout="multiline" role="group" aria-labelledby={`${id}-title`} aria-describedby={`${id}-text`}
-    className={mergeClasses(s.notice, s.narrowBar)} data-update-notice>
-    <MessageBarBody>
-      <MessageBarTitle id={`${id}-title`}>Dude {notice.availableRef} is available</MessageBarTitle>
-      <div id={`${id}-text`}>You have {notice.installedRef}.{link && <> <WhatsNew url={link} tag={notice.availableRef} /></>}</div>
-    </MessageBarBody>
-    <MessageBarActions className={mergeClasses(s.narrowBarActions, s.noticeActions)}>
-      <Button appearance="primary" size="medium" aria-haspopup="dialog" data-update-review
+  return <Notice intent="info" role="group" narrow title={`Dude ${notice.availableRef} is available`} titleId={`${id}-title`}
+    aria-labelledby={`${id}-title`} aria-describedby={`${id}-text`} data-update-notice=""
+    actionsClassName="dude-notice-actions-wrap"
+    actions={<>
+      <Button variant="default" aria-haspopup="dialog" data-update-review=""
         onClick={event => onReview(event.currentTarget)}>Review update</Button>
-      <Button size="medium" data-update-later onClick={onLater}>Later</Button>
-    </MessageBarActions>
-  </MessageBar>;
+      <Button data-update-later="" onClick={onLater}>Later</Button>
+    </>}>
+    <div id={`${id}-text`}>You have {notice.installedRef}.{link && <> <WhatsNew url={link} tag={notice.availableRef} /></>}</div>
+  </Notice>;
 }
 
 /**
@@ -107,37 +103,31 @@ export function NeedsUpdates({ panel, notice, kept, onReview, onLater }) {
 
 // The mock's bar: a title, then lines 4px apart. A line is a sentence or a node such as a path list.
 function Bar({ intent, title, lines = [] }) {
-  const s = useCanvasStyles();
-  return <MessageBar intent={intent} layout="multiline" className={mergeClasses(s.notice, s.packActionBar)}>
-    <MessageBarBody>
-      <MessageBarTitle>{title}</MessageBarTitle>
-      {lines.length > 0 && <div className={s.tight}>{lines.map((line, index) => (typeof line === 'string'
-        ? <span key={index}>{line}</span> : <React.Fragment key={index}>{line}</React.Fragment>))}</div>}
-    </MessageBarBody>
-  </MessageBar>;
+  return <Notice intent={intent} narrow title={title}>
+    {lines.length > 0 && <div className="flex flex-col gap-1 min-w-0">{lines.map((line, index) => (typeof line === 'string'
+      ? <span key={index}>{line}</span> : <React.Fragment key={index}>{line}</React.Fragment>))}</div>}
+  </Notice>;
 }
 
 function PathList({ paths }) {
-  const s = useCanvasStyles();
-  return <ul className={mergeClasses(s.pathList, s.updatePaths)}>
-    {paths.map(file => <li key={file}><code className={s.code}>{file}</code></li>)}
+  return <ul className="dude-path-list dude-update-paths">
+    {paths.map(file => <li key={file}><code className="dude-code">{file}</code></li>)}
   </ul>;
 }
 
 /** The engine's or Git's own words, collapsed, as 083 shows Compose's. */
 function Details({ summary, text }) {
-  const s = useCanvasStyles();
-  return <details className={s.packFiles}>
+  return <details className="dude-pack-files">
     <summary>{summary}</summary>
-    <p className={mergeClasses(s.code, s.packActionMessage)}>{text}</p>
+    <p className="dude-code dude-pack-action-message">{text}</p>
   </details>;
 }
 
 function Counts({ heading, groups }) {
-  const s = useCanvasStyles(), id = useId();
-  return <section className={s.updateSection} aria-labelledby={id} data-update-counts>
-    <h3 id={id} className={s.packMetadataHeading}>{heading}</h3>
-    <dl className={s.updateCounts}>
+  const id = useId();
+  return <section className="flex flex-col gap-1 min-w-0" aria-labelledby={id} data-update-counts="">
+    <h3 id={id} className="dude-pack-metadata-heading">{heading}</h3>
+    <dl className="dude-update-counts">
       {groups.map(group => <React.Fragment key={group.key}><dt>{group.label}</dt><dd>{countText(group.counts)}</dd></React.Fragment>)}
     </dl>
   </section>;
@@ -145,25 +135,23 @@ function Counts({ heading, groups }) {
 
 /** Show files: every reviewed path with its operation, and a pill on those with uncommitted edits. */
 function Files({ groups, dirty, open, onToggle }) {
-  const s = useCanvasStyles();
   const total = groups.reduce((sum, group) => sum + group.files.length, 0);
-  return <details className={mergeClasses(s.packFiles, s.updateFiles)} open={open}
-    onToggle={event => onToggle(event.currentTarget.open)} data-update-files>
+  return <details className="dude-pack-files dude-update-files" open={open}
+    onToggle={event => onToggle(event.currentTarget.open)} data-update-files="">
     <summary>Show files ({total})</summary>
     {groups.filter(group => group.files.length).map(group => <React.Fragment key={group.key}>
-      <h4 className={s.updateFilesGroup}>{group.label}</h4>
-      <ul className={s.updateFileList}>{group.files.map(change => <li key={change.path}>
-        <span className={s.updateOp}>{OP_WORDS[change.op]}</span>
-        <span className={s.updateFilePath}><code className={s.code}>{change.path}</code>
-          {dirty.has(change.path) && <span className={s.pill}>Uncommitted edits</span>}</span>
+      <h4 className="dude-update-files-group">{group.label}</h4>
+      <ul className="dude-update-file-list">{group.files.map(change => <li key={change.path}>
+        <span className="dude-update-op">{OP_WORDS[change.op]}</span>
+        <span className="dude-update-file-path"><code className="dude-code">{change.path}</code>
+          {dirty.has(change.path) && <span className="dude-pill">Uncommitted edits</span>}</span>
       </li>)}</ul>
     </React.Fragment>)}
   </details>;
 }
 
 function Branch({ name }) {
-  const s = useCanvasStyles();
-  return <code className={s.code}>{name}</code>;
+  return <code className="dude-code">{name}</code>;
 }
 
 /**
@@ -239,7 +227,7 @@ function phaseOf(update, sent, refusal, lost) {
 /** A Tab or Shift+Tab at either end wraps inside the dialog, as 083's dialogs do. */
 function trapTab(event, dialog) {
   if (event.key !== 'Tab') return;
-  const stops = [...dialog.querySelectorAll('button:not(:disabled), input:not(:disabled), summary, a[href], [tabindex="0"]')]
+  const stops = [...dialog.querySelectorAll('button:not(:disabled):not([tabindex="-1"]), input:not(:disabled):not([tabindex="-1"]), summary, a[href], [tabindex="0"]')]
     .filter(node => node.getClientRects().length);
   const first = stops[0], last = stops.at(-1);
   if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
@@ -267,7 +255,7 @@ function trapTab(event, dialog) {
  * old-session page after a write.
  */
 export function UpdateDialog({ request, updates, onAction, onReread, onClose }) {
-  const s = useCanvasStyles(), ids = useId();
+  const ids = useId();
   const dialog = useRef(null), body = useRef(null), cancelButton = useRef(null), primaryButton = useRef(null), box = useRef(null);
   const [opened, setOpened] = useState(null);
   const [sent, setSent] = useState(null);
@@ -444,9 +432,9 @@ export function UpdateDialog({ request, updates, onAction, onReread, onClose }) 
   let content = null;
   if (phase === 'preparing') {
     content = <>
-      {choiceLine && <p className={s.updateLine}>{choiceLine}</p>}
-      <div className={s.packActionStatus}><Spinner size="extra-tiny" aria-hidden="true" /><Text>{activity(sent ? null : update, to)}</Text></div>
-      <Text className={s.eyebrow}>Nothing in your project changes until you select OK.</Text>
+      {choiceLine && <p className="dude-update-line">{choiceLine}</p>}
+      <div className="dude-pack-action-status"><Spinner size="xs" aria-hidden="true" /><span>{activity(sent ? null : update, to)}</span></div>
+      <span className="dude-eyebrow">Nothing in your project changes until you select OK.</span>
     </>;
   } else if (phase === 'ready') {
     const dirtyTouched = reviewed.changes.filter(change => dirty.has(change.path)).map(change => change.path);
@@ -456,7 +444,7 @@ export function UpdateDialog({ request, updates, onAction, onReread, onClose }) 
       <Bar intent="warning" title="Customizations may be overwritten" lines={[
         "Uncommitted edits to the files this update changes can't be recovered afterward.",
         ...(dirtyTouched.length ? ['These files have uncommitted edits:', <PathList paths={dirtyTouched} />] : [])]} />
-      <p className={s.updateLine}>Changes stay uncommitted on <Branch name={reviewed.branch} />. Start a new session afterward to use {reviewed.toRef}.</p>
+      <p className="dude-update-line">Changes stay uncommitted on <Branch name={reviewed.branch} />. Start a new session afterward to use {reviewed.toRef}.</p>
       <Files groups={groups} dirty={dirty} open={filesOpen} onToggle={setFilesOpen} />
     </>;
   } else if (phase === 'packfail') {
@@ -473,7 +461,7 @@ export function UpdateDialog({ request, updates, onAction, onReread, onClose }) 
         ? `Nothing changed. Dude couldn't download ${to ?? 'the release'}${source ? ` from ${source}` : ''}. Check your connection, then prepare again.`
         : `Nothing changed. Dude couldn't prepare ${to ?? 'the update'}. Prepare again, or cancel.`]} />
       {update.message && <Details summary={offline ? "Git's message" : 'Error message'} text={update.message} />}
-      {update.cleanup && <Text className={s.eyebrow}>{update.cleanup}</Text>}
+      {update.cleanup && <span className="dude-eyebrow">{update.cleanup}</span>}
     </>;
   } else if (phase === 'refused') {
     content = <Bar intent="error" title="Couldn't prepare the update" lines={['Nothing changed.',
@@ -487,38 +475,38 @@ export function UpdateDialog({ request, updates, onAction, onReread, onClose }) 
         : `This project already has the Dude ${update.toRef} files, so nothing changes. Start a new session to use them.`]} />;
   } else if (phase === 'applying') {
     content = <>
-      <div className={s.packActionStatus}><Spinner size="extra-tiny" aria-hidden="true" /><Text>Applying the update...</Text></div>
-      {reviewed && <Text className={s.eyebrow}>Writing {plural(total, 'file')} on <Branch name={reviewed.branch} />. This can&apos;t be canceled.</Text>}
+      <div className="dude-pack-action-status"><Spinner size="xs" aria-hidden="true" /><span>Applying the update...</span></div>
+      {reviewed && <span className="dude-eyebrow">Writing {plural(total, 'file')} on <Branch name={reviewed.branch} />. This can&apos;t be canceled.</span>}
     </>;
   } else if (phase === 'checking') {
     content = <>
-      <div className={s.packActionStatus}><Spinner size="extra-tiny" aria-hidden="true" /><Text>Checking the updated files...</Text></div>
-      <Text className={s.eyebrow}>If the check finds a new problem, Dude puts the previous files back.</Text>
+      <div className="dude-pack-action-status"><Spinner size="xs" aria-hidden="true" /><span>Checking the updated files...</span></div>
+      <span className="dude-eyebrow">If the check finds a new problem, Dude puts the previous files back.</span>
     </>;
   } else if (phase === 'uncertain') {
     // OK may or may not have started the update: no outcome, no OK, and nothing sent again until a read shows which.
     content = <>
-      <div className={s.packActionStatus}><Spinner size="extra-tiny" aria-hidden="true" /><Text>Checking whether the update started...</Text></div>
-      <Text className={s.eyebrow}>The connection was interrupted after OK. Nothing is sent again.</Text>
+      <div className="dude-pack-action-status"><Spinner size="xs" aria-hidden="true" /><span>Checking whether the update started...</span></div>
+      <span className="dude-eyebrow">The connection was interrupted after OK. Nothing is sent again.</span>
     </>;
   } else if (phase === 'unknown') {
     content = <Bar intent="warning" title="The response was lost" lines={[
       "Canvas can't tell whether the update started. Nothing is sent again. Read again to check."]} />;
   } else if (phase === 'working') {
-    content = <div className={s.packActionStatus}><Spinner size="extra-tiny" aria-hidden="true" /><Text>Working on the update...</Text></div>;
+    content = <div className="dude-pack-action-status"><Spinner size="xs" aria-hidden="true" /><span>Working on the update...</span></div>;
   } else if (phase === 'success') {
     const existing = update.existingFailures ?? [];
     content = <>
       <Bar intent="success" title={`Dude ${update.toRef} is installed`}
         lines={[`This session still runs ${updates.runningRef ?? update.fromRef}. Start a new session to use ${update.toRef}.`]} />
       <Counts heading="Changes applied" groups={groups} />
-      <p className={s.updateLine}>Changes are uncommitted on <Branch name={update.branch} />. Review and commit them when you&apos;re ready.</p>
+      <p className="dude-update-line">Changes are uncommitted on <Branch name={update.branch} />. Review and commit them when you&apos;re ready.</p>
       {existing.length > 0 && <>
         <Bar intent="info" title={`The check still reports ${plural(existing.length, 'problem')}`}
           lines={['They were in this project before the update, which added none.']} />
         <Details summary="Check output" text={existing.join('\n')} />
       </>}
-      {update.cleanup && <Text className={s.eyebrow}>{update.cleanup}</Text>}
+      {update.cleanup && <span className="dude-eyebrow">{update.cleanup}</span>}
     </>;
   } else if (phase === 'stale') {
     const file = CHANGED_FILE.exec(update.message ?? '')?.[1];
@@ -578,7 +566,7 @@ export function UpdateDialog({ request, updates, onAction, onReread, onClose }) 
     else if (['failed', 'stale', 'refused'].includes(phase)) prepare(update?.includePacks ?? choice.current, 'cancel');
   };
 
-  return <dialog ref={dialog} className={mergeClasses(s.packDialog, s.packActionDialog)} aria-labelledby={`${ids}-title`}
+  return <dialog ref={dialog} className="dude-pack-dialog dude-pack-action-dialog" aria-labelledby={`${ids}-title`}
     data-update-dialog="" data-update-phase={phase ?? undefined}
     onCancel={event => { event.preventDefault(); close(); }}
     onKeyDown={event => {
@@ -586,33 +574,40 @@ export function UpdateDialog({ request, updates, onAction, onReread, onClose }) 
       else trapTab(event, dialog.current);
     }}>
     {phase && <>
-      <header className={s.packDetailHeader}>
-        <h2 id={`${ids}-title`} className={mergeClasses(s.subheading, s.grow)}>Update Dude</h2>
-        <Button appearance="subtle" icon={<DismissRegular />} aria-label="Close" title="Close" disabled={LOCKED.includes(phase)}
-          data-update-close onClick={close} />
+      <header className="dude-pack-detail-header">
+        <h2 id={`${ids}-title`} className="dude-subheading flex-1 min-w-0">Update Dude</h2>
+        <Button variant="subtle" size="icon-sm" aria-label="Close" title="Close" disabled={LOCKED.includes(phase)}
+          data-update-close="" onClick={close}>
+          <X aria-hidden="true" />
+        </Button>
       </header>
-      <div ref={body} className={mergeClasses(s.packDetailBody, s.packActionBody)} tabIndex={0} role="region"
-        aria-labelledby={`${ids}-title`} aria-busy={busy} data-update-body>
-        {phase !== 'noop' && phase !== 'success' && from && to && <p className={s.updateVersion} data-update-version>
-          <span className={s.updateFrom}>{from}</span><ArrowRight20Regular className={s.updateArrow} aria-hidden="true" />
-          <span className={s.visuallyHidden}> to </span><span className={s.updateTo}>{to}</span>
-          {link && <span className={s.updateVersionLink}><WhatsNew url={link} tag={to} /></span>}
+      <div ref={body} className="dude-pack-detail-body dude-pack-action-body" tabIndex={0} role="region"
+        aria-labelledby={`${ids}-title`} aria-busy={busy} data-update-body="">
+        {phase !== 'noop' && phase !== 'success' && from && to && <p className="dude-update-version" data-update-version="">
+          <span className="dude-update-from">{from}</span><ArrowRight className="dude-update-arrow size-4" aria-hidden="true" />
+          <span className="dude-visually-hidden"> to </span><span className="dude-update-to">{to}</span>
+          {link && <span className="dude-update-version-link"><WhatsNew url={link} tag={to} /></span>}
         </p>}
-        {showBox && <Checkbox ref={box} checked={includes} className={s.updatePacks} data-update-packs
-          label={`Also update installed packs: ${packChoice.names.join(', ')}`} aria-describedby={`${ids}-packs`}
-          onChange={(_, input) => prepare(Boolean(input.checked))} />}
-        {showBox && <span id={`${ids}-packs`} className={s.visuallyHidden}>{boxDescription}</span>}
+        {showBox && <div className="dude-update-packs inline-flex items-start gap-2 max-w-full">
+          <Checkbox ref={box} id={`${ids}-packs-box`} checked={includes} data-update-packs=""
+            aria-describedby={`${ids}-packs`}
+            onCheckedChange={checked => prepare(checked === true)} />
+          <label htmlFor={`${ids}-packs-box`} className="min-w-0 break-words pt-0.5 cursor-pointer">
+            {`Also update installed packs: ${packChoice.names.join(', ')}`}
+          </label>
+        </div>}
+        {showBox && <span id={`${ids}-packs`} className="dude-visually-hidden">{boxDescription}</span>}
         {content}
       </div>
-      {(cancelText || primaryText) && <footer className={mergeClasses(s.packDetailFooter, s.sourceDialogFooter, s.packActionFooter)}>
-        {reason && <Text id={`${ids}-reason`} className={mergeClasses(s.eyebrow, s.packActionNote)} data-update-reason>{reason}</Text>}
-        <span id={`${ids}-hint`} className={s.visuallyHidden}>{hint}</span>
-        {cancelText && <Button ref={cancelButton} data-update-cancel onClick={close}>{cancelText}</Button>}
-        {primaryText && <Button ref={primaryButton} appearance="primary" disabled={phase === 'packfail' || blocked} data-update-primary
+      {(cancelText || primaryText) && <footer className="dude-pack-detail-footer dude-source-dialog-footer dude-pack-action-footer">
+        {reason && <span id={`${ids}-reason`} className="dude-eyebrow dude-pack-action-note" data-update-reason="">{reason}</span>}
+        <span id={`${ids}-hint`} className="dude-visually-hidden">{hint}</span>
+        {cancelText && <Button ref={cancelButton} data-update-cancel="" onClick={close}>{cancelText}</Button>}
+        {primaryText && <Button ref={primaryButton} variant="default" disabled={phase === 'packfail' || blocked} data-update-primary=""
           aria-describedby={reason ? `${ids}-reason` : phase === 'ready' ? `${ids}-hint` : undefined}
           onClick={primary}>{primaryText}</Button>}
       </footer>}
-      <p className={s.visuallyHidden} role="status" aria-live="polite" aria-atomic="true" data-update-live>{live}</p>
+      <p className="dude-visually-hidden" role="status" aria-live="polite" aria-atomic="true" data-update-live="">{live}</p>
     </>}
   </dialog>;
 }
@@ -627,7 +622,7 @@ export function UpdateDialog({ request, updates, onAction, onReread, onClose }) 
  * session starts.
  */
 export function Handoff({ updates }) {
-  const s = useCanvasStyles(), id = useId(), heading = useRef(null);
+  const id = useId(), heading = useRef(null);
   const update = updates.update ?? {};
   const kept = updates.kept ?? [];
   useLayoutEffect(() => { heading.current?.focus(); }, []);
@@ -653,17 +648,17 @@ export function Handoff({ updates }) {
     title = 'Dude is updating this project';
     text = <p>Canvas can&apos;t be used while the update writes and checks files. Reload this page to see the result.</p>;
   }
-  return <main className={s.handoff} aria-labelledby={`${id}-title`} data-update-handoff={update.phase ?? 'applying'}>
-    <div className={s.handoffBody}>
-      <p className={s.eyebrow}>Dude</p>
-      <h1 ref={heading} id={`${id}-title`} className={s.title} tabIndex={-1}>{title}</h1>
-      <div className={s.handoffText}>
+  return <main className="dude-handoff" aria-labelledby={`${id}-title`} data-update-handoff={update.phase ?? 'applying'}>
+    <div className="dude-handoff-body">
+      <p className="dude-eyebrow">Dude</p>
+      <h1 ref={heading} id={`${id}-title`} className="dude-title" tabIndex={-1}>{title}</h1>
+      <div className="flex flex-col gap-3 min-w-0">
         {text}
-        {update.cleanup && <p data-update-cleanup>{update.cleanup}</p>}
+        {update.cleanup && <p data-update-cleanup="">{update.cleanup}</p>}
         {kept.length > 0 && <>
           <p>Dude kept these temporary folders because it couldn&apos;t confirm that they were cleaned up:</p>
-          <ul className={mergeClasses(s.pathList, s.updatePaths)} data-update-kept-list>
-            {kept.map(entry => <li key={entry.root}><code className={s.code}>{entry.root}</code>: {entry.reason}</li>)}
+          <ul className="dude-path-list dude-update-paths" data-update-kept-list="">
+            {kept.map(entry => <li key={entry.root}><code className="dude-code">{entry.root}</code>: {entry.reason}</li>)}
           </ul>
           <p>Remove them yourself once nothing uses them.</p>
         </>}
