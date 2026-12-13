@@ -28284,6 +28284,18 @@ test('111 hardening: Review boolean finalFocus, Captured->Defined promotion, lis
     const origin = new URL(instance.url).origin;
     driver = await startBrowser();
     const { page } = driver;
+    const refreshReads = [];
+    const finishedRequests = new Set();
+    page.on('Network.requestWillBeSent', event => {
+      if (event.request.method !== 'POST' || !event.request.url.startsWith(origin)) return;
+      if (new URL(event.request.url).pathname !== '/api/refresh') return;
+      let target = null;
+      try { target = JSON.parse(event.request.postData || '{}').target ?? null; } catch {}
+      refreshReads.push({ requestId: event.requestId, target });
+    });
+    page.on('Network.loadingFinished', event => finishedRequests.add(event.requestId));
+    const countFinishedRefresh = target => refreshReads.filter(entry => entry.target === target
+      && finishedRequests.has(entry.requestId)).length;
     await navigate(page, null, 1440, 'light', origin, 900);
     await until(() => evaluate(page, `document.body.innerText.includes('Connected')`), 'connected');
 
@@ -28395,9 +28407,21 @@ test('111 hardening: Review boolean finalFocus, Captured->Defined promotion, lis
 
     // 3. Unordered list marker: disc on .dude-disclosure ul (Design loop Text version disclosure).
     await clickRailTab(page, 'overview');
+    const refresh011Before = countFinishedRefresh('.dude/ideas/011-beta-checkout.md');
     await clickSettingsControl(page, `document.querySelector('[data-work-path=".dude/ideas/011-beta-checkout.md"]')`);
-    await until(() => evaluate(page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].some(t => t.textContent.trim().startsWith('Design'))`), 'Design tab rendered');
-    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].find(t => t.textContent.trim().startsWith('Design'))`);
+    const designTabExpr = `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].find(t => t.textContent.trim().startsWith('Design'))`;
+    await until(async () => countFinishedRefresh('.dude/ideas/011-beta-checkout.md') > refresh011Before
+      && await evaluate(page, `(() => {
+        const h1 = document.querySelector('#dude-panel-context h1')?.textContent.replace(/\\s+/g, ' ').trim() ?? '';
+        const designTab = ${designTabExpr};
+        const badge = designTab?.querySelector('.dude-count')?.textContent.trim() ?? '';
+        return h1 === '011 Beta checkout flow'
+          && Boolean(document.querySelector('[data-progress-report]'))
+          && !document.querySelector('#dude-panel-context [role="tabpanel"] [data-slot="spinner"]')
+          && badge === 'Proposed';
+      })()`), '011 Beta checkout flow settled with Design Proposed tab');
+    await clickSettingsControl(page, designTabExpr);
+    await until(() => evaluate(page, `(${designTabExpr})?.getAttribute('aria-selected') === 'true'`), 'Design tab active');
     await until(() => evaluate(page, `[...document.querySelectorAll('.dude-disclosure > summary')].some(s => s.textContent.trim() === 'Text version')`), 'Text version disclosure rendered');
     await clickSettingsControl(page, `[...document.querySelectorAll('.dude-disclosure > summary')].find(s => s.textContent.trim() === 'Text version')`);
     await until(() => evaluate(page, `Boolean(document.querySelector('.dude-disclosure[open] ul'))`), 'Text version disclosure opened');
@@ -28410,8 +28434,13 @@ test('111 hardening: Review boolean finalFocus, Captured->Defined promotion, lis
     // 4. Captured -> Defined in-place promotion (specPath: null -> non-null),
     //    followed by removing a defined item's spec.md (non-null specPath is never retargeted).
     await clickRailTab(page, 'overview');
+    const refresh014Before = countFinishedRefresh('.dude/ideas/014-epsilon-captured.md');
     await clickSettingsControl(page, `document.querySelector('[data-work-path=".dude/ideas/014-epsilon-captured.md"]')`);
-    await until(() => evaluate(page, `document.querySelector('#dude-panel-context h1')?.innerText.includes('Epsilon rough note')`), 'Captured item opened');
+    await until(async () => countFinishedRefresh('.dude/ideas/014-epsilon-captured.md') > refresh014Before
+      && await evaluate(page, `document.querySelector('#dude-panel-context h1')?.textContent.replace(/\\s+/g, ' ').trim() === '014 Epsilon rough note'
+        && Boolean(document.querySelector('[data-progress-report]'))
+        && !document.querySelector('#dude-panel-context [role="tabpanel"] [data-slot="spinner"]')`),
+    'Captured item opened and read settled');
     const tabsBeforePromote = await evaluate(page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].map(t => t.textContent.trim())`);
     assert.deepEqual(tabsBeforePromote, ['Overview', 'Activity'], 'Captured item starts without defined tabs');
 
