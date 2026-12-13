@@ -323,16 +323,7 @@ export function capacitySubject(capacity) {
 /** @param {unknown} value @param {string} label */
 function assertUnicodeScalarString(value, label) {
   if (typeof value !== 'string') invalid(label, 'must be a string');
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code >= 0xd800 && code <= 0xdbff) {
-      const next = value.charCodeAt(index + 1);
-      if (!(next >= 0xdc00 && next <= 0xdfff)) invalid(label, 'contains an unpaired surrogate');
-      index += 1;
-    } else if (code >= 0xdc00 && code <= 0xdfff) {
-      invalid(label, 'contains an unpaired surrogate');
-    }
-  }
+  if (!value.isWellFormed()) invalid(label, 'contains an unpaired surrogate');
 }
 
 /** @param {unknown} value @param {string} label @returns {Record<string, unknown>} */
@@ -342,7 +333,9 @@ function assertRecord(value, label) {
   }
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) invalid(label, 'must be a plain object');
-  for (const key of Reflect.ownKeys(value)) {
+  const ownKeys = Reflect.ownKeys(value);
+  for (let index = 0; index < ownKeys.length; index += 1) {
+    const key = ownKeys[index];
     if (typeof key !== 'string') invalid(label, 'must not contain symbol fields');
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (!descriptor?.enumerable || !('value' in descriptor)) {
@@ -449,15 +442,31 @@ function detachRuntimeData(value, label) {
  * @returns {Record<string, unknown>}
  */
 function assertExactRecord(value, required, optional, label) {
-  const record = assertRecord(value, label);
-  const allowed = new Set([...required, ...optional]);
-  for (const key of Object.keys(record)) {
-    if (!allowed.has(key)) invalid(label, `contains unknown field '${key}'`);
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    invalid(label, 'must be an object');
   }
-  for (const key of required) {
-    if (!Object.hasOwn(record, key)) invalid(label, `is missing field '${key}'`);
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) invalid(label, 'must be a plain object');
+  const ownKeys = Reflect.ownKeys(value);
+  for (let index = 0; index < ownKeys.length; index += 1) {
+    const key = ownKeys[index];
+    if (typeof key !== 'string') invalid(label, 'must not contain symbol fields');
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor?.enumerable || !('value' in descriptor)) {
+      invalid(label, `field '${key}' must be an enumerable data property`);
+    }
   }
-  return record;
+  for (let index = 0; index < ownKeys.length; index += 1) {
+    const key = /** @type {string} */ (ownKeys[index]);
+    if (!required.includes(key) && !optional.includes(key)) {
+      invalid(label, `contains unknown field '${key}'`);
+    }
+  }
+  for (let index = 0; index < required.length; index += 1) {
+    const key = required[index];
+    if (!Object.hasOwn(value, key)) invalid(label, `is missing field '${key}'`);
+  }
+  return /** @type {Record<string, unknown>} */ (value);
 }
 
 /** @param {unknown} value */
@@ -526,28 +535,32 @@ function assertDenseDataArray(value, label) {
   if (!Number.isSafeInteger(length) || length < 0) {
     invalid(label, 'array length must be a nonnegative safe integer');
   }
-  /** @type {Map<number, unknown>} */
-  const indexedValues = new Map();
-  for (const key of Reflect.ownKeys(value)) {
+  const ownKeys = Reflect.ownKeys(value);
+  const values = new Array(length);
+  let count = 0;
+  for (let i = 0; i < ownKeys.length; i += 1) {
+    const key = ownKeys[i];
     if (typeof key !== 'string') invalid(label, 'array must not contain symbol properties');
     if (key === 'length') continue;
-    if (!/^(?:0|[1-9][0-9]*)$/.test(key)) invalid(label, `array contains extra property '${key}'`);
-    const index = Number(key);
-    if (!Number.isSafeInteger(index) || String(index) !== key || index >= length) {
-      invalid(label, `array contains extra property '${key}'`);
+    let index;
+    if (i < length && key === String(i)) {
+      index = i;
+    } else {
+      if (!/^(?:0|[1-9][0-9]*)$/.test(key)) invalid(label, `array contains extra property '${key}'`);
+      index = Number(key);
+      if (!Number.isSafeInteger(index) || String(index) !== key || index >= length) {
+        invalid(label, `array contains extra property '${key}'`);
+      }
     }
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (!descriptor?.enumerable || !('value' in descriptor)) {
       invalid(label, `array index '${key}' must be an enumerable data property`);
     }
-    indexedValues.set(index, descriptor.value);
+    if (Object.hasOwn(values, index)) invalid(label, `array contains extra property '${key}'`);
+    values[index] = descriptor.value;
+    count += 1;
   }
-  if (indexedValues.size !== length) invalid(label, 'must not contain a sparse array');
-  const values = [];
-  for (let index = 0; index < length; index += 1) {
-    if (!indexedValues.has(index)) invalid(label, 'must not contain a sparse array');
-    values.push(indexedValues.get(index));
-  }
+  if (count !== length) invalid(label, 'must not contain a sparse array');
   return values;
 }
 
@@ -632,7 +645,7 @@ function assertMaterialTarget(value, label) {
 function serializeCanonical(value, ancestors, label) {
   if (value === null) return 'null';
   if (typeof value === 'string') {
-    assertUnicodeScalarString(value, label);
+    if (!value.isWellFormed()) invalid(label, 'contains an unpaired surrogate');
     return JSON.stringify(value);
   }
   if (typeof value === 'boolean') return value ? 'true' : 'false';
@@ -646,18 +659,55 @@ function serializeCanonical(value, ancestors, label) {
   try {
     if (Array.isArray(value)) {
       const values = assertDenseDataArray(value, label);
-      const entries = [];
+      if (values.length === 0) return '[]';
+      let out = '[';
       for (let index = 0; index < values.length; index += 1) {
-        entries.push(serializeCanonical(values[index], ancestors, `${label}[${index}]`));
+        if (index > 0) out += ',';
+        out += serializeCanonical(values[index], ancestors, `${label}[${index}]`);
       }
-      return `[${entries.join(',')}]`;
+      return `${out}]`;
     }
-    const record = assertRecord(value, label);
-    const keys = Object.keys(record).sort();
-    return `{${keys.map((key) => {
-      assertUnicodeScalarString(key, `${label} key`);
-      return `${JSON.stringify(key)}:${serializeCanonical(record[key], ancestors, `${label}.${key}`)}`;
-    }).join(',')}}`;
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) invalid(label, 'must be a plain object');
+    const ownKeys = Reflect.ownKeys(value);
+    const len = ownKeys.length;
+    if (len === 0) return '{}';
+    /** @type {string[]} */
+    const keys = new Array(len);
+    /** @type {unknown[]} */
+    const vals = new Array(len);
+    let sorted = true;
+    for (let i = 0; i < len; i += 1) {
+      const key = ownKeys[i];
+      if (typeof key !== 'string') invalid(label, 'must not contain symbol fields');
+      const desc = Object.getOwnPropertyDescriptor(value, key);
+      if (!desc?.enumerable || !('value' in desc)) {
+        invalid(label, `field '${key}' must be an enumerable data property`);
+      }
+      keys[i] = key;
+      vals[i] = desc.value;
+      if (sorted && i > 0 && keys[i - 1] > key) sorted = false;
+    }
+    let out = '{';
+    if (sorted) {
+      for (let i = 0; i < len; i += 1) {
+        const key = keys[i];
+        if (!key.isWellFormed()) invalid(`${label} key`, 'contains an unpaired surrogate');
+        if (i > 0) out += ',';
+        out += `${JSON.stringify(key)}:${serializeCanonical(vals[i], ancestors, `${label}.${key}`)}`;
+      }
+    } else {
+      const order = Array.from({ length: len }, (_, i) => i);
+      order.sort((a, b) => (keys[a] < keys[b] ? -1 : keys[a] > keys[b] ? 1 : 0));
+      for (let i = 0; i < len; i += 1) {
+        const idx = order[i];
+        const key = keys[idx];
+        if (!key.isWellFormed()) invalid(`${label} key`, 'contains an unpaired surrogate');
+        if (i > 0) out += ',';
+        out += `${JSON.stringify(key)}:${serializeCanonical(vals[idx], ancestors, `${label}.${key}`)}`;
+      }
+    }
+    return `${out}}`;
   } finally {
     ancestors.delete(value);
   }
@@ -722,13 +772,65 @@ function decodeCapturedBytes(value) {
   }
 }
 
+/**
+ * Serialize a freshly `JSON.parse()`d value into canonical JSON.
+ * `JSON.parse()` guarantees plain objects, dense arrays, enumerable data
+ * properties, string keys, and no cycles or Proxies; we still enforce
+ * canonical integer and Unicode scalar-value bounds and sorted keys.
+ * @param {unknown} value @param {string} label @returns {string}
+ */
+function serializeParsedCanonical(value, label) {
+  if (value === null) return 'null';
+  if (typeof value === 'string') {
+    if (!value.isWellFormed()) invalid(label, 'contains an unpaired surrogate');
+    return JSON.stringify(value);
+  }
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  if (typeof value === 'number') {
+    assertCanonicalInteger(value, label);
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    const len = value.length;
+    if (len === 0) return '[]';
+    let out = '[';
+    for (let i = 0; i < len; i += 1) {
+      if (i > 0) out += ',';
+      out += serializeParsedCanonical(value[i], `${label}[${i}]`);
+    }
+    return `${out}]`;
+  }
+  const keys = Object.keys(/** @type {Record<string, unknown>} */ (value));
+  const len = keys.length;
+  if (len === 0) return '{}';
+  let sorted = true;
+  for (let i = 1; i < len; i += 1) {
+    if (keys[i - 1] > keys[i]) {
+      sorted = false;
+      break;
+    }
+  }
+  if (!sorted) keys.sort();
+  const record = /** @type {Record<string, unknown>} */ (value);
+  let out = '{';
+  for (let i = 0; i < len; i += 1) {
+    const key = keys[i];
+    if (!key.isWellFormed()) invalid(`${label} key`, 'contains an unpaired surrogate');
+    if (i > 0) out += ',';
+    out += `${JSON.stringify(key)}:${serializeParsedCanonical(record[key], `${label}.${key}`)}`;
+  }
+  return `${out}}`;
+}
+
+const UTF8_FATAL_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
 /** @param {unknown} value @param {string} label */
 function parseCanonicalJsonBytes(value, label) {
   const bytes = byteSequence(value);
   if (!bytes) invalid(label, 'must be a captured byte sequence');
   let text;
   try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    text = UTF8_FATAL_DECODER.decode(bytes);
   } catch {
     invalid(label, 'must be strict UTF-8 canonical JSON');
   }
@@ -740,11 +842,11 @@ function parseCanonicalJsonBytes(value, label) {
   }
   let canonical;
   try {
-    canonical = canonicalJson(parsed);
+    canonical = serializeParsedCanonical(parsed, label);
   } catch {
     invalid(label, 'must contain a value in the canonical JSON domain');
   }
-  if (!Buffer.from(canonical).equals(bytes)) {
+  if (canonical !== text) {
     invalid(label, 'must use the exact canonical JSON representation');
   }
   return parsed;
@@ -2377,6 +2479,15 @@ function collectEvidenceInternal(targetValue, rawValue, dependenciesValue, conte
       definitionProjectionBase,
     )
     : null;
+  const preflightCache = context.preflightCache;
+  const reuseStatic = Boolean(
+    preflightCache
+    && preflightCache.ready
+    && raw.review === preflightCache.reviewRef
+    && raw.verification === preflightCache.verificationRef
+    && raw.lint === preflightCache.lintRef
+    && raw.session === preflightCache.sessionRef,
+  );
   const currentRun = normalizeCaptureStream(
     raw.currentRun,
     target,
@@ -2384,15 +2495,22 @@ function collectEvidenceInternal(targetValue, rawValue, dependenciesValue, conte
     'current-run',
     CURRENT_RUN_STATES,
   );
-  const review = normalizeCaptureStream(raw.review, target, 'review', 'review', REVIEW_STATES);
-  const verification = normalizeCaptureStream(
-    raw.verification,
-    target,
-    'verification',
-    'verification',
-    CHECK_STATES,
-  );
-  const lint = normalizeCaptureStream(raw.lint, target, 'lint', 'lint', CHECK_STATES);
+  const review = reuseStatic
+    ? preflightCache.review
+    : normalizeCaptureStream(raw.review, target, 'review', 'review', REVIEW_STATES);
+  const verification = reuseStatic
+    ? preflightCache.verification
+    : normalizeCaptureStream(
+      raw.verification,
+      target,
+      'verification',
+      'verification',
+      CHECK_STATES,
+    );
+  const lint = reuseStatic
+    ? preflightCache.lint
+    : normalizeCaptureStream(raw.lint, target, 'lint', 'lint', CHECK_STATES);
+  const session = reuseStatic ? preflightCache.session : normalizeSession(raw.session, target);
   const items = [
     owner.item,
     taskHistory.item,
@@ -2402,12 +2520,34 @@ function collectEvidenceInternal(targetValue, rawValue, dependenciesValue, conte
     ...review,
     ...verification,
     ...lint,
-    normalizeSession(raw.session, target),
+    session,
   ];
   // Validate the complete supplied set before Inspection ordering or deduplication.
-  if (items.some(item => typeof item.text === 'string'
-    && hasReadableRecord(parseModelSourceBody(item.text)))) {
-    modelPayloadContext(target, items);
+  if (reuseStatic) {
+    for (const item of [owner.item, taskHistory.item, ...(definitionPlan ? [definitionPlan] : []), lane.item, ...currentRun]) {
+      if (typeof item.text === 'string') {
+        const body = parseModelSourceBody(item.text);
+        readableCarrierV1(body, /** @type {string} */ (item.source), target);
+      }
+    }
+  } else {
+    let payloadContext = null;
+    if (preflightCache || items.some(item => typeof item.text === 'string'
+      && hasReadableRecord(parseModelSourceBody(item.text)))) {
+      payloadContext = modelPayloadContext(target, items);
+    }
+    if (preflightCache) {
+      preflightCache.reviewRef = raw.review;
+      preflightCache.verificationRef = raw.verification;
+      preflightCache.lintRef = raw.lint;
+      preflightCache.sessionRef = raw.session;
+      preflightCache.review = review;
+      preflightCache.verification = verification;
+      preflightCache.lint = lint;
+      preflightCache.session = session;
+      preflightCache.payloadContext = payloadContext;
+      preflightCache.ready = true;
+    }
   }
   return items;
 }
@@ -3512,6 +3652,55 @@ function modelPayloadContext(target, items) {
   return context;
 }
 
+const MODEL_VIEW_V1_PREFIX_BYTES = Buffer.byteLength('{"format":"dude-work-model-view-v1","items":[');
+const MODEL_VIEW_V1_MID_BYTES = Buffer.byteLength('],"target":');
+/** @type {WeakMap<object, number>} */
+const PACKET_BYTE_LENGTHS = new WeakMap();
+
+/**
+ * Create a single-invocation memo for internal `measuredInspection` and
+ * `validateInspection` calls over already-cloned internal EvidenceItems.
+ * Never shared across calls or exposed externally.
+ * @param {unknown} target
+ */
+function createProjectionMemo(target) {
+  const canonical = canonicalTarget(target);
+  const targetCanonical = canonicalJson(canonical);
+  return {
+    canonical,
+    targetCanonical,
+    targetBytes: Buffer.byteLength(targetCanonical),
+    /** @type {WeakMap<Record<string,unknown>, {
+     *   desc: Record<string,unknown>,
+     *   descJson: string,
+     *   canonicalKey: string,
+     *   literalByPos: Map<number, LiteralModelItem>,
+     *   typedByPos: Map<number, { typed: TypedModelItem, payloadKey: string }>,
+     *   currentRunByKey: Map<string, CurrentRunModelItem | null>,
+     * }>} */
+    items: new WeakMap(),
+    /** @type {WeakMap<Record<string,unknown>, {
+     *   body: Record<string,unknown>,
+     *   spans: (string|Record<string,unknown>)[],
+     *   rawEvents: Map<string, number>,
+     *   byPos: Map<number, { position: number, body: Record<string,unknown>, spans: (string|Record<string,unknown>)[], events: Map<string,[number,number]> }>,
+     *   structuredByPos: Map<number, { item: Record<string,unknown>, bytes: number }>,
+     * } | null>} */
+    taskHistory: new WeakMap(),
+    /** @type {WeakMap<Record<string,unknown>, {
+     *   body: Record<string,unknown>,
+     *   entries: { record: Record<string,unknown>, eventCanonical: string }[],
+     * } | null>} */
+    currentRun: new WeakMap(),
+    /** @type {WeakMap<Record<string,unknown>, string>} */
+    payloadKeys: new WeakMap(),
+    /** @type {WeakMap<object, number>} */
+    bytes: new WeakMap(),
+    /** @type {Map<string, number>} */
+    groupBytes: new Map(),
+  };
+}
+
 /**
  * Read only the task history actually available in this packet. Full-set
  * trusted-payload context must never supply an omitted history anchor. A line
@@ -3520,57 +3709,89 @@ function modelPayloadContext(target, items) {
  * noncanonical, unknown, malformed, and unrelated lines, stays literal. Another
  * task's valid event may be structured but never anchors a reference here.
  * @param {unknown} target @param {Record<string,unknown>[]} available
- * @returns {{position:number,body:Record<string,unknown>,spans:(string|Record<string,unknown>)[],
+ * @param {ReturnType<typeof createProjectionMemo>} [memo]
+ * @returns {{position:number,item:Record<string,unknown>,body:Record<string,unknown>,spans:(string|Record<string,unknown>)[],
  *   events:Map<string,[number,number]>}|null}
  */
-function modelTaskHistory(target, available) {
-  const canonical = canonicalTarget(target);
+function modelTaskHistory(target, available, memo) {
+  const canonical = memo ? memo.canonical : canonicalTarget(target);
   if (canonical.lane !== 'lightweight' || !canonical.taskKey) return null;
-  const histories = available.filter(item => item.source === 'task-history' && item.status === 'present');
-  if (histories.length !== 1) return null;
-  const item = histories[0];
-  let body;
-  try {
-    body = assertExactRecord(
-      JSON.parse(/** @type {string} */ (item.text)),
-      ['path', 'canonicalTasks', 'dependencies', 'discovered', 'history'], [], 'model task-history',
-    );
-    if (body.path !== canonical.specPath.replace(/spec\.md$/, 'tasks.md')
-      || canonicalJson(body) !== item.text) return null;
-    assertDenseDataArray(body.canonicalTasks, 'model task-history.canonicalTasks');
-    assertDenseDataArray(body.dependencies, 'model task-history.dependencies');
-    assertUnicodeScalarString(body.discovered, 'model task-history.discovered');
-    assertUnicodeScalarString(body.history, 'model task-history.history');
-  } catch (error) {
-    if (!(error instanceof SyntaxError || error instanceof TypeError)) throw error;
-    return null;
+  let item = null;
+  let position = -1;
+  for (let i = 0; i < available.length; i += 1) {
+    const candidate = available[i];
+    if (candidate.source === 'task-history' && candidate.status === 'present') {
+      if (item !== null) return null;
+      item = candidate;
+      position = i;
+    }
   }
-  const history = /** @type {string} */ (body.history);
-  const position = available.indexOf(item);
-  const anchorTarget = canonicalJson(canonical);
-  /** @type {Map<string,[number,number]>} */
-  const events = new Map();
-  /** @type {(string|Record<string,unknown>)[]} */
-  const spans = [];
-  let literal = '';
-  for (const [lineIndex, line] of logicalLines(history).entries()) {
-    const event = history.slice(line.start + line.text.length, line.end) === '\n'
-      ? modelCanonicalEvent(line.text)
-      : null;
-    if (event === null) {
-      literal += history.slice(line.start, line.end);
-      continue;
+  if (item === null) return null;
+  let parsed = memo?.taskHistory.get(item);
+  if (parsed === undefined) {
+    let body;
+    try {
+      body = assertExactRecord(
+        JSON.parse(/** @type {string} */ (item.text)),
+        ['path', 'canonicalTasks', 'dependencies', 'discovered', 'history'], [], 'model task-history',
+      );
+      if (body.path !== canonical.specPath.replace(/spec\.md$/, 'tasks.md')
+        || canonicalJson(body) !== item.text) {
+        memo?.taskHistory.set(item, null);
+        return null;
+      }
+      assertDenseDataArray(body.canonicalTasks, 'model task-history.canonicalTasks');
+      assertDenseDataArray(body.dependencies, 'model task-history.dependencies');
+      assertUnicodeScalarString(body.discovered, 'model task-history.discovered');
+      assertUnicodeScalarString(body.history, 'model task-history.history');
+    } catch (error) {
+      if (!(error instanceof SyntaxError || error instanceof TypeError)) throw error;
+      memo?.taskHistory.set(item, null);
+      return null;
+    }
+    const history = /** @type {string} */ (body.history);
+    const anchorTarget = memo ? memo.targetCanonical : canonicalJson(canonical);
+    /** @type {Map<string, number>} */
+    const rawEvents = new Map();
+    /** @type {(string|Record<string,unknown>)[]} */
+    const spans = [];
+    let literal = '';
+    for (const [lineIndex, line] of logicalLines(history).entries()) {
+      const event = history.slice(line.start + line.text.length, line.end) === '\n'
+        ? modelCanonicalEvent(line.text)
+        : null;
+      if (event === null) {
+        literal += history.slice(line.start, line.end);
+        continue;
+      }
+      if (literal !== '') spans.push(literal);
+      literal = '';
+      spans.push(event);
+      const suffix = line.text.slice(LANE_EVENT_PREFIX.length);
+      if (canonicalJson(event.target) === anchorTarget && !rawEvents.has(suffix)) {
+        rawEvents.set(suffix, lineIndex);
+      }
     }
     if (literal !== '') spans.push(literal);
-    literal = '';
-    spans.push(event);
-    const suffix = line.text.slice(LANE_EVENT_PREFIX.length);
-    if (canonicalJson(event.target) === anchorTarget && !events.has(suffix)) {
-      events.set(suffix, [position, lineIndex]);
-    }
+    parsed = {
+      body,
+      spans,
+      rawEvents,
+      byPos: new Map(),
+      structuredByPos: new Map(),
+    };
+    memo?.taskHistory.set(item, parsed);
   }
-  if (literal !== '') spans.push(literal);
-  return { position, body, spans, events };
+  if (parsed === null) return null;
+  let positioned = parsed.byPos.get(position);
+  if (!positioned) {
+    /** @type {Map<string,[number,number]>} */
+    const events = new Map();
+    for (const [suffix, lineIndex] of parsed.rawEvents) events.set(suffix, [position, lineIndex]);
+    positioned = { position, body: parsed.body, spans: parsed.spans, events };
+    parsed.byPos.set(position, positioned);
+  }
+  return { ...positioned, item };
 }
 
 /** One exact canonical current-format event line, or null.
@@ -3620,8 +3841,10 @@ function modelReadableRows(text) {
  * length, and each replaced value changes the total by its own serialized size.
  * @param {{format:string,target:Record<string,unknown>,items:Record<string,unknown>[]}} literal
  * @param {ReturnType<typeof modelTaskHistory>} history
+ * @param {number[]} [itemBytes]
+ * @param {ReturnType<typeof createProjectionMemo>} [memo]
  */
-function modelViewV2(literal, history) {
+function modelViewV2(literal, history, itemBytes, memo) {
   let savedBytes = -MODEL_VIEW_V2_METADATA_BYTES;
   const items = [...literal.items];
   const historyIndex = history === null ? -1 : items.findIndex((item) => {
@@ -3629,13 +3852,20 @@ function modelViewV2(literal, history) {
     return item.tag === 'literal' && occurrence.source === 'task-history' && occurrence.position === history.position;
   });
   if (history !== null && historyIndex >= 0) {
-    const structured = {
-      tag: 'task-history',
-      body: { ...history.body, history: history.spans },
-      frames: items[historyIndex].frames,
-    };
-    savedBytes += Buffer.byteLength(canonicalJson(items[historyIndex])) - Buffer.byteLength(canonicalJson(structured));
-    items[historyIndex] = structured;
+    const cachedHistory = memo?.taskHistory.get(history.item);
+    const literalHistoryBytes = itemBytes ? itemBytes[historyIndex] : Buffer.byteLength(canonicalJson(items[historyIndex]));
+    let structuredEntry = cachedHistory?.structuredByPos.get(history.position);
+    if (!structuredEntry) {
+      const structured = {
+        tag: 'task-history',
+        body: { ...history.body, history: history.spans },
+        frames: items[historyIndex].frames,
+      };
+      structuredEntry = { item: structured, bytes: Buffer.byteLength(canonicalJson(structured)) };
+      cachedHistory?.structuredByPos.set(history.position, structuredEntry);
+    }
+    savedBytes += literalHistoryBytes - structuredEntry.bytes;
+    items[historyIndex] = structuredEntry.item;
   }
   /** @type {Map<string,number>} */
   const counts = new Map();
@@ -3680,133 +3910,251 @@ function modelViewV2(literal, history) {
  * Nothing here normalizes or repairs a source, or merges separate captures.
  * @param {unknown} target @param {Record<string,unknown>} item
  * @param {ModelFrame} frame @param {Map<string,[number,number]>} events
+ * @param {ReturnType<typeof createProjectionMemo>} [memo]
  * @returns {CurrentRunModelItem|null}
  */
-function modelCurrentRunItem(target, item, frame, events) {
+function modelCurrentRunItem(target, item, frame, events, memo) {
   if (item.source !== 'current-run' || item.status !== 'present' || events.size === 0) return null;
-  try {
-    const body = assertExactRecord(
-      JSON.parse(/** @type {string} */ (item.text)), ['target', 'state', 'records'], [], 'model current-run',
-    );
-    const canonical = canonicalJson(canonicalTarget(target));
-    if (canonicalJson(body) !== item.text || canonicalJson(body.target) !== canonical) return null;
-    assertEnum(body.state, CURRENT_RUN_STATES, 'model current-run.state');
-    let references = 0;
-    const records = assertDenseDataArray(body.records, 'model current-run.records').map(value => {
-      const record = assertExactRecord(value, ['event'], [], 'model current-run record');
-      const event = /** @type {Record<string,unknown>} */ (
-        validateT002AuthoritativeEvent(record.event, 'model current-run event')
+  let parsed = memo?.currentRun.get(item);
+  if (parsed === undefined) {
+    try {
+      const body = assertExactRecord(
+        JSON.parse(/** @type {string} */ (item.text)), ['target', 'state', 'records'], [], 'model current-run',
       );
-      if (canonicalJson(event.target) !== canonical) invalid('model current-run event.target', 'must match');
-      const reference = events.get(canonicalJson(event));
-      if (!reference || reference[0] >= frame.occurrences[0].position) return record;
-      references += 1;
-      return reference;
-    });
-    return references > 0 ? { tag: 'current-run', body: { ...body, records }, frames: [frame] } : null;
-  } catch (error) {
-    if (!(error instanceof SyntaxError || error instanceof TypeError)) throw error;
-    return null;
+      const canonical = memo ? memo.targetCanonical : canonicalJson(canonicalTarget(target));
+      if (canonicalJson(body) !== item.text || canonicalJson(body.target) !== canonical) {
+        memo?.currentRun.set(item, null);
+        return null;
+      }
+      assertEnum(body.state, CURRENT_RUN_STATES, 'model current-run.state');
+      const entries = assertDenseDataArray(body.records, 'model current-run.records').map(value => {
+        const record = assertExactRecord(value, ['event'], [], 'model current-run record');
+        const event = /** @type {Record<string,unknown>} */ (
+          validateT002AuthoritativeEvent(record.event, 'model current-run event')
+        );
+        if (canonicalJson(event.target) !== canonical) invalid('model current-run event.target', 'must match');
+        return { record, eventCanonical: canonicalJson(event) };
+      });
+      parsed = { body, entries };
+      memo?.currentRun.set(item, parsed);
+    } catch (error) {
+      if (!(error instanceof SyntaxError || error instanceof TypeError)) throw error;
+      memo?.currentRun.set(item, null);
+      return null;
+    }
   }
+  if (parsed === null) return null;
+  const position = frame.occurrences[0].position;
+  let references = 0;
+  const records = parsed.entries.map(({ record, eventCanonical }) => {
+    const reference = events.get(eventCanonical);
+    if (!reference || reference[0] >= position) return record;
+    references += 1;
+    return reference;
+  });
+  return references > 0 ? { tag: 'current-run', body: { ...parsed.body, records }, frames: [frame] } : null;
 }
 
 /**
  * @param {unknown} target @param {unknown} value
  * @param {Map<string,ModelPayload>} [context]
+ * @param {ReturnType<typeof createProjectionMemo>} [memo]
  */
-function packetProjection(target, value, context) {
+function packetProjection(target, value, context, memo) {
   const originals = /** @type {Record<string, unknown>[]} */ (assertDenseDataArray(value, 'EvidenceItem list'));
   const payloads = context ?? modelPayloadContext(target, originals);
   const available = originals.filter(isAvailable);
-  const history = modelTaskHistory(target, available);
+  const history = modelTaskHistory(target, available, memo);
   const historyEvents = history?.events ?? new Map();
-  /** @param {unknown} value */
-  const canonicalBytes = (value) => Buffer.byteLength(canonicalJson(value));
-  /** @type {{source:string,position:number,literal:LiteralModelItem,typed:TypedModelItem|null}[]} */
+  /** @param {unknown} obj */
+  const canonicalBytes = (obj) => {
+    if (memo && obj !== null && typeof obj === 'object') {
+      const cached = memo.bytes.get(obj);
+      if (cached !== undefined) return cached;
+      const measured = Buffer.byteLength(canonicalJson(obj));
+      memo.bytes.set(obj, measured);
+      return measured;
+    }
+    return Buffer.byteLength(canonicalJson(obj));
+  };
+  /** @type {{source:string,position:number,item:Record<string,unknown>,literal:LiteralModelItem,descJson:string|null,typed:TypedModelItem|null,typedPayloadKey:string|null}[]} */
   const units = [];
-  for (const [position, item] of available.entries()) {
+  for (let position = 0; position < available.length; position += 1) {
+    const item = available[position];
     const source = /** @type {string} */ (item.source);
-    const frame = { descriptor: descriptor(item), occurrences: [{ source, position }] };
-    /** @type {LiteralModelItem} */
-    const literal = { tag: 'literal', text: /** @type {string} */ (item.text), frames: [frame] };
-    const payload = payloads.get(canonicalJson(item));
+    let itemMemo = memo?.items.get(item);
+    if (memo && !itemMemo) {
+      const desc = descriptor(item);
+      itemMemo = {
+        desc,
+        descJson: canonicalJson(desc),
+        canonicalKey: canonicalJson(item),
+        literalByPos: new Map(),
+        typedByPos: new Map(),
+        currentRunByKey: new Map(),
+      };
+      memo.items.set(item, itemMemo);
+    }
+    const itemDesc = itemMemo ? itemMemo.desc : descriptor(item);
+    const itemKey = itemMemo ? itemMemo.canonicalKey : canonicalJson(item);
+    let literal = itemMemo?.literalByPos.get(position);
+    if (!literal) {
+      const frame = { descriptor: itemDesc, occurrences: [{ source, position }] };
+      literal = { tag: 'literal', text: /** @type {string} */ (item.text), frames: [frame] };
+      itemMemo?.literalByPos.set(position, literal);
+    }
+    const frame = literal.frames[0];
+    const payload = payloads.get(itemKey);
     /** @type {TypedModelItem|null} */
-    const typed = payload ? {
-      tag: payload.tag,
-      payload: payload.payload,
-      frames: [{
-        ...frame, outer: payload.outer, binding: payload.binding,
-        ...(payload.reference ? { reference: payload.reference } : { capture: payload.capture }),
-      }],
-    } : null;
+    let typed = null;
+    /** @type {string|null} */
+    let typedPayloadKey = null;
+    if (payload) {
+      let typedEntry = itemMemo?.typedByPos.get(position);
+      if (!typedEntry) {
+        let pKey = memo?.payloadKeys.get(payload.payload);
+        if (pKey === undefined) {
+          pKey = canonicalJson(payload.payload);
+          memo?.payloadKeys.set(payload.payload, pKey);
+        }
+        /** @type {TypedModelItem} */
+        const tItem = {
+          tag: payload.tag,
+          payload: payload.payload,
+          frames: [{
+            ...frame, outer: payload.outer, binding: payload.binding,
+            ...(payload.reference ? { reference: payload.reference } : { capture: payload.capture }),
+          }],
+        };
+        typedEntry = { typed: tItem, payloadKey: pKey };
+        itemMemo?.typedByPos.set(position, typedEntry);
+      }
+      typed = typedEntry.typed;
+      typedPayloadKey = typedEntry.payloadKey;
+    }
     if (source === 'lint' && item.status === 'present' && item.text !== '[]') {
+      const curDescJson = itemMemo ? itemMemo.descJson : canonicalJson(frame.descriptor);
       const prior = units.find((unit) => unit.source === 'verification'
         && unit.literal.frames[0].occurrences.length === 1
-        && canonicalJson(unit.literal.frames[0].descriptor) === canonicalJson(frame.descriptor)
+        && (unit.descJson ?? canonicalJson(unit.literal.frames[0].descriptor)) === curDescJson
         && Buffer.from(unit.literal.text).equals(Buffer.from(literal.text)));
       if (prior) {
         const occurrences = [...prior.literal.frames[0].occurrences, { source, position }];
         const merged = { ...prior.literal, frames: [{ ...prior.literal.frames[0], occurrences }] };
-        const typedSmaller = !prior.typed || (typed && canonicalBytes({
-          ...prior.typed, frames: [{ ...prior.typed.frames[0], occurrences }],
-        }) < canonicalBytes({ ...prior.typed, frames: [...prior.typed.frames, ...typed.frames] }));
+        const mergedTyped = prior.typed ? { ...prior.typed, frames: [{ ...prior.typed.frames[0], occurrences }] } : null;
+        const typedSmaller = !prior.typed || (typed && mergedTyped !== null
+          && canonicalBytes(mergedTyped) < canonicalBytes({ ...prior.typed, frames: [...prior.typed.frames, ...typed.frames] }));
         if (typedSmaller && canonicalBytes(merged) < canonicalBytes(prior.literal) + 1 + canonicalBytes(literal)) {
           prior.literal = merged;
-          if (prior.typed) prior.typed.frames[0].occurrences = occurrences;
+          if (mergedTyped) prior.typed = mergedTyped;
           continue;
         }
       }
     }
-    units.push({ source, position, literal, typed });
+    units.push({
+      source,
+      position,
+      item,
+      literal,
+      descJson: itemMemo ? itemMemo.descJson : null,
+      typed,
+      typedPayloadKey,
+    });
   }
-  /** @type {Map<string,{position:number,literal:LiteralModelItem,typed:TypedModelItem}[]>} */
+  /** @type {Map<string,typeof units>} */
   const groups = new Map();
   for (const unit of units) {
     if (!unit.typed) continue;
     // Canonical scalar JSON has one UTF-8 encoding: compare the entire payload, not its hash.
-    const key = canonicalJson(unit.typed.payload);
+    const key = /** @type {string} */ (unit.typedPayloadKey);
     const group = groups.get(key) ?? [];
-    group.push({ position: unit.position, literal: unit.literal, typed: unit.typed });
+    group.push(unit);
     groups.set(key, group);
   }
-  /** @type {{position:number,item:LiteralModelItem|CurrentRunModelItem|TypedModelItem}[]} */
+  /** @type {{position:number,item:LiteralModelItem|CurrentRunModelItem|TypedModelItem,bytes:number}[]} */
   const selected = [];
   const consumed = new Set();
   for (const unit of units) {
     if (!unit.typed) {
-      const currentRun = modelCurrentRunItem(
-        target, available[unit.position], unit.literal.frames[0], historyEvents,
-      );
-      selected.push({
-        position: unit.position,
-        item: currentRun && canonicalBytes(currentRun) < canonicalBytes(unit.literal) ? currentRun : unit.literal,
-      });
+      const itemMemo = memo?.items.get(unit.item);
+      const crKey = itemMemo ? `${unit.position}:${history ? history.position : -1}` : null;
+      let currentRun = crKey ? itemMemo.currentRunByKey.get(crKey) : undefined;
+      if (currentRun === undefined) {
+        currentRun = modelCurrentRunItem(
+          target, unit.item, unit.literal.frames[0], historyEvents, memo,
+        );
+        if (crKey) itemMemo.currentRunByKey.set(crKey, currentRun);
+      }
+      const chosen = currentRun && canonicalBytes(currentRun) < canonicalBytes(unit.literal)
+        ? currentRun
+        : unit.literal;
+      selected.push({ position: unit.position, item: chosen, bytes: canonicalBytes(chosen) });
       continue;
     }
-    const key = canonicalJson(unit.typed.payload);
+    const key = /** @type {string} */ (unit.typedPayloadKey);
     if (consumed.has(key)) continue;
     consumed.add(key);
-    const group = /** @type {{position:number,literal:LiteralModelItem,typed:TypedModelItem}[]} */ (groups.get(key));
-    const candidate = {
-      ...unit.typed,
-      frames: group.flatMap((member) => member.typed.frames),
-    };
-    const literalCost = group.reduce((total, member) => total + canonicalBytes(member.literal), group.length - 1);
-    if (Object.hasOwn(candidate.payload, 'text') || canonicalBytes(candidate) < literalCost) {
-      selected.push({ position: unit.position, item: candidate });
+    const group = /** @type {typeof units} */ (groups.get(key));
+    /** @type {TypedModelItem} */
+    let candidate;
+    /** @type {number} */
+    let candidateBytes;
+    if (group.length === 1) {
+      candidate = unit.typed;
+      candidateBytes = canonicalBytes(candidate);
     } else {
-      selected.push(...group.map((member) => ({ position: member.position, item: member.literal })));
+      candidate = {
+        ...unit.typed,
+        frames: group.flatMap((member) => /** @type {TypedModelItem} */ (member.typed).frames),
+      };
+      const groupKey = memo
+        ? `${key}|${group.map((m) => `${m.position}:${/** @type {TypedModelItem} */ (m.typed).frames[0].occurrences.length}`).join(',')}`
+        : null;
+      const cachedGroupBytes = groupKey ? memo.groupBytes.get(groupKey) : undefined;
+      candidateBytes = cachedGroupBytes ?? canonicalBytes(candidate);
+      if (groupKey && cachedGroupBytes === undefined) memo.groupBytes.set(groupKey, candidateBytes);
+    }
+    const literalCost = group.reduce(
+      (total, member) => total + canonicalBytes(member.literal),
+      group.length - 1,
+    );
+    if (Object.hasOwn(candidate.payload, 'text') || candidateBytes < literalCost) {
+      selected.push({ position: unit.position, item: candidate, bytes: candidateBytes });
+    } else {
+      selected.push(...group.map((member) => ({
+        position: member.position,
+        item: member.literal,
+        bytes: canonicalBytes(member.literal),
+      })));
     }
   }
   selected.sort((left, right) => left.position - right.position);
+  const selectedItems = selected.map(({ item }) => item);
+  const selectedBytes = selected.map(({ bytes }) => bytes);
   const literal = {
     format: 'dude-work-model-view-v1',
-    target: canonicalTarget(target),
-    items: selected.map(({ item }) => item),
+    target: memo ? memo.canonical : canonicalTarget(target),
+    items: selectedItems,
   };
+  let itemsTotalBytes = 0;
+  for (let i = 0; i < selectedBytes.length; i += 1) itemsTotalBytes += selectedBytes[i];
+  const targetBytes = memo ? memo.targetBytes : Buffer.byteLength(canonicalJson(literal.target));
+  const v1Bytes = MODEL_VIEW_V1_PREFIX_BYTES
+    + itemsTotalBytes
+    + (selectedBytes.length > 0 ? selectedBytes.length - 1 : 0)
+    + MODEL_VIEW_V1_MID_BYTES
+    + targetBytes
+    + 1;
   // One complete packet: v2 only when strictly smaller for this exact evidence; ties keep v1.
-  const compact = modelViewV2(literal, history);
+  const compact = modelViewV2(literal, history, selectedBytes, memo);
+  PACKET_BYTE_LENGTHS.set(literal, v1Bytes);
+  PACKET_BYTE_LENGTHS.set(compact.packet, v1Bytes - compact.savedBytes);
   return compact.savedBytes > 0 ? compact.packet : literal;
+}
+
+/** @param {object} packet */
+function packetByteLength(packet) {
+  return PACKET_BYTE_LENGTHS.get(packet) ?? Buffer.byteLength(canonicalJson(packet));
 }
 
 /** @param {unknown} target @param {unknown[]} items @param {boolean} overflow */
@@ -3981,10 +4329,11 @@ export function buildInspection(target, values) {
   return measuredInspection(target, values).inspection;
 }
 
-/** Keep complete selected bytes private even when the public Inspection must be descriptor-only. @param {unknown} target @param {unknown[]} values */
-function measuredInspection(target, values) {
+/** Keep complete selected bytes private even when the public Inspection must be descriptor-only.
+ * @param {unknown} target @param {unknown[]} values @param {Map<string,ModelPayload>} [knownContext] */
+function measuredInspection(target, values, knownContext) {
   const inspectionTarget = canonicalTarget(target);
-  const context = modelPayloadContext(inspectionTarget, /** @type {Record<string,unknown>[]} */ (
+  const context = knownContext ?? modelPayloadContext(inspectionTarget, /** @type {Record<string,unknown>[]} */ (
     assertDenseDataArray(values, 'EvidenceItem list')
   ));
   const ordered = orderAndDedupeItems(values);
@@ -3997,6 +4346,9 @@ function measuredInspection(target, values) {
       invalid('EvidenceItem.text', 'must contain the complete available body');
     }
   }
+  const memo = createProjectionMemo(inspectionTarget);
+  /** @param {Record<string, unknown>[]} candidate */
+  const measureBytes = (candidate) => packetByteLength(packetProjection(inspectionTarget, candidate, context, memo));
   /** @type {Record<string, unknown>[]} */
   let selectedItems = ordered;
   const presentOwnerItems = ordered.filter((item) => (
@@ -4010,8 +4362,7 @@ function measuredInspection(target, values) {
     const owner = parseOwnerLogBody(ownerItem.text, 'owner-log body');
     const ownerIndex = ordered.indexOf(ownerItem);
     const nonOwnerItems = ordered.filter((item) => item.source !== 'owner-log');
-    const nonOwnerPacket = packetProjection(inspectionTarget, nonOwnerItems, context);
-    if (Buffer.byteLength(canonicalJson(nonOwnerPacket)) <= MAX_PACKET_BYTES) {
+    if (measureBytes(nonOwnerItems) <= MAX_PACKET_BYTES) {
       /** @param {string[]} candidateEvents */
       const replaceOwner = (candidateEvents) => {
         const text = canonicalJson(ownerLogProjectionBody(owner, candidateEvents));
@@ -4024,15 +4375,29 @@ function measuredInspection(target, values) {
         return ordered.map((item, index) => (index === ownerIndex ? candidate : item));
       };
       const events = /** @type {string[]} */ (owner.events);
-      let candidateItems = replaceOwner(events.length === 0 ? [] : events.slice(-1));
-      selectedItems = candidateItems;
-      if (Buffer.byteLength(canonicalJson(packetProjection(inspectionTarget, candidateItems, context))) <= MAX_PACKET_BYTES) {
-        for (let first = events.length - 2; first >= 0; first -= 1) {
-          candidateItems = replaceOwner(events.slice(first));
-          if (Buffer.byteLength(canonicalJson(packetProjection(inspectionTarget, candidateItems, context))) > MAX_PACKET_BYTES) {
-            break;
+      if (events.length === 0) {
+        selectedItems = replaceOwner([]);
+      } else {
+        const full = replaceOwner(events);
+        if (measureBytes(full) <= MAX_PACKET_BYTES || events.length === 1) {
+          selectedItems = full;
+        } else {
+          const lastOne = replaceOwner(events.slice(-1));
+          selectedItems = lastOne;
+          if (measureBytes(lastOne) <= MAX_PACKET_BYTES) {
+            let low = 1;
+            let high = events.length - 1;
+            while (low < high) {
+              const mid = Math.floor((low + high) / 2);
+              const candidate = replaceOwner(events.slice(mid));
+              if (measureBytes(candidate) <= MAX_PACKET_BYTES) {
+                high = mid;
+                selectedItems = candidate;
+              } else {
+                low = mid + 1;
+              }
+            }
           }
-          selectedItems = candidateItems;
         }
       }
     }
@@ -4041,14 +4406,14 @@ function measuredInspection(target, values) {
   let crossingIndex = selectedItems.findIndex((item) => item.status === 'overflow');
   /** @type {Record<string, unknown>[]} */
   const prefix = [];
-  if (crossingIndex < 0 && Buffer.byteLength(canonicalJson(packetProjection(inspectionTarget, [], context))) > MAX_PACKET_BYTES) {
+  if (crossingIndex < 0 && measureBytes([]) > MAX_PACKET_BYTES) {
     crossingIndex = 0;
   }
   for (let index = 0; crossingIndex < 0 && index < selectedItems.length; index += 1) {
     const item = selectedItems[index];
     if (!isAvailable(item)) continue;
     prefix.push(item);
-    if (Buffer.byteLength(canonicalJson(packetProjection(inspectionTarget, prefix, context))) > MAX_PACKET_BYTES) {
+    if (measureBytes(prefix) > MAX_PACKET_BYTES) {
       crossingIndex = index;
     }
   }
@@ -4071,15 +4436,19 @@ function measuredInspection(target, values) {
     overflow,
     blockers: inspectionBlockers(outputItems, hash, overflow),
   };
-  validateInspection(inspection);
+  validateInspectionWithPacket(inspection, context, memo);
   return {
     inspection,
     modelBytes: Buffer.byteLength(canonicalJson(packetProjection(inspectionTarget, selectedItems, context))),
   };
 }
 
-/** @param {unknown} value */
-export function validateInspection(value) {
+/**
+ * @param {unknown} value
+ * @param {Map<string,ModelPayload>} [knownContext]
+ * @param {ReturnType<typeof createProjectionMemo>} [memo]
+ */
+function validateInspectionWithPacket(value, knownContext, memo) {
   const inspection = assertExactRecord(
     value,
     ['target', 'items', 'evidenceHash', 'overflow', 'blockers'],
@@ -4090,7 +4459,9 @@ export function validateInspection(value) {
   const items = /** @type {Record<string, unknown>[]} */ (
     assertDenseDataArray(inspection.items, 'Inspection.items')
   );
-  const context = inspection.overflow ? undefined : modelPayloadContext(inspection.target, items);
+  const context = inspection.overflow
+    ? undefined
+    : (knownContext ?? modelPayloadContext(inspection.target, items));
   const canonicalItems = orderAndDedupeItems(items);
   if (canonicalJson(items) !== canonicalJson(canonicalItems)) {
     invalid('Inspection.items', 'must use canonical source order and contain no exact duplicates');
@@ -4118,14 +4489,15 @@ export function validateInspection(value) {
       }
     }
   }
+  let packet = null;
   if (!inspection.overflow) {
-    const packet = packetProjection(inspection.target, items, context);
-    if (Buffer.byteLength(canonicalJson(packet)) > MAX_PACKET_BYTES) {
+    packet = packetProjection(inspection.target, items, context, memo);
+    if (packetByteLength(packet) > MAX_PACKET_BYTES) {
       invalid('Inspection.overflow', 'must be true when packet limits are exceeded');
     }
   } else {
     const hasOverflowItem = items.some((item) => item.status === 'overflow');
-    const emptyPacketTooLarge = Buffer.byteLength(canonicalJson(packetProjection(inspection.target, []))) > MAX_PACKET_BYTES;
+    const emptyPacketTooLarge = packetByteLength(packetProjection(inspection.target, [], undefined, memo)) > MAX_PACKET_BYTES;
     if (!hasOverflowItem && !emptyPacketTooLarge) invalid('Inspection.overflow', 'requires an overflow descriptor');
     let crossed = false;
     for (const item of items) {
@@ -4158,17 +4530,20 @@ export function validateInspection(value) {
   if (canonicalJson(blockers) !== canonicalJson(required)) {
     invalid('Inspection.blockers', 'must exactly match the deterministic blocker list');
   }
+  return { inspection, packet };
+}
+
+/** @param {unknown} value */
+export function validateInspection(value) {
+  validateInspectionWithPacket(value);
   return value;
 }
 
 /** Return the sole canonical model packet, or null for descriptor-only overflow reports. @param {unknown} value */
 export function modelPacket(value) {
-  const inspection = /** @type {Record<string, unknown>} */ (validateInspection(value));
+  const { inspection, packet } = validateInspectionWithPacket(value);
   if (inspection.overflow) return null;
-  return packetProjection(
-    inspection.target,
-    assertDenseDataArray(inspection.items, 'Inspection.items'),
-  );
+  return packet;
 }
 
 /** @param {unknown} value */
@@ -4953,9 +5328,12 @@ function validateCapturedBytesV1(value, label) {
   const envelope = assertExactRecord(value, ['base64', 'sha256', 'byteLength'], [], label);
   assertUnicodeScalarString(envelope.base64, `${label}.base64`);
   const encoded = /** @type {string} */ (envelope.base64);
-  if (!BASE64_PATTERN.test(encoded)) invalid(`${label}.base64`, 'must be canonical padded RFC4648 base64');
+  if (encoded.length % 4 !== 0) invalid(`${label}.base64`, 'must be canonical padded RFC4648 base64');
   const decoded = Buffer.from(encoded, 'base64');
-  if (decoded.toString('base64') !== encoded) invalid(`${label}.base64`, 'must round-trip canonically');
+  if (decoded.toString('base64') !== encoded) {
+    if (!BASE64_PATTERN.test(encoded)) invalid(`${label}.base64`, 'must be canonical padded RFC4648 base64');
+    invalid(`${label}.base64`, 'must round-trip canonically');
+  }
   if (decoded.byteLength > MAX_SOURCE_BODY_BYTES) {
     invalid(label, `exceeds the individual source body resource limit of ${MAX_SOURCE_BODY_BYTES} bytes`);
   }
@@ -12506,6 +12884,8 @@ function preflightLightweightWorkV2(acquired, bound, items, next) {
   let raw = acquired.rawInputs;
   let ownerBytes = owner.bytes;
   let predicted = /** @type {Record<string, unknown>} */ (acquired.inspection);
+  /** @type {Record<string, any>} */
+  const preflightCache = { ready: false };
   /** @param {typeof raw} candidate */
   const measure = candidate => {
     assertSourceEntryLimit(candidate, 'known Lightweight postimage', 'autonomous', target);
@@ -12515,11 +12895,11 @@ function preflightLightweightWorkV2(acquired, bound, items, next) {
       chargeByteSequence(context.definitionSpec.bytes, 'definition prestate spec', budget, 'definition-spec');
     }
     const evidence = collectEvidenceInternal(target, candidate, dependencies, {
-      ...context, budget, workspaceCharged: true,
+      ...context, budget, workspaceCharged: true, preflightCache,
     });
     // The snapshot is not model evidence, but the next lane binding must still acquire it.
     chargeByteSequence(taskState, 'known Lightweight task-state postimage', createBodyBudget(target), 'lane-history');
-    const measured = measuredInspection(target, evidence);
+    const measured = measuredInspection(target, evidence, preflightCache.payloadContext ?? undefined);
     if (measured.modelBytes > MAX_PACKET_BYTES) {
       capacityRefusal(
         'model-packet-bytes', measured.modelBytes, 'model-packet', target,

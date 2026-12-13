@@ -17,7 +17,26 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { after, test } from 'node:test';
+import { after, test as registerTest } from 'node:test';
+
+const TEST_SHARD = (() => {
+  if (process.env.DUDE_CANVAS_ACCEPTANCE_FIXTURE === '1') return null;
+  const raw = process.env.DUDE_TEST_SHARD;
+  if (!raw) return null;
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(raw);
+  if (!match) throw new Error(`Invalid DUDE_TEST_SHARD '${raw}': expected '<index>/<total>'`);
+  const index = Number(match[1]);
+  const total = Number(match[2]);
+  if (index > total) throw new Error(`Invalid DUDE_TEST_SHARD '${raw}': index exceeds total`);
+  return { index, total };
+})();
+let shardTestOrdinal = 0;
+/** @type {typeof registerTest} */
+const test = /** @type {any} */ ((/** @type {any[]} */ ...args) => {
+  const ordinal = shardTestOrdinal++;
+  if (TEST_SHARD && (ordinal % TEST_SHARD.total) !== (TEST_SHARD.index - 1)) return;
+  return registerTest(...args);
+});
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
@@ -2155,6 +2174,11 @@ function readinessReviewHtml(initialMode = 'stable') {
           "  mover.style.transition='none';mover.style.transform='translateX(0px)';",
           '  void mover.offsetWidth;',
           "  mover.style.transition='transform 60s linear';mover.style.transform='translateX(180px)';",
+          '  if(mode==="animation"&&!document.getAnimations().some(animation=>animation.playState==="running"||animation.pending)){',
+          '    requestAnimationFrame(()=>{',
+          '      if(mode==="animation"&&!document.getAnimations().some(animation=>animation.playState==="running"||animation.pending)) startAnimation();',
+          '    });',
+          '  }',
           '}',
           'addEventListener("scroll",()=>{',
           '  if(mode==="scroll-animation"&&!document.getAnimations().some(animation=>animation.playState==="running")) startAnimation();',

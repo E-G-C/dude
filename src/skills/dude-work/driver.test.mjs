@@ -15,9 +15,27 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import registerTest from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+
+const TEST_SHARD = (() => {
+  const raw = process.env.DUDE_TEST_SHARD;
+  if (!raw) return null;
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(raw);
+  if (!match) throw new Error(`Invalid DUDE_TEST_SHARD '${raw}': expected '<index>/<total>'`);
+  const index = Number(match[1]);
+  const total = Number(match[2]);
+  if (index > total) throw new Error(`Invalid DUDE_TEST_SHARD '${raw}': index exceeds total`);
+  return { index, total };
+})();
+let shardTestOrdinal = 0;
+/** @type {typeof registerTest} */
+const test = /** @type {any} */ ((/** @type {any[]} */ ...args) => {
+  const ordinal = shardTestOrdinal++;
+  if (TEST_SHARD && (ordinal % TEST_SHARD.total) !== (TEST_SHARD.index - 1)) return;
+  return registerTest(...args);
+});
 
 import { buildRelease } from '../../../scripts/build-release.mjs';
 import { upsertTaskStateEntry } from '../dude-engine/lib/task-state.mjs';
