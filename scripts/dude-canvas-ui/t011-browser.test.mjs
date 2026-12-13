@@ -40,7 +40,7 @@ const BROWSER = process.env.DUDE_CANVAS_BROWSER
   ?? '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 const REQUIRED = process.env.DUDE_CANVAS_BROWSER_REQUIRED === '1';
 const DEADLINE = 20_000;
-const PUBLISHED_APP_SHA256 = 'c3edd9d45eb004844a13726999be5000992b44d2437a7eb5d1f88ab8631bdb4a';
+const PUBLISHED_APP_SHA256 = '3df24fce18a73abfcb326c1905ef3f686ada10ab9718fcb9711b242591fe15aa';
 /*
  * 085 App theme: every Canvas server here serves `/` with the one Canvas
  * preference, read from this owned, project-relative home, never the real
@@ -5448,15 +5448,18 @@ test('T003 production Now: source-backed task detail, freshness guards, responsi
 
     browserState = await startBrowser();
     const { page } = browserState;
+    const finishedRequests = new Set();
     page.on('Runtime.exceptionThrown', event => runtimeErrors.push(event));
     page.on('Network.requestWillBeSent', event => {
       if (!event.request.url.startsWith(fixture.instance.url)) return;
       network.push({
+        requestId: event.requestId,
         method: event.request.method,
         path: new URL(event.request.url).pathname,
         body: event.request.postData ?? null,
       });
     });
+    page.on('Network.loadingFinished', event => finishedRequests.add(event.requestId));
     await navigate(page, fixture, 1440, 'light');
 
     // Arrange unrelated local request input before opening selected work.
@@ -5482,8 +5485,14 @@ test('T003 production Now: source-backed task detail, freshness guards, responsi
     // Act: keyboard activation commits 062 once.
     await evaluate(page, `document.querySelector('[data-work-path="${featureA.ideaPath}"]').focus()`);
     await press(page, 'Enter');
-    await until(() => evaluate(page, `document.querySelector('#dude-panel-context h1')?.textContent
-      .replace(/\\s+/g, ' ').trim() === ${JSON.stringify(`062 ${title}`)}`), 'T003 selected object heading');
+    await until(async () => network.filter(entry => entry.path === '/api/refresh'
+      && JSON.parse(entry.body || '{}').target === featureA.ideaPath
+      && finishedRequests.has(entry.requestId)).length > targetReadsBefore
+      && await evaluate(page, `document.querySelector('#dude-panel-context h1')?.textContent
+      .replace(/\\s+/g, ' ').trim() === ${JSON.stringify(`062 ${title}`)}
+      && !document.querySelector('#dude-panel-context [role="tabpanel"] [data-slot="spinner"]')
+      && Boolean(document.querySelector('#dude-panel-context figcaption')?.textContent?.includes('Latest recorded event'))`),
+    'T003 selected object heading and settled read');
     await openTasksChecklist();
     await until(() => evaluate(page, `document.querySelectorAll('[data-task-key]').length === 5`), 'all 5 tasks rendered');
 

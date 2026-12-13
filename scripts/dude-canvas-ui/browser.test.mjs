@@ -3616,7 +3616,7 @@ test('T012 anchoring regression: nested-scroll Open comment clips then recovers 
         )));
         assert.equal(
           productAppSha256,
-          'c3edd9d45eb004844a13726999be5000992b44d2437a7eb5d1f88ab8631bdb4a',
+          '3df24fce18a73abfcb326c1905ef3f686ada10ab9718fcb9711b242591fe15aa',
           'the exact-source regression executes the current published product UI',
         );
         const exactHarnessOptions = {

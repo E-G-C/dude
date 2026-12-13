@@ -2071,7 +2071,8 @@ body,
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    margin-top: 2px;
+    width: 20px;
+    height: 20px;
     flex-shrink: 0;
   }
 
@@ -2109,8 +2110,8 @@ body,
     }
 
     .dude-notice-narrow .dude-notice-icon {
-      margin-top: 0;
-      min-height: 20px;
+      width: 20px;
+      height: 20px;
       justify-content: flex-start;
     }
 

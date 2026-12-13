@@ -167,7 +167,7 @@ function GitHubSignIn({ view, acted, onAction }) {
       </>}
     </div>
     <div className="dude-github-sign-in-actions">
-      <Button ref={action} aria-label={op === 'cancel' ? 'Cancel sign-in' : undefined} data-github-action={op}
+      <Button ref={action} className="font-semibold" aria-label={op === 'cancel' ? 'Cancel sign-in' : undefined} data-github-action={op}
         onClick={() => onAction(op)}>{label}</Button>
     </div>
   </section>;
