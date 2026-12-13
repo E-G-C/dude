@@ -1248,10 +1248,18 @@ test('plain-language writing reaches definitions and replies without replacing e
     /without hiding decision-relevant information/,
     /one next action if work remains/,
     /For failures, say what failed, the cause if known, and the fix or next diagnostic step/,
+    /clickable Markdown link at the end beside `Next:`/,
+    /copy text.*plain `text` code block/,
     /Preserve requirements, uncertainty, evidence, exact identifiers, required formats, and safety confirmations/,
     /Brevity must not make incomplete work sound complete/,
   ]) {
     assert.match(shared, pattern);
+  }
+
+  for (const agentPath of ['src/agents/dude.agent.md', '.github/agents/dude.agent.md']) {
+    const response = normalizeMarkdownBlock(markdownSection(read(agentPath), '## Response'));
+    assert.match(response, /clickable Markdown links at the end right beside `Next:`/);
+    assert.match(response, /copy text.*plain fenced `text` block/);
   }
 
   const definition = normalizeMarkdownBlock(markdownSection(read('src/skills/dude-feature-definition/SKILL.md'), '## Writing Definitions'));
@@ -1275,6 +1283,10 @@ test('plain-language writing reaches definitions and replies without replacing e
   assert.match(actions, /does not limit investigation or evidence/);
   assert.match(actions, /Give time estimates only when the reader asks for one or needs one to choose a path/);
   assert.match(actions, /Do not manufacture a next step after the task is complete/);
+  assert.match(actions, /clickable Markdown link at the end next to the closing action or `Next:` statement/);
+  assert.match(actions, /copy text.*plain fenced `text` block/);
+  const finalPass = normalizeMarkdownBlock(markdownSection(writing, '## Final pass'));
+  assert.match(finalPass, /clickable Markdown links for any files or URLs to open and plain fenced `text` blocks for any text to copy/);
 });
 
 const REPETITION_SKILL = '.github/skills/dude-pack-writing-avoid-ai-tropes/SKILL.md';

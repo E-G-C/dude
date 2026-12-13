@@ -1,11 +1,13 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import {
-  Button, createTableColumn, DataGrid, DataGridBody, DataGridCell, DataGridHeader,
-  DataGridHeaderCell, DataGridRow, Dropdown, Field, MessageBar, MessageBarActions, MessageBarBody, MessageBarTitle, Option, Spinner,
-  Switch, Tab, TabList, Text,
-} from '@fluentui/react-components';
-import { ArrowClockwiseRegular, ChevronLeftRegular, ChevronRightRegular, DismissRegular, bundleIcon, Info20Filled, Info20Regular,
-  PaintBrush20Filled, PaintBrush20Regular, Person20Filled, Person20Regular, PuzzlePiece20Filled, PuzzlePiece20Regular } from '@fluentui/react-icons';
+import { ChevronLeft, ChevronRight, CircleDot, Info, Palette, Puzzle, RefreshCw, User, X } from 'lucide-react';
+import { Button } from './components/ui/button.jsx';
+import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet, FieldTitle } from './components/ui/field.jsx';
+import { Notice } from './components/ui/notice.jsx';
+import { RadioGroup, RadioGroupItem } from './components/ui/radio-group.jsx';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from './components/ui/select.jsx';
+import { Spinner } from './components/ui/spinner.jsx';
+import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs.jsx';
+import { cn } from './lib/utils.js';
 import { AboutPanel } from './about.jsx';
 import { AccountsPanel } from './accounts.jsx';
 import { ArtifactImport, NEW_SESSION } from './artifact-import.jsx';
@@ -13,19 +15,19 @@ import { besideLibrary, catalogCoverageText, GITHUB_RATE_TITLE, rateLimitReason,
   removalRefusal, blockersOf, SourceBody, sourceLabel, sourcePlace, SourcesPanel, sourceStatus, sourceWriteReason, whereOf,
   withRefusals } from './pack-sources.jsx';
 import { Markdown } from './markdown.jsx';
-import { mergeClasses, useCanvasStyles } from './styles.js';
-import { rereadPreference, retryPreferenceRead, toggleFollowAppTheme, useAppearanceSettings } from './theme.js';
+import { BAKED_THEMES, fontStacks, PREFERENCE_CHOICES, rereadPreference, retryPreferenceRead, scopedThemeStyle,
+  setPreferenceChoice, THEME_NAMES, useAppearanceSettings } from './theme.js';
 import { importRequestStatus, packActionReason } from './use-canvas-data.js';
 
 // Installed and Available list 25 rows per page. Filtering always runs first.
 const PAGE_SIZE = 25;
 const INITIAL_VIEW = { context: 'installed', tag: '', source: '', page: 1, selected: null };
-// Packs stays first, as the entry section; Accounts (089) follows VS Code's Accounts and GitHub Desktop's
-// Settings > Accounts; Appearance follows GitHub's and macOS Settings; About stays last.
-const SECTIONS = [['packs', 'Packs', bundleIcon(PuzzlePiece20Filled, PuzzlePiece20Regular)],
-  ['accounts', 'Accounts', bundleIcon(Person20Filled, Person20Regular)],
-  ['appearance', 'Appearance', bundleIcon(PaintBrush20Filled, PaintBrush20Regular)],
-  ['about', 'About', bundleIcon(Info20Filled, Info20Regular)]];
+// 089: Appearance leads, as Settings' entry section (the rail's Packs opens Packs directly); Accounts follows
+// VS Code's Accounts and GitHub Desktop's Settings > Accounts; About stays last.
+const SECTIONS = [['appearance', 'Appearance', Palette],
+  ['packs', 'Packs', Puzzle],
+  ['accounts', 'Accounts', User],
+  ['about', 'About', Info]];
 const CONTEXTS = [['installed', 'Installed'], ['available', 'Available']];
 // The Packs views: the two lists, the import view beside them, then Sources.
 const SUBS = [...CONTEXTS, ['import', 'Add/import'], ['sources', 'Sources']];
@@ -167,21 +169,15 @@ function sourceOptions(packs, rows, context) {
 }
 
 function CellLabel({ children }) {
-  const s = useCanvasStyles();
-  return <span className={s.packCellLabel}>{children}</span>;
+  return <span className="dude-pack-cell-label">{children}</span>;
 }
 function NameCell({ row }) {
-  const s = useCanvasStyles();
-  return <><Text weight="semibold">{row.name}</Text>{row.note && <Text className={s.packRowNote}>{row.note}</Text>}</>;
+  return <><span className="font-semibold">{row.name}</span>{row.note && <span className="dude-pack-row-note">{row.note}</span>}</>;
 }
-const NAME_COLUMN = createTableColumn({ columnId: 'name', renderHeaderCell: () => 'Name',
-  renderCell: row => <NameCell row={row} /> });
-const TYPE_COLUMN = createTableColumn({ columnId: 'type', renderHeaderCell: () => 'Type',
-  renderCell: row => <><CellLabel>Type</CellLabel><Text>{TYPES[row.kind]}</Text></> });
-const SOURCE_COLUMN = createTableColumn({ columnId: 'source', renderHeaderCell: () => 'Source',
-  renderCell: row => <><CellLabel>Source</CellLabel><Text>{row.label}</Text></> });
-const TAGS_COLUMN = createTableColumn({ columnId: 'tags', renderHeaderCell: () => 'Use cases',
-  renderCell: row => <><CellLabel>Use cases</CellLabel><Text>{row.tags}</Text></> });
+const NAME_COLUMN = { columnId: 'name', header: 'Name', renderCell: row => <NameCell row={row} /> };
+const TYPE_COLUMN = { columnId: 'type', header: 'Type', renderCell: row => <><CellLabel>Type</CellLabel><span>{TYPES[row.kind]}</span></> };
+const SOURCE_COLUMN = { columnId: 'source', header: 'Source', renderCell: row => <><CellLabel>Source</CellLabel><span>{row.label}</span></> };
+const TAGS_COLUMN = { columnId: 'tags', header: 'Use cases', renderCell: row => <><CellLabel>Use cases</CellLabel><span>{row.tags}</span></> };
 // Installed adds the written-out Type after Name; both lists then name each row's source.
 const COLUMNS = { installed: [NAME_COLUMN, TYPE_COLUMN, SOURCE_COLUMN, TAGS_COLUMN],
   available: [NAME_COLUMN, SOURCE_COLUMN, TAGS_COLUMN] };
@@ -201,15 +197,14 @@ function sourceExplanation(row, packs, sourcesByKey) {
 }
 
 function RecordedSource({ source }) {
-  const s = useCanvasStyles();
-  if (!source) return <Text>Recorded source unavailable.</Text>;
+  if (!source) return <span>Recorded source unavailable.</span>;
   // 096: a record read from a folder below its repository's root names that folder after the repository.
   const fields = source.type === 'local'
     ? [['Type', source.type], ['Location', source.location]]
     : [['Type', source.type], ['Repository', source.repository], ...(source.folder ? [['Folder', source.folder]] : []),
       ['Requested ref', source.requested_ref], ['Resolved commit', source.resolved_commit]];
-  return <dl className={s.packMetadata}>{fields.map(([label, value]) => <React.Fragment key={label}>
-    <dt>{label}</dt><dd className={s.code}>{value || 'Unavailable'}</dd>
+  return <dl className="dude-pack-metadata">{fields.map(([label, value]) => <React.Fragment key={label}>
+    <dt>{label}</dt><dd className="dude-code">{value || 'Unavailable'}</dd>
   </React.Fragment>)}</dl>;
 }
 
@@ -236,18 +231,17 @@ const projectDetailsReason = project => project.files.state === 'withheld'
  * row, so nothing here reads or waits.
  */
 function DetailsSection({ documents, reason = null, note = null, onRead }) {
-  const s = useCanvasStyles();
-  return <div className={s.tight} data-pack-details>
-    <h3 className={s.packMetadataHeading}>Details</h3>
-    {reason ? <Text>{reason}</Text> : documents.length ? <ul className={s.packDocuments}>
+  return <div className="flex flex-col gap-1 min-w-0" data-pack-details="">
+    <h3 className="dude-pack-metadata-heading">Details</h3>
+    {reason ? <span>{reason}</span> : documents.length ? <ul className="dude-pack-documents">
       {documents.map(doc => <li key={doc.path}>
-        {doc.reason ? <Text>{doc.reason}</Text> : doc.tooLarge ? <>
-          <Text>{doc.path}</Text><Text className={s.eyebrow}>{DETAILS_TOO_LARGE}</Text>
-        </> : <Button className={s.packDocument} aria-haspopup="dialog" data-pack-document={doc.path}
+        {doc.reason ? <span>{doc.reason}</span> : doc.tooLarge ? <>
+          <span>{doc.path}</span><span className="dude-eyebrow">{DETAILS_TOO_LARGE}</span>
+        </> : <Button className="dude-pack-document" aria-haspopup="dialog" data-pack-document={doc.path}
           onClick={event => onRead(doc, event.currentTarget)}>{doc.path}</Button>}
       </li>)}
-    </ul> : <Text>{DETAILS_NONE}</Text>}
-    {note && <Text className={s.eyebrow}>{note}</Text>}
+    </ul> : <span>{DETAILS_NONE}</span>}
+    {note && <span className="dude-eyebrow">{note}</span>}
   </div>;
 }
 
@@ -264,7 +258,6 @@ const fileCount = files => files.state === 'complete' ? `${files.count} ${files.
  * a link, HTML, or an action; a Details button only opens its document.
  */
 function ProjectBody({ row, coverage, onRead }) {
-  const s = useCanvasStyles();
   const { description, declaredName, files, documents } = row.project;
   // A linked root is listed by its directory entry and nothing inside it is read.
   const linked = files.state === 'withheld' && files.reason === 'linked';
@@ -272,44 +265,46 @@ function ProjectBody({ row, coverage, onRead }) {
     ? [files.message, 'This artifact\'s root is a link. Canvas follows no links, so it did not read its description, declared name, or files.']
     : [files.state === 'withheld' ? 'Files withheld' : 'Files partly read', files.message];
   return <>
-    {!isCurrent(coverage) && <Text className={s.packReadNotice} data-pack-project-notice>
+    {!isCurrent(coverage) && <span className="dude-pack-read-notice" data-pack-project-notice="">
       Project agents and skills: {coverage?.state || 'unavailable'}. Retained facts are for inspection only.
       {coverage?.message ? ` ${coverage.message}` : ''}
-    </Text>}
-    {notice && <div className={s.packReadNotice} data-pack-project-files-notice>
-      <Text weight="semibold">{notice[0]}</Text><Text>{notice[1]}</Text>
+    </span>}
+    {notice && <div className="dude-pack-read-notice" data-pack-project-files-notice="">
+      <span className="font-semibold">{notice[0]}</span><span>{notice[1]}</span>
     </div>}
-    <p className={s.prose} data-pack-description>{description.state === 'read' ? description.value : description.message}</p>
-    <Text className={s.eyebrow} data-pack-readonly>{PROJECT_NOTE}</Text>
-    <dl className={s.packMetadata}>
+    <p className="dude-prose" data-pack-description="">{description.state === 'read' ? description.value : description.message}</p>
+    <span className="dude-eyebrow" data-pack-readonly="">{PROJECT_NOTE}</span>
+    <dl className="dude-pack-metadata">
       <dt>Type</dt><dd>{TYPES[row.kind]}</dd>
-      <dt>Location</dt><dd className={s.code}>{row.project.location}</dd>
+      <dt>Location</dt><dd className="dude-code">{row.project.location}</dd>
       <dt>Declared name</dt><dd>{declaredName.state === 'read' ? declaredName.value : `Unavailable. ${declaredName.message}`}</dd>
       <dt>File count</dt><dd>{fileCount(files)}</dd>
     </dl>
     <DetailsSection documents={documents} reason={documents ? null : projectDetailsReason(row.project)} onRead={onRead} />
-    {files.state === 'withheld' ? <div className={s.tight}>
-      <h3 className={s.packMetadataHeading}>Files</h3><Text>Not listed. {files.message}</Text>
-    </div> : <details open className={s.packFiles}>
+    {files.state === 'withheld' ? <div className="flex flex-col gap-1 min-w-0">
+      <h3 className="dude-pack-metadata-heading">Files</h3><span>Not listed. {files.message}</span>
+    </div> : <details open className="dude-pack-files">
       <summary>Files ({files.count}{files.notRead.length ? `; ${files.notRead.length} not read` : ''})</summary>
       {files.paths.length || files.notRead.length ? <ul>
-        {files.paths.map(path => <li key={`file:${path}`}><code className={s.code}>{path}</code></li>)}
+        {files.paths.map(path => <li key={`file:${path}`}><code className="dude-code">{path}</code></li>)}
         {files.notRead.map(entry => <li key={`skipped:${entry.path}`}>
-          <code className={s.code}>{entry.path}</code><Text className={s.packRowNote}>{entry.message}</Text>
+          <code className="dude-code">{entry.path}</code><span className="dude-pack-row-note">{entry.message}</span>
         </li>)}
-      </ul> : <Text>No files.</Text>}
+      </ul> : <span>No files.</span>}
     </details>}
-    <Text className={s.eyebrow}>{NEW_SESSION}</Text>
+    <span className="dude-eyebrow">{NEW_SESSION}</span>
   </>;
 }
 
 function trapTab(event, dialog) {
   if (event.key !== 'Tab') return;
-  const stops = [...dialog.querySelectorAll('button:not(:disabled), summary, a[href], [tabindex="0"]')]
-    .filter(node => node.getClientRects().length);
+  const stops = [...dialog.querySelectorAll('button:not(:disabled):not([tabindex="-1"]), summary, a[href], [tabindex="0"]:not(:disabled):not([aria-disabled="true"])')]
+    .filter(node => !node.disabled && node.getAttribute('aria-disabled') !== 'true' && node.getClientRects().length);
+  if (!stops.length) { event.preventDefault(); return; }
   const first = stops[0], last = stops.at(-1);
-  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+  if (!stops.includes(document.activeElement)) { event.preventDefault(); (event.shiftKey ? last : first).focus(); }
+  else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 }
 
 /* ---------------------------------------------------------- 083: the pack action dialog */
@@ -356,43 +351,35 @@ function routeProblem(code, applying) {
 
 // The mock's bar: the title, then its lines 4px apart, with no gap between title and lines.
 function ActionBar({ intent, title, lines = [], ...rest }) {
-  const s = useCanvasStyles();
-  return <MessageBar intent={intent} layout="multiline" className={mergeClasses(s.notice, s.packActionBar)} {...rest}>
-    <MessageBarBody>
-      <MessageBarTitle>{title}</MessageBarTitle>
-      {lines.length > 0 && <div className={s.tight}>{lines.map((line, index) => <span key={index}>{line}</span>)}</div>}
-    </MessageBarBody>
-  </MessageBar>;
+  return <Notice intent={intent} role="note" narrow title={title} {...rest}>
+    {lines.length > 0 && <div className="flex flex-col gap-1 min-w-0">{lines.map((line, index) => <span key={index}>{line}</span>)}</div>}
+  </Notice>;
 }
 
 // FR-009: a source the project added, named in words with its commit, or its folder and "no commit". 096: a
 // repository read at a folder below its root names that folder between the repository and the commit.
 function ThirdPartyBar({ source }) {
-  const s = useCanvasStyles();
   const remote = source?.type === 'remote';
   return <ActionBar intent="warning" title="Third-party source" lines={[THIRD_PARTY, ...(remote
-    ? [<>Repository: <code className={s.code}>{source.repository}</code></>,
-      ...(source.folder ? [<>Folder: <code className={s.code}>{source.folder}</code></>] : []),
-      <>Commit: <code className={s.code}>{source.resolved_commit}</code></>]
-    : [<>Folder: <code className={s.code}>{source?.location}</code> (no commit)</>])]} />;
+    ? [<>Repository: <code className="dude-code">{source.repository}</code></>,
+      ...(source.folder ? [<>Folder: <code className="dude-code">{source.folder}</code></>] : []),
+      <>Commit: <code className="dude-code">{source.resolved_commit}</code></>]
+    : [<>Folder: <code className="dude-code">{source?.location}</code> (no commit)</>])]} />;
 }
 
 function ItemList({ items }) {
-  const s = useCanvasStyles();
-  return <ul className={s.packActionItems}>{items.map((item, index) => <li key={`${index}:${item.kind}:${item.name}`}>
-    <span className={s.packActionItemName}>{item.name}</span><span className={s.packActionItemKind}>{item.kind}</span>
+  return <ul className="dude-pack-action-items">{items.map((item, index) => <li key={`${index}:${item.kind}:${item.name}`}>
+    <span className="dude-pack-action-item-name">{item.name}</span><span className="dude-pack-action-item-kind">{item.kind}</span>
   </li>)}</ul>;
 }
 
 function FileList({ files }) {
-  const s = useCanvasStyles();
-  return <ul>{files.map(file => <li key={file}><code className={s.code}>{file}</code></li>)}</ul>;
+  return <ul>{files.map(file => <li key={file}><code className="dude-code">{file}</code></li>)}</ul>;
 }
 
 function FileGroup({ heading, files }) {
-  const s = useCanvasStyles();
-  return <div className={mergeClasses(s.tight, s.packFiles)}>
-    <h3 className={s.packMetadataHeading}>{heading}</h3>
+  return <div className="flex flex-col gap-1 min-w-0 dude-pack-files">
+    <h3 className="dude-pack-metadata-heading">{heading}</h3>
     {files.length > 0 && <FileList files={files} />}
   </div>;
 }
@@ -411,15 +398,14 @@ function resolvedSource(action, preview) {
 
 /** What a ready or blocked preview shows (FR-004 to FR-006, FR-009); a preview Compose could not make shows only the source. */
 function PreviewBody({ action, step }) {
-  const s = useCanvasStyles();
   const { preview } = step;
   const third = step.thirdParty && preview ? <ThirdPartyBar source={preview.source} /> : null;
   // 089: GitHub refused this preview's read under its rate limit, for the allowance the read used.
   const rate = step.rate ? <ActionBar intent="warning" title={GITHUB_RATE_TITLE}
-    lines={[rateLimitText(step.rate.login, "this preview's read")]} data-pack-action-rate /> : null;
+    lines={[rateLimitText(step.rate.login, "this preview's read")]} data-pack-action-rate="" /> : null;
   if (action.operation === 'remove') {
     return preview ? <FileGroup heading={`Deletes ${plural(preview.files.length, 'recorded file')}`} files={preview.files} />
-      : <p className={s.prose}>No recorded files to delete.</p>;
+      : <p className="dude-prose">No recorded files to delete.</p>;
   }
   // 084: the ready view names the source the preview read, with the full commit for Bundle upstream beside a local
   // library (FR-021), and Source changes compares that source with the recorded one (FR-027).
@@ -428,25 +414,25 @@ function PreviewBody({ action, step }) {
   const commit = besideLibrary(resolved) ? preview.source.resolved_commit : null;
   const changes = !resolved ? action.changes : resolved.key === action.resolves.recordedKey ? null
     : `${recordedText(action.resolves.recorded)} -> ${resolved.name} (${resolved.repository ?? resolved.location})`;
-  const commitFact = commit && <><dt>Commit</dt><dd><code className={s.code}>{commit}</code></dd></>;
+  const commitFact = commit && <><dt>Commit</dt><dd><code className="dude-code">{commit}</code></dd></>;
   if (action.operation === 'install') {
     const tools = preview?.tools ?? [];
     return <>
       {rate}
       {third}
-      {preview && <div className={s.tight}>
-        <h3 className={s.packMetadataHeading}>{`Adds ${plural(preview.items.length, 'item')}`}</h3>
+      {preview && <div className="flex flex-col gap-1 min-w-0">
+        <h3 className="dude-pack-metadata-heading">{`Adds ${plural(preview.items.length, 'item')}`}</h3>
         <ItemList items={preview.items} />
       </div>}
-      <dl className={s.packMetadata}>
+      <dl className="dude-pack-metadata">
         {preview && <><dt>Required tools</dt><dd>{tools.length
           ? tools.map(tool => `${tool.name}: ${tool.found ? 'found' : 'missing'}`).join(', ') : 'None'}</dd></>}
         <dt>Source</dt><dd>{label}</dd>
         {commitFact}
       </dl>
       {preview && <>
-        <Text className={s.eyebrow}>{NEW_SESSION}</Text>
-        <details className={s.packFiles}>
+        <span className="dude-eyebrow">{NEW_SESSION}</span>
+        <details className="dude-pack-files">
           <summary>{`Show files (${preview.files.length})`}</summary>
           <FileList files={preview.files} />
         </details>
@@ -456,7 +442,7 @@ function PreviewBody({ action, step }) {
   return <>
     {rate}
     {third}
-    <dl className={s.packMetadata}>
+    <dl className="dude-pack-metadata">
       <dt>Source</dt><dd>{label}</dd>
       {commitFact}
       {preview && changes && <><dt>Source changes</dt><dd>{changes}</dd></>}
@@ -466,14 +452,13 @@ function PreviewBody({ action, step }) {
       <FileGroup heading={`Replaced (${preview.replaced.length})`} files={preview.replaced} />
       <FileGroup heading={`Added (${preview.added.length})`} files={preview.added} />
       <FileGroup heading={`Removed (${preview.removed.length})`} files={preview.removed} />
-      <Text className={s.eyebrow}>{NEW_SESSION}</Text>
+      <span className="dude-eyebrow">{NEW_SESSION}</span>
     </>}
   </>;
 }
 
 /** What an apply ended in: what Compose installed, removed, or refreshed, or why nothing or not everything changed. */
 function ResultBody({ action, step }) {
-  const s = useCanvasStyles();
   const { operation, name } = action;
   if (step.phase === 'cancelled') return <ActionBar intent="info" title={NOTHING} />;
   if (step.phase === 'changed') return <ActionBar intent="warning" title={CHANGED} lines={[NOTHING]} />;
@@ -481,10 +466,10 @@ function ResultBody({ action, step }) {
     return <>
       <ActionBar intent="error" title={`${VERBS[operation]} failed`} lines={[FAILURES[step.failure]]} />
       {step.rate && <ActionBar intent="warning" title={GITHUB_RATE_TITLE} lines={[rateLimitText(step.rate.login, 'the read')]}
-        data-pack-action-rate />}
-      {step.message && <details className={s.packFiles}>
+        data-pack-action-rate="" />}
+      {step.message && <details className="dude-pack-files">
         <summary>Compose&apos;s message</summary>
-        <p className={mergeClasses(s.code, s.packActionMessage)}>{step.message}</p>
+        <p className="dude-code dude-pack-action-message">{step.message}</p>
       </details>}
     </>;
   }
@@ -494,8 +479,8 @@ function ResultBody({ action, step }) {
     const items = Array.isArray(result.files) ? result.files.map(fileItem) : step.preview?.items ?? [];
     return <>
       <ActionBar intent="success" title={`Installed ${name}`} lines={[NEW_SESSION]} />
-      <div className={s.tight}>
-        <h3 className={s.packMetadataHeading}>{`Added ${plural(items.length, 'item')}`}</h3>
+      <div className="flex flex-col gap-1 min-w-0">
+        <h3 className="dude-pack-metadata-heading">{`Added ${plural(items.length, 'item')}`}</h3>
         <ItemList items={items} />
       </div>
     </>;
@@ -526,7 +511,7 @@ function ResultBody({ action, step }) {
  * which owns the details the focus returns to.
  */
 function PackActionDialog({ action, shown, data, showKey, showReason, onClose, onShow }) {
-  const s = useCanvasStyles(), ids = useId();
+  const ids = useId();
   const dialog = useRef(null), body = useRef(null), cancelButton = useRef(null), primaryButton = useRef(null);
   const [step, setStep] = useState({ id: null, phase: 'loading' });
   // The live run: its preview's abort, and the token its one apply and Cancel use.
@@ -633,7 +618,7 @@ function PackActionDialog({ action, shown, data, showKey, showReason, onClose, o
     success: `${DONE[op]} ${action.name}.${showShown && !showKey ? ` ${showReason}` : ''}`,
   }[phase];
 
-  return <dialog ref={dialog} className={mergeClasses(s.packDialog, s.packActionDialog)} aria-labelledby={`${ids}-title`}
+  return <dialog ref={dialog} className="dude-pack-dialog dude-pack-action-dialog" aria-labelledby={`${ids}-title`}
     data-pack-action-dialog="" data-pack-action={action ? op : undefined} data-pack-action-phase={action ? phase : undefined}
     onCancel={event => { event.preventDefault(); escape(); }}
     onKeyDown={event => {
@@ -641,63 +626,126 @@ function PackActionDialog({ action, shown, data, showKey, showReason, onClose, o
       else trapTab(event, dialog.current);
     }}>
     {action && <>
-      <header className={s.packDetailHeader}>
-        <h2 id={`${ids}-title`} className={mergeClasses(s.subheading, s.grow)}>{title}</h2>
-        <Button appearance="subtle" icon={<DismissRegular />} aria-label="Close" title="Close" disabled={running}
-          data-pack-action-close onClick={() => dismiss()} />
+      <header className="dude-pack-detail-header">
+        <h2 id={`${ids}-title`} className="dude-subheading flex-1 min-w-0">{title}</h2>
+        <Button variant="subtle" size="icon-sm" aria-label="Close" title="Close" disabled={running}
+          data-pack-action-close="" onClick={() => dismiss()}>
+          <X aria-hidden="true" />
+        </Button>
       </header>
-      <div ref={body} className={mergeClasses(s.packDetailBody, s.packActionBody)} tabIndex={0} role="region"
-        aria-labelledby={`${ids}-title`} data-pack-action-body>
-        {status ? <div className={s.packActionStatus}><Spinner size="extra-tiny" aria-hidden="true" /><Text>{status}</Text></div>
+      <div ref={body} className="dude-pack-detail-body dude-pack-action-body" tabIndex={0} role="region"
+        aria-labelledby={`${ids}-title`} data-pack-action-body="">
+        {status ? <div className="dude-pack-action-status"><Spinner size="xs" aria-hidden="true" /><span>{status}</span></div>
           : phase === 'ready' || phase === 'blocked' ? <PreviewBody action={action} step={current} />
             : <ResultBody action={action} step={current} />}
       </div>
-      {(cancelShown || primaryText) && <footer className={mergeClasses(s.packDetailFooter, s.sourceDialogFooter, s.packActionFooter)}>
-        {reason && <Text id={`${ids}-reason`} className={mergeClasses(s.eyebrow, s.packActionNote)} data-pack-action-reason>{reason}</Text>}
-        {cancelShown && <Button ref={cancelButton} data-pack-action-cancel
+      {(cancelShown || primaryText) && <footer className="dude-pack-detail-footer dude-source-dialog-footer dude-pack-action-footer">
+        {reason && <span id={`${ids}-reason`} className="dude-eyebrow dude-pack-action-note" data-pack-action-reason="">{reason}</span>}
+        {cancelShown && <Button ref={cancelButton} data-pack-action-cancel=""
           onClick={() => (phase === 'applying' ? cancelApply() : dismiss())}>{cancelText}</Button>}
         {showShown && <Button disabled={!showKey} aria-describedby={showKey ? undefined : `${ids}-reason`}
-          data-pack-action-show onClick={() => { if (showKey) onShow(showKey); }}>Show in Installed</Button>}
-        {primaryText && <Button ref={primaryButton} appearance="primary" disabled={phase === 'blocked'}
-          aria-describedby={phase === 'blocked' ? `${ids}-reason` : undefined} data-pack-action-primary
+          data-pack-action-show="" onClick={() => { if (showKey) onShow(showKey); }}>Show in Installed</Button>}
+        {primaryText && <Button ref={primaryButton} variant="default" disabled={phase === 'blocked'}
+          aria-describedby={phase === 'blocked' ? `${ids}-reason` : undefined} data-pack-action-primary=""
           onClick={() => (phase === 'changed' ? preview() : phase === 'success' ? dismiss() : apply())}>{primaryText}</Button>}
       </footer>}
-      <p className={s.visuallyHidden} role="status" aria-live="polite" aria-atomic="true">{live}</p>
+      <p className="dude-visually-hidden" role="status" aria-live="polite" aria-atomic="true">{live}</p>
     </>}
   </dialog>;
 }
 
 /*
- * Settings > Appearance (085): one Fluent Switch for the one saved choice. It
- * shows the confirmed choice only; a save or read in flight keeps it
- * focusable but inert, and its outcome is announced, with no visible "Saved".
- * 072: the choice shares its saved document with About's update-check switch,
- * so while that document cannot be read this switch waits for Retry too.
+ * Settings > Appearance (085, 089): the appearance source, then Theme, Mode,
+ * Fonts, Text size, and Density, each a Fluent RadioGroup showing only the
+ * confirmed choice. Choosing saves that one choice at once; the look changes
+ * only when the save is confirmed, and the outcome is announced, with no
+ * visible "Saved". While Canvas follows the GitHub app, the app supplies the
+ * theme, mode, fonts, and text size, so those groups wait, saying why. 072:
+ * the choices share their saved document with About's update-check switch,
+ * so while that document cannot be read every group waits for Retry too.
  */
-const APPEARANCE_HINT = "Uses the GitHub app's colors, fonts, and text sizes. Controls and layout stay the same. "
-  + "Applies to all your projects on this computer. Turn off to use Dude's own look.";
-const APPEARANCE_PENDING = { saving: 'Saving...', checking: 'Checking whether it was saved...', reading: 'Reading the saved choice...' };
-const APPEARANCE_NO_HOST = "The GitHub app's theme isn't available here, so Canvas uses Dude's own look. Your choice stays on.";
-/** @param {string|null} message @param {boolean} confirmed */
-function appearanceMessage(message, confirmed) {
-  const choice = confirmed ? 'on' : 'off';
-  return {
-    'save-failed': { intent: 'error', title: 'Not saved', text: `Canvas couldn't save your choice on this computer. Follow GitHub app theme is still ${choice}, and the look hasn't changed. Use the switch to try again.` },
-    'not-saved': { intent: 'error', title: 'Not saved', text: `The save didn't finish. Canvas read the saved choice again: Follow GitHub app theme is still ${choice}, and the look hasn't changed. Use the switch to try again.` },
-    'read-failed': { intent: 'warning', title: 'Saved choice not read', retry: true, text: "Canvas couldn't read your appearance choice on this computer, so it uses Dude's own look for now. Nothing was changed." },
-    'read-failed-later': { intent: 'warning', title: 'Saved choice not read', retry: true, text: `Canvas couldn't read your appearance choice just now, so it keeps the last choice it confirmed: ${choice}. Nothing was changed.` },
-  }[message] ?? null;
+const APPEARANCE_PENDING = { saving: 'Saving...', checking: 'Checking whether it was saved...', reading: 'Reading the saved choices...' };
+const APPEARANCE_NO_HOST = "The GitHub app's theme isn't available here, so Canvas uses Clearline in the app's tone. Your choice stays on.";
+const APPEARANCE_MESSAGES = {
+  'save-failed': { intent: 'error', title: 'Not saved', text: "Canvas couldn't save your choice on this computer. Your appearance hasn't changed. Choose again to try again." },
+  'not-saved': { intent: 'error', title: 'Not saved', text: "The save didn't finish. Canvas read your saved choices again, and your appearance hasn't changed. Choose again to try again." },
+  'read-failed': { intent: 'warning', title: 'Saved choices not read', retry: true, text: "Canvas couldn't read your appearance choices on this computer, so it uses Clearline light for now. Nothing was changed." },
+  'read-failed-later': { intent: 'warning', title: 'Saved choices not read', retry: true, text: "Canvas couldn't read your appearance choices just now, so it keeps the last ones it confirmed. Nothing was changed." },
+};
+const SOURCE_OPTIONS = [['canvas', 'Canvas theme', 'Clearline (default), Dude, or Strata, in Light, Dark, or Match system.'],
+  ['app', 'Follow GitHub app theme', "Applies the GitHub app's full colors, tone, fonts, and text sizes. Controls and layout stay the same."]];
+const FONT_HINTS = { system: 'Uses your operating system or host faces. No custom fonts are bundled.', theme: "Requests the theme's named faces where they are installed." };
+const DENSITY_HINTS = { comfortable: '32 px controls (default)', compact: '28 px controls; targets stay 24 px or larger' };
+const faces = stack => stack.split(',').map(face => face.replace(/"/g, '').trim());
+
+/** The appearance a set of confirmed choices paints, in words: for the live preview and its caption. */
+function appearanceWords(state) {
+  const { choices } = state;
+  if (state.confirmed) return `GitHub app theme (${state.hostTone}), ${PREFERENCE_CHOICES.density.word(choices.density)}`;
+  const mode = choices.mode === 'system' ? `${state.deviceDark ? 'dark' : 'light'} (Match system)` : choices.mode;
+  return `${THEME_NAMES[choices.theme]}, ${mode}, ${PREFERENCE_CHOICES.fontSource.word(choices.fontSource)}, `
+    + `${choices.textScale} px, ${PREFERENCE_CHOICES.density.word(choices.density)}`;
 }
 
 /**
- * The Appearance section panel, About's sheet with one field. Entering it
- * reads the saved choice again; it reads no pack and sends nothing else. It is
- * a focus stop only while it has something to scroll.
+ * The actual-size live preview for the context pane (089 FR-001, US5): one
+ * work row, a short timeline, an Inbox choice, and prose, painted with the
+ * active appearance itself via scoped CSS custom properties. The sample is
+ * inert, so none of its controls is a dead affordance; its caption states the
+ * appearance in words.
  */
-function AppearancePanel({ id, labelledBy, shown }) {
-  const s = useCanvasStyles();
+export function AppearanceLivePreview({ onBack }) {
   const state = useAppearanceSettings();
-  const panel = useRef(null), toggle = useRef(null), focusRequest = useRef(state.focusSwitch);
+  const previewStyle = useMemo(
+    () => scopedThemeStyle(),
+    [state.confirmed, state.choices, state.hostSupplied, state.hostTone, state.deviceDark, state.hostValues],
+  );
+  return <section className="flex flex-col gap-3 min-w-0 bg-surface text-foreground" aria-label="Live preview" data-appearance-preview="" style={previewStyle}>
+    <p className="dude-eyebrow m-0">Live preview at actual size · {appearanceWords(state)}</p>
+    <div className="flex flex-col gap-3 min-w-0" inert aria-hidden="true">
+      <div className="dude-preview-card"><h3>Work row</h3>
+        <div className="dude-preview-row"><span className="dude-num">097</span><span>Raise the Node.js minimum to 24</span>
+          <span className="dude-preview-meta"><CircleDot className="size-3.5 shrink-0" aria-hidden="true" /><span>In progress</span><span>1 of 3 tasks</span></span>
+          <span className="dude-preview-meta">
+            <div className="dude-progress" role="progressbar" aria-label="Task progress" aria-valuenow={1} aria-valuemin={0} aria-valuemax={3}>
+              <div className="dude-progress-fill" style={{ width: '33.333%' }} />
+            </div>
+          </span></div>
+      </div>
+      <div className="dude-preview-card"><h3>Timeline</h3>
+        <ol className="dude-preview-steps">
+          <li><span className="dude-step-done" />Captured · Nov 30</li>
+          <li><span className="dude-step-now" /><b>Execution 1 of 3</b></li>
+          <li><span className="dude-step-later" />Completed</li>
+        </ol>
+      </div>
+      <div className="dude-preview-card"><h3>Inbox question</h3>
+        <span className="font-bold">Should the redesign keep 052&apos;s workspace as its baseline?</span>
+        <RadioGroup defaultValue="keep" aria-label="Sample choice">
+          <div className="inline-flex items-start gap-2"><RadioGroupItem value="keep" /><span className="pt-0.5">Keep 052</span></div>
+          <div className="inline-flex items-start gap-2"><RadioGroupItem value="fresh" /><span className="pt-0.5">Start fresh</span></div>
+        </RadioGroup>
+        <div className="flex flex-wrap items-center gap-2 pt-2"><Button variant="default">Send</Button><Button>Defer</Button></div>
+      </div>
+      <div className="dude-preview-card"><h3>Prose</h3>
+        <p className="dude-prose">Dude saves your words as numbered work, asks only what it needs, and shows each step here.
+          Run <code className="dude-preview-code">@dude define dude-canvas-redesign</code> in chat, or select Define.</p>
+      </div>
+    </div>
+    {onBack && <Button className="self-start shrink-0" variant="subtle" onClick={onBack}>Back to controls</Button>}
+  </section>;
+}
+
+/**
+ * The Appearance section panel, About's sheet. Entering it reads the saved
+ * choices again; it reads no pack and sends nothing else. It is a focus stop
+ * only while it has something to scroll. Below 1080px, or while the context
+ * pane is hidden, Jump to preview opens the preview in the context pane.
+ */
+function AppearancePanel({ id, labelledBy, shown, onPreview, previewShown, previewAsDialog = false }) {
+  const fieldIds = useId();
+  const state = useAppearanceSettings();
+  const panel = useRef(null), focusRequest = useRef(state.focusSwitch);
   const [scrolls, setScrolls] = useState(false);
   useEffect(() => { if (shown) void rereadPreference(); }, [shown]);
   useLayoutEffect(() => {
@@ -709,48 +757,96 @@ function AppearancePanel({ id, labelledBy, shown }) {
     observer.observe(node.firstElementChild);
     return () => observer.disconnect();
   }, [shown]);
-  // A successful Retry moves focus to the switch it confirmed.
+  // A successful Retry moves focus to the appearance source it confirmed.
   useEffect(() => {
     if (state.focusSwitch === focusRequest.current) return;
     focusRequest.current = state.focusSwitch;
-    if (shown && state.focusKey === 'followAppTheme') toggle.current?.focus();
+    if (shown && state.focusKey === 'followAppTheme') {
+      panel.current?.querySelector('[data-follow-app-theme] [role="radio"][aria-checked="true"], [data-follow-app-theme] input:checked')?.focus();
+    }
   }, [state.focusSwitch, state.focusKey, shown]);
-  const pending = Boolean(state.pending);
-  const message = appearanceMessage(state.message, state.confirmed);
-  // 072: while the saved choices cannot be read, the switch waits for a read that succeeds, such as Retry.
+  const { choices } = state;
+  const ownPending = state.pending && PREFERENCE_CHOICES[state.pendingKey]?.panel === 'appearance';
+  const message = APPEARANCE_MESSAGES[state.message] ?? null;
+  const locked = !state.readable, following = state.confirmed;
+  const stacks = fontStacks(choices.theme, choices.fontSource);
+  const group = (key, label, options, { disabled = locked, hint, attribute } = {}) => {
+    const labelId = `${fieldIds}-${key}-label`, hintId = `${fieldIds}-${key}-hint`;
+    return <FieldSet disabled={disabled || undefined} data-disabled={disabled ? '' : undefined} className="gap-1.5">
+      <FieldLegend variant="label" id={labelId} className={disabled ? 'text-disabled-foreground' : undefined}>{label}</FieldLegend>
+      <RadioGroup aria-labelledby={labelId} aria-describedby={hint ? hintId : undefined}
+        value={String(key === 'followAppTheme' ? choices[key] ? 'app' : 'canvas' : choices[key])} disabled={disabled}
+        data-appearance-choice={key} {...attribute}
+        onValueChange={next => void setPreferenceChoice(key,
+          key === 'followAppTheme' ? next === 'app' : key === 'textScale' ? Number(next) : next)}>
+        {options.map(([value, text, detail]) => {
+          const str = String(value), itemId = `${fieldIds}-${key}-${str}`, textId = `${itemId}-label`;
+          return <div key={str} className="inline-flex items-start gap-2 max-w-full min-w-0">
+            <RadioGroupItem id={itemId} value={str} aria-labelledby={textId} />
+            <label id={textId} htmlFor={itemId} data-appearance-radio-label=""
+              className={cn('min-w-0 min-h-6 flex-1 break-words pt-0.5',
+                disabled ? 'cursor-default text-disabled-foreground' : 'cursor-pointer text-foreground')}>
+              {text}
+              {detail && <span className="dude-option-hint">{detail}</span>}
+            </label>
+          </div>;
+        })}
+      </RadioGroup>
+      {hint && <p id={hintId} className="m-0 text-[length:var(--dude-text-200,12px)] leading-[var(--dude-leading-200,16px)] text-muted-foreground break-words">{hint}</p>}
+    </FieldSet>;
+  };
+  const hostOwned = { disabled: locked || following,
+    hint: following ? 'The GitHub app supplies this while Follow GitHub app theme is on.' : undefined };
   return <div ref={panel} role="tabpanel" id={id} aria-labelledby={labelledBy} hidden={!shown}
-    tabIndex={shown && scrolls ? 0 : undefined} className={s.aboutPanel} data-appearance-panel>
-    {shown && <div className={s.aboutBody}>
-      <Field hint={APPEARANCE_HINT}>
-        <Switch ref={toggle} checked={state.confirmed} disabledFocusable={pending || !state.readable} label="Follow GitHub app theme"
-          className={s.followSwitch} onChange={() => void toggleFollowAppTheme()} data-follow-app-theme />
-      </Field>
-      {pending && state.pendingKey === 'followAppTheme' && <Spinner size="extra-tiny" label={APPEARANCE_PENDING[state.pending]}
-        className={s.appearancePending} data-appearance-pending={state.pending} />}
-      {message && <MessageBar intent={message.intent} layout="multiline" className={mergeClasses(s.notice, s.narrowBar)}
-        data-appearance-message={state.message}>
-        <MessageBarBody>
-          <MessageBarTitle>{message.title}</MessageBarTitle>
-          <div>{message.text}</div>
-        </MessageBarBody>
-        {message.retry && <MessageBarActions className={s.narrowBarActions}>
-          <Button appearance="primary" size="medium" disabledFocusable={pending} onClick={() => void retryPreferenceRead()}
-            data-appearance-retry>Retry</Button>
-        </MessageBarActions>}
-      </MessageBar>}
-      {state.confirmed && !state.hostSupplied && <MessageBar intent="info" layout="multiline" role="note"
-        aria-label="GitHub app theme not available" className={mergeClasses(s.notice, s.narrowBar)} data-appearance-note>
-        <MessageBarBody><div>{APPEARANCE_NO_HOST}</div></MessageBarBody>
-      </MessageBar>}
-      <p className={s.visuallyHidden} role="status" aria-live="polite" aria-atomic="true" data-appearance-status>{state.status}</p>
-      <p className={s.visuallyHidden} role="alert" aria-atomic="true" data-appearance-alert>{state.alert}</p>
+    tabIndex={shown && scrolls ? 0 : undefined} className="dude-about-panel" data-appearance-panel="">
+    {shown && <div className="dude-about-body">
+      {!previewShown && <div className="flex flex-wrap items-center gap-2 min-w-0">
+        <Button aria-haspopup={previewAsDialog ? 'dialog' : undefined}
+          onClick={event => onPreview?.(event.currentTarget)} data-appearance-jump="">Jump to preview</Button>
+        <span className="dude-eyebrow">Opens the actual-size preview in the context pane. It follows these choices.</span>
+      </div>}
+      {message && <Notice intent={message.intent} narrow title={message.title}
+        data-appearance-message={state.message}
+        actions={message.retry && <Button variant="default" disabled={Boolean(state.pending)} focusableWhenDisabled
+          onClick={() => void retryPreferenceRead()} data-appearance-retry="">Retry</Button>}>
+        <div>{message.text}</div>
+      </Notice>}
+      {group('followAppTheme', 'Appearance source', SOURCE_OPTIONS, { attribute: { 'data-follow-app-theme': '' } })}
+      {following && !state.hostSupplied && <Notice intent="info" narrow role="note"
+        aria-label="GitHub app theme not available" data-appearance-note="">
+        <div>{APPEARANCE_NO_HOST}</div>
+      </Notice>}
+      {group('theme', 'Theme', Object.entries(BAKED_THEMES).map(([value, theme]) => [value, theme.name, theme.description]), hostOwned)}
+      {group('mode', 'Mode', PREFERENCE_CHOICES.mode.values.map(value => [value, PREFERENCE_CHOICES.mode.word(value)]), hostOwned)}
+      {group('fontSource', 'Fonts', PREFERENCE_CHOICES.fontSource.values.map(value =>
+        [value, PREFERENCE_CHOICES.fontSource.word(value), FONT_HINTS[value]]), hostOwned)}
+      <details className="dude-property-section" data-appearance-fonts="">
+        <summary>Effective fonts</summary>
+        {following ? <p className="dude-prose">The GitHub app&apos;s fonts where it supplies them, otherwise your system faces.</p>
+          : <dl className="dude-font-report">
+            <dt>Requested text face</dt><dd>{faces(stacks.ui).slice(0, 3).join(', ')}…</dd>
+            <dt>Requested code face</dt><dd>{faces(stacks.mono).slice(0, 3).join(', ')}…</dd>
+            <dt>Effective</dt><dd>The first installed face in each list. The browser does not report which one it used, so Canvas does not claim one.</dd>
+          </dl>}
+      </details>
+      {group('textScale', 'Text size', PREFERENCE_CHOICES.textScale.values
+        .slice().sort((a, b) => a - b)
+        .map(value => [value, PREFERENCE_CHOICES.textScale.word(value)]), hostOwned)}
+      {group('density', 'Density', PREFERENCE_CHOICES.density.values.map(value =>
+        [value, PREFERENCE_CHOICES.density.word(value), DENSITY_HINTS[value]]))}
+      {ownPending && <Spinner size="xs" label={APPEARANCE_PENDING[state.pending]}
+        className="dude-appearance-pending" data-appearance-pending={state.pending} />}
+      <span className="dude-eyebrow">Appearance choices are saved for you on this computer and apply to every project. They create no
+        repository files. Windows contrast themes and forced colors replace these colors; words and shapes keep every state readable.</span>
+      <p className="dude-visually-hidden" role="status" aria-live="polite" aria-atomic="true" data-appearance-status="">{state.status}</p>
+      <p className="dude-visually-hidden" role="alert" aria-atomic="true" data-appearance-alert="">{state.alert}</p>
     </div>}
   </div>;
 }
 
 /**
- * Settings holds four local sections. Packs stays mounted while Accounts,
- * Appearance, or About is shown, so its view, selection, and pack action
+ * Settings holds four local sections. Packs stays mounted while Appearance,
+ * Accounts, or About is shown, so its view, selection, and pack action
  * survive a section switch; only its dialogs close, and they reopen on return
  * under the existing focus rules. The saved appearance choice lives outside
  * this workspace-keyed component, and Accounts shows the session's GitHub
@@ -760,9 +856,10 @@ function AppearancePanel({ id, labelledBy, shown }) {
  * list view is kept beside it, so a trip to Add/import and back keeps the
  * filters, page, and selection.
  */
-export function Settings({ data, active, section, onSection, sub, onSub, onPermission, onAboutRead, updates }) {
+export function Settings({ data, active, section, onSection, sub, onSub, onPermission, onAboutRead, updates, onPreview,
+  previewShown, previewAsDialog = false, heading: shellHeading }) {
   const { packs, packsLoading: loading, issues: { packs: issue } } = data;
-  const s = useCanvasStyles(), id = useId();
+  const id = useId();
   const packsShown = active && section === 'packs';
   const onSources = sub === 'sources';
   // The open list or Sources owns the one shared details pane and, for a list,
@@ -780,7 +877,10 @@ export function Settings({ data, active, section, onSection, sub, onSub, onPermi
   // The document the reader shows: { key, title, doc } for the details item that opened it.
   const [reading, setReading] = useState(null);
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 1099px)').matches);
-  const heading = useRef(null), results = useRef(null), panel = useRef(null), filter = useRef(null), detail = useRef(null);
+  // 089: the shell's top bar carries the Settings page heading when it passes one; the focus rules use it unchanged.
+  const ownHeading = useRef(null), heading = shellHeading ?? ownHeading;
+  const results = useRef(null), panel = useRef(null), filter = useRef(null), detail = useRef(null);
+  const viewWrap = useRef(null), toolbarRef = useRef(null);
   const closeButton = useRef(null), returnToRow = useRef(false), reveal = useRef(null), strip = useRef(null);
   const last = useRef({ list: null, sources: null });
   const actionSequence = useRef(0), actionReturn = useRef(null);
@@ -1133,8 +1233,8 @@ export function Settings({ data, active, section, onSection, sub, onSub, onPermi
     focusAccounts.current = false;
     document.getElementById(`${id}-section-accounts`)?.focus({ preventScroll: true });
   }, [section, id]);
-  const cellClass = columnId => columnId === 'name' ? mergeClasses(s.packNameCell, current.context === 'installed' && s.packNameCellTyped)
-    : columnId === 'type' ? s.packTypeCell : columnId === 'source' ? s.packSourceCell : s.packTagsCell;
+  const cellClass = columnId => columnId === 'name' ? cn('dude-pack-name-cell', current.context === 'installed' && 'dude-pack-name-cell-typed')
+    : columnId === 'type' ? 'dude-pack-type-cell' : 'dude-pack-source-cell';
   // The project read is its own coverage: while it is pending or failed the
   // packs stay listed and the notice says why Installed shows a known count.
   const projectPending = projectCoverage?.reason === 'read_pending';
@@ -1221,65 +1321,102 @@ export function Settings({ data, active, section, onSection, sub, onSub, onPermi
     setReading({ key: detailKey, title: pane.title, doc });
   };
 
-  return <div className={s.settings} data-settings>
-    <header className={s.settingsHeader}>
-      <h1 ref={heading} id={`${id}-heading`} className={s.title} tabIndex={-1}>Settings</h1>
-      <TabList className={s.settingsSections} aria-label="Settings sections" selectedValue={section} selectTabOnFocus
-        onTabSelect={(_, input) => { if (input.value !== section) onSection(input.value); }}>
-        {SECTIONS.map(([value, label, Icon]) => <Tab key={value} value={value} id={`${id}-section-${value}`}
-          icon={<Icon />} className={s.sectionTab} data-settings-section={value} aria-controls={`${id}-${value}`}>
-          {label}
-        </Tab>)}
-      </TabList>
+  const subItems = SUBS.map(([value]) => ({ value, label: viewLabel(value) }));
+  const displayTags = filters.tag && !tags.includes(filters.tag) ? [filters.tag, ...tags] : tags;
+  const tagItems = [{ value: '', label: 'All use cases' }, ...displayTags.map(tag => ({ value: tag, label: tag }))];
+  const sourceFilterItems = [{ value: '', label: 'All sources' }, ...options.map(([value, text]) => ({ value, label: text }))];
+  const columns = COLUMNS[current.context];
+
+  return <div className="dude-settings" data-settings="">
+    <header className="dude-settings-header">
+      {!shellHeading && <h1 ref={heading} id={`${id}-heading`} className="dude-title" tabIndex={-1}>Settings</h1>}
+      <Tabs value={section} onValueChange={value => { if (value && value !== section) onSection(value); }}
+        className="dude-settings-sections-wrap">
+        <TabsList activateOnFocus className="dude-settings-sections border-b-0" aria-label="Settings sections">
+          {SECTIONS.map(([value, label, Icon]) => <TabsTrigger key={value} value={value} id={`${id}-section-${value}`}
+            className="dude-section-tab" data-settings-section={value} aria-controls={`${id}-${value}`}>
+            <span data-slot="tab-icon" aria-hidden="true" className="inline-flex items-center"><Icon /></span>
+            <span>{label}</span>
+          </TabsTrigger>)}
+        </TabsList>
+      </Tabs>
     </header>
     <div role="tabpanel" id={`${id}-packs`} aria-labelledby={`${id}-section-packs`} hidden={section !== 'packs'}
-      className={mergeClasses(s.packLayout, detailKey && !narrow && listShown && s.packLayoutSelected)}>
-    <section className={s.packBrowser} aria-labelledby={`${id}-section-packs`}>
-      <div ref={strip} className={s.packStrip}>
-        <TabList className={s.packTabs} aria-label="Pack context" selectedValue={sub} selectTabOnFocus
-          onTabSelect={(_, input) => selectSub(input.value)}>
-          {SUBS.map(([value, label]) => value === 'import' || value === 'sources'
-            ? <Tab key={value} value={value} id={`${id}-${value}`} className={s.packTab} data-pack-context={value}
-              aria-controls={`${id}-${value}-panel`}>{label}</Tab>
-            : <Tab key={value} value={value} id={`${id}-${value}`}
-              className={s.packTab} data-pack-context={value} aria-controls={`${id}-results`}
-              aria-label={`${label} (${totals[value] ?? 'unknown'}${value === 'available' && catalogState === 'partial'
-                && totals.available !== null ? ' known' : ''})`}>
-              {label} <span className={s.packTabCount} data-pack-total={value}>{totals[value] ?? '?'}</span>
-            </Tab>)}
-        </TabList>
-        <Field className={s.packView} label="View" data-pack-view>
-          <Dropdown className={s.packFilter} inlinePopup value={viewLabel(sub)} selectedOptions={[sub]}
-            onOptionSelect={(_, input) => selectSub(input.optionValue)}>
-            {SUBS.map(([value]) => <Option key={value} value={value} text={viewLabel(value)}>{viewLabel(value)}</Option>)}
-          </Dropdown>
+      className={cn('dude-pack-layout', detailKey && !narrow && listShown && 'dude-pack-layout-selected')}>
+    <section className="dude-pack-browser" aria-labelledby={`${id}-section-packs`}>
+      <div ref={strip} className="dude-pack-strip">
+        <Tabs value={sub} onValueChange={value => value && selectSub(value)} className="dude-pack-tabs-wrap">
+          <TabsList activateOnFocus className="dude-pack-tabs border-b-0" aria-label="Pack context">
+            {SUBS.map(([value, label]) => value === 'import' || value === 'sources'
+              ? <TabsTrigger key={value} value={value} id={`${id}-${value}`} className="dude-pack-tab" data-pack-context={value}
+                aria-controls={`${id}-${value}-panel`}>{label}</TabsTrigger>
+              : <TabsTrigger key={value} value={value} id={`${id}-${value}`}
+                className="dude-pack-tab" data-pack-context={value} aria-controls={`${id}-results`}
+                aria-label={`${label} (${totals[value] ?? 'unknown'}${value === 'available' && catalogState === 'partial'
+                  && totals.available !== null ? ' known' : ''})`}>
+                <span>{label} <span className="dude-pack-tab-count" data-pack-total={value}>{totals[value] ?? '?'}</span></span>
+              </TabsTrigger>)}
+          </TabsList>
+        </Tabs>
+        <Field ref={viewWrap} className="dude-pack-view" data-pack-view="">
+          <FieldLabel id={`${id}-view-label`} htmlFor={`${id}-view-trigger`}>View</FieldLabel>
+          <Select items={subItems} value={sub} onValueChange={next => next && selectSub(next)}>
+            <SelectTrigger id={`${id}-view-trigger`} aria-labelledby={`${id}-view-label`} className="dude-pack-filter">
+              <SelectValue className="data-[placeholder]:text-foreground">{viewLabel(sub)}</SelectValue>
+            </SelectTrigger>
+            <SelectContent container={viewWrap}>
+              <SelectGroup>
+                {SUBS.map(([value]) => <SelectItem key={value} value={value} label={viewLabel(value)} data-option-value={value}>
+                  {viewLabel(value)}
+                </SelectItem>)}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         </Field>
       </div>
-      <div ref={panel} className={s.packPanel} role="tabpanel" id={`${id}-results`} hidden={sub === 'import' || onSources}
+      <div ref={panel} className="dude-pack-panel" role="tabpanel" id={`${id}-results`} hidden={sub === 'import' || onSources}
         aria-labelledby={`${id}-${current.context}`}>
-        <div className={s.packToolbar} data-pack-toolbar>
-          <Field className={mergeClasses(s.packFilterField, s.packFilterFirst)} label="Use case">
-            <Dropdown ref={filter} className={s.packFilter} inlinePopup
-              disabled={!catalogReadable} value={filters.tag || 'All use cases'} selectedOptions={[filters.tag]}
-              onOptionSelect={(_, input) => changeFilters({ tag: input.optionValue })}>
-              <Option value="" text="All use cases">All use cases</Option>
-              {tags.map(tag => <Option key={tag} value={tag} text={tag}>{tag}</Option>)}
-            </Dropdown>
+        <div ref={toolbarRef} className="dude-pack-toolbar" data-pack-toolbar="">
+          <Field className="dude-pack-filter-field dude-pack-filter-first" disabled={!catalogReadable || undefined}
+            data-disabled={!catalogReadable ? '' : undefined}>
+            <FieldLabel id={`${id}-tag-label`} htmlFor={`${id}-tag-trigger`}>Use case</FieldLabel>
+            <Select items={tagItems} value={filters.tag} disabled={!catalogReadable}
+              onValueChange={next => { if (catalogReadable) changeFilters({ tag: next ?? '' }); }}>
+              <SelectTrigger ref={filter} id={`${id}-tag-trigger`} aria-labelledby={`${id}-tag-label`} className="dude-pack-filter">
+                <SelectValue className="data-[placeholder]:text-foreground">{filters.tag || 'All use cases'}</SelectValue>
+              </SelectTrigger>
+              <SelectContent container={toolbarRef}>
+                <SelectGroup>
+                  <SelectItem value="" label="All use cases" data-option-value="">All use cases</SelectItem>
+                  {displayTags.map(tag => <SelectItem key={tag} value={tag} label={tag} data-option-value={tag}>{tag}</SelectItem>)}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
           </Field>
-          <Field className={s.packFilterField} label="Source">
-            <Dropdown className={s.packFilter} inlinePopup data-pack-source-filter
-              value={options.find(([value]) => value === filters.source)?.[1] ?? 'All sources'} selectedOptions={[filters.source]}
-              onOptionSelect={(_, input) => changeFilters({ source: input.optionValue })}>
-              <Option value="" text="All sources">All sources</Option>
-              {options.map(([value, text]) => <Option key={value} value={value} text={text}>{text}</Option>)}
-            </Dropdown>
+          <Field className="dude-pack-filter-field">
+            <FieldLabel id={`${id}-source-label`} htmlFor={`${id}-source-trigger`}>Source</FieldLabel>
+            <Select items={sourceFilterItems} value={filters.source}
+              onValueChange={next => changeFilters({ source: next ?? '' })}>
+              <SelectTrigger id={`${id}-source-trigger`} aria-labelledby={`${id}-source-label`} className="dude-pack-filter"
+                data-pack-source-filter="">
+                <SelectValue className="data-[placeholder]:text-foreground">
+                  {options.find(([value]) => value === filters.source)?.[1] ?? 'All sources'}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent container={toolbarRef}>
+                <SelectGroup>
+                  <SelectItem value="" label="All sources" data-option-value="">All sources</SelectItem>
+                  {options.map(([value, text]) => <SelectItem key={value} value={value} label={text} data-option-value={value}>{text}</SelectItem>)}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
           </Field>
-          <Button className={s.packClear} onClick={() => { changeFilters({ tag: '', source: '' }); filter.current?.focus(); }}>Clear</Button>
+          <Button className="dude-pack-clear" onClick={() => { changeFilters({ tag: '', source: '' }); filter.current?.focus(); }}>Clear</Button>
         </div>
-        <div ref={results} className={s.packScroll} data-pack-scroll aria-busy={loading}>
-          {(issue || !installedCurrent || !catalogCurrent) && <div className={s.packReadNotice} role="status" data-pack-coverage>
-            <Text weight="semibold">Installed: {coverage('installed')} · Catalog: {catalogText}</Text>
-            <Text>{issue || (loading ? 'Reading pack information. Retained records are for inspection only.'
+        <div ref={results} className="dude-pack-scroll" data-pack-scroll="" aria-busy={loading}>
+          {(issue || !installedCurrent || !catalogCurrent) && <div className="dude-pack-read-notice" role="status" data-pack-coverage="">
+            <span className="font-semibold">Installed: {coverage('installed')} · Catalog: {catalogText}</span>
+            <span>{issue || (loading ? 'Reading pack information. Retained records are for inspection only.'
               : catalogState === 'not_read' && installedCurrent
                 ? 'Nothing is read until you choose Reload packs, so use cases and Available are unknown.'
                 : catalogState === 'partial' && packs.sources?.state === 'unavailable'
@@ -1287,78 +1424,97 @@ export function Settings({ data, active, section, onSection, sub, onSub, onPermi
                   : catalogState === 'partial' ? 'Some sources could not be read. Packs from them are not listed.'
                     : catalogState === 'unavailable' && refusals.length ? refusals.join(' ')
                       : packs?.coverage.installed.message || packs?.coverage.catalog.message
-                        || 'Pack information is unavailable. Reload packs to try again.')}</Text>
+                        || 'Pack information is unavailable. Reload packs to try again.')}</span>
             {catalogState === 'partial' && !loading && sourceRows.filter(item => item.status === 'unavailable').map(item =>
-              <Text key={item.key} data-pack-source-failure>{sourceLabel(item)}: {sourceStatus(item).text}</Text>)}
-            {catalogState === 'partial' && !loading && refusals.map(text => <Text key={text} data-pack-refusal>{text}</Text>)}
-            {catalogState === 'partial' && !loading && <Text>Packs from unavailable sources are not listed. Counts are known counts,
-              not totals, and an empty result is not a confirmed empty list.</Text>}
-            {!catalogReadable && catalogState !== 'not_read' && <Text>Use-case filtering and Available need a current catalog.
-              {lists.installed.rows.some(row => row.pack) && ' Recorded installed files and source remain inspectable.'}</Text>}
+              <span key={item.key} data-pack-source-failure="">{sourceLabel(item)}: {sourceStatus(item).text}</span>)}
+            {catalogState === 'partial' && !loading && refusals.map(text => <span key={text} data-pack-refusal="">{text}</span>)}
+            {catalogState === 'partial' && !loading && <span>Packs from unavailable sources are not listed. Counts are known counts,
+              not totals, and an empty result is not a confirmed empty list.</span>}
+            {!catalogReadable && catalogState !== 'not_read' && <span>Use-case filtering and Available need a current catalog.
+              {lists.installed.rows.some(row => row.pack) && ' Recorded installed files and source remain inspectable.'}</span>}
           </div>}
-          {current.context === 'installed' && shown && !projectCurrent && <div className={s.packReadNotice} role="status" data-pack-project-coverage>
-            <Text weight="semibold">{projectPending ? 'Reading Installed...'
-              : `Project agents and skills: ${projectCoverage?.state || 'unavailable'}`}</Text>
-            <Text>{projectPending
+          {current.context === 'installed' && shown && !projectCurrent && <div className="dude-pack-read-notice" role="status" data-pack-project-coverage="">
+            <span className="font-semibold">{projectPending ? 'Reading Installed...'
+              : `Project agents and skills: ${projectCoverage?.state || 'unavailable'}`}</span>
+            <span>{projectPending
               ? `Project agents and skills are being read again. Counts show ? until the read finishes.${packs?.project?.items?.length
                 ? ' Rows from the last read stay for inspection only.' : ''}`
-              : projectCoverage?.message || 'Project agents and skills could not be read.'}</Text>
-            {!projectPending && <Text>{installedCurrent ? 'Installed packs are listed and unchanged. ' : ''}Counts are known
-              counts, not totals, and this is not a confirmed empty list of project agents and skills.</Text>}
+              : projectCoverage?.message || 'Project agents and skills could not be read.'}</span>
+            {!projectPending && <span>{installedCurrent ? 'Installed packs are listed and unchanged. ' : ''}Counts are known
+              counts, not totals, and this is not a confirmed empty list of project agents and skills.</span>}
           </div>}
-          {partialTags && <p className={s.packReadNotice} data-pack-tag-coverage>
+          {partialTags && <p className="dude-pack-read-notice" data-pack-tag-coverage="">
             Incomplete tag coverage: {unknownTags} installed {unknownTags === 1 ? 'pack has' : 'packs have'} unavailable use cases.
             {' '}Only known matches are shown; All use cases includes them.
           </p>}
-          {visible.length ? <DataGrid items={visible} columns={COLUMNS[current.context]} getRowId={row => row.key}
-            focusMode="composite" aria-label={current.context === 'installed' ? 'Installed' : 'Available packs'}>
-            <DataGridHeader className={s.packTableHeader}><DataGridRow>
-              {({ columnId, renderHeaderCell }) => <DataGridHeaderCell focusMode="none"
-                className={mergeClasses(s.packCell, cellClass(columnId))}>{renderHeaderCell()}</DataGridHeaderCell>}
-            </DataGridRow></DataGridHeader>
-            <DataGridBody>{({ item, rowId }) => <DataGridRow key={rowId} data-pack-row={item.key}
-              aria-label={rowLabel(item, current.context)} aria-selected={selected?.key === item.key}
-              className={mergeClasses(s.packRow, selected?.key === item.key && s.workSelected)}
-              onClick={() => setView(previous => ({ ...previous, selected: item.key }))}
-              onKeyDown={event => {
-                if (event.key !== 'Enter' || event.target !== event.currentTarget) return;
-                event.preventDefault(); setView(previous => ({ ...previous, selected: item.key }));
-              }}>
-              {({ columnId, renderCell }) => <DataGridCell focusMode="none"
-                className={mergeClasses(s.packCell, cellClass(columnId))}>
-                {renderCell(item)}
-              </DataGridCell>}
-            </DataGridRow>}</DataGridBody>
-          </DataGrid> : <div className={s.empty} data-pack-empty>
+          {visible.length ? <div role="grid" aria-label={current.context === 'installed' ? 'Installed' : 'Available packs'} className="min-w-0">
+            <div role="rowgroup" className="dude-pack-table-header">
+              <div role="row">
+                {columns.map(col => <div key={col.columnId} role="columnheader"
+                  className={cn('dude-pack-cell', cellClass(col.columnId))}>
+                  {col.header}
+                </div>)}
+              </div>
+            </div>
+            <div role="rowgroup">
+              {visible.map((item, rowIndex) => <div key={item.key} role="row" tabIndex={0} data-pack-row={item.key}
+                aria-label={rowLabel(item, current.context)} aria-selected={selected?.key === item.key}
+                className={cn('dude-pack-row', selected?.key === item.key && 'dude-work-selected')}
+                onClick={() => setView(previous => ({ ...previous, selected: item.key }))}
+                onKeyDown={event => {
+                  if (event.target !== event.currentTarget) return;
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    setView(previous => ({ ...previous, selected: item.key }));
+                  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+                    event.preventDefault();
+                    const all = [...event.currentTarget.parentElement.querySelectorAll('[role="row"]')];
+                    const next = event.key === 'Home' ? 0 : event.key === 'End' ? all.length - 1
+                      : Math.max(0, Math.min(all.length - 1, rowIndex + (event.key === 'ArrowDown' ? 1 : -1)));
+                    all[next]?.focus();
+                  }
+                }}>
+                {columns.map(col => <div key={col.columnId} role="gridcell"
+                  className={cn('dude-pack-cell', cellClass(col.columnId))}>
+                  {col.renderCell(item)}
+                </div>)}
+              </div>)}
+            </div>
+          </div> : <div className="dude-empty" data-pack-empty="">
             {current.context === 'available' && catalogState === 'not_read' && !loading ? <>
-              <Text weight="semibold">Catalog not read yet</Text>
-              <Text>Available packs come from your sources, so this list is empty and its count is unknown until they are read.</Text>
-              {upstream && <Text>{upstreamNote(upstream)}</Text>}
-              <Button appearance="primary" icon={<ArrowClockwiseRegular />} data-pack-reload onClick={() => data.reloadPacks()}>Reload packs</Button>
+              <span className="font-semibold">Catalog not read yet</span>
+              <span>Available packs come from your sources, so this list is empty and its count is unknown until they are read.</span>
+              {upstream && <span>{upstreamNote(upstream)}</span>}
+              <Button variant="default" className="self-start" data-pack-reload="" onClick={() => data.reloadPacks()}>
+                <RefreshCw data-icon="inline-start" aria-hidden="true" />
+                Reload packs
+              </Button>
             </> : <>
-              <Text weight="semibold">{!shown ? `${contextLabel} ${loading ? 'loading' : 'unavailable'}`
+              <span className="font-semibold">{!shown ? `${contextLabel} ${loading ? 'loading' : 'unavailable'}`
                 : filtered && partialCatalog ? 'No known matching packs'
-                  : filtered ? 'No matching packs' : current.context === 'installed' ? 'No installed packs' : 'No available packs'}</Text>
-              <Text>{!shown ? 'This is not a confirmed empty list.'
+                  : filtered ? 'No matching packs' : current.context === 'installed' ? 'No installed packs' : 'No available packs'}</span>
+              <span>{!shown ? 'This is not a confirmed empty list.'
                 : filtered && partialCatalog ? (filters.source && sourcesByKey.get(filters.source)?.status === 'unavailable'
                   ? `${sourceLabel(sourcesByKey.get(filters.source))}: ${sourceStatus(sourcesByKey.get(filters.source)).text.replace(/[.\s]+$/, '')}. Its packs are not listed, so this is not a confirmed empty list.`
                   : 'This is not a confirmed empty list: some sources could not be read. Clear the filters to see every known pack in this context.')
                   : filtered ? `${localWins ? `${LOCAL_WINS} ` : ''}Clear the filters to see all packs in this context.`
-                    : current.context === 'installed' ? 'The installed profile contains no packs.' : 'No catalog packs are outside installed membership.'}</Text>
+                    : current.context === 'installed' ? 'The installed profile contains no packs.' : 'No catalog packs are outside installed membership.'}</span>
             </>}
           </div>}
         </div>
-        <div className={s.packPager} data-pack-pager>
-          <Button className={s.packPageButton} icon={<ChevronLeftRegular />} aria-label="Previous pack page"
+        <div className="dude-pack-pager" data-pack-pager="">
+          <Button className="dude-pack-page-button" aria-label="Previous pack page"
             disabled={!shown || page <= 1} onClick={() => changePage(page - 1)}>
-            <span className={s.packPageLabel}>Previous</span>
+            <ChevronLeft data-icon="inline-start" aria-hidden="true" />
+            <span className="dude-pack-page-label">Previous</span>
           </Button>
-          <div className={s.packMetrics} role="status" aria-live="polite" aria-atomic="true">
-            <span data-pack-count>{count}</span><span data-pack-page>{pageLabel}</span>
+          <div className="dude-pack-metrics" role="status" aria-live="polite" aria-atomic="true">
+            <span data-pack-count="">{count}</span><span data-pack-page="">{pageLabel}</span>
           </div>
-          <Button className={s.packPageButton} icon={<ChevronRightRegular />} iconPosition="after" aria-label="Next pack page"
+          <Button className="dude-pack-page-button" aria-label="Next pack page"
             disabled={!shown || page >= pages} onClick={() => changePage(page + 1)}>
-            <span className={s.packPageLabel}>Next</span>
+            <span className="dude-pack-page-label">Next</span>
+            <ChevronRight data-icon="inline-end" aria-hidden="true" />
           </Button>
         </div>
       </div>
@@ -1369,7 +1525,7 @@ export function Settings({ data, active, section, onSection, sub, onSub, onPermi
         note={sourceNote} onNote={setSourceNote} onAdded={sourceAdded} noteRef={noteRef} scrollRef={sourcesScroll}
         headingRef={sourcesHeading} addRef={addSource} onAccounts={openAccounts} />
     </section>
-    <dialog ref={detail} className={s.packDetail} aria-labelledby={`${id}-detail-heading`}
+    <dialog ref={detail} className="dude-pack-detail" aria-labelledby={`${id}-detail-heading`}
       aria-modal={detailKey && narrow ? true : undefined} data-pack-detail={detailKey}
       onCancel={event => { event.preventDefault(); close(); }}
       onClick={event => {
@@ -1383,77 +1539,81 @@ export function Settings({ data, active, section, onSection, sub, onSub, onPermi
         if (narrow) trapTab(event, detail.current);
       }}>
       {pane && <>
-        <header className={s.packDetailHeader}>
-          <div className={s.grow}><Text className={s.eyebrow}>{pane.eyebrow}</Text>
-            <h2 id={`${id}-detail-heading`} className={s.subheading}>{pane.title}</h2></div>
-          <Button ref={closeButton} appearance="subtle" icon={<DismissRegular />} aria-label={pane.closeLabel} onClick={close} />
+        <header className="dude-pack-detail-header">
+          <div className="flex-1 min-w-0"><span className="dude-eyebrow">{pane.eyebrow}</span>
+            <h2 id={`${id}-detail-heading`} className="dude-subheading">{pane.title}</h2></div>
+          <Button ref={closeButton} variant="subtle" size="icon-sm" aria-label={pane.closeLabel} onClick={close}>
+            <X aria-hidden="true" />
+          </Button>
         </header>
-        <div className={s.packDetailBody} tabIndex={0} role="region" data-pack-detail-body aria-label={pane.bodyLabel}>
+        <div className="dude-pack-detail-body" tabIndex={0} role="region" data-pack-detail-body="" aria-label={pane.bodyLabel}>
           {onSources ? <SourceBody item={selectedSource} sources={packs?.sources} shown={lists.available.shown} uses={usesOf(selectedSource)}
             reason={sourceWriteReason(data, packs, loading)} onShow={showPacks} onRemove={askRemove} removeRef={removeRef} reasonRef={reasonRef} />
             : selected.project ? <ProjectBody row={selected} coverage={projectCoverage} onRead={readDocument} /> : <>
-          {(!installedCurrent || !(catalogReadable || catalogState === 'not_read')) && <Text className={s.packReadNotice}>
+          {(!installedCurrent || !(catalogReadable || catalogState === 'not_read')) && <span className="dude-pack-read-notice">
             Installed: {coverage('installed')} · Catalog: {catalogText}. Retained facts are for inspection only.
-          </Text>}
-          <p className={s.prose} data-pack-description>{selected.pack.description === null
+          </span>}
+          <p className="dude-prose" data-pack-description="">{selected.pack.description === null
             ? catalogState === 'not_read' ? 'Description not read. Choose Reload packs to read catalogs.'
               : 'Description unavailable; no readable catalog record.'
             : selected.pack.description || 'No description declared.'}</p>
-          <div className={s.tight}>
-            <div className={s.actions} data-pack-actions>
+          <div className="flex flex-col gap-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 pt-2" data-pack-actions="">
               {actions.map(operation => <Button key={operation} data-pack-operation={operation} aria-haspopup="dialog"
-                appearance={operation === 'install' ? 'primary' : 'secondary'}
+                variant={operation === 'install' ? 'default' : 'secondary'}
                 disabled={Boolean(actionReasons[operation])} aria-describedby={actionWhy ? `${id}-action-reason` : undefined}
                 onClick={event => openAction(operation, event.currentTarget)}>{OPERATIONS[operation]}</Button>)}
             </div>
-            {actionWhy && <Text id={`${id}-action-reason`} className={s.eyebrow} data-pack-action-why>{actionWhy}</Text>}
+            {actionWhy && <span id={`${id}-action-reason`} className="dude-eyebrow" data-pack-action-why="">{actionWhy}</span>}
           </div>
-          <dl className={s.packMetadata}>
+          <dl className="dude-pack-metadata">
             <dt>Use cases</dt><dd>{selected.tags}</dd>
-            <dt>Source</dt><dd data-pack-source>{selected.label}</dd>
+            <dt>Source</dt><dd data-pack-source="">{selected.label}</dd>
             {!selected.pack.installed && sourcesByKey.has(selected.pack.sourceKey) && <>
               <dt>Location</dt>
-              <dd className={s.code} data-pack-origin>{whereOf(sourcesByKey.get(selected.pack.sourceKey))}</dd>
+              <dd className="dude-code" data-pack-origin="">{whereOf(sourcesByKey.get(selected.pack.sourceKey))}</dd>
               {sourcesByKey.get(selected.pack.sourceKey).type === 'remote' && <>
-                <dt>Tracked ref</dt><dd className={s.code}>{sourcesByKey.get(selected.pack.sourceKey).ref}</dd></>}
+                <dt>Tracked ref</dt><dd className="dude-code">{sourcesByKey.get(selected.pack.sourceKey).ref}</dd></>}
             </>}
             <dt>Declared tools</dt><dd>Not acquired in this snapshot.</dd>
           </dl>
           <DetailsSection documents={packDocuments(selected.pack, catalogState)}
             note={selected.pack.fromGitHub ? DETAILS_GITHUB_NOTE : null} onRead={readDocument} />
           {selected.pack.installed ? <>
-            <h3 className={s.packMetadataHeading}>Recorded installed source</h3>
+            <h3 className="dude-pack-metadata-heading">Recorded installed source</h3>
             <RecordedSource source={selected.pack.source} />
-            <p className={s.prose} data-pack-source-explanation>{sourceExplanation(selected, packs, sourcesByKey)}</p>
-            <details open className={s.packFiles}>
+            <p className="dude-prose" data-pack-source-explanation="">{sourceExplanation(selected, packs, sourcesByKey)}</p>
+            <details open className="dude-pack-files">
               <summary>Recorded files ({selected.pack.files?.length ?? 'unknown'})</summary>
               {selected.pack.files ? selected.pack.files.length ? <ul>{selected.pack.files.map(file =>
-                <li key={file}><code className={s.code}>{file}</code></li>)}</ul> : <Text>No files recorded.</Text>
-                : <Text>Recorded files unavailable.</Text>}
+                <li key={file}><code className="dude-code">{file}</code></li>)}</ul> : <span>No files recorded.</span>
+                : <span>Recorded files unavailable.</span>}
             </details>
-            <Text className={s.eyebrow}>Membership and files: .dude/metadata/profile.md. Recorded source does not verify installed bytes.</Text>
-          </> : <div className={s.tight}><h3 className={s.packMetadataHeading}>Projected files</h3>
-            <Text>Not acquired in this snapshot.</Text></div>}
+            <span className="dude-eyebrow">Membership and files: .dude/metadata/profile.md. Recorded source does not verify installed bytes.</span>
+          </> : <div className="flex flex-col gap-1 min-w-0"><h3 className="dude-pack-metadata-heading">Projected files</h3>
+            <span>Not acquired in this snapshot.</span></div>}
           </>}
         </div>
-        <footer className={s.packDetailFooter}><Button onClick={close}>Back to results</Button></footer>
+        <footer className="dude-pack-detail-footer"><Button onClick={close}>Back to results</Button></footer>
       </>}
     </dialog>
     <PackActionDialog action={action} shown={listShown && !onSources} data={data} showKey={actionShowKey}
       showReason={loading ? SHOW_REASONS.pending : SHOW_REASONS.absent} onClose={closeAction} onShow={showActionPack} />
-    <dialog ref={reader} className={mergeClasses(s.packDialog, s.packReader)} aria-labelledby={`${id}-reader-heading`}
-      data-pack-reader onCancel={event => { event.preventDefault(); closeReader(); }}
+    <dialog ref={reader} className="dude-pack-dialog dude-pack-reader" aria-labelledby={`${id}-reader-heading`}
+      data-pack-reader="" onCancel={event => { event.preventDefault(); closeReader(); }}
       onKeyDown={event => {
         if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeReader(); }
         else trapTab(event, reader.current);
       }}>
       {reading && <>
-        <header className={s.packDetailHeader}>
-          <div className={s.grow}><Text block className={s.eyebrow}>{reading.title} details</Text>
-            <h2 id={`${id}-reader-heading`} className={s.subheading}>{reading.doc.path}</h2></div>
-          <Button appearance="subtle" icon={<DismissRegular />} aria-label="Close details" onClick={closeReader} />
+        <header className="dude-pack-detail-header">
+          <div className="flex-1 min-w-0"><span className="dude-eyebrow block">{reading.title} details</span>
+            <h2 id={`${id}-reader-heading`} className="dude-subheading">{reading.doc.path}</h2></div>
+          <Button variant="subtle" size="icon-sm" aria-label="Close details" onClick={closeReader}>
+            <X aria-hidden="true" />
+          </Button>
         </header>
-        <div ref={readerBody} className={s.packDetailBody} tabIndex={0} role="region" aria-labelledby={`${id}-reader-heading`}>
+        <div ref={readerBody} className="dude-pack-detail-body" tabIndex={0} role="region" aria-labelledby={`${id}-reader-heading`}>
           <Markdown text={reading.doc.text} />
         </div>
       </>}
@@ -1462,7 +1622,8 @@ export function Settings({ data, active, section, onSection, sub, onSub, onPermi
       onConfirm={confirmRemove} onClose={closeRemoval} onReload={() => { data.reloadPacks(); closeRemoval(); }} />
     </div>
     <AccountsPanel id={`${id}-accounts`} labelledBy={`${id}-section-accounts`} shown={active && section === 'accounts'} data={data} />
-    <AppearancePanel id={`${id}-appearance`} labelledBy={`${id}-section-appearance`} shown={active && section === 'appearance'} />
+    <AppearancePanel id={`${id}-appearance`} labelledBy={`${id}-section-appearance`} shown={active && section === 'appearance'}
+      onPreview={onPreview} previewShown={previewShown} previewAsDialog={previewAsDialog} />
     <AboutPanel id={`${id}-about`} labelledBy={`${id}-section-about`} shown={active && section === 'about'}
       readAbout={data.readAbout} onRead={onAboutRead} updates={updates} />
   </div>;

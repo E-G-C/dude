@@ -1,65 +1,83 @@
-import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
-import { webDarkTheme, webLightTheme } from '@fluentui/react-components';
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 
 const DARK_APPEARANCE_QUERY = '(prefers-color-scheme: dark)';
 
-function accessibleInteractiveTheme(theme) {
-  return Object.freeze({
-    ...theme,
-    colorNeutralStroke1: theme.colorNeutralStrokeAccessible,
-    colorNeutralStroke1Hover: theme.colorNeutralStrokeAccessibleHover,
-    colorNeutralStroke1Pressed: theme.colorNeutralStrokeAccessiblePressed,
-    colorNeutralStroke1Selected: theme.colorNeutralStrokeAccessibleSelected,
-  });
-}
-
-export const lightTheme = accessibleInteractiveTheme(webLightTheme);
-export const darkTheme = accessibleInteractiveTheme(webDarkTheme);
-
 /* ------------------------------------------------------------------ The saved choices */
 
-// The Canvas preference document holds two choices for this user on this
-// computer: whether Canvas follows the GitHub app theme (085), and whether Dude
-// checks for updates when a session starts (072). The server reads the first
-// while serving the page, so the first render already uses it; Canvas reads the
-// whole document once it starts. Both live here, outside every workspace-keyed
-// component, so neither a root change nor Settings leaving and returning resets
-// them. Each confirmed value is always the last one a read or save confirmed,
-// never an unconfirmed write. A switch saves only its own choice, and the
-// server keeps the other. While the document cannot be read, neither switch
-// saves, since a save could not keep the other choice: both wait until a read
-// succeeds, through Retry or a later reread.
+// The Canvas preference document holds seven choices for this user on this
+// computer: whether Canvas follows the GitHub app theme (085), whether Dude
+// checks for updates when a session starts (072), and the Canvas theme, mode,
+// density, text size, and font source (089). The server reads them while
+// serving the page, so the first render already uses them; Canvas reads the
+// whole document again once it starts. They live here, outside every
+// workspace-keyed component, so neither a root change nor Settings leaving and
+// returning resets them. Each confirmed value is always the last one a read or
+// save confirmed, never an unconfirmed write. A control saves only its own
+// choice, and the server keeps the others. While the document cannot be read,
+// nothing saves, since a save could not keep the other choices: every control
+// waits until a read succeeds, through Retry or a later reread.
 const PREFERENCE_ROUTE = '/api/canvas-preferences';
 const READ_ERROR = 'preference_unreadable';
 const FOLLOW = 'followAppTheme', UPDATE_CHECK = 'checkForUpdatesOnSessionStart';
-const DOCUMENT_KEYS = [UPDATE_CHECK, FOLLOW].join();
-const UNREAD = Object.freeze(['read-failed', 'read-failed-later']);
-// Each switch: its name, the confirmed value it shows, and the store keys of its own words.
-const SWITCHES = Object.freeze({
-  [FOLLOW]: Object.freeze({ name: 'Follow GitHub app theme', value: 'confirmed', message: 'message', status: 'status', alert: 'alert' }),
-  [UPDATE_CHECK]: Object.freeze({ name: 'Check for updates when a session starts', value: 'updateCheck',
-    message: 'updateMessage', status: 'updateStatus', alert: 'updateAlert' }),
-});
 const onOff = value => (value ? 'on' : 'off');
+export const THEME_NAMES = Object.freeze({ clearline: 'Clearline', dude: 'Dude', strata: 'Strata' });
+const MODE_NAMES = Object.freeze({ light: 'Light', dark: 'Dark', system: 'Match system' });
+const choice = (name, values, word, panel = 'appearance') => Object.freeze({ name, values: Object.freeze(values), word, panel });
+/**
+ * Each saved choice, in the server's key order: its plain name, its allowed
+ * values (the first is the default), the words for a value, and the panel whose
+ * status, alert, and message it uses.
+ */
+export const PREFERENCE_CHOICES = Object.freeze({
+  [FOLLOW]: choice('Follow GitHub app theme', [false, true], onOff),
+  [UPDATE_CHECK]: choice('Check for updates when a session starts', [true, false], onOff, 'update'),
+  theme: choice('Theme', ['clearline', 'dude', 'strata'], value => THEME_NAMES[value]),
+  mode: choice('Mode', ['light', 'dark', 'system'], value => MODE_NAMES[value]),
+  density: choice('Density', ['comfortable', 'compact'], value => (value === 'compact' ? 'Compact' : 'Comfortable')),
+  textScale: choice('Text size', [14, 13, 15, 16], value => `${value} px`),
+  fontSource: choice('Fonts', ['system', 'theme'], value => (value === 'theme' ? 'Theme fonts' : 'System / host fonts')),
+});
+const KEYS = Object.keys(PREFERENCE_CHOICES);
+const DOCUMENT_KEYS = [...KEYS].sort().join();
+export const DEFAULT_PREFERENCES = Object.freeze(Object.fromEntries(KEYS.map(key => [key, PREFERENCE_CHOICES[key].values[0]])));
+// The store keys of each panel's own words.
+const PANELS = Object.freeze({
+  appearance: Object.freeze({ message: 'message', status: 'status', alert: 'alert' }),
+  update: Object.freeze({ message: 'updateMessage', status: 'updateStatus', alert: 'updateAlert' }),
+});
+const UNREAD = Object.freeze(['read-failed', 'read-failed-later']);
+const valid = (key, value) => Boolean(PREFERENCE_CHOICES[key]?.values.includes(value));
+/** Exactly the seven choices, each an allowed value: a complete document, or false. */
+const isDocument = value => Boolean(value && typeof value === 'object' && !Array.isArray(value)
+  && Object.keys(value).sort().join() === DOCUMENT_KEYS && KEYS.every(key => valid(key, value[key])));
 
 function bootstrapChoice() {
   try {
     const value = JSON.parse(document.getElementById('dude-canvas-bootstrap')?.textContent ?? 'null');
-    if (value && typeof value === 'object' && !Array.isArray(value)
-      && Object.keys(value).sort().join() === 'followAppTheme,preferenceError'
-      && typeof value.followAppTheme === 'boolean' && [null, READ_ERROR].includes(value.preferenceError)) return value;
+    if (value && typeof value === 'object' && !Array.isArray(value) && [null, READ_ERROR].includes(value.preferenceError)) {
+      const { preferenceError, ...choices } = value;
+      if (isDocument(choices)) return { choices, complete: true, preferenceError };
+      // The page's own unfilled slot carries 085's single choice; the rest wait for the first read.
+      if (Object.keys(choices).join() === FOLLOW && typeof choices[FOLLOW] === 'boolean') {
+        return { choices: { ...DEFAULT_PREFERENCES, [FOLLOW]: choices[FOLLOW] }, complete: false, preferenceError };
+      }
+    }
   } catch { /* An unreadable slot is a failed read, below. */ }
-  return { followAppTheme: false, preferenceError: READ_ERROR };
+  return { choices: DEFAULT_PREFERENCES, complete: false, preferenceError: READ_ERROR };
 }
 
-// `known` says a read or save confirmed the appearance choice; `updateCheck` is
-// null until one confirms that choice. `pending` is the read or save in flight,
-// and `pendingKey` the switch it belongs to: its save, or Retry in its panel.
+// `choices` holds the confirmed appearance (Clearline light defaults until a
+// read confirms one); `known` says a read or save confirmed it, and `confirmed`
+// is its Follow GitHub app theme choice. `updateCheck` is null until a read
+// confirms that choice. `pending` is the read or save in flight, and
+// `pendingKey` the choice it belongs to: its save, or Retry in its panel.
 let preference = (() => {
-  const { followAppTheme, preferenceError } = bootstrapChoice();
+  const { choices, complete, preferenceError } = bootstrapChoice();
   const unread = preferenceError !== null;
+  const shown = Object.freeze({ ...(unread ? DEFAULT_PREFERENCES : choices) });
   return Object.freeze({
-    confirmed: !unread && followAppTheme, known: !unread, updateCheck: null, readable: !unread,
+    choices: shown, confirmed: !unread && shown[FOLLOW], known: !unread,
+    updateCheck: !unread && complete ? shown[UPDATE_CHECK] : null, readable: !unread,
     pending: null, pendingKey: null, message: unread ? 'read-failed' : null, updateMessage: unread ? 'read-failed' : null,
     status: '', alert: '', updateStatus: '', updateAlert: '', focusSwitch: 0, focusKey: null,
   });
@@ -88,86 +106,90 @@ async function preferenceRequest(patch) {
   try { value = await response.json(); } catch { /* Answered without a readable body. */ }
   return { status: response.status, value };
 }
-/** The complete saved document of a 200 answer, or null: exactly both choices, each a boolean. */
-const confirmedDocument = answer => {
-  const value = answer?.status === 200 ? answer.value : null;
-  return value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join() === DOCUMENT_KEYS
-    && typeof value[FOLLOW] === 'boolean' && typeof value[UPDATE_CHECK] === 'boolean' ? value : null;
-};
+/** The complete saved document of a 200 answer, or null: exactly the seven choices, each an allowed value. */
+const confirmedDocument = answer => (answer?.status === 200 && isDocument(answer.value) ? answer.value : null);
 async function readDocument() {
   try { return confirmedDocument(await preferenceRequest()); } catch { return null; }
 }
-/** What a confirmed document establishes: both choices, and a readable document. */
-const confirmedFrom = saved => ({ confirmed: saved[FOLLOW], updateCheck: saved[UPDATE_CHECK], known: true, readable: true });
-/** An unread document: no saving, and each switch's warning, the first-open kind until its choice was confirmed. */
+/** What a confirmed document establishes: every choice, and a readable document. */
+const confirmedFrom = saved => ({ choices: Object.freeze(Object.fromEntries(KEYS.map(key => [key, saved[key]]))),
+  confirmed: saved[FOLLOW], updateCheck: saved[UPDATE_CHECK], known: true, readable: true });
+/** An unread document: no saving, and each panel's warning, the first-open kind until its choices were confirmed. */
 const unreadState = () => ({ readable: false, message: preference.known ? 'read-failed-later' : 'read-failed',
   updateMessage: preference.updateCheck === null ? 'read-failed' : 'read-failed-later' });
+/** The confirmed value a control shows, or null while it is unknown. */
+const confirmedValue = key => (key === UPDATE_CHECK ? preference.updateCheck : preference.known ? preference.choices[key] : null);
+const said = (key, value) => `${PREFERENCE_CHOICES[key].name} is ${PREFERENCE_CHOICES[key].word(value)}`;
 
 /**
- * One switch action saves the opposite of that switch's confirmed choice. The
- * look or the choice changes only after the save is confirmed. A refused or
- * failed save keeps the confirmed choice; a lost answer is settled by reading
- * the choice again, never by sending the save again. While the document is
- * unread, nothing is sent.
+ * Save one choice (089): a single-key patch, `{ [key]: value }`. The look or
+ * the choice changes only after the save is confirmed. One save runs at a
+ * time; a refused or failed save keeps the confirmed choice; a lost answer is
+ * settled by reading the choices again, never by sending the save again. While
+ * the document is unread, or the value is already the confirmed one, nothing
+ * is sent. Outcomes are announced in the choice's panel status or alert.
  */
-async function saveChoice(key) {
-  const own = SWITCHES[key];
-  if (preference.pending || !preference.readable || preference[own.value] === null) return;
-  const turn = ++preferenceTurn, target = !preference[own.value];
+export async function setPreferenceChoice(key, value) {
+  const own = PREFERENCE_CHOICES[key];
+  if (!own || !valid(key, value) || preference.pending || !preference.readable) return;
+  const was = confirmedValue(key);
+  if (was === null || was === value) return;
+  const words = PANELS[own.panel];
+  const turn = ++preferenceTurn;
   const settled = { pending: null, pendingKey: null };
-  setPreference({ pending: 'saving', pendingKey: key, [own.message]: null, [own.status]: 'Saving.', [own.alert]: '' });
+  setPreference({ pending: 'saving', pendingKey: key, [words.message]: null, [words.status]: 'Saving.', [words.alert]: '' });
   let answer = null;
-  try { answer = await preferenceRequest({ [key]: target }); } catch { /* The answer was lost. */ }
+  try { answer = await preferenceRequest({ [key]: value }); } catch { /* The answer was lost. */ }
   if (turn !== preferenceTurn) return;
   const saved = confirmedDocument(answer);
-  if (saved?.[key] === target) {
-    setPreference({ ...confirmedFrom(saved), ...settled, [own.status]: `Saved. ${own.name} is ${onOff(target)}.` });
+  if (saved?.[key] === value) {
+    setPreference({ ...confirmedFrom(saved), ...settled, [words.status]: `Saved. ${said(key, value)}.` });
     return;
   }
-  // The stored document cannot be read: nothing was saved, and neither switch saves until a read succeeds.
+  // The stored document cannot be read: nothing was saved, and nothing saves until a read succeeds.
   if (answer?.status === 503 && answer.value?.error === READ_ERROR) {
-    setPreference({ ...unreadState(), ...settled, [own.status]: '',
-      [own.alert]: `Not saved. ${own.name} is still ${onOff(preference[own.value])}.` });
+    setPreference({ ...unreadState(), ...settled, [words.status]: '', [words.alert]: `Not saved. ${own.name} is still ${own.word(was)}.` });
     return;
   }
   // The server answered that nothing was saved: a refusal, or a write it could not make.
   if (answer && (answer.status === 500 && answer.value?.error === 'preference_write_failed'
     || (answer.status >= 400 && answer.status < 500))) {
-    setPreference({ ...settled, [own.message]: 'save-failed', [own.status]: '',
-      [own.alert]: `Not saved. ${own.name} is still ${onOff(preference[own.value])}.` });
+    setPreference({ ...settled, [words.message]: 'save-failed', [words.status]: '',
+      [words.alert]: `Not saved. ${own.name} is still ${own.word(was)}.` });
     return;
   }
-  setPreference({ pending: 'checking', [own.status]: 'Checking whether it was saved.' });
+  setPreference({ pending: 'checking', [words.status]: 'Checking whether it was saved.' });
   const reread = await readDocument();
   if (turn !== preferenceTurn) return;
-  if (reread?.[key] === target) {
-    setPreference({ ...confirmedFrom(reread), ...settled, [own.status]: `Saved. ${own.name} is ${onOff(target)}.` });
+  if (reread?.[key] === value) {
+    setPreference({ ...confirmedFrom(reread), ...settled, [words.status]: `Saved. ${said(key, value)}.` });
   } else if (!reread) {
-    setPreference({ ...unreadState(), ...settled, [own.status]: '',
-      [own.alert]: `Saved choice not read. Canvas keeps the last choice it confirmed: ${onOff(preference[own.value])}.` });
+    setPreference({ ...unreadState(), ...settled, [words.status]: '',
+      [words.alert]: `Saved choice not read. Canvas keeps the last choice it confirmed: ${own.word(was)}.` });
   } else {
-    setPreference({ ...confirmedFrom(reread), ...settled, [own.message]: 'not-saved', [own.status]: '',
-      [own.alert]: `Not saved. ${own.name} is still ${onOff(reread[key])}.` });
+    setPreference({ ...confirmedFrom(reread), ...settled, [words.message]: 'not-saved', [words.status]: '',
+      [words.alert]: `Not saved. ${own.name} is still ${own.word(reread[key])}.` });
   }
 }
-export const toggleFollowAppTheme = () => saveChoice(FOLLOW);
-export const toggleUpdateCheck = () => saveChoice(UPDATE_CHECK);
+/** One switch action saves the opposite of that switch's confirmed choice. */
+export const toggleFollowAppTheme = () => setPreferenceChoice(FOLLOW, !preference.confirmed);
+export const toggleUpdateCheck = () => setPreferenceChoice(UPDATE_CHECK, !preference.updateCheck);
 
-/** Retry repeats only the fixed preference read. Success moves focus to the switch whose Retry was used. */
+/** Retry repeats only the fixed preference read. Success moves focus to the control whose Retry was used. */
 export async function retryPreferenceRead(key = FOLLOW) {
-  const own = SWITCHES[key];
-  if (preference.pending) return;
+  const words = PANELS[PREFERENCE_CHOICES[key]?.panel ?? 'appearance'];
+  if (preference.pending || !PREFERENCE_CHOICES[key]) return;
   const turn = ++preferenceTurn;
-  setPreference({ pending: 'reading', pendingKey: key, [own.status]: 'Reading the saved choice.', [own.alert]: '' });
+  setPreference({ pending: 'reading', pendingKey: key, [words.status]: 'Reading the saved choice.', [words.alert]: '' });
   const saved = await readDocument();
   if (turn !== preferenceTurn) return;
   if (!saved) {
-    setPreference({ ...unreadState(), pending: null, pendingKey: null, [own.status]: '',
-      [own.alert]: 'Still not read. Nothing was changed.' });
+    setPreference({ ...unreadState(), pending: null, pendingKey: null, [words.status]: '',
+      [words.alert]: 'Still not read. Nothing was changed.' });
     return;
   }
   setPreference({ ...confirmedFrom(saved), pending: null, pendingKey: null, message: null, updateMessage: null,
-    [own.status]: `Read. ${own.name} is ${onOff(saved[key])}.`, focusSwitch: preference.focusSwitch + 1, focusKey: key });
+    [words.status]: `Read. ${said(key, saved[key])}.`, focusSwitch: preference.focusSwitch + 1, focusKey: key });
 }
 
 /**
@@ -188,14 +210,14 @@ export async function rereadPreference() {
     }
     return;
   }
-  const change = {};
-  for (const [key, own] of Object.entries(SWITCHES)) {
-    const was = preference[own.value];
-    if (saved[key] !== was || UNREAD.includes(preference[own.message])) change[own.message] = null;
-    if (was !== null && saved[key] !== was) change[own.status] = `${own.name} is ${onOff(saved[key])}.`;
+  const change = {}, heard = { appearance: [], update: [] };
+  for (const key of KEYS) {
+    const was = confirmedValue(key), { panel } = PREFERENCE_CHOICES[key];
+    if (saved[key] !== was || UNREAD.includes(preference[PANELS[panel].message])) change[PANELS[panel].message] = null;
+    if (was !== null && saved[key] !== was) heard[panel].push(`${said(key, saved[key])}.`);
   }
-  if (!Object.keys(change).length && saved[FOLLOW] === preference.confirmed && saved[UPDATE_CHECK] === preference.updateCheck
-    && preference.known && preference.readable) return;
+  for (const [panel, lines] of Object.entries(heard)) if (lines.length) change[PANELS[panel].status] = lines.join(' ');
+  if (!Object.keys(change).length && preference.known && preference.readable && preference.updateCheck !== null) return;
   setPreference({ ...confirmedFrom(saved), ...change });
 }
 
@@ -368,52 +390,321 @@ function colorReader() {
   };
 }
 
-const SIZE_STEPS = Object.freeze(['Base100', 'Base200', 'Base300', 'Base400', 'Base500', 'Base600',
-  'Hero700', 'Hero800', 'Hero900', 'Hero1000']);
+/* ------------------------------------------------------------- The baked Canvas themes */
+
+// Clearline (default), Dude, and Strata, light and dark: validated copies of
+// the approved design themes (089 design/themes/*.json), baked here so Canvas
+// never reads an optional installed pack at build or run time, and looks the
+// same whether or not those packs are installed. Token names follow the
+// design files. Decorative card shadows are deliberately left out, and the
+// stage and crew pigments wait until a view paints with them.
+const deepFreeze = value => {
+  if (value && typeof value === 'object') Object.values(value).forEach(deepFreeze);
+  return Object.freeze(value);
+};
+export const SYSTEM_FONTS = Object.freeze({
+  ui: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+  mono: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace',
+});
+export const BAKED_THEMES = deepFreeze({
+  clearline: {
+    name: 'Clearline', description: 'Calm neutral surfaces, crisp blue accent',
+    fonts: {
+      ui: 'Inter, "Inter Variable", system-ui, -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif',
+      mono: '"JetBrains Mono", "JetBrains Mono NL", ui-monospace, SFMono-Regular, Menlo, "Liberation Mono", "DejaVu Sans Mono", monospace',
+    },
+    shape: { radiusSm: '2px', radiusMd: '4px', radiusLg: '8px', radiusXl: '8px' },
+    modes: {
+      light: { 'bg.canvas': '#F3F2F1', 'bg.nav': '#F3F2F1', 'bg.surface': '#FFFFFF', 'bg.raised': '#FFFFFF',
+        'bg.sunken': '#F3F2F1', 'bg.hover': 'rgba(32, 31, 30, 0.06)', 'bg.selected': '#EDEBE9', 'fg.default': '#201F1E',
+        'fg.muted': '#605E5C', 'fg.subtle': '#605E5C', 'fg.onAccent': '#FFFFFF', 'fg.link': '#0065B3',
+        'border.default': '#E1DFDD', 'border.muted': '#EDEBE9', 'border.control': '#767676', 'accent.fg': '#0065B3',
+        'accent.emphasis': '#0067B8', 'accent.subtle': '#DEECF9', 'focus.ring': '#005A9E', 'success.fg': '#107C10',
+        'success.subtle': '#DFF6DD', 'attention.fg': '#7A5800', 'attention.subtle': '#FFF4CE', 'danger.fg': '#A4262C',
+        'danger.subtle': '#FDE7E9', 'info.fg': '#0067B8', 'info.subtle': '#DEECF9',
+        'shadow.overlay': '0 4px 12px rgba(0, 0, 0, 0.12)', scrim: 'rgba(32, 31, 30, 0.4)' },
+      dark: { 'bg.canvas': '#1B1A19', 'bg.nav': '#1B1A19', 'bg.surface': '#2B2A29', 'bg.raised': '#323130',
+        'bg.sunken': '#1B1A19', 'bg.hover': 'rgba(255, 255, 255, 0.07)', 'bg.selected': '#3B3A39', 'fg.default': '#FFFFFF',
+        'fg.muted': '#C8C6C4', 'fg.subtle': '#C8C6C4', 'fg.onAccent': '#000000', 'fg.link': '#75B6E7',
+        'border.default': '#737373', 'border.muted': '#484644', 'border.control': '#A19F9D', 'accent.fg': '#75B6E7',
+        'accent.emphasis': '#297FC3', 'accent.subtle': '#20384D', 'focus.ring': '#75B6E7', 'success.fg': '#83BC08',
+        'success.subtle': '#054B16', 'attention.fg': '#FFB900', 'attention.subtle': '#45391A', 'danger.fg': '#F4734E',
+        'danger.subtle': '#4A2724', 'info.fg': '#75B6E7', 'info.subtle': '#20384D',
+        'shadow.overlay': '0 4px 12px rgba(0, 0, 0, 0.12)', scrim: 'rgba(0, 0, 0, 0.55)' },
+    },
+  },
+  dude: {
+    name: 'Dude', description: 'Jade on cool stone',
+    fonts: {
+      ui: '"Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif',
+      mono: '"Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, "SFMono-Regular", monospace',
+    },
+    shape: { radiusSm: '6px', radiusMd: '6px', radiusLg: '8px', radiusXl: '14px' },
+    modes: {
+      light: { 'bg.canvas': '#E7EDEB', 'bg.nav': '#EEF3F1', 'bg.surface': '#F9FBFA', 'bg.raised': '#FFFFFF',
+        'bg.sunken': '#EBF0EE', 'bg.hover': 'rgba(14, 64, 58, 0.06)', 'bg.selected': '#DAEDE9', 'fg.default': '#13211E',
+        'fg.muted': '#44544F', 'fg.subtle': '#52625D', 'fg.onAccent': '#FFFFFF', 'fg.link': '#0A6660',
+        'border.default': '#D3DDDA', 'border.muted': '#E1E8E5', 'border.control': '#71847F', 'accent.fg': '#0A6660',
+        'accent.emphasis': '#0E7A72', 'accent.subtle': '#D2EBE6', 'focus.ring': '#0A5C56', 'success.fg': '#1D6F33',
+        'success.subtle': '#DCF0E1', 'attention.fg': '#984307', 'attention.subtle': '#FBE9D6', 'danger.fg': '#B3261E',
+        'danger.subtle': '#FBE3DF', 'info.fg': '#1E5EAD', 'info.subtle': '#DFE9F8',
+        'shadow.overlay': '0 8px 24px rgba(17, 44, 40, 0.16), 0 1px 3px rgba(17, 44, 40, 0.10)',
+        scrim: 'rgba(10, 22, 20, 0.28)' },
+      dark: { 'bg.canvas': '#161D1C', 'bg.nav': '#222B2A', 'bg.surface': '#1C2423', 'bg.raised': '#27302F',
+        'bg.sunken': '#182020', 'bg.hover': 'rgba(190, 255, 240, 0.06)', 'bg.selected': '#213D39', 'fg.default': '#E2EDEA',
+        'fg.muted': '#A0B2AD', 'fg.subtle': '#94A7A1', 'fg.onAccent': '#0B1F1C', 'fg.link': '#7FC6BC',
+        'border.default': '#34433F', 'border.muted': '#2B3633', 'border.control': '#7B918B', 'accent.fg': '#7FC6BC',
+        'accent.emphasis': '#5BA89E', 'accent.subtle': '#1F3A36', 'focus.ring': '#9DD5CC', 'success.fg': '#71CF86',
+        'success.subtle': '#12301B', 'attention.fg': '#EEA56C', 'attention.subtle': '#3A2A1C', 'danger.fg': '#F09189',
+        'danger.subtle': '#3D2321', 'info.fg': '#8DB5E8', 'info.subtle': '#1C2B3D',
+        'shadow.overlay': '0 8px 24px rgba(0, 0, 0, 0.40), 0 1px 3px rgba(0, 0, 0, 0.30)', scrim: 'rgba(6, 12, 11, 0.50)' },
+    },
+  },
+  strata: {
+    name: 'Strata', description: 'Layered, mono labels',
+    fonts: {
+      ui: '"Atkinson Hyperlegible", "Noto Sans", system-ui, -apple-system, BlinkMacSystemFont, sans-serif',
+      mono: '"Noto Sans Mono", "Liberation Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    },
+    shape: { radiusSm: '2px', radiusMd: '4px', radiusLg: '4px', radiusXl: '8px' },
+    modes: {
+      light: { 'bg.canvas': '#FFFFFF', 'bg.nav': '#F4F6F8', 'bg.surface': '#FFFFFF', 'bg.raised': '#FFFFFF',
+        'bg.sunken': '#EDEFF3', 'bg.hover': '#F4F6F8', 'bg.selected': '#E7EEFF', 'fg.default': '#14161A', 'fg.muted': '#565C66',
+        'fg.subtle': '#565C66', 'fg.onAccent': '#FFFFFF', 'fg.link': '#1348E8', 'border.default': '#828994',
+        'border.muted': '#E3E6EA', 'border.control': '#828994', 'accent.fg': '#1348E8', 'accent.emphasis': '#1348E8',
+        'accent.subtle': '#E7EEFF', 'focus.ring': '#7A2FE0', 'success.fg': '#00603A', 'success.subtle': '#DFF6EA',
+        'attention.fg': '#6B4A00', 'attention.subtle': '#FFF3D6', 'danger.fg': '#A32410', 'danger.subtle': '#FFE8E3',
+        'info.fg': '#005C63', 'info.subtle': '#DEF4F7',
+        'shadow.overlay': 'none',
+        scrim: 'rgba(20, 22, 26, 0.45)' },
+      dark: { 'bg.canvas': '#101215', 'bg.nav': '#1E2228', 'bg.surface': '#181B20', 'bg.raised': '#181B20',
+        'bg.sunken': '#141719', 'bg.hover': '#1E2228', 'bg.selected': '#141F3D', 'fg.default': '#EDEFF3', 'fg.muted': '#A2A9B4',
+        'fg.subtle': '#A2A9B4', 'fg.onAccent': '#101215', 'fg.link': '#6A9BFF', 'border.default': '#828994',
+        'border.muted': '#2A2F36', 'border.control': '#828994', 'accent.fg': '#6A9BFF', 'accent.emphasis': '#6A9BFF',
+        'accent.subtle': '#141F3D', 'focus.ring': '#B98CFF', 'success.fg': '#7DE0B0', 'success.subtle': '#0C2E20',
+        'attention.fg': '#FFD97A', 'attention.subtle': '#33260A', 'danger.fg': '#FFAE99', 'danger.subtle': '#361510',
+        'info.fg': '#7FDDE6', 'info.subtle': '#0A2A2E',
+        'shadow.overlay': 'none', scrim: 'rgba(0, 0, 0, 0.6)' },
+    },
+  },
+});
+
+/** A baked CSS color (hex or rgb/rgba) as sRGB [r, g, b, alpha]. */
+function parseColor(value) {
+  const text = String(value).trim();
+  if (text.startsWith('#')) {
+    const digits = text.length === 4 ? [...text.slice(1)].map(digit => digit + digit).join('') : text.slice(1);
+    return [0, 2, 4].map(index => parseInt(digits.slice(index, index + 2), 16)).concat(1);
+  }
+  const parts = text.slice(text.indexOf('(') + 1, text.indexOf(')')).split(/[\s,/]+/).filter(Boolean).map(Number);
+  return [parts[0], parts[1], parts[2], parts[3] ?? 1];
+}
+/** The requested faces for one theme and font source: system/host by default, else the theme's named faces. */
+export function fontStacks(themeId, fontSource) {
+  return fontSource === 'theme' ? BAKED_THEMES[themeId]?.fonts ?? SYSTEM_FONTS : SYSTEM_FONTS;
+}
+
+// Comfortable (default) and Compact: control, row, header, and spacing sizes.
+// Targets stay at least 24px in both.
+const DENSITY = Object.freeze({
+  comfortable: Object.freeze({ ctrl: 32, row: 36, rowPy: 5, hdr: 46, pad: 20, gap: 12 }),
+  compact: Object.freeze({ ctrl: 28, row: 30, rowPy: 3, hdr: 42, pad: 14, gap: 8 }),
+});
+/** Density custom properties (`--d-*`); targets stay at least 24px in both modes. */
+export function densityVariables(density) {
+  const size = DENSITY[density] ?? DENSITY.comfortable;
+  return Object.freeze({
+    '--d-ctrl-h': `${size.ctrl}px`, '--d-row-h': `${size.row}px`, '--d-row-py': `${size.rowPy}px`,
+    '--d-hdr-h': `${size.hdr}px`, '--d-pad': `${size.pad}px`, '--d-gap': `${size.gap}px`,
+  });
+}
+
+/* ----------------------------------------------------- Semantic CSS-variable theme engine */
+
+// Type scale anchored to the 14px body baseline (100..600).
+const BASE_TYPE_SCALE = Object.freeze({
+  100: Object.freeze({ size: 10, leading: 14 }),
+  200: Object.freeze({ size: 12, leading: 16 }),
+  300: Object.freeze({ size: 14, leading: 20 }),
+  400: Object.freeze({ size: 16, leading: 22 }),
+  500: Object.freeze({ size: 20, leading: 28 }),
+  600: Object.freeze({ size: 24, leading: 32 }),
+});
+const TYPE_STEPS = Object.freeze([100, 200, 300, 400, 500, 600]);
+const BASE_BODY_SIZE = 14;
+const BASE_BODY_LEADING = 20;
+const BASE_FONT_WEIGHT_SEMIBOLD = '600';
+
+/** Scaled `--dude-text-*` and `--dude-leading-*` CSS custom properties. */
+function typeCssVariables(sizeScale = 1, lineScale = sizeScale) {
+  const vars = {};
+  for (const step of TYPE_STEPS) {
+    const base = BASE_TYPE_SCALE[step];
+    vars[`--dude-text-${step}`] = `${round2(base.size * sizeScale)}px`;
+    vars[`--dude-leading-${step}`] = `${round2(base.leading * lineScale)}px`;
+  }
+  return vars;
+}
+
+const paletteVarsCache = new Map();
+/**
+ * Semantic palette, border, accent, focus, status, elevation, and radius CSS
+ * custom properties for one baked Canvas theme and tone, with WCAG 2.2 AA
+ * contrast enforcement (4.5:1 text, 3:1 boundaries/focus, 0.02 spare).
+ */
+function paletteCssVariables(themeId, tone) {
+  const key = `${themeId}:${tone}`;
+  if (paletteVarsCache.has(key)) return paletteVarsCache.get(key);
+  const spec = BAKED_THEMES[themeId] ?? BAKED_THEMES.clearline;
+  const c = spec.modes[tone] ?? spec.modes.light;
+  const surface = parseColor(c['bg.surface']).slice(0, 3);
+  const solid = token => over(parseColor(c[token]), surface);
+  const ink = solid('fg.default');
+  const hover = parseColor(c['bg.hover']);
+  const pressedAlpha = round2(Math.min(1, hover[3] * 1.8));
+  const pressedRgb = rounded(hover[3] < 1
+    ? over([...hover.slice(0, 3), pressedAlpha], surface)
+    : mix(over(hover, surface), ink, 0.06));
+  const bgPressed = hover[3] < 1
+    ? `rgba(${hover[0]}, ${hover[1]}, ${hover[2]}, ${pressedAlpha})`
+    : hex(pressedRgb);
+  const planes = ['bg.surface', 'bg.nav', 'bg.raised', 'bg.sunken', 'bg.selected', 'bg.canvas'].map(solid);
+  planes.push(over(hover, surface), pressedRgb);
+  const statusSurfaces = ['success.subtle', 'attention.subtle', 'danger.subtle', 'info.subtle', 'accent.subtle'].map(solid);
+  const fit = (token, min, on = planes) => hex(replacementFor(solid(token), on, min) ?? solid(token));
+  const fg = fit('fg.default', TEXT, [...planes, ...statusSurfaces]);
+  const muted = fit('fg.muted', TEXT, planes);
+  const subtle = fit('fg.subtle', TEXT, planes);
+  const accentText = fit('accent.fg', TEXT, [...planes, solid('accent.subtle')]);
+  const link = fit('fg.link', TEXT, [...planes, solid('accent.subtle')]);
+  const control = fit('border.control', BOUNDARY, planes);
+  const focus = fit('focus.ring', BOUNDARY, planes);
+  const success = fit('success.fg', TEXT, [...planes, solid('success.subtle')]);
+  const attention = fit('attention.fg', TEXT, [...planes, solid('attention.subtle')]);
+  const danger = fit('danger.fg', TEXT, [...planes, solid('danger.subtle')]);
+  const info = fit('info.fg', TEXT, [...planes, solid('info.subtle')]);
+  const emphasisBase = solid('accent.emphasis');
+  const emphasisFit = replacementFor(emphasisBase, [surface, solid('bg.nav'), solid('bg.sunken')], BOUNDARY) ?? emphasisBase;
+  const fills = [emphasisFit, mix(emphasisFit, ink, 0.12), mix(emphasisFit, ink, 0.24)].map(rounded);
+  const onAccent = hex(replacementFor(solid('fg.onAccent'), fills, TEXT) ?? solid('fg.onAccent'));
+  const [accentEmphasis, accentEmphasisHover, accentEmphasisPressed] = fills.map(hex);
+  const controlRgb = parseColor(control).slice(0, 3);
+  const controlHoverRgb = rounded(mix(controlRgb, ink, 0.15));
+  const controlPressedRgb = rounded(mix(controlRgb, ink, 0.3));
+  const controlHover = hex(replacementFor(controlHoverRgb, planes, BOUNDARY) ?? controlHoverRgb);
+  const controlPressed = hex(replacementFor(controlPressedRgb, planes, BOUNDARY) ?? controlPressedRgb);
+  const result = Object.freeze({
+    '--dude-bg-canvas': hex(solid('bg.canvas')),
+    '--dude-bg-nav': hex(solid('bg.nav')),
+    '--dude-bg-surface': hex(surface),
+    '--dude-bg-raised': hex(solid('bg.raised')),
+    '--dude-bg-sunken': hex(solid('bg.sunken')),
+    '--dude-bg-hover': c['bg.hover'],
+    '--dude-bg-pressed': bgPressed,
+    '--dude-bg-selected': hex(solid('bg.selected')),
+    '--dude-bg-disabled': hex(solid('bg.sunken')),
+    '--dude-fg-default': fg,
+    '--dude-fg-muted': muted,
+    '--dude-fg-subtle': subtle,
+    '--dude-fg-disabled': hex(rounded(mix(surface, ink, 0.38))),
+    '--dude-fg-on-accent': onAccent,
+    '--dude-fg-link': link,
+    '--dude-border-default': c['border.default'],
+    '--dude-border-muted': c['border.muted'],
+    '--dude-border-control': control,
+    '--dude-border-control-hover': controlHover,
+    '--dude-border-control-pressed': controlPressed,
+    '--dude-border-disabled': hex(rounded(mix(surface, ink, 0.18))),
+    '--dude-accent-fg': accentText,
+    '--dude-accent-emphasis': accentEmphasis,
+    '--dude-accent-emphasis-hover': accentEmphasisHover,
+    '--dude-accent-emphasis-pressed': accentEmphasisPressed,
+    '--dude-accent-subtle': hex(solid('accent.subtle')),
+    '--dude-focus-ring': focus,
+    '--dude-focus-inner': hex(surface),
+    '--dude-success-fg': success,
+    '--dude-success-subtle': hex(solid('success.subtle')),
+    '--dude-attention-fg': attention,
+    '--dude-attention-subtle': hex(solid('attention.subtle')),
+    '--dude-danger-fg': danger,
+    '--dude-danger-subtle': hex(solid('danger.subtle')),
+    '--dude-info-fg': info,
+    '--dude-info-subtle': hex(solid('info.subtle')),
+    '--dude-shadow-overlay': c['shadow.overlay'],
+    '--dude-scrim': c.scrim,
+    '--dude-radius-sm': spec.shape.radiusSm,
+    '--dude-radius-md': spec.shape.radiusMd,
+    '--dude-radius-lg': spec.shape.radiusLg,
+    '--dude-radius-xl': spec.shape.radiusXl,
+  });
+  paletteVarsCache.set(key, result);
+  return result;
+}
+
+const themeVarsCache = new Map();
+/**
+ * Complete semantic CSS custom-property map (`--dude-*` and `--d-*`) for one
+ * baked Canvas appearance. Pure and cached so it works for both `document.body`
+ * and scoped containers such as `AppearanceLivePreview`.
+ */
+export function themeCssVariables(themeId, tone, fontSource = 'system', textScale = 14, density = 'comfortable') {
+  const key = [themeId, tone, fontSource, textScale, density].join(':');
+  if (themeVarsCache.has(key)) return themeVarsCache.get(key);
+  const palette = paletteCssVariables(themeId, tone);
+  const fonts = fontStacks(themeId, fontSource);
+  const typeVars = typeCssVariables(textScale / BASE_BODY_SIZE);
+  const result = Object.freeze({
+    ...palette,
+    '--dude-font-ui': fonts.ui,
+    '--dude-font-display': fonts.ui,
+    '--dude-font-mono': fonts.mono,
+    '--dude-font-weight-semibold': BASE_FONT_WEIGHT_SEMIBOLD,
+    ...typeVars,
+    '--dude-code-inline': typeVars['--dude-text-200'],
+    ...densityVariables(density),
+  });
+  themeVarsCache.set(key, result);
+  return result;
+}
+
+const followVarsCache = new Map();
+const FOLLOW_VARS_CACHE_LIMIT = 16;
 
 /**
- * The host-adapted Fluent theme for the host tone. Each documented value maps
- * only onto its own Fluent roles: as is, as `var(<documented>, <each token's
- * Fluent value>)`; as a `color-mix()` of the supplied values a derived state
- * starts from; and as a computed color where a pairing with a supplied color
- * would miss its WCAG minimum against the surfaces the role actually sits on.
- * A role whose value is missing or unusable, or a derived state missing one
- * of its seeds, keeps each of its tokens' own Fluent values, so a host that
- * supplies only type changes no color, and one that supplies only colors
- * changes no type. Spacing, radii, strokes, motion, and component geometry
- * stay Fluent's.
+ * Host-adapted semantic CSS custom properties (`--dude-*` and `--d-*`) for
+ * Follow GitHub app theme. Reads only the documented `HOST` tokens, falls back
+ * to Clearline for `hostTone` wherever a host token is missing or unusable,
+ * composites translucent host tokens onto the resolved surface, and enforces
+ * WCAG 2.2 AA contrast (4.5:1 text, 3:1 boundaries/focus, 0.02 spare) on every
+ * pairing involving a supplied host color.
  */
-function followTheme({ hostTone, values }) {
-  const base = hostTone === 'dark' ? darkTheme : lightTheme;
+export function followCssVariables(current, density = 'comfortable') {
+  const hostTone = current?.hostTone === 'dark' ? 'dark' : 'light';
+  const values = current?.values ?? {};
+  const base = themeCssVariables('clearline', hostTone, 'system', BASE_BODY_SIZE, density);
+  if (!current?.supplied) return base;
+  const cacheKey = JSON.stringify([hostTone, Boolean(current?.supplied), current?.values ?? null, density]);
+  if (followVarsCache.has(cacheKey)) return followVarsCache.get(cacheKey);
   const reader = colorReader();
   try {
     const mixes = CSS.supports('color', 'color-mix(in srgb, red, blue)');
-    const own = token => over(reader.color(base[token]) ?? [0, 0, 0, 1], WHITE);
-    // A role is the color one or more Fluent tokens take. A supplied role paints every one of its tokens with
-    // its one color; any other leaves each token its own Fluent value. `color(token)` is what a token paints.
-    const fluent = tokens => ({ tokens, supplied: false, css: token => base[token], color: own });
+    const baseSurface = over(reader.color(base['--dude-bg-surface']) ?? [255, 255, 255, 1], WHITE);
+    const own = token => over(reader.color(base[token]) ?? [0, 0, 0, 1], baseSurface);
+    const fallback = tokens => ({ tokens, supplied: false, css: token => base[token], color: own });
     const supplied = (tokens, color, css) => ({ tokens, supplied: true, css, color: () => color });
     const fixed = (tokens, color) => supplied(tokens, color, () => hex(color));
     const main = role => role.color(role.tokens[0]);
-    /** A documented color, a reference with each token's Fluent value as its fallback. A translucent one is composited on `under` once. */
     const documented = (key, tokens, under = null) => {
       const color = reader.color(values[key]);
-      if (!color || color[3] === 0) return fluent(tokens);
+      if (!color || color[3] === 0) return fallback(tokens);
       if (color[3] >= 1) return supplied(tokens, color.slice(0, 3), token => `var(${HOST[key]}, ${base[token]})`);
-      return under ? fixed(tokens, over(color, under)) : fluent(tokens);
+      return under ? fixed(tokens, over(color, under)) : fallback(tokens);
     };
-    /** A derived state: `percent` of `to` mixed into `from` when both are supplied, else each token's own Fluent state. */
     const mixed = (tokens, from, to, percent) => (mixes && from.supplied && to.supplied
       ? supplied(tokens, mix(main(from), main(to), percent / 100),
         token => `color-mix(in srgb, ${from.css(token)}, ${to.css(token)} ${percent}%)`)
-      : fluent(tokens));
-    /** Every color the roles paint, each marked with whether a supplied value set it. */
+      : fallback(tokens));
     const painted = (...roles) => roles.flatMap(role => role.tokens.map(token => ({ color: role.color(token), supplied: role.supplied })));
-    /**
-     * `role`, with a computed replacement wherever it misses `min` on `surfaces`. Only a pairing that
-     * involves a supplied color is judged: two Fluent values keep the pairing Fluent designed, and a
-     * Fluent token judged against a supplied surface is replaced on its own.
-     */
     const enforce = (role, surfaces, min, toward = null) => {
       if (role.supplied) {
         const replacement = replacementFor(main(role), surfaces.map(surface => surface.color), min, toward);
@@ -422,146 +713,187 @@ function followTheme({ hostTone, values }) {
       const against = surfaces.filter(surface => surface.supplied).map(surface => surface.color);
       if (!against.length) return role;
       const replaced = new Map(role.tokens.map(token => [token, replacementFor(role.color(token), against, min, toward)]));
-      return { ...role, replaced: token => Boolean(replaced.get(token)),
-        css: token => (replaced.get(token) ? hex(replaced.get(token)) : role.css(token)), color: token => replaced.get(token) ?? role.color(token) };
+      return {
+        ...role,
+        replaced: token => Boolean(replaced.get(token)),
+        css: token => (replaced.get(token) ? hex(replaced.get(token)) : role.css(token)),
+        color: token => replaced.get(token) ?? role.color(token),
+      };
     };
-    /** The first role that reaches `min` on every fill for each of its tokens. */
     const pairedOn = (fills, min, candidates) => candidates.find(role => role.tokens.every(token => worst(role.color(token), fills) >= min + SPARE));
-    /** A supplied role's color for other tokens, keeping its reference and their own fallbacks. */
     const as = (tokens, role) => supplied(tokens, main(role), role.css);
 
-    const page = documented('background', ['colorNeutralBackground1', 'colorNeutralBackground2', 'colorNeutralCardBackground']);
-    const text = documented('text', ['colorNeutralForeground1', 'colorNeutralForeground1Hover', 'colorNeutralForeground1Pressed',
-      'colorNeutralForeground1Selected', 'colorNeutralForeground2Hover', 'colorNeutralForeground2Pressed',
-      'colorNeutralForeground2Selected', 'colorNeutralForeground3Hover', 'colorNeutralForeground3Pressed',
-      'colorNeutralForeground3Selected'], main(page));
+    const page = documented('background', ['--dude-bg-surface', '--dude-bg-nav', '--dude-bg-raised']);
+    const text = documented('text', ['--dude-fg-default'], main(page));
     const surface = (tokens, percent) => mixed(tokens, page, text, percent);
-    const hover = surface(['colorNeutralBackground1Hover', 'colorNeutralBackground2Hover', 'colorSubtleBackgroundHover'], 6);
-    const pressed = surface(['colorNeutralBackground1Pressed', 'colorNeutralBackground2Pressed', 'colorSubtleBackgroundPressed'], 10);
-    const selected = surface(['colorNeutralBackground1Selected', 'colorNeutralBackground2Selected', 'colorSubtleBackgroundSelected'], 12);
-    const inset3 = surface(['colorNeutralBackground3'], 4), inset4 = surface(['colorNeutralBackground4'], 6);
-    const neutral = painted(page, hover, pressed, selected, inset3, inset4);
-    const status = painted(fluent(['colorStatusSuccessBackground1', 'colorStatusWarningBackground1', 'colorStatusDangerBackground1']));
-
-    const foreground = enforce(text, [...neutral, ...status], TEXT);
-    const strong = main(foreground);
-    const muted = enforce(documented('muted', ['colorNeutralForeground2', 'colorNeutralForeground3', 'colorNeutralForeground4'], main(page)),
-      neutral, TEXT, strong);
-    // Control borders take the muted text color, as Fluent pairs its accessible stroke with its muted text.
-    const stroke = enforce(documented('muted', ['colorNeutralStroke1', 'colorNeutralStroke1Selected', 'colorNeutralStroke4',
-      'colorNeutralStroke4Selected', 'colorNeutralStrokeAccessible', 'colorNeutralStrokeAccessibleSelected'], main(page)), neutral, BOUNDARY, strong);
-    const strokeHover = enforce(mixed(['colorNeutralStroke1Hover', 'colorNeutralStroke4Hover', 'colorNeutralStrokeAccessibleHover'],
-      stroke, foreground, 15), neutral, BOUNDARY, strong);
-    const strokePressed = enforce(mixed(['colorNeutralStroke1Pressed', 'colorNeutralStroke4Pressed', 'colorNeutralStrokeAccessiblePressed'],
-      stroke, foreground, 30), neutral, BOUNDARY, strong);
+    const hover = surface(['--dude-bg-hover'], 6);
+    const pressed = surface(['--dude-bg-pressed'], 10);
+    const selected = surface(['--dude-bg-selected'], 12);
+    const sunken = surface(['--dude-bg-sunken'], 4);
+    const canvas = surface(['--dude-bg-canvas'], 8);
+    const bgDisabled = surface(['--dude-bg-disabled'], 5);
+    const neutral = painted(page, hover, pressed, selected, sunken, canvas);
+    const statusSurfaces = painted(fallback([
+      '--dude-success-subtle', '--dude-attention-subtle', '--dude-danger-subtle', '--dude-info-subtle',
+    ]));
     const accent = tokens => documented('accent', tokens, main(page));
-    const focus = enforce(accent(['colorStrokeFocus2', 'colorBrandStroke1', 'colorCompoundBrandStroke']), neutral, BOUNDARY);
-    const tint = mixed(['colorBrandBackground2'], page, accent(['colorBrandBackground2']), 15);
-    const tinted = [...neutral, ...painted(tint)];
-    const brandText = enforce(accent(['colorBrandForeground1', 'colorBrandForeground2', 'colorBrandForegroundLink',
-      'colorBrandForegroundLinkSelected', 'colorCompoundBrandForeground1', 'colorNeutralForeground2BrandHover',
-      'colorNeutralForeground2BrandSelected']), tinted, TEXT);
-    const brandTextHover = enforce(mixed(['colorBrandForeground2Hover', 'colorBrandForegroundLinkHover', 'colorCompoundBrandForeground1Hover'],
-      brandText, foreground, 15), tinted, TEXT);
-    const brandTextPressed = enforce(mixed(['colorBrandForeground2Pressed', 'colorBrandForegroundLinkPressed',
-      'colorCompoundBrandForeground1Pressed', 'colorNeutralForeground2BrandPressed'], brandText, foreground, 30), tinted, TEXT);
-    const fill = enforce(accent(['colorBrandBackground', 'colorCompoundBrandBackground']), painted(page, hover, inset3), BOUNDARY);
-    const fillHover = mixed(['colorBrandBackgroundHover', 'colorBrandBackgroundSelected', 'colorCompoundBrandBackgroundHover'],
-      fill, foreground, 10);
-    const fillPressed = mixed(['colorBrandBackgroundPressed', 'colorCompoundBrandBackgroundPressed'], fill, foreground, 20);
-    const fills = painted(fill, fillHover, fillPressed).map(surface => surface.color);
-    // Text and the checked switch thumb on the app's accent fills: --color-white only where it passes on
-    // every fill, else a supplied neutral or black or white that does. Fluent's own fills keep Fluent's pairs.
+    const accentSubtle = mixed(['--dude-accent-subtle'], page, accent(['--dude-accent-subtle']), 15);
+    const tinted = [...neutral, ...painted(accentSubtle)];
+
+    const foreground = enforce(text, [...neutral, ...statusSurfaces, ...painted(accentSubtle)], TEXT);
+    const strong = main(foreground);
+    const muted = enforce(documented('muted', ['--dude-fg-muted', '--dude-fg-subtle'], main(page)), neutral, TEXT, strong);
+    const fgDisabled = surface(['--dude-fg-disabled'], 38);
+    const control = enforce(documented('muted', ['--dude-border-control'], main(page)), neutral, BOUNDARY, strong);
+    const controlHover = enforce(mixed(['--dude-border-control-hover'], control, foreground, 15), neutral, BOUNDARY, strong);
+    const controlPressed = enforce(mixed(['--dude-border-control-pressed'], control, foreground, 30), neutral, BOUNDARY, strong);
+    const borderDisabled = surface(['--dude-border-disabled'], 18);
+    const focus = enforce(accent(['--dude-focus-ring']), neutral, BOUNDARY);
+    const accentText = enforce(accent(['--dude-accent-fg', '--dude-fg-link']), tinted, TEXT);
+    const emphasisSurfaces = painted(page, hover, sunken);
+    const emphasis = enforce(accent(['--dude-accent-emphasis']), emphasisSurfaces, BOUNDARY);
+    const emphasisHover = enforce(mixed(['--dude-accent-emphasis-hover'], emphasis, foreground, 10), emphasisSurfaces, BOUNDARY);
+    const emphasisPressed = enforce(mixed(['--dude-accent-emphasis-pressed'], emphasis, foreground, 20), emphasisSurfaces, BOUNDARY);
+    const fills = painted(emphasis, emphasisHover, emphasisPressed).map(item => item.color);
     const neutrals = tokens => [page, foreground].filter(role => role.supplied).map(role => as(tokens, role));
-    const onBrand = ['colorNeutralForegroundOnBrand', 'colorNeutralForegroundInverted'];
-    const onFill = !fill.supplied ? fluent(onBrand) : pairedOn(fills, TEXT,
-      [documented('white', onBrand, main(page)), ...neutrals(onBrand), fixed(onBrand, BLACK), fixed(onBrand, WHITE)]) ?? fixed(onBrand, BLACK);
-    const innerFocus = !fill.supplied ? fluent(['colorStrokeFocus1']) : pairedOn(fills, BOUNDARY,
-      [...neutrals(['colorStrokeFocus1']), fluent(['colorStrokeFocus1']), fixed(['colorStrokeFocus1'], BLACK),
-        fixed(['colorStrokeFocus1'], WHITE)]) ?? fluent(['colorStrokeFocus1']);
-    const focusHover = enforce(mixed(['colorCompoundBrandStrokeHover'], focus, foreground, 15), neutral, BOUNDARY);
-    const focusPressed = enforce(mixed(['colorCompoundBrandStrokePressed'], focus, foreground, 30), neutral, BOUNDARY);
-    // Fluent's tone-matched status hues stay; only exposed text, borders, and icons are strengthened.
-    const red = enforce(fluent(['colorPaletteRedForeground1']), neutral, TEXT);
-    const redBorder = enforce(fluent(['colorPaletteRedBorder2']), neutral, BOUNDARY);
-    const warningIcon = enforce(fluent(['colorStatusWarningForeground3']),
-      [...neutral, ...painted(fluent(['colorStatusWarningBackground1']))], BOUNDARY);
-    const warningGlyph = enforce(fluent(['colorStatusWarningForeground1']), neutral, BOUNDARY);
-    const successGlyph = enforce(fluent(['colorStatusSuccessForeground1']), neutral, BOUNDARY);
+    const emphasisReplaced = Boolean(
+      emphasis.replaced?.('--dude-accent-emphasis')
+      || emphasisHover.replaced?.('--dude-accent-emphasis-hover')
+      || emphasisPressed.replaced?.('--dude-accent-emphasis-pressed'),
+    );
+    const onAccent = !emphasis.supplied && !emphasisReplaced ? fallback(['--dude-fg-on-accent']) : pairedOn(fills, TEXT, [
+      documented('white', ['--dude-fg-on-accent'], main(page)),
+      ...neutrals(['--dude-fg-on-accent']),
+      fixed(['--dude-fg-on-accent'], BLACK),
+      fixed(['--dude-fg-on-accent'], WHITE),
+    ]) ?? fixed(['--dude-fg-on-accent'], BLACK);
+    const focusInner = !emphasis.supplied && !emphasisReplaced ? fallback(['--dude-focus-inner']) : pairedOn(fills, BOUNDARY, [
+      ...neutrals(['--dude-focus-inner']),
+      fallback(['--dude-focus-inner']),
+      fixed(['--dude-focus-inner'], BLACK),
+      fixed(['--dude-focus-inner'], WHITE),
+    ]) ?? fallback(['--dude-focus-inner']);
+    const successFg = enforce(fallback(['--dude-success-fg']), [...neutral, ...painted(fallback(['--dude-success-subtle']))], TEXT);
+    const attentionFg = enforce(fallback(['--dude-attention-fg']), [...neutral, ...painted(fallback(['--dude-attention-subtle']))], TEXT);
+    const dangerFg = enforce(fallback(['--dude-danger-fg']), [...neutral, ...painted(fallback(['--dude-danger-subtle']))], TEXT);
+    const infoFg = enforce(fallback(['--dude-info-fg']), [...neutral, ...painted(fallback(['--dude-info-subtle']))], TEXT);
 
-    const theme = {};
-    for (const role of [page, hover, pressed, selected, inset3, inset4, surface(['colorNeutralBackground5'], 8),
-      surface(['colorNeutralBackground6'], 10), surface(['colorNeutralBackgroundDisabled'], 5), foreground, muted,
-      surface(['colorNeutralForegroundDisabled'], 38), onFill, stroke, strokeHover, strokePressed, surface(['colorNeutralStrokeDisabled'], 18),
-      focus, innerFocus, focusHover, focusPressed, mixed(['colorBrandStroke2'], page, accent(['colorBrandStroke2']), 40), brandText,
-      brandTextHover, brandTextPressed, fill, fillHover, fillPressed, tint, red, redBorder, warningIcon, warningGlyph, successGlyph]) {
-      for (const token of role.tokens) if (role.supplied || role.replaced?.(token)) theme[token] = role.css(token);
+    const vars = { ...base };
+    for (const role of [
+      page, hover, pressed, selected, sunken, canvas, bgDisabled,
+      foreground, muted, fgDisabled, onAccent,
+      control, controlHover, controlPressed, borderDisabled,
+      focus, focusInner, accentSubtle, accentText, emphasis, emphasisHover, emphasisPressed,
+      successFg, attentionFg, dangerFg, infoFg,
+    ]) {
+      for (const token of role.tokens) if (role.supplied || role.replaced?.(token)) vars[token] = role.css(token);
     }
-    // The supplied border is decorative only: faint rules, never an essential control boundary.
     if (reader.color(values.border)?.[3] > 0) {
-      for (const token of ['colorNeutralStroke2', 'colorNeutralStroke3', 'colorNeutralStrokeSubtle']) {
-        theme[token] = `var(${HOST.border}, ${base[token]})`;
-      }
+      vars['--dude-border-default'] = `var(${HOST.border}, ${base['--dude-border-default']})`;
+      vars['--dude-border-muted'] = `var(${HOST.border}, ${base['--dude-border-muted']})`;
     }
-    // The rail, table header, and pager share the app's page background, so its faint rules separate them.
-    if (page.supplied) theme['dude-separator-style'] = 'solid';
+    if (page.supplied) vars['--dude-separator-style'] = 'solid';
 
-    // Type: families and semibold as supplied; Base300 from the body size, and
-    // every other size and line height by its Fluent ratio to Base300. Line
-    // heights are lengths, since layout adds them in height calculations.
     if (CSS.supports('font-family', values.sans)) {
-      theme.fontFamilyBase = `var(${HOST.sans}, ${base.fontFamilyBase})`;
-      theme.fontFamilyNumeric = `var(${HOST.sans}, ${base.fontFamilyNumeric})`;
+      vars['--dude-font-ui'] = `var(${HOST.sans}, ${base['--dude-font-ui']})`;
+      vars['--dude-font-display'] = `var(${HOST.sans}, ${base['--dude-font-ui']})`;
     }
-    if (CSS.supports('font-family', values.mono)) theme.fontFamilyMonospace = `var(${HOST.mono}, ${base.fontFamilyMonospace})`;
-    if (CSS.supports('font-weight', values.semibold)) theme.fontWeightSemibold = `var(${HOST.semibold}, ${base.fontWeightSemibold})`;
-    // Page titles take the display face at Dude's own title sizes.
     if (CSS.supports('font-family', values.display)) {
-      theme['dude-font-display'] = `var(${HOST.display}, ${theme.fontFamilyBase ?? base.fontFamilyBase})`;
+      vars['--dude-font-display'] = `var(${HOST.display}, ${vars['--dude-font-ui']})`;
     }
-    // Inline code keeps the supplied size's relative meaning: a share of the surrounding text.
-    if (/^\d*\.?\d+em$/.test(values.code)) theme['dude-code-inline'] = `var(${HOST.code}, var(--fontSizeBase200))`;
-    const fluentBody = parseFloat(base.fontSizeBase300), fluentLine = parseFloat(base.lineHeightBase300);
+    if (CSS.supports('font-family', values.mono)) {
+      vars['--dude-font-mono'] = `var(${HOST.mono}, ${base['--dude-font-mono']})`;
+    }
+    if (CSS.supports('font-weight', values.semibold)) {
+      vars['--dude-font-weight-semibold'] = `var(${HOST.semibold}, ${base['--dude-font-weight-semibold']})`;
+    }
     const body = reader.fontSize(values.body);
-    const line = reader.lineHeight(values.leading, body ?? fluentBody);
+    const line = reader.lineHeight(values.leading, body ?? BASE_BODY_SIZE);
     if (body || line) {
-      const scale = (body ?? fluentBody) / fluentBody, lineScale = (line ?? fluentLine * scale) / fluentLine;
-      for (const step of SIZE_STEPS) {
-        theme[`fontSize${step}`] = `${round2(parseFloat(base[`fontSize${step}`]) * scale)}px`;
-        theme[`lineHeight${step}`] = `${round2(parseFloat(base[`lineHeight${step}`]) * lineScale)}px`;
-      }
+      const scale = (body ?? BASE_BODY_SIZE) / BASE_BODY_SIZE;
+      const lineScale = (line ?? BASE_BODY_LEADING * scale) / BASE_BODY_LEADING;
+      Object.assign(vars, typeCssVariables(scale, lineScale));
     }
-    return Object.freeze({ ...base, ...theme });
+    vars['--dude-code-inline'] = /^\d*\.?\d+em$/.test(values.code)
+      ? `var(${HOST.code}, ${vars['--dude-text-200']})`
+      : vars['--dude-text-200'];
+    const result = Object.freeze(vars);
+    if (followVarsCache.size >= FOLLOW_VARS_CACHE_LIMIT) followVarsCache.clear();
+    followVarsCache.set(cacheKey, result);
+    return result;
   } finally {
     reader.close();
   }
 }
 
 /**
- * The one Canvas appearance, for the App's single FluentProvider. Off keeps
- * today's Fluent theme for the device preference. On follows the host tone
- * and the documented values, or stays ordinary Fluent when none is supplied.
- * Review gets only the truthful host tone, whatever the choice. The saved
- * choice is read again on visible focus; live host changes never read or
- * save it.
+ * Resolve the active tone and full semantic CSS custom-property map for either
+ * Follow GitHub app theme or a baked Canvas appearance. Shared by
+ * `useCanvasTheme()` and scoped containers such as `AppearanceLivePreview`.
+ */
+export function resolvedAppearance(choices, current, followed = Boolean(choices?.followAppTheme)) {
+  const safeChoices = choices ?? DEFAULT_PREFERENCES;
+  const hostState = current ?? { hostTone: 'light', deviceDark: false, supplied: false, values: {} };
+  const tone = followed
+    ? hostState.hostTone
+    : safeChoices.mode === 'system'
+      ? (hostState.deviceDark ? 'dark' : 'light')
+      : safeChoices.mode;
+  const variables = followed
+    ? hostState.supplied
+      ? followCssVariables(hostState, safeChoices.density)
+      : themeCssVariables('clearline', tone, 'system', BASE_BODY_SIZE, safeChoices.density)
+    : themeCssVariables(safeChoices.theme, tone, safeChoices.fontSource, safeChoices.textScale, safeChoices.density);
+  return Object.freeze({ tone, variables, followed });
+}
+
+/**
+ * Return an inline-style CSS custom-property object for a scoped container
+ * (such as `AppearanceLivePreview`), optionally overriding specific preference
+ * choices without mutating `document.body`.
+ */
+export function scopedThemeStyle(overrides = null) {
+  const { confirmed, choices } = getPreference();
+  const current = getHost();
+  const merged = overrides ? { ...choices, ...overrides } : choices;
+  const followed = overrides && Object.hasOwn(overrides, 'followAppTheme')
+    ? Boolean(overrides.followAppTheme)
+    : confirmed;
+  return resolvedAppearance(merged, current, followed).variables;
+}
+
+/**
+ * The one Canvas appearance. Writes every semantic `--dude-*` and density
+ * `--d-*` custom property directly onto `document.body` and mirrors confirmed
+ * choices on `<html>` for first paint. Review gets only the truthful
+ * `hostTone`, whatever the Canvas choice.
  */
 export function useCanvasTheme() {
-  const { confirmed } = useSyncExternalStore(subscribePreference, getPreference);
+  const { confirmed, choices } = useSyncExternalStore(subscribePreference, getPreference);
   const current = useSyncExternalStore(subscribeHost, getHost);
-  const theme = useMemo(() => (confirmed ? current.supplied ? followTheme(current)
-    : current.hostTone === 'dark' ? darkTheme : lightTheme
-    : current.deviceDark ? darkTheme : lightTheme), [confirmed, current]);
-  const tone = confirmed ? current.hostTone : current.deviceDark ? 'dark' : 'light';
+  const appearance = useMemo(() => resolvedAppearance(choices, current, confirmed), [choices, current, confirmed]);
+  const { tone, variables } = appearance;
   useLayoutEffect(() => {
     const root = document.documentElement;
-    root.setAttribute('data-dude-follow-app-theme', String(confirmed));
+    const attributes = { 'follow-app-theme': confirmed, theme: choices.theme, mode: choices.mode,
+      density: choices.density, 'text-scale': choices.textScale, 'font-source': choices.fontSource };
+    for (const [name, value] of Object.entries(attributes)) root.setAttribute(`data-dude-${name}`, String(value));
     // Native controls and scrollbars use the tone Canvas paints in.
-    if (confirmed) root.style.setProperty('color-scheme', tone);
-    else root.style.removeProperty('color-scheme');
-  }, [confirmed, tone]);
+    root.style.setProperty('color-scheme', tone);
+  }, [confirmed, tone, choices]);
+  const appliedKeys = useRef(new Set());
+  useLayoutEffect(() => {
+    // On body, where the host's documented values resolve, so portals inherit them too.
+    const body = document.body;
+    const nextKeys = new Set(Object.keys(variables));
+    for (const previous of appliedKeys.current) {
+      if (!nextKeys.has(previous)) body.style.removeProperty(previous);
+    }
+    for (const [name, value] of Object.entries(variables)) body.style.setProperty(name, value);
+    appliedKeys.current = nextKeys;
+  }, [variables]);
   useEffect(() => {
     const reread = () => { if (document.visibilityState !== 'hidden') void rereadPreference(); };
-    // The page carries only the appearance choice; the update-check choice comes with this first read.
     void rereadPreference();
     window.addEventListener('focus', reread);
     document.addEventListener('visibilitychange', reread);
@@ -570,14 +902,18 @@ export function useCanvasTheme() {
       document.removeEventListener('visibilitychange', reread);
     };
   }, []);
-  return { theme, hostTone: current.hostTone };
+  return { variables, hostTone: current.hostTone, tone, density: choices.density, followed: confirmed };
 }
 
-/** What Settings > Appearance shows: the confirmed choice, its pending work and messages, and whether the host supplies anything. */
+/**
+ * What Settings > Appearance shows: the confirmed choices, their pending work
+ * and messages, whether the host supplies anything, and the tone a Match
+ * system mode resolves to now.
+ */
 export function useAppearanceSettings() {
   const state = useSyncExternalStore(subscribePreference, getPreference);
-  const { supplied } = useSyncExternalStore(subscribeHost, getHost);
-  return { ...state, hostSupplied: supplied };
+  const { supplied, hostTone, deviceDark, values } = useSyncExternalStore(subscribeHost, getHost);
+  return { ...state, hostSupplied: supplied, hostTone, deviceDark, hostValues: values };
 }
 
 /** What About's update-check switch shows (072): the same saved document, its pending work and messages. */

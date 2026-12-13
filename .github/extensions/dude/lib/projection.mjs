@@ -8,6 +8,7 @@
  * reads retain content identities for focus checks and atomic refresh.
  */
 
+import { isUtf8 } from 'node:buffer';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -16,10 +17,12 @@ import { createHash } from 'node:crypto';
 import { normalizeBeadsIssue } from '../../../skills/dude-engine/lib/beads-issue.mjs';
 import {
   CANONICAL_IDEA_KEYS,
+  readWorkClassification,
   selectLifecycleIdeaSummary,
 } from '../../../skills/dude-engine/lib/feature.mjs';
 import {
   parseFrontmatterScalars,
+  parseIdeaIdentity,
   parseSpecIdentity,
 } from '../../../skills/dude-engine/lib/feature-identity.mjs';
 import {
@@ -29,6 +32,7 @@ import {
   scanMarkdownVisibility,
   TASK_KEY_RE,
 } from '../../../skills/dude-engine/lib/tasks.mjs';
+import { workProgress, workStage } from '../../../skills/dude-engine/lib/work-progress.mjs';
 import { resolveMutationPath } from '../../../skills/dude-engine/lib/workspace-paths.mjs';
 
 const BD_LIST_ARGS = Object.freeze(['list', '--all', '--limit', '0', '--json']);
@@ -38,9 +42,19 @@ const READY_COMMAND = `bd ${BD_READY_ARGS.join(' ')}`;
 const NO_BEADS_DATABASE = 'Error: no beads database found';
 const PROJECTION_DEADLINE_MS = 5_000;
 const MAX_BD_BUFFER = 8 * 1024 * 1024;
+const DOCUMENT_EXCERPT_LIMIT = 64 * 1024;
 const EMPTY_TRACKED_IDENTITY = contentIdentity('[]');
 const INTENT_EXCERPT_LIMIT = 1_200;
 const DISPOSITION_EXCERPT_LIMIT = 4_000;
+const CANONICAL_SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
+const TRACKED_PHASES_REASON = 'Tracked work does not expose task phases.';
+const TRACKED_STAGE_ABSENT_REASON = 'Tracked work is authoritative, but it has no exact executable task for this feature.';
+const TASK_STATUS_MAP = Object.freeze({
+  todo: 'open',
+  'in-progress': 'in-progress',
+  blocked: 'blocked',
+  done: 'done',
+});
 const REFRESH_ACTION = Object.freeze({
   kind: 'refresh',
   label: 'Refresh from repository',
@@ -1068,6 +1082,408 @@ function trackedConflictDiagnostic(code) {
   };
 }
 
+/**
+ * Read advisory 067 classification and declared `depends-on:` prerequisite
+ * slugs from already-captured ledger bytes. Unrecorded, unrecognized, or
+ * unreadable values return `null` / `[]` without failing the read.
+ * @param {Buffer | null | undefined} ideaBytes
+ * @returns {{
+ *   workIntent: 'create' | 'fix' | 'maintain' | 'explore' | null,
+ *   workDomain: 'code' | 'design' | 'writing' | 'video' | null,
+ *   classificationWords: string[],
+ *   dependsOn: string[],
+ * }}
+ */
+function readIdeaMetadata(ideaBytes) {
+  if (!ideaBytes) {
+    return { workIntent: null, workDomain: null, classificationWords: [], dependsOn: [] };
+  }
+  try {
+    const { scalars } = parseFrontmatterScalars(ideaBytes, { canonicalKeys: CANONICAL_IDEA_KEYS });
+    const { workIntent, workDomain } = readWorkClassification(scalars);
+    const classificationWords = workProgress({
+      item: {
+        ideaPath: '', specPath: null, ownerSpecPath: null, number: null, slug: '',
+        status: 'draft', frontmatterAvailable: true, lifecycleAvailable: true,
+        resolvedCandidate: false, resolved: false, tasksAvailable: false,
+        taskCounts: { total: 0, active: 0, blocked: 0, done: 0 },
+        ownBlocked: false, unavailableDetail: null,
+      },
+      ideaBytes,
+      specBytes: null,
+      tasksBytes: null,
+    }).words;
+    const rawDeps = scalars.get('depends-on')?.value ?? '';
+    const depTokens = rawDeps.split(/[\s,]+/).filter(Boolean);
+    const dependsOn = depTokens.every((token) => CANONICAL_SLUG_RE.test(token))
+      ? [...new Set(depTokens)]
+      : [];
+    return {
+      workIntent: /** @type {'create' | 'fix' | 'maintain' | 'explore' | null} */ (workIntent),
+      workDomain: /** @type {'code' | 'design' | 'writing' | 'video' | null} */ (workDomain),
+      classificationWords,
+      dependsOn,
+    };
+  } catch {
+    return { workIntent: null, workDomain: null, classificationWords: [], dependsOn: [] };
+  }
+}
+
+/**
+ * Derive lane-agnostic 094 shared-outcome Epic grouping metadata strictly from
+ * declared `depends-on:` links. Never infers epics from lifecycle numbers or
+ * names and introduces no Epic schema.
+ * @param {Array<{ ideaPath: string, slug: string, title: string | null, dependsOn: string[] }>} entries
+ * @returns {Map<string, { kind: 'shared-outcome', key: string, title: string | null, members: string[] }>}
+ */
+function computeSharedOutcomeEpics(entries) {
+  /** @type {Map<string, { kind: 'shared-outcome', key: string, title: string | null, members: string[] }>} */
+  const epics = new Map();
+  /** @type {Map<string, number>} */
+  const slugCounts = new Map();
+  for (const entry of entries) slugCounts.set(entry.slug, (slugCounts.get(entry.slug) ?? 0) + 1);
+  /** @type {Map<string, { ideaPath: string, slug: string, title: string | null, dependsOn: string[] }>} */
+  const bySlug = new Map();
+  for (const entry of entries) {
+    if (slugCounts.get(entry.slug) === 1) bySlug.set(entry.slug, entry);
+  }
+  const targets = entries.filter((entry) => entry.dependsOn.length > 0);
+  if (targets.length === 0) return epics;
+  const depended = new Set();
+  for (const target of targets) {
+    for (const dep of target.dependsOn) depended.add(dep);
+  }
+  const orderedRoots = [
+    ...targets.filter((target) => !depended.has(target.slug)),
+    ...targets.filter((target) => depended.has(target.slug)),
+  ];
+  for (const rootTarget of orderedRoots) {
+    if (epics.has(rootTarget.ideaPath)) continue;
+    const members = [rootTarget.slug];
+    const seen = new Set([rootTarget.slug]);
+    const queue = [...rootTarget.dependsOn];
+    while (queue.length > 0) {
+      const depSlug = /** @type {string} */ (queue.shift());
+      if (seen.has(depSlug)) continue;
+      seen.add(depSlug);
+      members.push(depSlug);
+      const depEntry = bySlug.get(depSlug);
+      if (depEntry) {
+        for (const nested of depEntry.dependsOn) {
+          if (!seen.has(nested)) queue.push(nested);
+        }
+      }
+    }
+    const epic = {
+      kind: /** @type {const} */ ('shared-outcome'),
+      key: rootTarget.slug,
+      title: rootTarget.title,
+      members,
+    };
+    epics.set(rootTarget.ideaPath, epic);
+    for (const memberSlug of members.slice(1)) {
+      const memberEntry = bySlug.get(memberSlug);
+      if (memberEntry && !epics.has(memberEntry.ideaPath)) {
+        epics.set(memberEntry.ideaPath, epic);
+      }
+    }
+  }
+  return epics;
+}
+
+/** @param {Record<string, unknown>} issue */
+function issueParentEpicId(issue) {
+  for (const field of ['epic_id', 'epic', 'parent_id', 'parent']) {
+    const value = meaningfulString(issue[field]);
+    if (value) return value;
+  }
+  return '';
+}
+
+/**
+ * Derive Beads tracked epic grouping metadata strictly from explicit parent/epic
+ * links or a single unambiguous Beads epic issue matching `spec: <specPath>`.
+ * @param {Record<string, unknown>[]} issues
+ * @param {string | null} specPath
+ * @param {string} slug
+ * @param {Array<{ specPath: string | null, slug: string }>} contexts
+ * @returns {{ kind: 'tracked-epic', key: string, title: string | null, members: string[] } | null}
+ */
+function trackedEpicFor(issues, specPath, slug, contexts) {
+  if (!specPath) return null;
+  const specLine = `spec: ${specPath}`;
+  const exact = issues.filter((issue) => exactIssueSpec(issue) === specLine);
+  const epicIssues = [];
+  const execIssues = [];
+  for (const issue of exact) {
+    const normalized = normalizeBeadsIssue(issue);
+    if (normalized.isEpic) epicIssues.push(issue);
+    else execIssues.push(issue);
+  }
+  const linkedParents = [...new Set(execIssues.map(issueParentEpicId).filter(Boolean))];
+  if (linkedParents.length === 1) {
+    const parentId = linkedParents[0];
+    const parentIssue = issues.find((issue) => issueId(issue) === parentId);
+    const members = new Set([slug]);
+    for (const ctx of contexts) {
+      if (!ctx.specPath) continue;
+      const ctxLine = `spec: ${ctx.specPath}`;
+      if (issues.some((issue) => exactIssueSpec(issue) === ctxLine
+        && (issueParentEpicId(issue) === parentId || issueId(issue) === parentId))) {
+        members.add(ctx.slug);
+      }
+    }
+    return {
+      kind: 'tracked-epic',
+      key: parentId,
+      title: parentIssue ? (issueTitle(parentIssue) || null) : null,
+      members: [...members].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    };
+  }
+  const identifiedEpics = epicIssues.filter((issue) => Boolean(issueId(issue)));
+  if (identifiedEpics.length === 1) {
+    const epicIssue = identifiedEpics[0];
+    const key = issueId(epicIssue);
+    const members = new Set([slug]);
+    for (const ctx of contexts) {
+      if (!ctx.specPath) continue;
+      const ctxLine = `spec: ${ctx.specPath}`;
+      if (issues.some((issue) => exactIssueSpec(issue) === ctxLine
+        && (issueParentEpicId(issue) === key || issueId(issue) === key))) {
+        members.add(ctx.slug);
+      }
+    }
+    return {
+      kind: 'tracked-epic',
+      key,
+      title: issueTitle(epicIssue) || null,
+      members: [...members].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    };
+  }
+  return null;
+}
+
+/**
+ * Construct the shared 067 `WorkItem` input shape for `workStage` / `workProgress`.
+ * @param {{
+ *   ideaPath: string,
+ *   specPath: string | null,
+ *   ownerSpecPath: string | null,
+ *   slug: string,
+ *   status: string,
+ *   frontmatterAvailable?: boolean,
+ *   lifecycleAvailable?: boolean,
+ *   resolvedCandidate?: boolean,
+ *   resolved?: boolean,
+ *   tasksAvailable?: boolean,
+ *   counts?: { total: number, inProgress?: number, active?: number, blocked: number, done: number } | null,
+ *   ownBlocked?: boolean,
+ *   unavailableDetail?: string | null,
+ * }} input
+ */
+function buildWorkItem({
+  ideaPath,
+  specPath,
+  ownerSpecPath,
+  slug,
+  status,
+  frontmatterAvailable = true,
+  lifecycleAvailable = true,
+  resolvedCandidate = status === 'resolved',
+  resolved = status === 'resolved',
+  tasksAvailable = false,
+  counts = null,
+  ownBlocked = false,
+  unavailableDetail = null,
+}) {
+  return {
+    ideaPath,
+    specPath,
+    ownerSpecPath,
+    number: parseIdeaIdentity(ideaPath)?.number ?? null,
+    slug,
+    status,
+    frontmatterAvailable,
+    lifecycleAvailable,
+    resolvedCandidate,
+    resolved,
+    tasksAvailable,
+    taskCounts: {
+      total: counts?.total ?? 0,
+      active: counts?.active ?? counts?.inProgress ?? 0,
+      blocked: counts?.blocked ?? 0,
+      done: counts?.done ?? 0,
+    },
+    ownBlocked,
+    unavailableDetail,
+  };
+}
+
+/**
+ * Assemble the 067 read-only progress report for Canvas. For authoritative
+ * tracked work, `workProgress` runs with `tracked: true` (preventing Markdown
+ * backfill and reporting `phases.state: 'not-exposed'`) while Canvas supplies
+ * the tracked board's stage derived through `workStage`.
+ * @param {{
+ *   item: ReturnType<typeof buildWorkItem>,
+ *   ideaBytes: Buffer | null,
+ *   specBytes: Buffer | null,
+ *   tasksBytes: Buffer | string | null,
+ *   tracked?: boolean,
+ *   trackedStage?: { value: string | null, reason: string | null, source: string | null } | null,
+ * }} input
+ */
+function assembleProgress({ item, ideaBytes, specBytes, tasksBytes, tracked = false, trackedStage = null }) {
+  const report = workProgress({
+    item,
+    ideaBytes,
+    specBytes,
+    tasksBytes: tracked ? null : tasksBytes,
+    tracked,
+  });
+  const phases = tracked && report.phases.state === 'not-exposed'
+    ? { state: 'not-exposed', reason: TRACKED_PHASES_REASON, source: null, items: [] }
+    : report.phases;
+  const stage = tracked && trackedStage
+    ? trackedStage
+    : report.stage;
+  return {
+    ...report,
+    stage,
+    phases,
+    requests: { ...report.requests, items: [] },
+  };
+}
+
+/**
+ * Build a bounded UTF-8 document excerpt (at most 64 KiB) from already-read bytes.
+ * @param {Buffer} bytes
+ * @param {string} relativePath
+ * @returns {{ state: 'read', path: string, contentIdentity: string, text: string, truncated: boolean }
+ *   | { state: 'unavailable', path: string, reason: string }}
+ */
+function documentExcerptFromBytes(bytes, relativePath) {
+  if (!isUtf8(bytes)) {
+    return { state: 'unavailable', path: relativePath, reason: 'Document is not valid UTF-8.' };
+  }
+  const truncated = bytes.length > DOCUMENT_EXCERPT_LIMIT;
+  const slice = truncated ? bytes.subarray(0, DOCUMENT_EXCERPT_LIMIT) : bytes;
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(slice, { stream: truncated });
+  return {
+    state: 'read',
+    path: relativePath,
+    contentIdentity: contentIdentity(bytes),
+    text,
+    truncated,
+  };
+}
+
+/**
+ * Read an optional feature Markdown document (`plan.md`) through
+ * `resolveMutationPath` with `lstat` no-symlink checks and bounded 64 KiB text
+ * capture while computing the full file SHA-256 within `MAX_BD_BUFFER`.
+ * @param {string} root
+ * @param {string} relativePath
+ * @returns {{ state: 'read', path: string, contentIdentity: string, text: string, truncated: boolean }
+ *   | { state: 'absent' | 'unavailable', path: string, reason: string }}
+ */
+function readPlanExcerpt(root, relativePath) {
+  let absolutePath;
+  try {
+    absolutePath = resolveMutationPath(root, relativePath);
+  } catch {
+    return {
+      state: 'unavailable',
+      path: relativePath,
+      reason: 'Plan file is outside the safe repository boundary or is a symbolic link.',
+    };
+  }
+  let stat;
+  try {
+    stat = fs.lstatSync(absolutePath);
+  } catch (error) {
+    if (isMissing(error)) {
+      return { state: 'absent', path: relativePath, reason: 'No plan.md file is present for this feature.' };
+    }
+    return { state: 'unavailable', path: relativePath, reason: 'Plan file could not be read.' };
+  }
+  if (stat.isSymbolicLink()) {
+    return { state: 'unavailable', path: relativePath, reason: 'Plan file is a symbolic link and was not read.' };
+  }
+  if (!stat.isFile()) {
+    return { state: 'unavailable', path: relativePath, reason: 'Plan path is not a regular file.' };
+  }
+  if (stat.size > MAX_BD_BUFFER) {
+    return { state: 'unavailable', path: relativePath, reason: 'Plan file exceeds the bounded read limit.' };
+  }
+  let descriptor;
+  try {
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+    descriptor = fs.openSync(absolutePath, flags);
+  } catch {
+    return { state: 'unavailable', path: relativePath, reason: 'Plan file could not be opened safely.' };
+  }
+  try {
+    const opened = fs.fstatSync(descriptor);
+    if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) {
+      return { state: 'unavailable', path: relativePath, reason: 'Plan file changed while being opened.' };
+    }
+    const hash = createHash('sha256');
+    const chunk = Buffer.allocUnsafe(Math.min(Math.max(opened.size, 1), DOCUMENT_EXCERPT_LIMIT));
+    const excerptParts = [];
+    let excerptBytes = 0;
+    let totalBytes = 0;
+    for (;;) {
+      const readCount = fs.readSync(descriptor, chunk, 0, chunk.length, null);
+      if (readCount === 0) break;
+      totalBytes += readCount;
+      if (totalBytes > MAX_BD_BUFFER) {
+        return { state: 'unavailable', path: relativePath, reason: 'Plan file grew past the bounded read limit.' };
+      }
+      const slice = chunk.subarray(0, readCount);
+      hash.update(slice);
+      if (excerptBytes < DOCUMENT_EXCERPT_LIMIT) {
+        const take = Math.min(readCount, DOCUMENT_EXCERPT_LIMIT - excerptBytes);
+        excerptParts.push(Buffer.from(slice.subarray(0, take)));
+        excerptBytes += take;
+      }
+    }
+    const excerptBuffer = Buffer.concat(excerptParts);
+    const truncated = totalBytes > DOCUMENT_EXCERPT_LIMIT;
+    let text;
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(excerptBuffer, { stream: truncated });
+    } catch {
+      return { state: 'unavailable', path: relativePath, reason: 'Plan file is not valid UTF-8.' };
+    }
+    return {
+      state: 'read',
+      path: relativePath,
+      contentIdentity: `sha256:${hash.digest('hex')}`,
+      text,
+      truncated,
+    };
+  } catch {
+    return { state: 'unavailable', path: relativePath, reason: 'Plan file could not be read.' };
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
+
+/**
+ * Extract recorded evidence/verification note lines from visible task body lines.
+ * @param {string[]} lines
+ * @returns {string[]}
+ */
+function extractEvidenceNotesFromLines(lines) {
+  const notes = [];
+  for (const line of lines) {
+    const match = /^\s*(?:evidence(?:-notes?)?|verified|result|notes?)\s*:\s*(.+)$/i.exec(line);
+    if (match && match[1].trim()) notes.push(match[1].trim());
+  }
+  return notes;
+}
+
 function projectionBase() {
   return {
     complete: false,
@@ -1077,6 +1493,15 @@ function projectionBase() {
     selected: null,
     authority: null,
     stage: null,
+    workIntent: null,
+    workDomain: null,
+    classificationWords: [],
+    dependsOn: [],
+    epic: null,
+    design: null,
+    progress: null,
+    specExcerpt: { state: 'absent', path: null, reason: 'Select a work item to inspect its specification.' },
+    planExcerpt: { state: 'absent', path: null, reason: 'Select a work item to inspect its plan.' },
     next: null,
     nextReason: null,
     blockers: [],
@@ -1142,19 +1567,24 @@ function failedReadReason(diagnostics) {
  */
 function failedProjection(base, diagnostics, facts = {}) {
   const conflicts = diagnostics.filter((diagnostic) => diagnostic.code === 'PROJECTION_READ_CONFLICT');
+  const rawSelected = /** @type {Record<string, any> | null} */ (facts.selected ?? base.selected ?? null);
+  const selected = rawSelected ? { ...rawSelected, stage: null } : null;
+  const reason = failedReadReason(diagnostics);
   return /** @type {ReturnType<typeof projectionBase>} */ (deepFreeze({
     ...base,
     ...facts,
+    selected,
+    stage: null,
     complete: false,
     status: 'unavailable',
     readAt: null,
     attemptedAt: new Date().toISOString(),
     next: null,
-    nextReason: failedReadReason(diagnostics),
+    nextReason: reason,
     blockers: [],
     tasks: null,
     phases: [],
-    taskDetails: emptyTaskDetails('unavailable', failedReadReason(diagnostics)),
+    taskDetails: emptyTaskDetails('unavailable', reason),
     attention: attentionFrom(diagnostics),
     diagnostics,
     contexts: base.contexts.map((context) => {
@@ -1172,7 +1602,7 @@ function failedProjection(base, diagnostics, facts = {}) {
         : base.coverage.inventory,
       selected: {
         state: 'unavailable',
-        ideaPath: facts.selected?.ideaPath ?? base.selected?.ideaPath ?? null,
+        ideaPath: selected?.ideaPath ?? null,
         diagnostics,
       },
     },
@@ -1373,15 +1803,25 @@ function taskProjection(scan, bytes, tasksPath) {
   const items = parsed.tasks.map((task) => {
     const start = scan.lines[task.headerLine].start;
     while (boundaries[boundary] <= start && boundary < boundaries.length - 1) boundary += 1;
+    const endOffset = boundaries[boundary];
+    const visibleBodyLines = [];
+    for (let lineIdx = task.headerLine + 1; lineIdx < scan.lines.length; lineIdx += 1) {
+      if (scan.lines[lineIdx].start >= endOffset) break;
+      visibleBodyLines.push(scan.lines[lineIdx].text);
+    }
     return {
       taskKey: task.id,
       title: task.description,
       state: task.state,
+      status: TASK_STATUS_MAP[task.state] ?? task.state,
+      parallel: Boolean(task.parallel),
+      label: task.label ?? null,
       phase: taskPhases.get(task.id),
       source,
-      instruction: { coverage: 'full-unit', text: bytes.subarray(start, boundaries[boundary]).toString('utf8') },
+      instruction: { coverage: 'full-unit', text: bytes.subarray(start, endOffset).toString('utf8') },
       deps: task.deps.length ? task.deps : null,
       blockedBy: task.blockedBy,
+      evidenceNotes: extractEvidenceNotesFromLines(visibleBodyLines),
       readiness: task.state === 'todo'
         ? { state: ready.has(task.id) ? 'ready' : 'waiting', basis: 'recorded-deps' }
         : { state: 'not-applicable', basis: null },
@@ -1434,10 +1874,18 @@ function trackedTaskDetails(executable, issues, ready, identity) {
     }
     const extraText = Object.fromEntries(['acceptance_criteria', 'design', 'notes']
       .filter((field) => typeof issue[field] === 'string').map((field) => [field, issue[field]]));
+    const evidenceNotes = extractEvidenceNotesFromLines(lines.slice(1));
+    if (typeof issue.notes === 'string' && issue.notes.trim() && !evidenceNotes.includes(issue.notes.trim())) {
+      evidenceNotes.push(issue.notes.trim());
+    }
+    const state = states[normalized.status];
     items.push({
       taskKey: key,
       title: issueTitle(issue),
-      state: states[normalized.status],
+      state,
+      status: TASK_STATUS_MAP[state] ?? state,
+      parallel: /^Task: \S+[ \t]+\[P\](?:[ \t]|$)/.test(carriers[0]),
+      label: null,
       phase: null,
       issueId: id,
       source: { kind: 'tracked', command: TRACKED_COMMAND, contentIdentity: identity },
@@ -1448,6 +1896,7 @@ function trackedTaskDetails(executable, issues, ready, identity) {
       },
       deps: deps?.every((dep) => TASK_KEY_RE.test(dep)) ? deps : null,
       blockedBy: blocker ? (blocker.classification ? `${blocker.classification}: ${blocker.reason}` : blocker.reason) : null,
+      evidenceNotes,
       readiness: normalized.status !== 'open'
         ? { state: 'not-applicable', basis: null }
         : readyIds.has(id) ? { state: 'ready', basis: 'beads-ready' } : { state: 'not-exposed', basis: null },
@@ -1788,7 +2237,7 @@ export async function readWorkIndex({ root }, options = {}) {
   let items = [];
   const packageConsumers = new Map();
   const unavailable = (item, reason, state = 'unavailable') => ({
-    ...item, group: null, taskCounts: null, availability: { state, reason },
+    ...item, group: null, stage: null, taskCounts: null, availability: { state, reason },
   });
   try {
     operation.signal.throwIfAborted();
@@ -1799,12 +2248,34 @@ export async function readWorkIndex({ root }, options = {}) {
     inventory = inventorySource(lifecycle.inventory);
     base = discoveryProjection(root, lifecycle);
     sources = [inventory, ...[...base.ideaBytes].map(([name, bytes]) => fileSource('Idea', name, 'inventory', bytes))];
-    items = base.contexts.map(context => ({
-      ideaPath: context.ideaPath, specPath: context.specPath,
-      lane: context.kind === 'idea' ? 'definition' : null,
-      basis: 'not-established', group: null, taskCounts: null, sources: [],
-      availability: { state: 'unavailable', reason: 'Work status has not been established.' },
-    }));
+    const ideaMeta = new Map(base.contexts.map((context) => [
+      context.ideaPath,
+      context.coverage.state === 'unavailable'
+        ? { workIntent: null, workDomain: null, classificationWords: [], dependsOn: [] }
+        : readIdeaMetadata(base.ideaBytes.get(context.ideaPath)),
+    ]));
+    const sharedOutcomeEpics = computeSharedOutcomeEpics(base.contexts.map((context) => ({
+      ideaPath: context.ideaPath,
+      slug: context.slug,
+      title: context.title,
+      dependsOn: ideaMeta.get(context.ideaPath)?.dependsOn ?? [],
+    })));
+    items = base.contexts.map(context => {
+      const meta = ideaMeta.get(context.ideaPath) ?? {
+        workIntent: null, workDomain: null, classificationWords: [], dependsOn: [],
+      };
+      return {
+        ideaPath: context.ideaPath, specPath: context.specPath,
+        lane: context.kind === 'idea' ? 'definition' : null,
+        basis: 'not-established', group: null, stage: null, taskCounts: null, sources: [],
+        workIntent: meta.workIntent,
+        workDomain: meta.workDomain,
+        classificationWords: meta.classificationWords,
+        dependsOn: meta.dependsOn,
+        epic: null,
+        availability: { state: 'unavailable', reason: 'Work status has not been established.' },
+      };
+    });
     let board;
     try {
       board = await queryTrackedIssues(root, operation);
@@ -1816,21 +2287,33 @@ export async function readWorkIndex({ root }, options = {}) {
       items = items.map((item, index) => {
         const context = base.contexts[index];
         if (context.kind === 'idea') return item;
+        const epic = trackedEpicFor(board.issues, item.specPath, context.slug, base.contexts);
         const matched = board.issues.filter(issue => exactIssueSpec(issue) === `spec: ${item.specPath}`)
           .map(issue => ({ normalized: normalizeBeadsIssue(issue) }))
           .filter(({ normalized }) => !normalized.isEpic);
-        const tracked = { ...item, lane: 'tracked', sources: [sources.at(-1)] };
+        const tracked = { ...item, lane: 'tracked', epic, sources: [sources.at(-1)] };
         if (!item.specPath || !matched.length) return unavailable(tracked, 'No exact executable work is recorded on the populated tracked board.');
         if (matched.some(({ normalized }) => normalized.status === null)) {
           return unavailable(tracked, 'Tracked work has an unsupported status.');
         }
         const counts = trackedTaskCounts(matched);
-        return { ...tracked, basis: 'tracked-board', taskCounts: counts,
+        const stage = workStage(buildWorkItem({
+          ideaPath: item.ideaPath,
+          specPath: item.specPath,
+          ownerSpecPath: item.specPath,
+          slug: context.slug,
+          status: context.status,
+          tasksAvailable: true,
+          counts,
+          ownBlocked: false,
+        }), { tracked: false });
+        return { ...tracked, basis: 'tracked-board', taskCounts: counts, stage,
           group: counts.done === counts.total ? 'completed' : counts.blocked ? 'blocked'
             : counts.inProgress ? 'active' : 'defined-awaiting-work',
           availability: { state: 'current', reason: null } };
       });
     } else if (board) {
+      items = items.map((item) => ({ ...item, epic: sharedOutcomeEpics.get(item.ideaPath) ?? null }));
       // Reuse the canonical backlog's metadata and grouping semantics, never its
       // generated report or chronology/order. Bound and capture every package
       // counted below before collection; verify the same bytes after acquisition.
@@ -1914,20 +2397,32 @@ export async function readWorkIndex({ root }, options = {}) {
           });
           const model = deriveLifecycleModel({ items: collected });
           const byIdentity = new Map(model.items.map(item => [item.ideaPath, item]));
+          const dependencyUnavailable = 'Dependency data is unavailable because depends-on metadata is malformed.';
           for (const captured of metadata.values()) if (captured) sources.push(...captured.files);
           items = items.map(item => {
             const recorded = byIdentity.get(item.ideaPath);
-            if (!recorded || recorded.unavailableDetail || recorded.authorityIssues.length
-              || (item.specPath && !metadata.get(item.ideaPath))) return item;
+            if (!recorded || recorded.unavailableDetail || (item.specPath && !metadata.get(item.ideaPath))) return item;
+            const dependencyIssueOnly = !recorded.dependencyAvailable
+              && recorded.authorityIssues.length === 1
+              && recorded.authorityIssues[0] === dependencyUnavailable;
+            if (recorded.authorityIssues.length && !dependencyIssueOnly) return item;
             const counted = metadata.get(item.ideaPath)?.files ?? [];
-            const current = { ...item, lane: recorded.defined && (recorded.taskCounts.done || recorded.taskCounts.active || recorded.taskCounts.blocked)
-              ? 'lightweight' : 'definition',
-              basis: 'canonical-lifecycle', group: recorded.group,
-              taskCounts: recorded.tasksAvailable ? {
-                total: recorded.taskCounts.total, open: recorded.taskCounts.open,
-                inProgress: recorded.taskCounts.active, blocked: recorded.taskCounts.blocked,
-                done: recorded.taskCounts.done,
-              } : null,
+            const stage = workStage(recorded, { tracked: false });
+            const lane = recorded.defined && (recorded.taskCounts.done || recorded.taskCounts.active || recorded.taskCounts.blocked)
+              ? 'lightweight' : 'definition';
+            const taskCounts = recorded.tasksAvailable ? {
+              total: recorded.taskCounts.total, open: recorded.taskCounts.open,
+              inProgress: recorded.taskCounts.active, blocked: recorded.taskCounts.blocked,
+              done: recorded.taskCounts.done,
+            } : null;
+            if (dependencyIssueOnly) {
+              return {
+                ...item, lane, stage, taskCounts, sources: counted,
+                availability: { state: 'unavailable', reason: dependencyUnavailable },
+              };
+            }
+            const current = { ...item, lane,
+              basis: 'canonical-lifecycle', group: recorded.group, stage, taskCounts,
               sources: counted, availability: { state: 'current', reason: null } };
             // Only dependency-sensitive feature groups consume prerequisite
             // package bytes. Model nodes already match exact admitted pairs;
@@ -1960,9 +2455,16 @@ export async function readWorkIndex({ root }, options = {}) {
       const context = base.contexts[index];
       if (context.coverage.state === 'unavailable') return unavailable(item, 'This record has unavailable source coverage.');
       if (context.kind !== 'idea') return item;
+      const stage = workStage(buildWorkItem({
+        ideaPath: context.ideaPath,
+        specPath: null,
+        ownerSpecPath: null,
+        slug: context.slug,
+        status: context.status,
+      }), { tracked: false });
       return { ...item, lane: 'definition', basis: 'idea-ledger',
         group: context.status === 'resolved' ? 'completed' : 'awaiting-definition',
-        taskCounts: null, availability: { state: 'current', reason: null } };
+        stage, taskCounts: null, availability: { state: 'current', reason: null } };
     });
     if (board) {
       try {
@@ -2078,6 +2580,15 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
     }
 
     const ideaBytes = discovery.ideaBytes.get(idea.ideaPath) ?? readSafeFile(root, idea.ideaPath);
+    const meta = readIdeaMetadata(ideaBytes);
+    const sharedOutcomeEpics = computeSharedOutcomeEpics(discovery.contexts.map((context) => ({
+      ideaPath: context.ideaPath,
+      slug: context.slug,
+      title: context.title,
+      dependsOn: context.coverage.state === 'unavailable'
+        ? []
+        : readIdeaMetadata(discovery.ideaBytes.get(context.ideaPath)).dependsOn,
+    })));
     const coordinatorEvents = sectionEvents(ideaBytes, 'Coordinator Log');
     sources.push(fileSource('Idea', idea.ideaPath, 'identity', ideaBytes, {
       section: 'Coordinator Log',
@@ -2090,15 +2601,38 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
       path: idea.ideaPath,
       section: 'Coordinator Log',
     }];
-    const selected = {
-      title: selectedTitle(ideaBytes),
+    const title = selectedTitle(ideaBytes);
+    /**
+     * @param {string | null} stageValue
+     * @param {ReturnType<typeof trackedEpicFor> | ReturnType<typeof computeSharedOutcomeEpics> extends Map<any, infer V> ? V | null : null} epicValue
+     */
+    const selectedWith = (stageValue, epicValue) => ({
+      title,
       ideaPath: idea.ideaPath,
       slug: idea.slug,
       specPath: owner?.specPath ?? null,
       explicit,
-    };
+      workIntent: meta.workIntent,
+      workDomain: meta.workDomain,
+      classificationWords: meta.classificationWords,
+      stage: stageValue,
+      dependsOn: meta.dependsOn,
+      epic: epicValue,
+    });
+    const selected = selectedWith(null, null);
+    const noSpecExcerpt = { state: 'absent', path: null, reason: 'No feature specification is linked to this work item.' };
+    const noPlanExcerpt = { state: 'absent', path: null, reason: 'No feature plan is linked to this work item.' };
     // Later source reads can throw; retain the already-admitted identity.
-    base = { ...base, selected };
+    base = {
+      ...base,
+      selected,
+      workIntent: meta.workIntent,
+      workDomain: meta.workDomain,
+      classificationWords: meta.classificationWords,
+      dependsOn: meta.dependsOn,
+      specExcerpt: noSpecExcerpt,
+      planExcerpt: noPlanExcerpt,
+    };
     const questions = countOpenQuestions(ideaBytes);
     const activity = coordinatorEvents.length > 0
       ? {
@@ -2110,12 +2644,37 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
     let latestEvent = latestSectionEvent(eventSections);
 
     if (idea.status === 'resolved') {
+      const epic = sharedOutcomeEpics.get(idea.ideaPath) ?? null;
+      const workItem = buildWorkItem({
+        ideaPath: idea.ideaPath,
+        specPath: null,
+        ownerSpecPath: null,
+        slug: idea.slug,
+        status: 'resolved',
+      });
+      const progress = assembleProgress({
+        item: workItem,
+        ideaBytes,
+        specBytes: null,
+        tasksBytes: null,
+        tracked: false,
+      });
+      const stage = progress.stage.value;
       return await completeProjection(root, {
         ...completeBase,
         status: 'ok',
-        selected,
+        selected: selectedWith(stage, epic),
         authority: 'definition',
-        stage: 'Completed without a package',
+        stage,
+        workIntent: meta.workIntent,
+        workDomain: meta.workDomain,
+        classificationWords: meta.classificationWords,
+        dependsOn: meta.dependsOn,
+        epic,
+        design: progress.design,
+        progress,
+        specExcerpt: noSpecExcerpt,
+        planExcerpt: noPlanExcerpt,
         taskDetails: emptyTaskDetails('not-applicable', 'This idea has no task definitions.'),
         nextReason: 'This idea is resolved.',
         unansweredQuestions: questions,
@@ -2126,8 +2685,48 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
       }, sources, target, operation);
     }
 
+    /** @type {Buffer | null} */
+    let specBytes = null;
+    let specExcerpt = noSpecExcerpt;
+    let planExcerpt = noPlanExcerpt;
     if (owner) {
-      const specBytes = readSafeFile(root, owner.specPath);
+      const ownerSpecIdentity = parseSpecIdentity(owner.specPath);
+      const planPath = ownerSpecIdentity ? `${ownerSpecIdentity.directoryPath}/plan.md` : null;
+      try {
+        specBytes = readSafeFile(root, owner.specPath);
+      } catch (error) {
+        const diagnostic = projectionErrorDiagnostic(error);
+        const failedWorkItem = buildWorkItem({
+          ideaPath: idea.ideaPath,
+          specPath: owner.specPath,
+          ownerSpecPath: owner.specPath,
+          slug: idea.slug,
+          status: idea.status,
+          tasksAvailable: false,
+          unavailableDetail: 'The linked feature specification is unavailable.',
+        });
+        const progress = assembleProgress({
+          item: failedWorkItem,
+          ideaBytes,
+          specBytes: null,
+          tasksBytes: null,
+          tracked: false,
+        });
+        return failedProjection(base, [diagnostic], {
+          selected: selectedWith(null, null),
+          design: progress.design,
+          progress,
+          specExcerpt: { state: 'unavailable', path: owner.specPath, reason: diagnostic.message },
+          planExcerpt: planPath
+            ? { state: 'unavailable', path: planPath, reason: 'Plan availability depends on readable feature ownership.' }
+            : noPlanExcerpt,
+          unansweredQuestions: questions,
+          activity,
+          latestEvent,
+        });
+      }
+      specExcerpt = documentExcerptFromBytes(specBytes, owner.specPath);
+      planExcerpt = planPath ? readPlanExcerpt(root, planPath) : noPlanExcerpt;
       const revisions = sectionEvents(specBytes, 'Revision Log');
       sources.push(fileSource('Specification', owner.specPath, 'definition', specBytes, {
         section: 'Revision Log',
@@ -2135,12 +2734,22 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
         recentEvents: revisions.slice(-5).reverse()
           .map(({ date, text }) => ({ date, text })),
       }));
+      if (planExcerpt.state === 'read' && planPath) {
+        sources.push({
+          kind: 'file',
+          label: 'Plan',
+          path: planPath,
+          role: 'definition',
+          contentIdentity: planExcerpt.contentIdentity,
+        });
+      }
       eventSections.push({
         events: revisions,
         path: owner.specPath,
         section: 'Revision Log',
       });
       latestEvent = latestSectionEvent(eventSections);
+      base = { ...base, specExcerpt, planExcerpt };
     }
 
     let tracked;
@@ -2150,8 +2759,28 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
       const diagnostic = error instanceof TrackedQueryError
         ? trackedUnavailableDiagnostic(error.code)
         : trackedUnavailableDiagnostic('TRACKED_AUTHORITY_UNAVAILABLE');
+      const failedWorkItem = buildWorkItem({
+        ideaPath: idea.ideaPath,
+        specPath: owner?.specPath ?? null,
+        ownerSpecPath: owner?.specPath ?? null,
+        slug: idea.slug,
+        status: idea.status,
+        tasksAvailable: false,
+        unavailableDetail: 'Tracked authority could not be read.',
+      });
+      const progress = assembleProgress({
+        item: failedWorkItem,
+        ideaBytes,
+        specBytes,
+        tasksBytes: null,
+        tracked: false,
+      });
       return failedProjection(base, [diagnostic], {
-        selected,
+        selected: selectedWith(null, null),
+        design: progress.design,
+        progress,
+        specExcerpt,
+        planExcerpt,
         unansweredQuestions: questions,
         activity,
         latestEvent,
@@ -2161,6 +2790,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
     const { issues } = tracked;
 
     if (issues.length > 0) {
+      const epic = owner ? trackedEpicFor(issues, owner.specPath, idea.slug, discovery.contexts) : null;
       const exact = owner
         ? issues.filter((issue) => exactIssueSpec(issue) === `spec: ${owner.specPath}`)
         : [];
@@ -2171,12 +2801,40 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
           path: '.',
           message: 'Selected feature is absent from the populated tracked board.',
         }];
+        const isDraft = idea.status === 'draft';
+        const workItem = buildWorkItem({
+          ideaPath: idea.ideaPath,
+          specPath: owner?.specPath ?? null,
+          ownerSpecPath: owner?.specPath ?? null,
+          slug: idea.slug,
+          status: idea.status,
+          tasksAvailable: false,
+          unavailableDetail: isDraft ? null : TRACKED_STAGE_ABSENT_REASON,
+        });
+        const progress = assembleProgress({
+          item: workItem,
+          ideaBytes,
+          specBytes,
+          tasksBytes: null,
+          tracked: true,
+          trackedStage: isDraft ? null : { value: null, reason: TRACKED_STAGE_ABSENT_REASON, source: null },
+        });
+        const stage = progress.stage.value;
         return await completeProjection(root, {
           ...completeBase,
           status: 'ok',
-          selected,
+          selected: selectedWith(stage, epic),
           authority: 'tracked',
-          stage: idea.status === 'draft' ? 'Idea' : 'Defined',
+          stage,
+          workIntent: meta.workIntent,
+          workDomain: meta.workDomain,
+          classificationWords: meta.classificationWords,
+          dependsOn: meta.dependsOn,
+          epic,
+          design: progress.design,
+          progress,
+          specExcerpt,
+          planExcerpt,
           taskDetails: owner
             ? emptyTaskDetails('unavailable', 'The populated tracked board has no exact issue for this feature. No markdown backfill is used.')
             : emptyTaskDetails('not-applicable', 'This idea has no task definitions.'),
@@ -2200,9 +2858,32 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
           path: '.',
           message: `Tracked issue '${issueId(unsupported.issue)}' has unsupported status '${unsupported.normalized.statusToken}'.`,
         }]);
+        const failedReason = failedReadReason(diagnostics);
+        const failedWorkItem = buildWorkItem({
+          ideaPath: idea.ideaPath,
+          specPath: owner?.specPath ?? null,
+          ownerSpecPath: owner?.specPath ?? null,
+          slug: idea.slug,
+          status: idea.status,
+          tasksAvailable: false,
+          unavailableDetail: failedReason,
+        });
+        const progress = assembleProgress({
+          item: failedWorkItem,
+          ideaBytes,
+          specBytes,
+          tasksBytes: null,
+          tracked: true,
+          trackedStage: { value: null, reason: failedReason, source: null },
+        });
         return failedProjection(base, diagnostics, {
-          selected,
+          selected: selectedWith(null, epic),
           authority: 'tracked',
+          epic,
+          design: progress.design,
+          progress,
+          specExcerpt,
+          planExcerpt,
           unansweredQuestions: questions,
           activity,
           latestEvent,
@@ -2226,9 +2907,32 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
           const diagnostic = error instanceof TrackedFactConflict
             ? trackedConflictDiagnostic(error.code)
             : trackedUnavailableDiagnostic('TRACKED_READINESS_UNAVAILABLE');
+          const failedReason = failedReadReason([diagnostic]);
+          const failedWorkItem = buildWorkItem({
+            ideaPath: idea.ideaPath,
+            specPath: owner?.specPath ?? null,
+            ownerSpecPath: owner?.specPath ?? null,
+            slug: idea.slug,
+            status: idea.status,
+            tasksAvailable: false,
+            unavailableDetail: failedReason,
+          });
+          const progress = assembleProgress({
+            item: failedWorkItem,
+            ideaBytes,
+            specBytes,
+            tasksBytes: null,
+            tracked: true,
+            trackedStage: { value: null, reason: failedReason, source: null },
+          });
           return failedProjection(base, [diagnostic], {
-            selected,
+            selected: selectedWith(null, epic),
             authority: 'tracked',
+            epic,
+            design: progress.design,
+            progress,
+            specExcerpt,
+            planExcerpt,
             unansweredQuestions: questions,
             activity,
             latestEvent,
@@ -2261,28 +2965,76 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
         const diagnostic = error instanceof TrackedFactConflict
           ? trackedConflictDiagnostic(error.code)
           : trackedConflictDiagnostic('TRACKED_BLOCKER_CONFLICT');
+        const failedReason = failedReadReason([diagnostic]);
+        const failedWorkItem = buildWorkItem({
+          ideaPath: idea.ideaPath,
+          specPath: owner?.specPath ?? null,
+          ownerSpecPath: owner?.specPath ?? null,
+          slug: idea.slug,
+          status: idea.status,
+          tasksAvailable: false,
+          unavailableDetail: failedReason,
+        });
+        const progress = assembleProgress({
+          item: failedWorkItem,
+          ideaBytes,
+          specBytes,
+          tasksBytes: null,
+          tracked: true,
+          trackedStage: { value: null, reason: failedReason, source: null },
+        });
         return failedProjection(base, [diagnostic], {
-          selected,
+          selected: selectedWith(null, epic),
           authority: 'tracked',
+          epic,
+          design: progress.design,
+          progress,
+          specExcerpt,
+          planExcerpt,
           unansweredQuestions: questions,
           activity,
           latestEvent,
         });
       }
       const tasks = trackedTaskCounts(ordered);
-      const stage = tasks.blocked > 0
-        ? 'Blocked'
-        : nextIssue || tasks.open > 0
-          ? 'In progress'
-          : tasks.total > 0 && tasks.done === tasks.total
-            ? 'Verified'
-            : 'Defined';
+      const hasExecutable = ordered.length > 0;
+      const trackedWorkItem = buildWorkItem({
+        ideaPath: idea.ideaPath,
+        specPath: owner.specPath,
+        ownerSpecPath: owner.specPath,
+        slug: idea.slug,
+        status: idea.status,
+        tasksAvailable: hasExecutable,
+        counts: tasks,
+        ownBlocked: false,
+        unavailableDetail: hasExecutable ? null : TRACKED_STAGE_ABSENT_REASON,
+      });
+      const stage = hasExecutable ? workStage(trackedWorkItem, { tracked: false }) : null;
+      const progress = assembleProgress({
+        item: trackedWorkItem,
+        ideaBytes,
+        specBytes,
+        tasksBytes: null,
+        tracked: true,
+        trackedStage: hasExecutable
+          ? { value: stage, reason: null, source: TRACKED_COMMAND }
+          : { value: null, reason: TRACKED_STAGE_ABSENT_REASON, source: null },
+      });
       return await completeProjection(root, {
         ...completeBase,
         status: 'ok',
-        selected,
+        selected: selectedWith(stage, epic),
         authority: 'tracked',
         stage,
+        workIntent: meta.workIntent,
+        workDomain: meta.workDomain,
+        classificationWords: meta.classificationWords,
+        dependsOn: meta.dependsOn,
+        epic,
+        design: progress.design,
+        progress,
+        specExcerpt,
+        planExcerpt,
         next: nextIssue
           ? {
               description: orientationText(issueTitle(nextIssue.issue)),
@@ -2306,12 +3058,37 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
     }
 
     if (!owner) {
+      const epic = sharedOutcomeEpics.get(idea.ideaPath) ?? null;
+      const workItem = buildWorkItem({
+        ideaPath: idea.ideaPath,
+        specPath: null,
+        ownerSpecPath: null,
+        slug: idea.slug,
+        status: idea.status,
+      });
+      const progress = assembleProgress({
+        item: workItem,
+        ideaBytes,
+        specBytes: null,
+        tasksBytes: null,
+        tracked: false,
+      });
+      const stage = progress.stage.value;
       return await completeProjection(root, {
         ...completeBase,
         status: 'ok',
-        selected,
+        selected: selectedWith(stage, epic),
         authority: 'definition',
-        stage: 'Idea',
+        stage,
+        workIntent: meta.workIntent,
+        workDomain: meta.workDomain,
+        classificationWords: meta.classificationWords,
+        dependsOn: meta.dependsOn,
+        epic,
+        design: progress.design,
+        progress,
+        specExcerpt,
+        planExcerpt,
         taskDetails: emptyTaskDetails('not-applicable', 'This idea has no task definitions.'),
         nextReason: 'This feature is still an idea.',
         unansweredQuestions: questions,
@@ -2322,10 +3099,43 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
       }, sources, target, operation);
     }
 
+    const epic = sharedOutcomeEpics.get(idea.ideaPath) ?? null;
     const specIdentity = parseSpecIdentity(owner.specPath);
     if (!specIdentity) throw new Error(`invalid selected specification identity: ${owner.specPath}`);
     const tasksPath = `${specIdentity.directoryPath}/tasks.md`;
-    const taskBytes = readSafeFile(root, tasksPath);
+    let taskBytes;
+    try {
+      taskBytes = readSafeFile(root, tasksPath);
+    } catch (error) {
+      const diagnostic = projectionErrorDiagnostic(error);
+      const failedWorkItem = buildWorkItem({
+        ideaPath: idea.ideaPath,
+        specPath: owner.specPath,
+        ownerSpecPath: owner.specPath,
+        slug: idea.slug,
+        status: idea.status,
+        tasksAvailable: false,
+        unavailableDetail: 'The task file is unavailable.',
+      });
+      const progress = assembleProgress({
+        item: failedWorkItem,
+        ideaBytes,
+        specBytes,
+        tasksBytes: null,
+        tracked: false,
+      });
+      return failedProjection(base, [diagnostic], {
+        selected: selectedWith(null, epic),
+        epic,
+        design: progress.design,
+        progress,
+        specExcerpt,
+        planExcerpt,
+        unansweredQuestions: questions,
+        activity,
+        latestEvent,
+      });
+    }
     const scan = parseVisibleTasks(taskBytes, { path: tasksPath, state: 'selected feature' });
     const { parsed } = scan;
     if (parsed.warnings.length !== 0) {
@@ -2335,8 +3145,29 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
         path: tasksPath,
         message,
       })));
+      const failedWorkItem = buildWorkItem({
+        ideaPath: idea.ideaPath,
+        specPath: owner.specPath,
+        ownerSpecPath: owner.specPath,
+        slug: idea.slug,
+        status: idea.status,
+        tasksAvailable: false,
+        unavailableDetail: 'Task state is unavailable because the tasks file is incomplete or ambiguous.',
+      });
+      const progress = assembleProgress({
+        item: failedWorkItem,
+        ideaBytes,
+        specBytes,
+        tasksBytes: null,
+        tracked: false,
+      });
       return failedProjection(base, diagnostics, {
-        selected,
+        selected: selectedWith(null, epic),
+        epic,
+        design: progress.design,
+        progress,
+        specExcerpt,
+        planExcerpt,
         unansweredQuestions: questions,
         activity,
         latestEvent,
@@ -2344,15 +3175,44 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
     }
 
     const taskData = taskProjection(scan, taskBytes, tasksPath);
+    const ownBlocked = parsed.tasks.some((task) => task.state === 'blocked'
+      || (task.state !== 'done' && task.blockedBy !== null));
+    const workItem = buildWorkItem({
+      ideaPath: idea.ideaPath,
+      specPath: owner.specPath,
+      ownerSpecPath: owner.specPath,
+      slug: idea.slug,
+      status: idea.status,
+      tasksAvailable: true,
+      counts: taskData.counts,
+      ownBlocked,
+    });
+    const progress = assembleProgress({
+      item: workItem,
+      ideaBytes,
+      specBytes,
+      tasksBytes: scan.maskedPrefix,
+      tracked: false,
+    });
+    const stage = progress.stage.value;
     const executionEvidence = parsed.tasks.some((task) => task.state !== 'todo');
     if (!executionEvidence) {
       sources.push(fileSource('Tasks', tasksPath, 'authority-check', taskBytes));
       return await completeProjection(root, {
         ...completeBase,
         status: 'ok',
-        selected,
+        selected: selectedWith(stage, epic),
         authority: 'definition',
-        stage: 'Defined',
+        stage,
+        workIntent: meta.workIntent,
+        workDomain: meta.workDomain,
+        classificationWords: meta.classificationWords,
+        dependsOn: meta.dependsOn,
+        epic,
+        design: progress.design,
+        progress,
+        specExcerpt,
+        planExcerpt,
         tasks: taskData.counts,
         phases: taskData.phases,
         taskDetails: taskData.taskDetails,
@@ -2385,17 +3245,21 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
           },
         };
       });
-    const stage = blockers.length > 0
-      ? 'Blocked'
-      : taskData.counts.total > 0 && taskData.counts.done === taskData.counts.total
-        ? 'Verified'
-        : 'In progress';
     return await completeProjection(root, {
       ...completeBase,
       status: 'ok',
-      selected,
+      selected: selectedWith(stage, epic),
       authority: 'lightweight',
       stage,
+      workIntent: meta.workIntent,
+      workDomain: meta.workDomain,
+      classificationWords: meta.classificationWords,
+      dependsOn: meta.dependsOn,
+      epic,
+      design: progress.design,
+      progress,
+      specExcerpt,
+      planExcerpt,
       next: ready
         ? {
             description: orientationText(ready.description),

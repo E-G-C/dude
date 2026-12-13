@@ -1,0 +1,259 @@
+{
+ "manifest": {
+  "source_repo": "https://github.com/E-G-C/dude",
+  "source_ref": "main",
+  "installed_ref": "main",
+  "packs_path": "packs"
+ },
+ "packs": [
+  {
+   "name": "a2a",
+   "description": "Optional catalog source for A2A protocol and JavaScript SDK guidance.",
+   "useCases": "[software-development]",
+   "provides": {
+    "agents": 1,
+    "skills": 2
+   },
+   "installed": true,
+   "installedFiles": 3,
+   "sourceType": "local"
+  },
+  {
+   "name": "authoring",
+   "description": "Bundle-authoring specialists — expert smiths for creating agents, skills, instructions, prompts, and packs. Dev tooling for building and maintaining Dude bundles.",
+   "useCases": "[bundle-authoring]",
+   "provides": {
+    "agents": 5,
+    "skills": 3
+   },
+   "installed": true,
+   "installedFiles": 8,
+   "sourceType": "local"
+  },
+  {
+   "name": "beads",
+   "description": "Current-only tracked execution via Beads for canonical .dude/specs features, with exact-owner import, Beads-authoritative work, and a one-way tasks.md mirror.",
+   "useCases": "[work-tracking]",
+   "provides": {
+    "agents": 0,
+    "skills": 2
+   },
+   "installed": false,
+   "installedFiles": 0,
+   "sourceType": null
+  },
+  {
+   "name": "clearline",
+   "description": "Framework-agnostic visual system for interfaces, graphics, documents, and slides: calm neutrals, four accents, Inter typography, an 8-point grid with 4-point half steps, a shared left edge, and an optional project-supplied mark.",
+   "useCases": "[ui, visual-design]",
+   "provides": {
+    "agents": 1,
+    "skills": 1,
+    "prompts": 1
+   },
+   "installed": true,
+   "installedFiles": 3,
+   "sourceType": "local"
+  },
+  {
+   "name": "coding",
+   "description": "Software-development specialists for implementation, architecture, testing, and independent code review, with shared engineering standards.",
+   "useCases": "[software-development]",
+   "provides": {
+    "agents": 4,
+    "skills": 1,
+    "instructions": 2
+   },
+   "installed": true,
+   "installedFiles": 7,
+   "sourceType": "local"
+  },
+  {
+   "name": "copilot-sdk",
+   "description": "GitHub Copilot SDK specialist for SDK app architecture, hooks, custom agents, MCP, skills, authentication, deployment, and Rust integration.",
+   "useCases": "[software-development]",
+   "provides": {
+    "agents": 1,
+    "skills": 0
+   },
+   "installed": false,
+   "installedFiles": 0,
+   "sourceType": null
+  },
+  {
+   "name": "design",
+   "description": "A visual design-proposal lane: mood, layout, look-and-feel, mockups, surface design, brand direction, preview approval, and applying an approved visual spec — overlaid on the task/verification lifecycle.",
+   "useCases": "[ui, visual-design]",
+   "provides": {
+    "agents": 0,
+    "skills": 2
+   },
+   "installed": true,
+   "installedFiles": 2,
+   "sourceType": "local"
+  },
+  {
+   "name": "docsy",
+   "description": "Docsy Hugo theme specialist: install paths, content authoring, theme customization, shortcodes, search/i18n/versioning, deployment, and AI-agent support.",
+   "useCases": "[documentation, web-development]",
+   "provides": {
+    "agents": 1,
+    "skills": 1,
+    "instructions": 3,
+    "prompts": 12
+   },
+   "installed": false,
+   "installedFiles": 0,
+   "sourceType": null
+  },
+  {
+   "name": "fluent-ui",
+   "description": "Fluent UI React v9 specialist for design system compliance, component selection, theming, layout patterns, and accessible UI composition.",
+   "useCases": "[ui]",
+   "provides": {
+    "agents": 1,
+    "skills": 0
+   },
+   "installed": true,
+   "installedFiles": 1,
+   "sourceType": "local"
+  },
+  {
+   "name": "hugo",
+   "description": "Hugo site architecture, templates, asset pipeline, migration, and troubleshooting specialists for Hugo static sites.",
+   "useCases": "[web-development]",
+   "provides": {
+    "agents": 5,
+    "skills": 7,
+    "instructions": 5,
+    "prompts": 11
+   },
+   "installed": false,
+   "installedFiles": 0,
+   "sourceType": null
+  },
+  {
+   "name": "newsroom",
+   "description": "Turn transcripts, notes, and calendar invites into Hugo news articles and events: a newsroom writer + event deep-fetcher, with article, calendar-event, and static-safe-time skills.",
+   "useCases": "[web-development, writing]",
+   "provides": {
+    "agents": 2,
+    "skills": 3,
+    "prompts": 1
+   },
+   "installed": false,
+   "installedFiles": 0,
+   "sourceType": null
+  },
+  {
+   "name": "practices",
+   "description": "Engineering-practice workflows. Currently: tests-first (TDD) implementation discipline.",
+   "useCases": "[software-development]",
+   "provides": {
+    "agents": 0,
+    "skills": 1
+   },
+   "installed": false,
+   "installedFiles": 0,
+   "sourceType": null
+  },
+  {
+   "name": "release",
+   "description": "Release engineering specialist + skills for tag-driven versioning, GitHub Actions / Azure Pipelines parity, and protected-branch version write-back.",
+   "useCases": "[release-management]",
+   "provides": {
+    "agents": 1,
+    "skills": 3
+   },
+   "installed": true,
+   "installedFiles": 4,
+   "sourceType": "local"
+  },
+  {
+   "name": "rubber-duck",
+   "description": "Read-only, non-authoritative retrospective for successful feature and Ship completion.",
+   "useCases": "[retrospective]",
+   "provides": {
+    "agents": 1,
+    "skills": 0
+   },
+   "installed": true,
+   "installedFiles": 1,
+   "sourceType": "local"
+  },
+  {
+   "name": "rust",
+   "description": "Rust specialist for Cargo workspaces, async/concurrency, ownership-heavy code, performance work, and Tauri desktop/mobile backends.",
+   "useCases": "[software-development]",
+   "provides": {
+    "agents": 1,
+    "skills": 1
+   },
+   "installed": false,
+   "installedFiles": 0,
+   "sourceType": null
+  },
+  {
+   "name": "shadcn",
+   "description": "Build and adapt shadcn/ui components for a project, app, or surface that has chosen them.",
+   "useCases": "[ui]",
+   "provides": {
+    "agents": 1,
+    "skills": 1
+   },
+   "installed": true,
+   "installedFiles": 2,
+   "sourceType": "local"
+  },
+  {
+   "name": "strata",
+   "description": "Layered visual system for interfaces, graphics, data visualization, and documents: one structural language with two colour palettes, plane-and-rule elevation with no drop shadows, working UI type scale, 4/8 spacing, motion, and measured accessibility — in CSS, SCSS, JSON, and Tailwind, with a folder-local token validator.",
+   "useCases": "[ui, visual-design]",
+   "provides": {
+    "agents": 1,
+    "skills": 1,
+    "prompts": 1
+   },
+   "installed": true,
+   "installedFiles": 3,
+   "sourceType": "local"
+  },
+  {
+   "name": "technical-docs",
+   "description": "Create or update traceable technical documents from software repositories, source code, configuration, tests, transcripts, notes, drafts, and existing Markdown. Scales beyond the context window with an evidence ledger, incremental drafting, and coverage and lint gates.",
+   "useCases": "[documentation, writing]",
+   "provides": {
+    "agents": 5,
+    "skills": 7,
+    "prompts": 2
+   },
+   "installed": false,
+   "installedFiles": 0,
+   "sourceType": null
+  },
+  {
+   "name": "web",
+   "description": "Backend and frontend specialist agents for web application work (APIs, services, persistence + UI, components, accessibility).",
+   "useCases": "[api, ui, web-development]",
+   "provides": {
+    "agents": 2,
+    "skills": 0
+   },
+   "installed": false,
+   "installedFiles": 0,
+   "sourceType": null
+  },
+  {
+   "name": "writing",
+   "description": "Write plain, concise, actionable documents, feature definitions, and user replies, and remove common AI writing tells.",
+   "useCases": "[writing]",
+   "provides": {
+    "agents": 0,
+    "skills": 2
+   },
+   "installed": true,
+   "installedFiles": 2,
+   "sourceType": "local"
+  }
+ ]
+}

@@ -237,13 +237,14 @@ function writeDraft(root, number, slug) {
   ].join('\n'));
 }
 
-/** @param {string} root @returns {Map<string, Buffer>} */
-function snapshotFiles(root) {
+/** @param {string} root @param {{ skipGit?: boolean }} [options] @returns {Map<string, Buffer>} */
+function snapshotFiles(root, { skipGit = false } = {}) {
   /** @type {string[]} */
   const paths = [];
   /** @param {string} directory */
   const visit = (directory) => {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      if (skipGit && directory === root && entry.name === '.git') continue;
       const absolute = path.join(directory, entry.name);
       if (entry.isDirectory()) visit(absolute);
       else if (entry.isFile()) paths.push(absolute);
@@ -1327,20 +1328,54 @@ function call(url, { path = '/', ...init } = {}) {
 }
 
 /**
- * 085: the page that `/` serves for one preference read. It is the shipped
+ * 085/089: the page that `/` serves for one preference read. It is the shipped
  * `ui/index.html` with exactly its two bootstrap slots filled: the owned
- * attribute and the fixed JSON slot, holding only the boolean and the closed
- * read-error code. Every other byte is the file's.
- * @param {{ followAppTheme?: boolean, preferenceError?: 'preference_unreadable' | null }} [read]
+ * appearance attributes and the fixed JSON slot, holding only the validated
+ * preference values and the closed read-error code. Every other byte is the file's.
+ * @param {{
+ *   followAppTheme?: boolean,
+ *   checkForUpdatesOnSessionStart?: boolean,
+ *   theme?: 'clearline' | 'dude' | 'strata',
+ *   mode?: 'light' | 'dark' | 'system',
+ *   density?: 'comfortable' | 'compact',
+ *   textScale?: 13 | 14 | 15 | 16,
+ *   fontSource?: 'system' | 'theme',
+ *   preferenceError?: 'preference_unreadable' | null,
+ * }} [read]
  */
-function servedPage({ followAppTheme = false, preferenceError = null } = {}) {
+function servedPage({
+  followAppTheme = false,
+  checkForUpdatesOnSessionStart = true,
+  theme = 'clearline',
+  mode = 'light',
+  density = 'comfortable',
+  textScale = 14,
+  fontSource = 'system',
+  preferenceError = null,
+} = {}) {
   const page = fs.readFileSync(new URL('./ui/index.html', import.meta.url), 'utf8');
   const attribute = 'data-dude-follow-app-theme="false"';
   const slot = '<script type="application/json" id="dude-canvas-bootstrap">{"followAppTheme":false,"preferenceError":null}</script>';
   assert.equal(page.split(attribute).length, 2, 'the shipped page has one bootstrap attribute');
   assert.equal(page.split(slot).length, 2, 'the shipped page has one bootstrap slot, holding the default');
-  return page.replace(attribute, `data-dude-follow-app-theme="${followAppTheme}"`)
-    .replace(slot, `<script type="application/json" id="dude-canvas-bootstrap">${JSON.stringify({ followAppTheme, preferenceError })}</script>`);
+  const attributes = `data-dude-follow-app-theme="${followAppTheme}"`
+    + ` data-dude-theme="${theme}"`
+    + ` data-dude-mode="${mode}"`
+    + ` data-dude-density="${density}"`
+    + ` data-dude-text-scale="${textScale}"`
+    + ` data-dude-font-source="${fontSource}"`;
+  const payload = {
+    followAppTheme,
+    checkForUpdatesOnSessionStart,
+    theme,
+    mode,
+    density,
+    textScale,
+    fontSource,
+    preferenceError,
+  };
+  return page.replace(attribute, () => attributes)
+    .replace(slot, () => `<script type="application/json" id="dude-canvas-bootstrap">${JSON.stringify(payload)}</script>`);
 }
 
 /**
@@ -1585,6 +1620,7 @@ test('only exact workspace shell assets are served with fixed MIME and cache hea
   try {
     const expectedAssets = [
       ['/', 'text/html; charset=utf-8', 'ui/index.html'],
+      ['/assets/app.css', 'text/css; charset=utf-8', 'ui/assets/app.css'],
       ['/assets/app.js', 'text/javascript; charset=utf-8', 'ui/assets/app.js'],
       ['/assets/app.js.LEGAL.txt', 'text/plain; charset=utf-8', 'ui/assets/app.js.LEGAL.txt'],
     ];
@@ -1608,6 +1644,9 @@ test('only exact workspace shell assets are served with fixed MIME and cache hea
       '/index.html',
       '/ui/index.html',
       '/assets/',
+      '/assets/app.css/',
+      '/assets/nested/app.css',
+      '/assets/app.css.map',
       '/assets/app.js/',
       '/assets/nested/app.js',
       '/assets/app.js.map',
@@ -1631,6 +1670,59 @@ test('only exact workspace shell assets are served with fixed MIME and cache hea
     }
   } finally {
     await closeInstance('routes');
+  }
+});
+
+test('111 Static stylesheet: /assets/app.css serves exact CSS bytes, rejects unlisted/malformed /assets/* paths, and returns 404 under the post-upgrade write gate', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-app-css-'));
+  writeDraft(root, '001', 'app-css-fixture');
+  const expectedBytes = fs.readFileSync(new URL('./ui/assets/app.css', import.meta.url));
+  const controller = /** @type {any} */ ({
+    gate: 'open',
+    matchesRoot: (/** @type {string} */ candidate) => path.resolve(candidate) === path.resolve(root),
+    subscribe: () => () => {},
+    release: async () => {},
+    read: async () => ({ update: { phase: controller.gate === 'open' ? 'idle' : 'applied', targetRef: 'v2.0.0' }, kept: [] }),
+  });
+  const instance = await openInstance('app-css-route', () => {}, Object.freeze({ complete: true }), { root }, null, controller);
+  try {
+    // Active state: serves exact bytes with text/css; charset=utf-8 and no-store.
+    const active = await call(instance.url, { path: '/assets/app.css' });
+    assert.equal(active.status, 200);
+    assert.equal(active.headers.get('content-type'), 'text/css; charset=utf-8');
+    assert.equal(active.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(Buffer.from(await active.arrayBuffer()), expectedBytes, 'exact app.css bytes');
+
+    // Unlisted and malformed /assets/* paths and non-GET methods are refused with 404.
+    for (const badPath of [
+      '/assets/app.css/',
+      '/assets/app.css.map',
+      '/assets/nested/app.css',
+      '/assets/styles.css',
+      '/assets/app.CSS',
+    ]) {
+      assert.equal((await call(instance.url, { path: badPath })).status, 404, `GET ${badPath}`);
+    }
+    assert.equal(await rawStatus(instance.server, { path: '/assets/../extension.mjs' }), 404);
+    assert.equal(await rawStatus(instance.server, { path: '/assets/%2e%2e/extension.mjs' }), 404);
+    assert.equal(await rawStatus(instance.server, { path: '/assets/app%2ecss' }), 404);
+    for (const method of ['POST', 'PUT', 'DELETE', 'HEAD']) {
+      assert.equal(await rawStatus(instance.server, { path: '/assets/app.css', method }), 404, `${method} /assets/app.css`);
+    }
+
+    // Post-upgrade write gate active: /assets/app.css returns 404 while GET / serves inert HTML without /assets/app.css.
+    for (const gateState of ['applying', 'closed']) {
+      controller.gate = gateState;
+      const gated = await call(instance.url, { path: '/assets/app.css' });
+      assert.equal(gated.status, 404, `/assets/app.css returns 404 when write gate is ${gateState}`);
+      assert.deepEqual(await gated.json(), { error: 'Not found.' });
+      const inert = await call(instance.url);
+      assert.equal(inert.status, 200);
+      assert.equal(/app\.css|\/assets\//i.test(await inert.text()), false, 'inert page does not link /assets/app.css');
+    }
+  } finally {
+    await closeInstance('app-css-route');
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -2941,6 +3033,7 @@ test('read-only API route matrix permits only projection GETs and refresh POST',
     }
     assert.deepEqual(Object.keys(ASSET_ROUTES), [
       '/',
+      '/assets/app.css',
       '/assets/app.js',
       '/assets/app.js.LEGAL.txt',
     ]);
@@ -3091,8 +3184,9 @@ test('isolated shipped server reaches chooser, refresh, viewport, and events wit
       const streamAbort = new AbortController();
       try {
         // Act
-        const [page, application, legal, initial, freshness, viewport, stream] = await Promise.all([
+        const [page, stylesheet, application, legal, initial, freshness, viewport, stream] = await Promise.all([
           call(instance.url),
+          call(instance.url, { path: '/assets/app.css' }),
           call(instance.url, { path: '/assets/app.js' }),
           call(instance.url, { path: '/assets/app.js.LEGAL.txt' }),
           call(instance.url, { path: '/api/projection' }),
@@ -3116,6 +3210,9 @@ test('isolated shipped server reaches chooser, refresh, viewport, and events wit
 
         // Assert
         assert.equal(page.status, 200);
+        assert.equal(stylesheet.status, 200);
+        assert.equal(stylesheet.headers.get('content-type'), 'text/css; charset=utf-8');
+        assert.ok((await stylesheet.text()).length > 0, 'the compiled stylesheet is served');
         assert.equal(application.status, 200);
         assert.equal(legal.status, 200);
         assert.equal(stream.status, 200);
@@ -8524,13 +8621,13 @@ test('T008 an installed pack from a source blocks its removal and is named; proj
   fixture.catalog(['alpha', 'bravo']);
   const github = offlineGitHub(t, fixture);
   const packs = github.publish('acme/dude-packs', ['rust']);
-  const team = localSource(fixture, 'team-packs', ['ui']);
-  const spare = localSource(fixture, 'spare-packs', ['extra']);
+  const team = fs.realpathSync(localSource(fixture, 'team-packs', ['ui']));
+  const spare = fs.realpathSync(localSource(fixture, 'spare-packs', ['extra']));
   const commit = 'd'.repeat(40);
   fixture.profile({
     // Pinned at a commit and recorded without a ref match: a ref never changes which source it came from.
     rust: fixture.entry('rust', { type: 'remote', repository: packs.url, requested_ref: commit, resolved_commit: commit, custom: true }),
-    ui: fixture.entry('ui', { type: 'local', location: fs.realpathSync(team), custom: true }),
+    ui: fixture.entry('ui', { type: 'local', location: team, custom: true }),
     bravo: fixture.entry('bravo', { type: 'local', location: fs.realpathSync(fixture.library) }),
     legacy: fixture.entry('legacy'),
     old: fixture.entry('old', { type: 'remote', repository: 'https://example.test/packs', requested_ref: 'v1', resolved_commit: 'b'.repeat(40) }),
@@ -10368,11 +10465,45 @@ const PREFERENCES_ROUTE = '/api/canvas-preferences';
 const PREFERENCE_PARTS = Object.freeze(['extensions', 'dude', 'artifacts', 'canvas-preferences.json']);
 const PREFERENCE_UNREADABLE = Object.freeze({ status: 503, body: { error: 'preference_unreadable' } });
 const PREFERENCE_WRITE_FAILED = Object.freeze({ status: 500, body: { error: 'preference_write_failed' } });
-/** @param {boolean} followAppTheme @param {boolean} [checkForUpdatesOnSessionStart] */
-const preferenceOf = (followAppTheme, checkForUpdatesOnSessionStart = true) => (
-  { status: 200, body: { followAppTheme, checkForUpdatesOnSessionStart } });
-/** The complete stored document. @param {boolean} followAppTheme @param {boolean} [checkForUpdatesOnSessionStart] */
-const preferenceDocument = (followAppTheme, checkForUpdatesOnSessionStart = true) => JSON.stringify({ followAppTheme, checkForUpdatesOnSessionStart });
+const DEFAULT_PREFERENCES = Object.freeze({
+  followAppTheme: false,
+  checkForUpdatesOnSessionStart: true,
+  theme: /** @type {'clearline' | 'dude' | 'strata'} */ ('clearline'),
+  mode: /** @type {'light' | 'dark' | 'system'} */ ('light'),
+  density: /** @type {'comfortable' | 'compact'} */ ('comfortable'),
+  textScale: /** @type {13 | 14 | 15 | 16} */ (14),
+  fontSource: /** @type {'system' | 'theme'} */ ('system'),
+});
+/**
+ * Complete 7-key preference object in deterministic key order.
+ * @param {boolean} [followAppTheme]
+ * @param {boolean} [checkForUpdatesOnSessionStart]
+ * @param {Partial<Pick<typeof DEFAULT_PREFERENCES, 'theme' | 'mode' | 'density' | 'textScale' | 'fontSource'>>} [appearance]
+ */
+const preferenceBody = (followAppTheme = false, checkForUpdatesOnSessionStart = true, appearance = {}) => ({
+  followAppTheme,
+  checkForUpdatesOnSessionStart,
+  theme: appearance.theme ?? DEFAULT_PREFERENCES.theme,
+  mode: appearance.mode ?? DEFAULT_PREFERENCES.mode,
+  density: appearance.density ?? DEFAULT_PREFERENCES.density,
+  textScale: appearance.textScale ?? DEFAULT_PREFERENCES.textScale,
+  fontSource: appearance.fontSource ?? DEFAULT_PREFERENCES.fontSource,
+});
+/**
+ * @param {boolean} [followAppTheme]
+ * @param {boolean} [checkForUpdatesOnSessionStart]
+ * @param {Partial<Pick<typeof DEFAULT_PREFERENCES, 'theme' | 'mode' | 'density' | 'textScale' | 'fontSource'>>} [appearance]
+ */
+const preferenceOf = (followAppTheme = false, checkForUpdatesOnSessionStart = true, appearance = {}) => (
+  { status: 200, body: preferenceBody(followAppTheme, checkForUpdatesOnSessionStart, appearance) });
+/**
+ * The complete stored 7-key document.
+ * @param {boolean} [followAppTheme]
+ * @param {boolean} [checkForUpdatesOnSessionStart]
+ * @param {Partial<Pick<typeof DEFAULT_PREFERENCES, 'theme' | 'mode' | 'density' | 'textScale' | 'fontSource'>>} [appearance]
+ */
+const preferenceDocument = (followAppTheme = false, checkForUpdatesOnSessionStart = true, appearance = {}) => (
+  JSON.stringify(preferenceBody(followAppTheme, checkForUpdatesOnSessionStart, appearance)));
 /**
  * Each case's fixture folder is owned and project-relative: a uniquely named
  * folder at the repository root, outside the src, .github, .dude, scripts,
@@ -10694,15 +10825,15 @@ test('085 App theme: Host, Origin, same-origin save, exact route and closed body
 
     assert.equal(reads, 0, 'no refused request read the preference');
     assert.equal(fs.existsSync(home), false, 'no refused request saved anything');
-    const defaults = { followAppTheme: false, checkForUpdatesOnSessionStart: true };
+    const defaults = preferenceBody(false, true);
     await expectAnswer({ path: PREFERENCES_ROUTE, headers: { host, origin } }, 200, defaults);
     await expectAnswer({ path: PREFERENCES_ROUTE, headers: { host, 'sec-fetch-site': 'same-origin' } }, 200, defaults);
     assert.equal(reads, 2, "the renderer's own reads are served");
     await expectAnswer(save(valid, { ...json, 'content-type': 'application/json; charset=utf-8' }), 200,
-      { followAppTheme: true, checkForUpdatesOnSessionStart: true });
+      preferenceBody(true, true));
     assert.equal(fs.readFileSync(file, 'utf8'), preferenceDocument(true), 'the exact save is admitted');
     await expectAnswer(save(JSON.stringify({ checkForUpdatesOnSessionStart: false })), 200,
-      { followAppTheme: true, checkForUpdatesOnSessionStart: false });
+      preferenceBody(true, false));
     assert.equal(fs.readFileSync(file, 'utf8'), preferenceDocument(true, false), 'the other choice is kept');
     assert.deepEqual(snapshotFiles(root), before, 'no project is written');
   } finally {
@@ -10758,6 +10889,7 @@ test('085 App theme: serving / bootstraps the saved choice and a closed read-err
   const { temporary, home, file } = preferenceHome(t);
   const instance = await openInstance('app-theme-bootstrap', () => {});
   const shippedApp = fs.readFileSync(new URL('./ui/assets/app.js', import.meta.url));
+  const shippedCss = fs.readFileSync(new URL('./ui/assets/app.css', import.meta.url));
   try {
     // Nothing saved: off, and serving the page creates nothing.
     assert.equal(await servedBootstrap(instance), servedPage());
@@ -10797,6 +10929,9 @@ test('085 App theme: serving / bootstraps the saved choice and a closed read-err
     // The bootstrap is the only difference: every other asset is the shipped bytes.
     const app = await call(instance.url, { path: '/assets/app.js' });
     assert.deepEqual(Buffer.from(await app.arrayBuffer()), shippedApp);
+    const css = await call(instance.url, { path: '/assets/app.css' });
+    assert.equal(css.headers.get('content-type'), 'text/css; charset=utf-8');
+    assert.deepEqual(Buffer.from(await css.arrayBuffer()), shippedCss);
   } finally {
     await closeInstance('app-theme-bootstrap');
   }
@@ -10830,6 +10965,373 @@ test('085 App theme: project servers on distinct ports bootstrap one saved choic
   } finally {
     await closeInstance('app-theme-page-0');
     await closeInstance('app-theme-page-1');
+  }
+});
+
+/*
+ * 089 Preferences: 7-key appearance preference storage, legacy 1-key and
+ * shipped 2-key backward-compatible reads, single-key atomic patches across
+ * projects/restarts/concurrency, closed input guards, non-destructive
+ * preference_unreadable refusal, and zero-flash HTML bootstrap attributes.
+ */
+const PREFERENCE_KEY_ORDER = Object.freeze([
+  'followAppTheme',
+  'checkForUpdatesOnSessionStart',
+  'theme',
+  'mode',
+  'density',
+  'textScale',
+  'fontSource',
+]);
+
+test('089 Preferences: absent file returns all 7 Clearline light defaults without creating file or directory', async t => {
+  const { temporary } = preferenceHome(t);
+  const instance = await openInstance('pref-089-absent', () => {});
+  try {
+    const answer = await preferenceRoute(instance);
+    assert.deepEqual(answer, preferenceOf(false, true, {
+      theme: 'clearline',
+      mode: 'light',
+      density: 'comfortable',
+      textScale: 14,
+      fontSource: 'system',
+    }));
+    assert.deepEqual(Object.keys(/** @type {Record<string, unknown>} */ (answer.body)), PREFERENCE_KEY_ORDER,
+      'keys are returned in deterministic schema order');
+    assert.equal(await servedBootstrap(instance), servedPage());
+    assert.deepEqual(fs.readdirSync(temporary), [], 'absent reads create neither COPILOT_HOME nor preference file');
+  } finally {
+    await closeInstance('pref-089-absent');
+  }
+});
+
+test('089 Preferences: legacy 1-key and shipped 2-key files fill defaults on read with zero disk writes', async t => {
+  const { file } = preferenceHome(t);
+  const artifacts = path.dirname(file);
+  fs.mkdirSync(artifacts, { recursive: true });
+  const instance = await openInstance('pref-089-legacy', () => {});
+  try {
+    const cases = [
+      {
+        label: 'legacy 1-key',
+        raw: '{"followAppTheme":true}',
+        expected: preferenceBody(true, true),
+      },
+      {
+        label: 'shipped 2-key',
+        raw: '{"followAppTheme":true,"checkForUpdatesOnSessionStart":false}',
+        expected: preferenceBody(true, false),
+      },
+      {
+        label: 'shipped 2-key reversed with whitespace',
+        raw: '{ "checkForUpdatesOnSessionStart": false, "followAppTheme": false }\n',
+        expected: preferenceBody(false, false),
+      },
+      {
+        label: 'complete 7-key non-canonical key order',
+        raw: JSON.stringify({
+          fontSource: 'theme',
+          textScale: 16,
+          density: 'compact',
+          mode: 'dark',
+          theme: 'strata',
+          checkForUpdatesOnSessionStart: false,
+          followAppTheme: true,
+        }, null, 2),
+        expected: preferenceBody(true, false, {
+          theme: 'strata',
+          mode: 'dark',
+          density: 'compact',
+          textScale: 16,
+          fontSource: 'theme',
+        }),
+      },
+    ];
+    for (const entry of cases) {
+      fs.writeFileSync(file, entry.raw);
+      const answer = await preferenceRoute(instance);
+      assert.deepEqual(answer, { status: 200, body: entry.expected }, entry.label);
+      assert.deepEqual(Object.keys(/** @type {Record<string, unknown>} */ (answer.body)), PREFERENCE_KEY_ORDER,
+        `${entry.label}: canonical key order`);
+      assert.equal(await servedBootstrap(instance), servedPage(entry.expected), `${entry.label}: bootstrap matches`);
+      assert.equal(fs.readFileSync(file, 'utf8'), entry.raw, `${entry.label}: read leaves disk untouched`);
+      assert.deepEqual(fs.readdirSync(artifacts), ['canvas-preferences.json'], `${entry.label}: no staging file`);
+    }
+  } finally {
+    await closeInstance('pref-089-legacy');
+  }
+});
+
+test('089 Preferences: single-key POST patches for all 5 new keys preserve others, persist across projects/restarts, and serialize concurrent saves', async t => {
+  const { temporary, file } = preferenceHome(t);
+  const roots = ['alpha', 'beta'].map(name => {
+    const root = path.join(temporary, name);
+    writeDraft(root, '001', name);
+    return root;
+  });
+  const before = roots.map(root => snapshotFiles(root));
+  /** @param {number} index */
+  const open = index => openInstance(`pref-089-project-${index}`, () => {}, Object.freeze({ complete: true }), { root: roots[index] });
+  try {
+    // Seed a shipped 2-key file to verify saving a new key preserves both legacy choices.
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '{"followAppTheme":true,"checkForUpdatesOnSessionStart":false}');
+
+    let [alpha, beta] = [await open(0), await open(1)];
+    assert.notEqual(new URL(alpha.url).origin, new URL(beta.url).origin);
+
+    const steps = /** @type {const} */ ([
+      [{ theme: 'dude' }, { theme: 'dude' }],
+      [{ theme: 'strata' }, { theme: 'strata' }],
+      [{ mode: 'system' }, { theme: 'strata', mode: 'system' }],
+      [{ mode: 'dark' }, { theme: 'strata', mode: 'dark' }],
+      [{ density: 'compact' }, { theme: 'strata', mode: 'dark', density: 'compact' }],
+      [{ textScale: 13 }, { theme: 'strata', mode: 'dark', density: 'compact', textScale: 13 }],
+      [{ textScale: 16 }, { theme: 'strata', mode: 'dark', density: 'compact', textScale: 16 }],
+      [{ textScale: 15 }, { theme: 'strata', mode: 'dark', density: 'compact', textScale: 15 }],
+      [{ fontSource: 'theme' }, { theme: 'strata', mode: 'dark', density: 'compact', textScale: 15, fontSource: 'theme' }],
+    ]);
+
+    for (let index = 0; index < steps.length; index += 1) {
+      const [patch, appearance] = steps[index];
+      const writer = index % 2 === 0 ? alpha : beta;
+      const reader = index % 2 === 0 ? beta : alpha;
+      const saved = await preferenceRoute(writer, patch);
+      assert.deepEqual(saved, preferenceOf(true, false, appearance), JSON.stringify(patch));
+      assert.deepEqual(Object.keys(/** @type {Record<string, unknown>} */ (saved.body)), PREFERENCE_KEY_ORDER);
+      assert.equal(fs.readFileSync(file, 'utf8'), preferenceDocument(true, false, appearance),
+        'disk holds the complete 7-key document in deterministic key order');
+      assert.deepEqual(await preferenceRoute(reader), preferenceOf(true, false, appearance),
+        'other project instance observes the saved preference immediately');
+    }
+
+    // Restart both project servers on fresh ports and verify persistence.
+    await closeInstance('pref-089-project-0');
+    await closeInstance('pref-089-project-1');
+    [alpha, beta] = [await open(0), await open(1)];
+    const persisted = preferenceOf(true, false, {
+      theme: 'strata',
+      mode: 'dark',
+      density: 'compact',
+      textScale: 15,
+      fontSource: 'theme',
+    });
+    assert.deepEqual(await preferenceRoute(alpha), persisted);
+    assert.deepEqual(await preferenceRoute(beta), persisted);
+
+    // Concurrent single-key patches across all 5 new keys serialize strictly in-process so none clobbers another.
+    const readFile = fs.promises.readFile;
+    const rename = fs.promises.rename;
+    /** @type {string[]} */
+    const ops = [];
+    t.mock.method(fs.promises, 'readFile', /** @this {any} */ async function (target, ...rest) {
+      if (path.resolve(String(target)) !== file) return readFile.call(this, target, ...rest);
+      ops.push('read');
+      await new Promise(resolve => setTimeout(resolve, 25));
+      return readFile.call(this, target, ...rest);
+    });
+    t.mock.method(fs.promises, 'rename', /** @this {any} */ async function (from, to, ...rest) {
+      if (path.resolve(String(to)) === file) ops.push('rename');
+      return rename.call(this, from, to, ...rest);
+    });
+    const concurrent = await Promise.all([
+      preferenceRoute(alpha, { theme: 'clearline' }),
+      preferenceRoute(beta, { mode: 'light' }),
+      preferenceRoute(alpha, { density: 'comfortable' }),
+      preferenceRoute(beta, { textScale: 14 }),
+      preferenceRoute(alpha, { fontSource: 'system' }),
+    ]);
+    t.mock.restoreAll();
+    assert.deepEqual(concurrent.map(entry => entry.status), [200, 200, 200, 200, 200]);
+    assert.deepEqual(ops, ['read', 'rename', 'read', 'rename', 'read', 'rename', 'read', 'rename', 'read', 'rename'],
+      'in-process queue serializes every read-modify-rename pair');
+    assert.equal(fs.readFileSync(file, 'utf8'), preferenceDocument(true, false, {
+      theme: 'clearline',
+      mode: 'light',
+      density: 'comfortable',
+      textScale: 14,
+      fontSource: 'system',
+    }), 'all 5 concurrent patches and both existing boolean choices survive');
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), ['canvas-preferences.json'], 'no staging files left behind');
+    assert.deepEqual(roots.map(root => snapshotFiles(root)), before, 'zero repository files written');
+  } finally {
+    t.mock.restoreAll();
+    await closeInstance('pref-089-project-0');
+    await closeInstance('pref-089-project-1');
+  }
+});
+
+test('089 Preferences: POST rejects invalid enums, bad textScale values, multi-key patches, unknown keys, and non-JSON/cross-origin requests', async t => {
+  const { home, file } = preferenceHome(t);
+  const instance = await openInstance('pref-089-guards', () => {});
+  const { host, origin } = new URL(instance.url);
+  const readFile = fs.promises.readFile;
+  let reads = 0;
+  t.mock.method(fs.promises, 'readFile', /** @this {any} */ async function (target, ...rest) {
+    if (path.resolve(String(target)) === file) reads += 1;
+    return readFile.call(this, target, ...rest);
+  });
+  const jsonHeaders = { host, origin, 'content-type': 'application/json' };
+  /** @param {string} body @param {Record<string, string>} [headers] */
+  const post = (body, headers = jsonHeaders) => rawJson(instance.server, {
+    path: PREFERENCES_ROUTE,
+    method: 'POST',
+    headers,
+    body,
+  });
+  try {
+    const invalidPayloads = [
+      // Invalid enum values for each new key
+      '{"theme":"paper"}', '{"theme":"dark"}', '{"theme":"Clearline"}', '{"theme":""}', '{"theme":null}', '{"theme":1}', '{"theme":true}',
+      '{"mode":"auto"}', '{"mode":"LIGHT"}', '{"mode":""}', '{"mode":null}', '{"mode":false}',
+      '{"density":"cozy"}', '{"density":"Compact"}', '{"density":""}', '{"density":null}', '{"density":14}',
+      '{"fontSource":"host"}', '{"fontSource":"custom"}', '{"fontSource":"System"}', '{"fontSource":""}', '{"fontSource":null}',
+      // Stringified, out-of-range, non-integer, and non-numeric textScale values
+      '{"textScale":"14"}', '{"textScale":"15"}', '{"textScale":12}', '{"textScale":17}',
+      '{"textScale":14.5}', '{"textScale":0}', '{"textScale":-14}', '{"textScale":null}', '{"textScale":true}', '{"textScale":[]}',
+      // Multi-key patches (including complete 7-key object)
+      '{"theme":"strata","mode":"dark"}',
+      '{"followAppTheme":true,"theme":"dude"}',
+      '{"density":"compact","textScale":15}',
+      preferenceDocument(false, true),
+      // Unknown and prototype-pollution keys
+      '{"accent":"blue"}', '{"fontSize":14}', '{"Theme":"strata"}', '{"__proto__":{}}', '{"constructor":"strata"}',
+    ];
+    for (const payload of invalidPayloads) {
+      assert.deepEqual(await post(payload), { status: 400, body: { error: 'invalid_input' } }, payload);
+    }
+
+    // Non-JSON Content-Type and cross-origin / absent-Origin requests with an otherwise valid patch
+    const validPatch = JSON.stringify({ theme: 'strata' });
+    assert.deepEqual(await post(validPatch, { host, origin, 'content-type': 'text/plain' }),
+      { status: 415, body: { error: 'JSON action required.' } });
+    assert.deepEqual(await post(validPatch, { host, origin }),
+      { status: 415, body: { error: 'JSON action required.' } });
+    assert.deepEqual(await post(validPatch, { host, origin: 'https://evil.example', 'content-type': 'application/json' }),
+      { status: 403, body: { error: 'Cross-origin requests are not allowed.' } });
+    assert.deepEqual(await post(validPatch, { host, 'content-type': 'application/json' }),
+      { status: 403, body: { error: 'Same-origin action required.' } });
+
+    assert.equal(reads, 0, 'rejected requests never read the preference file');
+    assert.equal(fs.existsSync(home), false, 'rejected requests create nothing on disk');
+  } finally {
+    t.mock.restoreAll();
+    await closeInstance('pref-089-guards');
+  }
+});
+
+test('089 Preferences: malformed, partial-subset, invalid-value, and unreadable files refuse GET/POST with 503 preference_unreadable without touching disk and bootstrap defaults with preferenceError', async t => {
+  const { home, temporary, file } = preferenceHome(t);
+  const artifacts = path.dirname(file);
+  fs.mkdirSync(artifacts, { recursive: true });
+  const instance = await openInstance('pref-089-unreadable', () => {});
+  try {
+    const unreadableDocs = [
+      // Partial subsets outside the 4 accepted read states
+      '{"theme":"strata"}',
+      '{"mode":"dark"}',
+      '{"followAppTheme":true,"theme":"strata"}',
+      '{"followAppTheme":true,"checkForUpdatesOnSessionStart":true,"theme":"strata"}',
+      '{"followAppTheme":true,"checkForUpdatesOnSessionStart":true,"theme":"strata","mode":"dark","density":"compact","textScale":14}',
+      // Extra unknown key on an otherwise complete 7-key document
+      '{"followAppTheme":false,"checkForUpdatesOnSessionStart":true,"theme":"clearline","mode":"light","density":"comfortable","textScale":14,"fontSource":"system","extra":true}',
+      // Complete 7-key shape with invalid values for each new key
+      JSON.stringify({ ...DEFAULT_PREFERENCES, theme: 'paper' }),
+      JSON.stringify({ ...DEFAULT_PREFERENCES, mode: 'auto' }),
+      JSON.stringify({ ...DEFAULT_PREFERENCES, density: 'cozy' }),
+      JSON.stringify({ ...DEFAULT_PREFERENCES, textScale: '14' }),
+      JSON.stringify({ ...DEFAULT_PREFERENCES, textScale: 12 }),
+      JSON.stringify({ ...DEFAULT_PREFERENCES, textScale: 17 }),
+      JSON.stringify({ ...DEFAULT_PREFERENCES, textScale: 14.5 }),
+      JSON.stringify({ ...DEFAULT_PREFERENCES, fontSource: 'custom' }),
+      JSON.stringify({ ...DEFAULT_PREFERENCES, theme: '</script><script>xss-089</script>' }),
+      // Malformed JSON and non-object JSON
+      '{broken',
+      '[]',
+    ];
+    const unreadPage = servedPage({ preferenceError: 'preference_unreadable' });
+    for (const stored of unreadableDocs) {
+      fs.writeFileSync(file, stored);
+      assert.deepEqual(await preferenceRoute(instance), PREFERENCE_UNREADABLE, `GET ${stored}`);
+      assert.deepEqual(await preferenceRoute(instance, { theme: 'strata' }), PREFERENCE_UNREADABLE, `POST ${stored}`);
+      const html = await servedBootstrap(instance);
+      assert.equal(html, unreadPage, `GET / ${stored}`);
+      assert.equal(html.includes('xss-089'), false, 'untrusted stored values never leak into HTML');
+      assert.equal(fs.readFileSync(file, 'utf8'), stored, `disk bytes untouched for ${stored}`);
+      assert.deepEqual(fs.readdirSync(artifacts), ['canvas-preferences.json'], 'no staging file created');
+    }
+
+    // Non-ENOENT I/O error (directory at file path)
+    fs.rmSync(file);
+    fs.mkdirSync(file);
+    assert.deepEqual(await preferenceRoute(instance), PREFERENCE_UNREADABLE, 'GET directory');
+    assert.deepEqual(await preferenceRoute(instance, { mode: 'dark' }), PREFERENCE_UNREADABLE, 'POST directory');
+    const dirHtml = await servedBootstrap(instance);
+    assert.equal(dirHtml, unreadPage, 'GET / directory');
+    for (const secretPath of [home, temporary, file]) {
+      assert.equal(dirHtml.includes(secretPath), false, 'file paths never leak into HTML');
+    }
+    fs.rmdirSync(file);
+  } finally {
+    await closeInstance('pref-089-unreadable');
+  }
+});
+
+test('089 Preferences: GET / and inert update page reflect saved 7-key preferences on initial paint', async t => {
+  const { temporary, file } = preferenceHome(t);
+  const root = path.join(temporary, 'project');
+  writeDraft(root, '001', 'project');
+  const inertController = /** @type {any} */ ({
+    gate: 'applying',
+    matchesRoot: (/** @type {string} */ candidate) => path.resolve(candidate) === path.resolve(root),
+    subscribe: () => () => {},
+    release: async () => {},
+    read: async () => ({ update: { phase: 'applying' }, kept: [] }),
+  });
+  try {
+    const instance = await openInstance('pref-089-bootstrap', () => {});
+    const inertInstance = await openInstance('pref-089-inert', () => {}, Object.freeze({ complete: true }), { root }, null, inertController);
+    for (const patch of [
+      { followAppTheme: true },
+      { checkForUpdatesOnSessionStart: false },
+      { theme: 'strata' },
+      { mode: 'dark' },
+      { density: 'compact' },
+      { textScale: 16 },
+      { fontSource: 'theme' },
+    ]) {
+      const saved = await preferenceRoute(instance, patch);
+      assert.equal(saved.status, 200, JSON.stringify(patch));
+    }
+
+    const expected = {
+      followAppTheme: true,
+      checkForUpdatesOnSessionStart: false,
+      theme: /** @type {const} */ ('strata'),
+      mode: /** @type {const} */ ('dark'),
+      density: /** @type {const} */ ('compact'),
+      textScale: /** @type {const} */ (16),
+      fontSource: /** @type {const} */ ('theme'),
+    };
+    const html = await servedBootstrap(instance);
+    assert.equal(html, servedPage(expected));
+    assert.match(html, /<html lang="en" data-dude-follow-app-theme="true" data-dude-theme="strata" data-dude-mode="dark" data-dude-density="compact" data-dude-text-scale="16" data-dude-font-source="theme">/);
+    const slotMatch = html.match(/<script type="application\/json" id="dude-canvas-bootstrap">([^<]+)<\/script>/);
+    assert.ok(slotMatch, 'bootstrap script slot is present');
+    const parsed = JSON.parse(slotMatch[1]);
+    assert.deepEqual(parsed, { ...expected, preferenceError: null });
+    assert.deepEqual(Object.keys(parsed), [...PREFERENCE_KEY_ORDER, 'preferenceError']);
+
+    const inertHtml = await servedBootstrap(inertInstance);
+    assert.match(inertHtml, /<html lang="en" data-dude-follow-app-theme="true" data-dude-theme="strata" data-dude-mode="dark" data-dude-density="compact" data-dude-text-scale="16" data-dude-font-source="theme">/);
+
+    // Unreadable file falls back to defaults on inertPage too.
+    fs.writeFileSync(file, '{broken');
+    const inertFallback = await servedBootstrap(inertInstance);
+    assert.match(inertFallback, /<html lang="en" data-dude-follow-app-theme="false" data-dude-theme="clearline" data-dude-mode="light" data-dude-density="comfortable" data-dude-text-scale="14" data-dude-font-source="system">/);
+  } finally {
+    await closeInstance('pref-089-bootstrap');
+    await closeInstance('pref-089-inert');
   }
 });
 
@@ -10942,7 +11444,7 @@ after(() => {
 
 /** @param {string} cwd @param {...string} args */
 function updateGit(cwd, ...args) {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const result = spawnSync('git', ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0', ...args], { cwd, encoding: 'utf8' });
   assert.equal(result.status, 0, `git ${args.join(' ')} in ${cwd}\n${result.stdout}${result.stderr}`);
   return result.stdout.trim();
 }
@@ -10952,6 +11454,8 @@ function updateRepository(root, init = true) {
   updateGit(root, 'config', 'user.name', 'Update Fixture');
   updateGit(root, 'config', 'user.email', 'update-fixture@example.invalid');
   updateGit(root, 'config', 'core.autocrlf', 'false');
+  updateGit(root, 'config', 'maintenance.auto', 'false');
+  updateGit(root, 'config', 'gc.auto', '0');
 }
 /** @param {string} root @param {string} message */
 function updateCommit(root, message) {
@@ -10993,7 +11497,7 @@ function updateGitState(root) {
   };
 }
 /** The project's files without Git's own folder, which `updateGitState` covers. @param {string} root */
-const workTree = root => new Map([...snapshotFiles(root)].filter(([file]) => file.split(path.sep)[0] !== '.git'));
+const workTree = root => snapshotFiles(root, { skipGit: true });
 
 /**
  * @typedef {{ root: string, source: string, template: string, alpha: Buffer, older: Buffer,
@@ -11769,6 +12273,7 @@ test('072 Canvas update: a touched file that changed after the preview makes OK 
     assert.match(state.update.message, new RegExp(`${UPDATE_REPLACED.replaceAll('.', '\\.')} changed since the preview`));
     assert.equal(state.gate, 'open', 'a refusal before writing reopens the gate');
     assert.deepEqual(workTree(root), edited, 'nothing was written');
+    assert.equal((await call(canvas.instance.url, { path: '/assets/app.css' })).status, 200, 'the old Canvas serves its stylesheet again');
     assert.equal((await call(canvas.instance.url, { path: '/assets/app.js' })).status, 200, 'the old Canvas serves its interface again');
     assert.equal((await call(canvas.instance.url)).headers.get('content-security-policy'), `frame-src ${new URL(canvas.instance.url).origin}/review-source/`);
     await untilEmpty(scratch, 'the refused result\'s root');
@@ -11831,6 +12336,7 @@ test('072 Canvas update: closing the Canvas after OK cancels nothing, a new chec
       assert.match(text, /<h1 id="handoff-title">Start a new session to keep using Canvas<\/h1>/);
       assert.match(text, /The update didn't finish, and Dude restored your files\./);
       assert.equal(/<script/i.test(text), false);
+      assert.equal((await call(other.url, { path: '/assets/app.css' })).status, 404);
       assert.equal((await call(other.url, { path: '/assets/app.js' })).status, 404);
       assert.deepEqual(await updatesRoute(other, { op: 'preview', includePacks: false }), { status: 409, body: { error: 'new_session_required' } });
     } finally {
@@ -14296,3 +14802,865 @@ isolatedTest('089 T005 a GitHub reader whose access ended and that finished clea
     { row: ['unavailable', 'credential_rejected'], kept: false, four: true, reread: ['read', 'read', 'read', 'read'] });
   assert.equal(kills.calls.length, 1, 'nothing else was stopped');
 });
+
+/* ----------------------------------------------------------------------------
+ * 089 T003: Server boundary live request join on projection/refresh and
+ * read-only Team & Memory catalog endpoints (/api/catalog/{specialists,skills,memory}).
+ * ------------------------------------------------------------------------- */
+
+test('089 T003 live progress.requests join attaches blocking and advisory requests at HTTP boundary without mutating disk projection or stage/gates', async () => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'dude-canvas-089-live-'));
+  const ideaPath = '.dude/ideas/089-live-join.md';
+  const specPath = '.dude/specs/089-live-join/spec.md';
+  const tasksPath = '.dude/specs/089-live-join/tasks.md';
+  const otherIdeaPath = '.dude/ideas/090-other-item.md';
+  const otherSpecPath = '.dude/specs/090-other-item/spec.md';
+  const writeFile = (rel, text) => {
+    const abs = path.join(root, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, text);
+  };
+  writeFile(specPath, '---\nwork_type: design\ndesign_status: proposed\n---\n# Live Join\n');
+  writeFile(tasksPath, '## Phase 1: Core\n- [~] T001@aaaaaaaa Active work\n');
+  writeFile(ideaPath, [
+    '---',
+    'title: Live Join',
+    'slug: live-join',
+    'status: defined',
+    `spec_path: ${specPath}`,
+    'work_intent: fix',
+    'work_domain: code',
+    '---',
+    '',
+    '## Idea',
+    '',
+    'Verify live request join at response boundary.',
+    '',
+  ].join('\n'));
+  writeFile(otherSpecPath, '# Other\n');
+  writeFile('.dude/specs/090-other-item/tasks.md', '- [ ] T001@bbbbbbbb Other\n');
+  writeFile(otherIdeaPath, `---\ntitle: Other\nslug: other-item\nstatus: defined\nspec_path: ${otherSpecPath}\n---\n\n## Idea\n\nOther.\n`);
+
+  const bd = installBdFixture([{ output: [] }, { output: [] }, { output: [] }, { output: [] }, { output: [] }, { output: [] }]);
+  const instanceIdNoProvider = `live-join-no-provider-${randomUUID()}`;
+  const instanceIdLive = `live-join-provider-${randomUUID()}`;
+  try {
+    await bd.run(async () => {
+      // 1. Without a needsYou provider, progress.requests stays explicitly unavailable.
+      const noProvider = await openInstance(instanceIdNoProvider, () => {}, null, { root, target: ideaPath });
+      const unjoined = await (await call(noProvider.url, { path: '/api/projection' })).json();
+      assert.equal(unjoined.projection.stage, 'In progress');
+      assert.deepEqual(unjoined.projection.classificationWords, ['Fix', 'Code']);
+      assert.deepEqual(unjoined.projection.progress.gates, [{ kind: 'design-approval', source: specPath }]);
+      assert.equal(unjoined.projection.progress.requests.state, 'unavailable');
+      assert.ok(unjoined.projection.progress.requests.reason);
+      assert.deepEqual(unjoined.projection.progress.requests.items, []);
+      await closeInstance(instanceIdNoProvider);
+
+      // 2. With a live provider, join blocking & advisory requests for exact scope without mutating disk projection.
+      let mockFeed = {
+        coverage: { state: 'current', reason: null, affected: [] },
+        requests: [
+          {
+            phase: 'pending',
+            request: {
+              requestRef: 'req-blocking-1',
+              class: 'fact',
+              owner: 'dude-spec-lead',
+              blocking: true,
+              scope: { kind: 'feature', ideaPath, specPath },
+            },
+          },
+          {
+            phase: 'pending',
+            request: {
+              requestRef: 'req-advisory-2',
+              class: 'scope_choice',
+              owner: 'dude',
+              blocking: false,
+              scope: { kind: 'idea', ideaPath },
+            },
+          },
+          {
+            phase: 'pending',
+            request: {
+              requestRef: 'req-other-feature',
+              class: 'fact',
+              owner: 'dude',
+              blocking: true,
+              scope: { kind: 'feature', ideaPath: otherIdeaPath, specPath: otherSpecPath },
+            },
+          },
+          {
+            phase: 'pending',
+            request: {
+              requestRef: 'req-session',
+              class: 'permission',
+              owner: 'dude',
+              blocking: true,
+              scope: { kind: 'session' },
+            },
+          },
+          {
+            phase: 'applied',
+            request: {
+              requestRef: 'req-already-applied',
+              class: 'fact',
+              owner: 'dude',
+              blocking: true,
+              scope: { kind: 'feature', ideaPath, specPath },
+            },
+          },
+        ],
+      };
+      const liveProvider = /** @type {any} */ ({
+        matchesRoot: (candidate) => path.resolve(candidate) === path.resolve(root),
+        subscribe: () => () => {},
+        read: () => mockFeed,
+        refresh: async () => mockFeed,
+      });
+
+      const live = await openInstance(instanceIdLive, () => {}, null, { root, target: ideaPath }, liveProvider);
+      const beforeStage = /** @type {any} */ (live.projection).stage;
+      const beforeGates = /** @type {any} */ (live.projection).progress.gates;
+
+      // Disk projection on instance stays immutable & uncached with unavailable requests.
+      assert.equal(/** @type {any} */ (live.projection).progress.requests.state, 'unavailable');
+      assert.deepEqual(/** @type {any} */ (live.projection).progress.requests.items, []);
+
+      // GET /api/projection joins live blocking and advisory requests only for exact scope.
+      const resGet = await call(live.url, { path: '/api/projection' });
+      assert.equal(resGet.status, 200);
+      assert.equal(resGet.headers.get('cache-control'), 'no-store');
+      const bodyGet = await resGet.json();
+      assert.deepEqual(bodyGet.projection.progress.requests, {
+        state: 'current',
+        reason: null,
+        source: 'needs-you',
+        items: [
+          { requestRef: 'req-blocking-1', class: 'fact', owner: 'dude-spec-lead', blocking: true },
+          { requestRef: 'req-advisory-2', class: 'scope_choice', owner: 'dude', blocking: false },
+        ],
+      });
+      assert.equal(bodyGet.projection.stage, beforeStage, 'FR-014: live requests never change stage');
+      assert.deepEqual(bodyGet.projection.progress.gates, beforeGates, 'FR-014: live requests add no required gate');
+      assert.equal(/** @type {any} */ (live.projection).progress.requests.state, 'unavailable', 'live requests are never cached onto instance.projection');
+
+      // POST /api/refresh also joins live requests at the response boundary.
+      const resRefresh = await call(live.url, {
+        path: '/api/refresh',
+        method: 'POST',
+        headers: { origin: new URL(live.url).origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ target: ideaPath }),
+      });
+      assert.equal(resRefresh.status, 200);
+      const bodyRefresh = await resRefresh.json();
+      assert.equal(bodyRefresh.replaced, true);
+      assert.equal(bodyRefresh.projection.progress.requests.state, 'current');
+      assert.equal(bodyRefresh.projection.progress.requests.items.length, 2);
+      assert.equal(/** @type {any} */ (live.projection).progress.requests.state, 'unavailable');
+
+      // Partial coverage reports state: 'partial' with explicit reason (never 'current' or None).
+      mockFeed = {
+        coverage: { state: 'partial', reason: null, affected: [{ scope: { kind: 'session' }, phase: 'uncertain' }] },
+        requests: mockFeed.requests.slice(0, 1),
+      };
+      const partialBody = await (await call(live.url, { path: '/api/projection' })).json();
+      assert.equal(partialBody.projection.progress.requests.state, 'partial');
+      assert.ok(partialBody.projection.progress.requests.reason);
+      assert.deepEqual(partialBody.projection.progress.requests.items, [
+        { requestRef: 'req-blocking-1', class: 'fact', owner: 'dude-spec-lead', blocking: true },
+      ]);
+
+      // Unavailable provider coverage reports state: 'unavailable' with explicit reason and empty items.
+      mockFeed = {
+        coverage: { state: 'unavailable', reason: 'session_ended', affected: [] },
+        requests: mockFeed.requests,
+      };
+      const unavailBody = await (await call(live.url, { path: '/api/projection' })).json();
+      assert.equal(unavailBody.projection.progress.requests.state, 'unavailable');
+      assert.equal(unavailBody.projection.progress.requests.reason, 'session_ended');
+      assert.deepEqual(unavailBody.projection.progress.requests.items, []);
+    });
+  } finally {
+    await closeInstance(instanceIdNoProvider);
+    await closeInstance(instanceIdLive);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('089 T003 read-only catalog endpoints serve specialists, skills, and memory safely across populated, empty, symlink, oversize, UTF-8, and HTTP guard cases', async t => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'dude-canvas-089-catalog-'));
+  const outside = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'dude-canvas-089-outside-'));
+  const emptyRoot = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'dude-canvas-089-empty-'));
+  const writeFile = (base, rel, data) => {
+    const abs = path.join(base, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, data);
+  };
+
+  // Populate specialists across core, pack, local, and project tiers + .support/ + oversize + invalid UTF-8.
+  writeFile(root, '.github/agents/dude-spec-lead.agent.md', [
+    '---',
+    'name: "Spec Lead"',
+    'description: "Owns definition packages."',
+    '---',
+    '',
+    '## Scope',
+    '',
+    'Own idea intake and feature definitions.',
+    '',
+    '## Boundaries',
+    '',
+    'Never mutate task glyphs or run terminal commands.',
+    '',
+  ].join('\n'));
+  writeFile(root, '.github/agents/dude-spec-lead.support/notes.md', 'Support companion.\n');
+  writeFile(root, '.github/agents/dude-pack-coding-coder.agent.md', '---\nname: "Coder"\ndescription: "Implements software."\n---\n\n## Scope\n\nImplement code.\n');
+  writeFile(root, '.github/agents/dude-local-helper.agent.md', '---\nname: "Local Helper"\ndescription: "Project local."\n---\n\nLead paragraph summary.\n');
+  writeFile(root, '.github/agents/custom-bot.agent.md', '---\nname: "Custom"\ndescription: "Project custom."\n---\n\n## Boundaries\n\nRead only.\n');
+  writeFile(root, '.github/agents/dude-local-oversize.agent.md', `---\nname: "Huge"\ndescription: "Over 64 KiB."\n---\n\n${'a'.repeat(70 * 1024)}\n`);
+  writeFile(root, '.github/agents/dude-local-badutf8.agent.md', Buffer.from([0x2d, 0x2d, 0x2d, 0x0a, 0xff, 0xfe]));
+
+  // Populate skills across tiers + README + oversize + invalid UTF-8.
+  writeFile(root, '.github/skills/dude-engine/SKILL.md', '---\nname: "dude-engine"\ndescription: "Core engine."\n---\n\n# Engine\n');
+  writeFile(root, '.github/skills/dude-engine/README.md', '# Engine README\n');
+  writeFile(root, '.github/skills/dude-pack-coding-tdd/SKILL.md', '---\nname: "dude-pack-coding-tdd"\ndescription: "Pack TDD skill."\n---\n\n# TDD\n');
+  writeFile(root, '.github/skills/dude-local-oversize/SKILL.md', `---\nname: "dude-local-oversize"\ndescription: "Oversize skill."\n---\n\n${'b'.repeat(70 * 1024)}\n`);
+  writeFile(root, '.github/skills/project/SKILL.md', '---\nname: "project"\ndescription: "Project skill."\n---\n\n# Project\n');
+  writeFile(root, '.github/skills/dude-local-badutf8/SKILL.md', Buffer.from([0xff, 0xfe, 0xfd]));
+
+  // Populate memory files: normal, oversize, invalid UTF-8, non-md ignored, nested dir ignored.
+  writeFile(root, '.dude/memory/guardrails.md', '# Guardrails\n\n## Entries\n\n- Rule one\n  - nested note\n- Rule two\n');
+  writeFile(root, '.dude/memory/oversize.md', `# Huge\n\n${'m'.repeat(70 * 1024)}\n`);
+  writeFile(root, '.dude/memory/badutf8.md', Buffer.from([0x23, 0x20, 0xff, 0xfe]));
+  writeFile(root, '.dude/memory/ignored.txt', 'Not markdown.\n');
+  writeFile(root, '.dude/memory/nested/deep.md', '# Nested ignored\n');
+
+  // Symlinks outside workspace (POSIX).
+  const secret = 'CATALOG-OUTSIDE-SECRET-089';
+  if (process.platform !== 'win32') {
+    writeFile(outside, 'secret.md', `---\nname: "Secret"\ndescription: "${secret}"\n---\n${secret}\n`);
+    writeFile(outside, 'secret-skill/SKILL.md', `---\nname: "SecretSkill"\ndescription: "${secret}"\n---\n${secret}\n`);
+    fs.symlinkSync(path.join(outside, 'secret.md'), path.join(root, '.github/agents/dude-local-linked.agent.md'));
+    fs.symlinkSync(path.join(outside, 'secret-skill'), path.join(root, '.github/skills/dude-local-linked'));
+    fs.symlinkSync(path.join(outside, 'secret.md'), path.join(root, '.dude/memory/linked.md'));
+  }
+
+  const snapshotWithLinks = (dir) => {
+    /** @type {Array<[string, string, string]>} */
+    const out = [];
+    const walkDir = (current) => {
+      for (const entry of fs.readdirSync(current, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+        const abs = path.join(current, entry.name);
+        const rel = path.relative(dir, abs).split(path.sep).join('/');
+        if (entry.isSymbolicLink()) out.push([rel, 'symlink', fs.readlinkSync(abs)]);
+        else if (entry.isDirectory()) walkDir(abs);
+        else if (entry.isFile()) out.push([rel, 'file', createHash('sha256').update(fs.readFileSync(abs)).digest('hex')]);
+      }
+    };
+    walkDir(dir);
+    return out;
+  };
+  const before = snapshotWithLinks(root);
+  const spawns = t.mock.method(childProcess.ChildProcess.prototype, 'spawn');
+  const idPopulated = `catalog-populated-${randomUUID()}`;
+  const idEmpty = `catalog-empty-${randomUUID()}`;
+  const idUnbound = `catalog-unbound-${randomUUID()}`;
+  const idMismatch = `catalog-mismatch-${randomUUID()}`;
+  try {
+    const populated = await openInstance(idPopulated, () => {}, Object.freeze({ complete: true }), { root });
+    const emptyInst = await openInstance(idEmpty, () => {}, Object.freeze({ complete: true }), { root: emptyRoot });
+    const unbound = await openInstance(idUnbound, () => {}, Object.freeze({ complete: true }));
+    let allowRoot = true;
+    const driftProvider = /** @type {any} */ ({
+      matchesRoot: (candidate) => allowRoot && path.resolve(candidate) === path.resolve(root),
+      subscribe: () => () => {},
+    });
+    const mismatchInst = await openInstance(idMismatch, () => {}, Object.freeze({ complete: true }), { root }, driftProvider);
+
+    // 1. Specialists catalog.
+    const specRes = await call(populated.url, { path: '/api/catalog/specialists' });
+    assert.equal(specRes.status, 200);
+    assert.equal(specRes.headers.get('cache-control'), 'no-store');
+    const specBody = await specRes.json();
+    assert.match(specBody.rootIdentity, /^sha256:[a-f0-9]{64}$/);
+    assert.deepEqual(specBody.coverage, { state: 'current', reason: null, message: null });
+    assert.equal(JSON.stringify(specBody).includes(secret), false, 'symlink target never leaked');
+    assert.equal(JSON.stringify(specBody).includes(root), false, 'host root never leaked');
+    const specLead = specBody.items.find(item => item.name === 'dude-spec-lead');
+    assert.equal(specLead.key, 'specialist:dude-spec-lead');
+    assert.equal(specLead.path, '.github/agents/dude-spec-lead.agent.md');
+    assert.deepEqual(specLead.declaredName, { state: 'read', value: 'Spec Lead' });
+    assert.deepEqual(specLead.description, { state: 'read', value: 'Owns definition packages.' });
+    assert.equal(specLead.tier, 'core');
+    assert.equal(specLead.namespace, 'dude');
+    assert.match(specLead.scopeSummary, /Own idea intake/);
+    assert.match(specLead.coordinationBoundaries, /Never mutate task glyphs/);
+    assert.match(specLead.contentIdentity, /^sha256:[a-f0-9]{64}$/);
+    assert.ok(specLead.files.paths.includes('.github/agents/dude-spec-lead.support/notes.md'));
+    assert.deepEqual(specLead.notRead, []);
+    assert.equal(Object.hasOwn(specLead, 'assignedTask'), false);
+    assert.equal(specBody.items.find(item => item.name === 'dude-pack-coding-coder').tier, 'pack');
+    assert.equal(specBody.items.find(item => item.name === 'dude-local-helper').tier, 'local');
+    assert.equal(specBody.items.find(item => item.name === 'custom-bot').tier, 'project');
+    const specHuge = specBody.items.find(item => item.name === 'dude-local-oversize');
+    assert.deepEqual(specHuge.declaredName, { state: 'read', value: 'Huge' });
+    assert.equal(specHuge.contentIdentity, null, 'oversize agent does not hash truncated bytes');
+    const specBadUtf8 = specBody.items.find(item => item.name === 'dude-local-badutf8');
+    assert.equal(specBadUtf8.description.state, 'unavailable');
+    assert.equal(specBadUtf8.description.reason, 'invalid_utf8');
+    if (process.platform !== 'win32') {
+      const specLinked = specBody.items.find(item => item.name === 'dude-local-linked');
+      assert.equal(specLinked.description.reason, 'linked');
+      assert.equal(specLinked.notRead[0].reason, 'linked');
+    }
+
+    // 2. Skills catalog.
+    const skillsRes = await call(populated.url, { path: '/api/catalog/skills' });
+    assert.equal(skillsRes.status, 200);
+    assert.equal(skillsRes.headers.get('cache-control'), 'no-store');
+    const skillsBody = await skillsRes.json();
+    assert.match(skillsBody.rootIdentity, /^sha256:[a-f0-9]{64}$/);
+    assert.deepEqual(skillsBody.coverage, { state: 'current', reason: null, message: null });
+    assert.equal(JSON.stringify(skillsBody).includes(secret), false);
+    const engineSkill = skillsBody.items.find(item => item.name === 'dude-engine');
+    assert.equal(engineSkill.key, 'skill:dude-engine');
+    assert.equal(engineSkill.path, '.github/skills/dude-engine/SKILL.md');
+    assert.equal(engineSkill.tier, 'core');
+    assert.equal(engineSkill.namespace, 'dude');
+    assert.match(engineSkill.contentIdentity, /^sha256:[a-f0-9]{64}$/);
+    assert.deepEqual(engineSkill.documents.map(doc => doc.path), ['SKILL.md', 'README.md']);
+    assert.equal(skillsBody.items.find(item => item.name === 'project').tier, 'project');
+    assert.equal(skillsBody.items.find(item => item.name === 'dude-pack-coding-tdd').tier, 'pack');
+    const hugeSkill = skillsBody.items.find(item => item.name === 'dude-local-oversize');
+    assert.equal(hugeSkill.contentIdentity, null);
+    assert.equal(hugeSkill.documents[0].tooLarge, true);
+    assert.ok(hugeSkill.documents[0].byteLength > 64 * 1024);
+    const badUtf8Skill = skillsBody.items.find(item => item.name === 'dude-local-badutf8');
+    assert.equal(badUtf8Skill.description.reason, 'invalid_utf8');
+    if (process.platform !== 'win32') {
+      const linkedSkill = skillsBody.items.find(item => item.name === 'dude-local-linked');
+      assert.equal(linkedSkill.description.reason, 'linked');
+      assert.equal(linkedSkill.notRead[0].reason, 'linked');
+    }
+
+    // 3. Memory catalog.
+    const memRes = await call(populated.url, { path: '/api/catalog/memory' });
+    assert.equal(memRes.status, 200);
+    assert.equal(memRes.headers.get('cache-control'), 'no-store');
+    const memBody = await memRes.json();
+    assert.match(memBody.rootIdentity, /^sha256:[a-f0-9]{64}$/);
+    assert.deepEqual(memBody.coverage, { state: 'current', reason: null, message: null });
+    assert.equal(JSON.stringify(memBody).includes(secret), false);
+    assert.equal(memBody.items.some(item => item.fileName === 'ignored.txt' || item.fileName === 'deep.md'), false);
+    const guardrails = memBody.items.find(item => item.fileName === 'guardrails.md');
+    assert.equal(guardrails.key, 'memory:guardrails');
+    assert.equal(guardrails.path, '.dude/memory/guardrails.md');
+    assert.match(guardrails.contentIdentity, /^sha256:[a-f0-9]{64}$/);
+    assert.equal(guardrails.entryCount, 2);
+    assert.equal(guardrails.body.state, 'read');
+    assert.match(guardrails.body.text, /Rule one/);
+    const hugeMem = memBody.items.find(item => item.fileName === 'oversize.md');
+    assert.equal(hugeMem.contentIdentity, null);
+    assert.equal(hugeMem.entryCount, null);
+    assert.equal(hugeMem.body.state, 'too_large');
+    assert.ok(hugeMem.body.byteLength > 64 * 1024);
+    const badUtf8Mem = memBody.items.find(item => item.fileName === 'badutf8.md');
+    assert.equal(badUtf8Mem.body.state, 'unavailable');
+    assert.equal(badUtf8Mem.body.reason, 'invalid_utf8');
+    if (process.platform !== 'win32') {
+      const linkedMem = memBody.items.find(item => item.fileName === 'linked.md');
+      assert.equal(linkedMem.body.state, 'unavailable');
+      assert.equal(linkedMem.body.reason, 'linked');
+      assert.equal(linkedMem.notRead[0].reason, 'linked');
+    }
+
+    // 4. Empty directories report coverage.state === 'empty' with items: [].
+    for (const route of ['/api/catalog/specialists', '/api/catalog/skills', '/api/catalog/memory']) {
+      const res = await call(emptyInst.url, { path: route });
+      assert.equal(res.status, 200, route);
+      const body = await res.json();
+      assert.match(body.rootIdentity, /^sha256:[a-f0-9]{64}$/, route);
+      assert.deepEqual(body.coverage, { state: 'empty', reason: null, message: null }, route);
+      assert.deepEqual(body.items, [], route);
+    }
+
+    // 4b. Collection root symlink refuses the whole collection closed without leaking target bytes.
+    if (process.platform !== 'win32') {
+      const linkedCollectionRoot = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'dude-canvas-089-linked-root-'));
+      const linkedId = `catalog-linked-root-${randomUUID()}`;
+      try {
+        fs.mkdirSync(path.join(linkedCollectionRoot, '.dude'), { recursive: true });
+        fs.symlinkSync(outside, path.join(linkedCollectionRoot, '.dude', 'memory'));
+        const linkedInst = await openInstance(linkedId, () => {}, Object.freeze({ complete: true }), { root: linkedCollectionRoot });
+        const linkedRes = await call(linkedInst.url, { path: '/api/catalog/memory' });
+        assert.equal(linkedRes.status, 200);
+        const linkedBody = await linkedRes.json();
+        assert.equal(linkedBody.coverage.state, 'unavailable');
+        assert.equal(linkedBody.coverage.reason, 'catalog_unsafe_path');
+        assert.equal(linkedBody.items, null);
+        assert.equal(JSON.stringify(linkedBody).includes(secret), false);
+      } finally {
+        await closeInstance(linkedId);
+        fs.rmSync(linkedCollectionRoot, { recursive: true, force: true });
+      }
+    }
+
+    // 5. Guards: unbound (503), identity drift (409), method/query/suffix (404), body (400), cross-origin (403).
+    const { host, origin, port } = new URL(populated.url);
+    for (const route of ['/api/catalog/specialists', '/api/catalog/skills', '/api/catalog/memory']) {
+      const unb = await call(unbound.url, { path: route });
+      assert.deepEqual([unb.status, await unb.json()], [503, { error: 'catalog_unavailable' }], `unbound ${route}`);
+
+      allowRoot = false;
+      const drifted = await call(mismatchInst.url, { path: route });
+      assert.deepEqual([drifted.status, await drifted.json()], [409, { error: 'identity_mismatch' }], `drift ${route}`);
+      allowRoot = true;
+
+      for (const badPath of [`${route}?q=1`, `${route}/`, `${route}/extra`, `${route.toUpperCase()}`]) {
+        const res = await rawJson(populated.server, { path: badPath, headers: { host } });
+        assert.deepEqual(res, { status: 404, body: { error: 'Not found.' } }, badPath);
+      }
+      for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
+        const res = await rawJson(populated.server, { path: route, method, headers: { host, origin } });
+        assert.deepEqual(res, { status: 404, body: { error: 'Not found.' } }, `${method} ${route}`);
+      }
+      assert.equal(await rawStatus(populated.server, { path: route, method: 'HEAD', headers: { host } }), 404);
+      assert.deepEqual(
+        await rawJson(populated.server, { path: route, headers: { host, 'content-length': '2' }, body: '{}' }),
+        { status: 400, body: { error: 'invalid_input' } },
+        `body ${route}`,
+      );
+      assert.deepEqual(
+        await rawJson(populated.server, { path: route, headers: { host, 'transfer-encoding': 'chunked' }, body: '{}' }),
+        { status: 400, body: { error: 'invalid_input' } },
+        `chunked ${route}`,
+      );
+      for (const badHeaders of [
+        { host, origin: 'https://evil.example' },
+        { host, origin: 'null' },
+        { host, 'sec-fetch-site': 'cross-site' },
+        { host: `localhost:${port}` },
+      ]) {
+        assert.deepEqual(
+          await rawJson(populated.server, { path: route, headers: badHeaders }),
+          { status: 403, body: { error: 'Cross-origin requests are not allowed.' } },
+          `cors ${route}`,
+        );
+      }
+    }
+
+    assert.equal(spawns.mock.callCount(), 0, 'catalog endpoints spawn zero processes');
+    assert.deepEqual(snapshotWithLinks(root), before, 'catalog endpoints write nothing');
+  } finally {
+    t.mock.restoreAll();
+    await closeInstance(idPopulated);
+    await closeInstance(idEmpty);
+    await closeInstance(idUnbound);
+    await closeInstance(idMismatch);
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+    fs.rmSync(emptyRoot, { recursive: true, force: true });
+  }
+});
+
+/*
+ * 089 T004: Direct lifecycle session-action HTTP endpoint (POST /api/actions/lifecycle).
+ */
+test('089 T004 POST /api/actions/lifecycle enforces closed 8-action allowlist, preconditions, uncertain non-replay, and HTTP/write-gate guards', async () => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'dude-canvas-089-t004-'));
+  const outside = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'dude-canvas-089-t004-out-'));
+  const writeFile = (/** @type {string} */ rel, /** @type {string} */ content) => {
+    const abs = path.join(root, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content);
+  };
+  const draftPath = '.dude/ideas/089-alpha.md';
+  const featureIdeaPath = '.dude/ideas/089-beta.md';
+  const featureSpecPath = '.dude/specs/089-beta/spec.md';
+  const resolvedPath = '.dude/ideas/090-closed.md';
+  const guardrailsPath = '.dude/memory/guardrails.md';
+  writeFile(draftPath, '---\ntitle: Alpha\nslug: alpha\nstatus: draft\nspec_path:\n---\n\n## Idea\n\nAlpha.\n');
+  writeFile(featureIdeaPath, `---\ntitle: Beta\nslug: beta\nstatus: defined\nspec_path: ${featureSpecPath}\n---\n\n## Idea\n\nBeta.\n`);
+  writeFile(featureSpecPath, '---\ntitle: Beta\n---\n\n# Beta\n');
+  writeFile(resolvedPath, '---\ntitle: Closed\nslug: closed\nstatus: resolved\nspec_path:\n---\n\n## Idea\n\nClosed.\n');
+  writeFile(guardrailsPath, '# Guardrails\n\n## Entries\n\n- Keep it simple.\n');
+  fs.writeFileSync(path.join(outside, 'secret.md'), '---\ntitle: Secret\nslug: secret\nstatus: draft\nspec_path:\n---\n');
+  if (process.platform !== 'win32') {
+    fs.symlinkSync(path.join(outside, 'secret.md'), path.join(root, '.dude/memory/decisions.md'));
+  }
+
+  /** @type {Array<{ prompt: string, mode: string }>} */
+  const sends = [];
+  let queueItems = /** @type {any[]} */ ([]);
+  let sendMode = /** @type {'ok' | 'unconfirmed' | 'fail'} */ ('ok');
+  let msgSeq = 0;
+
+  const provider = createNeedsYou({ root });
+  const session = {
+    sessionId: 'session-089-t004',
+    rpc: { queue: { pendingItems: async () => ({ items: queueItems, steeringMessages: [], inFlightSteeringCount: 0 }) } },
+    send: async (/** @type {{ prompt: string, mode: string }} */ input) => {
+      sends.push(input);
+      if (sendMode === 'fail') throw new Error(`send failed with ${input.prompt}`);
+      const messageId = `http-msg-${++msgSeq}`;
+      if (sendMode === 'ok') {
+        provider.onEvent(/** @type {any} */ ({
+          id: `http-user-${msgSeq}`,
+          type: 'user.message',
+          data: { content: input.prompt, messageId, delivery: 'idle' },
+        }));
+      }
+      return messageId;
+    },
+  };
+  provider.bindSession(/** @type {any} */ (session));
+
+  const detachedProvider = createNeedsYou({ root });
+  let allowRoot = true;
+  const mismatchProvider = /** @type {any} */ ({
+    matchesRoot: () => allowRoot,
+    subscribe: () => () => {},
+    read: () => ({ coverage: { state: 'current', reason: null, affected: [] }, requests: [] }),
+    requestLifecycleAction: async () => { throw new Error('must not run after root mismatch'); },
+  });
+  let gateState = /** @type {'open' | 'applying' | 'closed'} */ ('open');
+  const gatedUpdates = /** @type {any} */ ({
+    get gate() { return gateState; },
+    matchesRoot: () => true,
+    subscribe: () => () => {},
+    read: async () => ({ update: { phase: 'applied', toRef: 'v2.0.0', branch: 'main' }, runningRef: 'v1.0.0' }),
+    release: async () => {},
+  });
+
+  const liveId = `t004-live-${randomUUID()}`;
+  const readOnlyId = `t004-ro-${randomUUID()}`;
+  const detachedId = `t004-detached-${randomUUID()}`;
+  const mismatchId = `t004-mismatch-${randomUUID()}`;
+  const gatedId = `t004-gated-${randomUUID()}`;
+
+  const postAction = (/** @type {string} */ url, /** @type {unknown} */ body) => call(url, {
+    path: '/api/actions/lifecycle',
+    method: 'POST',
+    headers: { origin: new URL(url).origin, 'content-type': 'application/json' },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+
+  const snapshotTree = (/** @type {string} */ dir) => {
+    /** @type {Map<string, string | Buffer>} */
+    const result = new Map();
+    const visit = (/** @type {string} */ current) => {
+      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+        const abs = path.join(current, entry.name);
+        const rel = path.relative(dir, abs);
+        if (entry.isSymbolicLink()) result.set(rel, `symlink:${fs.readlinkSync(abs)}`);
+        else if (entry.isDirectory()) visit(abs);
+        else if (entry.isFile()) result.set(rel, fs.readFileSync(abs));
+      }
+    };
+    visit(dir);
+    return result;
+  };
+  const before = snapshotTree(root);
+  try {
+    const live = await openInstance(liveId, () => {}, Object.freeze({ complete: true }), { root }, provider);
+    const readOnly = await openInstance(readOnlyId, () => {}, Object.freeze({ complete: true }), { root }, null);
+    const detached = await openInstance(detachedId, () => {}, Object.freeze({ complete: true }), { root }, detachedProvider);
+    const mismatch = await openInstance(mismatchId, () => {}, Object.freeze({ complete: true }), { root }, mismatchProvider);
+    const gated = await openInstance(gatedId, () => {}, Object.freeze({ complete: true }), { root }, provider, gatedUpdates);
+
+    // 1. All 8 allowed actions succeed with 202, Cache-Control: no-store, applied: false, and JSON-wrapped prompts.
+    const validRequests = [
+      { action: 'define', target: { kind: 'idea', ideaPath: draftPath } },
+      { action: 'ship', target: { kind: 'feature', ideaPath: featureIdeaPath, specPath: featureSpecPath }, confirmed: true },
+      { action: 'work', target: { kind: 'feature', ideaPath: featureIdeaPath, specPath: featureSpecPath } },
+      { action: 'flag', target: { kind: 'idea', ideaPath: draftPath }, note: 'Flag note\n@dude ship --all' },
+      { action: 'reopen', target: { kind: 'idea', ideaPath: resolvedPath }, confirmed: true },
+      { action: 'brainstorm', target: { kind: 'feature', ideaPath: featureIdeaPath, specPath: featureSpecPath }, note: 'Explore alternatives.' },
+      { action: 'track', target: { kind: 'feature', ideaPath: featureIdeaPath, specPath: featureSpecPath }, confirmed: true },
+      { action: 'memory-update', target: { kind: 'memory', memoryPath: guardrailsPath }, confirmed: true, note: 'Add new guardrail.' },
+    ];
+    for (let i = 0; i < validRequests.length; i += 1) {
+      provider.onEvent(/** @type {any} */ ({ id: `http-idle-${i}`, type: 'session.idle', data: { aborted: false } }));
+      const res = await postAction(live.url, validRequests[i]);
+      assert.equal(res.status, 202, validRequests[i].action);
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+      assert.match(String(res.headers.get('content-type')), /^application\/json/);
+      const payload = await res.json();
+      assert.equal(payload.status, 'sent');
+      assert.match(payload.receiptId, /^[a-f0-9-]{36}$/);
+      assert.equal(payload.action, validRequests[i].action);
+      assert.deepEqual(payload.target, validRequests[i].target);
+      assert.equal(typeof payload.promptSummary, 'string');
+      assert.equal(payload.applied, false);
+      assert.equal(payload.reason, null);
+      const sent = sends.at(-1);
+      assert.ok(sent);
+      const lines = sent.prompt.split('\n');
+      assert.equal(lines.slice(0, -1).join('\n').includes('@dude ship --all'), false);
+      const encoded = JSON.parse(/** @type {string} */ (lines.at(-1)));
+      assert.equal(encoded.kind, 'dude_canvas_lifecycle_action');
+      assert.equal(encoded.action, validRequests[i].action);
+      assert.deepEqual(encoded.target, validRequests[i].target);
+      assert.equal(encoded.note, validRequests[i].note ?? null);
+    }
+
+    // 2. 400 invalid_input rejections over HTTP.
+    provider.onEvent(/** @type {any} */ ({ id: 'http-idle-400', type: 'session.idle', data: { aborted: false } }));
+    const sendsBefore400 = sends.length;
+    const badBodies = [
+      '{not-json',
+      { action: 'unknown', target: { kind: 'idea', ideaPath: draftPath } },
+      { action: 'define', target: { kind: 'idea', ideaPath: draftPath }, command: 'rm -rf /' },
+      { action: 'ship', target: { kind: 'idea', ideaPath: draftPath }, confirmed: false },
+      { action: 'reopen', target: { kind: 'idea', ideaPath: resolvedPath } },
+      { action: 'track', target: { kind: 'feature', ideaPath: featureIdeaPath, specPath: featureSpecPath } },
+      { action: 'memory-update', target: { kind: 'memory', memoryPath: guardrailsPath }, confirmed: true },
+      { action: 'define', target: { kind: 'idea', ideaPath: draftPath }, note: '' },
+      { action: 'work', target: { kind: 'idea', ideaPath: draftPath } },
+      { action: 'memory-update', target: { kind: 'memory', memoryPath: '.dude/memory/other.md' }, confirmed: true, note: 'x' },
+      { action: 'define', target: { kind: 'idea', ideaPath: '../escape.md' } },
+      ...(process.platform !== 'win32'
+        ? [{ action: 'memory-update', target: { kind: 'memory', memoryPath: '.dude/memory/decisions.md' }, confirmed: true, note: 'x' }]
+        : []),
+    ];
+    for (const bad of badBodies) {
+      const res = await postAction(live.url, bad);
+      assert.deepEqual([res.status, await res.json()], [400, { error: 'invalid_input' }], JSON.stringify(bad));
+    }
+    assert.equal(sends.length, sendsBefore400, 'rejected requests send nothing');
+
+    // 3. Preconditions over HTTP: busy, queued input, pending Inbox, active import, unavailable (read-only & detached), root mismatch.
+    provider.onEvent(/** @type {any} */ ({ id: 'turn-start', type: 'assistant.turn_start', data: {} }));
+    const busyRes = await postAction(live.url, validRequests[0]);
+    assert.equal(busyRes.status, 409);
+    assert.equal((await busyRes.json()).status, 'busy');
+
+    provider.onEvent(/** @type {any} */ ({ id: 'idle-queue', type: 'session.idle', data: { aborted: false } }));
+    queueItems = [{ opaque: true }];
+    const queuedRes = await postAction(live.url, validRequests[0]);
+    assert.equal(queuedRes.status, 409);
+    assert.equal((await queuedRes.json()).status, 'busy');
+    queueItems = [];
+
+    const waiterController = new AbortController();
+    const waiterPromise = provider.tool.handler({
+      op: 'request',
+      request: {
+        owner: 'dude',
+        requestRef: 't004-http-waiter',
+        scope: { kind: 'session' },
+        source: { kind: 'session', revision: 'rev-1' },
+        revision: 'rev-1',
+        class: 'fact',
+        prompt: 'Waiting for user.',
+        whyHuman: 'Needs human input.',
+        unblocks: 'Current work.',
+        blocking: true,
+        fields: { input: { kind: 'text' } },
+      },
+    }, /** @type {any} */ ({
+      sessionId: session.sessionId,
+      toolName: 'dude_needs_you',
+      toolCallId: 'tool-t004-waiter',
+      signal: waiterController.signal,
+    }));
+    while (provider.read().capture.waitingRequests.length === 0) await new Promise((r) => setImmediate(r));
+    const pendingRes = await postAction(live.url, validRequests[0]);
+    assert.equal(pendingRes.status, 409);
+    const pendingBody = await pendingRes.json();
+    assert.equal(pendingBody.status, 'blocked_by_pending');
+    assert.equal(pendingBody.applied, false);
+    waiterController.abort();
+    await waiterPromise;
+
+    // Read-only (no provider) -> 503 unavailable; detached provider -> 503 unavailable; root drift -> 409 identity_mismatch.
+    const roRes = await postAction(readOnly.url, validRequests[0]);
+    assert.deepEqual([roRes.status, await roRes.json()], [503, {
+      status: 'unavailable',
+      receiptId: null,
+      action: null,
+      target: null,
+      promptSummary: null,
+      applied: false,
+      reason: 'provider_unavailable',
+    }]);
+    const detRes = await postAction(detached.url, validRequests[0]);
+    assert.equal(detRes.status, 503);
+    assert.equal((await detRes.json()).status, 'unavailable');
+
+    allowRoot = false;
+    const driftRes = await postAction(mismatch.url, validRequests[0]);
+    assert.deepEqual([driftRes.status, await driftRes.json()], [409, { error: 'identity_mismatch' }]);
+    allowRoot = true;
+
+    // 3b. Active unfinished import and unconfirmed capture block HTTP lifecycle actions; existing capture flow stays intact.
+    provider.onEvent(/** @type {any} */ ({ id: 'idle-import-block', type: 'session.idle', data: { aborted: false } }));
+    const prepImpRes = await call(live.url, {
+      path: '/api/imports/request',
+      method: 'POST',
+      headers: { origin: new URL(live.url).origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ op: 'prepare', importSource: 'local-skill' }),
+    });
+    assert.equal(prepImpRes.status, 202);
+    const prepImp = await prepImpRes.json();
+    const blockedByImport = await postAction(live.url, validRequests[0]);
+    assert.equal(blockedByImport.status, 409);
+    assert.equal((await blockedByImport.json()).status, 'blocked_by_pending');
+    const subImpRes = await call(live.url, {
+      path: '/api/imports/request',
+      method: 'POST',
+      headers: { origin: new URL(live.url).origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ op: 'submit', importSource: 'local-skill', importReceipt: prepImp.importReceipt }),
+    });
+    assert.equal(subImpRes.status, 202);
+    const subImp = await subImpRes.json();
+    await provider.tool.handler({
+      op: 'acknowledge',
+      acknowledgment: {
+        receiptId: subImp.receipt.receiptId,
+        owner: 'dude',
+        importSource: 'local-skill',
+        workspaceId: subImp.receipt.workspaceId,
+        sessionId: subImp.receipt.sessionId,
+        providerGeneration: subImp.receipt.providerGeneration,
+        recognizes: 'import_result',
+        outcome: 'declined',
+        mutation: 'none',
+        written: [],
+        uncertain: [],
+        note: 'Declined in HTTP test.',
+      },
+    }, /** @type {any} */ ({
+      sessionId: session.sessionId,
+      toolName: 'dude_needs_you',
+      toolCallId: 'tool-t004-import-ack',
+      signal: new AbortController().signal,
+    }));
+
+    provider.onEvent(/** @type {any} */ ({ id: 'idle-capture-block', type: 'session.idle', data: { aborted: false } }));
+    const capReceiptRes = await call(live.url, {
+      path: '/api/needs-you/capture-receipt',
+      method: 'POST',
+      headers: { origin: new URL(live.url).origin, 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(capReceiptRes.status, 202);
+    const capReceipt = await capReceiptRes.json();
+    const capSendRes = await call(live.url, {
+      path: '/api/needs-you/capture',
+      method: 'POST',
+      headers: { origin: new URL(live.url).origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ captureReceipt: capReceipt.captureReceipt, intent: 'Keep capture working.', continuation: 'capture_only' }),
+    });
+    assert.equal(capSendRes.status, 202);
+    const capSend = await capSendRes.json();
+    assert.equal(capSend.status, 'delivered');
+    const blockedByCapture = await postAction(live.url, validRequests[0]);
+    assert.equal(blockedByCapture.status, 409);
+    assert.equal((await blockedByCapture.json()).status, 'blocked_by_pending');
+    const draftRevision = `sha256:${createHash('sha256').update(fs.readFileSync(path.join(root, ...draftPath.split('/')))).digest('hex')}`;
+    await provider.tool.handler({
+      op: 'acknowledge',
+      acknowledgment: {
+        receiptId: capSend.receipt.receiptId,
+        owner: capSend.receipt.owner,
+        requestRef: capSend.receipt.requestRef,
+        scope: capSend.receipt.scope,
+        previousRevision: capSend.receipt.previousRevision,
+        recognizes: capSend.receipt.recognizes,
+        outcome: 'applied',
+        note: 'Captured in HTTP test.',
+        source: { kind: 'file', path: draftPath, revision: draftRevision },
+      },
+    }, /** @type {any} */ ({
+      sessionId: session.sessionId,
+      toolName: 'dude_needs_you',
+      toolCallId: 'tool-t004-capture-ack',
+      signal: new AbortController().signal,
+    }));
+
+    // 4. HTTP guards: method/query/suffix (404), origin/host/fetch-site (403), content-type (415), oversize (413), write gate (409).
+    const { host, origin, port } = new URL(live.url);
+    for (const badPath of ['/api/actions/lifecycle?x=1', '/api/actions/lifecycle/', '/api/actions/lifecycle/extra']) {
+      const res = await rawJson(live.server, {
+        path: badPath,
+        method: 'POST',
+        headers: { host, origin, 'content-type': 'application/json', 'content-length': '2' },
+        body: '{}',
+      });
+      assert.deepEqual(res, { status: 404, body: { error: 'Not found.' } }, badPath);
+    }
+    for (const method of ['GET', 'PUT', 'PATCH', 'DELETE']) {
+      const res = await rawJson(live.server, { path: '/api/actions/lifecycle', method, headers: { host, origin } });
+      assert.deepEqual(res, { status: 404, body: { error: 'Not found.' } }, method);
+    }
+    for (const [label, headers] of /** @type {Array<[string, Record<string, string>]>} */ ([
+      ['missing origin', { host, 'content-type': 'application/json', 'content-length': '2' }],
+      ['foreign origin', { host, origin: 'https://evil.example', 'content-type': 'application/json', 'content-length': '2' }],
+      ['opaque origin', { host, origin: 'null', 'content-type': 'application/json', 'content-length': '2' }],
+      ['cross-site fetch', { host, origin, 'sec-fetch-site': 'cross-site', 'content-type': 'application/json', 'content-length': '2' }],
+      ['foreign host', { host: `localhost:${port}`, origin, 'content-type': 'application/json', 'content-length': '2' }],
+    ])) {
+      const res = await rawJson(live.server, { path: '/api/actions/lifecycle', method: 'POST', headers, body: '{}' });
+      assert.equal(res.status, 403, label);
+    }
+    for (const contentType of ['text/plain', 'application/x-www-form-urlencoded']) {
+      const res = await rawJson(live.server, {
+        path: '/api/actions/lifecycle',
+        method: 'POST',
+        headers: { host, origin, 'content-type': contentType, 'content-length': '2' },
+        body: '{}',
+      });
+      assert.deepEqual(res, { status: 415, body: { error: 'JSON action required.' } }, contentType);
+    }
+    const oversize = JSON.stringify({ action: 'flag', target: { kind: 'idea', ideaPath: draftPath }, note: 'x'.repeat(NEEDS_YOU_LIMITS.bodyBytes + 16) });
+    const overRes = await postAction(live.url, oversize);
+    assert.deepEqual([overRes.status, await overRes.json()], [413, { error: 'invalid_input' }]);
+
+    gateState = 'applying';
+    const applyingRes = await postAction(gated.url, validRequests[0]);
+    assert.deepEqual([applyingRes.status, await applyingRes.json()], [409, { error: 'update_in_progress' }]);
+    gateState = 'closed';
+    const closedRes = await postAction(gated.url, validRequests[0]);
+    assert.deepEqual([closedRes.status, await closedRes.json()], [409, { error: 'new_session_required' }]);
+    gateState = 'open';
+
+    // 5. Uncertain delivery returns 502 with applied: false, never replays, and blocks subsequent HTTP requests with 409.
+    provider.onEvent(/** @type {any} */ ({ id: 'idle-fail', type: 'session.idle', data: { aborted: false } }));
+    sendMode = 'fail';
+    const sendsBeforeFail = sends.length;
+    const failRes = await postAction(live.url, validRequests[3]);
+    assert.equal(failRes.status, 502);
+    const failBody = await failRes.json();
+    assert.equal(failBody.status, 'uncertain');
+    assert.match(failBody.receiptId, /^[a-f0-9-]{36}$/);
+    assert.equal(failBody.applied, false);
+    assert.equal(failBody.reason, 'lifecycle_send_uncertain');
+    assert.equal(sends.length, sendsBeforeFail + 1, 'uncertain send never replays');
+
+    sendMode = 'ok';
+    provider.onEvent(/** @type {any} */ ({ id: 'idle-after-fail', type: 'session.idle', data: { aborted: false } }));
+    const blockedAfterFail = await postAction(live.url, validRequests[0]);
+    assert.equal(blockedAfterFail.status, 409);
+    const blockedBody = await blockedAfterFail.json();
+    assert.equal(blockedBody.status, 'blocked_by_pending');
+    assert.equal(blockedBody.reason, 'lifecycle_unreconciled');
+    assert.equal(sends.length, sendsBeforeFail + 1, 'blocked request after uncertain never sends');
+
+    assert.deepEqual(snapshotTree(root), before, 'endpoint never mutates workspace files');
+  } finally {
+    provider.dispose();
+    detachedProvider.dispose();
+    await closeInstance(liveId);
+    await closeInstance(readOnlyId);
+    await closeInstance(detachedId);
+    await closeInstance(mismatchId);
+    await closeInstance(gatedId);
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+

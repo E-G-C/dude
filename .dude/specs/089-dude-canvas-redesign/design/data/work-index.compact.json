@@ -1,0 +1,1789 @@
+{
+ "readAt": "2026-12-07T02:09:59.974Z",
+ "workspace": "populated",
+ "coverage": {
+  "inventory": {
+   "state": "current",
+   "ideas": 104,
+   "readable": 104,
+   "packages": 87,
+   "diagnostics": []
+  },
+  "work": {
+   "state": "current",
+   "diagnostics": []
+  }
+ },
+ "rows": [
+  {
+   "n": "001",
+   "title": "Brainstorm ideas intake",
+   "slug": "brainstorm-ideas-intake",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 13,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 13
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "002",
+   "title": "Remove Legacy Compatibility From The Bundle",
+   "slug": "remove-legacy-compatibility",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 36,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 36
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "003",
+   "title": "Guarded Directory Artifact Import",
+   "slug": "guarded-directory-artifact-import",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 10,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 10
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "004",
+   "title": "Pre-work Log Learning",
+   "slug": "pre-work-log-learning",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 8,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 8
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "005",
+   "title": "Autonomous Work Modes",
+   "slug": "autonomous-work-modes",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 8,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 8
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "006",
+   "title": "Simplify Context Footprint Audit",
+   "slug": "simplify-context-footprint-audit",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 2,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 2
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "007",
+   "title": "Technical Docs Pack Remediation",
+   "slug": "technical-docs-pack-remediation",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 9,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 9
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "008",
+   "title": "Automatic Core Dogfood Promotion",
+   "slug": "automatic-core-dogfood-promotion",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 7,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 7
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "009",
+   "title": "Autonomous Learning Governance",
+   "slug": "autonomous-learning-governance",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 9,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 9
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "010",
+   "title": "Core Autonomous Event Round Trip",
+   "slug": "core-autonomous-event-round-trip",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 4,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 4
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "011",
+   "title": "Historical Core Dogfood Fixture Repair",
+   "slug": "historical-core-dogfood-fixture-repair",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 2,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 2
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "012",
+   "title": "Core Dogfood Close Simplification",
+   "slug": "core-dogfood-close-simplification",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 3,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 3
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "013",
+   "title": "Unattended Work Continuity",
+   "slug": "unattended-work-continuity",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 6,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 6
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "014",
+   "title": "Autonomous Review Escalation Precedence",
+   "slug": "autonomous-review-escalation-precedence",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 3,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 3
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "015",
+   "title": "Automatic Unchanged-Intent Redefinition",
+   "slug": "automatic-unchanged-intent-redefinition",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 6,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 6
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "016",
+   "title": "Simplify Work Command",
+   "slug": "simplify-work-command",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 3,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 3
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "017",
+   "title": "Ship Command",
+   "slug": "ship-command",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 3,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 3
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "018",
+   "title": "Autonomous RunState Continuity",
+   "slug": "autonomous-runstate-continuity",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 7,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 7
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "019",
+   "title": "Specialist Attestation Producer",
+   "slug": "specialist-attestation-producer",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 3,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 3
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "020",
+   "title": "Task-Scoped Skill Resolution",
+   "slug": "task-scoped-skill-resolution",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 3,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 3
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "021",
+   "title": "Add A Topology-First Reset When Review Revisions Expand Enforcement Scope",
+   "slug": "topology-first-enforcement-reset",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 3,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 3
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "022",
+   "title": "Runner Reason-Code And Coverage Fix",
+   "slug": "runner-reason-code-coverage-fix",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 3,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 3
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "023",
+   "title": "First-Definition Publish",
+   "slug": "first-definition-publish",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 3,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 3
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "024",
+   "title": "Feature Focus Order",
+   "slug": "feature-focus-order",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 5,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 5
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "025",
+   "title": "Backlog Report",
+   "slug": "backlog-report",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 7,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 7
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "026",
+   "title": "Remove Unused Authority Surfaces",
+   "slug": "remove-unused-authority-surfaces",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 5,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 5
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "027",
+   "title": "Backlog Report Usability",
+   "slug": "backlog-report-usability",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 6,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 6
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "028",
+   "title": "Agent Orchestration Metadata",
+   "slug": "agent-orchestration-metadata",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 12,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 12
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "029",
+   "title": "Bounded Owner Log Projection",
+   "slug": "bounded-owner-log-projection",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 3,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 3
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "030",
+   "title": "Backlog Lifecycle Sync",
+   "slug": "backlog-lifecycle-sync",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 3,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 3
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "031",
+   "title": "Transactional Pack Refresh",
+   "slug": "transactional-pack-refresh",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 3,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 3
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "032",
+   "title": "Theme-Agnostic And Technology-Independent Design Workflow",
+   "slug": "theme-agnostic-design-workflow",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 3,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 3
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "033",
+   "title": "Conversational Brainstorm Intake Recognition",
+   "slug": "conversational-brainstorm-intake",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 2,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 2
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "034",
+   "title": "GitHub Issue Work Intake",
+   "slug": "github-issue-work-intake",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 3,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 3
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "035",
+   "title": "Pack Catalog Re-fetch",
+   "slug": "pack-catalog-refetch",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 4,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 4
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "036",
+   "title": "Upgrade Pack Guidance Correction",
+   "slug": "upgrade-pack-guidance-correction",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 1,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 1
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "037",
+   "title": "Simplify Pack Updates",
+   "slug": "simplify-pack-updates",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 6,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 6
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "038",
+   "title": "Bulk Pack Refresh",
+   "slug": "bulk-pack-refresh",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 8,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 8
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "039",
+   "title": "Ship Checkpoint Autonomy",
+   "slug": "ship-checkpoint-autonomy",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 7,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 7
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "040",
+   "title": "Recovery Continuation",
+   "slug": "recovery-continuation",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 3,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 3
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "041",
+   "title": "Pack Discovery Metadata",
+   "slug": "pack-discovery-metadata",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 4,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 4
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "042",
+   "title": "Pack Visual Neutrality",
+   "slug": "pack-visual-neutrality",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 2,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 2
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "043",
+   "title": "GitHub Issue Intake Guidance",
+   "slug": "github-issue-intake-guidance",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 2,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 2
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "044",
+   "title": "Persistent Design Mockups",
+   "slug": "persistent-design-mockups",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 4,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 4
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "045",
+   "title": "Chronological Idea Numbering",
+   "slug": "chronological-idea-numbering",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 5,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 5
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "046",
+   "title": "Good Enough Delivery",
+   "slug": "good-enough-delivery",
+   "kind": "idea",
+   "status": "resolved",
+   "lane": "definition",
+   "group": "completed",
+   "tasks": null,
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "047",
+   "title": "Core Dogfood Preview",
+   "slug": "core-dogfood-preview",
+   "kind": "idea",
+   "status": "resolved",
+   "lane": "definition",
+   "group": "completed",
+   "tasks": null,
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "048",
+   "title": "Backlog Canvas",
+   "slug": "backlog-canvas",
+   "kind": "idea",
+   "status": "resolved",
+   "lane": "definition",
+   "group": "completed",
+   "tasks": null,
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "049",
+   "title": "Visual Systems Pack",
+   "slug": "visual-systems-pack",
+   "kind": "idea",
+   "status": "resolved",
+   "lane": "definition",
+   "group": "completed",
+   "tasks": null,
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "050",
+   "title": "Completion Closeout Report",
+   "slug": "completion-closeout-report",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 4,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 4
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "051",
+   "title": "Retrospective Rubber Duck Pack",
+   "slug": "retrospective-rubber-duck-pack",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 5,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 5
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "052",
+   "title": "Dude Canvas UI",
+   "slug": "dude-canvas-ui",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 13,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 13
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "053",
+   "title": "Design-Stage Critique",
+   "slug": "design-stage-critique",
+   "kind": "idea",
+   "status": "draft",
+   "lane": "definition",
+   "group": "awaiting-definition",
+   "tasks": null,
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "054",
+   "title": "Mockup Opens in Review",
+   "slug": "mockup-opens-in-review",
+   "kind": "idea",
+   "status": "draft",
+   "lane": "definition",
+   "group": "awaiting-definition",
+   "tasks": null,
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "055",
+   "title": "Canvas Acceptance Reliability",
+   "slug": "canvas-acceptance-reliability",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 3,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 3
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "056",
+   "title": "Ship Orphan Cleanup",
+   "slug": "ship-orphan-cleanup",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 3,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 3
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "057",
+   "title": "Dude Canvas Needs You",
+   "slug": "dude-canvas-needs-you",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 8,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 8
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "058",
+   "title": "Outcome-Aligned Intake",
+   "slug": "outcome-aligned-intake",
+   "kind": "idea",
+   "status": "draft",
+   "lane": "definition",
+   "group": "awaiting-definition",
+   "tasks": null,
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "059",
+   "title": "Annotation Direct Manipulation",
+   "slug": "annotation-direct-manipulation",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 4,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 4
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "060",
+   "title": "Recoverable Work Handoffs",
+   "slug": "recoverable-work-handoffs",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 4,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 4
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "061",
+   "title": "Work Inspection Source Capacity",
+   "slug": "work-inspection-source-capacity",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 1,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 1
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "062",
+   "title": "Dude Canvas Workspace Integration",
+   "slug": "dude-canvas-workspace-integration",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 5,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 5
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "063",
+   "title": "Dude Canvas Settings",
+   "slug": "dude-canvas-settings",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 6,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 6
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "064",
+   "title": "Work Receipt Overflow Handling",
+   "slug": "work-receipt-overflow-handling",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 4,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 4
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "065",
+   "title": "Work History Event Compaction",
+   "slug": "work-history-event-compaction",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 2,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 2
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "066",
+   "title": "Canvas Without Beads",
+   "slug": "canvas-without-beads",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 1,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 1
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "067",
+   "title": "Work Type Presentation",
+   "slug": "work-type-presentation",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 2,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 2
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "068",
+   "title": "Local and remote agent communication",
+   "slug": "agent-to-agent-communication",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 16,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 16
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "069",
+   "title": "A2A library foundation",
+   "slug": "a2a-library-foundation",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 6,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 6
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "070",
+   "title": "Dude Canvas Skill Customization",
+   "slug": "dude-canvas-skill-customization",
+   "kind": "idea",
+   "status": "draft",
+   "lane": "definition",
+   "group": "awaiting-definition",
+   "tasks": null,
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "071",
+   "title": "Dude Canvas Pack Authoring",
+   "slug": "dude-canvas-pack-authoring",
+   "kind": "idea",
+   "status": "draft",
+   "lane": "definition",
+   "group": "awaiting-definition",
+   "tasks": null,
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "072",
+   "title": "Dude Canvas Bundle Upgrade",
+   "slug": "dude-canvas-bundle-upgrade",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 4,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 4
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "073",
+   "title": "Dude Canvas Artifact Import",
+   "slug": "dude-canvas-artifact-import",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 10,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 10
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "074",
+   "title": "Dude Canvas About",
+   "slug": "dude-canvas-about",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 3,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 3
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "074",
+   "title": "Work Readable Evidence Handoff",
+   "slug": "work-readable-evidence-handoff",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 5,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 5
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "075",
+   "title": "Dude Development Base Release",
+   "slug": "dude-development-base-release",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 2,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 2
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "075",
+   "title": "Terminal Work Manual Resolution",
+   "slug": "terminal-work-manual-resolution",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 6,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 6
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "076",
+   "title": "Duplicate Feature Number Prefixes",
+   "slug": "duplicate-feature-number-prefixes",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 1,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 1
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "077",
+   "title": "Work Model Packet Capacity",
+   "slug": "work-model-packet-capacity",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 1,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 1
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "078",
+   "title": "Dude Canvas Pack Sources",
+   "slug": "dude-canvas-pack-sources",
+   "kind": "idea",
+   "status": "resolved",
+   "lane": "definition",
+   "group": "completed",
+   "tasks": null,
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "079",
+   "title": "Dude Canvas Local Artifacts",
+   "slug": "dude-canvas-local-artifacts",
+   "kind": "idea",
+   "status": "resolved",
+   "lane": "definition",
+   "group": "completed",
+   "tasks": null,
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "080",
+   "title": "Dude Canvas Pack Documentation",
+   "slug": "dude-canvas-pack-documentation",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 2,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 2
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "081",
+   "title": "Animation and Short-Video Pack",
+   "slug": "animation-short-video-pack",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 9,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 9
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "082",
+   "title": "Targeted Pack Acquisition",
+   "slug": "targeted-pack-acquisition",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 4,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 4
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "083",
+   "title": "Dude Canvas One-Step Pack Actions",
+   "slug": "one-step-pack-actions",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 3,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 3
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "084",
+   "title": "Upstream Packs In A Checkout",
+   "slug": "upstream-packs-in-checkout",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 2,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 2
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "085",
+   "title": "Dude Canvas App Theme",
+   "slug": "dude-canvas-app-theme",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 2,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 2
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "085",
+   "title": "Retire Backlog Report",
+   "slug": "retire-backlog-report",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 1,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 1
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "086",
+   "title": "Work Driver In Core",
+   "slug": "work-driver",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 2,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 2
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "087",
+   "title": "Dude Canvas Routing Map",
+   "slug": "dude-canvas-routing-map",
+   "kind": "idea",
+   "status": "draft",
+   "lane": "definition",
+   "group": "awaiting-definition",
+   "tasks": null,
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "088",
+   "title": "Epic And Multi-Feature Ship",
+   "slug": "multi-feature-ship",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 2,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 2
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "089",
+   "title": "Dude Canvas Redesign",
+   "slug": "dude-canvas-redesign",
+   "kind": "idea",
+   "status": "draft",
+   "lane": "definition",
+   "group": "awaiting-definition",
+   "tasks": null,
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "089",
+   "title": "Feature number reservations",
+   "slug": "feature-number-reservations",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 10,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 10
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "089",
+   "title": "GitHub Login For Pack Reads",
+   "slug": "github-login-pack-reads",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 5,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 5
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "090",
+   "title": "Agent coordination announcements",
+   "slug": "agent-coordination-announcements",
+   "kind": "idea",
+   "status": "draft",
+   "lane": "definition",
+   "group": "awaiting-definition",
+   "tasks": null,
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "090",
+   "title": "Work Driver Learning Review",
+   "slug": "work-driver-learning-review",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 1,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 1
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "091",
+   "title": "Cross-machine feature reservations",
+   "slug": "cross-machine-feature-reservations",
+   "kind": "idea",
+   "status": "draft",
+   "lane": "definition",
+   "group": "awaiting-definition",
+   "tasks": null,
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "092",
+   "title": "Nonblocking agent conversations",
+   "slug": "nonblocking-agent-conversations",
+   "kind": "idea",
+   "status": "draft",
+   "lane": "definition",
+   "group": "awaiting-definition",
+   "tasks": null,
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "093",
+   "title": "Durable agent supervision",
+   "slug": "durable-agent-supervision",
+   "kind": "idea",
+   "status": "draft",
+   "lane": "definition",
+   "group": "awaiting-definition",
+   "tasks": null,
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "094",
+   "title": "Epic Continuity",
+   "slug": "epic-continuity",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 2,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 2
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "094",
+   "title": "Terminal Work disposition and fresh admission",
+   "slug": "terminal-work-fresh-admission",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 4,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 4
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "095",
+   "title": "Trusted agent pairing",
+   "slug": "trusted-agent-pairing",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 5,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 5
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "096",
+   "title": "Configurable pack catalog",
+   "slug": "configurable-pack-catalog",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 15,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 15
+   },
+   "avail": "current",
+   "reason": null
+  },
+  {
+   "n": "097",
+   "title": "Raise the Node.js minimum to 24",
+   "slug": "raise-node-minimum",
+   "kind": "feature",
+   "status": "defined",
+   "lane": "lightweight",
+   "group": "completed",
+   "tasks": {
+    "total": 3,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 3
+   },
+   "avail": "current",
+   "reason": null
+  }
+ ]
+}

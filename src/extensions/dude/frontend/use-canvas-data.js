@@ -22,7 +22,8 @@ const PACK_REASONS = {
 const IMPORT_MESSAGES = {
   idle_required: 'The joined agent must be idle, with no waiting request or queued input. This request was not sent.',
   import_unreconciled: 'Another artifact import needs owner reconciliation. Nothing will be resent.',
-  capture_unreconciled: 'An idea capture needs owner reconciliation before an import can be requested.',
+  capture_unreconciled: 'A capture needs owner reconciliation before an import can be requested.',
+  lifecycle_unreconciled: 'An earlier action needs owner reconciliation before an import can be requested. This request was not sent.',
   import_send_uncertain: 'Delivery could not be confirmed. Wait for Dude to reconcile this request, and do not repeat it.',
   identity_mismatch: 'The workspace or joined provider changed. This request will not be sent again.',
   already_consumed: 'This receipt has already been used. It will not be sent again.',
@@ -34,14 +35,15 @@ export const IMPORT_REASONS = {
   unavailable: 'The current workspace and joined provider must be available before requesting an import.',
   disconnected: 'Canvas is reconnecting to the joined session. Nothing is sent until the connection is current.',
   open: 'This import request is still open. Wait for its result; nothing will be resent.',
-  permission: 'This import request is waiting for your permission response in Needs you.',
+  permission: 'This import request is waiting for your permission response in Inbox.',
   uncertain: 'Delivery of this import request is uncertain. Wait for Dude to reconcile it; nothing will be resent.',
-  capture: 'An idea capture needs owner reconciliation before an import can be requested.',
-  waiter: 'A request is waiting in Needs you. Respond to it before requesting an import.',
+  capture: 'A capture needs owner reconciliation before an import can be requested.',
+  lifecycle: 'An earlier action needs owner reconciliation before an import can be requested.',
+  waiter: 'A request is waiting in Inbox. Respond to it before requesting an import.',
   busy: 'The joined agent is busy. Request import becomes available when the session is idle.',
 };
-// The New idea reason, and the refusal of a capture sent while an import is open.
-export const IMPORT_IN_PROGRESS = 'An artifact import is in progress or needs owner reconciliation. Your idea draft stays here.';
+// The New work reason, and the refusal of a capture sent while an import is open.
+export const IMPORT_IN_PROGRESS = 'An artifact import is in progress or needs owner reconciliation. Your draft stays here.';
 
 /**
  * Why Install, Remove, or Refresh pack is unavailable, or null. Compose's own
@@ -63,6 +65,10 @@ function captureUnreconciled(data) {
   return Boolean(feed?.captures.some(record => !record.receipt.acknowledgment && record.phase !== 'unavailable')
     || Object.entries(data.attempts).some(([key, attempt]) => key.startsWith(`${authorityKey(feed)}|capture|`)
       && attempt.phase === 'responding'));
+}
+
+function lifecycleUnreconciled(data) {
+  return Boolean(data.needs?.lifecycleActions?.some(item => ['sending', 'uncertain'].includes(item.phase)));
 }
 
 const importBindingMatches = (record, feed) => Boolean(record?.importReceipt
@@ -111,6 +117,7 @@ export function importActionReason(data) {
       : phase === 'uncertain' ? IMPORT_REASONS.uncertain : IMPORT_REASONS.open;
   }
   if (captureUnreconciled(data)) return IMPORT_REASONS.capture;
+  if (lifecycleUnreconciled(data)) return IMPORT_REASONS.lifecycle;
   if (feed.capture.waitingRequests.length) return IMPORT_REASONS.waiter;
   if (!feed.capture.idle) return IMPORT_REASONS.busy;
   return null;
@@ -168,9 +175,10 @@ export function importPermission(data, importReceipt) {
 }
 
 const MESSAGES = {
-  idle_required: 'New idea is available when the joined agent is idle with no waiting request. Your draft is retained.',
-  capture_unreconciled: 'A previous capture still needs owner reconciliation. Nothing will be resent.',
-  capture_send_uncertain: 'Delivery is uncertain. Keep this draft and wait for owner reconciliation; do not send it again.',
+  idle_required: 'Dude must be idle with no waiting request. Nothing was sent; your draft stays here.',
+  capture_unreconciled: 'An earlier capture is not confirmed yet. Nothing was sent.',
+  lifecycle_unreconciled: 'An earlier action is not confirmed yet. Nothing was sent.',
+  capture_send_uncertain: "Delivery couldn't be confirmed. Your draft stays here; check with Dude in chat and do not send it again.",
   already_consumed: 'This request is no longer waiting. A fresh owner request is needed.',
   source_changed: 'The source changed. Your input is retained; the owner must publish current context.',
   owner_unavailable: 'The exact owner could not be confirmed. Your input is retained.',
@@ -200,6 +208,17 @@ async function json(path, { body, signal } = {}) {
   return result;
 }
 
+/*
+ * 089: the three read-only catalog routes. Each read is explicit (opening a
+ * catalog view, Find work, or Refresh after one was read), runs once, and is
+ * adopted only by the lifetime and workspace root that started it.
+ */
+export const CATALOG_KINDS = Object.freeze(['specialists', 'skills', 'memory']);
+const EMPTY_CATALOG = Object.freeze({
+  specialists: null, skills: null, memory: null,
+  loading: Object.freeze({ specialists: false, skills: false, memory: false }),
+  errors: Object.freeze({ specialists: null, skills: null, memory: null }),
+});
 const initial = {
   projection: null, freshness: null, index: null, needs: null,
   packs: null, packsLoading: false, discovering: false, importAttempt: null,
@@ -211,7 +230,53 @@ const initial = {
   // 089: this session's GitHub sign-in as the server last answered it (null is
   // unknown), and how many of this tab's own sign-in actions have answered.
   githubSession: null, githubActed: 0,
+  // 089: the read-only Team and Memory catalogs, each read on demand and never
+  // polled. Null is unread or unknown, never an empty catalog.
+  catalog: EMPTY_CATALOG,
 };
+
+const CATALOG_MESSAGES = {
+  catalog_unavailable: 'This catalog could not be read right now. Nothing was changed.',
+  identity_mismatch: 'The workspace changed while this catalog was read. Refresh to read it again.',
+  connection_lost: 'The connection was interrupted while reading this catalog. Refresh to read it again.',
+};
+
+/*
+ * 089: the closed direct lifecycle action route. A sent action is never shown
+ * as applied: only a later canonical read can show that. Nothing is resent,
+ * and an uncertain send is never replayed.
+ */
+const LIFECYCLE_STATUSES = new Set(['sent', 'blocked_by_pending', 'busy', 'unavailable', 'uncertain']);
+export const LIFECYCLE_REASONS = Object.freeze({
+  sent: null,
+  blocked_by_pending: 'Finish the request waiting in Inbox, the unfinished import, or the unconfirmed earlier send first. Nothing was sent.',
+  busy: 'Dude is busy in the session. Wait until it finishes, then try again. Nothing was sent.',
+  unavailable: 'No Dude session is joined to this Canvas right now. Nothing was sent.',
+  uncertain: "Canvas couldn't confirm delivery. Ask Dude in chat whether it arrived before sending anything else. Nothing will be resent.",
+  refused: 'Canvas refused this action before sending it. Nothing was sent.',
+});
+
+/**
+ * 089: why a send to the session (a direct lifecycle action, Save memory
+ * update, or New work) cannot happen right now, as `{ text, inbox }`, or null.
+ * Conditions are checked in one fixed order (no connection, unfinished import,
+ * pending Inbox request, unconfirmed earlier send, busy session), in plain
+ * words. New work passes its own exact `unconfirmed` capture state. Canvas
+ * never holds a send for later.
+ */
+export function lifecycleBlocker(data, unconfirmed = captureUnreconciled(data) || lifecycleUnreconciled(data)) {
+  const feed = data.needs;
+  if (!data.connected || !feed || data.issues.needs || feed.coverage.state === 'unavailable') {
+    return { text: 'Canvas is not connected to your Dude session. Nothing is sent until it reconnects.' };
+  }
+  if (importRequestPending(data)) return { text: 'An artifact import is unfinished. Nothing is sent until it settles.' };
+  if (feed.capture.waitingRequests.length) {
+    return { text: 'A request is waiting for you in Inbox. Finish it first; nothing is sent.', inbox: true };
+  }
+  if (unconfirmed) return { text: 'An earlier send is not confirmed yet. Check with Dude in chat before sending again.' };
+  if (!feed.capture.idle) return { text: 'Dude is busy in the session. Try again when it finishes; nothing is sent.' };
+  return null;
+}
 
 // Last readable pack and project facts may remain inspectable, but never
 // current/actionable while a replacement read is pending or unavailable. Null
@@ -458,15 +523,24 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
         while ((pending.workspace || pending.needs || pending.packs) && !owner.signal.aborted) {
           const full = pending.workspace, epoch = pending.epoch, selected = target.current;
           const includePacks = pending.packs && packsWanted.current;
+          const refreshProjection = !full && Boolean(current.current.projection);
           const packAuthority = authorityKey(current.current.needs);
           const packController = includePacks ? new AbortController() : null;
           pending.packController = packController;
           pending.workspace = false; pending.needs = false; pending.packs = false;
+          const needsRequest = json('/api/needs-you', { signal: owner.signal });
           const requests = {
-            needs: json('/api/needs-you', { signal: owner.signal }),
+            needs: needsRequest,
             ...(full ? {
               orientation: json('/api/refresh', { body: selected === undefined ? {} : { target: selected }, signal: owner.signal }),
               index: json('/api/work-index', { signal: owner.signal }),
+            } : refreshProjection ? {
+              // 089 (FR-014): zero-disk-I/O projection read after needs-you refreshes live provider state,
+              // keeping projection.progress.requests synchronized with live Inbox updates.
+              projection: needsRequest.then(
+                () => (owner.signal.aborted || pending.epoch !== epoch ? null : json('/api/projection', { signal: owner.signal })),
+                () => null,
+              ),
             } : {}),
             // The automatic read: installed packs, project rows and saved sources, never a catalog.
             ...(includePacks ? { packs: json('/api/packs', { signal: packController.signal }) } : {}),
@@ -486,12 +560,24 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
           }
           update(previous => {
             const next = { ...previous, issues: { ...previous.issues }, loading: false, selecting: false };
+            let workspaceReset = false;
             for (const [key, result] of entries) {
               if (key === 'packs') continue; // Adopt after workspace/provider identities.
+              if (key === 'projection') {
+                if (result.error) { next.issues.projection = result.error.message; continue; }
+                if (!result.value) continue;
+                delete next.issues.projection;
+                if (!workspaceReset) {
+                  next.projection = result.value.projection;
+                  next.freshness = result.value.freshness;
+                }
+                continue;
+              }
               if (result.error) { next.issues[key] = result.error.message; continue; }
               delete next.issues[key];
               const value = result.value;
               if (key === 'orientation') {
+                delete next.issues.projection;
                 next.projection = value.projection;
                 next.freshness = value.freshness;
               } else if (key === 'index') {
@@ -503,8 +589,10 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
                 const rootKey = rootChanged ? value.rootIdentity || value.workspaceId
                   : previous.rootKey || value.rootIdentity || value.workspaceId;
                 if (rootChanged) {
+                  workspaceReset = true;
+                  delete next.issues.projection;
                   next.needs = null; next.projection = null; next.attempts = {}; next.authorityChanged = false;
-                  next.packs = null; next.importAttempt = null;
+                  next.packs = null; next.importAttempt = null; next.catalog = EMPTY_CATALOG;
                 }
                 if (['current', 'partial'].includes(value.coverage?.inventory?.state)
                   || !previous.index || rootKey !== previous.rootKey) {
@@ -523,8 +611,10 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
                   pending.packs ||= packsWanted.current;
                 }
                 if (previous.needs?.workspaceId && previous.needs.workspaceId !== value.workspaceId) {
+                  workspaceReset = true;
+                  delete next.issues.projection;
                   next.index = null; next.projection = null; next.rootKey = value.workspaceId; next.attempts = {};
-                  next.packs = null; next.importAttempt = null;
+                  next.packs = null; next.importAttempt = null; next.catalog = EMPTY_CATALOG;
                 }
                 next.needs = value;
               }
@@ -777,7 +867,9 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     const before = current.current, owner = lifetime.current;
     const attempt = { attemptId: ++importSequence.current, source,
       authority: authorityKey(before.needs), rootKey: before.rootKey, importReceipt: null, phase: 'preparing' };
-    const reason = locks.current.has('capture') ? IMPORT_MESSAGES.capture_unreconciled : importActionReason(before);
+    const reason = locks.current.has('capture') ? IMPORT_MESSAGES.capture_unreconciled
+      : locks.current.has('lifecycle') ? IMPORT_MESSAGES.lifecycle_unreconciled
+      : importActionReason(before);
     update({ importAttempt: reason ? { ...attempt, phase: 'unavailable', message: reason } : attempt });
     if (reason) return attempt;
     locks.current.add('import');
@@ -889,9 +981,106 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
       .finally(() => owners.forEach(owner => owner.removeEventListener('abort', abort)));
   }, []);
 
+  /**
+   * 089: read one or more read-only catalogs (`specialists`, `skills`,
+   * `memory`) once. Each kind's latest read owns its answer; one that started
+   * under another workspace root, or another lifetime, is discarded. A failed
+   * read keeps the last read for inspection and says why, never an empty list.
+   * Settles with the adopted answers (null where none was adopted).
+   */
+  const catalogTurns = useRef({});
+  const readCatalog = useCallback((kinds = CATALOG_KINDS) => {
+    const owner = lifetime.current;
+    const list = [].concat(kinds).filter(kind => CATALOG_KINDS.includes(kind));
+    if (!owner || owner.signal.aborted || !list.length) return Promise.resolve([]);
+    const rootKey = current.current.rootKey;
+    update(previous => ({ ...previous, catalog: { ...previous.catalog,
+      loading: { ...previous.catalog.loading, ...Object.fromEntries(list.map(kind => [kind, true])) } } }));
+    return Promise.all(list.map(async kind => {
+      const turn = (catalogTurns.current[kind] ?? 0) + 1;
+      catalogTurns.current[kind] = turn;
+      let value = null, error = null;
+      try { value = await json(`/api/catalog/${kind}`, { signal: owner.signal }); } catch (caught) { error = caught; }
+      if (owner.signal.aborted || lifetime.current !== owner || catalogTurns.current[kind] !== turn) return null;
+      let adopted = null;
+      update(previous => {
+        const catalog = { ...previous.catalog, loading: { ...previous.catalog.loading, [kind]: false } };
+        if (rootKey && previous.rootKey !== rootKey) {
+          catalog[kind] = null;
+          catalog.errors = { ...catalog.errors, [kind]: CATALOG_MESSAGES.identity_mismatch };
+        } else if (error) {
+          catalog.errors = { ...catalog.errors, [kind]: CATALOG_MESSAGES[error.code] || error.message };
+        } else {
+          catalog[kind] = value;
+          catalog.errors = { ...catalog.errors, [kind]: null };
+          adopted = value;
+        }
+        return { ...previous, catalog };
+      });
+      return adopted;
+    }));
+  }, [update]);
+
+  /**
+   * 089: one closed direct lifecycle action through the joined session
+   * (`POST /api/actions/lifecycle`): `{ action, target, confirmed?, note? }`.
+   * One action is in flight at a time. It never throws, never retries, and
+   * never replays: the answer is `{ status, httpStatus, receiptId, action,
+   * target, promptSummary, applied: false, reason }`, where `status` is the
+   * route's `sent`, `blocked_by_pending`, `busy`, `unavailable`, or
+   * `uncertain`, or `refused` when a guard refused the request before anything
+   * was sent. A lost or unreadable answer is `uncertain`. `reason` is always
+   * plain language; the route's machine reason stays in `code`. Every answer
+   * is followed by the ordinary canonical read; only that read may show the
+   * action applied.
+   */
+  const lifecycleAction = useCallback(async ({ action, target, confirmed, note } = {}) => {
+    const outcome = (status, httpStatus, body = null) => ({ status, httpStatus,
+      receiptId: typeof body?.receiptId === 'string' ? body.receiptId : null,
+      action: body?.action ?? action ?? null, target: body?.target ?? target ?? null,
+      promptSummary: typeof body?.promptSummary === 'string' ? body.promptSummary : null, applied: false,
+      reason: LIFECYCLE_REASONS[status], code: typeof body?.reason === 'string' ? body.reason : null });
+    const owner = lifetime.current;
+    if (!owner || owner.signal.aborted) return outcome('unavailable', null);
+    if (locks.current.has('lifecycle')) return outcome('busy', null);
+    locks.current.add('lifecycle'); // Synchronous guard before fetch or React's next render.
+    work.current.epoch += 1;
+    try {
+      let response;
+      try {
+        response = await fetch('/api/actions/lifecycle', {
+          method: 'POST', cache: 'no-store', signal: owner.signal, headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action, target, ...(confirmed === undefined ? {} : { confirmed }),
+            ...(note === undefined ? {} : { note }) }),
+        });
+      } catch { return outcome('uncertain', null); }
+      let body = null;
+      try { body = await response.json(); } catch { /* An unreadable answer is uncertain, below. */ }
+      if (body && LIFECYCLE_STATUSES.has(body.status)) return outcome(body.status, response.status, body);
+      if (body && typeof body.error === 'string' && response.status >= 400 && response.status < 500) {
+        return { ...outcome('refused', response.status), reason: MESSAGES[body.error] || LIFECYCLE_REASONS.refused, code: body.error };
+      }
+      if (body && typeof body.error === 'string' && response.status === 503) {
+        return { ...outcome('unavailable', response.status), code: body.error };
+      }
+      return outcome('uncertain', response.status);
+    } finally {
+      locks.current.delete('lifecycle');
+      queue(true);
+    }
+  }, [queue]);
+
   return { ...data, packsLoading: data.packsLoading || data.discovering,
-    refresh: () => queue(true), reconcile: () => queue(),
+    refresh: () => {
+      queue(true);
+      // A catalog already read (or tried) is read again with the work; an unread one waits for its view.
+      const catalog = current.current.catalog;
+      const read = CATALOG_KINDS.filter(kind => catalog[kind] || catalog.errors[kind]);
+      if (read.length) void readCatalog(read);
+    },
+    reconcile: () => queue(),
     // Reload packs is the existing full workspace refresh plus the one explicit catalog discovery.
     reloadPacks: () => { if (!packsWanted.current) return Promise.resolve(null); queue(true, false); return discover(); }, addSource, removeSource,
-    rereadUpdates, updateAction, githubAction, respond, capture, packAction, requestImport, openReview, readHistory, readAbout };
+    rereadUpdates, updateAction, githubAction, respond, capture, packAction, requestImport, openReview, readHistory, readAbout,
+    readCatalog, lifecycleAction };
 }

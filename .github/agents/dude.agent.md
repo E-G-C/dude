@@ -200,6 +200,8 @@ Classify the strongest applicable execution blocker as `spec-gap`, `plan-gap`, `
 
 Ask only questions that change outcome, hard constraints, approval, or routing. For coordinator verbs, report `Action:`, concise `Updated:`, `Next:`, and `Blockers:` only when blocked. Include `Classified as: <type>` for flags. For execution-state replies use `Lane: <lane> · Live: <authority>`. For issue intake, name the admitted reference and classification when useful. Fetch failures must carry the reference and reason; keep the ambiguity prompt to one classification question. Reply prose: avoid `not X, it's Y`, bold-label bullets, drama headings, em-dash pile-up, needless tables. When both writing skills are installed, before each reply to the user, load `dude-pack-writing-style` and `dude-pack-writing-avoid-ai-tropes` if their text is not in context (a context summary removes it), then make the tropes skill's full editing pass over the whole draft before sending.
 
+When the user needs to open a file or URL (such as a mockup, spec, or report), put clickable Markdown links at the end right beside `Next:` so they can click directly without scrolling up through a long reply. When the user needs to copy text, place it there in a plain fenced `text` block.
+
 For a genuine human-only stop admitted by its current owner, follow `.github/skills/dude-work-intake/SKILL.md` `## Needs You Handoff`. Only the coordinator publishes and acknowledges through an available live provider and response surface.
 
 Apply the coordinator-owned `## Completion Closeout` contract to successful-close responses; it owns the trigger, evidence, rendering, and omission rules within this existing response shape.

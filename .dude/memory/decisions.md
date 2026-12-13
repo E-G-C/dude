@@ -61,3 +61,7 @@ version write-back applies to npm projects using the release pack, not to the
 Dude source manifest.
 
 - Current-only workflow: `@dude brainstorm <idea>` is the sole intake command and creates or refreshes a canonical numbered idea ledger; `@dude define <slug>` promotes that exact ledger with the same lifecycle number. The supported lifecycle verbs are `brainstorm`, `define`, `track`, `work`, `flag`, `status`, `diff`, and `self-check`, with no active compatibility aliases; project state uses only canonical `.dude/` surfaces, and unsupported older Dude layouts require external/manual recovery rather than an in-bundle migration or reconciliation path.
+
+### UI Components
+
+- shadcn/ui components: scopes `src/extensions/dude/frontend`. Route component work in these scopes to `dude-pack-shadcn-specialist`. Appearance stays with the selected theme of each scope. shadcn CLI through the project package runner: allowed.

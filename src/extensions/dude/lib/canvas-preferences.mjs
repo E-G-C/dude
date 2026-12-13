@@ -1,22 +1,31 @@
 // @ts-check
 /**
- * The two Canvas user preferences: whether Canvas follows the GitHub app
- * theme, and whether a session checks for a newer Dude release when it starts.
+ * The per-user Canvas preferences: appearance settings (following the GitHub
+ * app theme, selected built-in theme, color mode, density, text scale, and font
+ * source) plus whether a session checks for a newer Dude release when it
+ * starts.
  *
  * They share one file for this user on this computer, outside every
  * repository: `$COPILOT_HOME/extensions/dude/artifacts/canvas-preferences.json`,
  * or the same path under `~/.copilot` when `COPILOT_HOME` is unset. Only the
- * server resolves it. The complete document is exactly
- * `{"followAppTheme":<boolean>,"checkForUpdatesOnSessionStart":<boolean>}`: no
- * workspace, origin, version or theme. An absent file reads as false and true,
- * and the earlier one-key `{"followAppTheme":<boolean>}` document reads with
- * the update check on. Neither read writes anything.
+ * server resolves it. The complete document holds exactly 7 keys in
+ * deterministic order:
+ *   `followAppTheme`, `checkForUpdatesOnSessionStart`, `theme`, `mode`,
+ *   `density`, `textScale`, `fontSource`
+ * — no workspace, origin, or version. Four states are valid on read without
+ * writing anything to disk:
+ *   1. Absent (`ENOENT`) -> all 7 defaults
+ *   2. Legacy 1-key `{"followAppTheme":<boolean>}` -> fills the other 6 defaults
+ *   3. Shipped 2-key `{"followAppTheme":<boolean>,"checkForUpdatesOnSessionStart":<boolean>}`
+ *      -> fills the other 5 defaults
+ *   4. Complete 7-key document with exact valid types and allowlisted values
  *
- * A save changes one choice and keeps the other. It reads the current
+ * A save changes one choice and keeps the other six. It reads the current
  * document, refuses to replace one it cannot read, and writes the complete
- * document. Saves in this process run one at a time, so saving one choice
- * never resets the other. Separate processes still replace the whole document:
- * the last successful rename wins.
+ * 7-key document atomically via a unique sibling temp file and rename. Saves
+ * in this process run one at a time, so saving one choice never resets another.
+ * Separate processes still replace the whole document: the last successful
+ * rename wins.
  *
  * Copilot loads a user extension only from a folder's `extension.mjs`, so the
  * data-only `artifacts` folder never becomes one. A save creates only the
@@ -27,13 +36,62 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-/** @typedef {{ followAppTheme: boolean, checkForUpdatesOnSessionStart: boolean }} CanvasPreferences */
+/** @typedef {'clearline' | 'dude' | 'strata'} CanvasTheme */
+/** @typedef {'light' | 'dark' | 'system'} CanvasMode */
+/** @typedef {'comfortable' | 'compact'} CanvasDensity */
+/** @typedef {13 | 14 | 15 | 16} CanvasTextScale */
+/** @typedef {'system' | 'theme'} CanvasFontSource */
+/**
+ * @typedef {{
+ *   followAppTheme: boolean,
+ *   checkForUpdatesOnSessionStart: boolean,
+ *   theme: CanvasTheme,
+ *   mode: CanvasMode,
+ *   density: CanvasDensity,
+ *   textScale: CanvasTextScale,
+ *   fontSource: CanvasFontSource,
+ * }} CanvasPreferences
+ */
 /** @typedef {keyof CanvasPreferences} PreferenceKey */
+/**
+ * @typedef {
+ *   | { key: 'followAppTheme', value: boolean }
+ *   | { key: 'checkForUpdatesOnSessionStart', value: boolean }
+ *   | { key: 'theme', value: CanvasTheme }
+ *   | { key: 'mode', value: CanvasMode }
+ *   | { key: 'density', value: CanvasDensity }
+ *   | { key: 'textScale', value: CanvasTextScale }
+ *   | { key: 'fontSource', value: CanvasFontSource }
+ * } CanvasPreferencePatch
+ */
 
-/** The document's keys, in the order a save writes them. */
-const KEYS = Object.freeze(/** @type {PreferenceKey[]} */ (['followAppTheme', 'checkForUpdatesOnSessionStart']));
-/** What an absent file reads as, and what the earlier one-key document leaves out. */
-const DEFAULTS = Object.freeze({ followAppTheme: false, checkForUpdatesOnSessionStart: true });
+/** The document's keys, in the deterministic order a save writes them. */
+const KEYS = Object.freeze(/** @type {readonly PreferenceKey[]} */ ([
+  'followAppTheme',
+  'checkForUpdatesOnSessionStart',
+  'theme',
+  'mode',
+  'density',
+  'textScale',
+  'fontSource',
+]));
+
+/** What an absent file reads as, and what earlier 1-key or 2-key documents leave out. */
+export const DEFAULT_CANVAS_PREFERENCES = Object.freeze(/** @type {CanvasPreferences} */ ({
+  followAppTheme: false,
+  checkForUpdatesOnSessionStart: true,
+  theme: 'clearline',
+  mode: 'light',
+  density: 'comfortable',
+  textScale: 14,
+  fontSource: 'system',
+}));
+
+const THEMES = Object.freeze(/** @type {readonly CanvasTheme[]} */ (['clearline', 'dude', 'strata']));
+const MODES = Object.freeze(/** @type {readonly CanvasMode[]} */ (['light', 'dark', 'system']));
+const DENSITIES = Object.freeze(/** @type {readonly CanvasDensity[]} */ (['comfortable', 'compact']));
+const TEXT_SCALES = Object.freeze(/** @type {readonly CanvasTextScale[]} */ ([13, 14, 15, 16]));
+const FONT_SOURCES = Object.freeze(/** @type {readonly CanvasFontSource[]} */ (['system', 'theme']));
 
 const UNREADABLE = Object.freeze({ error: /** @type {const} */ ('preference_unreadable') });
 const WRITE_FAILED = Object.freeze({ error: /** @type {const} */ ('preference_write_failed') });
@@ -48,8 +106,54 @@ function preferenceFile() {
 }
 
 /**
- * A stored document: the complete two-key one, or the earlier one-key one,
- * whose missing update-check choice is on. Anything else is null.
+ * Validate a scalar value for one known preference key.
+ * @param {PreferenceKey} key
+ * @param {unknown} value
+ * @returns {boolean}
+ */
+function isValidValue(key, value) {
+  switch (key) {
+    case 'followAppTheme':
+    case 'checkForUpdatesOnSessionStart':
+      return typeof value === 'boolean';
+    case 'theme':
+      return typeof value === 'string' && THEMES.includes(/** @type {CanvasTheme} */ (value));
+    case 'mode':
+      return typeof value === 'string' && MODES.includes(/** @type {CanvasMode} */ (value));
+    case 'density':
+      return typeof value === 'string' && DENSITIES.includes(/** @type {CanvasDensity} */ (value));
+    case 'textScale':
+      return typeof value === 'number' && Number.isInteger(value) && TEXT_SCALES.includes(/** @type {CanvasTextScale} */ (value));
+    case 'fontSource':
+      return typeof value === 'string' && FONT_SOURCES.includes(/** @type {CanvasFontSource} */ (value));
+    default:
+      return false;
+  }
+}
+
+/**
+ * Construct a complete 7-key document in deterministic key order.
+ * @param {CanvasPreferences} prefs
+ * @returns {CanvasPreferences}
+ */
+function canonicalDocument(prefs) {
+  return {
+    followAppTheme: prefs.followAppTheme,
+    checkForUpdatesOnSessionStart: prefs.checkForUpdatesOnSessionStart,
+    theme: prefs.theme,
+    mode: prefs.mode,
+    density: prefs.density,
+    textScale: prefs.textScale,
+    fontSource: prefs.fontSource,
+  };
+}
+
+/**
+ * A stored document: the legacy 1-key `{followAppTheme}` document, the shipped
+ * 2-key `{followAppTheme, checkForUpdatesOnSessionStart}` document, or the
+ * complete 7-key document. Missing newer keys on the 1-key and 2-key shapes
+ * are filled from `DEFAULT_CANVAS_PREFERENCES` without touching disk. Anything
+ * else is null.
  * @param {unknown} value
  * @returns {CanvasPreferences | null}
  */
@@ -57,34 +161,56 @@ function parseStored(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const record = /** @type {Record<string, unknown>} */ (value);
   const keys = Object.keys(record);
-  const complete = keys.length === KEYS.length && KEYS.every(key => Object.hasOwn(record, key));
-  const earlier = keys.length === 1 && keys[0] === 'followAppTheme';
-  const { followAppTheme, checkForUpdatesOnSessionStart } = record;
-  if ((!complete && !earlier) || typeof followAppTheme !== 'boolean') return null;
-  if (!complete) return { followAppTheme, checkForUpdatesOnSessionStart: DEFAULTS.checkForUpdatesOnSessionStart };
-  return typeof checkForUpdatesOnSessionStart === 'boolean' ? { followAppTheme, checkForUpdatesOnSessionStart } : null;
+  if (keys.length === 1 && keys[0] === 'followAppTheme') {
+    if (typeof record.followAppTheme !== 'boolean') return null;
+    return canonicalDocument({ ...DEFAULT_CANVAS_PREFERENCES, followAppTheme: record.followAppTheme });
+  }
+  if (keys.length === 2 && Object.hasOwn(record, 'followAppTheme') && Object.hasOwn(record, 'checkForUpdatesOnSessionStart')) {
+    if (typeof record.followAppTheme !== 'boolean' || typeof record.checkForUpdatesOnSessionStart !== 'boolean') return null;
+    return canonicalDocument({
+      ...DEFAULT_CANVAS_PREFERENCES,
+      followAppTheme: record.followAppTheme,
+      checkForUpdatesOnSessionStart: record.checkForUpdatesOnSessionStart,
+    });
+  }
+  if (keys.length === KEYS.length && KEYS.every(key => Object.hasOwn(record, key) && isValidValue(key, record[key]))) {
+    return canonicalDocument(/** @type {CanvasPreferences} */ ({
+      followAppTheme: record.followAppTheme,
+      checkForUpdatesOnSessionStart: record.checkForUpdatesOnSessionStart,
+      theme: record.theme,
+      mode: record.mode,
+      density: record.density,
+      textScale: record.textScale,
+      fontSource: record.fontSource,
+    }));
+  }
+  return null;
 }
 
 /**
- * A save's request body: exactly one own known key holding a boolean, such as
- * `{"checkForUpdatesOnSessionStart":false}`. Anything else is null.
+ * A save's request body: exactly one own known key holding a valid scalar
+ * value for that key, such as `{"theme":"strata"}` or `{"textScale":15}`.
+ * Anything else is null.
  * @param {unknown} value
- * @returns {{ key: PreferenceKey, value: boolean } | null}
+ * @returns {CanvasPreferencePatch | null}
  */
 export function parseCanvasPreferencePatch(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const record = /** @type {Record<string, unknown>} */ (value);
   const keys = Object.keys(record);
+  if (keys.length !== 1) return null;
   const key = /** @type {PreferenceKey} */ (keys[0]);
-  return keys.length === 1 && KEYS.includes(key) && typeof record[key] === 'boolean'
-    ? { key, value: /** @type {boolean} */ (record[key]) } : null;
+  if (!KEYS.includes(key)) return null;
+  const entry = record[key];
+  if (!isValidValue(key, entry)) return null;
+  return /** @type {CanvasPreferencePatch} */ ({ key, value: entry });
 }
 
 /**
  * Read the preferences once, uncached. An absent file is the defaults and
- * creates nothing. Any other failure to read it, or any document but the two
- * accepted ones, is `preference_unreadable`: never the defaults, and never
- * repaired here.
+ * creates nothing. Any other failure to read it, or any document other than
+ * the three accepted stored shapes, is `preference_unreadable`: never the
+ * defaults, and never repaired here.
  * @returns {Promise<CanvasPreferences | typeof UNREADABLE>}
  */
 export async function readCanvasPreferences() {
@@ -92,7 +218,7 @@ export async function readCanvasPreferences() {
   try {
     text = await fs.promises.readFile(preferenceFile(), 'utf8');
   } catch (error) {
-    return /** @type {NodeJS.ErrnoException} */ (error)?.code === 'ENOENT' ? { ...DEFAULTS } : UNREADABLE;
+    return /** @type {NodeJS.ErrnoException} */ (error)?.code === 'ENOENT' ? { ...DEFAULT_CANVAS_PREFERENCES } : UNREADABLE;
   }
   try {
     return parseStored(JSON.parse(text)) ?? UNREADABLE;
@@ -105,12 +231,12 @@ export async function readCanvasPreferences() {
 let saving = Promise.resolve();
 
 /**
- * Save one choice and keep the other, after every save this process started
- * before it. The answer is the complete saved document;
+ * Save one choice and keep the other six, after every save this process started
+ * before it. The answer is the complete saved 7-key document;
  * `preference_unreadable` when the current document cannot be read, which is
  * left exactly as it is; or `preference_write_failed`. Reading the choices
  * never waits for this queue.
- * @param {{ key: PreferenceKey, value: boolean }} patch
+ * @param {CanvasPreferencePatch} patch
  * @returns {Promise<CanvasPreferences | typeof UNREADABLE | typeof WRITE_FAILED>}
  */
 export function saveCanvasPreference(patch) {
@@ -120,19 +246,28 @@ export function saveCanvasPreference(patch) {
 }
 
 /**
- * The complete document goes to a unique sibling staging file, which is then
- * renamed over the preference, so simultaneous savers in separate processes
- * always leave one complete document. A failure removes its staging file and
- * leaves the previous preference as it was. No survival of a power loss is
- * promised.
- * @param {{ key: PreferenceKey, value: boolean }} patch
+ * The complete 7-key document goes to a unique sibling staging file, which is
+ * then renamed over the preference, so simultaneous savers in separate
+ * processes always leave one complete document. A failure removes its staging
+ * file and leaves the previous preference as it was. No survival of a power
+ * loss is promised.
+ * @param {CanvasPreferencePatch} patch
  * @returns {Promise<CanvasPreferences | typeof UNREADABLE | typeof WRITE_FAILED>}
  */
-async function save({ key, value }) {
+async function save(patch) {
   const current = await readCanvasPreferences();
   if ('error' in current) return UNREADABLE;
-  const next = { ...current, [key]: value };
-  const document = { followAppTheme: next.followAppTheme, checkForUpdatesOnSessionStart: next.checkForUpdatesOnSessionStart };
+  const next = { ...current };
+  switch (patch.key) {
+    case 'followAppTheme': next.followAppTheme = patch.value; break;
+    case 'checkForUpdatesOnSessionStart': next.checkForUpdatesOnSessionStart = patch.value; break;
+    case 'theme': next.theme = patch.value; break;
+    case 'mode': next.mode = patch.value; break;
+    case 'density': next.density = patch.value; break;
+    case 'textScale': next.textScale = patch.value; break;
+    case 'fontSource': next.fontSource = patch.value; break;
+  }
+  const document = canonicalDocument(next);
   let staging = '';
   try {
     const file = preferenceFile();

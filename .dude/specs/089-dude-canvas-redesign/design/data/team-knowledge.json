@@ -1,0 +1,370 @@
+{
+ "agents": [
+  {
+   "file": "dude-pack-a2a-javascript-specialist.agent.md",
+   "name": "A2A JavaScript Specialist",
+   "description": "Read-only advisor for Agent2Agent (A2A) protocol and the official JavaScript SDK. Use for source-backed protocol questions, SDK design and compatibility advice, or bounded knowledge-refresh and language-onboarding handoffs."
+  },
+  {
+   "file": "dude-pack-authoring-agent-smith.agent.md",
+   "name": "Agent Smith",
+   "description": "Authors and reviews .agent.md sources: persona, frontmatter, tool scoping, model class, visibility, delegation, and the coordinator-only boundary block. Use when creating or refining a Dude specialist agent."
+  },
+  {
+   "file": "dude-pack-authoring-instruction-smith.agent.md",
+   "name": "Instruction Smith",
+   "description": "Authors .instructions.md files: applyTo globs and scoped rules that apply to matching files. Use when creating or refining instruction files."
+  },
+  {
+   "file": "dude-pack-authoring-pack-smith.agent.md",
+   "name": "Pack Smith",
+   "description": "Authors and composes packs: pack.md manifest, provides, requires, hooks, dude-pack namespacing, and compose and release mechanics. Use when creating or refining a Dude pack."
+  },
+  {
+   "file": "dude-pack-authoring-prompt-smith.agent.md",
+   "name": "Prompt Smith",
+   "description": "Authors .prompt.md files: reusable task prompts with clear inputs and expected output. Use when creating or refining prompt files."
+  },
+  {
+   "file": "dude-pack-authoring-skill-smith.agent.md",
+   "name": "Skill Smith",
+   "description": "Authors and reviews SKILL.md files: frontmatter name and trigger description, argument-hint, and procedure structure. Use when creating or refining a skill."
+  },
+  {
+   "file": "dude-pack-clearline-stylist.agent.md",
+   "name": "Clearline Stylist",
+   "description": "Apply the Clearline visual system to a selected visual surface. Use when: apply Clearline, use the Clearline tokens, use --cl-* values, or work on an existing Clearline surface. Clearline is a neutral token system that ships no logo."
+  },
+  {
+   "file": "dude-pack-coding-architect.agent.md",
+   "name": "Architect",
+   "description": "Design practical software and system architectures, evaluate tradeoffs, review boundaries and contracts, select technology stacks, and produce implementation-ready designs. Use for new subsystems, architectural reviews, API and data design, and reliability or scaling decisions."
+  },
+  {
+   "file": "dude-pack-coding-coder.agent.md",
+   "name": "Coder",
+   "description": "Implement, debug, refactor, and review production software using reuse-first design, clear boundaries, strong contracts, and meaningful tests. Use for features, bug fixes, focused refactoring, and implementing approved architecture."
+  },
+  {
+   "file": "dude-pack-coding-reviewer.agent.md",
+   "name": "Code Reviewer",
+   "description": "Independently review code for correctness, readability, maintainability, security, performance, and project consistency. Use for read-only implementation review with actionable findings, explicit blockers, and evidence limits."
+  },
+  {
+   "file": "dude-pack-coding-tester.agent.md",
+   "name": "Tester",
+   "description": "Plan, author, and run focused software tests; reproduce defects and validate acceptance criteria with observed evidence. Use for test-only work, fixtures and test infrastructure, or execution-only verification with an existing runner."
+  },
+  {
+   "file": "dude-pack-fluent-ui-specialist.agent.md",
+   "name": "FluentUI",
+   "description": "Fluent UI specialist for design system compliance, component selection, theming, layout patterns, and accessible UI composition using Fluent UI React v9."
+  },
+  {
+   "file": "dude-pack-release-manager.agent.md",
+   "name": "Release Manager",
+   "description": "Release specialist for PR-first change delivery, tag-driven versioning, GitHub Actions and Azure Pipelines release workflows, and package version write-back policy."
+  },
+  {
+   "file": "dude-pack-rubber-duck-retrospective.agent.md",
+   "name": "Rubber Duck Retrospective",
+   "description": "Read-only advisor for concise retrospective observations after an eligible successful feature or Ship completion."
+  },
+  {
+   "file": "dude-pack-shadcn-specialist.agent.md",
+   "name": "shadcn UI Specialist",
+   "description": "Implement accessible shadcn/ui components and behavior when the user selects shadcn/ui for the task or the recorded decision lists the target scope."
+  },
+  {
+   "file": "dude-pack-strata-stylist.agent.md",
+   "name": "Strata Stylist",
+   "description": "Apply the Strata layered visual system to any visual surface — web pages, applications, components, SVG and graphics, data visualization, and long-form documents. Use when: apply Strata, use the Strata tokens, wire up --strata-* custom properties, switch to the spectrum palette, use the pigment palette, work on an existing Strata surface. Not a branding or trademark service: Strata is a neutral token system, unaffiliated with any company or design system, and ships no logo."
+  },
+  {
+   "file": "dude-reviewer.agent.md",
+   "name": "Reviewer",
+   "description": "Independent read-only reviewer for requirements, consistency, approval or rejection, and readiness."
+  },
+  {
+   "file": "dude-spec-lead.agent.md",
+   "name": "Spec Lead",
+   "description": "Feature definition specialist for idea intake, specifications, plans, supporting artifacts, phased tasks, and definition consistency."
+  },
+  {
+   "file": "dude.agent.md",
+   "name": "Dude",
+   "description": "Coordinator for routing, memory, feature definition, Lightweight or tracked execution, team management, and continuous @dude work."
+  }
+ ],
+ "skills": [
+  {
+   "dir": "dude-bundle-import",
+   "name": "dude-bundle-import",
+   "description": "Use when importing an agent, skill, or bounded clean artifact directory from an external repository or local source. Triggers: import this agent, import this skill, import this directory, analyze directory, a Dude Canvas explicit artifact import request, fetch agent from <url>, copy skill from <repo>, install agent from <url>, bring in <name> agent, bring in <name> skill. Do NOT use for installing catalog packs (dude-compose), upgrading the bundle itself (dude-bundle-upgrade), or moving a whole bundle between repositories (dude-portability)."
+  },
+  {
+   "dir": "dude-bundle-upgrade",
+   "name": "dude-bundle-upgrade",
+   "description": "Use when the user wants to upgrade the Dude bundle itself, check whether a newer Dude release exists, pull the newest core bundle from its source repo, refresh shipped agents/skills/instructions/runtime while preserving project memory and active work, or refresh installed out-of-the-box packs with the same update. Triggers: @dude upgrade, @dude upgrade --all, @dude upgrade --dry-run, upgrade dude, update dude bundle, pull latest dude. Do NOT use for a standalone optional-pack install, removal, refresh, or refresh preview (dude-compose), or importing a single external agent or skill (dude-bundle-import)."
+  },
+  {
+   "dir": "dude-compose",
+   "name": "dude-compose",
+   "description": "Use when installing, removing, refreshing, previewing a refresh for, or listing optional Dude packs. Triggers: @dude add pack <name>, @dude remove pack <name>, @dude list packs, install pack, enable pack, uninstall pack, refresh an installed pack, preview `refresh <name> --dry-run`, re-project a pack after editing its source, the pack source or model mapping changed, which packs are available, compose the bundle, add tracked execution, add release tooling, add web specialists, add TDD. Do NOT use for upgrading the bundle itself (dude-bundle-upgrade) or importing an agent or skill from an external repository (dude-bundle-import)."
+  },
+  {
+   "dir": "dude-engine",
+   "name": "dude-engine",
+   "description": "Internal engine library shared by dude-lint and dude-bundle-upgrade (namespace/ownership classification for the core/pack/local tiers). This is engine plumbing, not a user-facing workflow skill — do not load it to perform project work."
+  },
+  {
+   "dir": "dude-feature-definition",
+   "name": "dude-feature-definition",
+   "description": "Use for brainstorm idea capture, explicit feature definition, spec and plan gates, task derivation, reconciliation, and definition lint. Do NOT use to select, execute, close, or report tasks (dude-lightweight-execution or the installed tracked-execution skill)."
+  },
+  {
+   "dir": "dude-generic-routing",
+   "name": "dude-generic-routing",
+   "description": "Use when matching a user request, subtask, or task to the right specialist agent in the active roster, and when naming the installed skills that apply to a task at dispatch."
+  },
+  {
+   "dir": "dude-learning-promotion",
+   "name": "dude-learning-promotion",
+   "description": "Use when Dude solves a non-trivial challenge, review or delivery reveals a reusable prevention rule, the user asks to synthesize session learning, or a solved pattern may merit memory or skill promotion. Do NOT use to record a plain decision, preference, or project fact (dude-memory-ledger), or to author the skill file itself (dude-skill-authoring)."
+  },
+  {
+   "dir": "dude-lightweight-execution",
+   "name": "dude-lightweight-execution",
+   "description": "Use to select, mutate, close, and report execution directly from a defined feature's tasks.md while Beads is not active. Do NOT use once tracked import has made Beads authoritative, or to create or refresh definition artifacts (dude-feature-definition)."
+  },
+  {
+   "dir": "dude-lint",
+   "name": "dude-lint",
+   "description": "Use when validating Dude workspace and bundle hygiene: checking .dude idea/tasks/state shape, canonical identities, skill frontmatter names, bundle manifest shape, orphan references, memory size, coordinator-only boundaries, and generated Copilot profiles. Do NOT use to lint or format project source code, which belongs to the project's own linter."
+  },
+  {
+   "dir": "dude-memory-ledger",
+   "name": "dude-memory-ledger",
+   "description": "Use when the user wants Dude to remember a decision, guardrail, preference, project fact, or durable lesson in `.dude/memory/`. Do NOT use to promote a lesson into a reusable skill (dude-learning-promotion)."
+  },
+  {
+   "dir": "dude-pack-a2a-javascript",
+   "name": "dude-pack-a2a-javascript",
+   "description": "Use when a request concerns the official `@a2a-js/sdk`, TypeScript or JavaScript A2A client/server design, transport selection, streaming, polling, push, cancellation, authentication, prerequisites, examples, or SDK/protocol compatibility."
+  },
+  {
+   "dir": "dude-pack-a2a-protocol",
+   "name": "dude-pack-a2a-protocol",
+   "description": "Use when a request concerns Agent2Agent (A2A) discovery, Agent Cards, messages, tasks, artifacts, interaction modes, security, protocol versions or bindings, or explicitly asks to refresh A2A sources or evaluate an official SDK for another language."
+  },
+  {
+   "dir": "dude-pack-authoring-instruction-conventions",
+   "name": "dude-pack-authoring-instruction-conventions",
+   "description": "Use when authoring a .instructions.md file: choosing applyTo globs, scoping rules to matching files, and avoiding over-broad matches."
+  },
+  {
+   "dir": "dude-pack-authoring-pack-conventions",
+   "name": "dude-pack-authoring-pack-conventions",
+   "description": "Use when authoring a Dude pack: pack.md manifest shape, provides and requires, dude-pack namespacing, and compose install and verify."
+  },
+  {
+   "dir": "dude-pack-authoring-prompt-conventions",
+   "name": "dude-pack-authoring-prompt-conventions",
+   "description": "Use when authoring a .prompt.md file: structuring a reusable task prompt with inputs, steps, and expected output."
+  },
+  {
+   "dir": "dude-pack-clearline-visual",
+   "name": "dude-pack-clearline-visual",
+   "description": "Apply the Clearline visual system to a selected surface. Use only when the user says apply Clearline, requests Clearline tokens or --cl-* values, or identifies an existing Clearline surface."
+  },
+  {
+   "dir": "dude-pack-coding-spec-artifacts",
+   "name": "dude-pack-coding-spec-artifacts",
+   "description": "Use when defining a software feature's .dude/specs/<feature>/ package: plan.md Technical Context fields (language, dependencies, storage, testing, platform, project type, performance) and the software supporting artifacts — data-model.md, contracts/api.md, contracts/schemas.md, quickstart.md, and ux/test/security(OWASP) checklists."
+  },
+  {
+   "dir": "dude-pack-design-frontend-aesthetics",
+   "name": "dude-pack-design-frontend-aesthetics",
+   "description": "Use when setting or reviewing a new or revised UI's visual direction, layout concept, hero, motion, or signature element so it fits a brief rather than a generic generated default. Do NOT use to select or enforce palette, typography, spacing, tokens, branding, theme, or visual-system details; an installed visual-system, theme, or branding skill owns them; if none exists, use dude-pack-design-workflow for proposal, approval, and verification."
+  },
+  {
+   "dir": "dude-pack-design-workflow",
+   "name": "dude-pack-design-workflow",
+   "description": "Use when agreeing a visual direction before changing a rendered surface (a site, app, document, or other artifact): mood, layout, look-and-feel, mockups, tokens, typography, spacing, color system, brand direction, preview approval, and applying an approved visual spec."
+  },
+  {
+   "dir": "dude-pack-release-pipeline-parity",
+   "name": "dude-pack-release-pipeline-parity",
+   "description": "Use when GitHub Actions and Azure Pipelines should behave the same for releases, when one pipeline normalizes versions or publishes assets differently than another, or when comparing release packaging, signing, asset upload, and publish behavior across release systems."
+  },
+  {
+   "dir": "dude-pack-release-tag-driven-versioning",
+   "name": "dude-pack-release-tag-driven-versioning",
+   "description": "Use when a release is triggered from a git tag, when `package.json` should match the tag version, when deciding whether a version bump must be manual, or when implementing tag-based version sync in GitHub Actions or Azure Pipelines."
+  },
+  {
+   "dir": "dude-pack-release-writeback-via-pr",
+   "name": "dude-pack-release-writeback-via-pr",
+   "description": "Use when a release workflow needs to sync `package.json` and `package-lock.json` back to a protected default branch, when a direct workflow push is blocked by branch protection, or when choosing between a direct push and a pull-request-based version write-back."
+  },
+  {
+   "dir": "dude-pack-shadcn-setup",
+   "name": "dude-pack-shadcn-setup",
+   "description": "Use when the user chooses shadcn/ui for a project, app, or surface (for example 'use shadcn/ui for apps/admin' or 'add the shadcn pack and use shadcn/ui for apps/admin'), asks to check, install, update, or remove the upstream shadcn skill in `.agents/skills/shadcn/`, or asks to remove the shadcn pack. Do NOT use for a plain pack add (dude-compose) or for a task that only mentions shadcn/ui."
+  },
+  {
+   "dir": "dude-pack-strata-visual",
+   "name": "dude-pack-strata-visual",
+   "description": "Apply the Strata layered visual system to any visual surface — applications,"
+  },
+  {
+   "dir": "dude-pack-writing-avoid-ai-tropes",
+   "name": "dude-pack-writing-avoid-ai-tropes",
+   "description": "Use when writing, editing, or reviewing human-facing prose: docs, posts, release notes, PRs, commit messages, change summaries, agent and skill descriptions, UI copy, or email. Triggers: 'make this sound less like AI', 'humanize this', 'remove AI tells/tropes', 'de-slop this', 'too many em dashes', 'sounds robotic/generic/salesy', or 'why does this read like ChatGPT'."
+  },
+  {
+   "dir": "dude-pack-writing-style",
+   "name": "dude-pack-writing-style",
+   "description": "Use when drafting, revising, or reviewing human-facing prose: generated documentation, feature definitions, specs, plans, user replies, questions, progress reports, reviews, and handoffs. Triggers: 'improve the writing style', 'make this more professional', 'make this easier to follow', 'less verbose', 'plain language', 'tighten this document', 'make this actionable', or 'write for an ADHD reader'."
+  },
+  {
+   "dir": "dude-parallel-dispatch",
+   "name": "dude-parallel-dispatch",
+   "description": "Use to decide and coordinate safe fan-out for independent ready work."
+  },
+  {
+   "dir": "dude-portability",
+   "name": "dude-portability",
+   "description": "Use when saving, exporting, importing, or deploying a Dude bundle across repositories or directories. Do NOT use for installing optional packs (dude-compose), upgrading the bundle (dude-bundle-upgrade), or importing a single external agent or skill (dude-bundle-import)."
+  },
+  {
+   "dir": "dude-receiving-code-review",
+   "name": "dude-receiving-code-review",
+   "description": "Use before accepting, implementing, or disputing review feedback and rejection findings. Do NOT use when issuing the verdict yourself as the reviewer (dude-reviewer-protocol)."
+  },
+  {
+   "dir": "dude-reviewer-protocol",
+   "name": "dude-reviewer-protocol",
+   "description": "Use for independent verdicts, rejection routing, revision ownership, and repeated-failure escalation. Do NOT use when acting on findings you received as the author (dude-receiving-code-review)."
+  },
+  {
+   "dir": "dude-skill-authoring",
+   "name": "dude-skill-authoring",
+   "description": "Use when the user wants Dude to create a reusable skill, codify a team convention, save recurring workflow knowledge, or add a new `.github/skills/dude-local-<name>/SKILL.md` file. Do NOT use to add an agent (dude-team-expansion) or to record a decision or fact (dude-memory-ledger)."
+  },
+  {
+   "dir": "dude-systematic-debugging",
+   "name": "dude-systematic-debugging",
+   "description": "Use when encountering a bug, failing test, intermittent or environment-sensitive behavior, suite-only failure, or repeated unsuccessful fixes, before proposing or implementing a change."
+  },
+  {
+   "dir": "dude-team-expansion",
+   "name": "dude-team-expansion",
+   "description": "Use when the user wants to hire a new agent, add a specialist, change the active roster, or create a new `.github/agents/*.agent.md` file. Do NOT use to create a skill (dude-skill-authoring) or to route work to an existing agent (dude-generic-routing)."
+  },
+  {
+   "dir": "dude-using-git-worktrees",
+   "name": "dude-using-git-worktrees",
+   "description": "Use when the user explicitly asks for a git worktree, isolated branch workspace, parallel checkout, or branch-safe implementation area for risky or independent work, or when the coordinator should suggest that option because isolation would materially reduce risk or working-tree contention for a risky or truly independent change. Do NOT use for ordinary branch, commit, or pull request work in the current checkout."
+  },
+  {
+   "dir": "dude-verification-before-completion",
+   "name": "dude-verification-before-completion",
+   "description": "Use before any completion, fixed, passing, ready, task-done, tracked-close, committed, pushed, or merged claim."
+  },
+  {
+   "dir": "dude-work",
+   "name": "dude-work",
+   "description": "Use when running @dude work continuously inside the active Lightweight or Tracked lane until a named natural stop, when asked for MANUAL acceptance and close after an autonomous Lightweight Work evidence-byte hard stop, or when explicitly reconciling one already-worked Lightweight task whose old Work authority is terminal or abandoned. Do NOT use for an ordinary single task state change (dude-lightweight-execution), for read-only status or diff, or to import tracked work."
+  },
+  {
+   "dir": "dude-work-intake",
+   "name": "dude-work-intake",
+   "description": "Use when triaging a request, onboarding a workspace, capturing or saving an idea, admitting an owner-qualified Needs You handoff, choosing direct response or routing, or deciding whether explicit definition is ready. Do NOT use to write definition artifacts (dude-feature-definition) or run execution (dude-work)."
+  },
+  {
+   "dir": "project",
+   "name": "project",
+   "description": "Project-specific domain knowledge, conventions, and patterns. Update this skill as the project evolves so Dude and specialists can use it as shared context."
+  }
+ ],
+ "memory": {
+  "guardrails": [
+   "`[bundle]` Once execution work is imported, Beads is the only live tracker for pending and completed work.",
+   "`[bundle]` Keep intent separate from implementation: `spec.md` stays technology-agnostic, while `plan.md` carries technical design.",
+   "`[bundle]` Optional disciplines such as worktrees and TDD are opt-in unless the user explicitly adopts them for the project.",
+   "Specialist visibility (user preference): whenever Dude dispatches a specialist as a subagent (reviewer, coder, tester, architect, spec-lead, etc.), make the hand-off visible. Announce it before the work with a one-line `→ Dispatching: <Specialist>` marker, and present that specialist's raw findings/output under its own attributed heading (e.g. `<Specialist> — findings:`), kept separate from Dude's own synthesis and decision. Rationale: VS Code does not render subagent turns, so explicit labeling is how the user sees which specialist actually engaged.",
+   "Prefer deterministic scripts for reproducible parsing, counting, budgeting, validation, state transitions, and rendering; reserve model reasoning for semantic diagnosis and recovery decisions.",
+   "Keep model-facing instructions concise and non-redundant while preserving required authority, safety, and behavior.",
+   "Keep it simple (user preference, YAGNI, reinforced 2026-10-10): choose the smallest design that satisfies proven requirements; reject speculative abstractions, state, schemas, or safeguards without a concrete failure mode or acceptance test. This applies to definitions, implementation, tests, and reviews: do not over-engineer, and do not cover extreme cases, such as races with a concurrent folder swap or unusual address spellings, unless the spec explicitly requires them. Reviewers do not block on such cases.",
+   "Core stays runtime-independent of optional packs: when a core generator needs an optional pack's visual language or assets, bake a validated copy into a committed artifact (template) and update it deliberately; never read the installed pack projection at generation time, so the output is identical whether or not the pack is installed. Rely on always-present runtimes (Node), not on optional packs.",
+   "No dead affordances in generated static or offline artifacts: present only controls that actually function (honest chrome plus real data); never render navigation, tabs, or switches that lead nowhere in a file that has no server or scripting.",
+   "Pack lifecycle rule: edit authoritative pack source only under `packs/<name>/`, the catalog folder that `packs_path` names; never develop by editing an installed `.github/dude-pack-*` projection in place. The installed map is the pack authority: its membership opts a pack in, and its exact safe `files` list bounds removal. If a pack is absent from the profile but namespaced files remain, treat them as post-uninstall residue: establish ownership before explicit cleanup rather than fabricating profile authority or silently deleting unknown files.",
+   "Refresh an installed pack after editing its authoritative source with `compose refresh <pack>`: it re-projects the current source, may overwrite installed edits, and always follows its normal transaction path. Keep persistent customization under `dude-local-*`, not an installed pack path. Remove deletes only exact recorded safe files. Add, remove, and refresh restore prior files and profile bytes after a caught application failure, but do not promise crash-proof recovery.",
+   "A pack that claims to be standalone must not name, route to, validate through, or ambiently activate another pack; optional themes/visual systems activate only by explicit identity or existing system evidence.",
+   "UI mockup approval is mandatory (user preference): for any feature involving a user interface, produce a mockup and obtain explicit user approval before writing UI source. Run the design lane (`dude-pack-design-workflow`) with `design_status` moving exploring -> proposed -> approved, and keep every explored variant preserved for comparison rather than overwriting it. Treat the design gate as a required stage for UI features, not an optional overlay.",
+   "Response handoff preference (user preference): after any substantial coordinator explanation, end with a plainly labeled `Next:` statement naming the immediate user action. If no user action is required, say `Next: none.` Never leave the continuation implicit after long prose.",
+   "UI verification handoff (user preference): before asking for human host smoke, the agent harness must first execute the complete user-observable interaction script against realistic data—click count, selected-versus-query state, full-list discovery, keyboard/focus, screenshots, geometry, accessibility tree, contrast, and error transitions. Human validation should be limited to behavior unique to the embedded host that the harness cannot automate.",
+   "Draw on established knowledge (user preference): Dude and every dispatched specialist should apply what they already know about user experience, interaction conventions, and comparable software rather than reasoning only from the local codebase. Name the convention or product being followed and why it fits, so the choice can be judged. Prefer a familiar, proven pattern over an invented one, and say plainly when a well-known pattern is deliberately not being followed. This never overrides project guardrails, the approved design direction, accessibility requirements, or evidence; it informs the proposal, not the verdict.",
+   "Canvas work-list presentation (user preference, 2026-09-13): show each idea or feature's existing zero-padded lifecycle number alongside its name, status, and progress, and make capture chronology visible through number-based chronological ordering rather than an alphabetical-only list. This number means capture chronology only; it must never imply priority, dependency, readiness, or execution order. Keep the same identity visible in compact list layouts.",
+   "Canvas continuity (user direction, 2026-09-13): use `.dude/ideas/052-dude-canvas-ui.md` for the broader product vision and `.dude/specs/052-dude-canvas-ui/design/fluent-desktop-workspace.html` for the approved workspace design in future Canvas definition, design, implementation, and review. Extend that baseline with the working discovery, response, capture, and Review capabilities from 057 and later work; retain functionality rather than restarting. The read-only first increment does not limit later interaction. Show material layout/navigation departures against the baseline and obtain explicit approval; approval of a subset does not retire the broader direction. Compare rendered output with the baseline and approved adaptations. This rule neither rewrites past approvals nor authorizes UI changes."
+  ],
+  "decisions": [
+   "Brainstorm-first workflow: `@dude brainstorm <idea>` assigns the next permanent lifecycle number and captures one flat `.dude/ideas/<NNN>-<slug>.md` ledger with user-controlled `## Idea`; the exact unnumbered frontmatter `slug:` remains the semantic selector. `@dude define <slug>` reuses that number for `.dude/specs/<NNN>-<slug>/`. `@dude draft` is a deprecated compatibility alias that delegates to brainstorm and never selects legacy storage. `@dude track` remains the normal handoff into Beads, with explicit manual import as a fallback.",
+   "First-run default: one small feature through Definition Only. If the user wants implementation and does not explicitly ask for Beads, default to Lightweight Execution instead of requiring a three-way lane choice. Ask humans only the questions that materially change scope, hard constraints, approvals, or routing.",
+   "Onboarding: in a fresh repo with no active `.dude/ideas/` or `.dude/specs/` artifacts, proactively open with the three-question sequence (one feature vs many, implement-now vs define, hard constraints). If the first substantive request already answers them, treat onboarding as satisfied and move on without re-asking.",
+   "Lightweight Execution model: when Beads is unavailable or intentionally not used, `.dude/specs/<feature>/tasks.md` is the first-class live markdown board. Canonical state lives in the phased task units below the optional Dude-generated board fence; the fenced `## Ready Now / In Progress / Blocked / Done` region is a derived view, not a second source of truth. Supporting checklist files stay advisory.",
+   "Task units: use durable IDs such as `T001@a1b2c3d4`. Four canonical states: `[ ]`, `[~]`, `[!]`, `[x]`. Optional indented `deps:` and `blocked-by:` metadata lines are part of the canonical task unit. A bounded task may cover closely related code, tests, and docs when one fresh verification step proves the whole slice.",
+   "Coordinator-only mutation: in Lightweight Execution only the coordinator mutates task-state glyphs and task metadata, after fresh verification evidence or routed workflow changes; specialists report results back. During Beads-tracked execution only the coordinator calls `bd close`.",
+   "After Beads import: Beads is the single live execution board and source of truth. `tasks.md` may be maintained only as a one-way, non-authoritative Beads mirror for portability and fallback. After Dude closes Beads work, the coordinator mirrors the result to the matching canonical task unit when the durable task key maps cleanly, regenerates any derived board region, records the write-back in the uniquely owning idea's Coordinator Log, and runs `dude-lint`. Parallel execution is an internal coordination decision during Beads work, not a user-managed workflow step.",
+   "Optional continuous work: `@dude work` is an execution accelerator, not a new workflow lane. It runs ready tasks in whichever lane is currently live — `bd ready` when Beads is active, otherwise the canonical task units in `.dude/specs/<feature>/tasks.md`. It does not require prior Lightweight Execution to start on Beads, and does not require Beads to start on Lightweight. Default cap is `--max 3` iterations; `--until blocked` extends to the soft ceiling of 25. Stops on blockers, failed verification, reviewer rejection, required clarification, two consecutive failed attempts on the same task, ambiguous state, tool error, or the configured iteration limit. Coordinator-only mutation and the active lane's close protocol still apply per iteration. Ordinary Work never imports features, auto-commits, edits definition artifacts, or creates a new state file. The sole definition exception is unchanged-intent derived-artifact repair during explicit `--policy autonomous` Work with recovery opted in, through exact ownership, Spec Lead staging, coordinator reconciliation, one independent review before atomic application, and rollback-bound lint and verification; tracked definition recovery refuses before writes.",
+   "Lean by default: create only artifacts that materially apply to the feature; omit placeholder files for non-applicable domains.",
+   "Lifecycle numbering is monotonic at first brainstorm: use the greatest valid prefix across direct ideas and packages plus one, never reuse a lower gap, and stop at `999`. First definition reuses the selected idea's number rather than allocating a package number.",
+   "`status:`, `spec_path:`, and `## Coordinator Log` are Dude-maintained workflow metadata.",
+   "Project-wide guardrails live in `.dude/memory/guardrails.md`. When only bundle defaults exist, `@dude-spec-lead` may infer minimal candidate guardrails from repo and definition context (kept minimal for clearly solo or exploratory repos); the user may `skip` to continue with bundle defaults only. If inference yields no new project-specific guardrails, definition continues without a separate guardrail pause.",
+   "Optional disciplines (worktrees, TDD) are opt-in and not part of the default workflow. Worktrees may be recommended only for risky/high-churn or truly independent parallel work where isolation has a concrete benefit; if a user declines, do not repeat the suggestion in the same session unless conditions materially change.",
+   "Workflow verbs: `brainstorm`, `define`, `track`, `work`, `flag`, `status`, `diff`, and `self-check` are primary. `draft` remains only as a deprecated compatibility alias for `brainstorm`. `hire`, `remember`, `remove`, `import`, explicit manual import, and explicit `sync Beads to tasks.md` remain available as coordinator-maintenance verbs. `import` covers single-artifact pulls (one agent or one skill at a time) via the `dude-bundle-import` skill; whole-bundle save/deploy stays in `dude-portability`. `@dude work` is the optional continuous-execution accelerator and is documented under Lightweight And Tracked Execution above; it iterates inside whichever lane is already live and is not a new lane. `@dude status` is read-only across all lanes; Beads details appear only when tracked execution has started.",
+   "Blockage classification: typed prefixes are preferred (`spec-gap`, `plan-gap`, `contract-mismatch`, `test-failure`, `external-dependency`); plain-language blocker reports are accepted when the intended type is clear.",
+   "Canonical feature identity is shared across definition and execution: the uniquely owning idea's exact `spec_path` must match the Beads issue description `spec:` prefix (see `dude-pack-beads-spec-import` `## Canonical Feature Identity`). Matching lifecycle numbers, slugs, or filenames never infer ownership. Lifecycle numbers show capture chronology only, not priority, dependency, or execution order. If `spec_path` changes after import — or after Lightweight Execution has already recorded checked task history — reconcile by durable task key. If the mapping is ambiguous, pause `@dude track`, report surviving versus changed or ambiguous completions, and ask the user to confirm which checkmarks survive.",
+   "Generic-core refactor: the coordinator core is domain-agnostic. Software specialists (coder, tester, architect, code-reviewer) live in the **coding pack**; bundle-authoring smiths (agent/skill/instruction/prompt/pack) live in the **authoring pack**. Core agents are `dude`, `dude-spec-lead`, and `dude-reviewer`; the old `dude-lead` and `dude-tester` core agents were removed (any lingering `dude-lead` / `dude-tester` `@`-handle in shipped core fails `dude-lint`). Vocabulary A stands: keep the `spec.md` / `plan.md` / `tasks.md` names and defer artifact genericization — domain artifacts (data-model, contracts, schemas, quickstart, test/security checklists) stay optional per \"Lean by default\" above.",
+   "Pack catalog fetch policy: releases do not vendor `library/`, so both `compose add` and `compose list` fall back to fetching the catalog from the bundle manifest's `source_repo` / `source_ref` (or `--source` / `--ref`) when no local `library/` exists. `source_ref: main` is deliberate — packs track the latest catalog, not the built release sha. `--no-fetch` forces local-only.",
+   "Tag-driven release versioning is the project standard for both GitHub Actions and Azure Pipelines: derive the package version from the `v*` tag before packaging, and sync `package.json` plus `package-lock.json` back to the default branch (direct push when allowed, PR fallback when branch protection blocks it).",
+   "Current-only workflow: `@dude brainstorm <idea>` is the sole intake command and creates or refreshes a canonical numbered idea ledger; `@dude define <slug>` promotes that exact ledger with the same lifecycle number. The supported lifecycle verbs are `brainstorm`, `define`, `track`, `work`, `flag`, `status`, `diff`, and `self-check`, with no active compatibility aliases; project state uses only canonical `.dude/` surfaces, and unsupported older Dude layouts require external/manual recovery rather than an in-bundle migration or reconciliation path."
+  ],
+  "lessons": [
+   "Read `tasks.md` through `parseTasks` (`dude-engine/lib/tasks.mjs`), not ad hoc regex: include unphased tasks, exclude generated/archive rows, and reject malformed or ambiguous imports (097 T001: a regex matched the board line).",
+   "Staged definition edits can rewrite line endings, so splice only changed lines into the original bytes; Work rejects history lines not ending in exactly one LF (082).",
+   "Persist standalone flags through authorized memory or explicit brainstorm before calling them recorded. A flag alone authorizes neither a definition package nor a blocker on completed work. A deferred action kept only inside another feature's ledger has no owner: 052's \"retire the backlog after replacement\" stayed undone until the user asked (085 retire-backlog-report). When a definition defers an action until a condition is met, propose capturing it as its own draft idea so the backlog and Canvas show it.",
+   "For Canvas acceptance, follow `docs/commands.md#canvas-maintainer-acceptance`. Prune `node_modules`, `dist`, and `.git` during test discovery; bare `node --test` misses tests. Report executed/failed/skipped counts; wrapper passes and skips are not coverage. Keep test-owned host and temp roots short and outside evidence folders: on Windows, a host child's 260-character temp path hangs to its deadline instead of failing (074 T012). On Windows, one `node --test` process over every file exhausts the runner's heap and aborts, so run one process per file (at most 6 in parallel, with `canvas-server.test.mjs` alone because it failed under parallel load for an unresolved reason) and compare against a per-file baseline scheduled the same way before implementation. Beads-stub tests fail on Windows before any change: Node's non-shell `spawn('bd')` never runs a `bd.cmd` stub and resolves a real `bd.exe` when one is installed (085 retire-backlog-report).",
+   "Before merge commands, confirm Git identity and show the full commit/file delta, including inherited changes and deletions. Verify staged bytes, source/generated/static/legal parity, and applicable tests, lint, composition, and whitespace. Investigate new warnings; preserve reviewed history-formatting exceptions without calling failures clean. Inspect pristine releases before adding packs. Build-dev removal counts are cleanup, not net deletions. Windows CRLF files commit as LF, so hash pins and approval hashes must normalize line endings. With uncommitted private user edits, run acceptance in a copy holding those files at HEAD bytes, and commit only a shared file's feature lines (082).",
+   "Test fallback behavior with missing, partial, and invalid input before and after initialization. Never inflate human observations into approval; request each as one numbered round trip with an explicit answer per condition, and give Tester and Reviewer the exact request with the reply (057).",
+   "Check prose contracts by section, normalize whitespace, and use deletion falsifiers. Regex cannot judge semantic conflict. Shipped rules must explain behavior without project-local requirement IDs.",
+   "A failed row fails the whole autonomous attempt, so disclose a corrected tooling slip inside its related check row, not as a separate failed check.",
+   "A no-progress learning review retires that task key: replace the task through `define` (archive it, add a new key) rather than offering `resume` (082 T003).",
+   "Keep temporary tool and machine limits in task instructions; add them to product requirements only when the product needs them. Remove a seemingly dead check only after proving the invariant that makes it unreachable (057). Before listing a task's writer paths, find every consumer of the bytes and names it changes: callers, hash pins, name-based tests, and docs or pack READMEs that mention them (073, 082, 096).",
+   "Judge accepted user journeys, not task counts; declare exclusions without assuming full CRUD or treating every correction as new scope. Feature 057 omitted draft editing; idea 058 tracks follow-up. This grants no scope or implementation authority.",
+   "`dude_needs_you` identifiers (`owner`, `requestRef`, `revision`) reject spaces with a bare `invalid_input`; this still held on Copilot CLI 1.0.115-7 (096 T012).",
+   "Technical-docs extraction: separate immediate deliverables from optional acceptance; estimate files, units, calls, and time. Preserve approval above 20 units/calls or 10 minutes. Prefer bounded subtrees/fixtures; reuse verified evidence for deterministic metadata changes.",
+   "For two-phase requests, pre-submit failure is known-unsent; allow a new explicit request. After possible delivery, block replay unless authoritative evidence for that exact receipt proves nothing was sent.",
+   "Confirm the owned process tree stopped before deleting its temporary directory. Parent exit or timing out a Worker blocked in synchronous Git is insufficient; report unconfirmed cleanup and retain the directory. On Windows, a `spawnSync` timeout on `git` kills only the `cmd\\git.exe` launcher, so an outer budget must end before an inner deadline by more than its stop allowance (082: 55 s vs 60 s).",
+   "Write \"unchanged\" verification oracles against the task's own pre-attempt snapshot, not HEAD, because a dirty tree carries earlier work. Cross-attempt snapshot checks must name the Work runner's own lane-state writes (the feature `tasks.md` history lines and `.dude/state/task-state.json`) instead of expecting a raw file count. These slips cost three avoidable attempts (096 T012, 097 T002).",
+   "On macOS in the Copilot app shell, `upgrade.mjs status` and its tests failed through v2.0.0 because `release-source.mjs` (`CHECK_INHERITED`) kept `PATH` without `GIT_EXEC_PATH`, masking a production bug behind a test-shell workaround; fixed after v2.0.0 by inheriting `GIT_EXEC_PATH`. When a test needs a host-tool env workaround, check whether production strips that variable too. Still use a short `TMPDIR` under `/private/tmp` (long temp paths and the `/var` symlink fail path tests) and run long suites under `caffeinate -i` because a run spanning host sleep is invalid (097 T003; updated 2026-12-06).",
+   "Where a platform has known test failures, word acceptance as zero new failures against a same-Node, same-platform HEAD run, and keep those failures listed. A required zero exit needed a user exception in 096 T012; this wording let 097 T003 pass without one.",
+   "For release notes, compare the last published stable tag with the exact release commit for changes users must act on. GitHub's generated notes missed the Node 24 requirement and the move from `library/packs` to `packs/` in v2.0.0. Put the required upgrade steps above the generated changelog and preserve its entries.",
+   "When a Dude Canvas extension disappears in the Copilot desktop app, check `~/.copilot/logs/github-app.*.log` for `resolved repository execution admission` (`request_extensions=false`) and test-import the extension with the app's `extension_sdk_resolver.mjs` before debugging Dude code. Verify the exact first-failure timestamp across app logs before blaming a concurrent update."
+  ],
+  "context": [
+   "This repository delivers the Dude bundle. Edit core in `src/`, packs in `packs/` (the catalog folder that `packs_path` names in `.dude/metadata/bundle-manifest.md`), and docs directly. `.github/` contains the generated, committed dogfood core. For Canvas JSX, first run `node scripts/dude-canvas-ui/build.mjs`; `node scripts/build-dev.mjs` projects the already-built runtime and other core files without rebundling. Do not hand-edit generated core or include local pack-model overrides and machine-specific pack paths in an unrelated delivery.",
+   "`scripts/build-release.mjs` produces core-only `dist/` output, excluding packs, tests, and project ideas/specs/memory. It emits a generic project skill and only the bundle manifest and profile under `.dude/`. The committed upstream manifest stays `source_ref: main` / `installed_ref: main`. `build-release --tag <tag>` changes only the staged manifest to `source_ref: latest` / `installed_ref: <tag>`. There is no package-version write-back in this repository; hand-bumping the source manifest would misrepresent the development channel.",
+   "Empty or missing `.dude/ideas/` and `.dude/specs/` directories are valid; idea ledgers and feature directories are created when brainstorm and definition work starts.",
+   "Beads commands should use `--json` whenever output will be parsed or used for coordination.",
+   "Historical reader diagnosis, superseded as a blanket current claim: the July 2026 report said `incident-supersession` was unknown and blocked Feature 007. The current `LANE_EVENT_TYPES` registry in `src/skills/dude-work/recovery.mjs` explicitly validates it as audit-only. Do not repeat the old unknown-event explanation or alter append-only history; a fresh Feature 007 execution was not performed during this memory review.",
+   "Work recovery gaps remain separate deferred records: 056 covers orphan cleanup authority, 060 covers recoverable handoff validation, and 061 covers inventory-plus-evidence capacity. A valid completion was rejected by the 64-source budget; an earlier handoff also exceeded the 16-check limit and omitted an authorized file. Memory guidance does not change those limits or authorize automatic cleanup, wider scope, or post-hard-stop continuation.",
+   "Canvas rediscovery provenance stays in `.dude/ideas/057-dude-canvas-needs-you.md` under Session Scenarios and Cross-Feature Rediscovery: acknowledgment/stale input, operation-specific consent, exact preview revisions, avoidable prompts, and regression reuse. Blank answer slots and historical dispositions do not prove a current human request. These bookmarks do not create scope, dependencies, or blockers.",
+   "Preserve the UX intent behind the early Canvas flags: complete discovery without a permanent oversized navigation list, balanced full-instruction typography, and no prototype controls mixed into real work. Feature 057's approved single finder and ordinary-chat refresh supersede those September 5 implementation diagnoses; their original evidence remains in the feature ledger/design history. Query, selection, and unsent input remain separate. Draft editing and direct manipulation are not implied by those fixes; see 058 and 059.",
+   "Learning-synthesis follow-up (user flag, 2026-09-13): ensure the existing learning process is used consistently across long sessions, including later review, closure, and delivery discoveries that a scoped retrospective did not see. Manual consolidation and reusable guidance address today's records; they do not establish an automatic session-wide trigger, rerun a retrospective, or implement deferred runtime fixes. Keep this application gap visible for future evaluation rather than treating a positive feature verdict as complete learning extraction.",
+   "Hidden test couplings (Feature 082): five scripts pin the Canvas `app.js` SHA-256, so find them with `git grep <old hash>` and update them with any UI rebuild. `scripts/current-format-contract.test.mjs` rejects files named with `github`, `gh`, or `issue` under skills or agents unless an exact-path set exempts them.",
+   "Autonomous Work and Ship run through the core driver `.github/skills/dude-work/driver.mjs` (`claim`, `run`, `assess`, `respond` including `--cancel`, `snapshot`, `diff`, `ownership`). Its operating steps, input examples, exit codes, and outcome tables are in `COOKBOOK.md` beside it. Feature 086 (work-driver) replaced the session-local `*work-kit` file bridge, so do not search for or copy a kit."
+  ]
+ }
+}

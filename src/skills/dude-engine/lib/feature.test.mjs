@@ -7,8 +7,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  IGNORED_OS_METADATA_FILES,
   inventoryDefinedFeatures,
   inventoryLifecycleIdentities,
+  isIgnoredOsMetadataEntry,
   resolveFeatureOwner,
   resolveIdeaSelector,
   selectLifecycleIdeaSummary,
@@ -1191,5 +1193,174 @@ test('a healthy same-prefix peer stays selectable beside retained slug, pair, or
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
+  }
+});
+
+test('isIgnoredOsMetadataEntry matches only regular non-symlink files in the closed OS metadata set', () => {
+  assert.deepEqual([...IGNORED_OS_METADATA_FILES].sort(), ['.ds_store', 'desktop.ini', 'thumbs.db']);
+  assert.equal(Object.isFrozen(IGNORED_OS_METADATA_FILES), true);
+
+  const root = temporaryRoot();
+  try {
+    const filePath = path.join(root, 'regular');
+    const dirPath = path.join(root, 'dir');
+    fs.writeFileSync(filePath, 'metadata');
+    fs.mkdirSync(dirPath);
+    const fileStat = fs.lstatSync(filePath);
+    const dirStat = fs.lstatSync(dirPath);
+
+    for (const name of ['.DS_Store', '.ds_store', 'Thumbs.db', 'thumbs.db', 'THUMBS.DB', 'desktop.ini', 'Desktop.ini', 'DESKTOP.INI']) {
+      assert.equal(isIgnoredOsMetadataEntry(name, fileStat), true, `${name} regular file`);
+      assert.equal(isIgnoredOsMetadataEntry(name, dirStat), false, `${name} directory`);
+      assert.equal(isIgnoredOsMetadataEntry(name, null), false, `${name} null stat`);
+      assert.equal(isIgnoredOsMetadataEntry(name, undefined), false, `${name} undefined stat`);
+    }
+
+    for (const name of ['notes.txt', '.env', '.gitignore', 'foo.tmp', '.DS_Store.bak', 'sub/.DS_Store', '']) {
+      assert.equal(isIgnoredOsMetadataEntry(name, fileStat), false, name);
+    }
+    assert.equal(isIgnoredOsMetadataEntry(/** @type {any} */ (null), fileStat), false);
+    assert.equal(isIgnoredOsMetadataEntry(/** @type {any} */ (123), fileStat), false);
+
+    if (process.platform !== 'win32') {
+      const linkPath = path.join(root, '.DS_Store');
+      fs.symlinkSync(filePath, linkPath);
+      const linkStat = fs.lstatSync(linkPath);
+      assert.equal(isIgnoredOsMetadataEntry('.DS_Store', linkStat), false, 'symlink must fail closed');
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('inventory ignores regular OS metadata files and case variants in ideas and specs roots', () => {
+  // Separate roots per case-variant group so case-insensitive filesystems
+  // (macOS APFS / Windows NTFS) exercise every exact casing independently.
+  const groups = [
+    ['.DS_Store', 'Thumbs.db', 'desktop.ini'],
+    ['.ds_store', 'thumbs.db', 'Desktop.ini'],
+    ['THUMBS.DB', 'DESKTOP.INI'],
+  ];
+
+  for (const names of groups) {
+    const root = temporaryRoot();
+    try {
+      define(root, '001', 'healthy');
+      write(root, '.dude/ideas/002-draft.md', ledger('draft', '', 'draft'));
+      for (const name of names) {
+        write(root, `.dude/ideas/${name}`, 'os-metadata');
+        write(root, `.dude/specs/${name}`, 'os-metadata');
+      }
+      const before = snapshot(root);
+      const expectedOwner = {
+        ideaPath: '.dude/ideas/001-healthy.md',
+        specPath: '.dude/specs/001-healthy/spec.md',
+      };
+
+      const defined = inventoryDefinedFeatures({ root });
+      const owner = resolveFeatureOwner({ root, specPath: expectedOwner.specPath });
+      const lifecycle = inventoryLifecycleIdentities({ root });
+      const selector = resolveIdeaSelector({ root, slug: 'healthy' });
+      const summary = selectLifecycleIdeaSummary({ root, target: 'healthy' });
+
+      assert.deepEqual(defined, { features: [expectedOwner], diagnostics: [] }, names.join(', '));
+      assert.deepEqual(owner, { owner: expectedOwner, diagnostics: [] }, names.join(', '));
+      assert.deepEqual(lifecycle.diagnostics, [], names.join(', '));
+      assert.equal(lifecycle.nextNumber, '003', names.join(', '));
+      assert.deepEqual(lifecycle.features, [expectedOwner], names.join(', '));
+      assert.deepEqual(lifecycle.ideas.map((idea) => idea.ideaPath), [
+        '.dude/ideas/001-healthy.md',
+        '.dude/ideas/002-draft.md',
+      ], names.join(', '));
+      assert.deepEqual(lifecycle.packages.map((pkg) => pkg.specPath), [expectedOwner.specPath], names.join(', '));
+      assert.equal(selector.idea?.ideaPath, expectedOwner.ideaPath, names.join(', '));
+      assert.deepEqual(selector.diagnostics, [], names.join(', '));
+      assert.equal(summary.idea?.ideaPath, expectedOwner.ideaPath, names.join(', '));
+      assert.deepEqual(summary.owner, expectedOwner, names.join(', '));
+      assert.deepEqual(summary.diagnostics, [], names.join(', '));
+      assert.deepEqual(snapshot(root), before, names.join(', '));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test('inventory still rejects directories named like OS metadata files and arbitrary non-Markdown files', () => {
+  const root = temporaryRoot();
+  try {
+    define(root, '001', 'healthy');
+    for (const name of ['.DS_Store', 'Thumbs.db', 'desktop.ini']) {
+      fs.mkdirSync(path.join(root, '.dude/ideas', name));
+      fs.mkdirSync(path.join(root, '.dude/specs', name));
+    }
+    for (const name of ['notes.txt', '.env', '.gitignore', 'foo.tmp']) {
+      write(root, `.dude/ideas/${name}`, 'unexpected\n');
+      write(root, `.dude/specs/${name}`, 'unexpected\n');
+    }
+
+    const defined = inventoryDefinedFeatures({ root });
+    const lifecycle = inventoryLifecycleIdentities({ root });
+    const owner = resolveFeatureOwner({ root, specPath: '.dude/specs/001-healthy/spec.md' });
+
+    const expectedDiagnostics = [
+      ['.dude/ideas/.DS_Store', 'FEATURE_IDEA_ENTRY_UNSUPPORTED'],
+      ['.dude/ideas/.env', 'FEATURE_IDEA_ENTRY_UNSUPPORTED'],
+      ['.dude/ideas/.gitignore', 'FEATURE_IDEA_ENTRY_UNSUPPORTED'],
+      ['.dude/ideas/Thumbs.db', 'FEATURE_IDEA_ENTRY_UNSUPPORTED'],
+      ['.dude/ideas/desktop.ini', 'FEATURE_IDEA_ENTRY_UNSUPPORTED'],
+      ['.dude/ideas/foo.tmp', 'FEATURE_IDEA_ENTRY_UNSUPPORTED'],
+      ['.dude/ideas/notes.txt', 'FEATURE_IDEA_ENTRY_UNSUPPORTED'],
+      ['.dude/specs/.DS_Store', 'FEATURE_PACKAGE_IDENTITY_INVALID'],
+      ['.dude/specs/.env', 'FEATURE_PACKAGE_ENTRY_UNSUPPORTED'],
+      ['.dude/specs/.gitignore', 'FEATURE_PACKAGE_ENTRY_UNSUPPORTED'],
+      ['.dude/specs/Thumbs.db', 'FEATURE_PACKAGE_IDENTITY_INVALID'],
+      ['.dude/specs/desktop.ini', 'FEATURE_PACKAGE_IDENTITY_INVALID'],
+      ['.dude/specs/foo.tmp', 'FEATURE_PACKAGE_ENTRY_UNSUPPORTED'],
+      ['.dude/specs/notes.txt', 'FEATURE_PACKAGE_ENTRY_UNSUPPORTED'],
+    ];
+    assert.deepEqual(
+      defined.diagnostics.map((item) => [item.path, item.code]),
+      expectedDiagnostics,
+    );
+    assert.deepEqual(
+      lifecycle.diagnostics.map((item) => [item.path, item.code]),
+      expectedDiagnostics,
+    );
+    assert.equal(owner.owner, null, 'rejected entries must fail closed on owner resolution');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('inventory still rejects symlinks named like OS metadata files in ideas and specs roots', { skip: process.platform === 'win32' }, () => {
+  const root = temporaryRoot();
+  const outside = temporaryRoot();
+  try {
+    define(root, '001', 'healthy');
+    write(outside, 'target.bin', 'outside-target');
+    const targetPath = path.join(outside, 'target.bin');
+    for (const name of ['.DS_Store', 'Thumbs.db', 'desktop.ini']) {
+      fs.symlinkSync(targetPath, path.join(root, '.dude/ideas', name));
+      fs.symlinkSync(targetPath, path.join(root, '.dude/specs', name));
+    }
+
+    const defined = inventoryDefinedFeatures({ root });
+    const owner = resolveFeatureOwner({ root, specPath: '.dude/specs/001-healthy/spec.md' });
+
+    assert.deepEqual(
+      defined.diagnostics.map((item) => [item.path, item.code]),
+      [
+        ['.dude/ideas/.DS_Store', 'FEATURE_IDEA_ENTRY_UNSUPPORTED'],
+        ['.dude/ideas/Thumbs.db', 'FEATURE_IDEA_ENTRY_UNSUPPORTED'],
+        ['.dude/ideas/desktop.ini', 'FEATURE_IDEA_ENTRY_UNSUPPORTED'],
+        ['.dude/specs/.DS_Store', 'FEATURE_PACKAGE_ENTRY_UNSUPPORTED'],
+        ['.dude/specs/Thumbs.db', 'FEATURE_PACKAGE_ENTRY_UNSUPPORTED'],
+        ['.dude/specs/desktop.ini', 'FEATURE_PACKAGE_ENTRY_UNSUPPORTED'],
+      ],
+    );
+    assert.equal(owner.owner, null, 'symlinked OS metadata names must fail closed on owner resolution');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
   }
 });

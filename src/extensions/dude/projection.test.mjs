@@ -17,7 +17,7 @@ import {
 
 /** @returns {string} */
 function temporaryRoot() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-projection-'));
+  return fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'dude-canvas-projection-'));
 }
 
 /** @param {string} root @param {string} relativePath @param {string | Buffer} content */
@@ -241,7 +241,7 @@ const emptyTrackedBoard = {
   runBd: async () => ({ status: 0, stdout: '[]', stderr: '' }),
 };
 
-test('067 Work type: classification leaves every selected projection unchanged apart from read times and ledger identities', async () => {
+test('067 Work type: classification exposes quiet words and normalized tokens while leaving all other selected projection fields unchanged', async () => {
   const root = temporaryRoot();
   try {
     const ideaPaths = [
@@ -255,6 +255,15 @@ test('067 Work type: classification leaves every selected projection unchanged a
     const comparable = (projection) => {
       const copy = structuredClone(projection);
       delete copy.readAt;
+      delete copy.workIntent;
+      delete copy.workDomain;
+      delete copy.classificationWords;
+      if (copy.selected) {
+        delete copy.selected.workIntent;
+        delete copy.selected.workDomain;
+        delete copy.selected.classificationWords;
+      }
+      if (copy.progress) delete copy.progress.words;
       for (const source of copy.sources) {
         if (source.kind === 'file' && originals.has(source.path)) source.contentIdentity = 'ledger bytes';
       }
@@ -264,18 +273,26 @@ test('067 Work type: classification leaves every selected projection unchanged a
     for (const target of ideaPaths) {
       baseline.push(comparable(await readNowProjection({ root, target }, emptyTrackedBoard)));
     }
-    for (const lines of [
-      'work_intent: fix\n',
-      'work_domain: code\n',
-      'work_intent: fix\nwork_domain: code\n',
-      'work_intent:\nwork_domain: unknown\n',
-    ]) {
+    const cases = [
+      ['work_intent: fix\n', { workIntent: 'fix', workDomain: null, words: ['Fix'] }],
+      ['work_domain: code\n', { workIntent: null, workDomain: 'code', words: ['Code'] }],
+      ['work_intent: fix\nwork_domain: code\n', { workIntent: 'fix', workDomain: 'code', words: ['Fix', 'Code'] }],
+      ['work_intent:\nwork_domain: unknown\n', { workIntent: null, workDomain: null, words: [] }],
+    ];
+    for (const [lines, expected] of cases) {
       for (const [relative, original] of originals) {
         write(root, relative, original.replace('---\n\n## Idea', `${lines}---\n\n## Idea`));
       }
       const before = contentSnapshot(root);
       for (const [index, target] of ideaPaths.entries()) {
         const projection = await readNowProjection({ root, target }, emptyTrackedBoard);
+        assert.equal(projection.workIntent, expected.workIntent, `${target}: ${lines}`);
+        assert.equal(projection.workDomain, expected.workDomain, `${target}: ${lines}`);
+        assert.deepEqual(projection.classificationWords, expected.words, `${target}: ${lines}`);
+        assert.equal(projection.selected?.workIntent, expected.workIntent, `${target}: ${lines}`);
+        assert.equal(projection.selected?.workDomain, expected.workDomain, `${target}: ${lines}`);
+        assert.deepEqual(projection.selected?.classificationWords, expected.words, `${target}: ${lines}`);
+        assert.deepEqual(projection.progress?.words, expected.words, `${target}: ${lines}`);
         assert.deepEqual(comparable(projection), baseline[index], `${target}: ${lines}`);
       }
       assert.deepEqual(contentSnapshot(root), before);
@@ -337,7 +354,7 @@ test('066 optional-Beads injected populated boards retain global precedence and 
           assert.deepEqual(selected.tasks, scenario.name === 'grouping only'
             ? { total: 0, open: 0, inProgress: 0, blocked: 0, done: 0 } : scenario.counts);
           if (scenario.name === 'all closed') {
-            assert.equal(selected.stage, 'Verified');
+            assert.equal(selected.stage, 'Completed');
             assert.equal(selected.next, null);
           }
           if (scenario.name === 'exact active task') {
@@ -551,7 +568,7 @@ test('exact target wins while omitted target makes no mtime, chronology, file, t
     assert.equal(single.selected?.ideaPath, lone);
     assert.equal(single.selected?.explicit, false);
     assert.equal(single.authority, 'definition');
-    assert.equal(single.stage, 'Idea');
+    assert.equal(single.stage, 'Captured');
     assert.equal(single.nextReason, 'This feature is still an idea.');
     assert.equal(single.tasks, null);
     assert.deepEqual(single.taskDetails, {
@@ -591,9 +608,15 @@ test('an explicit resolved idea exposes only supported definition facts', async 
       slug: 'finished',
       specPath: null,
       explicit: true,
+      workIntent: null,
+      workDomain: null,
+      classificationWords: [],
+      stage: 'Closed',
+      dependsOn: [],
+      epic: null,
     });
     assert.equal(result.authority, 'definition');
-    assert.equal(result.stage, 'Completed without a package');
+    assert.equal(result.stage, 'Closed');
     assert.equal(result.next, null);
     assert.equal(result.nextReason, 'This idea is resolved.');
     assert.deepEqual(result.blockers, []);
@@ -1291,6 +1314,9 @@ test('all-open owned package exposes planned rows under Definition authority and
         taskKey: 'T001@aaaaaaaa',
         title: 'First task',
         state: 'todo',
+        status: 'open',
+        parallel: false,
+        label: null,
         phase: null,
         source: {
           kind: 'file',
@@ -1303,6 +1329,7 @@ test('all-open owned package exposes planned rows under Definition authority and
         },
         deps: null,
         blockedBy: null,
+        evidenceNotes: [],
         readiness: { state: 'ready', basis: 'recorded-deps' },
       }],
       resultCoverage: 'not-exposed',
@@ -1689,7 +1716,7 @@ test('populated tracked authority never falls back to selected feature markdown,
     assert.equal(absent.selected?.ideaPath, beta.ideaPath);
     assert.equal(absent.authority, 'tracked');
     assert.equal(absent.next, null);
-    assert.equal(absent.stage, 'Defined');
+    assert.equal(absent.stage, null);
     assert.equal(absent.tasks, null);
     assert.deepEqual(absent.phases, []);
     assert.equal(absent.taskDetails.coverage.state, 'unavailable');
@@ -2222,7 +2249,7 @@ test('tracked readiness selects the first exact normalized open non-epic issue i
     // Assert
     assertComplete(result);
     assert.equal(result.authority, 'tracked');
-    assert.equal(result.stage, 'In progress');
+    assert.equal(result.stage, 'Defined');
     assert.deepEqual(result.next, {
       description: 'First ready alias',
       source: {
@@ -2400,7 +2427,17 @@ test('T003 tracked task detail uses only visible explicit carriers and already c
       BD_LIST_CALL,
       BD_READY_CALL,
     ], 'task detail adds no bd show, history, or per-row query');
-    assert.doesNotMatch(JSON.stringify(result), /Markdown body backfill is forbidden|Feature carrier is not a task row|Second-line specification is not selected work|Foreign readiness must not leak/);
+    assert.deepEqual(result.epic, {
+      kind: 'tracked-epic',
+      key: '00-epic',
+      title: 'Feature carrier is not a task row',
+      members: ['tracked-task-detail'],
+    });
+    assert.doesNotMatch(
+      JSON.stringify({ next: result.next, blockers: result.blockers, taskDetails: result.taskDetails }),
+      /Feature carrier is not a task row/,
+    );
+    assert.doesNotMatch(JSON.stringify(result), /Markdown body backfill is forbidden|Second-line specification is not selected work|Foreign readiness must not leak/);
     assert.deepEqual(contentSnapshot(root), before, 'tracked inspection does not backfill or mutate markdown');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
@@ -4392,7 +4429,7 @@ test('T003 reviewer regression: visible disposition headings use established whi
             diagnostic.code === 'PROJECTION_DISPOSITION_UNVERIFIED' && diagnostic.path === ideaPath
           )), 'conflicting canonical headings require scoped uncertainty');
         } else {
-          assert.deepEqual(context.coverage.diagnostics, []);
+          assert.equal(context.coverage.diagnostics.length, 0);
           assert.deepEqual(context.dispositions[0].source, { path: ideaPath, section: 'Definition Disposition' });
           assert.equal(context.dispositions[0].attribution, 'managed-source');
         }
@@ -4402,3 +4439,395 @@ test('T003 reviewer regression: visible disposition headings use established whi
     });
   }
 });
+
+test('089 T003 projection exposes 067 classification, shared stage, design status, and assembled progress report across all lifecycle states', async () => {
+  const root = temporaryRoot();
+  try {
+    const capturedPath = draft(root, '001', 'captured-explore');
+    write(root, capturedPath, fs.readFileSync(path.join(root, capturedPath), 'utf8').replace(
+      '---\n\n## Idea',
+      'work_intent: explore\nwork_domain: design\n---\n\n## Idea',
+    ));
+    const definedOpen = define(root, '002', 'defined-open', {
+      tasks: '## Phase 1: Setup\n- [ ] T001@aaaaaaaa First open task\n- [ ] T002@bbbbbbbb Second open task\n    deps: T001@aaaaaaaa\n',
+    });
+    write(root, definedOpen.ideaPath, fs.readFileSync(path.join(root, definedOpen.ideaPath), 'utf8').replace(
+      '---\n\n## Idea',
+      'work_intent: create\nwork_domain: code\n---\n\n## Idea',
+    ));
+    write(root, definedOpen.specPath, '---\nwork_type: design\ndesign_status: exploring\n---\n# Defined open\n');
+
+    const activeMultiPhase = define(root, '003', 'active-multi-phase', {
+      tasks: [
+        '## Phase 1: Core',
+        '- [x] T001@aaaaaaaa Done base',
+        '- [~] T002@bbbbbbbb [P] [US1] Concurrent core work',
+        '    Evidence: Verified locally',
+        '',
+        '### Phase 2: Polish',
+        '- [~] T003@cccccccc Concurrent polish work',
+        '',
+      ].join('\n'),
+    });
+    write(root, activeMultiPhase.ideaPath, fs.readFileSync(path.join(root, activeMultiPhase.ideaPath), 'utf8').replace(
+      '---\n\n## Idea',
+      'work_intent: fix\nwork_domain: code\n---\n\n## Idea',
+    ));
+    write(root, activeMultiPhase.specPath, '---\nwork_type: design\ndesign_status: proposed\n---\n# Active design\n');
+
+    const blockedExplicit = define(root, '004', 'blocked-explicit', {
+      tasks: [
+        '## Phase 1: Delivery',
+        '- [ ] T001@aaaaaaaa Waiting on external API',
+        '    blocked-by: external-dependency: Waiting on partner sandbox',
+        '',
+      ].join('\n'),
+    });
+    write(root, blockedExplicit.ideaPath, fs.readFileSync(path.join(root, blockedExplicit.ideaPath), 'utf8').replace(
+      '---\n\n## Idea',
+      'work_intent: maintain\nwork_domain: writing\n---\n\n## Idea',
+    ));
+    write(root, blockedExplicit.specPath, '---\nwork_type: design\ndesign_status: approved\n---\n# Approved design\n');
+
+    const completedFeature = define(root, '005', 'completed-work', {
+      tasks: [
+        '## Phase 1: Ship',
+        '- [x] T001@aaaaaaaa Finished item',
+        '    blocked-by: historical blocker only',
+        '    Verified: 12/12 tests passing',
+        '',
+      ].join('\n'),
+    });
+    write(root, completedFeature.ideaPath, fs.readFileSync(path.join(root, completedFeature.ideaPath), 'utf8').replace(
+      '---\n\n## Idea',
+      'work_intent: unknown-value\nwork_domain: video\n---\n\n## Idea',
+    ));
+    write(root, completedFeature.specPath, '---\nwork_type: design\ndesign_status: unknown-state\n---\n# Unrecognized design\n');
+
+    const closedPath = resolved(root, '006', 'closed-work');
+    const before = contentSnapshot(root);
+
+    const pCaptured = await readNowProjection({ root, target: capturedPath }, emptyTrackedBoard);
+    const pDefined = await readNowProjection({ root, target: definedOpen.ideaPath }, emptyTrackedBoard);
+    const pActive = await readNowProjection({ root, target: activeMultiPhase.ideaPath }, emptyTrackedBoard);
+    const pBlocked = await readNowProjection({ root, target: blockedExplicit.ideaPath }, emptyTrackedBoard);
+    const pCompleted = await readNowProjection({ root, target: completedFeature.ideaPath }, emptyTrackedBoard);
+    const pClosed = await readNowProjection({ root, target: closedPath }, emptyTrackedBoard);
+
+    for (const proj of [pCaptured, pDefined, pActive, pBlocked, pCompleted, pClosed]) {
+      assertComplete(proj);
+      assertDeepFrozen(proj);
+      assert.equal(proj.stage, proj.selected.stage);
+      assert.equal(proj.stage, proj.progress.stage.value);
+      assert.deepEqual(proj.classificationWords, proj.selected.classificationWords);
+      assert.deepEqual(proj.classificationWords, proj.progress.words);
+      assert.equal(proj.workIntent, proj.selected.workIntent);
+      assert.equal(proj.workDomain, proj.selected.workDomain);
+      assert.deepEqual(proj.progress.requests, {
+        state: 'unavailable',
+        reason: 'This view cannot read current requests.',
+        source: null,
+        items: [],
+      });
+    }
+
+    assert.equal(pCaptured.stage, 'Captured');
+    assert.equal(pCaptured.workIntent, 'explore');
+    assert.equal(pCaptured.workDomain, 'design');
+    assert.deepEqual(pCaptured.classificationWords, ['Exploration', 'Design']);
+    assert.equal(pCaptured.design, null);
+    assert.deepEqual(pCaptured.progress.gates, []);
+
+    assert.equal(pDefined.stage, 'Defined');
+    assert.equal(pDefined.workIntent, 'create');
+    assert.equal(pDefined.workDomain, 'code');
+    assert.deepEqual(pDefined.classificationWords, ['New', 'Code']);
+    assert.deepEqual(pDefined.design, { status: 'exploring', reason: null, source: definedOpen.specPath });
+    assert.deepEqual(pDefined.progress.checkpoints, []);
+    assert.deepEqual(pDefined.progress.gates, [{ kind: 'design-approval', source: definedOpen.specPath }]);
+
+    assert.equal(pActive.stage, 'In progress');
+    assert.deepEqual(pActive.classificationWords, ['Fix', 'Code']);
+    assert.deepEqual(pActive.progress.phases, {
+      state: 'current',
+      reason: null,
+      source: activeMultiPhase.tasksPath,
+      items: ['Phase 1: Core', 'Phase 2: Polish'],
+    });
+    assert.deepEqual(pActive.design, { status: 'proposed', reason: null, source: activeMultiPhase.specPath });
+    assert.deepEqual(pActive.progress.checkpoints, [{ kind: 'design-proposed', source: activeMultiPhase.specPath }]);
+    assert.deepEqual(pActive.progress.gates, [{ kind: 'design-approval', source: activeMultiPhase.specPath }]);
+    assert.equal(pActive.taskDetails.items[1].parallel, true);
+    assert.equal(pActive.taskDetails.items[1].label, 'US1');
+    assert.equal(pActive.taskDetails.items[1].status, 'in-progress');
+    assert.equal(pActive.taskDetails.items[1].state, 'in-progress');
+    assert.deepEqual(pActive.taskDetails.items[1].evidenceNotes, ['Verified locally']);
+    assert.equal(pActive.taskDetails.items[0].parallel, false);
+    assert.equal(pActive.taskDetails.items[0].status, 'done');
+
+    assert.equal(pBlocked.stage, 'Blocked');
+    assert.deepEqual(pBlocked.classificationWords, ['Maintenance', 'Writing']);
+    assert.deepEqual(pBlocked.design, { status: 'approved', reason: null, source: blockedExplicit.specPath });
+    assert.deepEqual(pBlocked.progress.checkpoints, [{ kind: 'design-approved', source: blockedExplicit.specPath }]);
+    assert.deepEqual(pBlocked.progress.gates, []);
+    assert.ok(pBlocked.progress.unknown.includes('gates'));
+
+    assert.equal(pCompleted.stage, 'Completed');
+    assert.equal(pCompleted.workIntent, null);
+    assert.equal(pCompleted.workDomain, 'video');
+    assert.deepEqual(pCompleted.classificationWords, ['Video']);
+    assert.deepEqual(pCompleted.design, { status: 'unrecognized', reason: null, source: completedFeature.specPath });
+    assert.deepEqual(pCompleted.progress.gates, [{ kind: 'design-approval', source: completedFeature.specPath }]);
+    assert.deepEqual(pCompleted.taskDetails.items[0].evidenceNotes, ['12/12 tests passing']);
+
+    assert.equal(pClosed.stage, 'Closed');
+    assert.equal(pClosed.workIntent, null);
+    assert.equal(pClosed.workDomain, null);
+    assert.deepEqual(pClosed.classificationWords, []);
+    assert.equal(pClosed.design, null);
+    assert.deepEqual(contentSnapshot(root), before);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('089 T003 design proposed survives unreadable tasks while stage and phases report unavailable', async () => {
+  const root = temporaryRoot();
+  try {
+    const broken = define(root, '001', 'design-broken-tasks', {
+      tasks: '- [z] T001@aaaaaaaa Malformed glyph\n',
+    });
+    write(root, broken.specPath, '---\nwork_type: design\ndesign_status: proposed\n---\n# Proposed design\n');
+    const result = await readNowProjection({ root, target: broken.ideaPath }, emptyTrackedBoard);
+    assert.equal(result.complete, false);
+    assert.equal(result.stage, null);
+    assert.equal(result.selected?.stage, null);
+    assert.deepEqual(result.design, { status: 'proposed', reason: null, source: broken.specPath });
+    assert.equal(result.progress.stage.value, null);
+    assert.equal(result.progress.phases.state, 'unavailable');
+    assert.deepEqual(result.progress.checkpoints, [{ kind: 'design-proposed', source: broken.specPath }]);
+    assert.deepEqual(result.progress.gates, [{ kind: 'design-approval', source: broken.specPath }]);
+    assertDeepFrozen(result);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('089 T003 tracked projection reports phases not-exposed without Markdown backfill and derives stage & tracked epic strictly from Beads', async () => {
+  const root = temporaryRoot();
+  try {
+    const first = define(root, '010', 'tracked-alpha', {
+      tasks: '## Secret Markdown Phase\n- [~] T001@aaaaaaaa Markdown mirror must never backfill\n',
+    });
+    const second = define(root, '011', 'tracked-beta', {
+      tasks: '## Another Mirror Phase\n- [x] T002@bbbbbbbb Mirror beta\n',
+    });
+    write(root, first.specPath, '---\nwork_type: design\ndesign_status: proposed\n---\n# Tracked design\n');
+    const issues = [
+      {
+        id: 'bd-epic-99',
+        type: 'epic',
+        status: 'open',
+        title: 'Shared Tracked Initiative',
+        description: `spec: ${first.specPath}\nInitiative carrier`,
+      },
+      {
+        id: 'bd-task-1',
+        type: 'task',
+        status: 'open',
+        parent_id: 'bd-epic-99',
+        title: 'First tracked task',
+        notes: 'Recorded tracked note',
+        description: `spec: ${first.specPath}\nTask: T001@aaaaaaaa [P] First tracked task\nDeps: T002@bbbbbbbb\nEvidence: Tracked evidence line`,
+      },
+      {
+        id: 'bd-task-2',
+        type: 'task',
+        status: 'closed',
+        parent_id: 'bd-epic-99',
+        title: 'Second tracked task',
+        description: `spec: ${second.specPath}\nTask: T002@bbbbbbbb`,
+      },
+    ];
+    const bd = installBdCommand(root, issues, 0, commandResponses({ ready: [issues[1]] }));
+    const [alpha, beta] = await bd.run(async () => [
+      await readNowProjection({ root, target: first.ideaPath }),
+      await readNowProjection({ root, target: second.ideaPath }),
+    ]);
+
+    assertComplete(alpha);
+    assertComplete(beta);
+    assert.equal(alpha.stage, 'Defined', 'open/ready tracked tasks alone never establish In progress');
+    assert.equal(alpha.progress.stage.value, 'Defined');
+    assert.equal(alpha.progress.stage.source, 'bd list --all --limit 0 --json');
+    assert.equal(alpha.progress.phases.state, 'not-exposed');
+    assert.deepEqual(alpha.progress.phases.items, []);
+    assert.deepEqual(alpha.design, { status: 'proposed', reason: null, source: first.specPath });
+    assert.deepEqual(alpha.progress.gates, [{ kind: 'design-approval', source: first.specPath }]);
+    assert.equal(alpha.taskDetails.items[0].phase, null);
+    assert.equal(alpha.taskDetails.items[0].parallel, true);
+    assert.equal(alpha.taskDetails.items[0].status, 'open');
+    assert.deepEqual(alpha.taskDetails.items[0].evidenceNotes, ['Tracked evidence line', 'Recorded tracked note']);
+    assert.deepEqual(alpha.epic, {
+      kind: 'tracked-epic',
+      key: 'bd-epic-99',
+      title: 'Shared Tracked Initiative',
+      members: ['tracked-alpha', 'tracked-beta'],
+    });
+    assert.deepEqual(beta.epic, alpha.epic);
+    assert.equal(beta.stage, 'Completed');
+    assert.doesNotMatch(JSON.stringify(alpha), /Secret Markdown Phase|Markdown mirror must never backfill/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('089 T003 Lightweight dependsOn and 094 shared-outcome epic group target and prerequisites without inferring from numbers or names', async () => {
+  const root = temporaryRoot();
+  try {
+    const prereqA = define(root, '001', 'auth-core');
+    const prereqB = define(root, '002', 'session-store');
+    const target = define(root, '003', 'sso-checkout');
+    const standalone = define(root, '004', 'sso-standalone');
+    const malformedDeps = define(root, '005', 'malformed-deps');
+    write(root, target.ideaPath, fs.readFileSync(path.join(root, target.ideaPath), 'utf8').replace(
+      '---\n\n## Idea',
+      'depends-on: auth-core, session-store\n---\n\n## Idea',
+    ));
+    write(root, malformedDeps.ideaPath, fs.readFileSync(path.join(root, malformedDeps.ideaPath), 'utf8').replace(
+      '---\n\n## Idea',
+      'depends-on: INVALID SLUG!\n---\n\n## Idea',
+    ));
+
+    const pTarget = await readNowProjection({ root, target: target.ideaPath }, emptyTrackedBoard);
+    const pPrereqA = await readNowProjection({ root, target: prereqA.ideaPath }, emptyTrackedBoard);
+    const pPrereqB = await readNowProjection({ root, target: prereqB.ideaPath }, emptyTrackedBoard);
+    const pStandalone = await readNowProjection({ root, target: standalone.ideaPath }, emptyTrackedBoard);
+    const pMalformed = await readNowProjection({ root, target: malformedDeps.ideaPath }, emptyTrackedBoard);
+
+    const expectedEpic = {
+      kind: 'shared-outcome',
+      key: 'sso-checkout',
+      title: 'sso-checkout',
+      members: ['sso-checkout', 'auth-core', 'session-store'],
+    };
+    assert.deepEqual(pTarget.dependsOn, ['auth-core', 'session-store']);
+    assert.deepEqual(pTarget.epic, expectedEpic);
+    assert.deepEqual(pTarget.selected.epic, expectedEpic);
+    assert.deepEqual(pPrereqA.dependsOn, []);
+    assert.deepEqual(pPrereqA.epic, expectedEpic);
+    assert.deepEqual(pPrereqB.epic, expectedEpic);
+    assert.equal(pStandalone.epic, null, 'shared name prefix never infers an epic');
+    assert.deepEqual(pMalformed.dependsOn, []);
+    assert.equal(pMalformed.epic, null);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('089 T003 bounded specExcerpt and planExcerpt enforce 64 KiB cap, symlink refusal, UTF-8 checks, and freshness', async () => {
+  const root = temporaryRoot();
+  const outside = temporaryRoot();
+  try {
+    const owned = define(root, '020', 'bounded-docs');
+    const planPath = '.dude/specs/020-bounded-docs/plan.md';
+    const smallPlan = '# Plan\n\nBounded technical plan.\n';
+    write(root, planPath, smallPlan);
+    const initial = await readNowProjection({ root, target: owned.ideaPath }, emptyTrackedBoard);
+    assertComplete(initial);
+    assert.equal(initial.specExcerpt.state, 'read');
+    assert.equal(initial.specExcerpt.path, owned.specPath);
+    assert.equal(initial.specExcerpt.truncated, false);
+    assert.match(initial.specExcerpt.contentIdentity, /^sha256:[a-f0-9]{64}$/);
+    assert.equal(initial.planExcerpt.state, 'read');
+    assert.equal(initial.planExcerpt.path, planPath);
+    assert.equal(initial.planExcerpt.text, smallPlan);
+    assert.equal(initial.planExcerpt.truncated, false);
+    assert.match(initial.planExcerpt.contentIdentity, /^sha256:[a-f0-9]{64}$/);
+
+    // Editing plan.md invalidates freshness.
+    write(root, planPath, `${smallPlan}Updated line.\n`);
+    const freshness = await checkProjectionFreshness({ root, projection: initial }, emptyTrackedBoard);
+    assert.equal(freshness.state, 'changed');
+
+    // Oversize spec.md and plan.md (> 64 KiB with multi-byte UTF-8 boundary) cap safely without U+FFFD.
+    const bigText = `${'é'.repeat(40_000)}\n`;
+    assert.ok(Buffer.byteLength(bigText, 'utf8') > 64 * 1024);
+    write(root, owned.specPath, bigText);
+    write(root, planPath, bigText);
+    const bounded = await readNowProjection({ root, target: owned.ideaPath }, emptyTrackedBoard);
+    assertComplete(bounded);
+    assert.equal(bounded.specExcerpt.state, 'read');
+    assert.equal(bounded.specExcerpt.truncated, true);
+    assert.ok(Buffer.byteLength(bounded.specExcerpt.text, 'utf8') <= 64 * 1024);
+    assert.equal(bounded.specExcerpt.text.includes('\uFFFD'), false);
+    assert.equal(bounded.planExcerpt.state, 'read');
+    assert.equal(bounded.planExcerpt.truncated, true);
+    assert.ok(Buffer.byteLength(bounded.planExcerpt.text, 'utf8') <= 64 * 1024);
+    assert.equal(bounded.planExcerpt.text.includes('\uFFFD'), false);
+
+    // Invalid UTF-8 plan.md reports unavailable without failing projection.
+    write(root, planPath, Buffer.from([0x23, 0x20, 0xff, 0xfe]));
+    const badUtf8 = await readNowProjection({ root, target: owned.ideaPath }, emptyTrackedBoard);
+    assertComplete(badUtf8);
+    assert.equal(badUtf8.planExcerpt.state, 'unavailable');
+    assert.equal(badUtf8.planExcerpt.path, planPath);
+
+    // Absent plan.md reports absent cleanly.
+    fs.rmSync(path.join(root, planPath));
+    const absent = await readNowProjection({ root, target: owned.ideaPath }, emptyTrackedBoard);
+    assertComplete(absent);
+    assert.equal(absent.planExcerpt.state, 'absent');
+    assert.equal(absent.planExcerpt.path, planPath);
+
+    // Symlinked plan.md is refused without leaking outside bytes.
+    if (process.platform !== 'win32') {
+      const secret = 'OUTSIDE-PLAN-SECRET-089';
+      write(outside, 'secret-plan.md', secret);
+      fs.symlinkSync(path.join(outside, 'secret-plan.md'), path.join(root, planPath));
+      const linked = await readNowProjection({ root, target: owned.ideaPath }, emptyTrackedBoard);
+      assertComplete(linked);
+      assert.equal(linked.planExcerpt.state, 'unavailable');
+      assert.equal(JSON.stringify(linked).includes(secret), false);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test('089 T003 duplicate lifecycle numbers retain independent classification, stage, design, and excerpts keyed by ideaPath', async () => {
+  const root = temporaryRoot();
+  try {
+    const first = define(root, '074', 'peer-alpha', { tasks: '- [x] T001@aaaaaaaa Done peer alpha\n' });
+    const second = define(root, '074', 'peer-beta', { tasks: '- [~] T001@aaaaaaaa Active peer beta\n' });
+    write(root, first.ideaPath, fs.readFileSync(path.join(root, first.ideaPath), 'utf8').replace(
+      '---\n\n## Idea',
+      'work_intent: fix\nwork_domain: code\n---\n\n## Idea',
+    ));
+    write(root, second.ideaPath, fs.readFileSync(path.join(root, second.ideaPath), 'utf8').replace(
+      '---\n\n## Idea',
+      'work_intent: create\nwork_domain: design\ndepends-on: peer-alpha\n---\n\n## Idea',
+    ));
+    write(root, second.specPath, '---\nwork_type: design\ndesign_status: proposed\n---\n# Peer beta design\n');
+
+    const pFirst = await readNowProjection({ root, target: first.ideaPath }, emptyTrackedBoard);
+    const pSecond = await readNowProjection({ root, target: second.ideaPath }, emptyTrackedBoard);
+
+    assert.equal(pFirst.stage, 'Completed');
+    assert.deepEqual(pFirst.classificationWords, ['Fix', 'Code']);
+    assert.equal(pFirst.design, null);
+    assert.equal(pFirst.specExcerpt.path, first.specPath);
+
+    assert.equal(pSecond.stage, 'In progress');
+    assert.deepEqual(pSecond.classificationWords, ['New', 'Design']);
+    assert.deepEqual(pSecond.dependsOn, ['peer-alpha']);
+    assert.deepEqual(pSecond.design, { status: 'proposed', reason: null, source: second.specPath });
+    assert.equal(pSecond.specExcerpt.path, second.specPath);
+    assert.equal(pFirst.epic?.key, 'peer-beta');
+    assert.equal(pSecond.epic?.key, 'peer-beta');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+

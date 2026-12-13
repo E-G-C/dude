@@ -1,0 +1,2211 @@
+{
+ "089_dude_canvas_redesign": {
+  "title": "Dude Canvas Redesign",
+  "ideaPath": ".dude/ideas/089-dude-canvas-redesign.md",
+  "specPath": null,
+  "slug": "dude-canvas-redesign",
+  "kind": "idea",
+  "status": "draft",
+  "intent": "{\"text\":\"At 2026-10-29T12:52:47.779Z, the user wrote:\\n\\n> a note, I'm not statisfied wit the current UI, however for the current features shoul I focus on the concepts rather that UI , i owuld tha be a fair statemett?\\n\\nDude agreed and recommended splitting 067: 067 would keep the concepts and change no screens, its Canvas parts would move to a later UI feature along with the user's UI concerns, and 087 would wait for that feature too.\\n\\nAt 2026-10-29T12:56:40.960Z, the user replied:\\n\\n> split 067\",\"truncated\":false,\"source\":{\"path\":\".dude/ideas/089-dude-canvas-redesign.md\",\"section\":\"Idea\"}}",
+  "dispositions": [],
+  "readAt": "2026-12-07T02:10:22.516Z",
+  "authority": "definition",
+  "stage": "Idea",
+  "next": null,
+  "nextReason": "This feature is still an idea.",
+  "blockers": [],
+  "unansweredQuestions": 2,
+  "tasks": null,
+  "phases": [],
+  "taskItems": [],
+  "activity": {
+   "total": 2,
+   "recent": [
+    {
+     "date": "2026-10-29T14:47:43Z",
+     "text": "brainstorm: Added Transfer From 067, which names byte-exact copies of 067's pre-split spec and plan under .dude/specs/067-work-type-presentation/design/ as the complete record of the moved Canvas work and restates in plain words the wording, guidance, classifi…"
+    },
+    {
+     "date": "2026-10-29T13:01:42Z",
+     "text": "brainstorm: Staged the first capture of the later UI feature from the user's `split 067` reply for coordinator first-capture publication, recording the user's dissatisfaction with the current UI, the Canvas parts moving out of 067, 067's mocks as reference inp…"
+    }
+   ]
+  },
+  "sources": [
+   {
+    "kind": "inventory",
+    "label": "Feature inventory",
+    "path": [
+     ".dude/ideas",
+     ".dude/specs"
+    ],
+    "role": "selection"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/001-brainstorm-ideas-intake.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/002-remove-legacy-compatibility.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/003-guarded-directory-artifact-import.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/004-pre-work-log-learning.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/005-autonomous-work-modes.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/006-simplify-context-footprint-audit.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/007-technical-docs-pack-remediation.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/008-automatic-core-dogfood-promotion.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/009-autonomous-learning-governance.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/010-core-autonomous-event-round-trip.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/011-historical-core-dogfood-fixture-repair.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/012-core-dogfood-close-simplification.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/013-unattended-work-continuity.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/014-autonomous-review-escalation-precedence.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/015-automatic-unchanged-intent-redefinition.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/016-simplify-work-command.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/017-ship-command.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/018-autonomous-runstate-continuity.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/019-specialist-attestation-producer.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/020-task-scoped-skill-resolution.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/021-topology-first-enforcement-reset.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/022-runner-reason-code-coverage-fix.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/023-first-definition-publish.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/024-feature-focus-order.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/025-backlog-report.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/026-remove-unused-authority-surfaces.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/027-backlog-report-usability.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/028-agent-orchestration-metadata.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/029-bounded-owner-log-projection.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/030-backlog-lifecycle-sync.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/031-transactional-pack-refresh.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/032-theme-agnostic-design-workflow.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/033-conversational-brainstorm-intake.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/034-github-issue-work-intake.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/035-pack-catalog-refetch.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/036-upgrade-pack-guidance-correction.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/037-simplify-pack-updates.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/038-bulk-pack-refresh.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/039-ship-checkpoint-autonomy.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/040-recovery-continuation.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/041-pack-discovery-metadata.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/042-pack-visual-neutrality.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/043-github-issue-intake-guidance.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/044-persistent-design-mockups.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/045-chronological-idea-numbering.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/046-good-enough-delivery.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/047-core-dogfood-preview.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/048-backlog-canvas.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/049-visual-systems-pack.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/050-completion-closeout-report.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/051-retrospective-rubber-duck-pack.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/052-dude-canvas-ui.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/053-design-stage-critique.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/054-mockup-opens-in-review.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/055-canvas-acceptance-reliability.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/056-ship-orphan-cleanup.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/057-dude-canvas-needs-you.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/058-outcome-aligned-intake.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/059-annotation-direct-manipulation.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/060-recoverable-work-handoffs.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/061-work-inspection-source-capacity.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/062-dude-canvas-workspace-integration.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/063-dude-canvas-settings.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/064-work-receipt-overflow-handling.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/065-work-history-event-compaction.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/066-canvas-without-beads.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/067-work-type-presentation.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/068-agent-to-agent-communication.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/069-a2a-library-foundation.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/070-dude-canvas-skill-customization.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/071-dude-canvas-pack-authoring.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/072-dude-canvas-bundle-upgrade.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/073-dude-canvas-artifact-import.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/074-dude-canvas-about.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/074-work-readable-evidence-handoff.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/075-dude-development-base-release.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/075-terminal-work-manual-resolution.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/076-duplicate-feature-number-prefixes.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/077-work-model-packet-capacity.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/078-dude-canvas-pack-sources.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/079-dude-canvas-local-artifacts.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/080-dude-canvas-pack-documentation.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/081-animation-short-video-pack.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/082-targeted-pack-acquisition.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/083-one-step-pack-actions.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/084-upstream-packs-in-checkout.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/085-dude-canvas-app-theme.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/085-retire-backlog-report.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/086-work-driver.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/087-dude-canvas-routing-map.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/088-multi-feature-ship.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/089-feature-number-reservations.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/089-github-login-pack-reads.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/090-agent-coordination-announcements.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/090-work-driver-learning-review.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/091-cross-machine-feature-reservations.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/092-nonblocking-agent-conversations.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/093-durable-agent-supervision.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/094-epic-continuity.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/094-terminal-work-fresh-admission.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/095-trusted-agent-pairing.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/096-configurable-pack-catalog.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/097-raise-node-minimum.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/089-dude-canvas-redesign.md",
+    "role": "identity"
+   },
+   {
+    "kind": "tracked",
+    "label": "Optional tracker absence",
+    "role": "authority-check"
+   }
+  ]
+ },
+ "094_epic_continuity": {
+  "title": "Epic Continuity",
+  "ideaPath": ".dude/ideas/094-epic-continuity.md",
+  "specPath": ".dude/specs/094-epic-continuity/spec.md",
+  "slug": "epic-continuity",
+  "kind": "feature",
+  "status": "defined",
+  "intent": "{\"text\":\"At 2026-10-19T21:58:17.885Z, while discussing progress reporting in `.dude/ideas/067-work-type-presentation.md`, the user wrote:\\n\\n> does it needs to be in a different draft? or would it be better if we plan ahead in 067? This situation  also brings an interesting scenario that I've seen before. There aer some features that are related or depedents. Currentl Dude does not haev a continuity between features. This gives makes me think we need somethign like an Epic where many features are related and depend on each others. SO we can launch a ship loop thru an Epic covering a longer workscope and deliverring all thiose features. Thoughts ?\\n\\nAt 2026-10-19T22:09:13.223Z, after Dude suggested keeping progress reporting in 067 and capturing this direction on its own, the user replied:\\n\\n> yes, balance oout the agreements, and capture them,  break them down as needed, consolidate th…",
+  "dispositions": [],
+  "readAt": "2026-12-07T02:10:26.979Z",
+  "authority": "lightweight",
+  "stage": "Verified",
+  "next": null,
+  "nextReason": "All canonical tasks are complete.",
+  "blockers": [],
+  "unansweredQuestions": 2,
+  "tasks": {
+   "total": 2,
+   "open": 0,
+   "inProgress": 0,
+   "blocked": 0,
+   "done": 2
+  },
+  "phases": [
+   {
+    "name": "Definition and pattern proof",
+    "total": 1,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 1,
+    "state": "done"
+   },
+   {
+    "name": "Handoff, reporting, and usage",
+    "total": 1,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 1,
+    "state": "done"
+   }
+  ],
+  "taskItems": [
+   {
+    "key": "T001@e4c7n2p9",
+    "title": "Define ordinary-feature continuity in `src/skills/dude-feature-definition/SKILL.md` and prove the existing pattern in `src/skills/dude-lightweight-execution/backlog.test.mjs`.",
+    "state": "done",
+    "phase": {
+     "heading": "Phase 1: Definition and pattern proof",
+     "order": 0
+    },
+    "deps": null,
+    "blockedBy": null,
+    "readiness": {
+     "state": "not-applicable",
+     "basis": null
+    }
+   },
+   {
+    "key": "T002@r8m3v6k1",
+    "title": "Connect the definition guidance to Ship and document evidence-qualified combined results in `src/skills/dude-work-intake/SKILL.md`, `src/agents/dude.agent.md`, and `docs/commands.md`.",
+    "state": "done",
+    "phase": {
+     "heading": "Phase 2: Handoff, reporting, and usage",
+     "order": 1
+    },
+    "deps": [
+     "T001@e4c7n2p9"
+    ],
+    "blockedBy": null,
+    "readiness": {
+     "state": "not-applicable",
+     "basis": null
+    }
+   }
+  ],
+  "activity": {
+   "total": 7,
+   "recent": [
+    {
+     "date": "2026-11-13T00:31:46Z",
+     "text": "close: Feature 094 epic-continuity is complete under the explicit Ship invocation: task and task are done, each settled on attempt 1 with independent verification and Code Reviewer acceptance. An Epic is an ordinary target feature that declares its members as …"
+    },
+    {
+     "date": "2026-11-13T00:31:46Z",
+     "text": "close: task settled through the autonomous Work adapter on attempt 1. In dude-work-intake Declared Prerequisites, step 5 now points definition to Cross-Feature Continuity, and step 7 replaces the blanket \"claim no combined outcome\" with the evidence-qualified …"
+    },
+    {
+     "date": "2026-11-12T23:10:03Z",
+     "text": "work: Claimed task for the user-authorized autonomous Work invocation; implementation has not started."
+    },
+    {
+     "date": "2026-11-12T23:09:56Z",
+     "text": "close: task settled through the autonomous Work adapter on attempt 1. The feature-definition skill and its generated copy now have a Cross-Feature Continuity section: an accepted shared outcome over declared prerequisites becomes an ordinary target that states…"
+    },
+    {
+     "date": "2026-11-12T21:54:56Z",
+     "text": "work: Claimed task for the user-authorized autonomous Work invocation; implementation has not started."
+    }
+   ]
+  },
+  "sources": [
+   {
+    "kind": "inventory",
+    "label": "Feature inventory",
+    "path": [
+     ".dude/ideas",
+     ".dude/specs"
+    ],
+    "role": "selection"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/001-brainstorm-ideas-intake.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/002-remove-legacy-compatibility.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/003-guarded-directory-artifact-import.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/004-pre-work-log-learning.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/005-autonomous-work-modes.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/006-simplify-context-footprint-audit.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/007-technical-docs-pack-remediation.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/008-automatic-core-dogfood-promotion.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/009-autonomous-learning-governance.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/010-core-autonomous-event-round-trip.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/011-historical-core-dogfood-fixture-repair.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/012-core-dogfood-close-simplification.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/013-unattended-work-continuity.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/014-autonomous-review-escalation-precedence.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/015-automatic-unchanged-intent-redefinition.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/016-simplify-work-command.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/017-ship-command.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/018-autonomous-runstate-continuity.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/019-specialist-attestation-producer.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/020-task-scoped-skill-resolution.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/021-topology-first-enforcement-reset.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/022-runner-reason-code-coverage-fix.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/023-first-definition-publish.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/024-feature-focus-order.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/025-backlog-report.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/026-remove-unused-authority-surfaces.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/027-backlog-report-usability.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/028-agent-orchestration-metadata.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/029-bounded-owner-log-projection.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/030-backlog-lifecycle-sync.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/031-transactional-pack-refresh.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/032-theme-agnostic-design-workflow.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/033-conversational-brainstorm-intake.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/034-github-issue-work-intake.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/035-pack-catalog-refetch.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/036-upgrade-pack-guidance-correction.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/037-simplify-pack-updates.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/038-bulk-pack-refresh.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/039-ship-checkpoint-autonomy.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/040-recovery-continuation.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/041-pack-discovery-metadata.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/042-pack-visual-neutrality.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/043-github-issue-intake-guidance.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/044-persistent-design-mockups.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/045-chronological-idea-numbering.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/046-good-enough-delivery.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/047-core-dogfood-preview.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/048-backlog-canvas.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/049-visual-systems-pack.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/050-completion-closeout-report.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/051-retrospective-rubber-duck-pack.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/052-dude-canvas-ui.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/053-design-stage-critique.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/054-mockup-opens-in-review.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/055-canvas-acceptance-reliability.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/056-ship-orphan-cleanup.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/057-dude-canvas-needs-you.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/058-outcome-aligned-intake.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/059-annotation-direct-manipulation.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/060-recoverable-work-handoffs.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/061-work-inspection-source-capacity.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/062-dude-canvas-workspace-integration.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/063-dude-canvas-settings.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/064-work-receipt-overflow-handling.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/065-work-history-event-compaction.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/066-canvas-without-beads.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/067-work-type-presentation.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/068-agent-to-agent-communication.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/069-a2a-library-foundation.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/070-dude-canvas-skill-customization.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/071-dude-canvas-pack-authoring.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/072-dude-canvas-bundle-upgrade.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/073-dude-canvas-artifact-import.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/074-dude-canvas-about.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/074-work-readable-evidence-handoff.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/075-dude-development-base-release.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/075-terminal-work-manual-resolution.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/076-duplicate-feature-number-prefixes.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/077-work-model-packet-capacity.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/078-dude-canvas-pack-sources.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/079-dude-canvas-local-artifacts.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/080-dude-canvas-pack-documentation.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/081-animation-short-video-pack.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/082-targeted-pack-acquisition.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/083-one-step-pack-actions.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/084-upstream-packs-in-checkout.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/085-dude-canvas-app-theme.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/085-retire-backlog-report.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/086-work-driver.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/087-dude-canvas-routing-map.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/088-multi-feature-ship.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/089-dude-canvas-redesign.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/089-feature-number-reservations.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/089-github-login-pack-reads.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/090-agent-coordination-announcements.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/090-work-driver-learning-review.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/091-cross-machine-feature-reservations.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/092-nonblocking-agent-conversations.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/093-durable-agent-supervision.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/094-terminal-work-fresh-admission.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/095-trusted-agent-pairing.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/096-configurable-pack-catalog.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/097-raise-node-minimum.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/094-epic-continuity.md",
+    "role": "identity"
+   },
+   {
+    "kind": "file",
+    "label": "Specification",
+    "path": ".dude/specs/094-epic-continuity/spec.md",
+    "role": "definition"
+   },
+   {
+    "kind": "tracked",
+    "label": "Optional tracker absence",
+    "role": "authority-check"
+   },
+   {
+    "kind": "file",
+    "label": "Tasks",
+    "path": ".dude/specs/094-epic-continuity/tasks.md",
+    "role": "authority"
+   }
+  ]
+ },
+ "097_raise_node_minimum": {
+  "title": "Raise the Node.js minimum to 24",
+  "ideaPath": ".dude/ideas/097-raise-node-minimum.md",
+  "specPath": ".dude/specs/097-raise-node-minimum/spec.md",
+  "slug": "raise-node-minimum",
+  "kind": "feature",
+  "status": "defined",
+  "intent": "{\"text\":\"2026-11-30T14:04:56Z:\\n\\n> can we deprecate node 20 support? would that help to make things little leaner ?\\n\\nThe coordinator explained Node 20's end of life and the expected savings in local verification time and continuous integration (CI) runner-minutes (2026-11-30 findings: `nodejs/Release`'s `schedule.json` and CI timings).\\n\\n2026-11-30T14:16:37Z:\\n\\n> can we raise node version to v26\\n\\nThe coordinator then recommended Node 24 because Copilot CLI embeds Node 24 for Dude, and offered CI on 24 alone or on 24 and 26 (coordinator's Copilot CLI 1.0.115-7 binary inspection, 2026-11-30).\\n\\n2026-11-30T14:59:49Z:\\n\\n> @dude ship `raise-node-minimum to Node 24`\",\"truncated\":false,\"source\":{\"path\":\".dude/ideas/097-raise-node-minimum.md\",\"section\":\"Idea\"}}",
+  "dispositions": [],
+  "readAt": "2026-12-07T02:10:26.931Z",
+  "authority": "lightweight",
+  "stage": "Verified",
+  "next": null,
+  "nextReason": "All canonical tasks are complete.",
+  "blockers": [],
+  "unansweredQuestions": 0,
+  "tasks": {
+   "total": 3,
+   "open": 0,
+   "inProgress": 0,
+   "blocked": 0,
+   "done": 3
+  },
+  "phases": [
+   {
+    "name": "User stories 1 and 2",
+    "total": 1,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 1,
+    "state": "done"
+   },
+   {
+    "name": "Generated delivery",
+    "total": 1,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 1,
+    "state": "done"
+   },
+   {
+    "name": "Polish and acceptance",
+    "total": 1,
+    "open": 0,
+    "inProgress": 0,
+    "blocked": 0,
+    "done": 1,
+    "state": "done"
+   }
+  ],
+  "taskItems": [
+   {
+    "key": "T001@n4c8r2v6",
+    "title": "Raise Dude's supported runtime to Node 24 in workflows, guidance, package roots, existing checks, and messages; update the focused regression tests.",
+    "state": "done",
+    "phase": {
+     "heading": "Phase 1: User stories 1 and 2",
+     "order": 0
+    },
+    "deps": null,
+    "blockedBy": null,
+    "readiness": {
+     "state": "not-applicable",
+     "basis": null
+    }
+   },
+   {
+    "key": "T002@g7p3m9s1",
+    "title": "Regenerate core with `scripts/build-dev.mjs` and refresh only the installed shadcn pack through the rebuilt Compose; verify source/projection parity.",
+    "state": "done",
+    "phase": {
+     "heading": "Phase 2: Generated delivery",
+     "order": 1
+    },
+    "deps": [
+     "T001@n4c8r2v6"
+    ],
+    "blockedBy": null,
+    "readiness": {
+     "state": "not-applicable",
+     "basis": null
+    }
+   },
+   {
+    "key": "T003@k6t2w8d4",
+    "title": "Run read-only Node 24 acceptance equivalent to the five `validate` checks in `.github/workflows/ci.yml`, preserving the working repository.",
+    "state": "done",
+    "phase": {
+     "heading": "Phase 3: Polish and acceptance",
+     "order": 2
+    },
+    "deps": [
+     "T002@g7p3m9s1"
+    ],
+    "blockedBy": null,
+    "readiness": {
+     "state": "not-applicable",
+     "basis": null
+    }
+   }
+  ],
+  "activity": {
+   "total": 9,
+   "recent": [
+    {
+     "date": "2026-11-30T19:50:00Z",
+     "text": "work stop: no ready task. The Ship invocation closed T001, T002, and T003, and all 3 tasks are . Root and source lint 0 failures."
+    },
+    {
+     "date": "2026-11-30T19:50:00Z",
+     "text": "work close: task settled to by autonomous Work (ended/task-settled, no-change, final attempt 303887e7342f, result dea51a252022). The tester ran read-only Node 24 acceptance equivalent to the five ci.yml validate checks in an outside copy of the reviewed tree w…"
+    },
+    {
+     "date": "2026-11-30T18:22:23Z",
+     "text": "work: Claimed task for the user-authorized autonomous Work invocation; implementation has not started."
+    },
+    {
+     "date": "2026-11-30T18:22:17Z",
+     "text": "work close: task settled to by autonomous Work (ended/task-settled, final attempt 65804399e521, result 8f1dc7286584). Attempt 1 (execute-task) ran build-dev and the shadcn refresh, changing 19 authorized .github files that all equal their sources. Its tester p…"
+    },
+    {
+     "date": "2026-11-30T17:06:16Z",
+     "text": "work: Claimed task for the user-authorized autonomous Work invocation; implementation has not started."
+    }
+   ]
+  },
+  "sources": [
+   {
+    "kind": "inventory",
+    "label": "Feature inventory",
+    "path": [
+     ".dude/ideas",
+     ".dude/specs"
+    ],
+    "role": "selection"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/001-brainstorm-ideas-intake.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/002-remove-legacy-compatibility.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/003-guarded-directory-artifact-import.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/004-pre-work-log-learning.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/005-autonomous-work-modes.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/006-simplify-context-footprint-audit.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/007-technical-docs-pack-remediation.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/008-automatic-core-dogfood-promotion.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/009-autonomous-learning-governance.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/010-core-autonomous-event-round-trip.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/011-historical-core-dogfood-fixture-repair.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/012-core-dogfood-close-simplification.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/013-unattended-work-continuity.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/014-autonomous-review-escalation-precedence.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/015-automatic-unchanged-intent-redefinition.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/016-simplify-work-command.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/017-ship-command.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/018-autonomous-runstate-continuity.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/019-specialist-attestation-producer.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/020-task-scoped-skill-resolution.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/021-topology-first-enforcement-reset.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/022-runner-reason-code-coverage-fix.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/023-first-definition-publish.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/024-feature-focus-order.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/025-backlog-report.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/026-remove-unused-authority-surfaces.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/027-backlog-report-usability.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/028-agent-orchestration-metadata.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/029-bounded-owner-log-projection.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/030-backlog-lifecycle-sync.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/031-transactional-pack-refresh.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/032-theme-agnostic-design-workflow.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/033-conversational-brainstorm-intake.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/034-github-issue-work-intake.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/035-pack-catalog-refetch.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/036-upgrade-pack-guidance-correction.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/037-simplify-pack-updates.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/038-bulk-pack-refresh.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/039-ship-checkpoint-autonomy.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/040-recovery-continuation.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/041-pack-discovery-metadata.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/042-pack-visual-neutrality.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/043-github-issue-intake-guidance.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/044-persistent-design-mockups.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/045-chronological-idea-numbering.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/046-good-enough-delivery.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/047-core-dogfood-preview.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/048-backlog-canvas.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/049-visual-systems-pack.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/050-completion-closeout-report.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/051-retrospective-rubber-duck-pack.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/052-dude-canvas-ui.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/053-design-stage-critique.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/054-mockup-opens-in-review.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/055-canvas-acceptance-reliability.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/056-ship-orphan-cleanup.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/057-dude-canvas-needs-you.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/058-outcome-aligned-intake.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/059-annotation-direct-manipulation.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/060-recoverable-work-handoffs.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/061-work-inspection-source-capacity.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/062-dude-canvas-workspace-integration.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/063-dude-canvas-settings.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/064-work-receipt-overflow-handling.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/065-work-history-event-compaction.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/066-canvas-without-beads.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/067-work-type-presentation.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/068-agent-to-agent-communication.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/069-a2a-library-foundation.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/070-dude-canvas-skill-customization.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/071-dude-canvas-pack-authoring.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/072-dude-canvas-bundle-upgrade.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/073-dude-canvas-artifact-import.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/074-dude-canvas-about.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/074-work-readable-evidence-handoff.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/075-dude-development-base-release.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/075-terminal-work-manual-resolution.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/076-duplicate-feature-number-prefixes.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/077-work-model-packet-capacity.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/078-dude-canvas-pack-sources.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/079-dude-canvas-local-artifacts.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/080-dude-canvas-pack-documentation.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/081-animation-short-video-pack.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/082-targeted-pack-acquisition.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/083-one-step-pack-actions.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/084-upstream-packs-in-checkout.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/085-dude-canvas-app-theme.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/085-retire-backlog-report.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/086-work-driver.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/087-dude-canvas-routing-map.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/088-multi-feature-ship.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/089-dude-canvas-redesign.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/089-feature-number-reservations.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/089-github-login-pack-reads.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/090-agent-coordination-announcements.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/090-work-driver-learning-review.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/091-cross-machine-feature-reservations.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/092-nonblocking-agent-conversations.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/093-durable-agent-supervision.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/094-epic-continuity.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/094-terminal-work-fresh-admission.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/095-trusted-agent-pairing.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/096-configurable-pack-catalog.md",
+    "role": "discovery"
+   },
+   {
+    "kind": "file",
+    "label": "Idea",
+    "path": ".dude/ideas/097-raise-node-minimum.md",
+    "role": "identity"
+   },
+   {
+    "kind": "file",
+    "label": "Specification",
+    "path": ".dude/specs/097-raise-node-minimum/spec.md",
+    "role": "definition"
+   },
+   {
+    "kind": "tracked",
+    "label": "Optional tracker absence",
+    "role": "authority-check"
+   },
+   {
+    "kind": "file",
+    "label": "Tasks",
+    "path": ".dude/specs/097-raise-node-minimum/tasks.md",
+    "role": "authority"
+   }
+  ]
+ }
+}

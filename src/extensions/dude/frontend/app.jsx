@@ -1,37 +1,41 @@
 import React, { StrictMode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  AriaLiveAnnouncer, Button, createTableColumn, DataGrid, DataGridBody, DataGridCell, DataGridHeader,
-  DataGridHeaderCell, DataGridRow, Dropdown, Field, FluentProvider, Input, List, ListItem, Option,
-  ProgressBar, Spinner, Tab, TabList, TableCellLayout, Text, Toolbar, ToolbarButton,
-} from '@fluentui/react-components';
-import {
-  AddRegular, ArrowClockwiseRegular, ArrowLeftRegular, CheckmarkRegular, CircleRegular,
-  CommentRegular, DismissRegular, GridRegular, NavigationRegular, RecordRegular, SearchRegular, SettingsRegular, WarningRegular,
-} from '@fluentui/react-icons';
-import { mergeClasses, useCanvasStyles } from './styles.js';
+  ArrowLeft, BookOpen, ChevronDown, Inbox, LayoutGrid, Menu, NotebookText, PanelLeft, PanelRight, Plus, Puzzle, RefreshCw, Search,
+  Settings as SettingsIcon, Users, X,
+} from 'lucide-react';
+import { Button } from './components/ui/button.jsx';
+import { Input } from './components/ui/input.jsx';
+import { LiveAnnouncerProvider } from './components/ui/live-announcer.jsx';
+import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from './components/ui/popover.jsx';
+import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs.jsx';
+import { Toolbar, ToolbarButton } from './components/ui/toolbar.jsx';
+import { cn } from './lib/utils.js';
 import { useCanvasTheme } from './theme.js';
-import { currentRequests, matchesRequestScope, NeedsYou, NewIdea, Notice, previewEligibility } from './needs-you.jsx';
+import { currentRequests, matchesRequestScope, NeedsYou, NewIdea, Notice } from './needs-you.jsx';
 import { loadReviewEngine, ReviewHistory, ReviewWorkspace } from './review.jsx';
-import { importPermission, requestKey, useCanvasData } from './use-canvas-data.js';
-import { Settings } from './settings.jsx';
+import { CATALOG_KINDS, importPermission, requestKey, useCanvasData } from './use-canvas-data.js';
+import { AppearanceLivePreview, Settings } from './settings.jsx';
 import { catalogCoverageText } from './pack-sources.jsx';
 import { githubSessionSaid } from './accounts.jsx';
 import { aboutFooter } from './about.jsx';
 import { Handoff, NeedsUpdates, UpdateDialog } from './bundle-upgrade.jsx';
+import { DEFAULT_WORKBENCH, rowsFor, Workbench } from './workbench.jsx';
+import { DEFAULT_ITEM_VIEW, FeatureDetails, FeatureView } from './feature-view.jsx';
+import { AUTHORITY, DiagramDefs, LANE, linkIndex, plural, When } from './diagrams.jsx';
+import { CatalogPane, catalogName, readText, TeamCatalog } from './team-catalog.jsx';
 
-const TABS = [['overview', 'Overview'], ['context', 'Now'], ['needs', 'Needs you'], ['new', 'New idea'], ['settings', 'Settings']];
-const TAB_ICONS = { overview: GridRegular, context: RecordRegular, needs: CommentRegular, new: AddRegular, settings: SettingsRegular };
-const SCOPES = [['open', 'Open'], ['closed', 'Closed'], ['all', 'All']];
-const GROUPS = {
-  active: 'In progress', blocked: 'Blocked', next: 'Next by recorded dependencies',
-  'awaiting-definition': 'Awaiting definition', 'defined-awaiting-work': 'Defined',
-  'prioritized-later': 'Recorded for later', completed: 'Completed',
-};
-const DEFAULT_FINDER = { query: '', scope: 'open' };
-const TASK_STATES = { todo: 'Pending', 'in-progress': 'In progress', blocked: 'Blocked', done: 'Done' };
-const TASK_FILTERS = [['all', 'All', 'total'], ['todo', 'Pending', 'open'],
-  ['in-progress', 'In progress', 'inProgress'], ['blocked', 'Blocked', 'blocked'], ['done', 'Done', 'done']];
+// The shipped view keys stay (overview is Workbench, context the selected work
+// item, needs the Inbox, new the capture), so every existing focus and return
+// rule keeps working; 089 adds the read-only Team & knowledge views.
+const VIEWS = ['overview', 'context', 'needs', 'new', 'specialists', 'skills', 'memory', 'settings'];
+const TITLES = { overview: 'Workbench', context: 'Work item', needs: 'Inbox', new: 'New work', specialists: 'Specialists',
+  skills: 'Skills', packs: 'Packs', memory: 'Memory', settings: 'Settings' };
+// Views whose own content carries the page heading (Inbox's is for assistive technology only, under the
+// top bar's visible word); the top bar's h1 names every other view.
+const OWN_HEADING = new Set(['context', 'needs']);
+const CATALOG_VIEWS = new Set(CATALOG_KINDS);
+const DOCKED = '(min-width: 1080px)';
 
 function contextTitle(context) { return context.title || 'Title unavailable'; }
 // The Packs footer names the project agent and skill read only while that read
@@ -52,24 +56,6 @@ function scopeTitle(scope, rows) {
   const context = rows.find(row => matchesRequestScope(row.context, scope))?.context;
   return context?.title ? `${captureNumber(context)} · ${context.title}` : null;
 }
-function progressText(row) {
-  return row.tasks ? `${row.tasks.done} of ${row.tasks.total} tasks` : 'Progress not established';
-}
-function rowsFor(data) {
-  const contexts = data.index?.contexts || data.projection?.contexts || [];
-  const items = !data.issues.index && data.index
-    ? new Map(data.index.items.map(item => [item.ideaPath, item])) : new Map();
-  return contexts.map(context => {
-    const candidate = items.get(context.ideaPath);
-    const item = sameContext(context, candidate) && candidate.availability.state === 'current' ? candidate : null;
-    return { context, ideaPath: context.ideaPath, number: captureNumber(context), title: contextTitle(context), group: item?.group,
-      status: context.status === 'resolved' ? 'Resolved idea' : item ? GROUPS[item.group] || 'Status unavailable' : 'Work status unavailable',
-      open: item?.group ? item.group !== 'completed' : null,
-      tasks: item?.taskCounts || null, reason: candidate?.availability.reason,
-      lane: item?.lane, sources: item?.sources || [] };
-  }).sort((a, b) => (a.number ? Number(a.number) : Infinity) - (b.number ? Number(b.number) : Infinity)
-    || a.ideaPath.localeCompare(b.ideaPath));
-}
 function currentOrientation(data, context) {
   const projection = data.projection;
   if (!sameContext(projection?.selected, context) || !projection.complete || data.selecting
@@ -87,597 +73,268 @@ function currentOrientation(data, context) {
     .some(key => row.taskCounts[key] !== projection.tasks[key])) return null;
   return projection;
 }
-function instruction(projection) {
-  return nextTaskDetail(projection)?.instruction.text || null;
-}
-function nextTaskDetail(projection) {
-  const source = projection?.next?.source;
-  return projection?.taskDetails?.coverage.state === 'available'
-    ? projection.taskDetails.items.find(task => source?.kind === 'file'
-      ? task.taskKey === source.taskKey && task.source.path === source.path
-      : source?.kind === 'tracked' && task.issueId === source.issueId) : null;
-}
-function taskReadiness(task) {
-  if (task.readiness.state === 'ready') return task.readiness.basis === 'recorded-deps'
-    ? 'Ready by recorded task dependencies' : 'Ready in the captured Beads ready result';
-  if (task.readiness.state === 'waiting') return 'Waiting on dependencies';
-  if (task.readiness.state === 'not-exposed') return 'Readiness not exposed by this source';
-  return null;
-}
-function InstructionExtras({ instruction }) {
-  const s = useCanvasStyles();
-  return Object.entries(instruction.extraText || {}).map(([field, text]) => <div className={s.tight} key={field}>
-    <Text weight="semibold">{field === 'acceptance_criteria' ? 'Acceptance criteria' : field === 'design' ? 'Design' : 'Notes'}</Text>
-    <p className={s.prose}>{text}</p>
-  </div>);
-}
-function TaskDetail({ task, items, dock, detailRef, id, onClose }) {
-  const s = useCanvasStyles();
-  return <section ref={detailRef} id={id} tabIndex={-1} data-task-detail={task.taskKey}
-    className={mergeClasses(s.taskDetail, dock && s.taskDetailDock)} aria-labelledby={`${id}-heading`}>
-    <div className={s.between}><h3 id={`${id}-heading`} className={s.taskLabel}>Task detail · read only</h3>
-      <Button appearance="subtle" size="small" onClick={onClose} aria-label="Close task detail">Close</Button></div>
-    <Text className={s.code}>{task.taskKey}{task.issueId ? ` · ${task.issueId}` : ''}</Text>
-    <p className={s.lead}>{task.title || 'Title not exposed by this source'}</p>
-    <div className={s.tight}><Text weight="semibold">Recorded status</Text>
-      <Text>{TASK_STATES[task.state]}{taskReadiness(task) ? ` · ${taskReadiness(task)}` : ''}</Text>
-      <Text className={s.eyebrow}>{task.state === 'in-progress'
-        ? 'In progress is recorded state, not evidence that an agent is working now.'
-        : task.state === 'done' ? 'Done is recorded state, not a verification or review result.'
-          : task.state === 'blocked' ? 'Explicitly blocked is separate from waiting on dependencies.'
-            : 'Dependency readiness is not Work admission or approval.'}</Text>
-    </div>
-    <div className={s.tight}><Text weight="semibold">Phase</Text>
-      <Text>{task.phase?.heading || (task.source.kind === 'tracked' ? 'Phase not exposed' : 'No phase recorded; grouped under Work')}</Text></div>
-    <div className={s.tight}><Text weight="semibold">Dependencies</Text>
-      {task.deps === null ? <Text className={s.eyebrow}>Dependency declarations: Not exposed by this source.</Text>
-        : !task.deps.length ? <Text className={s.eyebrow}>No dependencies are recorded in this declaration.</Text>
-          : <ul className={s.taskDependencies}>{task.deps.map(key => <li key={key}>
-            <Text className={s.code}>{key}</Text>
-            <Text className={s.eyebrow}>{TASK_STATES[items.find(item => item.taskKey === key)?.state]
-              || 'State not exposed by this source'}</Text>
-          </li>)}</ul>}
-    </div>
-    <div className={s.tight}><Text weight="semibold">Explicit blocker</Text>
-      <p className={s.prose}>{task.blockedBy || (task.state === 'blocked'
-        ? 'Blocked; no explicit reason is exposed by this source.' : 'No explicit blocker reason is exposed by this source.')}</p></div>
-    <div className={s.tight}><Text weight="semibold">Verification and review results</Text>
-      <Text>Not exposed by this source.</Text>
-      <Text className={s.eyebrow}>Acceptance wording, Done, feature Activity, and design-review history are not task results.
-        Any result written inside the unit remains attributed source text, not a verdict from this view.</Text></div>
-    <div className={s.tight}><Text weight="semibold">{task.instruction.coverage === 'full-unit' ? 'Recorded unit' : 'Only imported description available'}</Text>
-      <p className={s.taskSource} data-task-instruction={task.taskKey} tabIndex={dock ? 0 : undefined}
-        role={dock ? 'region' : undefined} aria-label={dock ? `Recorded instruction for ${task.taskKey}, scrollable` : undefined}>
-        {task.instruction.text}
-      </p>
-      <InstructionExtras instruction={task.instruction} />
-      <Text className={s.eyebrow}>{task.instruction.coverage === 'full-unit'
-        ? 'The complete canonical unit, including blank paragraphs and fenced examples, shown as inert source text.'
-        : 'The captured issue does not expose the original full task unit or its phase.'}</Text>
-      <Text className={s.code}>{task.source.path || task.source.command}</Text>
-      <Text className={s.code}>{task.source.contentIdentity}</Text>
-      <Text className={s.eyebrow}>Uses this selected feature’s complete read and source freshness.</Text>
-    </div>
-  </section>;
+/**
+ * The Inbox as the shell reports it: open, unread, and blocking requests, only while the live feed can
+ * confirm them. Read state is this tab's: a request is unread until opened or marked read.
+ */
+function inboxStats(data, read) {
+  const feed = data.needs;
+  const known = Boolean(feed && !data.issues.needs && feed.coverage.state !== 'unavailable');
+  const open = known ? feed.requests.filter(record => record.phase === 'pending') : [];
+  const blocking = open.filter(record => record.request.blocking).length;
+  const unread = open.filter(record => !read.has(requestKey(feed, record))).length;
+  const partial = known && feed.coverage.state !== 'current';
+  const name = !known ? "Inbox, can't confirm open requests"
+    : `Inbox, ${unread ? `${unread} unread of ` : ''}${plural(open.length, 'open request')}, ${blocking} blocking${partial ? ', others may be waiting' : ''}`;
+  const coverage = !known ? "Can't confirm" : partial ? `Can't confirm all: ${open.length} open known, others may be waiting`
+    : `Confirmed: ${open.length} open${unread ? ` · ${unread} unread` : ''}${blocking ? ` · ${blocking} blocking` : ''}`;
+  return { known, open: open.length, unread, blocking, partial, name, coverage };
 }
 
-function WorkName({ row }) {
-  const s = useCanvasStyles();
-  return <span className={s.workName}><Text className={s.workNumber} data-work-number>{row.number || 'No. unavailable'}</Text>
-    <span className={s.tight}><Text weight="semibold">{row.title}</Text>
-      <Text className={s.eyebrow}>{row.context.slug}</Text></span></span>;
+/**
+ * Find work (FR-004): one search across work records and the loaded
+ * specialists, skills, packs, and memory. It opens from its own button, never
+ * from a single-key shortcut (WCAG 2.1.4); arrow keys move through results and
+ * Enter opens the destination.
+ */
+function findResults(query, rows, data) {
+  const q = query.trim().toLocaleLowerCase();
+  const has = (...values) => values.some(value => typeof value === 'string' && value.toLocaleLowerCase().includes(q));
+  const work = (q ? rows.filter(row => has(row.number, row.title, row.context.slug, row.ideaPath, row.context.specPath))
+    : rows.filter(row => row.open !== false)).slice(0, q ? 8 : 12)
+    .map(row => ({ kind: 'work', key: row.ideaPath, prefix: row.number || 'Work', label: row.title, meta: row.stage || 'Stage unavailable', row }));
+  if (!q) return work;
+  const pick = (items, kind, prefix, label, fields, meta) => (items ?? []).filter(item => has(...fields(item))).slice(0, 3)
+    .map(item => ({ kind, key: item.key ?? `pack:${item.name}`, prefix, label: label(item), meta: meta(item) }));
+  const { specialists, skills, memory } = data.catalog;
+  return [...work,
+    ...pick(specialists?.items, 'specialists', 'Specialist', catalogName,
+      item => [item.name, readText(item.declaredName), readText(item.description)], item => item.tier || 'Specialist'),
+    ...pick(skills?.items, 'skills', 'Skill', item => item.name,
+      item => [item.name, readText(item.declaredName), readText(item.description)], item => item.tier || 'Skill'),
+    ...pick(data.packs?.items, 'packs', 'Pack', item => item.name, item => [item.name, item.description],
+      item => (item.installed ? 'Installed' : 'Available')),
+    ...pick(memory?.items, 'memory', 'Memory', item => item.fileName, item => [item.fileName, item.body?.text],
+      item => (typeof item.entryCount === 'number' ? plural(item.entryCount, 'entry', 'entries') : 'Memory')),
+  ];
 }
-function WorkProgress({ row }) {
-  const s = useCanvasStyles();
-  return <span className={s.progressCell}><Text>{progressText(row)}</Text>
-    {row.tasks?.total > 0 && row.tasks.done < row.tasks.total
-      && <ProgressBar value={row.tasks.done} max={row.tasks.total} aria-hidden="true" />}</span>;
-}
-const COLUMNS = [
-  createTableColumn({ columnId: 'name', renderHeaderCell: () => 'Name',
-    renderCell: row => <TableCellLayout><WorkName row={row} /></TableCellLayout> }),
-  createTableColumn({ columnId: 'status', renderHeaderCell: () => 'Status',
-    renderCell: row => <TableCellLayout>{row.status}</TableCellLayout> }),
-  createTableColumn({ columnId: 'progress', renderHeaderCell: () => 'Progress',
-    renderCell: row => <TableCellLayout><WorkProgress row={row} /></TableCellLayout> }),
-];
-
-function WorkFinder({ selection, row, browsing, finder, onFinder, onClear, search, onFocus, onSearch, onKeyDown, resultsId }) {
-  const s = useCanvasStyles();
-  return selection ? <div className={s.workingOn} role="group" aria-label={browsing ? 'Browsing' : 'Working on'}>
-    <div className={s.workingIdentity}>
-      <Text className={s.workingCaption}>{browsing ? 'Browsing' : 'Working on'}</Text>
-      <span className={s.workName}>
-        <Text className={mergeClasses(s.workNumber, s.workingNumber)}>{captureNumber(selection) || 'No. unavailable'}</Text>
-        <Text weight="semibold" className={s.workingTitle} title={row?.title || contextTitle(selection)}>
-          {row?.title || contextTitle(selection)}
-        </Text>
-        {!row && <Text className={s.eyebrow}>Source unavailable</Text>}
-      </span>
-    </div>
-    <Button appearance="subtle" size="small" onClick={onClear} aria-label="Clear work selection"
-      title="Clear the work lookup to an empty search and All records. Requests, drafts, and Review work are retained.">Clear</Button>
-  </div> : <div className={s.workControls}>
-    <Field className={s.searchField} label={{ children: 'Search work', className: s.visuallyHidden }}>
-      <Input ref={search} className={s.control} value={finder.query} contentBefore={<SearchRegular />}
-        type="search" placeholder="Number, title, slug, or path" autoComplete="off"
-        aria-controls={resultsId} onFocus={onFocus} onClick={onSearch} onKeyDown={onKeyDown}
-        onChange={(_, input) => { onFinder({ ...finder, query: input.value }); onSearch(); }} />
-    </Field>
-    <Field className={s.scopeField} label="Show" orientation="horizontal">
-      <Dropdown className={s.scopeSelect} inlinePopup value={SCOPES.find(([value]) => value === finder.scope)[1]}
-        selectedOptions={[finder.scope]} onOptionSelect={(_, input) => {
-          onFinder({ ...finder, scope: input.optionValue }); onSearch();
-        }}>
-        {SCOPES.map(([value, label]) => <Option key={value} value={value} text={label}>{label}</Option>)}
-      </Dropdown>
-    </Field>
-  </div>;
-}
-
-function WorkResults({ rows, selection, finder, scroll, position, onOpen, resultsRef, resultsId }) {
-  const s = useCanvasStyles(), id = useId();
-  const size = useRef(null), list = useRef(null);
-  const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 700px)').matches);
-  useLayoutEffect(() => {
-    const observer = new ResizeObserver(([entry]) => setCompact(entry.contentRect.width < 620));
-    observer.observe(size.current);
-    return () => observer.disconnect();
-  }, []);
-  const fallback = !selection && finder.scope !== 'all' && rows.some(row => row.open === null);
-  const scope = fallback ? 'all' : finder.scope;
-  const query = finder.query.trim().toLocaleLowerCase();
-  const visible = rows.filter(row => selection ? sameContext(row.context, selection)
-    : (scope === 'all' || row.open === (scope === 'open'))
-    && (!query || [row.number, row.context.title, row.context.slug, row.ideaPath, row.context.specPath]
-      .some(value => value?.toLocaleLowerCase().includes(query))));
-  useLayoutEffect(() => {
-    if (list.current) list.current.scrollTop = selection ? 0 : scroll.current;
-  }, [finder.scope, finder.query, selection, scroll, compact, visible.length]);
-  const columns = { name: s.columnName, status: s.columnStatus, progress: s.columnProgress };
-  const label = row => `${row.number || 'Number unavailable'}. ${row.title}. ${row.status}. ${progressText(row)}. ${row.ideaPath}`;
-  const resolved = rows.filter(row => row.open === false && row.context.status === 'resolved').length;
-  const completed = rows.filter(row => row.open === false && row.context.kind === 'feature').length;
-  return <section ref={size} className={s.workResults} aria-labelledby={id}>
-    <h2 id={id} className={s.visuallyHidden}>{selection ? 'Selected work' : 'Recorded work'}</h2>
-    {fallback && <Notice title="Showing all records while work status is incomplete">
-      Your {finder.scope === 'closed' ? 'Closed' : 'Open'} selection is retained. Unknown records are included so missing progress cannot hide work.
-    </Notice>}
-    <div className={s.workSummary}>
-      <Text className={s.eyebrow} role="status">{selection
-        ? visible.length ? `${visible.length} selected record` : 'Selected record unavailable'
-        : `${visible.length} of ${rows.length} recorded ideas and features · capture order, oldest first`}</Text>
-      {!selection && !!(resolved || completed) && <Text className={s.eyebrow}>Closed records include {completed} completed features and {resolved} resolved ideas.
-        Resolved ideas were not necessarily implemented.</Text>}
-      <Text className={s.eyebrow}>{selection ? 'Open this row, or focus it and press Enter, to return to Now for this record.'
-        : 'Choose a row, or focus it and press Enter, to open that exact record in Now.'}</Text>
-    </div>
-    <div ref={node => { list.current = node; if (resultsRef) resultsRef.current = node; }}
-      id={resultsId} className={s.workScroll} data-work-scroll
-      onFocusCapture={event => {
-        if (!selection) {
-          const path = event.target.closest('[data-work-path]')?.getAttribute('data-work-path');
-          if (path) position.current = visible.find(row => row.ideaPath === path)?.context || null;
-        }
-      }}
-      onScroll={event => { if (!selection) scroll.current = event.currentTarget.scrollTop; }}>
-      {!visible.length && selection ? <div className={s.empty}>
-        <h2 className={s.subheading}>{captureNumber(selection)} {contextTitle(selection)}</h2>
-        <Text className={s.code}>{selection.ideaPath}{selection.specPath ? `\n${selection.specPath}` : ''}</Text>
-        <Notice intent="warning" title="The selected source is unavailable">
-          Its exact identity is retained. No other record has been selected. Clear returns to discovery without closing or deleting work.
-        </Notice>
-      </div> : !visible.length ? <div className={s.empty}><Text weight="semibold">No matching work</Text>
-        <Text>Change the search or Show selection. Nothing has been removed.</Text></div>
-        : compact ? <List navigationMode="items" aria-label="Recorded work">
-          {visible.map(row => <ListItem key={row.ideaPath} className={mergeClasses(s.workItem, selection && s.workSelected)} data-work-path={row.ideaPath}
-            aria-label={label(row)} aria-current={selection ? 'true' : undefined} onAction={() => onOpen(row.context)}>
-            <span className={s.workItemText}><WorkName row={row} />
-              <Text className={s.eyebrow}>{row.status} · {progressText(row)}</Text></span>
-          </ListItem>)}
-        </List> : <DataGrid items={visible} columns={COLUMNS} getRowId={row => row.ideaPath}
-          focusMode="composite" aria-label="Recorded work">
-          <DataGridHeader className={s.workHeader}><DataGridRow>
-            {({ columnId, renderHeaderCell }) => <DataGridHeaderCell focusMode="none"
-              className={mergeClasses(s.workCell, columns[columnId])}>{renderHeaderCell()}</DataGridHeaderCell>}
-          </DataGridRow></DataGridHeader>
-          <DataGridBody>{({ item, rowId }) => <DataGridRow key={rowId} className={mergeClasses(s.workRow, selection && s.workSelected)}
-            data-work-path={item.ideaPath} aria-label={label(item)} aria-current={selection ? 'true' : undefined}
-            onClick={() => onOpen(item.context)}
-            onKeyDown={event => {
-              if (event.key !== 'Enter' || event.target !== event.currentTarget) return;
-              event.preventDefault(); onOpen(item.context);
-            }}>
-            {({ columnId, renderCell }) => <DataGridCell focusMode="none" className={mergeClasses(s.workCell, columns[columnId])}>
-              <div className={s.cellLayout}>{renderCell(item)}</div>
-            </DataGridCell>}
-          </DataGridRow>}</DataGridBody>
-        </DataGrid>}
-    </div>
-  </section>;
-}
-
-function ReviewEntry({ context, data, onReview }) {
-  const s = useCanvasStyles(), eligible = previewEligibility(context, data);
-  return eligible.records.length
-    ? <Button className={s.back} appearance="primary" icon={<CommentRegular />}
-      data-review-entry={eligible.records.length === 1 ? eligible.records[0].requestHandle : 'choices'}
-      onClick={() => onReview(eligible.records)}>Review design{eligible.records.length > 1 ? ' requests' : ''}</Button>
-    : <Text className={s.eyebrow}>{eligible.reason}</Text>;
-}
-
-function Overview({ data, rows, selection, finder, scroll, position, onOpen, onNew, resultsRef, resultsId, finderControl }) {
-  const s = useCanvasStyles();
-  const inventory = data.index?.coverage.inventory || data.projection?.coverage.inventory;
-  const blank = data.index?.workspace === 'blank' && inventory?.state === 'current' && !rows.length;
-  return <div className={s.overview}>
-    <header className={s.overviewHeader}><div className={s.between}>
-      <h1 className={s.title} tabIndex={-1}>Overview</h1>
-      <Button icon={<AddRegular />} onClick={onNew}>New idea</Button>
-    </div><p className={s.overviewIntro}>{selection
-      ? 'Filtered to the work you are on. Use Clear in the work selector to find different work. Nothing is closed or discarded.'
-      : 'Nothing is selected. Numbers show capture chronology, not priority, dependencies, or execution order.'}</p>
-      {finderControl}</header>
-    {selection ? <WorkResults rows={rows} selection={selection} finder={finder} scroll={scroll} position={position}
-      onOpen={onOpen} resultsRef={resultsRef} resultsId={resultsId} />
-      : data.loading ? <Spinner label="Reading repository state" /> : blank ? <section className={s.empty}>
-      <h2 className={s.subheading}>Welcome to Dude</h2>
-      <p className={s.lead}>Describe what you want to make. The coordinator can capture it as a draft idea without a spec or task board.</p>
-      <Button className={s.back} appearance="primary" onClick={onNew}>Write a new idea</Button>
-    </section> : !rows.length ? <Notice intent="warning" title="Workspace inventory is unavailable">
-      This is not a confirmed blank workspace. No all-clear or missing-feature guess has been made.
-    </Notice> : <>
-      {(data.issues.index || inventory?.state !== 'current' || data.index?.coverage.work.state !== 'current')
-        && <Notice intent="warning" title="Some recorded work could not be confirmed">
-          {data.issues.index || 'Readable records remain available. Missing sources have no invented progress or closed-work status.'}
-        </Notice>}
-      <WorkResults rows={rows} finder={finder} scroll={scroll} position={position}
-        onOpen={onOpen} resultsRef={resultsRef} resultsId={resultsId} />
-    </>}
-  </div>;
-}
-
-function Context({ selection, data, rows, orientation, taskKey, taskFilter, onTask, onTaskFilter, onBack, onRequest, onReview, onHistory, onHistoryReady }) {
-  const s = useCanvasStyles(), id = useId();
-  const row = rows.find(row => sameContext(row.context, selection));
-  const context = row?.context;
-  const requests = currentRequests(context, data);
-  const [historyResult, setHistoryResult] = useState(null);
-  const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1080px)').matches);
-  const taskRows = useRef(new Map()), detail = useRef(null), focusDetail = useRef(false);
-  const items = orientation?.taskDetails?.coverage.state === 'available' ? orientation.taskDetails.items : null;
-  const inspected = items?.find(task => task.taskKey === taskKey && (taskFilter === 'all' || taskFilter === task.state));
-  const next = nextTaskDetail(orientation);
-  const groups = [];
-  for (const task of items || []) {
-    const heading = task.phase?.heading || (task.source.kind === 'tracked' ? 'Phase not exposed' : 'Work');
-    let group = groups.find(group => group.heading === heading);
-    if (!group) { group = { heading, tasks: [], counts: orientation.phases[task.phase?.order ?? 0] || orientation.tasks }; groups.push(group); }
-    group.tasks.push(task);
-  }
-  const openTask = key => { focusDetail.current = true; onTask(key); };
-  const closeTask = () => {
-    onTask(null);
-    taskRows.current.get(inspected.taskKey)?.focus({ preventScroll: true });
-  };
-  const inspector = inspected && <TaskDetail task={inspected} items={items} dock={wide}
-    detailRef={detail} id={`${id}-detail`} onClose={closeTask} />;
-  useEffect(() => {
-    const media = window.matchMedia('(min-width: 1080px)');
-    const change = () => {
-      focusDetail.current = Boolean(detail.current?.contains(document.activeElement));
-      setWide(media.matches);
-    };
-    media.addEventListener('change', change);
-    return () => media.removeEventListener('change', change);
-  }, []);
-  useLayoutEffect(() => {
-    if (focusDetail.current) {
-      focusDetail.current = false;
-      detail.current?.focus({ preventScroll: true });
-      detail.current?.scrollIntoView({ block: 'nearest' });
-    }
-  });
-  const canReadHistory = Boolean(context?.specPath && context.coverage.state !== 'unavailable');
-  const history = canReadHistory && sameContext(historyResult?.scope, context) ? historyResult : null;
-  useLayoutEffect(() => {
-    if (!canReadHistory || history) onHistoryReady();
-  }, [canReadHistory, history, onHistoryReady]);
-  useEffect(() => {
-    // Keep same-owner choices mounted while a background reread is pending.
-    if (!canReadHistory) { setHistoryResult(null); return; }
-    const controller = new AbortController();
-    const scope = { kind: 'feature', ideaPath: context.ideaPath, specPath: context.specPath };
-    data.readHistory(scope, null, controller.signal)
-      .then(value => { if (!controller.signal.aborted) setHistoryResult(value); })
-      .catch(error => { if (!controller.signal.aborted) setHistoryResult({ scope, error: error.message }); });
-    return () => controller.abort();
-  }, [context?.ideaPath, context?.specPath, canReadHistory, data.index?.readAt, data.readHistory]);
-  return <div className={s.contextView} data-history-loading={canReadHistory && !history ? '' : undefined}>
-    <Button className={s.back} icon={<ArrowLeftRegular />} onClick={onBack}>Back to Overview</Button>
-    {!selection ? <>
-      <h1 className={s.title} tabIndex={-1}>No record is selected</h1>
-      <p className={s.lead}>Use Search work in the command bar or choose a row in Overview to open its Now view.</p>
-    </> : !context ? <>
-      <h1 className={s.title} tabIndex={-1}>{captureNumber(selection)} {contextTitle(selection)}</h1>
-      <Text className={s.code}>{selection.ideaPath}</Text>
-      <Notice intent="warning" title="The selected source is unavailable">
-        Its exact identity is retained. No other record has been selected and no previous feature's instruction is shown here.
-      </Notice>
-    </> : <div className={s.contextGrid}>
-      <div className={s.contextMain}>
-        <header className={s.objectHeader}>
-          <div className={s.detailHeader}>
-            <Text className={s.eyebrow}>{context.kind === 'feature' ? 'Defined feature' : context.status === 'resolved' ? 'Resolved idea' : 'Draft idea'}</Text>
-            <h1 className={s.objectTitle} tabIndex={-1}><span className={s.workNumber}>{captureNumber(context)}</span>{' '}
-              <span>{contextTitle(context)}</span></h1>
-            <Text className={s.code}>{context.specPath || context.ideaPath}</Text>
-          </div>
-          <div className={s.tight}><Text weight="semibold">{orientation?.stage || 'Current work unavailable'}</Text>
-            {!!requests.length && <Button className={s.back} icon={<CommentRegular />}
-              data-request-entry={requests.length === 1 ? requests[0].requestHandle : 'choices'}
-              onClick={() => onRequest(context)}>
-              {requests.length === 1 ? 'Respond to request' : `Choose request (${requests.length})`}
-            </Button>}
-            <ReviewEntry context={context} data={data} onReview={onReview} /></div>
-        </header>
-        <section className={s.nextRegion} data-now-next aria-labelledby={`${id}-next`}>
-          <h2 id={`${id}-next`} className={s.subheading}>{orientation?.next ? 'Next step' : orientation ? 'No next step' : 'Next step unavailable'}</h2>
-          {data.selecting ? <Spinner label="Reading this exact context" /> : !orientation
-            ? <Notice title="Current instruction unavailable" intent="warning">
-              {data.issues.orientation || 'The selected read and work index could not be confirmed together, including source identities and task counts. Task progress and detail are withheld. Refresh to reread.'}
-            </Notice> : orientation.next ? <>
-              <p className={s.lead}>{orientation.next.description}</p>
-              {instruction(orientation) ? <div className={s.tight}>
-                <h3 className={s.taskLabel}>Current task instruction</h3>
-                <Text className={s.eyebrow}>{next.instruction.coverage === 'full-unit' ? 'Full canonical unit' : 'Only imported description available'}</Text>
-                <p className={s.instruction}>{instruction(orientation)}</p>
-                <InstructionExtras instruction={next.instruction} />
-                <Text className={s.code}>{next.taskKey} · {next.source.path || next.source.command}</Text>
-              </div> : <Text className={s.eyebrow}>Full instruction unavailable. {orientation.taskDetails?.coverage.reason}</Text>}
-            </> : <p className={s.prose}>{orientation.nextReason || 'No next execution step is established.'}</p>}
-          {orientation?.authority === 'definition' && items?.length > 0 && <Text className={s.eyebrow}>
-            Planned task definitions; execution has not started. Readiness by recorded dependencies is not Work admission or approval.
-          </Text>}
-        </section>
-        {!!orientation?.blockers.length && <section className={s.contextSection}><h2 className={s.subheading}>Recorded blockers</h2>
-          {orientation.blockers.map((blocker, index) => <div className={s.tight} key={index}>
-            <p className={s.prose}>{blocker.reason}</p>
-            <Text className={s.code}>{blocker.source.path || 'Tracked board'} · {blocker.source.taskKey || blocker.source.issueId}</Text>
-          </div>)}
-          <Text className={s.eyebrow}>These are recorded work blockers. Only a current owner-qualified request belongs in Needs you.</Text>
-        </section>}
-        <section className={s.contextSection} aria-labelledby={`${id}-lifecycle`}>
-          <h2 id={`${id}-lifecycle`} className={s.subheading}>Lifecycle and progress</h2>
-          <div className={s.between}><Text>{orientation?.stage || 'Stage unavailable'}</Text>
-            <Text>{progressText({ tasks: orientation?.tasks })}</Text></div>
-          {orientation?.tasks?.total > 0 && <ProgressBar value={orientation.tasks.done} max={orientation.tasks.total}
-            aria-label={`${orientation.tasks.done} of ${orientation.tasks.total} recorded tasks done`} />}
-          {orientation?.tasks && <Text className={s.eyebrow}>{orientation.tasks.open} pending · {orientation.tasks.inProgress} in progress
-            {' · '}{orientation.tasks.blocked} blocked · {orientation.tasks.done} done</Text>}
-          <Text className={s.eyebrow}>{orientation?.authority === 'tracked' ? 'Recorded in the authoritative tracked board.'
-            : orientation?.authority === 'lightweight' ? 'Recorded canonical task work.' : 'Definition and captured intent.'}
-            {' '}Recorded lifecycle and task states do not establish live-agent activity or task verification results.</Text>
-          {context.status === 'resolved' && <Text className={s.prose}>This idea is resolved in the source. Resolution does not mean it was implemented.</Text>}
-          {orientation?.tasks?.total > 0 && orientation.tasks.done === orientation.tasks.total
-            && <Text>All recorded tasks are complete in the authoritative lane. No further task is invented.</Text>}
-          {orientation?.tasks && !items && <Text className={s.eyebrow}>Source totals only; task detail cannot enumerate these totals.</Text>}
-        </section>
-        <section className={s.contextSection} aria-labelledby={`${id}-tasks`}>
-          <div className={s.between}><h2 id={`${id}-tasks`} className={s.subheading}>Tasks</h2><Text className={s.eyebrow}>Read only</Text></div>
-          {items ? <>
-            <div className={s.taskFilters} role="group" aria-label="Filter tasks by recorded status">
-              {TASK_FILTERS.map(([value, label, count]) => <Button key={value} size="small"
-                appearance={taskFilter === value ? 'primary' : 'secondary'} aria-pressed={taskFilter === value}
-                data-task-filter={value} onClick={event => {
-                  event.currentTarget.focus({ preventScroll: true }); onTaskFilter(value);
-                }}>{label} <span className={s.taskCount}>{orientation.tasks[count]}</span></Button>)}
-            </div>
-            <Text className={s.eyebrow}>Recorded states, not live-agent activity. Filters affect only task rows; phase totals and Next stay unchanged.</Text>
-            {!items.length && <Text>No canonical tasks are recorded in this source.</Text>}
-            {groups.map(group => {
-              const visible = group.tasks.filter(task => taskFilter === 'all' || task.state === taskFilter);
-              return <section className={s.taskPhase} key={group.heading} aria-label={group.heading} data-task-phase={group.heading}>
-                <div className={s.between}><h3 className={s.taskLabel}>{group.heading}</h3>
-                  <Text className={s.eyebrow}>{group.counts.done} of {group.counts.total} tasks complete</Text></div>
-                {!visible.length ? <p className={s.taskEmpty}>No {TASK_STATES[taskFilter]?.toLowerCase()} tasks in this phase.</p>
-                  : <ul className={s.taskRows}>{visible.map(task => {
-                    const selected = inspected?.taskKey === task.taskKey;
-                    const Icon = task.state === 'done' ? CheckmarkRegular : task.state === 'blocked' ? WarningRegular
-                      : task.state === 'in-progress' ? RecordRegular : CircleRegular;
-                    return <li key={task.taskKey}><Button appearance="transparent" ref={node => {
-                      if (node) taskRows.current.set(task.taskKey, node); else taskRows.current.delete(task.taskKey);
-                    }} className={mergeClasses(s.taskRow, task.state === 'in-progress' && s.taskDoing,
-                      task.state === 'blocked' && s.taskBlocked, selected && s.taskInspected)}
-                      data-task-key={task.taskKey} aria-expanded={selected} aria-controls={selected ? `${id}-detail` : undefined}
-                      aria-label={`${task.taskKey}. ${task.title}. ${TASK_STATES[task.state]}. Inspect read-only task`}
-                      onClick={() => openTask(task.taskKey)}>
-                      <span className={s.taskMark}><Icon /></span>
-                      <span className={s.tight}><Text className={s.taskTitle}>{task.title || 'Title not exposed by this source'}</Text>
-                        <span className={s.row}><Text weight="semibold">{TASK_STATES[task.state]}</Text>
-                          <Text className={s.code}>{task.taskKey}</Text>{selected && <Text className={s.taskChip}>Inspecting</Text>}</span>
-                        {taskReadiness(task) && <Text className={s.eyebrow}>{taskReadiness(task)}</Text>}
-                      </span>
-                    </Button>{!wide && selected && inspector}</li>;
-                  })}</ul>}
-              </section>;
-            })}
-          </> : <Text className={s.prose}>{orientation?.taskDetails?.coverage.reason || 'Task detail unavailable until the selected sources agree.'}</Text>}
-        </section>
-        <section className={s.contextSection} aria-labelledby={`${id}-activity`}>
-          <h2 id={`${id}-activity`} className={s.subheading}>Activity</h2>
-          {orientation?.activity?.recent.length ? orientation.activity.recent.map((event, index) => <div className={s.tight} key={index}>
-            <Text className={s.eyebrow}>{event.date}</Text><p className={s.prose}>{event.text}</p>
-          </div>) : <Text className={s.eyebrow}>No dated feature activity is exposed by this read.</Text>}
-          <Text className={s.eyebrow}>Feature activity is separate from task verification and review results.</Text>
-        </section>
+function FindWork({ open, onOpenChange, rows, data, selection, onPick, onClear }) {
+  const id = useId(), inputRef = useRef(null);
+  const [query, setQuery] = useState(''), [active, setActive] = useState(0), [returnFocus, setReturnFocus] = useState(true);
+  useEffect(() => { if (open) setReturnFocus(true); }, [open]);
+  const results = findResults(query, rows, data);
+  const at = Math.min(active, Math.max(0, results.length - 1));
+  const row = selection && rows.find(row => sameContext(row.context, selection));
+  const working = selection ? `${captureNumber(selection)} ${row?.title || contextTitle(selection)}` : null;
+  const unread = CATALOG_KINDS.filter(kind => !data.catalog[kind]);
+  const choose = result => { setReturnFocus(false); setQuery(''); setActive(0); onPick(result); };
+  return <Popover open={open} modal="trap-focus" onOpenChange={nextOpen => {
+    if (nextOpen) setReturnFocus(true);
+    onOpenChange(nextOpen);
+  }}>
+    <PopoverTrigger render={<ToolbarButton className="dude-top-button" aria-haspopup="dialog"
+      aria-label={working ? `Find work, working on ${working}` : 'Find work'} />}>
+      <Search data-icon="inline-start" aria-hidden="true" />
+      <span className="dude-find-label">{working ?? 'Find work'}</span>
+    </PopoverTrigger>
+    <PopoverContent side="bottom" align="end" initialFocus={inputRef}
+      finalFocus={returnFocus}
+      aria-label="Find work"
+      className="dude-finder flex flex-col gap-2 w-[min(440px,calc(100vw-16px))] p-2">
+      <div className="flex items-start justify-between gap-2 min-w-0">
+        <span className="dude-eyebrow min-w-0 flex-1">{working ? <>Working on <b>{working}</b></> : 'Browsing all work. Pick a work item or catalog entry to open it.'}</span>
+        <PopoverClose render={<Button variant="subtle" size="icon-xs" aria-label="Close Find work" title="Close Find work" />}>
+          <X aria-hidden="true" />
+        </PopoverClose>
       </div>
-      <aside className={s.contextDock} aria-label="Selected work properties and evidence">
-        {wide && inspector}
-        <details className={s.propertySection} open><summary>Selected record</summary>
-          <div className={s.tight}><Text>{captureNumber(context)} · {contextTitle(context)}</Text>
-            <Text>{orientation?.stage || 'Stage unavailable'} · {progressText({ tasks: orientation?.tasks })}</Text>
-            <Text className={s.code}>{context.ideaPath}{context.specPath ? `\n${context.specPath}` : ''}</Text>
-            <Text className={s.eyebrow}>Open questions: {orientation?.unansweredQuestions ?? 'Not exposed'}. These are not current requests.</Text>
-          </div>
-        </details>
-        <details className={s.propertySection} open><summary>{context.status === 'draft' ? 'What you wanted to do' : 'Captured intent'}</summary>
-          <p className={s.prose}>{context.intent?.text || 'The captured intent could not be read.'}</p>
-          {context.intent?.truncated && <Text className={s.eyebrow}>Excerpt only. The exact idea ledger holds the original.</Text>}
-        </details>
-        {!!context.dispositions.length && <details className={s.propertySection}><summary>Recorded owner dispositions</summary>
-          <div className={s.stack}>{context.dispositions.map((disposition, index) => <div className={s.scope} key={index}>
-            <Text weight="semibold">{disposition.source.section}</Text><p className={s.prose}>{disposition.text}</p>
-            <Text className={s.code}>{disposition.source.path}</Text>
-            <Text className={s.eyebrow}>Attributed source text, not an inferred current request.{disposition.truncated ? ' Excerpt only.' : ''}</Text>
-          </div>)}</div>
-        </details>}
-        <details className={s.propertySection}><summary>Sources and freshness</summary>
-          <div className={s.stack}>{orientation?.sources.filter(source => source.role !== 'discovery').map((source, index) => <div className={s.tight} key={index}>
-            <Text weight="semibold">{source.label}</Text><Text className={s.code}>{source.path || source.command || source.paths?.join('\n')}</Text>
-            <Text className={s.code}>{source.contentIdentity}</Text>
-          </div>)}
-            <Text className={s.eyebrow}>{orientation ? `Selected read: ${orientation.readAt}` : 'No agreeing selected read.'}</Text>
-            <Text className={s.eyebrow}>Source freshness: {data.selecting ? 'reading selected work' : data.freshness?.state || 'unavailable'}</Text>
-          </div>
-        </details>
-        {history?.error && <Notice intent="warning" title="Review history unavailable">{history.error}</Notice>}
-        {history?.coverage?.state === 'partial' && <Notice intent="warning" title="Review history is partial">{history.coverage.reason}</Notice>}
-        {!!history?.items?.length && <details className={s.propertySection} open><summary>Review history</summary>
-          <div className={s.stack}>{history.items.map(item => <Button className={s.requestOption} key={item.submissionId}
-            data-history-entry={item.submissionId}
-            onClick={() => onHistory(history.scope, item.submissionId)}>
-            <span className={s.tight}><Text>Open sealed feedback · {item.submissionId}</Text>
-              <Text className={s.code}>{item.preview.artifact.revision}</Text></span>
-          </Button>)}</div>
-        </details>}
-      </aside>
-    </div>}
+      <Input ref={inputRef} type="search" role="combobox" aria-expanded="true" aria-controls={`${id}-list`} aria-autocomplete="list"
+        aria-activedescendant={results.length ? `${id}-${at}` : undefined} aria-label="Find work, specialists, skills, packs, or memory"
+        placeholder="Number, title, or catalog name" autoComplete="off" value={query}
+        onChange={event => { setQuery(event.target.value); setActive(0); }}
+        onKeyDown={event => {
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            setActive(Math.max(0, Math.min(results.length - 1, at + (event.key === 'ArrowDown' ? 1 : -1))));
+          } else if (event.key === 'Enter' && results[at]) { event.preventDefault(); choose(results[at]); }
+        }} />
+      <ul id={`${id}-list`} role="listbox" aria-label="Matching work and catalogs" className="dude-finder-list">
+        {results.map((result, index) => <li key={`${result.kind}:${result.key}`} id={`${id}-${index}`} role="option"
+          aria-selected={index === at} className="dude-finder-option" onMouseMove={() => setActive(index)} onClick={() => choose(result)}>
+          <span><span className="dude-finder-kind">{result.prefix}</span>{result.label}</span>
+          <span className="dude-eyebrow">{result.meta}</span>
+        </li>)}
+        {!results.length && <li role="presentation" className="dude-eyebrow">No matches.</li>}
+      </ul>
+      {query.trim() && unread.length > 0 && <span className="dude-eyebrow">
+        {unread.some(kind => data.catalog.loading[kind]) ? 'Reading catalogs… ' : ''}Not searched yet: {unread.map(kind => TITLES[kind]).join(', ')}.
+      </span>}
+      {query.trim() && !data.packs && <span className="dude-eyebrow">Packs are searched once Settings &gt; Packs has read them.</span>}
+      <div className="flex flex-wrap items-center gap-2 min-w-0">
+        <Button disabled={!selection} onClick={() => { setReturnFocus(false); onClear(); }} aria-describedby={`${id}-clear`}>Clear selection</Button>
+        <span id={`${id}-clear`} className="dude-eyebrow">Returns to all work. Inbox answers, drafts, and Review markup stay.</span>
+      </div>
+    </PopoverContent>
+  </Popover>;
+}
+
+/** The left rail's destinations, in two collapsible sections with Settings pinned last (D1). */
+function Rail({ current, counts, collapsed, onToggle, onNavigate, onClose, drawer, width, onWidth }) {
+  const tab = ([key, label, Icon, count, extra = {}]) => <TabsTrigger key={key} value={key} id={`dude-tab-${key}`}
+    aria-current={current === key ? 'page' : undefined}
+    aria-controls={`dude-panel-${key === 'packs' ? 'settings' : key}`}
+    onClick={() => { if (current === key) onNavigate(key); }}
+    {...extra}>
+    <Icon aria-hidden="true" />
+    <span className="dude-nav-label">{label}</span>
+    {count}
+  </TabsTrigger>;
+  const list = (label, items, rest = {}) => <Tabs orientation="vertical" className="block w-full min-w-0"
+    value={items.some(([key]) => key === current) ? current : null}
+    onValueChange={value => value != null && onNavigate(value)}>
+    <TabsList variant="nav" activateOnFocus={false} aria-label={label} {...rest}>
+      {items.map(tab)}
+    </TabsList>
+  </Tabs>;
+  const section = (key, label, items) => {
+    const open = !collapsed.has(key);
+    return <section className="dude-nav-group" aria-labelledby={`dude-nav-${key}`}>
+      <Button id={`dude-nav-${key}`} variant="ghost" size="xs"
+        className="dude-nav-toggle justify-start min-h-[26px] min-w-6 px-2 text-muted-foreground font-semibold hover:text-foreground"
+        aria-expanded={open} aria-controls={`dude-nav-${key}-items`} onClick={() => onToggle(key)}>
+        {label}
+        <ChevronDown data-icon="inline-end" aria-hidden="true" />
+      </Button>
+      {list(label, items, { id: `dude-nav-${key}-items`, hidden: !open })}
+    </section>;
+  };
+  return <div className={cn('dude-rail', drawer && 'dude-rail-in-drawer')} style={width ? { width } : undefined}>
+    <div className="dude-rail-head"><span className="dude-brand">dude</span>
+      <Button variant="ghost" size="icon" onClick={onClose}
+        aria-label={drawer ? 'Close navigation' : 'Hide navigation'} title={drawer ? 'Close navigation' : 'Hide navigation'}>
+        {drawer ? <X aria-hidden="true" /> : <PanelLeft aria-hidden="true" />}
+      </Button></div>
+    <nav className="dude-rail-scroll" aria-label="Canvas">
+      {section('work', 'Work', [['overview', 'Workbench', LayoutGrid, counts.overview],
+        ['needs', 'Inbox', Inbox, counts.needs, { 'aria-label': counts.inboxName }],
+        ['new', 'New work', Plus]])}
+      {section('team', 'Team & knowledge', [['specialists', 'Specialists', Users, counts.specialists],
+        ['skills', 'Skills', BookOpen, counts.skills], ['packs', 'Packs', Puzzle],
+        ['memory', 'Memory', NotebookText, counts.memory]])}
+    </nav>
+    <div className="dude-rail-foot">{list('Settings', [['settings', 'Settings', SettingsIcon]])}</div>
+    {onWidth && <PaneSplitter label="Resize navigation pane" value={width} min={180} max={340} home={224} onChange={onWidth} />}
   </div>;
 }
 
-function ActivityRail({ tab, onNavigate, onExpand }) {
-  const s = useCanvasStyles(), id = useId();
-  const [expanded, setExpanded] = useState(false);
-  const [narrow, setNarrow] = useState(() => !window.matchMedia('(min-width: 720px)').matches);
-  const toggle = useRef(null), layer = useRef(null), pane = useRef(null), returnFocus = useRef(false);
-  const modal = narrow && expanded;
-  const dismiss = useCallback(destination => {
-    setExpanded(false);
-    if (destination) onNavigate(destination);
-    else returnFocus.current = true;
-  }, [onNavigate]);
-  useEffect(() => {
-    const media = window.matchMedia('(min-width: 720px)');
-    const change = () => {
-      if (expanded) dismiss();
-      setNarrow(!media.matches);
-    };
-    media.addEventListener('change', change);
-    return () => media.removeEventListener('change', change);
-  }, [expanded, dismiss]);
+/**
+ * A docked pane's width for this session (the window splitter pattern): drag the seam, or focus it and
+ * press Left or Right to move it 16px; Home restores the default. Below 1080px panes are drawers, not resized.
+ */
+function PaneSplitter({ label, value, min, max, home, end, onChange }) {
+  const [drag, setDrag] = useState(null);
+  const to = next => onChange(Math.min(max, Math.max(min, Math.round(next))));
+  const release = event => {
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    setDrag(current => (current && current.id !== event.pointerId ? current : null));
+  };
+  return <div role="separator" aria-orientation="vertical" tabIndex={0} aria-label={label} aria-valuenow={value}
+    aria-valuemin={min} aria-valuemax={max} data-dragging={Boolean(drag)} className={cn('dude-pane-splitter', end && 'dude-pane-splitter-end')}
+    onKeyDown={event => {
+      const step = { ArrowLeft: -16, ArrowRight: 16, Home: 0 }[event.key];
+      if (step === undefined) return;
+      event.preventDefault();
+      if (step) to(value + (end ? -step : step)); else onChange(home);
+    }}
+    onPointerDown={event => {
+      if (event.button !== 0 || !event.isPrimary) return;
+      event.preventDefault();
+      try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch {}
+      setDrag({ id: event.pointerId, x: event.clientX, start: value });
+    }}
+    onPointerMove={event => drag && drag.id === event.pointerId && to(drag.start + (end ? drag.x - event.clientX : event.clientX - drag.x))}
+    onPointerUp={release} onPointerCancel={release} onLostPointerCapture={release} />;
+}
+
+/**
+ * One modal side drawer below 1080px (D3, FR-002): a scrim, the panel as a
+ * labelled modal dialog, Escape and scrim dismissal, Tab kept inside, and
+ * everything else inert, including portaled overlays. The shell shows at most one.
+ */
+function ModalDrawer({ label, end = false, wide = false, onDismiss, children }) {
+  const layer = useRef(null), panel = useRef(null);
   useLayoutEffect(() => {
-    if (!modal) return;
-    // The narrow pane covers the whole workspace, including Fluent portals.
-    // Inert the siblings of its ancestor chain, not just the main work body.
     const previous = new Map();
-    const coverBackground = () => {
+    const cover = () => {
       for (let node = layer.current; node && node !== document.body; node = node.parentElement) {
         for (const sibling of node.parentElement.children) {
-          if (sibling !== node && !previous.has(sibling)) {
-            previous.set(sibling, sibling.inert);
-            sibling.inert = true;
-          }
+          if (sibling !== node && !previous.has(sibling)) { previous.set(sibling, sibling.inert); sibling.inert = true; }
         }
       }
     };
-    coverBackground();
-    const observer = new MutationObserver(coverBackground);
+    cover();
+    const observer = new MutationObserver(cover);
     observer.observe(document.body, { childList: true, subtree: true });
-    pane.current.querySelector('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+    // The current destination, else the pane's content, else its first button.
+    const shown = selector => [...panel.current.querySelectorAll(selector)].find(node => node.getClientRects().length);
+    (shown('[aria-current="page"]') ?? shown('[data-drawer-start]') ?? shown('button'))?.focus({ preventScroll: true });
     return () => {
       observer.disconnect();
       for (const [node, inert] of previous) node.inert = inert;
     };
-  }, [modal]);
-  useLayoutEffect(() => {
-    if (!expanded && returnFocus.current) {
-      returnFocus.current = false;
-      toggle.current?.focus({ preventScroll: true });
+  }, []);
+  return <div ref={layer} className="dude-modal-layer" onKeyDownCapture={event => {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onDismiss(); }
+    else if (event.key === 'Tab') {
+      const stops = [...panel.current.querySelectorAll('button:not(:disabled):not([tabindex="-1"]), [href], input:not(:disabled), summary, [tabindex="0"]')]
+        .filter(node => node.getClientRects().length && !node.closest('[inert]'));
+      event.preventDefault(); event.stopPropagation();
+      if (!stops.length) return;
+      const index = stops.indexOf(document.activeElement);
+      const next = index < 0 ? (event.shiftKey ? stops.length - 1 : 0)
+        : (index + (event.shiftKey ? -1 : 1) + stops.length) % stops.length;
+      stops[next].focus({ preventScroll: true });
     }
-  }, [expanded, narrow]);
-  const destination = ([value, label]) => {
-    const Icon = TAB_ICONS[value];
-    return <Tab key={value} value={value} id={`dude-tab-${value}`} icon={<Icon />}
-      className={mergeClasses(s.railTab, expanded && s.railTabExpanded)}
-      aria-label={label} title={label} aria-current={tab === value ? 'page' : undefined}
-      aria-controls={`dude-panel-${value}`}>
-      <span className={expanded ? s.railLabel : s.visuallyHidden}>{label}</span>
-    </Tab>;
-  };
-  return <nav className={mergeClasses(s.rail, expanded && !narrow && s.railExpanded)}
-    aria-label="Workspace navigation" data-navigation-pane>
-    <Button ref={toggle} className={s.railToggle} appearance="subtle" icon={<NavigationRegular />}
-      aria-label={expanded ? 'Collapse navigation pane' : 'Expand navigation pane'}
-      title={expanded ? 'Collapse navigation pane' : 'Expand navigation pane'}
-      aria-expanded={expanded} aria-controls={id} onClick={() => {
-        if (expanded) dismiss();
-        else { onExpand(); setExpanded(true); }
-      }} />
-    <div ref={layer} className={modal ? s.navLayer : s.railContents} onKeyDownCapture={event => {
-      if (!modal) return;
-      if (event.key === 'Escape') {
-        event.preventDefault(); event.stopPropagation(); dismiss();
-      } else if (event.key === 'Tab') {
-        const stops = [...pane.current.querySelectorAll('button:not(:disabled)')]
-          .filter(node => node.getClientRects().length);
-        const index = stops.indexOf(document.activeElement);
-        const next = (index + (event.shiftKey ? -1 : 1) + stops.length) % stops.length;
-        event.preventDefault(); event.stopPropagation(); stops[next]?.focus({ preventScroll: true });
-      }
-    }}>
-      {modal && <div className={s.navDimmer} data-navigation-dimmer aria-hidden="true" onClick={() => dismiss()} />}
-      <div ref={pane} id={id} className={modal ? s.navOverlay : s.railContents}
-        role={modal ? 'dialog' : undefined} aria-modal={modal ? true : undefined}
-        aria-label={modal ? 'Workspace navigation' : undefined} data-navigation-dialog={modal ? '' : undefined}>
-        {modal && <div className={s.navHeading}><Text weight="semibold">Navigation</Text>
-          <Button appearance="subtle" icon={<DismissRegular />} aria-label="Close navigation pane" onClick={() => dismiss()} />
-        </div>}
-        <TabList className={s.railList} aria-label="Workspace views" vertical
-          size="small" selectedValue={tab} selectTabOnFocus={false}
-          onTabSelect={(_, input) => modal ? dismiss(input.value) : onNavigate(input.value)}>
-          <div className={s.railDestinations}>{TABS.slice(0, -1).map(destination)}</div>
-          <div className={s.railFooter}>{destination(TABS.at(-1))}</div>
-        </TabList>
-      </div>
-    </div>
-  </nav>;
+  }}>
+    <div className="dude-modal-scrim" aria-hidden="true" onClick={onDismiss} />
+    <div ref={panel} role="dialog" aria-modal="true" aria-label={label}
+      className={cn('dude-modal-panel', end && 'dude-modal-end', wide && 'dude-modal-wide')}>{children}</div>
+  </div>;
 }
 
 function App() {
-  // The confirmed appearance choice and the host's tone live outside Settings'
+  // The confirmed appearance and the host's tone live outside Settings'
   // workspace-keyed lifetime; Review receives only the truthful host tone.
-  const s = useCanvasStyles(), { theme, hostTone } = useCanvasTheme();
+  const { hostTone, density } = useCanvasTheme();
   const [tab, setTab] = useState('overview'), [selection, setSelection] = useState(null);
-  const [selectedRequest, setSelectedRequest] = useState(null), [finder, setFinder] = useState(DEFAULT_FINDER);
+  const [selectedRequest, setSelectedRequest] = useState(null), [wb, setWb] = useState(DEFAULT_WORKBENCH);
   const [idea, setIdea] = useState(''), [drafts, setDrafts] = useState({});
   const [review, setReview] = useState(null), [reviewActive, setReviewActive] = useState(false);
   const [reviewed, setReviewed] = useState(null), [history, setHistory] = useState(null), [message, setMessage] = useState('');
-  const [finderOpen, setFinderOpen] = useState(false);
-  const [compactCommands, setCompactCommands] = useState(() => window.matchMedia('(max-width: 479px)').matches);
-  const [taskView, setTaskView] = useState({ scope: null, taskKey: null, filter: 'all' });
-  // Where "Back" from an open Needs you permission returns to: the exact import
+  // 089: each work item's open view, task view, status filter, selected task, and last direct action, kept per exact record.
+  const [itemViews, setItemViews] = useState({});
+  // 089 shell state: the docked layout from 1080px, the docked rail and context pane, the one modal drawer
+  // below 1080px, the collapsed rail sections, Find work, and a catalog entry Find work revealed.
+  const [docked, setDocked] = useState(() => window.matchMedia(DOCKED).matches);
+  const [navOpen, setNavOpen] = useState(true), [rightOpen, setRightOpen] = useState(true);
+  const [drawer, setDrawer] = useState(null), [collapsed, setCollapsed] = useState(() => new Set());
+  const [findOpen, setFindOpen] = useState(false), [reveal, setReveal] = useState(null);
+  // Docked pane widths for this session: the rail's (224px default) and the context pane's (null keeps the CSS width).
+  const [navWidth, setNavWidth] = useState(224), [rightWidth, setRightWidth] = useState(null);
+  // 089: which Inbox requests this tab has read (by exact request key), and Save memory update's note and last send per memory file.
+  const [readKeys, setReadKeys] = useState(() => new Set()), [memo, setMemo] = useState({});
+  // Where "Back" from an open Inbox permission returns to: the exact import
   // request's key and its Add/import status. While it is set, Settings stays
   // mounted, so its local state survives the round trip.
   const [settingsReturn, setSettingsReturn] = useState(null);
-  // Settings' local section is tab state, separate from rail navigation: it
-  // resets to Packs whenever Settings is left, not when Settings is reselected.
-  // The Packs view (Installed, Available, or Add/import) follows the same rule,
-  // here and not in Settings because the footer and the header's Reload name it.
-  const [settingsSection, setSettingsSection] = useState('packs');
+  // Settings' local section is shell state, separate from rail navigation: it
+  // resets to Appearance whenever Settings is left, not when Settings is
+  // reselected; the rail's Packs opens Packs. The Packs view (Installed,
+  // Available, or Add/import) follows the same rule, here and not in Settings
+  // because the status bar and the top bar's Reload packs name it.
+  const [settingsSection, setSettingsSection] = useState('appearance');
   const [packsSub, setPacksSub] = useState('installed');
   // 072: the one update dialog, opened by Review update or Update to <tag> with the control that opened it;
-  // About's installation read for the Settings footer; and Later's announcement in Needs you.
+  // About's installation read for the Settings status; and Later's announcement in Inbox.
   const [updateRequest, setUpdateRequest] = useState(null), [aboutRead, setAboutRead] = useState(null);
   const [laterSaid, setLaterSaid] = useState('');
   // 089: what happens to the session's GitHub sign-in, announced here, outside
@@ -685,7 +342,8 @@ function App() {
   // polite status, or an alert for an outcome that needs attention. It never moves focus.
   const [githubSaid, setGithubSaid] = useState({ status: '', alert: '' });
   const githubSeen = useRef({ view: null, acted: 0 }), githubTimer = useRef(null);
-  const needsPanel = useRef(null), updateRequests = useRef(0);
+  const needsPanel = useRef(null), updateRequests = useRef(0), titleRef = useRef(null), drawerReturn = useRef(null);
+  const paneBodyRef = useRef(null), focusPreview = useRef(false), requestRow = useRef(null), beforeNew = useRef('needs');
   const settingsActive = tab === 'settings' && !reviewActive && !history;
   const aboutActive = settingsActive && settingsSection === 'about';
   const appearanceActive = settingsActive && settingsSection === 'appearance';
@@ -694,8 +352,7 @@ function App() {
   const data = useCanvasData(selection, { packsActive: settingsActive || Boolean(settingsReturn) });
   const root = useRef(null), scroll = useRef(0), main = useRef(null), focusNext = useRef(null), opening = useRef(null);
   const reviewReturn = useRef(null), historyRead = useRef(null), latestData = useRef(data);
-  const search = useRef(null), selector = useRef(null), results = useRef(null), position = useRef(null);
-  const finderDismissed = useRef(false), focusResults = useRef(false), resultsId = useId();
+  const search = useRef(null), position = useRef(null), resultsId = useId();
   latestData.current = data;
   useEffect(() => {
     const seen = githubSeen.current;
@@ -708,34 +365,31 @@ function App() {
     githubTimer.current = setTimeout(() => setGithubSaid(said.alert ? { status: '', alert: said.text } : { status: said.text, alert: '' }), 30);
   }, [data.githubSession, data.githubActed]);
   useEffect(() => () => clearTimeout(githubTimer.current), []);
-  const rows = rowsFor(data);
-  const selectedRow = rows.find(row => sameContext(row.context, selection));
+  useEffect(() => {
+    const media = window.matchMedia(DOCKED);
+    const change = () => { setDocked(media.matches); setDrawer(null); };
+    media.addEventListener('change', change);
+    return () => media.removeEventListener('change', change);
+  }, []);
+  const rows = rowsFor(data), links = linkIndex(rows);
+  const rootChanged = root.current && data.rootKey && root.current !== data.rootKey;
+  const exactRow = rows.find(row => sameContext(row.context, selection));
+  const promotedMatches = !rootChanged && selection && selection.specPath === null && !exactRow
+    ? rows.filter(row => row.context.ideaPath === selection.ideaPath && row.context.specPath)
+    : [];
+  const promotedRow = promotedMatches.length === 1 ? promotedMatches[0] : null;
+  const promotedContext = promotedRow?.context ?? null;
+  const selectedRow = exactRow ?? promotedRow;
   const displayedRequest = tab === 'needs' && !reviewActive && !history
     ? data.needs?.requests.find(record => requestKey(data.needs, record) === selectedRequest) : null;
   const displayedScope = history?.record.scope || (reviewActive ? review?.record.request.scope : displayedRequest?.request.scope);
   const browsing = Boolean(selection && displayedScope && !matchesRequestScope(selection, displayedScope));
   const browsingLabel = browsing ? `${captureNumber(selection)} · ${selectedRow?.context.title
     || selection.title || selection.specPath || selection.ideaPath}` : null;
-  const taskScope = selection ? JSON.stringify([data.rootKey, selection.ideaPath, selection.specPath]) : null;
-  const rootChanged = root.current && data.rootKey && root.current !== data.rootKey;
-  const orientation = rootChanged ? null : currentOrientation(data, rows.find(row => sameContext(row.context, selection))?.context);
-  const taskItems = orientation?.taskDetails?.coverage.state === 'available' ? orientation.taskDetails.items : null;
-  const scopedTasks = taskView.scope === taskScope ? taskView : { scope: taskScope, taskKey: null, filter: 'all' };
-  const visibleTask = taskItems?.find(task => task.taskKey === scopedTasks.taskKey
-    && (scopedTasks.filter === 'all' || task.state === scopedTasks.filter));
-  // Resolve from this render's agreed read, not an effect-delayed task object.
-  // An unavailable read hides detail; a confirmed removal also forgets its key.
-  if (taskView.scope !== taskScope || (taskItems && scopedTasks.taskKey && !visibleTask)) {
-    setTaskView({ ...scopedTasks, taskKey: null });
-  }
-  const overviewActive = tab === 'overview' && !reviewActive && !history;
-  const popupOpen = !compactCommands && !selection && !overviewActive && finderOpen;
-  useEffect(() => {
-    const media = window.matchMedia('(max-width: 479px)');
-    const change = () => { setCompactCommands(media.matches); setFinderOpen(false); };
-    media.addEventListener('change', change);
-    return () => media.removeEventListener('change', change);
-  }, []);
+  const itemScope = selection ? JSON.stringify([data.rootKey, selection.ideaPath, selection.specPath]) : null;
+  const orientation = rootChanged ? null : currentOrientation(data, selectedRow?.context);
+  const itemView = { ...DEFAULT_ITEM_VIEW, ...itemViews[itemScope] };
+  const onItemView = patch => setItemViews(previous => ({ ...previous, [itemScope]: { ...previous[itemScope], ...patch } }));
   const cancelHistory = useCallback(() => {
     historyRead.current?.abort();
     historyRead.current = null;
@@ -744,17 +398,30 @@ function App() {
     if (root.current && data.rootKey && root.current !== data.rootKey) {
       cancelHistory();
       opening.current = null;
-      setTab('overview'); setSelection(null); setSelectedRequest(null); setFinder(DEFAULT_FINDER);
+      setTab('overview'); setSelection(null); setSelectedRequest(null); setWb(DEFAULT_WORKBENCH); setItemViews({});
       setIdea(''); setDrafts({}); setReview(null); setReviewActive(false); setReviewed(null); setHistory(null);
-      setMessage('');
+      setMessage(''); setReadKeys(new Set()); setMemo({});
       setSettingsReturn(null);
-      setSettingsSection('packs'); setPacksSub('installed');
+      setSettingsSection('appearance'); setPacksSub('installed');
       reviewReturn.current = null;
-      setFinderOpen(false); position.current = null; focusResults.current = false;
+      setFindOpen(false); setReveal(null); setDrawer(null); position.current = null;
       scroll.current = 0; focusNext.current = 'heading';
     }
     if (data.rootKey) root.current = data.rootKey;
   }, [data.rootKey, cancelHistory]);
+  useEffect(() => {
+    if (!promotedContext || !selection || selection.specPath !== null) return;
+    const oldScope = JSON.stringify([data.rootKey, selection.ideaPath, null]);
+    const nextScope = JSON.stringify([data.rootKey, promotedContext.ideaPath, promotedContext.specPath]);
+    if (position.current && sameContext(position.current, selection)) position.current = promotedContext;
+    setSelection({ ideaPath: promotedContext.ideaPath, specPath: promotedContext.specPath, title: promotedContext.title });
+    setItemViews(previous => {
+      if (!Object.hasOwn(previous, oldScope)) return previous;
+      const next = { ...previous, [nextScope]: previous[oldScope] };
+      delete next[oldScope];
+      return next;
+    });
+  }, [promotedContext, selection, data.rootKey]);
   useEffect(() => {
     const cancel = () => { opening.current = null; cancelHistory(); };
     window.addEventListener('pagehide', cancel);
@@ -763,6 +430,16 @@ function App() {
       window.removeEventListener('pagehide', cancel);
     };
   }, [cancelHistory]);
+  // Team & knowledge reads its catalog when its view opens, once; Refresh reads it again.
+  const catalogTab = CATALOG_VIEWS.has(tab) ? tab : null;
+  useEffect(() => {
+    const catalog = latestData.current.catalog;
+    if (catalogTab && !catalog[catalogTab] && !catalog.loading[catalogTab] && !catalog.errors[catalogTab]) {
+      void latestData.current.readCatalog([catalogTab]);
+    }
+  }, [catalogTab, data.rootKey]);
+  // The page heading: the view's own h1 where its content carries one, else the top bar's.
+  const pageHeading = panel => panel?.querySelector('h1') || titleRef.current;
   const rememberReturn = () => {
     const element = document.activeElement;
     return { tab, element, selector: element?.getAttribute('data-review-entry'),
@@ -780,7 +457,7 @@ function App() {
       : returning?.history ? `[data-history-entry="${CSS.escape(returning.history)}"]` : null;
     const node = usable(returning?.element) ? returning.element
       : selector ? [...document.querySelectorAll(selector)].find(usable) : null;
-    const heading = panel?.querySelector('h1');
+    const heading = returning?.fromReview ? panel?.querySelector('h1') : pageHeading(panel);
     // Context's history list is reread after remount. Wait only for that read;
     // a new focus or navigation intent owns the foreground instead.
     if (destination.waiting && document.activeElement !== destination.waiting) {
@@ -810,73 +487,94 @@ function App() {
     if (reviewActive) return;
     focusNext.current = null;
     const panel = main.current?.querySelector('[role="tabpanel"]:not([hidden])');
-    const node = destination === 'search' ? search.current : destination === 'idea' ? panel?.querySelector('textarea')
-      : destination === 'row' && selection ? panel?.querySelector(`[data-work-path="${CSS.escape(selection.ideaPath)}"]`) || panel?.querySelector('h1')
-        : destination === 'import-status' ? panel?.querySelector('[data-import-status]') || panel?.querySelector('h1')
-          : panel?.querySelector('h1');
+    const returnRow = selection || position.current;
+    const node = destination === 'search' ? search.current || pageHeading(panel) : destination === 'idea' ? panel?.querySelector('textarea')
+      : destination === 'row' && returnRow ? panel?.querySelector(`[data-work-path="${CSS.escape(returnRow.ideaPath)}"]`) || pageHeading(panel)
+        : destination === 'reveal' && reveal ? panel?.querySelector(`[data-catalog-item="${CSS.escape(reveal)}"]`) || pageHeading(panel)
+        : destination === 'request-row' ? panel?.querySelector(`[data-request-key="${CSS.escape(requestRow.current)}"]`) || pageHeading(panel)
+        : destination === 'import-status' ? panel?.querySelector('[data-import-status]') || pageHeading(panel)
+          : pageHeading(panel);
     if (node) {
       if (node.tagName === 'H1') node.tabIndex = -1;
       node.focus({ preventScroll: true });
       // The status can sit below the first screenful of a short panel.
       if (destination === 'import-status') node.scrollIntoView({ block: 'nearest' });
     }
-  }, [tab, selection, selectedRequest, reviewActive, history, restoreReturnFocus]);
+  }, [tab, selection, selectedRequest, reviewActive, history, restoreReturnFocus, reveal]);
+  // A drawer dismissed in place returns focus to the control that opened it.
+  useLayoutEffect(() => {
+    const trigger = drawerReturn.current;
+    if (drawer || !trigger) return;
+    drawerReturn.current = null;
+    if (trigger.isConnected && trigger.getClientRects().length && !trigger.closest('[inert]')) trigger.focus({ preventScroll: true });
+  }, [drawer]);
+  const openDrawer = (kind, trigger) => {
+    setFindOpen(false);
+    drawerReturn.current = trigger ?? document.activeElement;
+    setDrawer(kind);
+  };
+  const closeDrawer = () => setDrawer(null);
   const navigate = useCallback((destination, focus = destination === 'new' ? 'idea' : 'heading') => {
     cancelHistory();
     opening.current = null;
-    // Navigation releases the focused child, never its retained entry object.
-    focusResults.current = false;
     setSettingsReturn(null);
-    if (destination !== 'settings') { setSettingsSection('packs'); setPacksSub('installed'); }
-    setHistory(null); setReviewActive(false); setFinderOpen(false); setMessage(''); setLaterSaid('');
+    if (destination !== 'settings') { setSettingsSection('appearance'); setPacksSub('installed'); }
+    // Moving to another view closes its drawer; focus goes to the new view, not back to the trigger.
+    drawerReturn.current = null; setDrawer(null);
+    setHistory(null); setReviewActive(false); setFindOpen(false); setMessage(''); setLaterSaid('');
     focusNext.current = focus; setTab(destination);
   }, [cancelHistory]);
-  const closeFinder = useCallback(() => { focusResults.current = false; setFinderOpen(false); }, []);
-  const showFinder = () => {
-    cancelHistory(); opening.current = null; focusNext.current = null;
-    finderDismissed.current = false; setFinderOpen(true);
+  const railNavigate = value => {
+    if (value === 'packs') { navigate('settings'); setSettingsSection('packs'); setPacksSub('installed'); return; }
+    if (value === 'new') { newIdea(); return; }
+    setReveal(null);
+    if (value === 'settings' && tab === 'settings' && settingsSection === 'packs') setSettingsSection('appearance');
+    navigate(value, value === 'overview' && (selection || position.current) ? 'row' : undefined);
   };
-  const focusWorkResult = () => {
-    const nodes = [...(results.current?.querySelectorAll('[data-work-path]') || [])];
-    const node = nodes.find(node => node.getAttribute('data-work-path') === position.current?.ideaPath) || nodes[0];
-    if (node) { node.focus(); focusResults.current = false; }
-  };
-  useLayoutEffect(() => {
-    if (focusResults.current) focusWorkResult();
-  }, [popupOpen, rows.length]);
-  useEffect(() => {
-    if (!popupOpen) return;
-    const outside = event => { if (!selector.current?.contains(event.target)) closeFinder(); };
-    const escape = event => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      finderDismissed.current = true;
-      closeFinder(); search.current?.focus({ preventScroll: true });
-    };
-    document.addEventListener('pointerdown', outside);
-    selector.current?.addEventListener('keydown', escape);
-    const current = selector.current;
-    return () => {
-      document.removeEventListener('pointerdown', outside);
-      current?.removeEventListener('keydown', escape);
-    };
-  }, [popupOpen, closeFinder]);
   const openWork = context => {
     setSelection({ ideaPath: context.ideaPath, specPath: context.specPath, title: context.title });
+    position.current = context;
     navigate('context');
   };
+  const backToWorkbench = () => navigate('overview', 'row');
   const clearWork = () => {
-    setSelection(null); setFinder({ query: '', scope: 'all' });
-    setTaskView({ scope: null, taskKey: null, filter: 'all' });
-    scroll.current = 0; position.current = null; focusResults.current = false;
+    setSelection(null); setWb(previous => ({ ...previous, query: '', scope: 'all' }));
+    scroll.current = 0; position.current = null;
     navigate('overview', 'search');
   };
-  const newIdea = () => navigate('new', 'idea');
-  const selectRequest = key => {
-    setSelectedRequest(key);
-    navigate('needs');
+  // New work's Cancel returns to the view it was opened from.
+  const newIdea = () => {
+    if (tab !== 'new') beforeNew.current = tab;
+    navigate('new', 'idea');
   };
-  // An import permission opens in Needs you. Settings stays mounted and
+  // Back to the Inbox list from a message focuses that message's row.
+  const selectRequest = (key, row = null) => {
+    setSelectedRequest(key);
+    requestRow.current = row;
+    navigate('needs', row ? 'request-row' : undefined);
+  };
+  const markRead = useCallback((keys, value) => setReadKeys(previous => {
+    const next = new Set(previous);
+    for (const key of keys) { if (value) next.add(key); else next.delete(key); }
+    return next;
+  }), []);
+  const memoChange = (path, change) => setMemo(previous => ({ ...previous, [path]: { ...previous[path], ...change } }));
+  // A Find work result opens its destination: a work item, a catalog entry, or Settings > Packs.
+  const pickFound = result => {
+    setFindOpen(false);
+    if (result.kind === 'work') { openWork(result.row.context); return; }
+    if (result.kind === 'packs') { railNavigate('packs'); return; }
+    setReveal(result.key);
+    navigate(result.kind, 'reveal');
+  };
+  const changeFind = open => {
+    setFindOpen(open);
+    if (!open) return;
+    const catalog = latestData.current.catalog;
+    const unread = CATALOG_KINDS.filter(kind => !catalog[kind] && !catalog.loading[kind]);
+    if (unread.length) void latestData.current.readCatalog(unread);
+  };
+  // An import permission opens in Inbox. Settings stays mounted and
   // remembers that it was on Add/import. The other Settings state is cleared by
   // navigating away, so the view is set again after it.
   const openPermission = receipt => {
@@ -933,7 +631,7 @@ function App() {
       reviewReturn.current = returning;
       setSelectedRequest(key);
       setReview({ key, record, review: opened, module, restoreRequested: restore });
-      setReviewed(null); setHistory(null); setReviewActive(true);
+      setReviewed(null); setHistory(null); setDrawer(null); setFindOpen(false); setReviewActive(true);
     } catch (error) {
       // Recovery errors belong to the existing Review notice, not a new row
       // above the frame. The old engine stays mounted if opening fails.
@@ -977,6 +675,7 @@ function App() {
       const record = await data.readHistory(scope, submissionId, controller.signal);
       if (!current()) return;
       focusNext.current = null;
+      setDrawer(null);
       setHistory({ record, returning });
       setReviewActive(false);
     } catch (error) {
@@ -1009,17 +708,18 @@ function App() {
   // After an update starts writing, this Canvas is finished: once no dialog shows its outcome, only
   // the old-session page remains, with the words a reload gets from the server.
   const handoff = Boolean(data.updates && data.updates.gate !== 'open' && !updateRequest);
-  // Needs you's list shows the notice while the server has one, and the temporary folders this session kept, after Later too.
+  // Inbox's list shows the notice while the server has one, and the temporary folders this session kept, after Later too.
   const updatesListed = tab === 'needs' && !reviewActive && !history && !displayedRequest;
   const notice = updatesListed ? data.updates?.notice ?? null : null;
   const kept = updatesListed ? data.updates?.kept ?? [] : [];
   const unavailable = data.issues.needs || data.needs?.coverage.state === 'unavailable';
   const readAt = data.projection?.complete ? data.projection.readAt : null;
   const sourcesActive = settingsActive && settingsSection === 'packs' && packsSub === 'sources';
+  const packsListed = settingsActive && settingsSection === 'packs' && !importActive;
   // The Catalog word is honest about a read that was partial or never made.
   const catalogWord = catalogCoverageText(data.packs);
-  // Add/import reads no pack, so its footer makes no installed or catalog claim.
-  // Appearance is one choice for this user on this computer, never a pack or project fact;
+  // Add/import reads no pack, so its status makes no installed or catalog claim.
+  // Appearance is the choices for this user on this computer, never a pack or project fact;
   // Accounts is the session's GitHub sign-in (089), never a pack or project fact either.
   const settingsStatus = aboutActive ? aboutFooter(aboutRead) : appearanceActive ? 'Appearance · This computer, all projects'
     : accountsActive ? 'Accounts · This session'
@@ -1029,113 +729,226 @@ function App() {
     : data.packsLoading ? 'Reading packs…'
       : sourcesActive ? `Sources · Catalog: ${catalogWord}`
         : `Installed: ${data.packs?.coverage.installed.state || 'unavailable'} · Catalog: ${catalogWord}${projectStatus(data.packs)}`;
-  const finderControl = <WorkFinder selection={selection} row={selectedRow} browsing={browsing}
-    finder={finder} onFinder={value => {
-      scroll.current = 0; position.current = null; focusResults.current = false; setFinder(value);
-    }} onClear={clearWork} search={search} onFocus={() => { if (!finderDismissed.current) showFinder(); }}
-    onSearch={showFinder} onKeyDown={event => {
-      if (!['ArrowDown', 'Enter'].includes(event.key)) return;
-      event.preventDefault(); showFinder(); focusResults.current = true; focusWorkResult();
-    }} resultsId={overviewActive || popupOpen ? resultsId : undefined} />;
-  // Fluent forwards provider classes to portals. Keep viewport layout on the
-  // child so dropdowns/drawers do not inherit a page-sized background or height.
-  return <FluentProvider theme={theme}>
-    <AriaLiveAnnouncer><div className={mergeClasses(s.page, s.app, handoff && s.hidden)}>
-      <header className={s.commands}>
-        <div className={s.titlebar}><Text weight="semibold">Dude</Text>
-          <Text className={s.workspaceLabel}>{data.needs ? 'Joined workspace' : 'Workspace'}</Text></div>
-        <div ref={selector} className={s.selector} data-work-selector>
-          {compactCommands ? <Button appearance="subtle" icon={<SearchRegular />} aria-label="Find work"
-            title="Find work" className={s.railToggle} onClick={() => navigate('overview', selection ? 'heading' : 'search')} />
-            : finderControl}
-          {popupOpen && <div className={s.finderPopup}>
-            <WorkResults rows={rows} finder={finder} scroll={scroll} position={position} onOpen={openWork}
-              resultsRef={results} resultsId={resultsId} />
-          </div>}
+  const inbox = inboxStats(data, readKeys);
+  const openCount = rows.filter(row => row.open === true).length;
+  const counted = kind => (data.catalog[kind]?.items ? <span className="dude-nav-count">{data.catalog[kind].items.length}</span> : null);
+  const counts = {
+    overview: rows.length ? <span className="dude-nav-count">{openCount} open</span> : null,
+    needs: <span className={inbox.known && inbox.unread ? 'dude-nav-unread' : 'dude-nav-count'}>{inbox.known
+      ? `${inbox.unread || inbox.open}${inbox.partial ? ' · partial' : ''}` : "Can't confirm"}</span>,
+    inboxName: inbox.name, specialists: counted('specialists'), skills: counted('skills'), memory: counted('memory'),
+  };
+  const railCurrent = reviewActive || history ? 'needs' : tab === 'settings' && settingsSection === 'packs' ? 'packs' : tab;
+  // The context pane belongs to the view: provenance and links beside work, the Appearance live preview
+  // beside Settings > Appearance, and nothing beside New work or other Settings sections (FR-001).
+  const rightKind = reviewActive || history ? null : tab === 'settings' ? (settingsSection === 'appearance' ? 'preview' : null)
+    : tab === 'new' ? null : tab;
+  const rightTitle = { overview: 'Workspace', needs: 'About Inbox', preview: 'Preview' }[rightKind] ?? 'Details';
+  const rightDocked = Boolean(docked && rightKind && rightOpen);
+  if (drawer === 'right' && (docked || !rightKind)) setDrawer(null);
+  if (drawer === 'nav' && docked) setDrawer(null);
+  // Revealing the docked preview unmounts Jump to preview, so focus moves to the pane body instead of dropping to body.
+  useLayoutEffect(() => {
+    if (!focusPreview.current) return;
+    focusPreview.current = false;
+    if (rightDocked && rightKind === 'preview') paneBodyRef.current?.focus({ preventScroll: true });
+  }, [rightDocked, rightKind, docked]);
+  const openPreview = trigger => {
+    if (!docked) { openDrawer('right', trigger); return; }
+    if (rightDocked) { paneBodyRef.current?.focus({ preventScroll: true }); return; }
+    focusPreview.current = true;
+    setRightOpen(true);
+  };
+  const refreshPacks = packsListed;
+  const refresh = () => (refreshPacks ? data.reloadPacks() : data.refresh());
+  const refreshLabel = refreshPacks ? 'Reload packs' : 'Refresh';
+  const toggleSection = key => setCollapsed(previous => {
+    const next = new Set(previous);
+    if (!next.delete(key)) next.add(key);
+    return next;
+  });
+  const lanes = Object.keys(LANE).map(lane => [lane, rows.filter(row => row.lane === lane).length]).filter(([, count]) => count);
+  const paneBody = rightKind === 'overview' ? <>
+    <section className="dude-pane-section"><h3>Lanes and authority</h3>
+      {data.loading ? <p>Reading recorded work…</p> : <dl className="dude-font-report">{lanes.map(([lane, count]) => <React.Fragment key={lane}>
+        <dt>{LANE[lane]}</dt><dd>{plural(count, 'item')} · {AUTHORITY[lane]}</dd></React.Fragment>)}</dl>}
+      <p className="dude-eyebrow">{openCount} open · {rows.filter(row => row.open === false).length} closed. Numbers show capture order only.</p></section>
+    <section className="dude-pane-section"><h3>Working on</h3>
+      {selection ? <><p>{captureNumber(selection)} · {selectedRow?.title || contextTitle(selection)}</p>
+        <span className="dude-code">{selection.ideaPath}</span>
+        <Button className="self-start shrink-0" size="sm" onClick={() => openWork(selectedRow?.context ?? selection)}>Open work item</Button></>
+        : <p className="dude-eyebrow">Nothing is selected. Choose a row or use Find work.</p>}</section>
+    <section className="dude-pane-section"><h3>Inbox</h3><p>{inbox.coverage}</p>
+      <Button className="self-start shrink-0" size="sm" variant="ghost" onClick={() => navigate('needs')}>Open Inbox</Button></section>
+    <section className="dude-pane-section"><h3>Reads</h3>
+      <p className="dude-eyebrow">{readAt ? <>Last complete read <When at={readAt} />.</> : 'No complete read yet.'} Connected does not
+        mean freshly read; use Refresh after Dude finishes in chat.</p></section>
+  </> : rightKind === 'needs' ? <>
+    <section className="dude-pane-section"><h3>Coverage</h3><p>{inbox.coverage}</p></section>
+    <section className="dude-pane-section"><h3>Unread and read</h3><p className="dude-eyebrow">Unread items are bold with a dot.
+      Opening a message marks it read; use its envelope button or Mark as unread to revisit it. Read state stays in this tab.</p></section>
+    <section className="dude-pane-section"><h3>What arrives here</h3><p className="dude-eyebrow">Only owner-issued requests: Getting
+      started, Clarification, Scope choice, Design review, Permission, and Host observation.</p></section>
+    <section className="dude-pane-section"><h3>Receipts</h3><p className="dude-eyebrow">Sent means delivered. Accepted means the owner
+      recognized it. Applied appears only when the owner reports the change.</p></section>
+  </> : rightKind === 'preview' ? <AppearanceLivePreview onBack={drawer === 'right' ? closeDrawer : null} />
+    : rightKind === 'context' ? (selectedRow ? <FeatureDetails data={data} row={selectedRow} p={orientation} links={links} view={itemView}
+      onOpen={openWork} onSelectRequest={record => selectRequest(requestKey(data.needs, record))} />
+      : <p className="dude-eyebrow">Details of the selected work item appear here.</p>)
+      : rightKind ? <CatalogPane kind={rightKind} data={data} reveal={reveal} /> : null;
+  // Below 1080px the context pane lives in its drawer; the selected record's details move with it.
+  const paneContent = <div ref={paneBodyRef} className="dude-pane-body"
+    data-drawer-start={drawer === 'right' ? '' : undefined} tabIndex={-1}>{paneBody}</div>;
+  const rail = props => <Rail current={railCurrent} counts={counts} collapsed={collapsed} onToggle={toggleSection} {...props} />;
+  return <LiveAnnouncerProvider>
+    <div data-dude-canvas-root="" data-density={density} className={cn('dude-page dude-app', handoff && 'hidden')}>
+      <a className="dude-skip" href="#dude-main">Skip to main content</a>
+      <DiagramDefs />
+      {!reviewActive && <header className="dude-topbar">
+        <div className="dude-top-left">
+          {(!docked || !navOpen) && <Button variant="ghost" size="icon" className="dude-top-button"
+            aria-label={docked ? 'Show navigation' : 'Open navigation'} title={docked ? 'Show navigation' : 'Open navigation'}
+            aria-haspopup={docked ? undefined : 'dialog'} aria-expanded={docked ? false : drawer === 'nav'}
+            onClick={event => (docked ? setNavOpen(true) : openDrawer('nav', event.currentTarget))}>
+            <Menu aria-hidden="true" />
+          </Button>}
+          {tab === 'context' && !history ? <Button variant="ghost" className="dude-top-button"
+            onClick={backToWorkbench} aria-label="Back to Workbench">
+            <ArrowLeft data-icon="inline-start" aria-hidden="true" />
+            Workbench
+          </Button>
+            : OWN_HEADING.has(tab) || history ? <span className="dude-top-title" aria-hidden="true">{history ? 'Review history' : TITLES[tab]}</span>
+              : <h1 ref={titleRef} className="dude-title dude-top-title" tabIndex={-1}>{TITLES[tab]}</h1>}
         </div>
-        {!aboutActive && !appearanceActive && !accountsActive && !importActive && <Toolbar className={s.refresh} aria-label="Workspace actions"><ToolbarButton className={s.refreshButton} icon={<ArrowClockwiseRegular />}
-          aria-label={settingsActive ? 'Reload packs' : 'Refresh'} title={settingsActive ? 'Reload pack information' : 'Refresh'}
-          aria-busy={settingsActive ? data.packsLoading : data.loading || data.selecting}
-          onClick={settingsActive ? data.reloadPacks : data.refresh}>
-          <span className={s.refreshLabel}>{settingsActive ? 'Reload packs' : 'Refresh'}</span>
-        </ToolbarButton></Toolbar>}
-      </header>
-      {message && <Notice intent="warning" title="Action unavailable">{message}</Notice>}
-      {data.authorityChanged && <Notice title="The joined provider changed">
-        Earlier session receipts no longer establish current authority. Nothing was resent. Saved ideas and sealed feedback remain in their canonical sources.
-      </Notice>}
-      <div className={s.shellBody}>
-      <ActivityRail tab={reviewActive || history ? 'needs' : tab} onNavigate={navigate} onExpand={closeFinder} />
-      <main ref={main} className={s.product} aria-label="Workspace">
-        {TABS.map(([value]) => <div key={value} id={`dude-panel-${value}`} role="tabpanel"
-          aria-labelledby={`dude-tab-${value}`} hidden={reviewActive || Boolean(history) || value !== tab}
-          ref={value === 'needs' ? needsPanel : undefined}
-          className={mergeClasses(s.detail, value === 'overview' && s.overviewPanel, value === 'settings' && s.settingsPanel,
-            value === 'needs' && s.needsPanel)}>
-          {value === 'settings' ? (settingsActive || settingsReturn) && <Settings key={data.rootKey} data={data}
-            active={settingsActive} section={settingsSection} onSection={setSettingsSection}
-            sub={packsSub} onSub={setPacksSub} onPermission={openPermission} onAboutRead={setAboutRead}
-            updates={{ updates: data.updates, updatesError: data.updatesError, onAction: data.updateAction, onUpdate: openUpdate }} />
-            : reviewActive || history || value !== tab ? null : value === 'overview' ? <Overview data={data} rows={rows} selection={selection} finder={finder}
-            scroll={scroll} position={position} onOpen={openWork} onNew={newIdea} resultsRef={results} resultsId={resultsId}
-            finderControl={compactCommands ? finderControl : null} />
-            : value === 'context' ? <Context key={data.rootKey} selection={selection} data={data} rows={rows}
-              orientation={orientation} taskKey={visibleTask?.taskKey || null} taskFilter={scopedTasks.filter}
-              onTask={taskKey => {
-                cancelHistory(); opening.current = null; focusNext.current = null;
-                setTaskView({ ...scopedTasks, taskKey });
-              }}
-              onTaskFilter={filter => {
-                cancelHistory(); opening.current = null; focusNext.current = null;
-                setTaskView({ ...scopedTasks, filter,
-                  taskKey: taskItems?.some(task => task.taskKey === scopedTasks.taskKey && (filter === 'all' || task.state === filter))
-                    ? scopedTasks.taskKey : null });
-              }}
-              onBack={() => navigate('overview', 'row')} onRequest={requestEntry} onReview={reviewEntry}
-              onHistory={openHistory} onHistoryReady={restoreReturnFocus} />
-              : value === 'needs' ? <><p className={s.visuallyHidden} role="status" aria-live="polite" aria-atomic="true"
-                data-update-later-status>{laterSaid}</p>
+        <Toolbar className="dude-top-right" aria-label="Workspace">
+          <FindWork open={findOpen} onOpenChange={changeFind} rows={rows} data={data} selection={selection}
+            onPick={pickFound} onClear={() => { setFindOpen(false); clearWork(); }} />
+          <ToolbarButton
+            className={cn(
+              'dude-top-button dude-inbox-chip gap-1.5 whitespace-nowrap border border-border bg-raised',
+              'hover:not-disabled:border-border active:not-disabled:border-border',
+              tab === 'needs' && 'dude-inbox-chip-current bg-selected',
+            )}
+            aria-label={inbox.name} aria-current={tab === 'needs' ? 'page' : undefined}
+            onClick={() => navigate('needs')}>
+            <Inbox data-icon="inline-start" aria-hidden="true" />
+            <span className="dude-chip-detail">Inbox</span>
+            <span className="font-semibold">{inbox.known ? inbox.unread || inbox.open : "Can't confirm"}</span>
+            {inbox.unread > 0 && <span className="dude-chip-detail">unread</span>}
+            {inbox.blocking > 0 && <span className="text-attention dude-chip-detail">· {inbox.blocking} blocking</span>}
+            {inbox.partial && <span className="dude-chip-detail">· partial</span>}
+          </ToolbarButton>
+          <ToolbarButton className="dude-top-button" aria-label="New work" title="New work" onClick={newIdea}>
+            <Plus data-icon="inline-start" aria-hidden="true" />
+            <span className="dude-wide-label">New work</span>
+          </ToolbarButton>
+          <ToolbarButton className="dude-top-button" title={refreshPacks ? 'Reload pack information'
+            : 'Refresh: reread work and Inbox'} aria-label={refreshLabel}
+            aria-busy={refreshPacks ? data.packsLoading : data.loading || data.selecting} onClick={refresh}>
+            <RefreshCw data-icon="inline-start" aria-hidden="true" />
+            <span className="dude-wide-label">{refreshLabel}</span>
+          </ToolbarButton>
+          {rightKind && <ToolbarButton size="icon" className="dude-top-button" aria-label="Context pane"
+            title={(docked ? rightOpen : drawer === 'right') ? 'Hide context pane' : 'Show context pane'}
+            aria-controls={docked ? 'dude-context-pane' : undefined} aria-haspopup={docked ? undefined : 'dialog'}
+            aria-expanded={docked ? rightOpen : drawer === 'right'}
+            onClick={event => (docked ? setRightOpen(open => !open) : openDrawer('right', event.currentTarget))}>
+            <PanelRight aria-hidden="true" />
+          </ToolbarButton>}
+        </Toolbar>
+      </header>}
+      <div className="dude-shell-body">
+        {docked && navOpen && !reviewActive && rail({ onNavigate: railNavigate, onClose: () => setNavOpen(false),
+          width: navWidth, onWidth: setNavWidth })}
+        <main ref={main} id="dude-main" tabIndex={-1} className="dude-product" aria-label="Workspace">
+          {message && <Notice intent="warning" title="Action unavailable">{message}</Notice>}
+          {data.authorityChanged && <Notice title="The joined provider changed">
+            Earlier session receipts no longer establish current authority. Nothing was resent. Saved work items and sealed feedback remain in their canonical sources.
+          </Notice>}
+          {VIEWS.map(value => <div key={value} id={`dude-panel-${value}`} role="tabpanel"
+            aria-label={TITLES[value]} hidden={reviewActive || Boolean(history) || value !== tab}
+            ref={value === 'needs' ? needsPanel : undefined}
+            className={cn('dude-detail', value === 'settings' && 'dude-settings-panel',
+              value === 'needs' && 'dude-needs-panel')}>
+            {value === 'settings' ? (settingsActive || settingsReturn) && <Settings key={data.rootKey} data={data}
+              active={settingsActive} section={settingsSection} onSection={setSettingsSection}
+              sub={packsSub} onSub={setPacksSub} onPermission={openPermission} onAboutRead={setAboutRead}
+              updates={{ updates: data.updates, updatesError: data.updatesError, onAction: data.updateAction, onUpdate: openUpdate }}
+              onPreview={openPreview} previewShown={rightDocked} previewAsDialog={!docked} heading={titleRef} />
+              : reviewActive || history || value !== tab ? null : value === 'overview' ? <Workbench data={data} rows={rows} links={links}
+                selection={selection} wb={wb} onWb={next => {
+                  // A new scope, filter, grouping, or view starts the list from its top; folding a group keeps the place.
+                  if (['query', 'scope', 'group', 'view'].some(key => next[key] !== wb[key])) { scroll.current = 0; position.current = null; }
+                  setWb(next);
+                }} scroll={scroll} position={position} onOpen={openWork} onNew={newIdea} resultsId={resultsId} search={search} />
+              : value === 'context' ? (selectedRow ? <FeatureView key={data.rootKey} data={data} row={selectedRow} links={links} p={orientation}
+                view={itemView} onView={onItemView} onOpen={openWork} onInbox={() => navigate('needs')} onRequest={requestEntry}
+                onReview={reviewEntry} onHistory={openHistory} onHistoryReady={restoreReturnFocus} />
+                : <div className="flex flex-col gap-3 min-w-0"><h1 className="dude-title" tabIndex={-1}>{selection ? `${captureNumber(selection)} ${contextTitle(selection)}`
+                  : 'No work item is selected'}</h1>{selection ? <Notice intent="warning" title="The selected source is unavailable">
+                    Its exact identity, <code>{selection.ideaPath}</code>, is retained. No other record has been selected.</Notice>
+                    : <p>Use Find work in the top bar or choose a row in Workbench to open it here.</p>}</div>)
+              : CATALOG_VIEWS.has(value) ? <TeamCatalog kind={value} data={data} reveal={reveal} onReveal={setReveal}
+                memo={memo} onMemo={memoChange} onInbox={() => navigate('needs')} />
+              : value === 'needs' ? <><p className="dude-visually-hidden" role="status" aria-live="polite" aria-atomic="true"
+                data-update-later-status="">{laterSaid}</p>
                 <NeedsYou data={data} selected={selectedRequest} drafts={drafts}
-                onDraft={(key, value) => setDrafts(previous => ({ ...previous, [key]: value }))}
-                onSelect={selectRequest} scopeTitle={scopeTitle(displayedRequest?.request.scope, rows)} browsingLabel={browsingLabel}
-                onReview={openReview} reviewedKey={reviewed} onNew={newIdea}
-                onReturn={settingsReturn ? returnToSettings : null}
-                returnLabel="Back to Add/import" />
+                  onDraft={(key, value) => setDrafts(previous => ({ ...previous, [key]: value }))}
+                  onSelect={selectRequest} scopeTitle={scopeTitle(displayedRequest?.request.scope, rows)} browsingLabel={browsingLabel}
+                  scopeName={scope => scopeTitle(scope, rows)} read={readKeys} onRead={markRead}
+                  onReview={openReview} reviewedKey={reviewed}
+                  onReturn={settingsReturn ? returnToSettings : null}
+                  returnLabel="Back to Add/import" />
                 {(notice || kept.length > 0) && <NeedsUpdates panel={needsPanel} notice={notice} kept={kept} onReview={openUpdate}
                   onLater={() => void later()} />}</>
-                : <NewIdea value={idea} onChange={setIdea} data={data}
-                  onCancel={() => navigate('needs')} />}
-        </div>)}
-        {review && <ReviewWorkspace key={review.review.submissionId} entry={review} active={reviewActive && !history}
-          scopeTitle={scopeTitle(review.record.request.scope, rows)} browsingLabel={browsingLabel}
-          theme={hostTone} data={data} onReturn={returnReview} onReviewed={onReviewed} onHistory={openHistory}
-          onRestore={record => openReview(record, true)} />}
-        {history && <ReviewHistory record={history.record} scopeTitle={scopeTitle(history.record.scope, rows)}
-          browsingLabel={browsingLabel} onReturn={returnHistory} />}
-        <p className={s.visuallyHidden} role="status" aria-live="polite" aria-atomic="true" data-github-session-status>{githubSaid.status}</p>
-        <p className={s.visuallyHidden} role="alert" aria-atomic="true" data-github-session-alert>{githubSaid.alert}</p>
-      </main>
+                : <NewIdea value={idea} onChange={setIdea} data={data} onInbox={() => navigate('needs')}
+                  onCancel={() => navigate(beforeNew.current, beforeNew.current === 'overview' ? 'row' : undefined)} />}
+          </div>)}
+          {review && <ReviewWorkspace key={review.review.submissionId} entry={review} active={reviewActive && !history}
+            scopeTitle={scopeTitle(review.record.request.scope, rows)} browsingLabel={browsingLabel}
+            theme={hostTone} data={data} onReturn={returnReview} onReviewed={onReviewed} onHistory={openHistory}
+            onRestore={record => openReview(record, true)} />}
+          {history && <ReviewHistory record={history.record} scopeTitle={scopeTitle(history.record.scope, rows)}
+            browsingLabel={browsingLabel} onReturn={returnHistory} />}
+          <p className="dude-visually-hidden" role="status" aria-live="polite" aria-atomic="true" data-github-session-status="">{githubSaid.status}</p>
+          <p className="dude-visually-hidden" role="alert" aria-atomic="true" data-github-session-alert="">{githubSaid.alert}</p>
+        </main>
+        {rightDocked && <aside id="dude-context-pane" className={cn('dude-side', rightKind === 'preview' && 'dude-side-wide')}
+          aria-labelledby="dude-context-title" style={rightWidth ? { width: rightWidth } : undefined}>
+          <PaneSplitter end label="Resize context pane" value={rightWidth ?? (rightKind === 'preview' ? 380 : 320)} min={240} max={480}
+            home={null} onChange={setRightWidth} />
+          <div className="dude-pane-head"><h2 id="dude-context-title">{rightTitle}</h2>
+            <Button variant="ghost" size="icon" aria-label="Hide context pane" title="Hide context pane"
+              onClick={() => setRightOpen(false)}>
+              <X aria-hidden="true" />
+            </Button></div>
+          {paneContent}
+        </aside>}
       </div>
-      <footer className={mergeClasses(s.footer, reviewActive && s.focusedFooter, settingsActive && s.settingsFooter)}
+      <footer className={cn('dude-statusbar', reviewActive && 'dude-focused-footer', settingsActive && 'max-h-[20dvh] overflow-y-auto break-words')}
         aria-label="Workspace status" tabIndex={reviewActive || settingsActive ? 0 : undefined}>
-        {settingsActive ? <span>{settingsStatus}</span>
-          : <><span>{data.loading ? 'Reading workspace…' : data.issues.index ? 'Work coverage unavailable'
-          : `Work coverage: ${data.index?.coverage.work.state || 'unavailable'}`}</span>
-        <span>{unavailable || !data.needs ? 'Current request coverage unavailable'
-          : `Current request coverage: ${data.needs.coverage.state}`}</span>
-        <span>{data.connected ? 'Connected' : 'Reconnecting; no automatic resend'}</span>
-        <span title={data.freshness?.message}>Source freshness: {data.selecting ? 'reading selected work'
+        <span className="dude-status-item"><span className={cn('dude-status-dot', !data.connected && 'dude-status-off')} aria-hidden="true" />
+          <span>Connection: <b>{data.connected ? 'Connected' : 'Reconnecting; no automatic resend'}</b></span></span>
+        <span className="dude-status-item">{data.loading ? 'Reading workspace…' : readAt ? <>Work read <When at={readAt} /></> : 'No complete read'}{' · '}Freshness: {data.selecting ? 'reading selected work'
           : data.issues.orientation ? 'unavailable' : data.freshness?.state || 'unavailable'}</span>
-        <span className={s.readTime}>{readAt ? <>Last complete read <time dateTime={readAt}>
-          {new Date(readAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
-        </time></> : 'No complete read'}</span></>}
+        <span className="dude-status-item">Inbox coverage: <b>{inbox.coverage}</b></span>
+        {settingsActive && <span className="dude-status-item">{settingsStatus}</span>}
       </footer>
+      {drawer === 'nav' && <ModalDrawer label="Navigation" onDismiss={closeDrawer}>
+        {rail({ drawer: true, onNavigate: railNavigate, onClose: closeDrawer })}</ModalDrawer>}
+      {drawer === 'right' && rightKind && <ModalDrawer label="Context pane" end wide={rightKind === 'preview'} onDismiss={closeDrawer}>
+        <div className="dude-pane-head"><h2>{rightTitle}</h2>
+          <Button variant="ghost" size="icon" aria-label="Close context pane" title="Close context pane"
+            onClick={closeDrawer}>
+            <X aria-hidden="true" />
+          </Button></div>
+        {paneContent}
+      </ModalDrawer>}
     </div>
     <UpdateDialog request={updateRequest} updates={data.updates} onAction={data.updateAction} onReread={data.rereadUpdates}
       onClose={() => setUpdateRequest(null)} />
     {handoff && <Handoff updates={data.updates} />}
-    </AriaLiveAnnouncer>
-  </FluentProvider>;
+  </LiveAnnouncerProvider>;
 }
 
 createRoot(document.getElementById('root')).render(<StrictMode><App /></StrictMode>);

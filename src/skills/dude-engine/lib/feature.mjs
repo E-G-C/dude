@@ -28,6 +28,37 @@ export const CANONICAL_IDEA_KEYS = Object.freeze([
 ]);
 
 /**
+ * Closed set of OS-generated regular metadata filenames ignored during
+ * canonical idea and package directory inventories (matched case-insensitively).
+ * @type {ReadonlySet<string>}
+ */
+export const IGNORED_OS_METADATA_FILES = Object.freeze(new Set([
+  '.ds_store',
+  'thumbs.db',
+  'desktop.ini',
+]));
+
+/**
+ * Return true only for direct regular (non-symlink) files matching the closed
+ * OS metadata filename set. Symlinks, directories, and all other entries fail
+ * closed (return false) so callers diagnose them as unsupported.
+ * @param {string} name
+ * @param {fs.Stats | null | undefined} stat
+ * @returns {boolean}
+ */
+export function isIgnoredOsMetadataEntry(name, stat) {
+  return Boolean(
+    typeof name === 'string'
+    && stat
+    && typeof stat.isSymbolicLink === 'function'
+    && typeof stat.isFile === 'function'
+    && !stat.isSymbolicLink()
+    && stat.isFile()
+    && IGNORED_OS_METADATA_FILES.has(name.toLowerCase()),
+  );
+}
+
+/**
  * Read advisory classification; missing or unrecognized values are unrecorded.
  * @param {ReadonlyMap<string, import('./feature-identity.mjs').FrontmatterScalar>} scalars
  * @returns {{ workIntent: string | null, workDomain: string | null }}
@@ -248,6 +279,9 @@ function inventoryIdeas(absoluteRoot, diagnostics, options) {
       );
       continue;
     }
+    if (isIgnoredOsMetadataEntry(entry.name, stat)) {
+      continue;
+    }
     if (stat.isSymbolicLink() || !stat.isFile() || !entry.name.endsWith('.md')) {
       let detail = 'unsupported non-regular entry in canonical ideas; only direct regular .md files are allowed';
       if (stat.isSymbolicLink()) {
@@ -454,6 +488,9 @@ function inventoryPackages(absoluteRoot, diagnostics, options) {
           ? 'feature package entry changed during inventory; rerun the operation'
           : `feature package entry is unreadable (${errorMessage(error)})`,
       );
+      continue;
+    }
+    if (isIgnoredOsMetadataEntry(entry.name, stat)) {
       continue;
     }
     if (stat.isSymbolicLink() || !stat.isDirectory()) {

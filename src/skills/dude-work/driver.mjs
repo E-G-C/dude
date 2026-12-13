@@ -92,6 +92,7 @@ const MAX_RESPONSE_BYTES = 1_048_576; // the runner CLI's own per-response ceili
 const POLL_MS = 250;
 const RENAME_RETRY_MS = 60_000;
 const SCAN_SKIP = new Set(['.git', 'node_modules']);
+const SCAN_SKIP_PATHS = new Set(['.dude/cache']);
 const EMPTY_TASK_STATE = Buffer.from('{}\n');
 // The one immutable run-local record that consumes a terminal-qualified runner request.
 const REQUEST_USED_FILE = 'runner-request-used.json';
@@ -812,8 +813,9 @@ function fileHash(file) {
 }
 
 /**
- * Authored and generated workspace content, excluding version-control internals
- * and installed dependencies. Links are recorded, never followed.
+ * Authored and generated workspace content, excluding version-control internals,
+ * installed dependencies, and the local gitignored `.dude/cache` directory.
+ * Links are recorded, never followed.
  * @param {string} root
  */
 function scanWorkspace(root) {
@@ -825,6 +827,7 @@ function scanWorkspace(root) {
       if (SCAN_SKIP.has(entry.name)) continue;
       const absolute = path.join(directory, entry.name);
       const relative = path.relative(root, absolute).split(path.sep).join('/');
+      if (SCAN_SKIP_PATHS.has(relative) && !entry.isSymbolicLink() && entry.isDirectory()) continue;
       if (entry.isSymbolicLink()) entries.push([relative, `link:${fs.readlinkSync(absolute)}`]);
       else if (entry.isDirectory()) walk(absolute);
       else if (entry.isFile()) entries.push([relative, fileHash(absolute)]);
