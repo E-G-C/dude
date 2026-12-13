@@ -26749,6 +26749,96 @@ test('Feature 061: actual 062 source inspection is read-only and fixture streams
   }
 });
 
+test('recovery inspection ignores regular OS metadata files in .dude/ideas while rejecting directories, symlinks, arbitrary files, and preserving capacity limits', () => {
+  const tasksPath = `${SPEC_PATH.slice(0, -'spec.md'.length)}tasks.md`;
+
+  for (const names of [
+    ['.DS_Store', 'Thumbs.db', 'desktop.ini'],
+    ['.ds_store', 'thumbs.db', 'Desktop.ini'],
+  ]) {
+    withWorkspace((root) => {
+      fs.writeFileSync(path.join(root, IDEA_PATH), ideaBytes());
+      fs.writeFileSync(path.join(root, tasksPath), tasksBytes());
+      for (const name of names) {
+        fs.writeFileSync(path.join(root, '.dude/ideas', name), 'os-metadata');
+      }
+
+      const inspection = inspect(publicInspectionInput(root, TARGET));
+      const ownerItem = inspection.items.find((item) => item.source === 'owner-log');
+      assert.equal(ownerItem?.status, 'present', names.join(', '));
+      assert.equal(JSON.parse(ownerItem?.text ?? '{}').ideaPath, IDEA_PATH, names.join(', '));
+    });
+  }
+
+  // Capacity invariant: ignored OS metadata files still count toward MAX_IDEA_INVENTORY_ENTRIES.
+  withWorkspace((root) => {
+    fs.writeFileSync(path.join(root, IDEA_PATH), ideaBytes());
+    fs.writeFileSync(path.join(root, tasksPath), tasksBytes());
+    for (let index = 1; index < FIXED_RESOURCE_LIMITS.ideaInventoryEntries; index += 1) {
+      const suffix = String(index).padStart(3, '0');
+      fs.writeFileSync(
+        path.join(root, `.dude/ideas/${suffix}-cap-${suffix}.md`),
+        feature061DraftIdeaBytes(index),
+      );
+    }
+    fs.writeFileSync(path.join(root, '.dude/ideas/.DS_Store'), 'os-metadata');
+    assert.equal(
+      fs.readdirSync(path.join(root, '.dude/ideas')).length,
+      FIXED_RESOURCE_LIMITS.ideaInventoryEntries + 1,
+    );
+    assert.throws(
+      () => inspect(publicInspectionInput(root, TARGET)),
+      /exceeds the resource limit of 999 direct idea inventory entries/,
+    );
+  });
+
+  // Fail-closed: directories named like OS metadata files and arbitrary non-.md files remain rejected.
+  withWorkspace((root) => {
+    fs.writeFileSync(path.join(root, IDEA_PATH), ideaBytes());
+    fs.writeFileSync(path.join(root, tasksPath), tasksBytes());
+    for (const name of ['.DS_Store', 'Thumbs.db', 'desktop.ini']) {
+      fs.mkdirSync(path.join(root, '.dude/ideas', name));
+    }
+    fs.writeFileSync(path.join(root, '.dude/ideas/notes.txt'), 'unexpected\n');
+
+    const inspection = inspect(publicInspectionInput(root, TARGET));
+    const ownerItem = inspection.items.find((item) => item.source === 'owner-log');
+    assert.equal(ownerItem?.status, 'malformed');
+    assert.deepEqual(JSON.parse(ownerItem?.text ?? '{}'), {
+      diagnostics: [
+        { code: 'FEATURE_IDEA_ENTRY_UNSUPPORTED', path: '.dude/ideas/.DS_Store' },
+        { code: 'FEATURE_IDEA_ENTRY_UNSUPPORTED', path: '.dude/ideas/Thumbs.db' },
+        { code: 'FEATURE_IDEA_ENTRY_UNSUPPORTED', path: '.dude/ideas/desktop.ini' },
+        { code: 'FEATURE_IDEA_ENTRY_UNSUPPORTED', path: '.dude/ideas/notes.txt' },
+      ],
+    });
+  });
+
+  // Fail-closed: symlinks named like OS metadata files remain rejected.
+  if (process.platform !== 'win32') {
+    withWorkspace((root) => {
+      fs.writeFileSync(path.join(root, IDEA_PATH), ideaBytes());
+      fs.writeFileSync(path.join(root, tasksPath), tasksBytes());
+      const outsideTarget = path.join(root, 'target.bin');
+      fs.writeFileSync(outsideTarget, 'outside-target');
+      for (const name of ['.DS_Store', 'Thumbs.db', 'desktop.ini']) {
+        fs.symlinkSync(outsideTarget, path.join(root, '.dude/ideas', name));
+      }
+
+      const inspection = inspect(publicInspectionInput(root, TARGET));
+      const ownerItem = inspection.items.find((item) => item.source === 'owner-log');
+      assert.equal(ownerItem?.status, 'malformed');
+      assert.deepEqual(JSON.parse(ownerItem?.text ?? '{}'), {
+        diagnostics: [
+          { code: 'FEATURE_IDEA_ENTRY_UNSUPPORTED', path: '.dude/ideas/.DS_Store' },
+          { code: 'FEATURE_IDEA_ENTRY_UNSUPPORTED', path: '.dude/ideas/Thumbs.db' },
+          { code: 'FEATURE_IDEA_ENTRY_UNSUPPORTED', path: '.dude/ideas/desktop.ini' },
+        ],
+      });
+    });
+  }
+});
+
 /** @param {string} source @param {Record<string, unknown>} capture @param {string} state */
 function feature064TrustedItem(source, capture, state) {
   return evidence(source, canonicalJson({ target: capture.target, state, records: [capture] }), true);

@@ -11,7 +11,11 @@ import {
   parseSpecIdentity,
   resolveSpecIdentity,
 } from '../dude-engine/lib/feature-identity.mjs';
-import { CANONICAL_IDEA_KEYS, resolveFeatureOwner } from '../dude-engine/lib/feature.mjs';
+import {
+  CANONICAL_IDEA_KEYS,
+  isIgnoredOsMetadataEntry,
+  resolveFeatureOwner,
+} from '../dude-engine/lib/feature.mjs';
 import { buildLightweightWorkPostimages } from '../dude-engine/lib/lightweight-work-postimage.mjs';
 import { parseTaskState } from '../dude-engine/lib/task-state.mjs';
 import { parseTasks, parseVisibleTasks } from '../dude-engine/lib/tasks.mjs';
@@ -2626,7 +2630,8 @@ function readDirectIdeas(root, budget, beforeBodyAcquisition) {
       continue;
     }
     try {
-      fs.lstatSync(path.join(ideasRoot, entryName));
+      const stat = fs.lstatSync(path.join(ideasRoot, entryName));
+      if (isIgnoredOsMetadataEntry(entryName, stat)) continue;
       diagnostics.push({ code: 'FEATURE_IDEA_ENTRY_UNSUPPORTED', path: ideaPath });
     } catch (error) {
       diagnostics.push({
