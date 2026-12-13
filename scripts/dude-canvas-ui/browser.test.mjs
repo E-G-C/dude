@@ -20,6 +20,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { after, test as registerTest } from 'node:test';
 
 const TEST_SHARD = (() => {
+  if (process.env.DUDE_CANVAS_ACCEPTANCE_FIXTURE === '1') return null;
   const raw = process.env.DUDE_TEST_SHARD;
   if (!raw) return null;
   const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(raw);
@@ -2173,6 +2174,11 @@ function readinessReviewHtml(initialMode = 'stable') {
           "  mover.style.transition='none';mover.style.transform='translateX(0px)';",
           '  void mover.offsetWidth;',
           "  mover.style.transition='transform 60s linear';mover.style.transform='translateX(180px)';",
+          '  if(mode==="animation"&&!document.getAnimations().some(animation=>animation.playState==="running"||animation.pending)){',
+          '    requestAnimationFrame(()=>{',
+          '      if(mode==="animation"&&!document.getAnimations().some(animation=>animation.playState==="running"||animation.pending)) startAnimation();',
+          '    });',
+          '  }',
           '}',
           'addEventListener("scroll",()=>{',
           '  if(mode==="scroll-animation"&&!document.getAnimations().some(animation=>animation.playState==="running")) startAnimation();',

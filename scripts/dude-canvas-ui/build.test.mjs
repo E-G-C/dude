@@ -216,6 +216,7 @@ function runAcceptanceFixture(repo, file, { env = {}, nodeArgs = [], pattern = '
       DUDE_CANVAS_BROWSER: undefined,
       DUDE_CANVAS_BROWSER_REQUIRED: undefined,
       DUDE_CANVAS_ARTIFACTS_DIR: undefined,
+      DUDE_TEST_SHARD: undefined,
       DUDE_CANVAS_ACCEPTANCE_FIXTURE: '1',
       ...env,
     },
