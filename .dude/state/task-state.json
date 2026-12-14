@@ -843,6 +843,14 @@
     },
     "updated_at": "2026-11-30T19:49:37.000Z"
   },
+  ".dude/specs/098-canvas-inbox-a2ui-input/tasks.md": {
+    "glyphs": {
+      "T001@9801a2c4": "x",
+      "T002@9802b3d5": "x",
+      "T003@9803c4e6": "x"
+    },
+    "updated_at": "2026-12-14T20:08:42.025Z"
+  },
   ".dude/specs/110-shadcn-pack-managed-skill/tasks.md": {
     "glyphs": {
       "T001@8f3a2c71": "x",

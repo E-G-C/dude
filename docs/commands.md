@@ -1224,16 +1224,47 @@ with `Mark as unread`, or clear open badges with `Mark all read`.
 lists all requests when several match. Session requests and requests for other
 work stay reachable through `Inbox`, and opening a preview request does not
 enter `Review` automatically. Each request names its class, blocking state,
-owner, scope, revision, and source. When an owner supplies no fixed choices for
-a text question, Canvas renders a reserved `Response` region noting that no
-fixed choices were supplied, with the answer field below. Missing or partial
-coverage is shown explicitly rather than as an empty inbox.
+owner, scope, revision, and source. Missing or partial coverage is shown
+explicitly rather than as an empty inbox.
+
+On `fact`, `scope_choice`, `onboarding`, and `manual_observation` requests, an
+owner can supply structured A2UI v1.0 controls inside `Options from <owner>`.
+Canvas renders 15 Basic Catalog controls: radio rows, multi-column checkboxes,
+searchable select dropdowns, chips, standalone checkboxes, text fields,
+sliders, date/time inputs, tabs, modals, cards, lists, column and row layouts,
+dividers, safe link-free text, bundled icons, and submit buttons. Live inline
+validation and formatting run across 13 client-side functions (`required`,
+`regex`, `length`, `numeric`, `email`, `formatString`, `formatNumber`,
+`formatCurrency`, `formatDate`, `pluralize`, `and`, `or`, and `not`). When an
+owner supplies no structured controls or fixed choices for a text question,
+Canvas renders a reserved `Response` region noting that no fixed choices were
+supplied, with the answer field below.
+
+An optional note disclosure (`Add a note or custom answer (optional)`) stays
+collapsed directly below `Options from <owner>` and opens automatically when a
+draft note exists or fallback requires free text. Entered notes preserve exact
+wording and intentional whitespace verbatim, and a non-empty note alone can
+answer a `fact` request. Both structured selections and note drafts stay in tab
+state per request across view switches and `source_changed` refusals.
+
+Structured surfaces stay offline. External media (`Image`, `Video`,
+`AudioPlayer`) and `openUrl` actions degrade in place to a muted notice with
+zero external network requests or link launches, while valid sibling controls
+remain usable. If an entire A2UI payload is invalid or unrenderable, Canvas
+falls back to the request's plain-text options or an auto-opened note box.
+`permission` and `preview` requests reject A2UI payloads and stay strictly
+native. In chat-only sessions without Canvas open, Dude formats admitted
+surfaces into deterministic numbered plain-text options with zero raw A2UI
+JSON.
 
 Sending a response leaves it awaiting acknowledgment. `Accepted` means the
 owner accepted the response; `Applied` requires owner confirmation and a fresh
-source read. Stale responses are refused, and uncertain delivery is never
-retried automatically. Canvas does not edit protected answers, task state, or
-approvals, or execute consented operations.
+source read. Settled structured requests freeze a server-derived `You sent`
+label-value summary onto the receipt, displayed in settled views and
+`Inbox > History` alongside the outcome and owner note. Stale responses are
+refused, and uncertain delivery is never retried automatically. Canvas does not
+edit protected answers, task state, or approvals, or execute consented
+operations.
 
 For a session-scoped request, `Save as work item` keeps text you choose for
 later and states that it does not answer the request or grant permission.
@@ -2779,19 +2810,26 @@ Chromium, from a copy of the checkout on the Linux filesystem that has its own
 `npm ci --prefix scripts/dude-canvas-ui`. Never run it from the shared `/mnt/c`
 checkout. Accept the Windows skip only for that named case.
 
-Coverage includes 360, 420, 580, 768, and 1440 CSS pixels (plus 200% zoom and
-`forced-colors: active`) across `Clearline`, `Dude`, `Strata`, and GitHub app
-themes, the three-pane shell and `<1080 px` single modal drawers, Workbench
-grouping (`Stage`, `Workstreams`, `Domain & Kind`, `Lane & Authority`, `Epics`)
-and `List`/`Board`/`Map` views, the five-tab work-item workspace with its
-four-column read-only Kanban board, all six inline SVG visuals, direct
-lifecycle actions (`POST /api/actions/lifecycle`), quiet 067 classification and
-shared stages, base capture's five-priority disabling order, email-client
-`Inbox` (all six request forms, unread/read, filters, and History), searchable
+Coverage includes 180, 360, 420, 580, 768, and 1440 CSS pixels (plus 200% zoom
+and `forced-colors: active`) across `Clearline`, `Dude`, `Strata`, and GitHub
+app themes (including contrast-deficient host fallback), the three-pane shell
+and `<1080 px` single modal drawers, Workbench grouping (`Stage`, `Workstreams`,
+`Domain & Kind`, `Lane & Authority`, `Epics`) and `List`/`Board`/`Map` views,
+the five-tab work-item workspace with its four-column read-only Kanban board,
+all six inline SVG visuals, direct lifecycle actions
+(`POST /api/actions/lifecycle`), quiet 067 classification and shared stages, base
+capture's five-priority disabling order, email-client `Inbox` (all six request
+forms, `098` A2UI Inbox SDK, unread/read, filters, and History), searchable
 read-only `Specialists`/`Skills`/`Memory` catalogs, and ordinary-chat refresh
-with no waiter. Review checks cover keyboard operation, comment caret, root and
-nested scrolling, clipped-marker recovery, native status announcements, contrast,
-source-aligned image fidelity, and sealed history.
+with no waiter. `098` A2UI Inbox checks cover all four eligible classes, 15
+supported controls, 13 client-side functions, live validation, offline
+degradation and fallback, frozen `You sent` summaries, native
+`permission`/`preview` boundaries, all eight theme/mode combinations plus
+deficient-host contrast fallback, responsive reflow (`180x450` through
+`1440x900` and `200%` zoom), and `forced-colors: active`. Review checks cover
+keyboard operation, comment caret, root and nested scrolling, clipped-marker
+recovery, native status announcements, contrast, source-aligned image fidelity,
+and sealed history.
 WCAG 2.2 AA target checks use 24-by-24 CSS pixels or a demonstrated equivalent
 control path. Review engine handles use equivalent numeric/keyboard controls.
 

@@ -717,6 +717,7 @@ test('T011 release stages exact published Canvas runtime bytes without frontend,
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-rel-t011-canvas-'));
   const runtime = [
     'extension.mjs',
+    'lib/a2ui.mjs',
     'lib/canvas-server.mjs',
     'lib/projection.mjs',
     'lib/needs-you.mjs',

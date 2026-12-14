@@ -24,6 +24,14 @@ import {
 import { classifyPath, TIER } from '../../../skills/dude-engine/lib/ownership.mjs';
 import { resolveMutationPath } from '../../../skills/dude-engine/lib/workspace-paths.mjs';
 import { parseVisibleTasks } from '../../../skills/dude-engine/lib/tasks.mjs';
+import {
+  A2UI_EXCLUDED_FUNCTIONS,
+  A2UI_LIMITS,
+  A2uiError,
+  buildA2uiSummary,
+  parseA2uiSurface,
+  validateA2uiSubmission,
+} from './a2ui.mjs';
 import { readNowProjection } from './projection.mjs';
 import { REVIEW_LIMITS } from './review/data.mjs';
 
@@ -68,18 +76,22 @@ export const NEEDS_YOU_LIMITS = Object.freeze({
  * @property {string} unblocks
  * @property {boolean} blocking Presentation only; not a cross-context lock.
  */
+/** @typedef {Readonly<import('./a2ui.mjs').A2uiSurface>} A2uiSurface */
+/** @typedef {Readonly<{label:string,value:string}>} SummaryRow */
 /**
  * @typedef {RequestBase & (
- *   {class:'onboarding'|'fact',fields:{input:AnswerInput}} |
+ *   {class:'onboarding'|'fact',fields:{input:AnswerInput},a2ui?:A2uiSurface} |
  *   {class:'preview',fields:Preview} |
- *   {class:'manual_observation',fields:{steps:string[],automationUnavailable:string,evidenceRequired:string}} |
+ *   {class:'manual_observation',fields:{steps:string[],automationUnavailable:string,evidenceRequired:string},a2ui?:A2uiSurface} |
  *   {class:'permission',fields:{operation:string,targets:OperationTarget[],consequences:string,eligibility:string,confirmation:string}} |
- *   {class:'scope_choice',fields:{options:ScopeOption[]}}
+ *   {class:'scope_choice',fields:{options:ScopeOption[]},a2ui?:A2uiSurface}
  * )} HumanRequest
  */
 /**
  * @typedef {(
  * {class:RequestClass,action:'defer',text?:string} |
+ * {class:'onboarding'|'fact'|'scope_choice',action:'a2ui_submit',surfaceId:string,actionName:string,dataModel:Record<string,unknown>,text?:string} |
+ * {class:'manual_observation',action:'a2ui_submit',surfaceId:string,actionName:string,dataModel:Record<string,unknown>,text?:string,evidence?:FileRevision[]} |
  * {class:'onboarding'|'fact',action:'answer',text:string} |
  * {class:'onboarding'|'fact',action:'choose',optionId:string} |
  * {class:'preview',action:'approve',artifactRevision:string} |
@@ -193,6 +205,7 @@ export const NEEDS_YOU_LIMITS = Object.freeze({
  * @property {string|null} ackToolCallId
  * @property {unknown} reread
  * @property {'current'|'stale'|'unavailable'} freshness
+ * @property {readonly SummaryRow[]|null} summary
  */
 /**
  * @typedef {object} RequestState
@@ -422,13 +435,26 @@ function operationTarget(value) {
   // An operation target is displayed data, never a filesystem/RPC destination.
   return { target: text(record.target, 2_048), revision: identifier(record.revision) };
 }
+/** @param {unknown} value @returns {A2uiSurface} */
+function parseRequestA2ui(value) {
+  try {
+    return parseA2uiSurface(value);
+  } catch (error) {
+    if (error instanceof A2uiError) throw new NeedsYouError('invalid_input', 400);
+    throw error;
+  }
+}
 /** @param {unknown} value @returns {HumanRequest} */
 function parseRequest(value) {
   const record = object(value, [
     'owner', 'requestRef', 'scope', 'source', 'revision', 'class',
     'prompt', 'whyHuman', 'unblocks', 'blocking', 'fields',
-  ]);
+  ], ['a2ui']);
   requireInput(typeof record.blocking === 'boolean');
+  const hasA2ui = Object.hasOwn(record, 'a2ui');
+  if (record.class === 'permission' || record.class === 'preview') {
+    requireInput(!hasA2ui);
+  }
   const base = {
     owner: identifier(record.owner), requestRef: identifier(record.requestRef),
     scope: parseScope(record.scope), source: parseSource(record.source),
@@ -440,28 +466,30 @@ function parseRequest(value) {
   switch (record.class) {
     case 'onboarding':
     case 'fact': {
+      const a2ui = hasA2ui ? parseRequestA2ui(record.a2ui) : undefined;
       const fields = object(record.fields, ['input']);
       const input = object(fields.input, ['kind'], ['options']);
       if (input.kind === 'text') {
         object(input, ['kind']);
-        return { ...base, class: record.class, fields: { input: { kind: 'text' } } };
+        return { ...base, class: record.class, fields: { input: { kind: 'text' } }, ...(a2ui ? { a2ui } : {}) };
       }
       requireInput(input.kind === 'choice');
       object(input, ['kind', 'options']);
       return { ...base, class: record.class, fields: {
         input: { kind: 'choice', options: uniqueOptions(list(input.options, option, NEEDS_YOU_LIMITS.options, 1)) },
-      } };
+      }, ...(a2ui ? { a2ui } : {}) };
     }
     case 'preview':
       requireInput(base.scope.kind === 'feature');
       return { ...base, class: 'preview', fields: parsePreview(record.fields) };
     case 'manual_observation': {
+      const a2ui = hasA2ui ? parseRequestA2ui(record.a2ui) : undefined;
       const fields = object(record.fields, ['steps', 'automationUnavailable', 'evidenceRequired']);
       return { ...base, class: 'manual_observation', fields: {
         steps: list(fields.steps, (step) => text(step, 4_096), 12, 1),
         automationUnavailable: text(fields.automationUnavailable, 4_096),
         evidenceRequired: text(fields.evidenceRequired, 4_096),
-      } };
+      }, ...(a2ui ? { a2ui } : {}) };
     }
     case 'permission': {
       const fields = object(record.fields, ['operation', 'targets', 'consequences', 'eligibility', 'confirmation']);
@@ -474,12 +502,13 @@ function parseRequest(value) {
       } };
     }
     case 'scope_choice': {
+      const a2ui = hasA2ui ? parseRequestA2ui(record.a2ui) : undefined;
       const fields = object(record.fields, ['options']);
       const options = list(fields.options, (entry) => {
         const choice = object(entry, ['id', 'label', 'consequence']);
         return { id: identifier(choice.id), label: text(choice.label, 2_048), consequence: text(choice.consequence, 4_096) };
       }, NEEDS_YOU_LIMITS.options, 2);
-      return { ...base, class: 'scope_choice', fields: { options: uniqueOptions(options) } };
+      return { ...base, class: 'scope_choice', fields: { options: uniqueOptions(options) }, ...(a2ui ? { a2ui } : {}) };
     }
     default: throw new NeedsYouError('invalid_input', 400);
   }
@@ -629,12 +658,14 @@ function lifecyclePrompt(input) {
 function parseAcknowledgment(value) {
   const record = object(value, [
     'receiptId', 'owner', 'requestRef', 'scope', 'previousRevision',
-    'recognizes', 'outcome', 'note', 'source',
-  ], ['preview']);
+    'recognizes', 'outcome', 'note',
+  ], ['source', 'preview']);
   requireInput(record.outcome === 'accepted' || record.outcome === 'applied'
     || record.outcome === 'declined' || record.outcome === 'deferred' || record.outcome === 'unavailable');
   requireInput(record.recognizes === 'canvas_response' || record.recognizes === 'outside_answer' || record.recognizes === 'capture');
-  requireInput(record.source !== null || record.outcome === 'unavailable');
+  const rawSource = Object.hasOwn(record, 'source') ? record.source : null;
+  requireInput(rawSource !== undefined);
+  requireInput(rawSource !== null || record.outcome === 'unavailable');
   let preview;
   if (record.preview !== undefined) {
     const transition = object(record.preview, ['reviewedRevision', 'current']);
@@ -644,7 +675,7 @@ function parseAcknowledgment(value) {
     receiptId: uuid(record.receiptId), owner: identifier(record.owner), requestRef: identifier(record.requestRef),
     scope: parseScope(record.scope), previousRevision: identifier(record.previousRevision),
     recognizes: record.recognizes, outcome: record.outcome, note: text(record.note),
-    source: record.source === null ? null : parseSource(record.source),
+    source: rawSource === null ? null : parseSource(rawSource),
     ...(preview ? { preview } : {}),
   };
 }
@@ -743,8 +774,10 @@ function parseImportAcknowledgment(value) {
   });
 }
 
-// Raw JSON Schema is a supported SDK Tool.parameters type. Runtime guards above
-// and below remain authoritative (notably UTF-8 bounds and exact equality).
+// Raw JSON Schema is a supported SDK Tool.parameters type. Flattened to plain
+// `type: 'object'` definitions with zero `oneOf`/`anyOf`/`not` combinators so
+// every host model runtime (Gemini, Claude, GPT) preserves nested properties
+// cleanly while runtime guards above and below remain authoritative.
 /** @param {Record<string,unknown>} properties @param {string[]} [required] */
 function schemaObject(properties, required = Object.keys(properties)) {
   return { type: 'object', additionalProperties: false, properties, required };
@@ -757,68 +790,119 @@ const pathSchema = { type: 'string', minLength: 1, maxLength: 512 };
 const fileSchema = schemaObject({ path: pathSchema, revision: hashSchema });
 /** @param {unknown} items @param {number} maxItems @param {number} [minItems] */
 const arraySchema = (items, maxItems, minItems = 0) => ({ type: 'array', items, minItems, maxItems });
-const scopeSchema = { oneOf: [
-  schemaObject({ kind: { const: 'session' } }),
-  schemaObject({ kind: { const: 'idea' }, ideaPath: pathSchema }),
-  schemaObject({ kind: { const: 'feature' }, ideaPath: pathSchema, specPath: pathSchema }),
-] };
-const sourceSchema = { oneOf: [
-  schemaObject({ kind: { const: 'session' }, revision: shortSchema }),
-  schemaObject({ kind: { const: 'file' }, path: pathSchema, revision: hashSchema }),
-  schemaObject({ kind: { const: 'tracked' }, revision: hashSchema }),
-] };
+const scopeSchema = schemaObject({
+  kind: { type: 'string', enum: ['session', 'idea', 'feature'] },
+  ideaPath: pathSchema,
+  specPath: pathSchema,
+}, ['kind']);
+const sourceSchema = schemaObject({
+  kind: { type: 'string', enum: ['session', 'file', 'tracked'] },
+  path: pathSchema,
+  revision: shortSchema,
+}, ['kind', 'revision']);
 const previewSchema = schemaObject({ artifact: fileSchema, assets: arraySchema(fileSchema, NEEDS_YOU_LIMITS.references) });
 const optionSchema = schemaObject({ id: shortSchema, label: textSchema });
-const answerFieldsSchema = schemaObject({ input: { oneOf: [
-  schemaObject({ kind: { const: 'text' } }),
-  schemaObject({ kind: { const: 'choice' }, options: arraySchema(optionSchema, NEEDS_YOU_LIMITS.options, 1) }),
-] } });
-const classFields = {
-  onboarding: answerFieldsSchema,
-  fact: answerFieldsSchema,
-  preview: previewSchema,
-  manual_observation: schemaObject({
-    steps: arraySchema(textSchema, 12, 1), automationUnavailable: textSchema, evidenceRequired: textSchema,
-  }),
-  permission: schemaObject({
-    operation: shortSchema,
-    targets: arraySchema(schemaObject({ target: textSchema, revision: shortSchema }), 12, 1),
-    consequences: textSchema, eligibility: textSchema, confirmation: textSchema,
-  }),
-  scope_choice: schemaObject({
-    options: arraySchema(schemaObject({ id: shortSchema, label: textSchema, consequence: textSchema }), NEEDS_YOU_LIMITS.options, 2),
-  }),
+const fieldsSchema = schemaObject({
+  input: schemaObject({
+    kind: { type: 'string', enum: ['text', 'choice'] },
+    options: arraySchema(optionSchema, NEEDS_YOU_LIMITS.options, 1),
+  }, ['kind']),
+  options: arraySchema(schemaObject({ id: shortSchema, label: textSchema, consequence: textSchema }), NEEDS_YOU_LIMITS.options, 2),
+  artifact: fileSchema,
+  assets: arraySchema(fileSchema, NEEDS_YOU_LIMITS.references),
+  steps: arraySchema(textSchema, 12, 1),
+  automationUnavailable: textSchema,
+  evidenceRequired: textSchema,
+  operation: shortSchema,
+  targets: arraySchema(schemaObject({ target: textSchema, revision: shortSchema }), 12, 1),
+  consequences: textSchema,
+  eligibility: textSchema,
+  confirmation: textSchema,
+}, []);
+const a2uiComponentSchema = {
+  type: 'object',
+  additionalProperties: true,
+  required: ['id', 'component'],
+  properties: {
+    id: shortSchema,
+    component: shortSchema,
+  },
 };
-const requestSchema = { oneOf: Object.entries(classFields).map(([kind, fields]) => schemaObject({
-  class: { const: kind }, fields, owner: shortSchema, requestRef: shortSchema,
-  scope: scopeSchema, source: sourceSchema, revision: shortSchema,
-  prompt: textSchema, whyHuman: textSchema, unblocks: textSchema, blocking: { type: 'boolean' },
-})) };
-const acknowledgmentSchema = schemaObject({
-  receiptId: uuidSchema, owner: shortSchema, requestRef: shortSchema, scope: scopeSchema,
-  previousRevision: shortSchema,
-  recognizes: { enum: ['canvas_response', 'outside_answer', 'capture'] },
-  outcome: { enum: ['accepted', 'applied', 'declined', 'deferred', 'unavailable'] },
-  note: textSchema, source: { anyOf: [sourceSchema, { type: 'null' }] },
-  preview: schemaObject({ reviewedRevision: hashSchema, current: previewSchema }),
-}, ['receiptId', 'owner', 'requestRef', 'scope', 'previousRevision', 'recognizes', 'outcome', 'note', 'source']);
+const a2uiMessageSchema = schemaObject({
+  version: { type: 'string', enum: ['1.0'] },
+  createSurface: schemaObject({
+    surfaceId: shortSchema,
+    catalogId: pathSchema,
+    sendDataModel: { type: 'boolean' },
+  }, ['surfaceId']),
+  updateComponents: schemaObject({
+    surfaceId: shortSchema,
+    components: arraySchema(a2uiComponentSchema, A2UI_LIMITS.maxComponents, 1),
+  }, ['surfaceId', 'components']),
+  updateDataModel: {
+    type: 'object',
+    additionalProperties: true,
+    required: ['surfaceId'],
+    properties: {
+      surfaceId: shortSchema,
+      path: pathSchema,
+    },
+  },
+  deleteSurface: schemaObject({
+    surfaceId: shortSchema,
+  }, ['surfaceId']),
+}, ['version']);
+const a2uiSchema = schemaObject({
+  version: { type: 'string', enum: ['1.0'] },
+  surfaceId: shortSchema,
+  catalogId: pathSchema,
+  messages: arraySchema(a2uiMessageSchema, A2UI_LIMITS.maxComponents * 2, 1),
+  components: arraySchema(a2uiComponentSchema, A2UI_LIMITS.maxComponents, 1),
+  dataModel: { type: 'object', additionalProperties: true },
+}, ['version']);
+const requestSchema = schemaObject({
+  owner: shortSchema,
+  requestRef: shortSchema,
+  scope: scopeSchema,
+  source: sourceSchema,
+  revision: shortSchema,
+  class: { type: 'string', enum: ['onboarding', 'fact', 'preview', 'manual_observation', 'permission', 'scope_choice'] },
+  prompt: textSchema,
+  whyHuman: textSchema,
+  unblocks: textSchema,
+  blocking: { type: 'boolean' },
+  fields: fieldsSchema,
+  a2ui: a2uiSchema,
+}, ['owner', 'requestRef', 'scope', 'source', 'revision', 'class', 'prompt', 'whyHuman', 'unblocks', 'blocking', 'fields']);
 const importPathsSchema = { type: 'array', items: pathSchema, uniqueItems: true };
-const importAcknowledgmentSchema = schemaObject({
-  receiptId: uuidSchema, owner: { const: 'dude' },
+const acknowledgmentSchema = schemaObject({
+  receiptId: uuidSchema,
+  owner: shortSchema,
+  requestRef: shortSchema,
+  scope: scopeSchema,
+  previousRevision: shortSchema,
+  recognizes: { type: 'string', enum: ['canvas_response', 'outside_answer', 'capture', 'import_result'] },
+  outcome: { type: 'string', enum: ['accepted', 'applied', 'declined', 'deferred', 'failed', 'unavailable', 'stale', 'uncertain'] },
+  note: textSchema,
+  source: sourceSchema,
+  preview: schemaObject({ reviewedRevision: hashSchema, current: previewSchema }),
   importSource: { type: 'string', minLength: 1, maxLength: IMPORT_SOURCE_BYTES },
-  workspaceId: hashSchema, sessionId: shortSchema, providerGeneration: uuidSchema,
-  recognizes: { const: 'import_result' },
-  outcome: { enum: RESULT_OUTCOMES }, mutation: { enum: RESULT_MUTATIONS },
-  written: importPathsSchema, uncertain: importPathsSchema, note: textSchema,
-});
+  workspaceId: hashSchema,
+  sessionId: shortSchema,
+  providerGeneration: uuidSchema,
+  mutation: { type: 'string', enum: RESULT_MUTATIONS },
+  written: importPathsSchema,
+  uncertain: importPathsSchema,
+}, ['receiptId', 'owner', 'recognizes', 'outcome', 'note']);
 export const NEEDS_YOU_PARAMETERS = freeze({
-  type: 'object', additionalProperties: false, required: ['op'],
-  properties: { op: { enum: ['request', 'acknowledge'] }, request: requestSchema,
-    acknowledgment: { oneOf: [acknowledgmentSchema, importAcknowledgmentSchema] } },
-  oneOf: [
-    { properties: { op: { const: 'request' } }, required: ['request'], not: { required: ['acknowledgment'] } },
-    { properties: { op: { const: 'acknowledge' } }, required: ['acknowledgment'], not: { required: ['request'] } },
-  ],
+  type: 'object',
+  additionalProperties: false,
+  required: ['op'],
+  properties: {
+    op: { type: 'string', enum: ['request', 'acknowledge'] },
+    request: requestSchema,
+    acknowledgment: acknowledgmentSchema,
+  },
 });
 
 /**
@@ -1123,14 +1207,20 @@ export function createNeedsYou({ root, reviewAdapter }) {
   function waiters() {
     return [...records.values()].flatMap((record) => record.kind === 'request' && isWaiting(record) ? [record] : []);
   }
-  /** @param {RequestState} record @param {ReceiptState['recognizes']} recognizes @returns {ReceiptState} */
-  function newReceipt(record, recognizes) {
+  /**
+   * @param {RequestState} record
+   * @param {ReceiptState['recognizes']} recognizes
+   * @param {readonly SummaryRow[]|null} [summary]
+   * @returns {ReceiptState}
+   */
+  function newReceipt(record, recognizes, summary = null) {
     const request = record.request;
     return {
       receiptId: randomUUID(), owner: request.owner, requestRef: request.requestRef,
       scope: request.scope, revision: request.revision, source: request.source,
       originalToolCallId: record.invocation.toolCallId, recognizes,
       acknowledgment: null, acknowledging: false, ackToolCallId: null, reread: null, freshness: 'current',
+      summary,
     };
   }
   /** @param {ReceiptState} receipt */
@@ -1142,6 +1232,7 @@ export function createNeedsYou({ root, reviewAdapter }) {
       sessionId: session?.sessionId ?? null, providerGeneration, workspaceId,
       originalToolCallId: receipt.originalToolCallId,
       ackToolCallId: receipt.ackToolCallId, acknowledgment: receipt.acknowledgment, reread: receipt.reread,
+      summary: receipt.summary,
       freshness: closed ? 'unavailable' : receipt.freshness,
       current: !closed && receipt.freshness === 'current',
     };
@@ -1263,7 +1354,8 @@ export function createNeedsYou({ root, reviewAdapter }) {
       || !IMPORT_OPERATIONS.includes(request.fields.operation))) {
       throw new NeedsYouError('identity_mismatch');
     }
-    const fingerprint = digest(JSON.stringify(request));
+    const requestJson = JSON.stringify(request);
+    const fingerprint = digest(requestJson);
     const prior = [...records.values()].reverse().find((entry) => entry.kind === 'request'
       && entry.request.owner === request.owner && entry.request.requestRef === request.requestRef
       && same(entry.request.scope, request.scope));
@@ -1279,7 +1371,7 @@ export function createNeedsYou({ root, reviewAdapter }) {
     if ([...records.values()].some((entry) => entry.kind === 'request' && entry.invocation.toolCallId === invocation.toolCallId)) {
       throw new NeedsYouError('already_consumed');
     }
-    reserve(bytes, true);
+    reserve(Math.max(bytes, Buffer.byteLength(requestJson)), true);
     /** @type {RequestState} */
     const record = {
       kind: 'request', handle: randomUUID(), request: freeze(request), fingerprint, invocation,
@@ -1313,11 +1405,52 @@ export function createNeedsYou({ root, reviewAdapter }) {
   /** @param {HumanRequest} request @param {unknown} value @returns {HumanResponse} */
   function responseFor(request, value) {
     const response = object(value, ['class', 'action'], ['text', 'optionId', 'artifactRevision',
-      'submissionId', 'evidence', 'operation', 'targets', 'confirmation']);
+      'submissionId', 'evidence', 'operation', 'targets', 'confirmation',
+      'surfaceId', 'actionName', 'dataModel']);
     requireInput(response.class === request.class);
     if (response.action === 'defer') {
       object(response, ['class', 'action'], ['text']);
       return { class: request.class, action: 'defer', ...(response.text === undefined ? {} : { text: text(response.text) }) };
+    }
+    if (response.action === 'a2ui_submit') {
+      requireInput(request.class !== 'permission' && request.class !== 'preview' && 'a2ui' in request && Boolean(request.a2ui));
+      const allowedOptional = request.class === 'manual_observation' ? ['text', 'evidence'] : ['text'];
+      object(response, ['class', 'action', 'surfaceId', 'actionName', 'dataModel'], allowedOptional);
+      const surface = /** @type {A2uiSurface} */ (request.a2ui);
+      requireInput(response.surfaceId === surface.surfaceId);
+      const actionName = identifier(response.actionName);
+      requireInput(!Object.hasOwn(A2UI_EXCLUDED_FUNCTIONS, actionName));
+      requireInput(actionName === 'submit' || surface.submitActions.includes(actionName));
+      const validatedText = Object.hasOwn(response, 'text') ? text(response.text) : undefined;
+      /** @type {FileRevision[] | undefined} */
+      let evidence;
+      if (request.class === 'manual_observation' && Object.hasOwn(response, 'evidence')) {
+        evidence = list(response.evidence, fileRevision, NEEDS_YOU_LIMITS.references);
+        const budget = { bytes: 0 };
+        for (const entry of evidence) {
+          scopedPath(request.scope, entry.path);
+          if (digest(readFile(entry.path, budget)) !== entry.revision) throw new NeedsYouError('source_changed');
+        }
+      }
+      let validated;
+      try {
+        validated = validateA2uiSubmission(surface, response.dataModel, validatedText, {
+          allowNoteOnly: request.class === 'fact',
+        });
+      } catch (error) {
+        if (error instanceof A2uiError) throw new NeedsYouError('invalid_input', 400);
+        throw error;
+      }
+      requireInput(validated.ok);
+      return /** @type {HumanResponse} */ ({
+        class: request.class,
+        action: 'a2ui_submit',
+        surfaceId: surface.surfaceId,
+        actionName,
+        dataModel: validated.dataModel,
+        ...(validatedText !== undefined ? { text: validatedText } : {}),
+        ...(evidence !== undefined ? { evidence } : {}),
+      });
     }
     switch (request.class) {
       case 'onboarding':
@@ -1454,12 +1587,17 @@ export function createNeedsYou({ root, reviewAdapter }) {
       if (epoch !== lifecycleRevision) throw new NeedsYouError('operation_unavailable', 503);
       // Manual evidence can drift independently of the request during queue/source reads.
       if (response.class === 'manual_observation') responseFor(record.request, response);
-      reserve(bytes);
-      record.receipt = newReceipt(record, 'canvas_response');
+      const summary = response.action === 'a2ui_submit' && 'a2ui' in record.request && record.request.a2ui
+        ? freeze(buildA2uiSummary(record.request.a2ui, response.dataModel, response.text))
+        : null;
+      reserve(bytes + (summary ? Buffer.byteLength(JSON.stringify(summary)) : 0));
+      record.receipt = newReceipt(record, 'canvas_response', summary);
       record.responseAction = response.action;
+      const responsePayload = summary ? { ...response, summary } : response;
       const result = toolResult({
-        status: 'awaiting_acknowledgment', acceptedAnswer: false, response,
+        status: 'awaiting_acknowledgment', acceptedAnswer: false, response: responsePayload,
         receipt: receiptView(record.receipt),
+        ...(summary ? { summary } : {}),
         ...(review ? { review: { preview: review.preview, report: review.report, image: review.image, provenance: review.provenance } } : {}),
       }, 'success', review ? [review.binary] : undefined);
       finish(record, 'awaiting_acknowledgment', result);
@@ -1765,6 +1903,7 @@ export function createNeedsYou({ root, reviewAdapter }) {
         revision: providerGeneration, source: { kind: 'session', revision: providerGeneration },
         originalToolCallId: waiter?.invocation.toolCallId ?? null, recognizes: 'capture',
         acknowledgment: null, acknowledging: false, ackToolCallId: null, reread: null, freshness: 'current',
+        summary: null,
       },
     };
     records.set(handle, capture);

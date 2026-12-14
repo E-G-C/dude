@@ -1,5 +1,7 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
-import { ArrowLeft, ChevronLeft, ChevronRight, Mail, MailOpen, MessageSquare, Search } from 'lucide-react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, ChevronLeft, ChevronRight, Info, Mail, MailOpen, MessageSquare, Search } from 'lucide-react';
+import { parseA2uiSurface, validateA2uiSubmission } from '../lib/a2ui.mjs';
+import { A2uiSurface, exceedsA2uiExpandedLimit } from './a2ui/surface.jsx';
 import { Button } from './components/ui/button.jsx';
 import { Checkbox } from './components/ui/checkbox.jsx';
 import { Field, FieldDescription, FieldError, FieldLabel, FieldTitle } from './components/ui/field.jsx';
@@ -50,6 +52,7 @@ const PHASES = {
   permission_acknowledged: 'Permission acknowledged',
   declined: 'Declined', deferred: 'Deferred', source_changed: 'Stale context',
   outside_input_available: 'Outside input received', cancelled: 'Cancelled',
+  invalid_input: 'Response not accepted',
   unavailable: 'Unavailable', uncertain: 'Delivery uncertain', capture_intent: 'Capture requested',
   sending: 'Awaiting capture delivery', issued: 'Capture prepared',
 };
@@ -158,7 +161,8 @@ export function ResponseStatus({ record, attempt, capture = false, focusRef }) {
   const title = saved ? 'Saved' : prior ? `Previously recorded: ${PHASES[phase] || phase}`
     : PHASES[phase] || 'Capture status';
   const intent = prior ? 'warning' : ['applied', 'accepted'].includes(phase) ? 'success'
-    : ['stale', 'source_changed', 'unavailable', 'uncertain', 'declined', 'cancelled'].includes(phase) ? 'warning' : 'info';
+    : phase === 'invalid_input' ? 'error'
+      : ['stale', 'source_changed', 'unavailable', 'uncertain', 'declined', 'cancelled'].includes(phase) ? 'warning' : 'info';
   const copy = {
     pending: 'The current owner is waiting for your response.',
     responding: 'Sending this response. Do not submit it again.',
@@ -173,6 +177,7 @@ export function ResponseStatus({ record, attempt, capture = false, focusRef }) {
     source_changed: 'The source changed. Your unsent text is retained, but this request cannot accept it.',
     outside_input_available: 'The owner must recognize the outside answer or publish a fresh request. Canvas has not applied it.',
     cancelled: 'The original invocation was cancelled. Your input is retained; it will not be resent.',
+    invalid_input: 'The provider did not accept this response. Check the highlighted fields and try again; your draft stays here.',
     capture_intent: 'The selected intent was handed to brainstorm. This did not answer or grant permission for the original request.',
     unavailable: 'Current authority is unavailable. Your input is retained and will not be sent automatically.',
     uncertain: "Delivery couldn't be confirmed. Canvas will not resend it; check with Dude in chat before sending again.",
@@ -270,22 +275,84 @@ export function NewIdea({ value, onChange, onCancel, onInbox, data }) {
 }
 
 const CLARIFY = ' clarify';
-const drafted = value => Boolean(value && ['text', 'option', 'confirmation', 'captureText', 'deferText'].some(key => value[key]?.trim?.()));
+const A2UI_CLASSES = new Set(['fact', 'scope_choice', 'onboarding', 'manual_observation']);
+
+function sameJsonValue(a, b) {
+  if (Object.is(a, b)) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((item, index) => sameJsonValue(item, b[index]));
+  }
+  const keysA = Object.keys(a), keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every(key => Object.hasOwn(b, key) && sameJsonValue(a[key], b[key]));
+}
+
+function hasA2uiDraft(value, record) {
+  if (!value?.a2uiModel || typeof value.a2uiModel !== 'object' || Array.isArray(value.a2uiModel)) return false;
+  const initial = record?.request?.a2ui?.initialDataModel;
+  if (initial && typeof initial === 'object' && !Array.isArray(initial)) {
+    return !sameJsonValue(value.a2uiModel, initial);
+  }
+  return Object.keys(value.a2uiModel).length > 0;
+}
+
+const drafted = (value, record) => Boolean(value && (
+  ['text', 'option', 'confirmation', 'captureText', 'deferText'].some(key => value[key]?.trim?.())
+  || hasA2uiDraft(value, record)
+));
+
+function YouSentSummary({ summary }) {
+  if (!Array.isArray(summary) || summary.length === 0) return null;
+  return <section className="dude-rq-sent" aria-label="You sent">
+    <h2 className="dude-eyebrow dude-rq-sent-h">You sent</h2>
+    <dl className="dude-kv">
+      {summary.map((row, index) => <React.Fragment key={`${row.label}-${index}`}>
+        <dt>{row.label}</dt>
+        <dd>{row.value}</dd>
+      </React.Fragment>)}
+    </dl>
+  </section>;
+}
 
 function RequestForm({ record, data, value, onChange, onReview, reviewed }) {
   const id = useId();
   const request = record.request, fields = request.fields, cls = request.class;
   const statusFocus = useRef(null);
+  const surfaceRef = useRef(null);
   // A bound import permission moves focus to its live outcome once consumed.
   const action = actionKind(request) !== null;
   const importBound = boundImport(record, data);
   const [error, setError] = useState('');
+  const [showA2uiValidation, setShowA2uiValidation] = useState(false);
   const attempt = data.attempts[requestKey(data.needs, record)];
   const busy = Boolean(attempt && !attempt.retryable) || record.responding || record.reviewing;
   const current = record.phase === 'pending' && data.needs?.coverage.state !== 'unavailable' && !data.issues.needs;
   const disabled = !current || busy;
   const set = change => { setError(''); onChange({ ...value, ...change }); };
   const tooLong = "The response exceeds the provider's UTF-8 byte limit. Edit it before sending; your text has not been truncated.";
+  const parsedA2ui = useMemo(() => {
+    if (!A2UI_CLASSES.has(cls) || request.a2ui === undefined || request.a2ui === null) {
+      return { present: false, ok: false, surface: null };
+    }
+    try {
+      const surface = parseA2uiSurface(request.a2ui, { allowPartialDegradation: true });
+      if (exceedsA2uiExpandedLimit(surface)) {
+        return { present: true, ok: false, surface: null };
+      }
+      return { present: true, ok: true, surface };
+    } catch {
+      return { present: true, ok: false, surface: null };
+    }
+  }, [cls, request.a2ui]);
+  const a2uiModel = parsedA2ui.ok ? (value.a2uiModel ?? parsedA2ui.surface.initialDataModel) : null;
+  const liveA2uiValidation = useMemo(() => {
+    if (!parsedA2ui.ok || !showA2uiValidation) return null;
+    return validateA2uiSubmission(parsedA2ui.surface, a2uiModel, value.text, {
+      allowNoteOnly: cls === 'fact',
+    });
+  }, [parsedA2ui, showA2uiValidation, a2uiModel, value.text, cls]);
   const send = response => {
     if (response.text && exceedsTextLimit(response.text, data)) { setError(tooLong); return; }
     setError('');
@@ -302,9 +369,58 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed }) {
     setError('Enter the requested response. Your wording will be sent unchanged.');
     return false;
   };
+  const focusFirstInvalid = errors => {
+    if (!Array.isArray(errors) || errors.length === 0) return;
+    requestAnimationFrame(() => {
+      const container = surfaceRef.current;
+      if (!container) return;
+      for (const entry of errors) {
+        if (!entry?.componentId || entry.componentId === 'root') continue;
+        const host = [...container.querySelectorAll('[data-a2ui-component-id]')]
+          .find(el => el.getAttribute('data-a2ui-component-id') === entry.componentId);
+        const target = host?.querySelector(
+          'input:not(:disabled), textarea:not(:disabled), select:not(:disabled), button:not(:disabled), [role="radio"]:not([aria-disabled="true"]), [role="checkbox"]:not([aria-disabled="true"]), [role="combobox"]:not([aria-disabled="true"]), [tabindex="0"]:not(:disabled)',
+        );
+        if (target instanceof HTMLElement) { target.focus(); return; }
+      }
+      const errTab = container.querySelector('[data-a2ui-tab-has-error="true"]');
+      if (errTab instanceof HTMLElement) errTab.focus();
+    });
+  };
+  const submitA2ui = (requestedActionName = 'submit') => {
+    if (disabled || !parsedA2ui.ok) return;
+    const noteText = typeof value.text === 'string' ? value.text : undefined;
+    if (noteText && exceedsTextLimit(noteText, data)) { setError(tooLong); return; }
+    const validated = validateA2uiSubmission(parsedA2ui.surface, a2uiModel, noteText, {
+      allowNoteOnly: cls === 'fact',
+    });
+    if (!validated.ok) {
+      setShowA2uiValidation(true);
+      setError(validated.errors[0]?.message || 'Check the highlighted fields before sending.');
+      focusFirstInvalid(validated.errors);
+      return;
+    }
+    const actionName = requestedActionName === 'submit'
+      || parsedA2ui.surface.submitActions.includes(requestedActionName)
+      ? requestedActionName : 'submit';
+    setShowA2uiValidation(false);
+    send({
+      class: cls,
+      action: 'a2ui_submit',
+      surfaceId: parsedA2ui.surface.surfaceId,
+      actionName,
+      dataModel: validated.dataModel,
+      ...(noteText && noteText.trim().length > 0 ? { text: noteText } : {}),
+      ...(cls === 'manual_observation' ? {
+        evidence: value.includeSource && request.source.kind === 'file'
+          ? [{ path: request.source.path, revision: request.source.revision }] : [],
+      } : {}),
+    });
+  };
   const submit = event => {
     event.preventDefault();
     if (disabled) return;
+    if (parsedA2ui.ok) { submitA2ui('submit'); return; }
     if (cls === 'fact' || cls === 'onboarding') {
       if (fields.input.kind === 'text') {
         if (requireText(value.text)) send({ class: cls, action: 'answer', text: value.text });
@@ -372,21 +488,71 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed }) {
     kind: 'feature', status: 'defined', ...request.scope,
   }, data) : null;
   const owned = `Options from ${request.owner}`;
+  const sentSummary = record?.receipt?.summary?.length ? record.receipt.summary
+    : attempt?.receipt?.summary?.length ? attempt.receipt.summary : null;
+  const a2uiFallbackBanner = parsedA2ui.present && !parsedA2ui.ok && <div className="dude-sinput dude-sinput-fallback"
+    data-a2ui-fallback="true" role="note">
+    <div className="dude-sinput-h"><h2>{owned}</h2></div>
+    <div className="dude-a2ui-fb-notice">
+      <Info aria-hidden="true" className="dude-a2ui-degraded-icon" />
+      <span>Structured options from {request.owner} could not be displayed. Use the standard options or note below to answer.</span>
+    </div>
+  </div>;
+  const a2uiNoteOpen = value.noteOpen ?? Boolean(value.text);
+  const a2uiBody = parsedA2ui.ok && <>
+    {cls === 'manual_observation' && <>
+      <p className="dude-prose">{fields.automationUnavailable}</p>
+      <ol className="dude-needs-steps">{fields.steps.map((step, index) => <li key={index}><p className="dude-prose">{step}</p></li>)}</ol>
+      <p className="dude-prose">{fields.evidenceRequired}</p>
+    </>}
+    <section ref={surfaceRef} className="dude-sinput" aria-labelledby={`${id}-o`}>
+      <div className="dude-sinput-h"><h2 id={`${id}-o`}>{owned}</h2></div>
+      <A2uiSurface
+        surface={parsedA2ui.surface}
+        dataModel={a2uiModel}
+        onChange={nextModel => set({ a2uiModel: nextModel })}
+        onAction={actionName => submitA2ui(actionName)}
+        disabled={disabled}
+        showValidation={showA2uiValidation && !liveA2uiValidation?.ok}
+        errorsByComponentId={liveA2uiValidation?.errorsByComponentId}
+      />
+    </section>
+    {cls === 'manual_observation' && (request.source.kind === 'file' ? checkbox('source', Boolean(value.includeSource), disabled,
+      includeSource => set({ includeSource }),
+      `Include the supplied source revision: ${request.source.path} (${request.source.revision})`)
+      : <span className="dude-eyebrow">No file revision was supplied. Report your observation; the owner verifies the result.</span>)}
+    <details className="dude-disclosure dude-sinote" open={a2uiNoteOpen}
+      onToggle={event => event.currentTarget.open !== a2uiNoteOpen && set({ noteOpen: event.currentTarget.open })}>
+      <summary>Add a note or custom answer (optional)</summary>
+      <div className="dude-sinote-body">
+        <Textarea aria-label="Add a note or custom answer (optional)" className="min-w-0 w-full" value={value.text || ''} rows={3}
+          disabled={disabled}
+          placeholder={cls === 'fact' ? 'Write a custom answer or extra context…' : 'Add extra context alongside your selections…'}
+          onChange={event => set({ text: event.target.value })} />
+        <span className="dude-eyebrow">{cls === 'fact'
+          ? 'A note alone answers this clarification. Kept in this tab until you send it.'
+          : 'Sent alongside your selections. Kept in this tab until you send it.'}</span>
+      </div>
+    </details>
+  </>;
   return <div className="flex flex-col gap-3 min-w-0">
     {(attempt || !current || action) && <ResponseStatus record={record} attempt={attempt} focusRef={action ? statusFocus : undefined} />}
-    <form className="flex flex-col gap-3 min-w-0" onSubmit={submit}>
-      {(cls === 'fact' || cls === 'onboarding') && (fields.input.kind === 'text' ? <>
+    <YouSentSummary summary={sentSummary} />
+    <form className="flex flex-col gap-3 min-w-0" noValidate onSubmit={submit}>
+      {a2uiBody}
+      {a2uiFallbackBanner}
+      {!parsedA2ui.ok && (cls === 'fact' || cls === 'onboarding') && (fields.input.kind === 'text' ? <>
         {region('Response', <p className="dude-quiet">No fixed choices were supplied with this request. Write your answer below.</p>, true)}
         {note('Write your answer', true)}
       </> : region(owned, radios(fields.input.options.map(option => [option.id, option.label]), value.option, option => set({ option }))))}
-      {cls === 'scope_choice' && <>
+      {!parsedA2ui.ok && cls === 'scope_choice' && <>
         {region(owned, radios([...fields.options.map(option => [option.id, <><b>{option.label}</b><br />
           <span className="dude-quiet">{option.consequence}</span></>]), [CLARIFY, 'Ask for clarification instead']],
         value.clarify ? CLARIFY : value.option, choice => set(choice === CLARIFY ? { clarify: true, noteOpen: true }
           : { clarify: false, option: choice })))}
         {note(value.clarify ? 'What needs clarification?' : 'Add a note (optional)', value.clarify)}
       </>}
-      {cls === 'manual_observation' && <>
+      {!parsedA2ui.ok && cls === 'manual_observation' && <>
         <p className="dude-prose">{fields.automationUnavailable}</p>
         <ol className="dude-needs-steps">{fields.steps.map((step, index) => <li key={index}><p className="dude-prose">{step}</p></li>)}</ol>
         <p className="dude-prose">{fields.evidenceRequired}</p>
@@ -569,7 +735,8 @@ export function NeedsYou({ data, selected, onSelect, drafts, onDraft, onReview, 
             <span className="dude-mail-from">{r.owner}</span> <span>{r.prompt}</span></span>
           <span className="dude-meta"><span>{CLASSES[r.class]}</span><span>{scopeOf(r.scope)}</span>
             {open ? r.blocking ? <span className="dude-wait-flag">Blocking</span> : <span>Advisory</span> : <b>{outcome(item)}</b>}
-            {open && drafted(drafts[k]) && <span>Draft kept</span>}{note && <span>{note}</span>}</span>
+            {(open || item.phase === 'source_changed') && drafted(drafts[k], item) && <span>Draft kept</span>}
+            {note && <span>{note}</span>}</span>
         </span>
       </button>
       {open && <Button variant="ghost" size="icon" title={unread ? 'Mark as read' : 'Mark as unread'}

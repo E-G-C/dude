@@ -162,6 +162,11 @@ function buildFixture() {
   fs.cpSync(FRONTEND_ROOT, path.join(repo, 'src', 'extensions', 'dude', 'frontend'), { recursive: true });
   write(
     repo,
+    'src/extensions/dude/lib/a2ui.mjs',
+    fs.readFileSync(path.join(ROOT, 'src', 'extensions', 'dude', 'lib', 'a2ui.mjs')),
+  );
+  write(
+    repo,
     'scripts/dude-canvas-ui/build.mjs',
     fs.readFileSync(path.join(TOOL_ROOT, 'build.mjs')),
   );
@@ -734,10 +739,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 106_497, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 118_154, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    '8450ff3ece03717257c656d5eecb263a40ff39d5b5c82907261ffe59a11b7c80',
+    'bbc42506d542a7088922832564afa0afb779c38fe76ca8f0cf44d89d06797279',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);
@@ -757,10 +762,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 993_513, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_082_428, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    '1d25d3db27dc63614bbffd1005e366a5f434832ed4acab2689993e6a1c5f0d8e',
+    'ec13f70a034d39fc561b803167650825c9d43a9e4e55a39b86225c8dbb3c5027',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');
@@ -2063,5 +2068,211 @@ test('browser launch failures retain isolated evidence under one parent and defa
     assert.equal(retained.size, 3);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('098 SC-004: reusable internal A2UI SDK stays surface-agnostic and renders custom component/function registry extensions standalone', async (context) => {
+  const catalogSource = read('src/extensions/dude/frontend/a2ui/catalog.jsx');
+  const surfaceSource = read('src/extensions/dude/frontend/a2ui/surface.jsx');
+  for (const [label, source] of [['catalog.jsx', catalogSource], ['surface.jsx', surfaceSource]]) {
+    assert.doesNotMatch(
+      source,
+      /needs-you|use-canvas-data|\/api\/needs-you|\bapp\.jsx\b/i,
+      `${label} must remain free of Inbox transport, receipt, or shell coupling`,
+    );
+    assert.doesNotMatch(source, /dangerouslySetInnerHTML|<svg\b/i, `${label} must stay safe and icon-driven`);
+  }
+
+  if (!fs.existsSync(path.join(TOOL_ROOT, 'node_modules', 'esbuild'))) {
+    skipScopedDependencies(context);
+    return;
+  }
+
+  const esbuild = createRequire(import.meta.url)(path.join(TOOL_ROOT, 'node_modules', 'esbuild'));
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-a2ui-sc004-'));
+  try {
+    const entry = path.join(sandbox, 'probe.jsx');
+    const outFile = path.join(sandbox, 'probe.cjs');
+    const catalogImport = JSON.stringify(path.join(FRONTEND_ROOT, 'a2ui', 'catalog.jsx'));
+    const surfaceImport = JSON.stringify(path.join(FRONTEND_ROOT, 'a2ui', 'surface.jsx'));
+    fs.writeFileSync(entry, `
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createDefaultA2uiRendererRegistry, A2UI_SUPPORTED_COMPONENTS } from ${catalogImport};
+import { A2uiSurface } from ${surfaceImport};
+
+function StarRating({ node, getValue, errors, resolve }) {
+  const label = resolve(node.label) || 'Rating';
+  const score = getValue(node.value) ?? 0;
+  return React.createElement(
+    'div',
+    { 'data-custom-rating': String(score), 'data-rating-label': String(label) },
+    label + ':' + String(score) + (errors.length ? '|' + errors[0] : ''),
+  );
+}
+
+const customRegistry = createDefaultA2uiRendererRegistry({
+  components: { StarRating },
+  protocolComponents: { StarRating: { kind: 'interactive' } },
+  functions: {
+    minStars: ({ value, min }) => Number(value) >= Number(min),
+    starsTag: ({ value }) => 'Stars=' + String(value),
+  },
+});
+
+const validSurface = {
+  version: '1.0',
+  surfaceId: 'standalone-sc004',
+  dataModel: { rating: 2 },
+  components: [
+    { id: 'root', component: 'Column', children: ['tag', 'link-txt', 'rate', 'b', 'bad-modal', 'bad-img', 'bad-url'] },
+    { id: 'tag', component: 'Text', variant: 'caption', text: { call: 'starsTag', args: { value: { path: '/rating' } } } },
+    { id: 'link-txt', component: 'Text', text: 'Visit [Click](https://example.invalid) or https://example.invalid now.' },
+    {
+      id: 'rate',
+      component: 'StarRating',
+      label: 'Internal score',
+      value: { path: '/rating' },
+      checks: [{ condition: { call: 'minStars', args: { value: { path: '/rating' }, min: 4 } }, message: 'At least 4 stars required.' }],
+    },
+    { id: 'b', component: 'Button', variant: 'primary', child: 'bt', action: { event: { name: 'submit_primary' } } },
+    { id: 'bt', component: 'Text', text: 'Submit' },
+    { id: 'bad-modal', component: 'Modal', trigger: 'bad-img', content: 'tag' },
+    { id: 'bad-img', component: 'Image', alt: 'Remote banner' },
+    { id: 'bad-url', component: 'Button', label: 'External', action: { functionCall: { call: 'openUrl', args: { url: 'https://example.com' } } } },
+  ],
+};
+
+const dagSurface = {
+  version: '1.0',
+  surfaceId: 'dag-dos-sc004',
+  components: [
+    { id: 'root', component: 'Column', children: Array(50).fill('n1') },
+    { id: 'n1', component: 'Column', children: Array(50).fill('n2') },
+    { id: 'n2', component: 'Column', children: Array(50).fill('n3') },
+    { id: 'n3', component: 'Column', children: Array(50).fill('n4') },
+    { id: 'n4', component: 'Column', children: Array(50).fill('n5') },
+    { id: 'n5', component: 'Column', children: Array(50).fill('n6') },
+    { id: 'n6', component: 'Column', children: Array(50).fill('n7') },
+    { id: 'n7', component: 'Column', children: Array(50).fill('n8') },
+    { id: 'n8', component: 'Divider', axis: 'horizontal' },
+  ],
+};
+
+const sharedChildSurface = {
+  version: '1.0',
+  surfaceId: 'shared-divider-sc004',
+  components: [
+    { id: 'root', component: 'Column', children: ['div-shared', 'list-shared', 'tabs-shared', 'div-shared'] },
+    { id: 'div-shared', component: 'Divider', axis: 'horizontal' },
+    { id: 'item-shared', component: 'Text', text: 'Shared item' },
+    { id: 'list-shared', component: 'List', children: ['item-shared', 'item-shared'] },
+    {
+      id: 'tabs-shared',
+      component: 'Tabs',
+      tabItems: [
+        { title: 'First', child: 'item-shared' },
+        { title: 'Second', child: 'item-shared' },
+      ],
+    },
+  ],
+};
+
+export function run() {
+  let excludedBlocked = false;
+  try {
+    createDefaultA2uiRendererRegistry({ components: { Image: () => null } });
+  } catch {
+    excludedBlocked = true;
+  }
+  const rendered = renderToStaticMarkup(React.createElement(A2uiSurface, {
+    surface: validSurface,
+    dataModel: { rating: 2 },
+    registry: customRegistry,
+    showValidation: true,
+    fallback: React.createElement('p', { 'data-fallback': '1' }, 'fallback'),
+  }));
+  const fallbackHtml = renderToStaticMarkup(React.createElement(A2uiSurface, {
+    surface: { version: '2.0', surfaceId: 'bad', components: [] },
+    registry: customRegistry,
+    fallback: React.createElement('p', { 'data-fallback': '1' }, 'fallback'),
+  }));
+  const dagStart = performance.now();
+  const dagHtml = renderToStaticMarkup(React.createElement(A2uiSurface, {
+    surface: dagSurface,
+    registry: customRegistry,
+    fallback: React.createElement('p', { 'data-fallback': '1' }, 'fallback'),
+  }));
+  const dagMs = performance.now() - dagStart;
+
+  const consoleErrors = [];
+  const origError = console.error;
+  console.error = (...args) => {
+    consoleErrors.push(args.map((a) => String(a)).join(' '));
+  };
+  let sharedHtml = '';
+  try {
+    sharedHtml = renderToStaticMarkup(React.createElement(A2uiSurface, {
+      surface: sharedChildSurface,
+      registry: customRegistry,
+      fallback: React.createElement('p', { 'data-fallback': '1' }, 'fallback'),
+    }));
+  } finally {
+    console.error = origError;
+  }
+  return {
+    supportedCount: A2UI_SUPPORTED_COMPONENTS.length,
+    excludedBlocked,
+    rendered,
+    fallbackHtml,
+    dagHtml,
+    dagMs,
+    sharedHtml,
+    consoleErrors,
+  };
+}
+`, 'utf8');
+
+    const built = await esbuild.build({
+      entryPoints: [entry],
+      outfile: outFile,
+      bundle: true,
+      format: 'cjs',
+      platform: 'node',
+      metafile: true,
+      nodePaths: [path.join(TOOL_ROOT, 'node_modules')],
+    });
+
+    const bundledInputs = Object.keys(built.metafile.inputs);
+    assert.equal(
+      bundledInputs.some((file) => file.includes('needs-you') || file.includes('use-canvas-data')),
+      false,
+      `standalone A2uiSurface bundle must not pull in Inbox modules: ${bundledInputs.join(', ')}`,
+    );
+
+    const mod = createRequire(import.meta.url)(outFile);
+    const result = mod.run();
+    assert.equal(result.supportedCount, 15, 'default catalog supports all 15 safe A2UI v1.0 components');
+    assert.equal(result.excludedBlocked, true, 'excluded offline-policy components cannot be registered');
+    assert.match(result.rendered, /data-custom-rating="2"/);
+    assert.match(result.rendered, /Stars=2/);
+    assert.match(result.rendered, /At least 4 stars required\./);
+    assert.match(result.rendered, /data-a2ui-degraded="true"/);
+    assert.match(result.rendered, /Click/, 'markdown link label remains readable when links are disabled');
+    assert.match(result.rendered, /https:\/\/example\.invalid/, 'bare URL text remains readable when links are disabled');
+    assert.doesNotMatch(result.rendered, /<img\b|<video\b|<audio\b|<a\b/i, 'zero media or anchor elements rendered inside A2UI surface');
+    const buttonMatches = [...result.rendered.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/gi)];
+    assert.ok(buttonMatches.length >= 1, 'primary Button with Text child renders');
+    assert.ok(buttonMatches.some((m) => m[1].includes('Submit')), 'primary Button renders Text child label');
+    for (const match of buttonMatches) {
+      assert.doesNotMatch(match[1], /<(?:div|p)\b/i, `button content must stay phrasing-only: ${match[0]}`);
+    }
+    assert.match(result.fallbackHtml, /data-fallback="1"/);
+    assert.match(result.dagHtml, /data-fallback="1"/, 'depth-8 repeated-child DAG falls back cleanly');
+    assert.ok(result.dagMs < 20, `depth-8 repeated-child DAG must fail fast in < 20ms (took ${result.dagMs.toFixed(2)}ms)`);
+    assert.equal((result.sharedHtml.match(/<hr\b/g) ?? []).length, 2, 'shared Divider renders cleanly at both positions');
+    assert.deepEqual(result.consoleErrors, [], 'reusing shared children produces zero React duplicate-key warnings');
+  } finally {
+    fs.rmSync(sandbox, { recursive: true, force: true });
   }
 });
