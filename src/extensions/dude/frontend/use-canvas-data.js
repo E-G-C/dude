@@ -185,6 +185,7 @@ const MESSAGES = {
   response_in_progress: 'This request already has an operation in progress.',
   provider_unavailable: 'The joined provider is unavailable. Your input stays in this tab.',
   identity_mismatch: 'The workspace or request identity changed. Nothing will be retried automatically.',
+  invalid_input: 'The provider did not accept this response. Check the highlighted fields and try again; your draft stays here.',
 };
 
 async function json(path, { body, signal } = {}) {
@@ -774,8 +775,12 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
       markAttempt(key, { phase: 'awaiting_acknowledgment', receipt: result.receipt });
       return result;
     } catch (error) {
-      markAttempt(key, { phase: error.code === 'connection_lost' ? 'uncertain' : 'unavailable',
-        message: error.message, retryable: error.code === 'invalid_input' });
+      markAttempt(key, {
+        phase: error.code === 'connection_lost' ? 'uncertain'
+          : error.code === 'invalid_input' ? 'invalid_input' : 'unavailable',
+        message: error.message,
+        retryable: error.code === 'invalid_input',
+      });
       return null;
     } finally {
       locks.current.delete(key);

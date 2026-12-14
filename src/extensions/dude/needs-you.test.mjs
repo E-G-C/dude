@@ -1898,23 +1898,29 @@ test('T001 imports use the existing record and byte budgets and never evict an u
   });
 });
 
-test('T001 the tool schema registers one closed import_result branch beside the existing acknowledgments', () => {
-  const branches = NEEDS_YOU_PARAMETERS.properties.acknowledgment.oneOf;
-  assert.deepEqual(branches.flatMap(branch => branch.properties.recognizes.enum ?? [branch.properties.recognizes.const]),
-    ['canvas_response', 'outside_answer', 'capture', 'import_result']);
-  const branch = branches.find(entry => entry.properties.recognizes.const === 'import_result');
-  assert.equal(branch.additionalProperties, false);
-  const fields = ['importSource', 'mutation', 'note', 'outcome', 'owner', 'providerGeneration', 'receiptId', 'recognizes',
+test('T001 the flattened tool schema registers import_result fields beside existing acknowledgments with zero union combinators', () => {
+  const ackSchema = NEEDS_YOU_PARAMETERS.properties.acknowledgment;
+  assert.equal(ackSchema.type, 'object');
+  assert.equal(ackSchema.additionalProperties, false);
+  assert.equal('oneOf' in ackSchema, false);
+  assert.equal('anyOf' in ackSchema, false);
+  assert.deepEqual(ackSchema.properties.recognizes.enum, ['canvas_response', 'outside_answer', 'capture', 'import_result']);
+  const importFields = ['importSource', 'mutation', 'note', 'outcome', 'owner', 'providerGeneration', 'receiptId', 'recognizes',
     'sessionId', 'uncertain', 'workspaceId', 'written'];
-  assert.deepEqual(Object.keys(branch.properties).sort(), fields);
-  assert.deepEqual([...branch.required].sort(), fields, 'every field is required');
-  for (const absent of ['name', 'operation', 'result', 'profileRevision', 'source', 'scope', 'requestRef', 'previousRevision']) {
-    assert.equal(Object.hasOwn(branch.properties, absent), false, `no ${absent} field`);
+  for (const field of importFields) {
+    assert.equal(Object.hasOwn(ackSchema.properties, field), true, `missing ${field} field`);
   }
-  assert.deepEqual(branch.properties.owner, { const: 'dude' });
-  assert.deepEqual(branch.properties.outcome.enum, ['applied', 'declined', 'failed', 'unavailable', 'stale', 'uncertain']);
-  assert.deepEqual(branch.properties.mutation.enum, ['applied', 'none', 'restored', 'uncertain']);
-  assert.ok(Object.isFrozen(NEEDS_YOU_PARAMETERS) && Object.isFrozen(branch));
+  for (const field of ['requestRef', 'scope', 'previousRevision', 'source', 'preview']) {
+    assert.equal(Object.hasOwn(ackSchema.properties, field), true, `missing regular acknowledgment ${field} field`);
+  }
+  for (const absent of ['name', 'operation', 'result', 'profileRevision']) {
+    assert.equal(Object.hasOwn(ackSchema.properties, absent), false, `no ${absent} field`);
+  }
+  assert.deepEqual(ackSchema.properties.outcome.enum, [
+    'accepted', 'applied', 'declined', 'deferred', 'failed', 'unavailable', 'stale', 'uncertain',
+  ]);
+  assert.deepEqual(ackSchema.properties.mutation.enum, ['applied', 'none', 'restored', 'uncertain']);
+  assert.ok(Object.isFrozen(NEEDS_YOU_PARAMETERS) && Object.isFrozen(ackSchema));
 });
 
 test('T001 a replacement provider or replaced root ends import authority and recovers nothing from a receipt', async t => {
@@ -5401,9 +5407,9 @@ test('annotation response without T010 review adapter is explicitly unavailable 
             assert.equal(fixture.provider.tool.name, 'dude_needs_you');
             assert.deepEqual(NEEDS_YOU_PARAMETERS.properties.op.enum, ['request', 'acknowledge']);
             assert.equal(NEEDS_YOU_PARAMETERS.additionalProperties, false);
+            assert.equal(NEEDS_YOU_PARAMETERS.properties.request.type, 'object');
             assert.deepEqual(
-              NEEDS_YOU_PARAMETERS.properties.request.oneOf
-                .map((entry) => entry.properties.class.const),
+              NEEDS_YOU_PARAMETERS.properties.request.properties.class.enum,
               ['onboarding', 'fact', 'preview', 'manual_observation', 'permission', 'scope_choice'],
             );
             assert.doesNotMatch(JSON.stringify(NEEDS_YOU_PARAMETERS), /cancel|endpoint|command|toolName|outputPath/);
@@ -7452,4 +7458,674 @@ test('pendingInput accepts optional SDK 1.0.124 withdrawableTurnMessageId string
     }
   });
 });
+
+/*
+ * 098 T001: Flattened NEEDS_YOU_PARAMETERS schema + A2UI v1.0 admission,
+ * server-side validation, note-only fact replies, and server-frozen summaries.
+ */
+test('098 T001 NEEDS_YOU_PARAMETERS is deeply frozen with zero oneOf/anyOf/not combinators and explicit nested object schemas', async () => {
+  /** @param {unknown} node @param {string} trail */
+  function assertFlatAndFrozen(node, trail) {
+    if (!node || typeof node !== 'object') return;
+    assert.equal(Object.isFrozen(node), true, `expected frozen schema node at ${trail}`);
+    if (Array.isArray(node)) {
+      node.forEach((entry, idx) => assertFlatAndFrozen(entry, `${trail}[${idx}]`));
+      return;
+    }
+    for (const [key, val] of Object.entries(node)) {
+      assert.notEqual(key, 'oneOf', `forbidden oneOf at ${trail}.${key}`);
+      assert.notEqual(key, 'anyOf', `forbidden anyOf at ${trail}.${key}`);
+      assert.notEqual(key, 'not', `forbidden not at ${trail}.${key}`);
+      assertFlatAndFrozen(val, `${trail}.${key}`);
+    }
+  }
+  assertFlatAndFrozen(NEEDS_YOU_PARAMETERS, 'NEEDS_YOU_PARAMETERS');
+
+  // Explicit nested object definitions on request, scope, source, fields, a2ui, and acknowledgment.
+  const req = NEEDS_YOU_PARAMETERS.properties.request;
+  assert.equal(req.type, 'object');
+  assert.equal(req.properties.scope.type, 'object');
+  assert.deepEqual(Object.keys(req.properties.scope.properties).sort(), ['ideaPath', 'kind', 'specPath']);
+  assert.equal(req.properties.source.type, 'object');
+  assert.deepEqual(Object.keys(req.properties.source.properties).sort(), ['kind', 'path', 'revision']);
+  assert.equal(req.properties.fields.type, 'object');
+  assert.equal(req.properties.fields.properties.input.type, 'object');
+  assert.deepEqual(Object.keys(req.properties.fields.properties.input.properties).sort(), ['kind', 'options']);
+  assert.equal(req.properties.a2ui.type, 'object');
+  assert.deepEqual(
+    Object.keys(req.properties.a2ui.properties).sort(),
+    ['catalogId', 'components', 'dataModel', 'messages', 'surfaceId', 'version'],
+  );
+  const ack = NEEDS_YOU_PARAMETERS.properties.acknowledgment;
+  assert.equal(ack.type, 'object');
+  assert.equal(ack.properties.source.type, 'object');
+  assert.equal(ack.properties.preview.type, 'object');
+  assert.deepEqual(Object.keys(ack.properties.preview.properties).sort(), ['current', 'reviewedRevision']);
+
+  // Runtime guards remain authoritative for op exclusivity, class fields, and source: null on unavailable only.
+  const root = temporaryRoot();
+  const fixture = createProviderFixture(root);
+  try {
+    const reqPayload = sessionRequest('fact');
+    assertRefused(
+      await fixture.provider.tool.handler(
+        { op: 'request', request: reqPayload, acknowledgment: { receiptId: randomUUID() } },
+        invocation(fixture.session.sessionId).invocation,
+      ),
+      'invalid_input',
+    );
+    assertRefused(
+      await fixture.provider.tool.handler(
+        { op: 'acknowledge', request: reqPayload },
+        invocation(fixture.session.sessionId).invocation,
+      ),
+      'invalid_input',
+    );
+    // Cross-class fields (scope_choice options on fact) still rejected at runtime.
+    assertRefused(
+      await fixture.provider.tool.handler(
+        { op: 'request', request: { ...reqPayload, fields: { options: [{ id: 'a', label: 'A', consequence: 'C' }, { id: 'b', label: 'B', consequence: 'D' }] } } },
+        invocation(fixture.session.sessionId).invocation,
+      ),
+      'invalid_input',
+    );
+    // Omitted source and source: null are accepted ONLY for outcome === 'unavailable' (both normalizing to source: null).
+    const pending = await publishRequest(fixture.provider, sessionRequest('fact'), fixture.session.sessionId);
+    const delivered = await fixture.provider.respond({
+      requestHandle: pending.record.requestHandle,
+      revision: pending.record.request.revision,
+      response: { class: 'fact', action: 'choose', optionId: 'alpha' },
+    });
+    assert.equal(delivered.receipt.summary, null, 'non-A2UI receipt keeps summary: null');
+    await bounded(pending.result);
+    for (const nonUnavail of /** @type {const} */ (['accepted', 'applied', 'declined', 'deferred'])) {
+      assertRefused(
+        await acknowledge(fixture.provider, acknowledgment(delivered.receipt, nonUnavail, null), fixture.session.sessionId),
+        'invalid_input',
+      );
+      const { source: _omitted, ...withoutSource } = acknowledgment(delivered.receipt, nonUnavail, null);
+      assertRefused(
+        await acknowledge(fixture.provider, withoutSource, fixture.session.sessionId),
+        'invalid_input',
+      );
+    }
+    // Omitted source on outcome === 'unavailable' succeeds and normalizes to source: null.
+    const { source: _omittedUnavail, ...unavailWithoutSource } = acknowledgment(delivered.receipt, 'unavailable', null);
+    const unavailOmittedAck = await acknowledge(fixture.provider, unavailWithoutSource, fixture.session.sessionId);
+    assert.equal(unavailOmittedAck.resultType, 'success');
+    const settledOmitted = fixture.provider.read().requests.find((r) => r.requestHandle === pending.record.requestHandle);
+    assert.equal(settledOmitted?.receipt?.acknowledgment?.source, null);
+
+    // Explicit source: null on outcome === 'unavailable' also succeeds and normalizes to source: null.
+    const pending2 = await publishRequest(fixture.provider, sessionRequest('fact', { requestRef: 'fact-unavail-null' }), fixture.session.sessionId);
+    const delivered2 = await fixture.provider.respond({
+      requestHandle: pending2.record.requestHandle,
+      revision: pending2.record.request.revision,
+      response: { class: 'fact', action: 'choose', optionId: 'alpha' },
+    });
+    await bounded(pending2.result);
+    // Explicit source: undefined on outcome === 'unavailable' is rejected with invalid_input.
+    assertRefused(
+      await acknowledge(
+        fixture.provider,
+        acknowledgment(delivered2.receipt, 'unavailable', undefined),
+        fixture.session.sessionId,
+      ),
+      'invalid_input',
+    );
+    const unavailAck = await acknowledge(
+      fixture.provider,
+      acknowledgment(delivered2.receipt, 'unavailable', null),
+      fixture.session.sessionId,
+    );
+    assert.equal(unavailAck.resultType, 'success');
+    const settledNull = fixture.provider.read().requests.find((r) => r.requestHandle === pending2.record.requestHandle);
+    assert.equal(settledNull?.receipt?.acknowledgment?.source, null);
+  } finally {
+    fixture.provider.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('098 T001 admits optional A2UI v1.0 surfaces on eligible classes and strictly rejects them on permission and preview', async () => {
+  const root = temporaryRoot();
+  const feature = createFeature(root, '098', 'a2ui-admission');
+  const fixture = createProviderFixture(root);
+  const sampleA2ui = {
+    version: '1.0',
+    surfaceId: 's-admit',
+    dataModel: { pick: '' },
+    components: [
+      { id: 'root', component: 'Column', children: ['cp'] },
+      {
+        id: 'cp',
+        component: 'ChoicePicker',
+        variant: 'radio',
+        label: 'Preferred path',
+        value: { path: '/pick' },
+        options: [
+          { value: 'alpha', label: 'Alpha option' },
+          { value: 'beta', label: 'Beta option' },
+        ],
+      },
+    ],
+  };
+
+  try {
+    // Eligible classes (`fact`, `scope_choice`, `onboarding`, `manual_observation`) accept optional a2ui.
+    for (const cls of /** @type {const} */ (['fact', 'scope_choice', 'onboarding', 'manual_observation'])) {
+      const a2uiInput = cls === 'onboarding'
+        ? {
+          version: '1.0',
+          messages: [
+            { version: '1.0', createSurface: { surfaceId: `s-${cls}` } },
+            { version: '1.0', updateComponents: { surfaceId: `s-${cls}`, components: sampleA2ui.components } },
+            { version: '1.0', updateDataModel: { surfaceId: `s-${cls}`, path: '/', value: { pick: 'alpha' } } },
+          ],
+        }
+        : { ...sampleA2ui, surfaceId: `s-${cls}` };
+      const pending = await publishRequest(
+        fixture.provider,
+        sessionRequest(cls, { a2ui: a2uiInput }),
+        fixture.session.sessionId,
+      );
+      assert.equal(pending.record.request.a2ui?.surfaceId, `s-${cls}`, `${cls}: normalized surface exposed in read()`);
+      assert.equal(pending.record.request.a2ui?.rootId, 'root');
+      assert.ok(Object.isFrozen(pending.record.request.a2ui));
+      pending.controller.abort();
+      await bounded(pending.result);
+    }
+
+    // `permission` and `preview` strictly reject `a2ui` (valid object, null, AND explicit undefined key).
+    for (const badA2ui of [sampleA2ui, null, undefined]) {
+      assertRefused(
+        await fixture.provider.tool.handler(
+          { op: 'request', request: sessionRequest('permission', { a2ui: badA2ui }) },
+          invocation(fixture.session.sessionId).invocation,
+        ),
+        'invalid_input',
+      );
+      assertRefused(
+        await fixture.provider.tool.handler(
+          { op: 'request', request: previewRequest(feature, { a2ui: badA2ui }) },
+          invocation(fixture.session.sessionId).invocation,
+        ),
+        'invalid_input',
+      );
+    }
+
+    // Malformed, cyclic, wrong-version, and unsafe-regex A2UI payloads are refused before admission.
+    for (const badEnvelope of [
+      null,
+      { version: '0.8', surfaceId: 's', components: [{ id: 'root', component: 'Column', children: [] }] },
+      {
+        version: '1.0',
+        surfaceId: 's-cyc',
+        components: [
+          { id: 'root', component: 'Column', children: ['a'] },
+          { id: 'a', component: 'Column', children: ['root'] },
+        ],
+      },
+      {
+        version: '1.0',
+        surfaceId: 's-redos',
+        components: [
+          { id: 'root', component: 'Column', children: ['tf'] },
+          { id: 'tf', component: 'TextField', label: 'Tag', value: { path: '/t' }, checks: [{ call: 'regex', args: { pattern: '(a+)+' }, message: 'Bad' }] },
+        ],
+      },
+    ]) {
+      assertRefused(
+        await fixture.provider.tool.handler(
+          { op: 'request', request: sessionRequest('fact', { a2ui: badEnvelope }) },
+          invocation(fixture.session.sessionId).invocation,
+        ),
+        'invalid_input',
+      );
+    }
+  } finally {
+    fixture.provider.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('098 T001 validates a2ui_submit server-side, freezes server-only summary across acknowledge, supports verbatim note-only fact replies, and preserves waiter/drift guards', async () => {
+  const root = temporaryRoot();
+  const feature = createFeature(root, '098', 'a2ui-submit');
+  const fixture = createProviderFixture(root);
+
+  const scopeSurface = {
+    version: '1.0',
+    surfaceId: 's-scope-1',
+    dataModel: { strategy: '', limit: 32, tag: '' },
+    components: [
+      { id: 'root', component: 'Column', children: ['cp', 'sl', 'tf', 'img-excluded', 'btn-open', 'btn-go'] },
+      {
+        id: 'cp',
+        component: 'ChoicePicker',
+        variant: 'radio',
+        label: 'Rollout strategy',
+        value: { path: '/strategy' },
+        options: [
+          { value: 'full', label: 'Full 15 controls' },
+          { value: 'narrow', label: 'Narrow subset' },
+        ],
+        checks: [{ call: 'required', message: 'Choose a rollout strategy.' }],
+      },
+      { id: 'sl', component: 'Slider', label: 'Max components', min: 16, max: 64, step: 8, value: { path: '/limit' } },
+      {
+        id: 'tf',
+        component: 'TextField',
+        label: 'Reviewer tag',
+        value: { path: '/tag' },
+        checks: [
+          { call: 'required', message: 'Tag required.' },
+          { call: 'regex', args: { pattern: '^[a-z0-9-]+$' }, message: 'Slug only.' },
+        ],
+      },
+      { id: 'img-excluded', component: 'Image', alt: 'External banner', url: 'https://example.invalid/x.png' },
+      { id: 'btn-open', component: 'Button', label: 'Docs', action: { functionCall: { call: 'openUrl', args: { url: 'https://example.invalid' } } } },
+      { id: 'btn-go', component: 'Button', variant: 'primary', label: 'Submit scope', action: { event: { name: 'submit_scope' } } },
+    ],
+  };
+
+  try {
+    // 1. Scope choice: reject tampered/invalid/client-summary/excluded-action without consuming the waiter, then accept valid submit.
+    const scopeReq = sessionRequest('scope_choice', { a2ui: scopeSurface });
+    const pendingScope = await publishRequest(fixture.provider, scopeReq, fixture.session.sessionId);
+    assert.deepEqual(pendingScope.record.request.a2ui?.submitActions, ['submit_scope']);
+    assert.equal(pendingScope.record.request.a2ui?.degradedNodes.length, 2);
+
+    const invalidResponses = [
+      // Client-supplied summary must be rejected.
+      {
+        class: 'scope_choice',
+        action: 'a2ui_submit',
+        surfaceId: 's-scope-1',
+        actionName: 'submit_scope',
+        dataModel: { strategy: 'full', limit: 48, tag: 'eg-ok' },
+        summary: [{ label: 'Forged', value: 'Spoofed' }],
+      },
+      // Mismatched surfaceId.
+      {
+        class: 'scope_choice',
+        action: 'a2ui_submit',
+        surfaceId: 's-wrong',
+        actionName: 'submit_scope',
+        dataModel: { strategy: 'full', limit: 48, tag: 'eg-ok' },
+      },
+      // Excluded / undeclared actionName.
+      {
+        class: 'scope_choice',
+        action: 'a2ui_submit',
+        surfaceId: 's-scope-1',
+        actionName: 'openUrl',
+        dataModel: { strategy: 'full', limit: 48, tag: 'eg-ok' },
+      },
+      {
+        class: 'scope_choice',
+        action: 'a2ui_submit',
+        surfaceId: 's-scope-1',
+        actionName: 'unknown_action',
+        dataModel: { strategy: 'full', limit: 48, tag: 'eg-ok' },
+      },
+      // Tampered option value.
+      {
+        class: 'scope_choice',
+        action: 'a2ui_submit',
+        surfaceId: 's-scope-1',
+        actionName: 'submit_scope',
+        dataModel: { strategy: 'injected', limit: 48, tag: 'eg-ok' },
+      },
+      // Off-step slider value.
+      {
+        class: 'scope_choice',
+        action: 'a2ui_submit',
+        surfaceId: 's-scope-1',
+        actionName: 'submit_scope',
+        dataModel: { strategy: 'full', limit: 35, tag: 'eg-ok' },
+      },
+      // Note-only NOT allowed on scope_choice when required checks fail.
+      {
+        class: 'scope_choice',
+        action: 'a2ui_submit',
+        surfaceId: 's-scope-1',
+        actionName: 'submit',
+        dataModel: { strategy: '', limit: 32, tag: '' },
+        text: 'Just a note',
+      },
+    ];
+    for (const badResponse of invalidResponses) {
+      await assert.rejects(
+        fixture.provider.respond({
+          requestHandle: pendingScope.record.requestHandle,
+          revision: scopeReq.revision,
+          response: badResponse,
+        }),
+        (err) => err instanceof NeedsYouError && err.code === 'invalid_input' && err.status === 400,
+      );
+      assert.equal(
+        fixture.provider.read().requests.find((r) => r.requestHandle === pendingScope.record.requestHandle)?.phase,
+        'pending',
+        'invalid a2ui_submit must never consume the waiting request',
+      );
+    }
+
+    // Valid structured submission with verbatim whitespace note succeeds and freezes summary on receipt & toolResult.
+    const verbatimNote = '  Keep  exact   spacing\nLine two  ';
+    const deliveredScope = await fixture.provider.respond({
+      requestHandle: pendingScope.record.requestHandle,
+      revision: scopeReq.revision,
+      response: {
+        class: 'scope_choice',
+        action: 'a2ui_submit',
+        surfaceId: 's-scope-1',
+        actionName: 'submit_scope',
+        dataModel: { strategy: 'full', limit: 48, tag: 'eg-098' },
+        text: verbatimNote,
+      },
+    });
+    const expectedSummary = [
+      { label: 'Rollout strategy', value: 'Full 15 controls' },
+      { label: 'Max components', value: '48' },
+      { label: 'Reviewer tag', value: 'eg-098' },
+      { label: 'Note', value: verbatimNote },
+    ];
+    assert.deepEqual(deliveredScope.receipt.summary, expectedSummary);
+    assert.ok(Object.isFrozen(deliveredScope.receipt.summary));
+
+    const scopeOwnerResult = details(await bounded(pendingScope.result));
+    assert.equal(scopeOwnerResult.response.action, 'a2ui_submit');
+    assert.equal(scopeOwnerResult.response.text, verbatimNote);
+    assert.deepEqual(scopeOwnerResult.response.dataModel, { strategy: 'full', limit: 48, tag: 'eg-098' });
+    assert.deepEqual(scopeOwnerResult.response.summary, expectedSummary);
+    assert.deepEqual(scopeOwnerResult.summary, expectedSummary);
+    assert.deepEqual(scopeOwnerResult.receipt.summary, expectedSummary);
+
+    // One-shot guard still refuses replay.
+    await assert.rejects(
+      fixture.provider.respond({
+        requestHandle: pendingScope.record.requestHandle,
+        revision: scopeReq.revision,
+        response: {
+          class: 'scope_choice',
+          action: 'a2ui_submit',
+          surfaceId: 's-scope-1',
+          actionName: 'submit_scope',
+          dataModel: { strategy: 'full', limit: 48, tag: 'eg-098' },
+        },
+      }),
+      (err) => err instanceof NeedsYouError && err.code === 'already_consumed',
+    );
+
+    // Owner acknowledge preserves frozen summary in read().
+    const ackRes = await acknowledge(
+      fixture.provider,
+      acknowledgment(deliveredScope.receipt, 'applied', scopeReq.source),
+      fixture.session.sessionId,
+    );
+    assert.equal(ackRes.resultType, 'success');
+    const settledScope = fixture.provider.read().requests.find((r) => r.requestHandle === pendingScope.record.requestHandle);
+    assert.equal(settledScope?.phase, 'applied');
+    assert.deepEqual(settledScope?.receipt?.summary, expectedSummary);
+
+    // 2. Fact request: note-only reply with unchanged empty defaults accepted verbatim.
+    const factReq = sessionRequest('fact', {
+      a2ui: {
+        version: '1.0',
+        surfaceId: 's-fact-note',
+        dataModel: { pick: '' },
+        components: [
+          { id: 'root', component: 'Column', children: ['cp'] },
+          {
+            id: 'cp',
+            component: 'ChoicePicker',
+            variant: 'radio',
+            label: 'Theme',
+            value: { path: '/pick' },
+            options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }],
+            checks: [{ call: 'required', message: 'Pick one.' }],
+          },
+        ],
+      },
+    });
+    const pendingFact = await publishRequest(fixture.provider, factReq, fixture.session.sessionId);
+    const noteOnlyText = '  Neither A nor B — use Clearline  ';
+    const deliveredFact = await fixture.provider.respond({
+      requestHandle: pendingFact.record.requestHandle,
+      revision: factReq.revision,
+      response: {
+        class: 'fact',
+        action: 'a2ui_submit',
+        surfaceId: 's-fact-note',
+        actionName: 'submit',
+        dataModel: { pick: '' },
+        text: noteOnlyText,
+      },
+    });
+    assert.deepEqual(deliveredFact.receipt.summary, [{ label: 'Note', value: noteOnlyText }]);
+    const factOwnerResult = details(await bounded(pendingFact.result));
+    assert.equal(factOwnerResult.response.text, noteOnlyText);
+    assert.deepEqual(factOwnerResult.summary, [{ label: 'Note', value: noteOnlyText }]);
+
+    // 3. Manual observation with optional evidence checks file drift and source_changed invalidation.
+    const obsEvidencePath = `${feature.directory}/notes.txt`;
+    write(root, obsEvidencePath, 'observed v1\n');
+    const obsReq = sessionRequest('manual_observation', {
+      scope: feature.scope,
+      source: feature.fileSource(),
+      a2ui: {
+        version: '1.0',
+        surfaceId: 's-obs-1',
+        dataModel: { seen: '' },
+        components: [
+          { id: 'root', component: 'Column', children: ['cp'] },
+          {
+            id: 'cp',
+            component: 'ChoicePicker',
+            variant: 'radio',
+            label: 'Observed result',
+            value: { path: '/seen' },
+            options: [{ value: 'ok', label: 'Followed both themes' }, { value: 'fail', label: 'Did not follow' }],
+            checks: [{ call: 'required', message: 'Select observation.' }],
+          },
+        ],
+      },
+    });
+    const pendingObs = await publishRequest(fixture.provider, obsReq, fixture.session.sessionId);
+    // Drifted evidence digest rejected with source_changed without consuming waiter.
+    await assert.rejects(
+      fixture.provider.respond({
+        requestHandle: pendingObs.record.requestHandle,
+        revision: obsReq.revision,
+        response: {
+          class: 'manual_observation',
+          action: 'a2ui_submit',
+          surfaceId: 's-obs-1',
+          actionName: 'submit',
+          dataModel: { seen: 'ok' },
+          evidence: [{ path: obsEvidencePath, revision: revision('stale content\n') }],
+        },
+      }),
+      (err) => err instanceof NeedsYouError && err.code === 'source_changed',
+    );
+    // Valid matching evidence digest succeeds.
+    const deliveredObs = await fixture.provider.respond({
+      requestHandle: pendingObs.record.requestHandle,
+      revision: obsReq.revision,
+      response: {
+        class: 'manual_observation',
+        action: 'a2ui_submit',
+        surfaceId: 's-obs-1',
+        actionName: 'submit',
+        dataModel: { seen: 'ok' },
+        evidence: [{ path: obsEvidencePath, revision: revision(bytes(root, obsEvidencePath)) }],
+      },
+    });
+    assert.deepEqual(deliveredObs.receipt.summary, [{ label: 'Observed result', value: 'Followed both themes' }]);
+    const obsOwnerResult = details(await bounded(pendingObs.result));
+    assert.equal(obsOwnerResult.response.evidence.length, 1);
+
+    // 4. Stale underlying source still refuses a2ui_submit with source_changed.
+    const staleReq = sessionRequest('fact', {
+      scope: feature.scope,
+      source: feature.fileSource(),
+      a2ui: {
+        version: '1.0',
+        surfaceId: 's-stale',
+        components: [
+          { id: 'root', component: 'Column', children: ['cp'] },
+          {
+            id: 'cp',
+            component: 'ChoicePicker',
+            variant: 'radio',
+            label: 'Pick',
+            value: { path: '/p' },
+            options: [{ value: 'a', label: 'A' }],
+          },
+        ],
+      },
+    });
+    const pendingStale = await publishRequest(fixture.provider, staleReq, fixture.session.sessionId);
+    write(root, feature.ideaPath, `${bytes(root, feature.ideaPath).toString('utf8')}\nUpdated.\n`);
+    await assert.rejects(
+      fixture.provider.respond({
+        requestHandle: pendingStale.record.requestHandle,
+        revision: staleReq.revision,
+        response: {
+          class: 'fact',
+          action: 'a2ui_submit',
+          surfaceId: 's-stale',
+          actionName: 'submit',
+          dataModel: { p: 'a' },
+        },
+      }),
+      (err) => err instanceof NeedsYouError && err.code === 'source_changed',
+    );
+    assert.equal(details(await bounded(pendingStale.result)).status, 'source_changed');
+
+    // 5. Undeclared keys, read-only initialDataModel tampering/omission, and Object.prototype component IDs.
+    const guardReq = sessionRequest('fact', {
+      requestRef: 'fact-ro-proto-guard',
+      a2ui: {
+        version: '1.0',
+        surfaceId: 's-ro-proto',
+        dataModel: { pick: '', count: 0, optionALabel: 'Authoritative Alpha', minLimit: 10 },
+        components: [
+          { id: 'root', component: 'Column', children: ['toString', 'countField'] },
+          {
+            id: 'toString',
+            component: 'ChoicePicker',
+            variant: 'radio',
+            label: 'Theme',
+            value: { path: '/pick' },
+            options: [
+              { value: 'a', label: { path: '/optionALabel' } },
+              { value: 'b', label: 'Beta' },
+            ],
+            checks: [{ call: 'required', message: 'Pick a theme.' }],
+          },
+          {
+            id: 'countField',
+            component: 'TextField',
+            variant: 'number',
+            label: 'Count',
+            value: { path: '/count' },
+            checks: [{
+              condition: { call: 'numeric', args: { value: { path: '/count' }, min: { path: '/minLimit' } } },
+              message: 'Count below minimum.',
+            }],
+          },
+        ],
+      },
+    });
+    const pendingGuard = await publishRequest(fixture.provider, guardReq, fixture.session.sessionId);
+    const rejectedGuardResponses = [
+      // Prototype-named component `id: 'toString'` failing validation must return 400 invalid_input (never TypeError).
+      {
+        class: 'fact',
+        action: 'a2ui_submit',
+        surfaceId: 's-ro-proto',
+        actionName: 'submit',
+        dataModel: { pick: '', count: 15 },
+      },
+      // Extra undeclared key rejected even on a note-only `fact` reply.
+      {
+        class: 'fact',
+        action: 'a2ui_submit',
+        surfaceId: 's-ro-proto',
+        actionName: 'submit',
+        dataModel: { pick: '', injected: 'spoof' },
+        text: 'Just a note',
+      },
+      // Extra undeclared key rejected on structured reply.
+      {
+        class: 'fact',
+        action: 'a2ui_submit',
+        surfaceId: 's-ro-proto',
+        actionName: 'submit',
+        dataModel: { pick: 'a', count: 15, role: 'admin' },
+      },
+      // Tampered read-only dynamic label rejected.
+      {
+        class: 'fact',
+        action: 'a2ui_submit',
+        surfaceId: 's-ro-proto',
+        actionName: 'submit',
+        dataModel: { pick: 'a', count: 15, optionALabel: 'FORGED' },
+      },
+      // Tampered read-only check bound rejected.
+      {
+        class: 'fact',
+        action: 'a2ui_submit',
+        surfaceId: 's-ro-proto',
+        actionName: 'submit',
+        dataModel: { pick: 'a', count: 5, minLimit: 1 },
+      },
+      // Omitting read-only `/minLimit` cannot bypass server check bound.
+      {
+        class: 'fact',
+        action: 'a2ui_submit',
+        surfaceId: 's-ro-proto',
+        actionName: 'submit',
+        dataModel: { pick: 'a', count: 5 },
+      },
+    ];
+    for (const bad of rejectedGuardResponses) {
+      await assert.rejects(
+        fixture.provider.respond({
+          requestHandle: pendingGuard.record.requestHandle,
+          revision: guardReq.revision,
+          response: bad,
+        }),
+        (err) => err instanceof NeedsYouError && err.code === 'invalid_input' && err.status === 400,
+      );
+      assert.equal(
+        fixture.provider.read().requests.find((r) => r.requestHandle === pendingGuard.record.requestHandle)?.phase,
+        'pending',
+      );
+    }
+    // Omitting read-only keys with valid writable values succeeds and preserves authoritative server dynamic label.
+    const deliveredGuard = await fixture.provider.respond({
+      requestHandle: pendingGuard.record.requestHandle,
+      revision: guardReq.revision,
+      response: {
+        class: 'fact',
+        action: 'a2ui_submit',
+        surfaceId: 's-ro-proto',
+        actionName: 'submit',
+        dataModel: { pick: 'a', count: 12 },
+      },
+    });
+    assert.deepEqual(deliveredGuard.receipt.summary, [
+      { label: 'Theme', value: 'Authoritative Alpha' },
+      { label: 'Count', value: '12' },
+    ]);
+    await bounded(pendingGuard.result);
+  } finally {
+    fixture.provider.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 

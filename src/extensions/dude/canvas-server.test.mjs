@@ -1464,8 +1464,7 @@ function copiedExtensionHarness() {
     '    optionKeys: Object.keys(sessionOptions).sort(),',
     '    toolNames: sessionOptions.tools.map((tool) => tool.name),',
     '    operationNames: sessionOptions.tools[0].parameters.properties.op.enum,',
-    '    acknowledgmentKinds: sessionOptions.tools[0].parameters.properties.acknowledgment.oneOf.flatMap(branch =>',
-    '      branch.properties.recognizes.enum ?? [branch.properties.recognizes.const]),',
+    '    acknowledgmentKinds: sessionOptions.tools[0].parameters.properties.acknowledgment.properties.recognizes.enum,',
     '    hasOnEvent: typeof sessionOptions.onEvent === "function",',
     '    canvasCount: sessionOptions.canvases.length,',
     '  };',
@@ -15680,5 +15679,170 @@ test('089 T004 POST /api/actions/lifecycle enforces closed 8-action allowlist, p
     fs.rmSync(outside, { recursive: true, force: true });
   }
 });
+
+test('098 T001 HTTP /api/needs-you and /api/needs-you/respond pass through A2UI surfaces, enforce server-side validation, and freeze summary across acknowledge', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-a2ui-http-'));
+  const provider = createNeedsYou({ root });
+  const session = {
+    sessionId: `session-a2ui-${randomUUID()}`,
+    rpc: { queue: { pendingItems: async () => ({ items: [], steeringMessages: [], inFlightSteeringCount: 0 }) } },
+    send: async () => 'unused',
+  };
+  provider.bindSession(/** @type {any} */ (session));
+  const instanceId = `a2ui-http-${randomUUID()}`;
+  const live = await openInstance(instanceId, () => {}, Object.freeze({ complete: true }), { root }, provider);
+  const origin = new URL(live.url).origin;
+  const postRespond = (body) => call(live.url, {
+    path: '/api/needs-you/respond',
+    method: 'POST',
+    headers: { origin, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+  try {
+    const controller = new AbortController();
+    const waitResult = provider.tool.handler({
+      op: 'request',
+      request: {
+        owner: 'dude-spec-lead',
+        requestRef: 'http-a2ui-fact',
+        scope: { kind: 'session' },
+        source: { kind: 'session', revision: 'src-http-1' },
+        revision: 'rev-http-1',
+        class: 'fact',
+        prompt: 'Which theme should be the default?',
+        whyHuman: 'Preference decision.',
+        unblocks: 'Finalizing defaults.',
+        blocking: true,
+        fields: { input: { kind: 'choice', options: [{ id: 'clearline', label: 'Clearline' }, { id: 'dude', label: 'Dude' }] } },
+        a2ui: {
+          version: '1.0',
+          surfaceId: 's-http-1',
+          dataModel: { theme: '' },
+          components: [
+            { id: 'root', component: 'Column', children: ['cp'] },
+            {
+              id: 'cp',
+              component: 'ChoicePicker',
+              variant: 'radio',
+              label: 'Default theme',
+              value: { path: '/theme' },
+              options: [
+                { value: 'clearline', label: 'Clearline light' },
+                { value: 'dude', label: 'Dude stone' },
+              ],
+              checks: [{ call: 'required', message: 'Pick a theme.' }],
+            },
+          ],
+        },
+      },
+    }, /** @type {any} */ ({
+      sessionId: session.sessionId,
+      toolName: 'dude_needs_you',
+      toolCallId: `tool-http-${randomUUID()}`,
+      signal: controller.signal,
+    }));
+
+    // Poll GET /api/needs-you until request is pending and carries normalized a2ui.
+    let pending = null;
+    for (let i = 0; i < 40; i += 1) {
+      const feed = await (await call(live.url, { path: '/api/needs-you' })).json();
+      pending = feed.requests.find((r) => r.request.requestRef === 'http-a2ui-fact' && r.phase === 'pending');
+      if (pending) break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.ok(pending, 'A2UI request appears pending over GET /api/needs-you');
+    assert.equal(pending.request.a2ui.surfaceId, 's-http-1');
+    assert.equal(pending.request.a2ui.componentsById.cp.component, 'ChoicePicker');
+
+    // Client-supplied summary and tampered value are refused with 400 without consuming the request.
+    const forged = await postRespond({
+      requestHandle: pending.requestHandle,
+      revision: 'rev-http-1',
+      response: {
+        class: 'fact',
+        action: 'a2ui_submit',
+        surfaceId: 's-http-1',
+        actionName: 'submit',
+        dataModel: { theme: 'clearline' },
+        summary: [{ label: 'Fake', value: 'Injected' }],
+      },
+    });
+    assert.deepEqual([forged.status, await forged.json()], [400, { error: 'invalid_input' }]);
+
+    const tampered = await postRespond({
+      requestHandle: pending.requestHandle,
+      revision: 'rev-http-1',
+      response: {
+        class: 'fact',
+        action: 'a2ui_submit',
+        surfaceId: 's-http-1',
+        actionName: 'submit',
+        dataModel: { theme: 'not-an-option' },
+      },
+    });
+    assert.deepEqual([tampered.status, await tampered.json()], [400, { error: 'invalid_input' }]);
+
+    // Valid a2ui_submit with verbatim note succeeds over HTTP.
+    const verbatim = '  Prefer Clearline   for contrast  ';
+    const okRes = await postRespond({
+      requestHandle: pending.requestHandle,
+      revision: 'rev-http-1',
+      response: {
+        class: 'fact',
+        action: 'a2ui_submit',
+        surfaceId: 's-http-1',
+        actionName: 'submit',
+        dataModel: { theme: 'clearline' },
+        text: verbatim,
+      },
+    });
+    assert.equal(okRes.status, 202);
+    const delivered = await okRes.json();
+    const expectedSummary = [
+      { label: 'Default theme', value: 'Clearline light' },
+      { label: 'Note', value: verbatim },
+    ];
+    assert.equal(delivered.status, 'delivered');
+    assert.deepEqual(delivered.receipt.summary, expectedSummary);
+
+    const ownerPayload = JSON.parse((await waitResult).textResultForLlm);
+    assert.equal(ownerPayload.response.text, verbatim);
+    assert.deepEqual(ownerPayload.summary, expectedSummary);
+    assert.deepEqual(ownerPayload.receipt.summary, expectedSummary);
+
+    // Owner acknowledge preserves frozen summary on GET /api/needs-you.
+    const ackResult = await provider.tool.handler({
+      op: 'acknowledge',
+      acknowledgment: {
+        receiptId: delivered.receipt.receiptId,
+        owner: delivered.receipt.owner,
+        requestRef: delivered.receipt.requestRef,
+        scope: delivered.receipt.scope,
+        previousRevision: delivered.receipt.previousRevision,
+        recognizes: delivered.receipt.recognizes,
+        outcome: 'applied',
+        note: 'Recorded Clearline default.',
+        source: { kind: 'session', revision: 'src-http-2' },
+      },
+    }, /** @type {any} */ ({
+      sessionId: session.sessionId,
+      toolName: 'dude_needs_you',
+      toolCallId: `tool-http-ack-${randomUUID()}`,
+      signal: new AbortController().signal,
+    }));
+    assert.equal(ackResult.resultType, 'success');
+
+    const afterAckFeed = await (await call(live.url, { path: '/api/needs-you' })).json();
+    const settled = afterAckFeed.requests.find((r) => r.requestHandle === pending.requestHandle);
+    assert.equal(settled.phase, 'applied');
+    assert.deepEqual(settled.receipt.summary, expectedSummary);
+  } finally {
+    provider.dispose();
+    await closeInstance(instanceId);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 
 

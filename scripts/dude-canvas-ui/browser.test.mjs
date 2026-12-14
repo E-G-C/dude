@@ -3640,7 +3640,7 @@ test('T012 anchoring regression: nested-scroll Open comment clips then recovers 
         )));
         assert.equal(
           productAppSha256,
-          '1d25d3db27dc63614bbffd1005e366a5f434832ed4acab2689993e6a1c5f0d8e',
+          'ec13f70a034d39fc561b803167650825c9d43a9e4e55a39b86225c8dbb3c5027',
           'the exact-source regression executes the current published product UI',
         );
         const exactHarnessOptions = {
@@ -13084,6 +13084,8 @@ test('T002 production shell retains the mounted Review frame, markup, and caret 
               node.select();
             })()`);
             await page.send('Input.insertText', { text });
+            await until(() => evaluate(page, `${expression}?.value === ${JSON.stringify(text)}`),
+              `committed T002 field ${expression}`);
           };
 
           // Arrange: enter the current request's real Review from the actual
@@ -13121,6 +13123,15 @@ test('T002 production shell retains the mounted Review frame, markup, and caret 
           await click(button('Add comment'));
           await until(() => evaluate(page, `Boolean(${button('Comments (2)')})`),
             'anchored Review pin beside the retained shape');
+          // Add comment opens the Comments drawer, where review.jsx focuses
+          // Comment (optional) while Base UI's FloatingFocusManager also
+          // queues an initialFocus rAF. Let that opening focus frame finish
+          // before fill() moves focus to the next textarea.
+          await until(() => evaluate(page, `Boolean(${field('Comment (optional)')}
+            && !${field('Comment (optional)')}.disabled
+            && document.activeElement === ${field('Comment (optional)')})`),
+          'T002 Comments drawer initial focus');
+          await settleBrowserWork(page);
           const comment = '  Review markup and caret survive shared navigation.  ';
           const replacement = '  Preserve this exact replacement text.  ';
           const styleNote = '  Keep the approved body-sized treatment.  ';
@@ -13144,7 +13155,49 @@ test('T002 production shell retains the mounted Review frame, markup, and caret 
           })`), expectedCaret);
           await click(`document.querySelector('[aria-label="Close comments"]')`);
           await until(() => evaluate(page, `!document.querySelector('[aria-label="Close comments"]')`), 'comments drawer closed');
-          await click(button('Save markup'));
+          if (await evaluate(page, `Boolean(document.querySelector(
+            '[data-slot="popover-content"][aria-label="Notes and more"]:not([data-closed])'
+          )?.getClientRects().length)`)) {
+            await evaluate(page, `document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]')?.focus({ preventScroll: true })`);
+            await key(page, 'Escape');
+            await until(() => evaluate(page, `!document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]')?.getClientRects().length`),
+              'T002 Review details popover closed');
+          }
+          let previousSave = null;
+          const saveAction = await until(async () => {
+            const current = await evaluate(page, `(() => {
+              const node = ${button('Save markup')};
+              if (!node) return null;
+              if (node.matches(':disabled,[aria-disabled="true"]')) {
+                const hint = document.getElementById(node.getAttribute('aria-describedby') || '')?.textContent || '';
+                return hint.includes('Markup is already saved') ? { saved: true } : null;
+              }
+              node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+              const rect = node.getBoundingClientRect();
+              const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+              const hit = document.elementFromPoint(x, y);
+              return {
+                x, y, width: rect.width, height: rect.height,
+                hit: Boolean(hit && (hit === node || node.contains(hit))),
+              };
+            })()`);
+            if (current?.saved) return current;
+            const stable = current?.hit && current.width >= 24 && current.height >= 24
+              && previousSave?.x === current.x && previousSave?.y === current.y;
+            previousSave = current;
+            return stable ? current : null;
+          }, 'T002 Save markup reachable or already saved');
+          if (!saveAction.saved) {
+            await page.send('Input.dispatchMouseEvent', {
+              type: 'mousePressed', x: saveAction.x, y: saveAction.y,
+              button: 'left', buttons: 1, clickCount: 1,
+            });
+            await page.send('Input.dispatchMouseEvent', {
+              type: 'mouseReleased', x: saveAction.x, y: saveAction.y,
+              button: 'left', buttons: 0, clickCount: 1,
+            });
+            await settleBrowserWork(page);
+          }
           const working = await until(() => {
             const reviews = path.join(
               workspace.root,
@@ -28564,6 +28617,1597 @@ test('111 hardening: Review boolean finalFocus, Captured->Defined promotion, lis
     storeAppThemeChoice(null);
     for (const c of controllers) c.abort();
     await Promise.allSettled(toolPromises);
+    if (driver) await cleanupBrowserDriver(driver);
+    if (instance) await closeInstance(id);
+    provider.dispose();
+    await closeBd();
+    fixture.cleanup();
+  }
+});
+
+test('098 T002: A2UI Inbox SDK (15 controls, live validation, per-node degradation, full-payload fallback, source_changed draft retention, frozen You sent receipts/History, native permission/preview, 180x450 reflow)', {
+  timeout: 240_000,
+  concurrency: false,
+}, async context => {
+  if (!t010BrowserReady(context)) return;
+  storeAppThemeChoice(null);
+  const { createNeedsYou, createReview, openInstance, closeInstance } = await load089Modules();
+  const fixture = create089WorkspaceFixture();
+  const closeBd = trackedBoardFixture(fixture.root);
+  const adapter = createReview({ root: fixture.root });
+  const sends = [];
+  const session = {
+    sessionId: `t098-a2ui-${randomUUID()}`,
+    send: async input => { sends.push(input); return `msg-${sends.length}`; },
+    rpc: { queue: { pendingItems: async () => ({ items: [], steeringMessages: [], inFlightSteeringCount: 0 }) } },
+  };
+  const provider = createNeedsYou({ root: fixture.root, reviewAdapter: adapter });
+  provider.bindSession(/** @type {any} */ (session));
+  provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+  const controllers = [];
+  /** @type {Map<string, Promise<any>>} */
+  const toolPromises = new Map();
+  const publish = request => {
+    const controller = new AbortController();
+    controllers.push(controller);
+    const promise = provider.tool.handler({ op: 'request', request }, {
+      sessionId: session.sessionId, toolName: 'dude_needs_you', toolCallId: `t098-req-${randomUUID()}`, signal: controller.signal,
+    });
+    toolPromises.set(request.requestRef, promise);
+    return controller;
+  };
+  const acknowledge = async (receipt, outcome, note) => provider.tool.handler({
+    op: 'acknowledge',
+    acknowledgment: {
+      receiptId: receipt.receiptId,
+      owner: receipt.owner,
+      requestRef: receipt.requestRef,
+      scope: receipt.scope,
+      previousRevision: receipt.previousRevision,
+      recognizes: receipt.recognizes,
+      source: receipt.source,
+      outcome,
+      note,
+    },
+  }, {
+    sessionId: session.sessionId,
+    toolName: 'dude_needs_you',
+    toolCallId: `t098-ack-${randomUUID()}`,
+    signal: new AbortController().signal,
+  });
+
+  // 1. Fact #1: checkboxes + select + optional note.
+  publish({
+    owner: 'dude-spec-lead', requestRef: 't098-fact-structured', scope: { kind: 'session' },
+    source: { kind: 'session', revision: 'r1' }, revision: 'r1', class: 'fact',
+    prompt: 'Pick release targets and default theme', whyHuman: 'Clarify rollout defaults', unblocks: 'Finalize spec',
+    blocking: true,
+    fields: { input: { kind: 'choice', options: [{ id: 'a', label: 'Clearline' }, { id: 'b', label: 'Dude' }] } },
+    a2ui: {
+      version: '1.0',
+      surfaceId: 'surf-fact-1',
+      dataModel: { channels: [], theme: '' },
+      components: [
+        { id: 'root', component: 'Column', children: ['cp-ch', 'cp-theme'] },
+        {
+          id: 'cp-ch', component: 'ChoicePicker', variant: 'checkboxes', label: 'Release channels',
+          value: { path: '/channels' },
+          options: [
+            { value: 'dev', label: 'Dev channel' },
+            { value: 'stable', label: 'Stable channel' },
+            { value: 'canary', label: 'Canary channel' },
+          ],
+          checks: [{ call: 'required', message: 'Pick at least one channel.' }],
+        },
+        {
+          id: 'cp-theme', component: 'ChoicePicker', variant: 'select', label: 'Default theme',
+          placeholder: 'Choose a theme', value: { path: '/theme' },
+          options: [
+            { value: 'clearline', label: 'Clearline' },
+            { value: 'dude', label: 'Dude' },
+            { value: 'strata', label: 'Strata' },
+          ],
+          checks: [{ call: 'required', message: 'Choose a default theme.' }],
+        },
+      ],
+    },
+  });
+
+  // 2. Fact #2: note-only verbatim whitespace reply.
+  publish({
+    owner: 'dude-spec-lead', requestRef: 't098-fact-note-only', scope: { kind: 'session' },
+    source: { kind: 'session', revision: 'r2' }, revision: 'r2', class: 'fact',
+    prompt: 'Clarify custom cache naming', whyHuman: 'Custom wording allowed', unblocks: 'Cache design',
+    blocking: false,
+    fields: { input: { kind: 'text' } },
+    a2ui: {
+      version: '1.0',
+      surfaceId: 'surf-fact-note',
+      dataModel: { preset: '' },
+      components: [
+        { id: 'root', component: 'Column', children: ['cp-preset'] },
+        {
+          id: 'cp-preset', component: 'ChoicePicker', variant: 'radio', label: 'Suggested naming',
+          value: { path: '/preset' },
+          options: [
+            { value: 'short', label: 'Short key' },
+            { value: 'full', label: 'Full key' },
+          ],
+          checks: [{ call: 'required', message: 'Pick a preset or enter a note.' }],
+        },
+      ],
+    },
+  });
+
+  // 3. Scope choice: all 15 safe components, additive controls, live validation, per-node degradation, in-surface submit Button.
+  publish({
+    owner: 'dude-architect', requestRef: 't098-scope-rich', scope: { kind: 'session' },
+    source: { kind: 'session', revision: 'r3' }, revision: 'r3', class: 'scope_choice',
+    prompt: 'Configure structured rollout scope', whyHuman: 'Architectural choice', unblocks: 'Plan approval',
+    blocking: true,
+    fields: {
+      options: [
+        { id: 'full', label: 'Full rollout', consequence: 'Ships all 15 controls.' },
+        { id: 'minimal', label: 'Minimal rollout', consequence: 'Ships basic choices only.' },
+      ],
+    },
+    a2ui: {
+      version: '1.0',
+      surfaceId: 'surf-scope-rich',
+      dataModel: {
+        strategy: 'full',
+        focus: [],
+        region: '',
+        confirm: false,
+        budget: 40,
+        targetDate: '2026-12-20',
+        slug: '',
+      },
+      components: [
+        { id: 'root', component: 'Column', children: ['hdr', 'div1', 'tabs', 'card', 'list', 'bad-img', 'bad-url', 'act-row'] },
+        { id: 'hdr', component: 'Row', align: 'start', children: ['ic-info', 'ic-unknown', 'tx-hdr'] },
+        { id: 'ic-info', component: 'Icon', name: 'info' },
+        { id: 'ic-unknown', component: 'Icon', name: 'nonexistent-icon-xyz' },
+        { id: 'tx-hdr', component: 'Text', variant: 'h3', text: 'Rollout configuration' },
+        { id: 'div1', component: 'Divider', axis: 'horizontal' },
+        {
+          id: 'tabs', component: 'Tabs',
+          tabItems: [
+            { title: 'Options', child: 'tab-opts' },
+            { title: 'Bounds', child: 'tab-bounds' },
+          ],
+        },
+        { id: 'tab-opts', component: 'Column', children: ['cp-radio', 'cp-chips', 'cp-filter', 'cb-ok', 'modal-cmp'] },
+        {
+          id: 'cp-radio', component: 'ChoicePicker', variant: 'radio', label: 'Rollout strategy',
+          value: { path: '/strategy' },
+          options: [
+            { value: 'full', label: 'Full 15 controls', description: 'All safe Basic Catalog controls.' },
+            { value: 'minimal', label: 'Minimal subset', description: 'Only radio and text controls.' },
+          ],
+        },
+        {
+          id: 'cp-chips', component: 'ChoicePicker', variant: 'chips', label: 'Focus areas',
+          maxAllowedSelections: 2, value: { path: '/focus' },
+          options: [
+            { value: 'a11y', label: 'Accessibility' },
+            { value: 'perf', label: 'Budget' },
+            { value: 'themes', label: 'Themes' },
+          ],
+          checks: [{ call: 'required', message: 'Select at least one focus chip.' }],
+        },
+        {
+          id: 'cp-filter', component: 'ChoicePicker', variant: 'select', filterable: true,
+          label: 'Target region', placeholder: 'Pick a region', value: { path: '/region' },
+          options: [
+            { value: 'us-east', label: 'US East', description: 'Virginia primary' },
+            { value: 'eu-west', label: 'EU West', description: 'Dublin replica' },
+            { value: 'ap-south', label: 'AP South', description: 'Singapore edge' },
+          ],
+          checks: [{ call: 'required', message: 'Select a target region.' }],
+        },
+        { id: 'cb-ok', component: 'CheckBox', label: 'Keep offline CSP strict', value: { path: '/confirm' } },
+        { id: 'modal-cmp', component: 'Modal', title: 'Compare options', trigger: 'modal-trig', content: 'modal-body' },
+        { id: 'modal-trig', component: 'Text', text: 'Inspect rollout trade-offs' },
+        { id: 'modal-body', component: 'Text', text: 'Offline-first **Basic Catalog** keeps zero external fetches.' },
+        { id: 'tab-bounds', component: 'Column', children: ['sl-budget', 'dt-target', 'tf-slug'] },
+        { id: 'sl-budget', component: 'Slider', label: 'Max components', min: 16, max: 64, step: 8, unit: 'items', value: { path: '/budget' } },
+        { id: 'dt-target', component: 'DateTimeInput', label: 'Target date', enableDate: true, enableTime: false, min: '2026-12-01', max: '2027-03-31', value: { path: '/targetDate' } },
+        {
+          id: 'tf-slug', component: 'TextField', variant: 'shortText', label: 'Release slug',
+          placeholder: 'e.g. eg-098', value: { path: '/slug' },
+          checks: [
+            { call: 'required', message: 'Release slug is required.' },
+            { call: 'regex', args: { pattern: '^[a-z0-9-]+$' }, message: 'Lowercase letters, digits, and hyphens only.' },
+          ],
+        },
+        { id: 'card', component: 'Card', title: 'Live summary', child: 'card-cap' },
+        { id: 'card-cap', component: 'Text', variant: 'caption', text: { call: 'formatString', args: { value: 'Strategy: ${/strategy}' } } },
+        { id: 'list', component: 'List', direction: 'vertical', children: ['list-note'] },
+        { id: 'list-note', component: 'Text', text: 'Zero remote media loads.' },
+        { id: 'bad-img', component: 'Image', alt: 'External architecture diagram', url: 'https://evil.example/banner.png' },
+        { id: 'bad-url', component: 'Button', label: 'Open external docs', action: { functionCall: { call: 'openUrl', args: { url: 'https://evil.example/out' } } } },
+        { id: 'act-row', component: 'Row', children: ['btn-scope'] },
+        { id: 'btn-scope', component: 'Button', variant: 'primary', label: 'Apply scope choices', action: { event: { name: 'submit_scope' } } },
+      ],
+    },
+  });
+
+  // 4. Manual observation with A2UI + ordered steps + file source evidence.
+  publish({
+    owner: 'dude-qa', requestRef: 't098-manual-a2ui',
+    scope: { kind: 'feature', ideaPath: '.dude/ideas/011-beta-checkout.md', specPath: '.dude/specs/011-beta-checkout/spec.md' },
+    source: { kind: 'file', path: '.dude/ideas/011-beta-checkout.md', revision: fixture.idea011Revision },
+    revision: 'r4', class: 'manual_observation',
+    prompt: 'Verify host theme contrast on embedded iframe', whyHuman: 'Needs live desktop host', unblocks: 'Close QA',
+    blocking: false,
+    fields: {
+      automationUnavailable: 'Embedded host chrome is external.',
+      steps: ['Switch host to dark mode', 'Inspect Inbox contrast'],
+      evidenceRequired: 'Pick the observed result.',
+    },
+    a2ui: {
+      version: '1.0',
+      surfaceId: 'surf-manual-1',
+      dataModel: { seen: '' },
+      components: [
+        { id: 'root', component: 'Column', children: ['cp-seen'] },
+        {
+          id: 'cp-seen', component: 'ChoicePicker', variant: 'radio', label: 'Observed result',
+          value: { path: '/seen' },
+          options: [
+            { value: 'pass', label: 'Contrast passed in both modes' },
+            { value: 'fail', label: 'Contrast issue spotted' },
+          ],
+          checks: [{ call: 'required', message: 'Record the observation.' }],
+        },
+      ],
+    },
+  });
+
+  // 5. File-scoped A2UI request for source_changed draft retention test.
+  publish({
+    owner: 'dude-spec-lead', requestRef: 't098-stale-draft',
+    scope: { kind: 'feature', ideaPath: '.dude/ideas/011-beta-checkout.md', specPath: '.dude/specs/011-beta-checkout/spec.md' },
+    source: { kind: 'file', path: '.dude/ideas/011-beta-checkout.md', revision: fixture.idea011Revision },
+    revision: 'r5', class: 'fact',
+    prompt: 'Confirm stale-draft retention scenario', whyHuman: 'Confirm behavior', unblocks: 'Ship',
+    blocking: true,
+    fields: { input: { kind: 'choice', options: [{ id: 'a', label: 'Keep' }, { id: 'b', label: 'Drop' }] } },
+    a2ui: {
+      version: '1.0',
+      surfaceId: 'surf-stale-1',
+      dataModel: { pick: '' },
+      components: [
+        { id: 'root', component: 'Column', children: ['cp-stale'] },
+        {
+          id: 'cp-stale', component: 'ChoicePicker', variant: 'radio', label: 'Draft policy',
+          value: { path: '/pick' },
+          options: [
+            { value: 'keep', label: 'Keep structured draft' },
+            { value: 'drop', label: 'Drop structured draft' },
+          ],
+        },
+      ],
+    },
+  });
+
+  // 6 & 7. Malformed client A2UI fallback requests (choice + text) — server admits plain request, proxy injects malformed client `a2ui`.
+  publish({
+    owner: 'dude', requestRef: 't098-malformed-choice', scope: { kind: 'session' },
+    source: { kind: 'session', revision: 'r6' }, revision: 'r6', class: 'onboarding',
+    prompt: 'Fallback choice request', whyHuman: 'Test fallback', unblocks: 'Onboarding',
+    blocking: false,
+    fields: { input: { kind: 'choice', options: [{ id: 'lw', label: 'Lightweight fallback' }, { id: 'tr', label: 'Tracked fallback' }] } },
+  });
+  publish({
+    owner: 'dude', requestRef: 't098-malformed-text', scope: { kind: 'session' },
+    source: { kind: 'session', revision: 'r7' }, revision: 'r7', class: 'fact',
+    prompt: 'Fallback text request', whyHuman: 'Test text fallback', unblocks: 'Clarify',
+    blocking: false,
+    fields: { input: { kind: 'text' } },
+  });
+
+  // 8 & 9. Strictly native permission & preview requests (must remain unchanged with zero A2UI chrome).
+  publish({
+    owner: 'dude-ops', requestRef: 't098-native-perm', scope: { kind: 'session' },
+    source: { kind: 'session', revision: 'r8' }, revision: 'r8', class: 'permission',
+    prompt: 'Native permission boundary check', whyHuman: 'Mutates disk', unblocks: 'Cleanup',
+    blocking: true,
+    fields: { operation: 'cleanup:cache', targets: [{ target: '/tmp/a', revision: 'r8' }], consequences: 'Deletes cache.', eligibility: 'Verified.', confirmation: 'CONFIRM NATIVE' },
+  });
+  publish({
+    owner: 'dude-designer', requestRef: 't098-native-preview',
+    scope: { kind: 'feature', ideaPath: '.dude/ideas/011-beta-checkout.md', specPath: '.dude/specs/011-beta-checkout/spec.md' },
+    source: { kind: 'file', path: '.dude/ideas/011-beta-checkout.md', revision: fixture.idea011Revision },
+    revision: 'r9', class: 'preview',
+    prompt: 'Native preview boundary check', whyHuman: 'Visual review', unblocks: 'Sign-off',
+    blocking: true,
+    fields: { artifact: { path: fixture.mockPath, revision: fixture.mockRevision }, assets: [] },
+  });
+
+  // 10. Number + email TextField request (decimal mid-keystroke retention + noValidate inline email validation via Send response).
+  publish({
+    owner: 'dude-spec-lead', requestRef: 't098-fact-num-email', scope: { kind: 'session' },
+    source: { kind: 'session', revision: 'r10' }, revision: 'r10', class: 'fact',
+    prompt: 'Provide numeric ratio and reviewer email', whyHuman: 'Verify numeric & email inputs', unblocks: 'Release gate',
+    blocking: false,
+    fields: { input: { kind: 'text' } },
+    a2ui: {
+      version: '1.0',
+      surfaceId: 'surf-fact-num-email',
+      dataModel: { ratio: '', ownerEmail: '' },
+      components: [
+        { id: 'root', component: 'Column', children: ['tf-ratio', 'tf-email'] },
+        {
+          id: 'tf-ratio', component: 'TextField', variant: 'number', label: 'Canary ratio',
+          value: { path: '/ratio' },
+          checks: [{ call: 'numeric', args: { min: 0, max: 10 }, message: 'Enter a number between 0 and 10.' }],
+        },
+        {
+          id: 'tf-email', component: 'TextField', variant: 'email', label: 'Owner email',
+          value: { path: '/ownerEmail' },
+          checks: [{ call: 'required', message: 'Owner email is required.' }],
+        },
+      ],
+    },
+  });
+
+  await until(() => provider.read().requests.length === 10, 'all 10 T098 Inbox requests published');
+
+  const injectMalformedClientA2ui = snap => ({
+    ...snap,
+    requests: snap.requests.map(entry => (
+      entry.request.requestRef === 't098-malformed-choice' || entry.request.requestRef === 't098-malformed-text'
+        ? { ...entry, request: { ...entry.request, a2ui: { version: '9.9', broken: true, components: 'invalid' } } }
+        : entry
+    )),
+  });
+  const wrappedProvider = {
+    ...provider,
+    read() { return injectMalformedClientA2ui(provider.read()); },
+    async refresh() { return injectMalformedClientA2ui(await provider.refresh()); },
+  };
+
+  const id = `t098-a2ui-${randomUUID()}`;
+  let instance, driver;
+  try {
+    instance = await openInstance(id, () => {}, null, { root: fixture.root }, /** @type {any} */ (wrappedProvider));
+    const origin = new URL(instance.url).origin;
+    driver = await startBrowser();
+    const { page } = driver;
+    /** @type {string[]} */
+    const externalRequests = [];
+    page.on('Network.requestWillBeSent', event => {
+      if (!event.request.url.startsWith(origin) && !event.request.url.startsWith('data:')) {
+        externalRequests.push(event.request.url);
+      }
+    });
+    const openInboxItem = async promptText => {
+      await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes(${JSON.stringify(promptText)}))`);
+      await until(() => evaluate(page, `document.querySelector('#dude-panel-needs h1.dude-title')?.textContent?.includes(${JSON.stringify(promptText)})`), `opened ${promptText}`);
+    };
+    const backToInbox = async () => {
+      await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(b => b.textContent.trim() === 'Inbox')`);
+      await until(() => evaluate(page, `Boolean(document.querySelector('[aria-label="Inbox filters"]'))`), 'returned to Inbox list');
+    };
+
+    await navigate(page, null, 1440, 'light', origin, 900);
+    await clickRailTab(page, 'needs');
+    await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 10`), 'all 10 requests listed');
+
+    // A. Fact #1: structured checkboxes + select + frozen You sent summary in settled view & History.
+    await openInboxItem('Pick release targets and default theme');
+    const fact1Intro = await evaluate(page, `({
+      header: document.querySelector('.dude-sinput-h h2')?.textContent?.trim(),
+      noteCollapsed: !document.querySelector('.dude-sinote')?.open,
+      hasProtoTag: document.querySelector('.dude-sinput-h')?.textContent?.includes('separate future feature') ?? false,
+    })`);
+    assert.deepEqual(fact1Intro, { header: 'Options from dude-spec-lead', noteCollapsed: true, hasProtoTag: false });
+    await clickSettingsControl(page, `[...document.querySelectorAll('.dude-a2ui-opt')].find(el => el.textContent.includes('Stable channel'))`);
+    await clickSettingsControl(page, `document.querySelector('.dude-a2ui-select-trigger')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-option-value="clearline"]'))`), 'select popup open');
+    await clickSettingsControl(page, `document.querySelector('[data-option-value="clearline"]')`);
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response')`);
+    await until(() => evaluate(page, `document.querySelector('.dude-rq-sent')?.innerText?.includes('Stable channel') && document.querySelector('.dude-rq-sent')?.innerText?.includes('Clearline')`), 'settled view shows frozen You sent summary');
+    const fact1Result = JSON.parse((await toolPromises.get('t098-fact-structured')).textResultForLlm);
+    assert.equal(fact1Result.response.action, 'a2ui_submit');
+    assert.deepEqual(fact1Result.response.dataModel, { channels: ['stable'], theme: 'clearline' });
+    assert.deepEqual(fact1Result.summary, [
+      { label: 'Release channels', value: 'Stable channel' },
+      { label: 'Default theme', value: 'Clearline' },
+    ]);
+    await acknowledge(fact1Result.receipt, 'applied', 'Applied release channel defaults.');
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-needs')?.innerText?.includes('Applied release channel defaults.')`), 'applied ack visible');
+    await backToInbox();
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Inbox filters"] [role="tab"]')].find(t => t.textContent.startsWith('History'))`);
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-needs')?.innerText?.includes('Pick release targets and default theme')`), 'settled item listed in History');
+    await openInboxItem('Pick release targets and default theme');
+    const histSent = await evaluate(page, `([...document.querySelectorAll('.dude-rq-sent .dude-kv dt')].map((dt, i) => [dt.textContent, document.querySelectorAll('.dude-rq-sent .dude-kv dd')[i]?.textContent]))`);
+    assert.deepEqual(histSent, [['Release channels', 'Stable channel'], ['Default theme', 'Clearline']], 'History detail preserves frozen You sent <dl>');
+    await backToInbox();
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Inbox filters"] [role="tab"]')].find(t => t.textContent.startsWith('All'))`);
+
+    // B. Fact #2: note-only reply clears stale inline errors immediately on note input and preserves verbatim whitespace.
+    await openInboxItem('Clarify custom cache naming');
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-a2ui-component-id="cp-preset"] .dude-a2ui-err')) && document.querySelector('[data-a2ui-component-id="cp-preset"] [aria-invalid="true"]') !== null`), 'empty note-only fact shows inline error and aria-invalid');
+    await clickSettingsControl(page, `document.querySelector('.dude-sinote > summary')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-sinote')?.open)`), 'note disclosure opened');
+    const verbatim = '  Keep  exact spacing\nLine two  ';
+    await evaluate(page, `document.querySelector('.dude-sinote textarea').focus()`);
+    await page.send('Input.insertText', { text: verbatim });
+    await until(() => evaluate(page, `!document.querySelector('[data-a2ui-component-id="cp-preset"] .dude-a2ui-err') && document.querySelector('[data-a2ui-component-id="cp-preset"] [aria-invalid="true"]') === null`), 'typing valid note immediately clears inline error and aria-invalid before Send response');
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response')`);
+    const fact2Result = JSON.parse((await toolPromises.get('t098-fact-note-only')).textResultForLlm);
+    assert.equal(fact2Result.response.action, 'a2ui_submit');
+    assert.equal(fact2Result.response.text, verbatim, 'verbatim whitespace preserved on note-only fact');
+    assert.deepEqual(fact2Result.summary, [{ label: 'Note', value: verbatim }]);
+    await until(() => evaluate(page, `document.querySelector('.dude-rq-sent .dude-kv dd')?.textContent === ${JSON.stringify(verbatim)}`), 'You sent renders verbatim note');
+    await backToInbox();
+
+    // B2. Number decimal retention ("1.05", not "15") + noValidate inline email error on Send response.
+    await openInboxItem('Provide numeric ratio and reviewer email');
+    assert.equal(await evaluate(page, `document.querySelector('[data-a2ui-component-id="tf-ratio"] input')?.getAttribute('step')`), 'any', 'number TextField sets step="any"');
+    await evaluate(page, `document.querySelector('[data-a2ui-component-id="tf-ratio"] input').focus()`);
+    for (const ch of '1.05') {
+      await page.send('Input.insertText', { text: ch });
+      await settleBrowserWork(page);
+    }
+    assert.equal(
+      await evaluate(page, `document.querySelector('[data-a2ui-component-id="tf-ratio"] input')?.value`),
+      '1.05',
+      'typing 1.05 into number TextField retains "1.05" without coercing "1.0" to "1" -> "15"',
+    );
+    await evaluate(page, `document.querySelector('[data-a2ui-component-id="tf-email"] input').focus()`);
+    await page.send('Input.insertText', { text: 'not-an-email' });
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-a2ui-component-id="tf-email"] .dude-a2ui-err')?.textContent?.includes('Enter a valid email address.'))`), 'noValidate form renders A2UI inline email error on Send response');
+    await evaluate(page, `(() => {
+      const el = document.querySelector('[data-a2ui-component-id="tf-email"] input');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(el, 'owner@example.test');
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await until(() => evaluate(page, `!document.querySelector('[data-a2ui-component-id="tf-email"] .dude-a2ui-err')`), 'valid email clears inline error');
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response')`);
+    const numEmailResult = JSON.parse((await toolPromises.get('t098-fact-num-email')).textResultForLlm);
+    assert.equal(numEmailResult.response.action, 'a2ui_submit');
+    assert.deepEqual(numEmailResult.response.dataModel, { ratio: '1.05', ownerEmail: 'owner@example.test' });
+    await until(() => evaluate(page, `document.querySelector('.dude-rq-sent')?.innerText?.includes('1.05') && document.querySelector('.dude-rq-sent')?.innerText?.includes('owner@example.test')`), 'You sent renders 1.05 and valid email');
+    await backToInbox();
+
+    // C. Scope choice: additive controls, per-node degradation, live validation, modal, filterable select, slider, date, in-surface Button, 180x450 reflow.
+    await openInboxItem('Configure structured rollout scope');
+    const degradationCheck = await evaluate(page, `({
+      degradedCount: document.querySelectorAll('[data-a2ui-degraded="true"]').length,
+      mediaTags: document.querySelectorAll('.dude-sinput img, .dude-sinput video, .dude-sinput audio').length,
+      hasIconFallback: Boolean(document.querySelector('[data-a2ui-icon-fallback="nonexistent-icon-xyz"]')),
+      hasRadioDesc: Boolean(document.querySelector('.dude-a2ui-od')?.textContent?.includes('All safe Basic Catalog controls.')),
+      dynamicCaption: document.querySelector('.dude-a2ui-card .dude-a2ui-caption')?.textContent?.trim(),
+      antiVibe: {
+        sinputBgImg: getComputedStyle(document.querySelector('.dude-sinput')).backgroundImage,
+        sinputBackdrop: getComputedStyle(document.querySelector('.dude-sinput')).backdropFilter,
+        sinputShadow: getComputedStyle(document.querySelector('.dude-sinput')).boxShadow,
+      },
+    })`);
+    assert.deepEqual(degradationCheck, {
+      degradedCount: 2,
+      mediaTags: 0,
+      hasIconFallback: true,
+      hasRadioDesc: true,
+      dynamicCaption: 'Strategy: full',
+      antiVibe: { sinputBgImg: 'none', sinputBackdrop: 'none', sinputShadow: 'none' },
+    }, 'excluded Image and openUrl degrade cleanly in place with zero media tags or vibe styling');
+    assert.deepEqual(externalRequests, [], 'zero external network requests made by degraded surface');
+
+    // Chips: maxAllowedSelections: 2 disables 3rd chip + check >= 24x24px target & blur-free inset stroke.
+    await clickSettingsControl(page, `document.querySelector('[data-chip-value="a11y"]')`);
+    await clickSettingsControl(page, `document.querySelector('[data-chip-value="perf"]')`);
+    const chipState = await evaluate(page, `(() => {
+      const a11y = document.querySelector('[data-chip-value="a11y"]');
+      const themes = document.querySelector('[data-chip-value="themes"]');
+      const rect = a11y.getBoundingClientRect();
+      return {
+        pressed: a11y.getAttribute('aria-pressed'),
+        thirdDisabled: Boolean(themes?.disabled),
+        targetOk: rect.width >= 24 && rect.height >= 24,
+        insetStroke: getComputedStyle(a11y).boxShadow.includes('inset'),
+      };
+    })()`);
+    assert.deepEqual(chipState, { pressed: 'true', thirdDisabled: true, targetOk: true, insetStroke: true });
+
+    // Filterable select: empty-filter message -> Clear filter -> match -> pick option.
+    await evaluate(page, `document.querySelector('.dude-a2ui-filter-in').focus()`);
+    await page.send('Input.insertText', { text: 'zz-nomatch' });
+    await until(() => evaluate(page, `document.querySelector('.dude-a2ui-filter-empty')?.textContent?.includes('No options match')`), 'empty filter state shown');
+    await clickSettingsControl(page, `[...document.querySelectorAll('.dude-a2ui-filter-empty button')].find(b => b.textContent.trim() === 'Clear filter')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-a2ui-select-trigger'))`), 'Clear filter restores select');
+    await evaluate(page, `document.querySelector('.dude-a2ui-filter-in').focus()`);
+    await page.send('Input.insertText', { text: 'Dublin' });
+    await clickSettingsControl(page, `document.querySelector('.dude-a2ui-select-trigger')`);
+    await until(() => evaluate(page, `document.querySelectorAll('[data-option-value]').length === 1 && Boolean(document.querySelector('[data-option-value="eu-west"]'))`), 'filterable select narrows to EU West');
+    await clickSettingsControl(page, `document.querySelector('[data-option-value="eu-west"]')`);
+
+    // CheckBox + Modal open & Escape close with focus return.
+    await clickSettingsControl(page, `document.querySelector('[data-a2ui-component-id="cb-ok"] [data-slot="checkbox"]')`);
+    await clickSettingsControl(page, `document.querySelector('[data-a2ui-modal-trigger="modal-cmp"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-slot="dialog-title"]')?.textContent?.trim() === 'Compare options'`), 'A2UI Modal opens');
+    await key(page, 'Escape');
+    await until(() => evaluate(page, `!document.querySelector('[data-slot="dialog-content"]')`), 'Escape closes A2UI Modal');
+    await until(() => evaluate(page, `document.activeElement === document.querySelector('[data-a2ui-modal-trigger="modal-cmp"]')`), 'Escape returns focus to Modal trigger');
+
+    // Click in-surface Button while TextField in Tab 1 (Bounds) is empty -> validation fails, tab cue appears, selections preserved!
+    await clickSettingsControl(page, `document.querySelector('[data-a2ui-action="submit_scope"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-a2ui-tab-has-error="true"]'))`), 'inactive Bounds tab flags validation error');
+    assert.equal(await evaluate(page, `document.querySelector('[data-chip-value="a11y"]')?.getAttribute('aria-pressed')`), 'true', 'validation error keeps user selections');
+
+    // Switch to Bounds tab -> inspect inline error + update Slider, DateTimeInput, and TextField.
+    await clickSettingsControl(page, `[...document.querySelectorAll('.dude-a2ui-tab-trigger')].find(t => t.textContent.includes('Bounds'))`);
+    await until(() => evaluate(page, `document.querySelector('[data-a2ui-component-id="tf-slug"] .dude-a2ui-err')?.textContent?.includes('Release slug is required.')`), 'inline TextField error shown');
+    await evaluate(page, `(() => {
+      const range = document.querySelector('.dude-a2ui-range');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(range, '56');
+      range.dispatchEvent(new Event('input', { bubbles: true }));
+      range.dispatchEvent(new Event('change', { bubbles: true }));
+      const dt = document.querySelector('.dude-a2ui-datetime');
+      setter.call(dt, '2026-12-24');
+      dt.dispatchEvent(new Event('input', { bubbles: true }));
+      dt.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await until(() => evaluate(page, `document.querySelector('.dude-a2ui-slider-val')?.textContent?.trim() === '56 items'`), 'Slider live output updated');
+
+    // Narrow 180x450 reflow check on live A2UI surface (zero horizontal overflow).
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 180, height: 450, deviceScaleFactor: 1, mobile: false });
+    await settleBrowserWork(page);
+    const narrowOverflow = await evaluate(page, `document.documentElement.scrollWidth <= window.innerWidth + 1`);
+    assert.equal(narrowOverflow, true, 'A2UI surface has zero horizontal page overflow at 180x450');
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await settleBrowserWork(page);
+
+    // Enter valid slug -> inline error clears -> submit via in-surface Button!
+    await evaluate(page, `document.querySelector('[data-a2ui-component-id="tf-slug"] input').focus()`);
+    await page.send('Input.insertText', { text: 'eg-098' });
+    await until(() => evaluate(page, `!document.querySelector('[data-a2ui-component-id="tf-slug"] .dude-a2ui-err')`), 'live check clears inline error');
+    await clickSettingsControl(page, `document.querySelector('[data-a2ui-action="submit_scope"]')`);
+    const scopeResult = JSON.parse((await toolPromises.get('t098-scope-rich')).textResultForLlm);
+    assert.equal(scopeResult.response.action, 'a2ui_submit');
+    assert.equal(scopeResult.response.actionName, 'submit_scope');
+    assert.deepEqual(scopeResult.response.dataModel, {
+      strategy: 'full',
+      focus: ['a11y', 'perf'],
+      region: 'eu-west',
+      confirm: true,
+      budget: 56,
+      targetDate: '2026-12-24',
+      slug: 'eg-098',
+    });
+    await until(() => evaluate(page, `document.querySelector('.dude-rq-sent')?.innerText?.includes('EU West') && document.querySelector('.dude-rq-sent')?.innerText?.includes('56 items')`), 'scope_choice settled view renders frozen You sent');
+    await backToInbox();
+
+    // D. Manual observation: ordered Steps above .dude-sinput + file evidence attachment.
+    await openInboxItem('Verify host theme contrast on embedded iframe');
+    const manualLayout = await evaluate(page, `(() => {
+      const steps = document.querySelector('.dude-needs-steps');
+      const sinput = document.querySelector('.dude-sinput');
+      return Boolean(steps && sinput && (steps.compareDocumentPosition(sinput) & Node.DOCUMENT_POSITION_FOLLOWING));
+    })()`);
+    assert.equal(manualLayout, true, 'manual_observation renders ordered Steps above .dude-sinput');
+    await clickSettingsControl(page, `[...document.querySelectorAll('.dude-a2ui-opt')].find(el => el.textContent.includes('Contrast passed'))`);
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs label')].find(el => el.textContent.includes('Include the supplied source revision'))`);
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response')`);
+    const manualResult = JSON.parse((await toolPromises.get('t098-manual-a2ui')).textResultForLlm);
+    assert.equal(manualResult.response.action, 'a2ui_submit');
+    assert.equal(manualResult.response.evidence.length, 1);
+    assert.equal(manualResult.response.evidence[0].path, '.dude/ideas/011-beta-checkout.md');
+    await backToInbox();
+
+    // E. Full-payload fallback when request.a2ui is malformed on client (choice & text).
+    await openInboxItem('Fallback choice request');
+    const fbChoice = await evaluate(page, `({
+      hasFallback: Boolean(document.querySelector('[data-a2ui-fallback="true"]')),
+      hasRawJson: document.querySelector('#dude-panel-needs')?.innerText?.includes('"version"') || document.querySelector('#dude-panel-needs')?.innerText?.includes('broken'),
+      hasPlainOption: document.querySelector('#dude-panel-needs')?.innerText?.includes('Lightweight fallback'),
+    })`);
+    assert.deepEqual(fbChoice, { hasFallback: true, hasRawJson: false, hasPlainOption: true }, 'malformed A2UI choice falls back cleanly with zero raw JSON');
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs label')].find(el => el.textContent.includes('Lightweight fallback'))`);
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response')`);
+    const fbChoiceResult = JSON.parse((await toolPromises.get('t098-malformed-choice')).textResultForLlm);
+    assert.deepEqual(fbChoiceResult.response, { class: 'onboarding', action: 'choose', optionId: 'lw' });
+    await backToInbox();
+
+    await openInboxItem('Fallback text request');
+    const fbText = await evaluate(page, `({
+      hasFallback: Boolean(document.querySelector('[data-a2ui-fallback="true"]')),
+      noteOpen: Boolean(document.querySelector('details.dude-disclosure')?.open),
+    })`);
+    assert.deepEqual(fbText, { hasFallback: true, noteOpen: true }, 'malformed A2UI text auto-opens note box');
+    await evaluate(page, `document.querySelector('details.dude-disclosure textarea').focus()`);
+    await page.send('Input.insertText', { text: 'Plain fallback answer' });
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response')`);
+    const fbTextResult = JSON.parse((await toolPromises.get('t098-malformed-text')).textResultForLlm);
+    assert.deepEqual(fbTextResult.response, { class: 'fact', action: 'answer', text: 'Plain fallback answer' });
+    await backToInbox();
+
+    // F. Strictly native permission & preview remain unchanged (zero A2UI chrome) while live & pending.
+    await openInboxItem('Native permission boundary check');
+    const permCheck = await evaluate(page, `({
+      hasSinput: Boolean(document.querySelector('.dude-sinput')),
+      hasA2ui: Boolean(document.querySelector('[data-a2ui-surface]')),
+      hasLiteral: document.querySelector('#dude-panel-needs')?.innerText?.includes('CONFIRM NATIVE'),
+    })`);
+    assert.deepEqual(permCheck, { hasSinput: false, hasA2ui: false, hasLiteral: true });
+    await backToInbox();
+
+    await openInboxItem('Native preview boundary check');
+    const prevCheck = await evaluate(page, `({
+      hasSinput: Boolean(document.querySelector('.dude-sinput')),
+      hasA2ui: Boolean(document.querySelector('[data-a2ui-surface]')),
+      hasReviewBtn: document.querySelector('#dude-panel-needs')?.innerText?.includes('Open Review'),
+    })`);
+    assert.deepEqual(prevCheck, { hasSinput: false, hasA2ui: false, hasReviewBtn: true });
+    await backToInbox();
+
+    // G. source_changed draft retention (structured selection + note draft + Draft kept label across tab switch & stale refusal).
+    await openInboxItem('Confirm stale-draft retention scenario');
+    await clickSettingsControl(page, `[...document.querySelectorAll('.dude-a2ui-opt')].find(el => el.textContent.includes('Keep structured draft'))`);
+    await clickSettingsControl(page, `document.querySelector('.dude-sinote > summary')`);
+    await evaluate(page, `document.querySelector('.dude-sinote textarea').focus()`);
+    await page.send('Input.insertText', { text: 'Retained across source_changed' });
+    await backToInbox();
+    await until(() => evaluate(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes('Confirm stale-draft retention scenario'))?.textContent?.includes('Draft kept')`), 'Draft kept badge visible in Inbox list');
+    // Switch tabs and return to prove draft survives navigation.
+    await clickRailTab(page, 'overview');
+    await clickRailTab(page, 'needs');
+    await openInboxItem('Confirm stale-draft retention scenario');
+    assert.equal(await evaluate(page, `document.querySelector('.dude-sinote textarea')?.value`), 'Retained across source_changed');
+    // Mutate underlying scoped file -> submit triggers source_changed refusal while keeping both structured selection and note draft!
+    const ideaFile = path.join(fixture.root, '.dude/ideas/011-beta-checkout.md');
+    fs.writeFileSync(ideaFile, `${fs.readFileSync(ideaFile, 'utf8')}\nExternal edit.\n`, 'utf8');
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response')`);
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-needs')?.innerText?.includes('The source changed')`), 'source_changed refusal shown');
+    const retainedAfterStale = await evaluate(page, `({
+      checked: Boolean(document.querySelector('.dude-a2ui-opt[data-checked]')?.textContent?.includes('Keep structured draft')),
+      note: document.querySelector('.dude-sinote textarea')?.value,
+    })`);
+    assert.deepEqual(retainedAfterStale, { checked: true, note: 'Retained across source_changed' }, 'source_changed preserves structured selection and note draft');
+    await backToInbox();
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Inbox filters"] [role="tab"]')].find(t => t.textContent.startsWith('History'))`);
+    await until(() => evaluate(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes('Confirm stale-draft retention scenario'))?.textContent?.includes('Draft kept')`), 'Draft kept badge remains visible after source_changed');
+  } finally {
+    storeAppThemeChoice(null);
+    for (const c of controllers) c.abort();
+    await Promise.allSettled([...toolPromises.values()]);
+    if (driver) await cleanupBrowserDriver(driver);
+    if (instance) await closeInstance(id);
+    provider.dispose();
+    await closeBd();
+    fixture.cleanup();
+  }
+});
+
+test('098 T003: A2UI Inbox acceptance (4 eligible classes, 13 functions, 8 themes + deficient-host contrast, responsive 1440..180 & 200% zoom, forced-colors)', {
+  timeout: 240_000,
+  concurrency: false,
+}, async context => {
+  if (!t010BrowserReady(context)) return;
+  storeAppThemeChoice(null);
+  const { createNeedsYou, createReview, openInstance, closeInstance } = await load089Modules();
+  const fixture = create089WorkspaceFixture();
+  const closeBd = trackedBoardFixture(fixture.root);
+  const adapter = createReview({ root: fixture.root });
+  const sends = [];
+  const session = {
+    sessionId: `t098-t003-${randomUUID()}`,
+    send: async input => { sends.push(input); return `msg-${sends.length}`; },
+    rpc: { queue: { pendingItems: async () => ({ items: [], steeringMessages: [], inFlightSteeringCount: 0 }) } },
+  };
+  const provider = createNeedsYou({ root: fixture.root, reviewAdapter: adapter });
+  provider.bindSession(/** @type {any} */ (session));
+  provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+  const controllers = [];
+  /** @type {Map<string, Promise<any>>} */
+  const toolPromises = new Map();
+  const publish = request => {
+    const controller = new AbortController();
+    controllers.push(controller);
+    const promise = provider.tool.handler({ op: 'request', request }, {
+      sessionId: session.sessionId, toolName: 'dude_needs_you', toolCallId: `t098-t003-req-${randomUUID()}`, signal: controller.signal,
+    });
+    toolPromises.set(request.requestRef, promise);
+    return controller;
+  };
+  const acknowledge = async (receipt, outcome, note) => provider.tool.handler({
+    op: 'acknowledge',
+    acknowledgment: {
+      receiptId: receipt.receiptId,
+      owner: receipt.owner,
+      requestRef: receipt.requestRef,
+      scope: receipt.scope,
+      previousRevision: receipt.previousRevision,
+      recognizes: receipt.recognizes,
+      source: receipt.source,
+      outcome,
+      note,
+    },
+  }, {
+    sessionId: session.sessionId,
+    toolName: 'dude_needs_you',
+    toolCallId: `t098-t003-ack-${randomUUID()}`,
+    signal: new AbortController().signal,
+  });
+
+  // 1. onboarding: all 13 standard A2UI v1.0 functions exercised live (5 format + 5 validation + 3 boolean combinators).
+  publish({
+    owner: 'dude-onboarding', requestRef: 't098-t003-onboarding', scope: { kind: 'session' },
+    source: { kind: 'session', revision: 'r1' }, revision: 'r1', class: 'onboarding',
+    prompt: 'Configure workspace onboarding defaults', whyHuman: 'Confirm workspace setup', unblocks: 'Start workspace',
+    blocking: true,
+    fields: { input: { kind: 'choice', options: [{ id: 'pro', label: 'Pro' }, { id: 'starter', label: 'Starter' }] } },
+    a2ui: {
+      version: '1.0',
+      surfaceId: 'surf-t003-onboarding',
+      dataModel: {
+        tier: 'pro',
+        seats: 1250.5,
+        monthlyCost: 2499.5,
+        launchDate: '2026-12-20',
+        reviewers: 1,
+        code: '',
+        capacity: '',
+        alertEmail: '',
+      },
+      components: [
+        { id: 'root', component: 'Column', children: ['card-fmt', 'cp-tier', 'sl-rev', 'tf-code', 'tf-cap', 'tf-alert'] },
+        { id: 'card-fmt', component: 'Card', title: 'Formatted preview', child: 'col-fmt' },
+        { id: 'col-fmt', component: 'Column', children: ['tx-str', 'tx-num', 'tx-cur', 'tx-date', 'tx-pl'] },
+        { id: 'tx-str', component: 'Text', variant: 'caption', text: { call: 'formatString', args: { value: 'Tier: ${/tier}' } } },
+        { id: 'tx-num', component: 'Text', variant: 'caption', text: { call: 'formatNumber', args: { value: { path: '/seats' }, decimals: 2 } } },
+        { id: 'tx-cur', component: 'Text', variant: 'caption', text: { call: 'formatCurrency', args: { value: { path: '/monthlyCost' }, currency: 'USD' } } },
+        { id: 'tx-date', component: 'Text', variant: 'caption', text: { call: 'formatDate', args: { value: { path: '/launchDate' }, format: 'medium' } } },
+        {
+          id: 'tx-pl', component: 'Text', variant: 'caption',
+          text: { call: 'pluralize', args: { value: { path: '/reviewers' }, zero: 'No reviewers', one: '1 reviewer', other: 'Multiple reviewers' } },
+        },
+        {
+          id: 'cp-tier', component: 'ChoicePicker', variant: 'radio', label: 'Workspace tier',
+          value: { path: '/tier' },
+          options: [
+            { value: 'pro', label: 'Pro workspace', description: 'Full review and team catalogs.' },
+            { value: 'starter', label: 'Starter workspace', description: 'Lightweight local tasks only.' },
+          ],
+          checks: [{ call: 'required', message: 'Pick a workspace tier.' }],
+        },
+        {
+          id: 'sl-rev', component: 'Slider', label: 'Reviewer count',
+          min: 0, max: 5, step: 1, unit: 'reviewers', value: { path: '/reviewers' },
+        },
+        {
+          id: 'tf-code', component: 'TextField', variant: 'shortText', label: 'Workspace code',
+          placeholder: 'e.g. team-098', value: { path: '/code' },
+          checks: [{
+            condition: {
+              call: 'and',
+              args: {
+                values: [
+                  { call: 'required', args: { value: { path: '/code' } } },
+                  { call: 'length', args: { value: { path: '/code' }, min: 4, max: 12 } },
+                  { call: 'regex', args: { value: { path: '/code' }, pattern: '^[a-z0-9-]+$' } },
+                ],
+              },
+            },
+            message: 'Use 4-12 lowercase slug characters.',
+          }],
+        },
+        {
+          id: 'tf-cap', component: 'TextField', variant: 'number', label: 'Task capacity',
+          placeholder: '10-500', value: { path: '/capacity' },
+          checks: [
+            { call: 'required', message: 'Capacity is required.' },
+            { call: 'numeric', args: { min: 10, max: 500 }, message: 'Capacity must be between 10 and 500.' },
+          ],
+        },
+        {
+          id: 'tf-alert', component: 'TextField', variant: 'email', label: 'Alert email (optional)',
+          placeholder: 'ops@example.test', value: { path: '/alertEmail' },
+          checks: [{
+            condition: {
+              call: 'or',
+              args: {
+                values: [
+                  { call: 'not', args: { value: { call: 'required', args: { value: { path: '/alertEmail' } } } } },
+                  { call: 'email', args: { value: { path: '/alertEmail' } } },
+                ],
+              },
+            },
+            message: 'Enter a valid alert email or leave blank.',
+          }],
+        },
+      ],
+    },
+  });
+
+  // 2. fact: structured choice + verbatim optional note.
+  publish({
+    owner: 'dude-spec-lead', requestRef: 't098-t003-fact', scope: { kind: 'session' },
+    source: { kind: 'session', revision: 'r2' }, revision: 'r2', class: 'fact',
+    prompt: 'Confirm artifact retention policy', whyHuman: 'Clarify retention window', unblocks: 'Finalize policy',
+    blocking: false,
+    fields: { input: { kind: 'choice', options: [{ id: '30d', label: '30 days' }, { id: '90d', label: '90 days' }] } },
+    a2ui: {
+      version: '1.0',
+      surfaceId: 'surf-t003-fact',
+      dataModel: { retention: '' },
+      components: [
+        { id: 'root', component: 'Column', children: ['cp-ret'] },
+        {
+          id: 'cp-ret', component: 'ChoicePicker', variant: 'radio', label: 'Retention window',
+          value: { path: '/retention' },
+          options: [
+            { value: '30d', label: '30 days' },
+            { value: '90d', label: '90 days' },
+          ],
+          checks: [{ call: 'required', message: 'Pick a retention window.' }],
+        },
+      ],
+    },
+  });
+
+  // 3. manual_observation: ordered Steps above Options from <owner> + file revision evidence.
+  publish({
+    owner: 'dude-qa', requestRef: 't098-t003-manual',
+    scope: { kind: 'feature', ideaPath: '.dude/ideas/011-beta-checkout.md', specPath: '.dude/specs/011-beta-checkout/spec.md' },
+    source: { kind: 'file', path: '.dude/ideas/011-beta-checkout.md', revision: fixture.idea011Revision },
+    revision: 'r3', class: 'manual_observation',
+    prompt: 'Inspect embedded host contrast and reflow', whyHuman: 'Needs live desktop host verification', unblocks: 'Sign off QA',
+    blocking: false,
+    fields: {
+      automationUnavailable: 'Desktop host chrome is outside unit tests.',
+      steps: [
+        'Switch the host palette to dark mode',
+        'Inspect active chip and inline error contrast',
+        'Confirm zero horizontal overflow at narrow width',
+      ],
+      evidenceRequired: 'Select the observed verification outcome.',
+    },
+    a2ui: {
+      version: '1.0',
+      surfaceId: 'surf-t003-manual',
+      dataModel: { result: '' },
+      components: [
+        { id: 'root', component: 'Column', children: ['cp-obs'] },
+        {
+          id: 'cp-obs', component: 'ChoicePicker', variant: 'radio', label: 'Observation result',
+          value: { path: '/result' },
+          options: [
+            { value: 'verified', label: 'Contrast and reflow verified' },
+            { value: 'defect', label: 'Defect observed' },
+          ],
+          checks: [{ call: 'required', message: 'Select the observed outcome.' }],
+        },
+      ],
+    },
+  });
+
+  // 4. scope_choice: active audit surface for all 8 themes + deficient host + responsive matrix + forced-colors.
+  publish({
+    owner: 'dude-architect', requestRef: 't098-t003-scope', scope: { kind: 'session' },
+    source: { kind: 'session', revision: 'r4' }, revision: 'r4', class: 'scope_choice',
+    prompt: 'Approve multi-theme structured input surface', whyHuman: 'Scope and visual sign-off', unblocks: 'Release 098',
+    blocking: true,
+    fields: {
+      options: [
+        { id: 'full', label: 'Ship full catalog', consequence: 'Enables all 15 safe A2UI controls.' },
+        { id: 'core', label: 'Ship core subset', consequence: 'Limits Inbox to basic radio choices.' },
+      ],
+    },
+    a2ui: {
+      version: '1.0',
+      surfaceId: 'surf-t003-scope',
+      dataModel: {
+        mode: 'full',
+        checks: [],
+        tag: '',
+        limit: 40,
+        due: '2026-12-24',
+        extra: false,
+      },
+      components: [
+        { id: 'root', component: 'Column', children: ['tabs-audit'] },
+        {
+          id: 'tabs-audit', component: 'Tabs',
+          tabItems: [
+            { title: 'Active audit', child: 'tab-active' },
+            { title: 'Secondary', child: 'tab-secondary' },
+          ],
+        },
+        {
+          id: 'tab-active', component: 'Column',
+          children: ['cp-mode', 'cp-checks', 'tf-tag', 'sl-limit', 'dt-due', 'bad-img', 'bad-url'],
+        },
+        {
+          id: 'cp-mode', component: 'ChoicePicker', variant: 'radio', label: 'Delivery scope',
+          value: { path: '/mode' },
+          options: [
+            { value: 'full', label: 'Ship full catalog', description: 'Enables all 15 safe A2UI controls.' },
+            { value: 'core', label: 'Ship core subset', description: 'Limits Inbox to basic radio choices.' },
+          ],
+          checks: [{ call: 'required', message: 'Pick a delivery scope.' }],
+        },
+        {
+          id: 'cp-checks', component: 'ChoicePicker', variant: 'chips', label: 'Verification pillars',
+          maxAllowedSelections: 2, value: { path: '/checks' },
+          options: [
+            { value: 'contrast', label: 'Contrast' },
+            { value: 'reflow', label: 'Reflow' },
+            { value: 'forced', label: 'Forced colors' },
+          ],
+          checks: [{ call: 'required', message: 'Select at least one pillar.' }],
+        },
+        {
+          id: 'tf-tag', component: 'TextField', variant: 'shortText', label: 'Audit tag',
+          placeholder: 'e.g. audit-098', value: { path: '/tag' },
+          checks: [
+            { call: 'required', message: 'Audit tag is required.' },
+            { call: 'regex', args: { pattern: '^[a-z0-9-]+$' }, message: 'Use lowercase slug characters.' },
+          ],
+        },
+        {
+          id: 'sl-limit', component: 'Slider', label: 'Component ceiling',
+          min: 16, max: 64, step: 8, unit: 'items', value: { path: '/limit' },
+        },
+        {
+          id: 'dt-due', component: 'DateTimeInput', label: 'Review cutoff',
+          enableDate: true, enableTime: false, min: '2026-12-01', max: '2027-03-31', value: { path: '/due' },
+        },
+        { id: 'bad-img', component: 'Image', alt: 'Blocked external diagram', url: 'https://blocked.example/diagram.png' },
+        { id: 'bad-url', component: 'Button', label: 'Open external link', action: { functionCall: { call: 'openUrl', args: { url: 'https://blocked.example/out' } } } },
+        { id: 'tab-secondary', component: 'Column', children: ['cb-extra'] },
+        { id: 'cb-extra', component: 'CheckBox', label: 'Archive verification trace', value: { path: '/extra' } },
+      ],
+    },
+  });
+
+  await until(() => provider.read().requests.length === 4, 'all 4 T003 Inbox requests published');
+
+  const id = `t098-t003-${randomUUID()}`;
+  let instance, driver;
+  try {
+    instance = await openInstance(id, () => {}, null, { root: fixture.root }, provider);
+    const origin = new URL(instance.url).origin;
+    driver = await startBrowser();
+    const { page } = driver;
+    /** @type {string[]} */
+    const externalRequests = [];
+    page.on('Network.requestWillBeSent', event => {
+      if (!event.request.url.startsWith(origin) && !event.request.url.startsWith('data:')) {
+        externalRequests.push(event.request.url);
+      }
+    });
+
+    const openInboxItem = async promptText => {
+      await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes(${JSON.stringify(promptText)}))`);
+      await until(() => evaluate(page, `document.querySelector('#dude-panel-needs h1.dude-title')?.textContent?.includes(${JSON.stringify(promptText)})`), `opened ${promptText}`);
+    };
+    const backToInbox = async () => {
+      await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(b => b.textContent.trim() === 'Inbox')`);
+      await until(() => evaluate(page, `Boolean(document.querySelector('[aria-label="Inbox filters"]'))`), 'returned to Inbox list');
+    };
+    const setInputValue = async (selector, nextVal) => {
+      await evaluate(page, `(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        if (!el) throw new Error('Missing input: ' + ${JSON.stringify(selector)});
+        const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+        setter.call(el, ${JSON.stringify(nextVal)});
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await settleBrowserWork(page);
+    };
+
+    await navigate(page, null, 1440, 'light', origin, 900);
+    await clickRailTab(page, 'needs');
+    await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 4`), 'all 4 T003 requests listed');
+
+    // -----------------------------------------------------------------------
+    // 1. All 4 eligible classes & all 13 standard A2UI v1.0 functions live
+    // -----------------------------------------------------------------------
+    // 1a. onboarding + all 13 functions (formatString, formatNumber, formatCurrency, formatDate, pluralize,
+    //     required, regex, length, numeric, email, and, or, not).
+    await openInboxItem('Configure workspace onboarding defaults');
+    const initialFormatted = await evaluate(page, `({
+      str: document.querySelector('[data-a2ui-component-id="tx-str"]')?.textContent?.trim(),
+      num: document.querySelector('[data-a2ui-component-id="tx-num"]')?.textContent?.trim(),
+      cur: document.querySelector('[data-a2ui-component-id="tx-cur"]')?.textContent?.trim(),
+      date: document.querySelector('[data-a2ui-component-id="tx-date"]')?.textContent?.trim(),
+      pl: document.querySelector('[data-a2ui-component-id="tx-pl"]')?.textContent?.trim(),
+    })`);
+    assert.deepEqual(initialFormatted, {
+      str: 'Tier: pro',
+      num: '1,250.50',
+      cur: '$2,499.50',
+      date: 'Dec 20, 2026',
+      pl: '1 reviewer',
+    }, 'all 5 A2UI formatting functions render accurately in browser');
+
+    // Interactive updates to formatString and pluralize (zero + other).
+    await clickSettingsControl(page, `[...document.querySelectorAll('.dude-a2ui-opt')].find(el => el.textContent.includes('Starter workspace'))`);
+    await until(() => evaluate(page, `document.querySelector('[data-a2ui-component-id="tx-str"]')?.textContent?.trim() === 'Tier: starter'`), 'formatString updates live');
+    await setInputValue('[data-a2ui-component-id="sl-rev"] input[type="range"]', '0');
+    await until(() => evaluate(page, `document.querySelector('[data-a2ui-component-id="tx-pl"]')?.textContent?.trim() === 'No reviewers'`), 'pluralize zero branch renders live');
+    await setInputValue('[data-a2ui-component-id="sl-rev"] input[type="range"]', '3');
+    await until(() => evaluate(page, `document.querySelector('[data-a2ui-component-id="tx-pl"]')?.textContent?.trim() === 'Multiple reviewers'`), 'pluralize other branch renders live');
+
+    // Trigger live validation across and/or/not + required/length/regex/numeric/email.
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response')`);
+    await until(() => evaluate(page, `Boolean(
+      document.querySelector('[data-a2ui-component-id="tf-code"] .dude-a2ui-err')?.textContent?.includes('Use 4-12 lowercase slug characters.')
+      && document.querySelector('[data-a2ui-component-id="tf-cap"] .dude-a2ui-err')?.textContent?.includes('Capacity is required.')
+      && !document.querySelector('[data-a2ui-component-id="tf-alert"] .dude-a2ui-err')
+    )`), 'and(required+length+regex) and required fail while or(not(required), email) passes on blank');
+
+    // Exercise length failure -> regex failure -> valid pass under `and`.
+    await setInputValue('[data-a2ui-component-id="tf-code"] input', 'ab');
+    assert.ok(await evaluate(page, `document.querySelector('[data-a2ui-component-id="tf-code"] .dude-a2ui-err')?.textContent?.includes('Use 4-12 lowercase slug characters.')`), 'and() fails on length < 4');
+    await setInputValue('[data-a2ui-component-id="tf-code"] input', 'BAD_CODE');
+    assert.ok(await evaluate(page, `document.querySelector('[data-a2ui-component-id="tf-code"] .dude-a2ui-err')?.textContent?.includes('Use 4-12 lowercase slug characters.')`), 'and() fails on regex mismatch');
+    await setInputValue('[data-a2ui-component-id="tf-code"] input', 'team-098');
+    await until(() => evaluate(page, `!document.querySelector('[data-a2ui-component-id="tf-code"] .dude-a2ui-err')`), 'and(required, length, regex) clears live when valid');
+
+    // Exercise numeric bounds failure -> valid pass.
+    await setInputValue('[data-a2ui-component-id="tf-cap"] input', '999');
+    await until(() => evaluate(page, `document.querySelector('[data-a2ui-component-id="tf-cap"] .dude-a2ui-err')?.textContent?.includes('Capacity must be between 10 and 500.')`), 'numeric() fails above max');
+    await setInputValue('[data-a2ui-component-id="tf-cap"] input', '120');
+    await until(() => evaluate(page, `!document.querySelector('[data-a2ui-component-id="tf-cap"] .dude-a2ui-err')`), 'numeric() clears live within bounds');
+
+    // Exercise or(not(required), email) failure on invalid email -> valid email clears live.
+    await setInputValue('[data-a2ui-component-id="tf-alert"] input', 'not-an-email');
+    await until(() => evaluate(page, `document.querySelector('[data-a2ui-component-id="tf-alert"] .dude-a2ui-err')?.textContent?.includes('Enter a valid alert email or leave blank.')`), 'or(not(required), email) fails on invalid email');
+    await setInputValue('[data-a2ui-component-id="tf-alert"] input', 'ops@example.test');
+    await until(() => evaluate(page, `!document.querySelector('[data-a2ui-component-id="tf-alert"] .dude-a2ui-err')`), 'or(not(required), email) clears live on valid email');
+
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response')`);
+    const onboardingResult = JSON.parse((await toolPromises.get('t098-t003-onboarding')).textResultForLlm);
+    assert.equal(onboardingResult.response.action, 'a2ui_submit');
+    assert.deepEqual(onboardingResult.response.dataModel, {
+      tier: 'starter',
+      seats: 1250.5,
+      monthlyCost: 2499.5,
+      launchDate: '2026-12-20',
+      reviewers: 3,
+      code: 'team-098',
+      capacity: '120',
+      alertEmail: 'ops@example.test',
+    });
+    await acknowledge(onboardingResult.receipt, 'accepted', 'Onboarding defaults recorded.');
+    await until(() => evaluate(page, `document.querySelector('.dude-rq-sent')?.innerText?.includes('team-098') && document.querySelector('#dude-panel-needs')?.innerText?.includes('Onboarding defaults recorded.')`), 'onboarding settled receipt visible');
+    await backToInbox();
+
+    // 1b. fact request -> submit with verbatim note -> acknowledged applied.
+    await openInboxItem('Confirm artifact retention policy');
+    await clickSettingsControl(page, `[...document.querySelectorAll('.dude-a2ui-opt')].find(el => el.textContent.includes('30 days'))`);
+    await clickSettingsControl(page, `document.querySelector('.dude-sinote > summary')`);
+    const factNote = '  Keep 30-day archive  \nexact spacing  ';
+    await setInputValue('.dude-sinote textarea', factNote);
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response')`);
+    const factResult = JSON.parse((await toolPromises.get('t098-t003-fact')).textResultForLlm);
+    assert.equal(factResult.response.action, 'a2ui_submit');
+    assert.equal(factResult.response.text, factNote);
+    await acknowledge(factResult.receipt, 'applied', 'Retention policy applied.');
+    await until(() => evaluate(page, `document.querySelector('.dude-rq-sent')?.innerText?.includes('30 days') && document.querySelector('#dude-panel-needs')?.innerText?.includes('Retention policy applied.')`), 'fact settled receipt visible');
+    await backToInbox();
+
+    // 1c. manual_observation: ordered Steps rendered above Options from <owner> -> submit -> acknowledged applied.
+    await openInboxItem('Inspect embedded host contrast and reflow');
+    const manualStepsCheck = await evaluate(page, `(() => {
+      const steps = document.querySelector('.dude-needs-steps');
+      const sinput = document.querySelector('.dude-sinput');
+      const items = [...(steps?.querySelectorAll('li') ?? [])].map(li => li.textContent.trim());
+      return {
+        above: Boolean(steps && sinput && (steps.compareDocumentPosition(sinput) & Node.DOCUMENT_POSITION_FOLLOWING)),
+        header: document.querySelector('.dude-sinput-h h2')?.textContent?.trim(),
+        items,
+      };
+    })()`);
+    assert.deepEqual(manualStepsCheck, {
+      above: true,
+      header: 'Options from dude-qa',
+      items: [
+        'Switch the host palette to dark mode',
+        'Inspect active chip and inline error contrast',
+        'Confirm zero horizontal overflow at narrow width',
+      ],
+    }, 'manual_observation renders ordered Steps above Options from <owner>');
+    await clickSettingsControl(page, `[...document.querySelectorAll('.dude-a2ui-opt')].find(el => el.textContent.includes('Contrast and reflow verified'))`);
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs label')].find(el => el.textContent.includes('Include the supplied source revision'))`);
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response')`);
+    const manualResult = JSON.parse((await toolPromises.get('t098-t003-manual')).textResultForLlm);
+    assert.equal(manualResult.response.action, 'a2ui_submit');
+    assert.equal(manualResult.response.evidence.length, 1);
+    await acknowledge(manualResult.receipt, 'applied', 'QA observation recorded.');
+    await until(() => evaluate(page, `document.querySelector('.dude-rq-sent')?.innerText?.includes('Contrast and reflow verified') && document.querySelector('#dude-panel-needs')?.innerText?.includes('QA observation recorded.')`), 'manual_observation settled receipt visible');
+    await backToInbox();
+
+    // -----------------------------------------------------------------------
+    // 2. All 8 themes/modes + deficient-host contrast fallback (VSC-002, VSC-004)
+    // -----------------------------------------------------------------------
+    await openInboxItem('Approve multi-theme structured input surface');
+    await clickSettingsControl(page, `document.querySelector('[data-chip-value="contrast"]')`);
+    await clickSettingsControl(page, `document.querySelector('[data-chip-value="reflow"]')`);
+    // Trigger live validation error on tf-tag while keeping pressed chips, degraded captions, Slider, DateTimeInput, Tabs, and Send response visible!
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response')`);
+    await until(() => evaluate(page, `Boolean(
+      document.querySelector('[data-chip-value="contrast"]')?.getAttribute('aria-pressed') === 'true'
+      && document.querySelector('[data-chip-value="forced"]')?.disabled === true
+      && document.querySelector('[data-a2ui-component-id="tf-tag"] .dude-a2ui-err')?.getAttribute('role') === 'alert'
+      && document.querySelectorAll('[data-a2ui-degraded="true"]').length === 2
+    )`), 'active scope_choice displays pressed chips, invalid error, degraded captions, Slider, DateTimeInput, Tabs, and Send response');
+
+    const themeMatrix = [
+      { label: 'clearline-light', followAppTheme: false, theme: 'clearline', mode: 'light', host: null, bg: '#ffffff', fg: '#201f1e' },
+      { label: 'clearline-dark', followAppTheme: false, theme: 'clearline', mode: 'dark', host: null, bg: '#2b2a29', fg: '#ffffff' },
+      { label: 'dude-light', followAppTheme: false, theme: 'dude', mode: 'light', host: null, bg: '#f9fbfa', fg: '#13211e' },
+      { label: 'dude-dark', followAppTheme: false, theme: 'dude', mode: 'dark', host: null, bg: '#1c2423', fg: '#e2edea' },
+      { label: 'strata-light', followAppTheme: false, theme: 'strata', mode: 'light', host: null, bg: '#ffffff', fg: '#14161a' },
+      { label: 'strata-dark', followAppTheme: false, theme: 'strata', mode: 'dark', host: null, bg: '#181b20', fg: '#edeff3' },
+      { label: 'github-app-light', followAppTheme: true, theme: 'clearline', mode: 'light', host: 'app-light', bg: '#fbfaff', fg: '#37306b' },
+      { label: 'github-app-dark', followAppTheme: true, theme: 'clearline', mode: 'dark', host: 'app-dark', bg: '#2d2b55', fg: '#ffffff' },
+      { label: 'github-app-deficient', followAppTheme: true, theme: 'clearline', mode: 'dark', host: 'deficient', bg: '#34325a', fg: null },
+    ];
+
+    for (const entry of themeMatrix) {
+      await setAppThemeHost(page, entry.host ?? 'none');
+      storeAppThemeChoice({ followAppTheme: entry.followAppTheme, theme: entry.theme, mode: entry.mode });
+      await evaluate(page, `window.dispatchEvent(new Event('focus'))`);
+      await until(async () => {
+        const current = await evaluate(page, `(() => {${T085_KIT}
+          const root = document.querySelector('[data-dude-canvas-root]');
+          const bg = kit.hex(kit.surface(root));
+          const fg = kit.hex(kit.over(kit.token('dude-fg-default'), kit.surface(root)));
+          kit.done();
+          return { bg, fg };
+        })()`);
+        return current.bg === entry.bg && (entry.fg === null || current.fg === entry.fg);
+      }, `theme switched to ${entry.label}`);
+      await settleAboutAnimations(page);
+
+      const textAudit = await t085TextSweep(page);
+      assert.deepEqual(textAudit.failures, [], `${entry.label}: all visible text meets WCAG 2.2 AA (${textAudit.count} runs, min ${textAudit.min})`);
+
+      const a2uiAudit = await evaluate(page, `(() => {${T085_KIT}
+        const sinput = document.querySelector('.dude-sinput');
+        const panel = document.querySelector('#dude-panel-needs');
+        const sinputSurf = kit.surface(sinput);
+        const sinputTextFailures = [];
+        let sinputTextRuns = 0;
+        const walker = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const el = node.parentElement;
+          if (!node.textContent.trim() || !el || el.closest('[hidden], [aria-hidden="true"], svg, [aria-disabled="true"], [data-disabled], :disabled')) continue;
+          if (!el.closest('.dude-sinput, .dude-sinote, form button[type="submit"]')) continue;
+          const style = getComputedStyle(el);
+          if (style.visibility !== 'visible' || Number(style.opacity) === 0) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const rect = range.getBoundingClientRect();
+          if (rect.width < 2 || rect.height < 2) continue;
+          sinputTextRuns += 1;
+          const bg = kit.surface(el), fg = kit.over(kit.rgba(style.color), bg);
+          const size = parseFloat(style.fontSize), weight = Number(style.fontWeight);
+          const min = size >= 24 || (size >= 18.66 && weight >= 700) ? 3 : 4.5;
+          const measured = kit.ratio(fg, bg);
+          if (measured < min) {
+            sinputTextFailures.push({ text: node.textContent.trim().slice(0, 48), ratio: Math.round(measured * 100) / 100, min, fg: kit.hex(fg), bg: kit.hex(bg) });
+          }
+        }
+        const pressedChip = document.querySelector('[data-chip-value="contrast"]');
+        const chipSurf = kit.surface(pressedChip);
+        const chipBorder = kit.over(kit.rgba(getComputedStyle(pressedChip).borderTopColor), chipSurf);
+        const invalidInput = document.querySelector('[data-a2ui-component-id="tf-tag"] input[aria-invalid="true"]');
+        const invalidSurf = kit.surface(invalidInput);
+        const invalidBorder = kit.over(kit.rgba(getComputedStyle(invalidInput).borderTopColor), invalidSurf);
+        const dtInput = document.querySelector('.dude-a2ui-datetime');
+        const dtSurf = kit.surface(dtInput.parentElement);
+        const dtBorder = kit.over(kit.rgba(getComputedStyle(dtInput).borderTopColor), dtSurf);
+        const sliderVal = document.querySelector('.dude-a2ui-slider-val');
+        const sliderBorder = kit.over(kit.rgba(getComputedStyle(sliderVal).borderTopColor), kit.surface(sliderVal.parentElement));
+        const sendBtn = [...panel.querySelectorAll('button[type="submit"]')].find(b => b.textContent.trim() === 'Send response');
+        const sendSurf = kit.surface(sendBtn);
+        const sendParentSurf = kit.surface(sendBtn.parentElement);
+        const sendText = kit.over(kit.rgba(getComputedStyle(sendBtn).color), sendSurf);
+        const errEl = document.querySelector('[data-a2ui-component-id="tf-tag"] .dude-a2ui-err');
+        const errText = kit.over(kit.rgba(getComputedStyle(errEl).color), kit.surface(errEl));
+        const degEl = document.querySelector('.dude-a2ui-degraded');
+        const degText = kit.over(kit.rgba(getComputedStyle(degEl).color), kit.surface(degEl));
+        const focusRing = kit.over(kit.token('dude-focus-ring'), sinputSurf);
+
+        const gradients = [];
+        const blurs = [];
+        const badShadows = [];
+        for (const el of panel.querySelectorAll('*')) {
+          if (!el.getClientRects().length) continue;
+          const cs = getComputedStyle(el);
+          if (/gradient\\(/i.test(cs.backgroundImage || '')) gradients.push(el.className || el.tagName);
+          if (cs.backdropFilter && cs.backdropFilter !== 'none') blurs.push(el.className || el.tagName);
+        }
+        for (const el of [sinput, ...sinput.querySelectorAll('*')]) {
+          if (!el.getClientRects().length) continue;
+          const sh = getComputedStyle(el).boxShadow;
+          if (sh && sh !== 'none') {
+            // Only blur-free 0px inset strokes (active chip / invalid input) are allowed inside .dude-sinput.
+            const blurFreeInset = /^rgba?\\([^)]+\\)\\s+0px\\s+0px\\s+0px\\s+\\d+px\\s+inset$/.test(sh)
+              || /^inset\\s+0px\\s+0px\\s+0px\\s+\\d+px\\s+rgba?\\([^)]+\\)$/.test(sh);
+            if (!blurFreeInset) badShadows.push({ cls: el.className || el.tagName, sh });
+          }
+        }
+        const optShadows = [...sinput.querySelectorAll('.dude-a2ui-opt')].filter(el => getComputedStyle(el).boxShadow !== 'none').length;
+        const bannedTags = sinput.querySelectorAll('img, video, audio, a[href]').length;
+        const emoji = /[\\u{1F300}-\\u{1FAFF}\\u{2600}-\\u{27BF}\\u2728]/u.test(panel.innerText);
+
+        const ratios = {
+          pressedChipBorderOnChip: Math.round(kit.ratio(chipBorder, chipSurf) * 100) / 100,
+          pressedChipBorderOnSinput: Math.round(kit.ratio(chipBorder, sinputSurf) * 100) / 100,
+          pressedChipHasInset: getComputedStyle(pressedChip).boxShadow.includes('inset'),
+          invalidBorderOnField: Math.round(kit.ratio(invalidBorder, invalidSurf) * 100) / 100,
+          invalidHasInset: getComputedStyle(invalidInput).boxShadow.includes('inset'),
+          dateBorder: Math.round(kit.ratio(dtBorder, dtSurf) * 100) / 100,
+          sliderBadgeBorder: Math.round(kit.ratio(sliderBorder, kit.surface(sliderVal.parentElement)) * 100) / 100,
+          sendBtnFill: Math.round(kit.ratio(sendSurf, sendParentSurf) * 100) / 100,
+          sendBtnText: Math.round(kit.ratio(sendText, sendSurf) * 100) / 100,
+          errorText: Math.round(kit.ratio(errText, kit.surface(errEl)) * 100) / 100,
+          degradedText: Math.round(kit.ratio(degText, kit.surface(degEl)) * 100) / 100,
+          focusRing: Math.round(kit.ratio(focusRing, sinputSurf) * 100) / 100,
+        };
+        kit.done();
+        return { sinputTextRuns, sinputTextFailures, ratios, gradients, blurs, badShadows, optShadows, sinputShadow: getComputedStyle(sinput).boxShadow, bannedTags, emoji };
+      })()`);
+
+      assert.ok(a2uiAudit.sinputTextRuns >= 12, `${entry.label}: full A2UI subtree text sweep measured >= 12 runs (got ${a2uiAudit.sinputTextRuns})`);
+      assert.deepEqual(a2uiAudit.sinputTextFailures, [], `${entry.label}: every text run inside .dude-sinput/.dude-sinote/submit meets WCAG 2.2 AA`);
+
+      assert.ok(a2uiAudit.ratios.pressedChipBorderOnChip >= 3.0, `${entry.label}: active chip border on chip >= 3.0 (${a2uiAudit.ratios.pressedChipBorderOnChip})`);
+      assert.ok(a2uiAudit.ratios.pressedChipBorderOnSinput >= 3.0, `${entry.label}: active chip border on surface >= 3.0 (${a2uiAudit.ratios.pressedChipBorderOnSinput})`);
+      assert.equal(a2uiAudit.ratios.pressedChipHasInset, true, `${entry.label}: active chip renders blur-free inset stroke`);
+      assert.ok(a2uiAudit.ratios.invalidBorderOnField >= 3.0, `${entry.label}: invalid input border >= 3.0 (${a2uiAudit.ratios.invalidBorderOnField})`);
+      assert.equal(a2uiAudit.ratios.invalidHasInset, true, `${entry.label}: invalid input renders blur-free inset stroke`);
+      assert.ok(a2uiAudit.ratios.dateBorder >= 3.0, `${entry.label}: DateTimeInput control border >= 3.0 (${a2uiAudit.ratios.dateBorder})`);
+      assert.ok(a2uiAudit.ratios.sliderBadgeBorder >= 3.0, `${entry.label}: Slider value border >= 3.0 (${a2uiAudit.ratios.sliderBadgeBorder})`);
+      assert.ok(a2uiAudit.ratios.sendBtnFill >= 3.0, `${entry.label}: Send response fill >= 3.0 (${a2uiAudit.ratios.sendBtnFill})`);
+      assert.ok(a2uiAudit.ratios.sendBtnText >= 4.5, `${entry.label}: Send response text >= 4.5 (${a2uiAudit.ratios.sendBtnText})`);
+      assert.ok(a2uiAudit.ratios.errorText >= 4.5, `${entry.label}: inline error text >= 4.5 (${a2uiAudit.ratios.errorText})`);
+      assert.ok(a2uiAudit.ratios.degradedText >= 4.5, `${entry.label}: degraded caption text >= 4.5 (${a2uiAudit.ratios.degradedText})`);
+      assert.ok(a2uiAudit.ratios.focusRing >= 3.0, `${entry.label}: focus indicator >= 3.0 (${a2uiAudit.ratios.focusRing})`);
+      assert.deepEqual(a2uiAudit.gradients, [], `${entry.label}: zero gradients`);
+      assert.deepEqual(a2uiAudit.blurs, [], `${entry.label}: zero backdrop-filter`);
+      assert.equal(a2uiAudit.sinputShadow, 'none', `${entry.label}: zero shadow on .dude-sinput`);
+      assert.equal(a2uiAudit.optShadows, 0, `${entry.label}: zero shadows on option rows`);
+      assert.deepEqual(a2uiAudit.badShadows, [], `${entry.label}: zero decorative shadows inside .dude-sinput`);
+      assert.equal(a2uiAudit.bannedTags, 0, `${entry.label}: zero img/video/audio/a[href] inside .dude-sinput`);
+      assert.equal(a2uiAudit.emoji, false, `${entry.label}: zero emoji/sparkles`);
+
+      if (entry.label === 'github-app-deficient') {
+        const defTokens = await t085TokenContrast(page);
+        for (const [name, value] of Object.entries({ ...defTokens.text, ...defTokens.onFill })) {
+          assert.ok(value >= 4.5, `deficient host token ${name} >= 4.5 (${value})`);
+        }
+        for (const [name, value] of Object.entries(defTokens.boundary)) {
+          assert.ok(value >= 3.0, `deficient host boundary ${name} >= 3.0 (${value})`);
+        }
+        assert.ok(defTokens.fill >= 3.0 && defTokens.innerFocus >= 3.0, `deficient host fill/focus (${JSON.stringify(defTokens)})`);
+        assert.notEqual(defTokens.colors['dude-fg-default'], '#8f8bab', 'deficient host fg replaced by contrast-safe fallback');
+        assert.notEqual(defTokens.colors['dude-border-control'], '#6f6b8f', 'deficient host control border replaced');
+        assert.notEqual(defTokens.colors['dude-focus-ring'], '#5a52a8', 'deficient host focus ring replaced');
+      }
+    }
+
+    // Restore Clearline Light before responsive checks.
+    await setAppThemeHost(page, 'none');
+    storeAppThemeChoice({ followAppTheme: false, theme: 'clearline', mode: 'light' });
+    await evaluate(page, `window.dispatchEvent(new Event('focus'))`);
+    await until(async () => (await t085Background(page)) === '#ffffff', 'restored Clearline light');
+    await settleAboutAnimations(page);
+
+    // -----------------------------------------------------------------------
+    // 3. Full responsive matrix on active A2UI request (VSC-003)
+    // -----------------------------------------------------------------------
+    await clickSettingsControl(page, `document.querySelector('.dude-sinote > summary')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-sinote')?.open)`), 'opened optional note disclosure for responsive audit');
+
+    const viewports = [
+      ['1440x900', 1440, 900, 1],
+      ['768x900', 768, 900, 1],
+      ['360x900', 360, 900, 1],
+      ['180x450', 180, 450, 1],
+      ['200% zoom (720x450 dpr 2)', 720, 450, 2],
+    ];
+
+    const checkResponsiveState = async (stageLabel, { expectSinput, expectSent }) => {
+      for (const [vpLabel, width, height, dpr] of viewports) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dpr, mobile: false });
+        await settleBrowserWork(page);
+        const check = await evaluate(page, `(() => {
+          const doc = document.documentElement;
+          const overflow = doc.scrollWidth - doc.clientWidth;
+          const panel = document.querySelector('#dude-panel-needs');
+          const sinput = panel?.querySelector('.dude-sinput');
+          const sent = panel?.querySelector('.dude-rq-sent');
+          const clipped = [];
+          const checkContainerLabels = (container, selector) => {
+            if (!container) return;
+            const cRect = container.getBoundingClientRect();
+            for (const el of container.querySelectorAll(selector)) {
+              if (!el.getClientRects().length || el.closest('[hidden], [aria-hidden="true"]')) continue;
+              const cs = getComputedStyle(el);
+              if (cs.visibility !== 'visible') continue;
+              const r = el.getBoundingClientRect();
+              if (r.width <= 1 || r.height <= 1) continue;
+              const hidesOverflow = cs.overflowX === 'hidden' || cs.overflowX === 'clip';
+              if (hidesOverflow && el.scrollWidth > el.clientWidth + 1) {
+                clipped.push({ reason: 'scrollWidth', text: el.textContent.trim().slice(0, 40), sw: el.scrollWidth, cw: el.clientWidth });
+              }
+              if (r.right > cRect.right + 1.5 || r.right > window.innerWidth + 1.5) {
+                clipped.push({ reason: 'rightEdge', text: el.textContent.trim().slice(0, 40), right: Math.round(r.right), limit: Math.round(Math.min(cRect.right, window.innerWidth)) });
+              }
+            }
+          };
+          checkContainerLabels(sinput, 'h2, h3, h4, h5, label, legend, .dude-a2ui-chip, .dude-a2ui-err, .dude-a2ui-degraded, .dude-a2ui-tab-trigger, .dude-a2ui-slider-val, .dude-a2ui-caption, .dude-a2ui-opt-body');
+          checkContainerLabels(sent, 'h2, dt, dd');
+
+          const targetScopes = [
+            sinput,
+            panel?.querySelector('.dude-sinote'),
+            ...([...panel.querySelectorAll('form > div')].filter(d => d.querySelector('button[type="submit"]'))),
+            panel?.querySelector('[aria-label="Message actions"]'),
+          ].filter(Boolean);
+          const smallTargets = [];
+          const seen = new Set();
+          let measuredTargets = 0;
+          for (const scope of targetScopes) {
+            for (const el of scope.querySelectorAll('button, summary, input:not([type="hidden"]), textarea, select, [role="tab"], [role="combobox"], [role="radio"], [role="checkbox"]')) {
+              if (seen.has(el)) continue;
+              seen.add(el);
+              if (!el.getClientRects().length || el.matches('[aria-hidden="true"]') || el.closest('[hidden], [aria-hidden="true"]')) continue;
+              const r = el.getBoundingClientRect();
+              if (r.width <= 1 && r.height <= 1) continue;
+              measuredTargets += 1;
+              if (r.width < 24 || r.height < 24) {
+                smallTargets.push({ tag: el.tagName, role: el.getAttribute('role'), text: el.textContent.trim().slice(0, 32), w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 });
+              }
+            }
+          }
+          return { overflow, hasSinput: Boolean(sinput), hasSent: Boolean(sent), clipped, measuredTargets, smallTargets };
+        })()`);
+        assert.ok(check.overflow <= 0, `${stageLabel} @ ${vpLabel}: zero horizontal overflow (got ${check.overflow})`);
+        if (expectSinput) assert.equal(check.hasSinput, true, `${stageLabel} @ ${vpLabel}: .dude-sinput visible`);
+        if (expectSent) assert.equal(check.hasSent, true, `${stageLabel} @ ${vpLabel}: .dude-rq-sent visible`);
+        assert.ok(check.measuredTargets >= 10, `${stageLabel} @ ${vpLabel}: measured >= 10 interactive controls (got ${check.measuredTargets})`);
+        assert.deepEqual(check.clipped, [], `${stageLabel} @ ${vpLabel}: zero clipped labels`);
+        assert.deepEqual(check.smallTargets, [], `${stageLabel} @ ${vpLabel}: all visible interactive targets >= 24x24px`);
+      }
+      await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      await settleBrowserWork(page);
+    };
+
+    await checkResponsiveState('active A2UI scope_choice', { expectSinput: true, expectSent: false });
+
+    // -----------------------------------------------------------------------
+    // 4. @media (forced-colors: active) on active A2UI request + disabled primary button (VSC-002)
+    // -----------------------------------------------------------------------
+    await page.send('Emulation.setEmulatedMedia', {
+      media: '',
+      features: [
+        { name: 'prefers-color-scheme', value: 'dark' },
+        { name: 'forced-colors', value: 'active' },
+      ],
+    });
+    await settleBrowserWork(page);
+
+    const activeForced = await evaluate(page, `(() => {
+      const pressedChip = document.querySelector('[data-chip-value="contrast"]');
+      const disabledChip = document.querySelector('[data-chip-value="forced"]');
+      const checkedOpt = document.querySelector('.dude-a2ui-opt[data-checked]');
+      const checkedRadio = checkedOpt?.querySelector('[role="radio"]');
+      const err = document.querySelector('[data-a2ui-component-id="tf-tag"] .dude-a2ui-err');
+      const invalidIn = document.querySelector('[data-a2ui-component-id="tf-tag"] input');
+      const degraded = document.querySelector('.dude-a2ui-degraded');
+      const primaryBtn = [...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response');
+      const pChipCs = getComputedStyle(pressedChip);
+      const dChipCs = getComputedStyle(disabledChip);
+      const optCs = getComputedStyle(checkedOpt);
+      const degCs = getComputedStyle(degraded);
+      const btnCs = getComputedStyle(primaryBtn);
+      return {
+        matches: window.matchMedia('(forced-colors: active)').matches,
+        pressedChip: {
+          ariaPressed: pressedChip.getAttribute('aria-pressed'),
+          hasCheckSvg: Boolean(pressedChip.querySelector('.dude-a2ui-chip-mark svg')),
+          forcedColorAdjust: pChipCs.forcedColorAdjust,
+          borderStyle: pChipCs.borderTopStyle,
+          boxShadow: pChipCs.boxShadow,
+          bg: pChipCs.backgroundColor,
+          color: pChipCs.color,
+        },
+        disabledChip: {
+          disabled: Boolean(disabledChip.disabled),
+          ariaPressed: disabledChip.getAttribute('aria-pressed'),
+          hasCheckSvg: Boolean(disabledChip.querySelector('.dude-a2ui-chip-mark svg')),
+          borderStyle: dChipCs.borderTopStyle,
+          bg: dChipCs.backgroundColor,
+          color: dChipCs.color,
+        },
+        checkedOpt: {
+          ariaChecked: checkedRadio?.getAttribute('aria-checked'),
+          outlineStyle: optCs.outlineStyle,
+          outlineWidth: optCs.outlineWidth,
+        },
+        inlineError: {
+          role: err?.getAttribute('role'),
+          text: err?.textContent?.trim(),
+          hasIcon: Boolean(err?.querySelector('.dude-a2ui-err-icon')),
+          ariaInvalid: invalidIn?.getAttribute('aria-invalid'),
+        },
+        degraded: {
+          role: degraded?.getAttribute('role'),
+          borderStyle: degCs.borderTopStyle,
+          hasIcon: Boolean(degraded?.querySelector('.dude-a2ui-degraded-icon')),
+          hasText: Boolean(degraded?.textContent?.trim()),
+        },
+        enabledPrimary: {
+          disabled: Boolean(primaryBtn.disabled),
+          forcedColorAdjust: btnCs.forcedColorAdjust,
+          borderStyle: btnCs.borderTopStyle,
+          bg: btnCs.backgroundColor,
+          color: btnCs.color,
+        },
+      };
+    })()`);
+
+    assert.equal(activeForced.matches, true, 'forced-colors: active emulated cleanly');
+    assert.equal(activeForced.pressedChip.ariaPressed, 'true');
+    assert.equal(activeForced.pressedChip.hasCheckSvg, true, 'pressed chip shows checkmark glyph (not color alone)');
+    assert.equal(activeForced.pressedChip.forcedColorAdjust, 'none');
+    assert.equal(activeForced.pressedChip.borderStyle, 'solid');
+    assert.equal(activeForced.pressedChip.boxShadow, 'none');
+    assert.equal(activeForced.disabledChip.disabled, true);
+    assert.equal(activeForced.disabledChip.ariaPressed, 'false');
+    assert.equal(activeForced.disabledChip.hasCheckSvg, false, 'unpressed/disabled chip omits checkmark glyph');
+    assert.equal(activeForced.disabledChip.borderStyle, 'dashed', 'disabled chip uses dashed border in forced-colors');
+    assert.notEqual(activeForced.pressedChip.bg, activeForced.disabledChip.bg, 'pressed chip background distinct from disabled chip in forced-colors');
+    assert.equal(activeForced.checkedOpt.ariaChecked, 'true');
+    assert.equal(activeForced.checkedOpt.outlineStyle, 'solid', 'checked option draws solid outline in forced-colors');
+    assert.equal(activeForced.checkedOpt.outlineWidth, '2px');
+    assert.equal(activeForced.inlineError.role, 'alert');
+    assert.match(activeForced.inlineError.text ?? '', /Audit tag is required\./);
+    assert.equal(activeForced.inlineError.hasIcon, true, 'inline error includes alert icon (not color alone)');
+    assert.equal(activeForced.inlineError.ariaInvalid, 'true');
+    assert.equal(activeForced.degraded.role, 'note');
+    assert.equal(activeForced.degraded.borderStyle, 'dashed');
+    assert.equal(activeForced.degraded.hasIcon, true);
+    assert.equal(activeForced.degraded.hasText, true);
+    assert.equal(activeForced.enabledPrimary.disabled, false);
+    assert.equal(activeForced.enabledPrimary.forcedColorAdjust, 'none');
+    assert.equal(activeForced.enabledPrimary.borderStyle, 'solid');
+
+    // Clear forced-colors, enter valid Audit tag, submit scope_choice cleanly, and inspect Inbox > History.
+    await page.send('Emulation.setEmulatedMedia', {
+      media: '',
+      features: [
+        { name: 'prefers-color-scheme', value: 'light' },
+        { name: 'forced-colors', value: 'none' },
+      ],
+    });
+    await settleBrowserWork(page);
+
+    await setInputValue('[data-a2ui-component-id="tf-tag"] input', 'audit-098');
+    await until(() => evaluate(page, `!document.querySelector('[data-a2ui-component-id="tf-tag"] .dude-a2ui-err')`), 'audit tag error cleared');
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response')`);
+    const scopeResult = JSON.parse((await toolPromises.get('t098-t003-scope')).textResultForLlm);
+    assert.equal(scopeResult.response.action, 'a2ui_submit');
+    assert.deepEqual(scopeResult.response.dataModel, {
+      mode: 'full',
+      checks: ['contrast', 'reflow'],
+      tag: 'audit-098',
+      limit: 40,
+      due: '2026-12-24',
+      extra: false,
+    });
+    await acknowledge(scopeResult.receipt, 'applied', 'Multi-theme audit approved.');
+    await until(() => evaluate(page, `document.querySelector('.dude-rq-sent')?.innerText?.includes('audit-098') && document.querySelector('#dude-panel-needs')?.innerText?.includes('Multi-theme audit approved.')`), 'scope_choice settled receipt visible');
+
+    // Verify all 4 settled classes appear in Inbox > History.
+    await backToInbox();
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Inbox filters"] [role="tab"]')].find(t => t.textContent.startsWith('History'))`);
+    await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 4`), 'all 4 settled requests listed in Inbox > History');
+    const historyPrompts = await evaluate(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].map(el => el.textContent)`);
+    for (const expectedPrompt of [
+      'Configure workspace onboarding defaults',
+      'Confirm artifact retention policy',
+      'Inspect embedded host contrast and reflow',
+      'Approve multi-theme structured input surface',
+    ]) {
+      assert.ok(historyPrompts.some(text => text.includes(expectedPrompt)), `Inbox > History lists "${expectedPrompt}"`);
+    }
+
+    // Verify onboarding and manual_observation settled You sent <dl> receipts inside Inbox > History too.
+    await openInboxItem('Configure workspace onboarding defaults');
+    const onboardingHistSent = await evaluate(page, `([...document.querySelectorAll('.dude-rq-sent .dude-kv dt')].map((dt, i) => [dt.textContent, document.querySelectorAll('.dude-rq-sent .dude-kv dd')[i]?.textContent]))`);
+    assert.deepEqual(onboardingHistSent, [
+      ['Workspace tier', 'Starter workspace'],
+      ['Reviewer count', '3 reviewers'],
+      ['Workspace code', 'team-098'],
+      ['Task capacity', '120'],
+      ['Alert email (optional)', 'ops@example.test'],
+    ], 'onboarding settled You sent receipt renders cleanly in Inbox > History');
+    await backToInbox();
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Inbox filters"] [role="tab"]')].find(t => t.textContent.startsWith('History'))`);
+    await openInboxItem('Inspect embedded host contrast and reflow');
+    const manualHistSent = await evaluate(page, `([...document.querySelectorAll('.dude-rq-sent .dude-kv dt')].map((dt, i) => [dt.textContent, document.querySelectorAll('.dude-rq-sent .dude-kv dd')[i]?.textContent]))`);
+    assert.deepEqual(manualHistSent, [
+      ['Observation result', 'Contrast and reflow verified'],
+    ], 'manual_observation settled You sent receipt renders cleanly in Inbox > History');
+    await backToInbox();
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Inbox filters"] [role="tab"]')].find(t => t.textContent.startsWith('History'))`);
+
+    // Open settled scope_choice in History -> compare disabled primary button under forced-colors: active vs enabled primary button!
+    await openInboxItem('Approve multi-theme structured input surface');
+    await page.send('Emulation.setEmulatedMedia', {
+      media: '',
+      features: [
+        { name: 'prefers-color-scheme', value: 'dark' },
+        { name: 'forced-colors', value: 'active' },
+      ],
+    });
+    await settleBrowserWork(page);
+    const disabledForced = await evaluate(page, `(() => {
+      const btn = [...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response');
+      const cs = getComputedStyle(btn);
+      return {
+        matches: window.matchMedia('(forced-colors: active)').matches,
+        disabled: Boolean(btn.disabled),
+        forcedColorAdjust: cs.forcedColorAdjust,
+        borderStyle: cs.borderTopStyle,
+        bg: cs.backgroundColor,
+        color: cs.color,
+      };
+    })()`);
+    assert.equal(disabledForced.matches, true);
+    assert.equal(disabledForced.disabled, true, 'settled History view disables primary Send response button');
+    assert.equal(disabledForced.forcedColorAdjust, 'none');
+    assert.equal(disabledForced.borderStyle, 'dashed', 'disabled primary button uses dashed border in forced-colors');
+    assert.notEqual(disabledForced.bg, activeForced.enabledPrimary.bg, 'disabled primary bg differs from enabled primary bg in forced-colors');
+    assert.notEqual(disabledForced.color, activeForced.enabledPrimary.color, 'disabled primary color differs from enabled primary color in forced-colors');
+
+    await page.send('Emulation.setEmulatedMedia', {
+      media: '',
+      features: [
+        { name: 'prefers-color-scheme', value: 'light' },
+        { name: 'forced-colors', value: 'none' },
+      ],
+    });
+    await settleBrowserWork(page);
+    assert.equal(await evaluate(page, `window.matchMedia('(forced-colors: active)').matches`), false, 'forced-colors emulation cleanly restored');
+
+    // Responsive matrix on settled You sent Inbox > History detail view (VSC-003).
+    await checkResponsiveState('settled You sent History detail', { expectSinput: true, expectSent: true });
+
+    // Responsive matrix on Inbox > History list view as well.
+    await backToInbox();
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Inbox filters"] [role="tab"]')].find(t => t.textContent.startsWith('History'))`);
+    await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 4`), 'returned to History list');
+    for (const [vpLabel, width, height, dpr] of viewports) {
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dpr, mobile: false });
+      await settleBrowserWork(page);
+      const overflow = await evaluate(page, `document.documentElement.scrollWidth - document.documentElement.clientWidth`);
+      assert.ok(overflow <= 0, `Inbox > History list @ ${vpLabel}: zero horizontal overflow (got ${overflow})`);
+    }
+
+    assert.deepEqual(externalRequests, [], 'zero external network requests across full T003 acceptance test');
+  } finally {
+    storeAppThemeChoice(null);
+    for (const c of controllers) c.abort();
+    await Promise.allSettled([...toolPromises.values()]);
     if (driver) await cleanupBrowserDriver(driver);
     if (instance) await closeInstance(id);
     provider.dispose();

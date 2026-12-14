@@ -540,6 +540,7 @@ test('T011 published Canvas runtime is byte-identical to source while frontend a
   // Arrange
   const runtime = [
     'extension.mjs',
+    'lib/a2ui.mjs',
     'lib/canvas-server.mjs',
     'lib/projection.mjs',
     'lib/needs-you.mjs',
@@ -561,9 +562,10 @@ test('T011 published Canvas runtime is byte-identical to source while frontend a
   }
   assert.equal(
     sha256(fs.readFileSync(path.join(repoRoot, 'src/extensions/dude/ui/assets/app.js'))),
-    '1d25d3db27dc63614bbffd1005e366a5f434832ed4acab2689993e6a1c5f0d8e',
+    'ec13f70a034d39fc561b803167650825c9d43a9e4e55a39b86225c8dbb3c5027',
   );
   assert.equal(has(repoRoot, '.github/extensions/dude/frontend'), false);
+  assert.equal(has(repoRoot, '.github/extensions/dude/a2ui.test.mjs'), false);
   assert.equal(has(repoRoot, '.github/extensions/dude/needs-you.test.mjs'), false);
   assert.equal(has(repoRoot, '.github/extensions/dude/work-index.test.mjs'), false);
 });

@@ -1,8 +1,8 @@
 ---
 title: Inbox Structured Input (A2UI)
 slug: canvas-inbox-a2ui-input
-status: draft
-spec_path:
+status: defined
+spec_path: .dude/specs/098-canvas-inbox-a2ui-input/spec.md
 depends-on: dude-canvas-redesign
 work_intent: create
 work_domain: code
@@ -28,6 +28,10 @@ At 2026-12-13T23:00:54Z (`2026-12-13T18:00:54-05:00`), refreshing this brainstor
 
 > keep the approved mockup (`dude-canvas-r5-rev8.html`) as reference, any unapproved deviation will be noted and reviewd and probably reworked
 
+At 2026-12-14T02:37:17Z (`2026-12-13T21:37:17-05:00`), refreshing this brainstorm, the user wrote:
+
+> creare a reusable api/layer of abstraction / sort of sdk or framework that can be extendted / re-used for use in Dude
+
 ## Open Questions
 
 For definition; no answer is needed to capture this idea.
@@ -40,6 +44,8 @@ For definition; no answer is needed to capture this idea.
    Answer: Submit the typed A2UI `dataModel` plus any verbatim optional free-text note bound to `requestHandle`, `revision`, and `surfaceId`. Validate every submitted value server-side in `needs-you.mjs` against the admitted surface and derive human-readable `summary` label/value rows on the server (never trusting client-built summaries). Allow note-only replies on `fact` requests (matching `rev8`), preserve all A2UI and note drafts in tab state on `source_changed`, keep existing one-shot delivery and delivery-uncertain guards unchanged, and freeze `summary` onto receipts to render `rev8`'s `You sent` `<dl class="kv">` in `Inbox > History`.
 4. Should Canvas bundle a pinned A2UI package or implement a narrow schema-validated subset rendered with Clearline and GitHub-app theme tokens?
    Answer: Implement an owned, protocol-faithful A2UI v1.0 validator (`lib/a2ui.mjs`) and React renderer (`frontend/a2ui-surface.jsx`) mapped directly onto Canvas's owned shadcn/ui `@base-ui/react` primitives and Clearline/Dude/Strata/GitHub-app CSS variables, verified against upstream A2UI v1.0 schema/conformance fixtures—rather than bundling `@a2ui/react` (whose `markdown-it` + `zod` dependency closure exceeds the remaining `36,331` B gzip headroom, duplicates `markdown.jsx`, introduces `Apache-2.0`, and currently lacks a standalone `v1_0` export).
+5. Should 098 keep this reusable A2UI layer as a clean internal Dude Canvas module/SDK boundary (surface-agnostic protocol validator, extensible component/function registry, and `<A2uiSurface>` host, with Inbox as its first production consumer—avoiding speculative unused plugin loaders or standalone npm packaging), or should 098 also expose a pack-facing extension API ahead of `103-pack-mini-app-contract`?
+   Answer: Keep 098's reusable A2UI layer all internal—a clean internal Dude Canvas module/SDK boundary (surface-agnostic protocol/validation core, extensible component/function catalog registry, and `<A2uiSurface>` React host) with Inbox as its first production consumer—avoiding speculative unused plugin loaders or standalone npm packaging, and leaving pack-facing isolation, manifest, and bridge contracts to 103-pack-mini-app-contract.
 
 ## Assumptions
 
@@ -67,9 +73,17 @@ Split from `.dude/ideas/089-dude-canvas-redesign.md` (`Features to split out fro
 - **Preserved Round 5 artifacts:** Reference mockup `.dude/specs/089-dude-canvas-redesign/design/variants/round-5-revisions/dude-canvas-r5-rev8.html` (`371c3857958fdbccdc543b9c53d1695023f082ff606eee17c5f7abbeb5574354`), initial `rev2` snapshot `dude-canvas-r5-rev2.html` (`dd65e2168765feb0db86508ba0f4400f006146f5976e42ff7a44c14141cd3d55`), prototype source `.dude/specs/089-dude-canvas-redesign/design/source/src/r5-inbox.js`, and screenshots `.dude/specs/089-dude-canvas-redesign/design/screenshots/rev2/r5-inbox-a2ui-1440.png` and `rev4/r5v4-inbox-clean-1440.png`.
 - **Existing request/reply baseline:** `src/extensions/dude/lib/needs-you.mjs`, `src/extensions/dude/frontend/needs-you.jsx`, and `.dude/ideas/057-dude-canvas-needs-you.md` (keep existing acknowledgment, operation-specific consent, stale-context, and delivery-uncertain safeguards).
 
+### Reusable Dude A2UI Layer / Internal SDK Direction
+
+- **Architectural boundary (user directive, 2026-12-14):** Separate the A2UI v1.0 engine cleanly from Inbox (`needs-you.mjs` / `needs-you.jsx`) into reusable, surface-agnostic Dude modules:
+  1. **Protocol & validation core:** Surface/message envelope validation, catalog/component schema checks, data-model state and binding, 13 standard client-side validation/formatting/boolean functions, deterministic server-side `summary` builder, and chat text-fallback formatter.
+  2. **Extensible renderer & catalog registry:** Owned shadcn/ui `@base-ui/react` component adapters mapped by catalog component name and compliant with Clearline/Dude/Strata/GitHub-app theme tokens, plus an `<A2uiSurface>` React host accepting an external surface payload, controlled/draft data model, action callback, and optional catalog extensions or overrides.
+  3. **Thin Inbox adapter:** `needs-you.mjs` and `needs-you.jsx` act as the first concrete production consumer binding `dude_needs_you` classes, stale-context revision guards, and `rev8`'s `.sinput` layout without leaking Inbox-specific transport or receipt logic into the A2UI core.
+- **Future reuse candidates & YAGNI guardrail:** Future Dude reuse candidates include `099` Rich New Work intake, `102` Interactive Canvas Workflows, `103`/`104` Pack Mini-Apps, and `109` Peers A2A UI. Under Dude's YAGNI guardrail (`.dude/memory/guardrails.md` and Shared Rule 14), `098` builds clean extensible seams actively exercised by Inbox—without adding speculative dead plugin loaders or uncalled pack hooks until their consumer features ship.
+
 ### Definition Readiness
 
-- **Open questions confirmed (`2026-12-13T23:21:15Z`):** The user confirmed answers for all four open questions, so this draft is ready for explicit `define canvas-inbox-a2ui-input`. Definition starts with the mandatory in-scope `098` UI mockup approval gate (`design_status: approved`), preserving `rev8`'s Inbox structured-input layout plus the additive A2UI controls (`chips`, `Slider`, `DateTimeInput`, `Tabs`, `Modal`) before any UI edits.
+- **Definition status:** Defined at `.dude/specs/098-canvas-inbox-a2ui-input/spec.md` (`design_status: approved`). All five open questions are confirmed, and the canonical Phase 1 UI mockup at `.dude/specs/098-canvas-inbox-a2ui-input/design/inbox-a2ui-input.html` (`174,137` B, `sha256:2b5ba0e0c212da7701af04a600bf51b257f7d422249aae108528fd63244708e1`, preserving `rev8`'s Inbox structured-input layout plus the additive A2UI controls `chips`, `Slider`, `DateTimeInput`, `Tabs`, and `Modal` with six disclosed deviations) has passed independent verification, independent review, and explicit user approval; ready for implementation.
 <!-- dude:managed:end -->
 
 ## Coordinator Log
@@ -77,3 +91,16 @@ Split from `.dude/ideas/089-dude-canvas-redesign.md` (`Features to split out fro
 - 2026-12-11T13:50:23Z - brainstorm: Captured first draft split out from .dude/ideas/089-dude-canvas-redesign.md per user confirmation.
 - 2026-12-13T23:01:05Z - brainstorm: Refreshed .dude/ideas/098-canvas-inbox-a2ui-input.md with user's dude-canvas-r5-rev8.html visual-reference constraint.
 - 2026-12-13T23:21:28Z - brainstorm: Recorded user-confirmed answers for Q1-Q4 in .dude/ideas/098-canvas-inbox-a2ui-input.md.
+- 2026-12-14T02:37:44Z - brainstorm: Refreshed .dude/ideas/098-canvas-inbox-a2ui-input.md with user's reusable Dude A2UI abstraction/SDK direction and Q5.
+- 2026-12-14T02:42:08Z - brainstorm: Recorded user-confirmed answer for Q5 (all-internal Dude A2UI module/SDK boundary) in .dude/ideas/098-canvas-inbox-a2ui-input.md.
+- 2026-12-14T02:45:05Z - define: Published first definition package at .dude/specs/098-canvas-inbox-a2ui-input/spec.md (design_status: exploring).
+- 2026-12-14T04:37:49Z - design: Settled canonical Phase 1 preview .dude/specs/098-canvas-inbox-a2ui-input/design/inbox-a2ui-input.html (174,137 B, sha256:2b5ba0e0c212da7701af04a600bf51b257f7d422249aae108528fd63244708e1) to design_status: proposed after independent Tester (190/190 pass) and Reviewer (APPROVE) verification.
+- 2026-12-14T12:57:33Z - define: Re-defined .dude/specs/098-canvas-inbox-a2ui-input/ (spec.md FR-007/SC-002, plan.md Section 3, tasks.md T001@9801a2c4 changed; T002@9802b3d5 and T003@9803c4e6 kept; 0 dropped/new) per user Option 2 selection to flatten NEEDS_YOU_PARAMETERS into plain object schemas free of oneOf/anyOf/not combinators while keeping provider runtime validators authoritative.
+- 2026-12-14T12:57:33Z - design: Recorded explicit user approval ("By the way, I approve the mockup") for canonical preview .dude/specs/098-canvas-inbox-a2ui-input/design/inbox-a2ui-input.html (174,137 B, sha256:2b5ba0e0c212da7701af04a600bf51b257f7d422249aae108528fd63244708e1) with six disclosed rev8 deviations (design_status: approved); unblocking autonomous Lightweight Work for T001-T003.
+- 2026-12-14T13:00:18Z - work: Claimed T001@9801a2c4 for the user-authorized autonomous Work invocation; implementation has not started.
+- 2026-12-14T15:52:59Z - close: Closed T001@9801a2c4 ([x]) after independent Tester (7/7 checks passed: a2ui 14/14, needs-you 259/259, canvas-server 284/284 + 13 Darwin skips, build-dev 32/32, build-release 26/26, parity, dude-lint 0 failures) and independent Code Reviewer APPROVE; runner settled cleanly (acceptedRevision 8, ownership absent).
+- 2026-12-14T15:53:34Z - work: Claimed T002@9802b3d5 for the user-authorized autonomous Work invocation; implementation has not started.
+- 2026-12-14T17:13:35Z - close: Closed T002@9802b3d5 ([x], design close classification: Matches approved spec) after independent Tester (7/7 checks passed: asset parity, build.test 36/36, build-dev 32/32, build-release 26/26, Chromium browser.test 134/134 across 4 sequential shards, gzip 347,790 B / 358,400 B ceiling, dude-lint 0 failures) and independent Code Reviewer APPROVE; runner settled cleanly (acceptedRevision 4, ownership absent).
+- 2026-12-14T17:14:05Z - work: Claimed T003@9803c4e6 for the user-authorized autonomous Work invocation; implementation has not started.
+- 2026-12-14T19:58:59Z - close: Closed T003@9803c4e6 ([x]) after independent Tester (8/8 checks passed: 6-file parity, a2ui/needs-you 273/273, canvas-server 284/284 + 13 Darwin skips, build/build-dev/current-format-contract 316/316, build-release 26/26, Chromium browser.test 135/135 across 6 sequential shards, Chromium t011-browser 31/31, dude-lint 0 failures) and independent Reviewer APPROVE; runner settled cleanly (acceptedRevision 6, ownership absent).
+- 2026-12-14T19:58:59Z - close: Completed Feature 098-canvas-inbox-a2ui-input via explicit Ship (all 3 canonical tasks T001@9801a2c4, T002@9802b3d5, T003@9803c4e6 [x]; no ready task; advisory Ship completion retrospective recorded in .dude/specs/098-canvas-inbox-a2ui-input/retrospective.md).

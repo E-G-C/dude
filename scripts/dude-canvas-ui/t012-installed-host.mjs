@@ -278,8 +278,8 @@ const DEVELOPMENT_ABOUT = Object.freeze({
   rows: installedAboutRows('Development (main), based on v1.3.0', 'Development (main)'),
   footer: 'About · Development (main), based on v1.3.0',
 });
-const SOURCE_CSS_SHA256 = '8450ff3ece03717257c656d5eecb263a40ff39d5b5c82907261ffe59a11b7c80';
-const SOURCE_APP_SHA256 = '1d25d3db27dc63614bbffd1005e366a5f434832ed4acab2689993e6a1c5f0d8e';
+const SOURCE_CSS_SHA256 = 'bbc42506d542a7088922832564afa0afb779c38fe76ca8f0cf44d89d06797279';
+const SOURCE_APP_SHA256 = 'ec13f70a034d39fc561b803167650825c9d43a9e4e55a39b86225c8dbb3c5027';
 const TASKS_PATH = path.posix.join(path.posix.dirname(SPEC_PATH), 'tasks.md');
 const DONE_IDEA_PATH = '.dude/ideas/052-dude-canvas-ui.md';
 const DONE_SPEC_PATH = '.dude/specs/052-dude-canvas-ui/spec.md';
@@ -5475,6 +5475,7 @@ async function servedIdentity(canvasUrl) {
 function installedParity(root) {
   const runtime = [
     'extension.mjs',
+    'lib/a2ui.mjs',
     'lib/about.mjs',
     'lib/canvas-server.mjs',
     'lib/canvas-preferences.mjs',
@@ -5543,6 +5544,7 @@ function installedParity(root) {
   }
   const forbidden = [
     '.github/extensions/dude/frontend',
+    '.github/extensions/dude/a2ui.test.mjs',
     '.github/extensions/dude/needs-you.test.mjs',
     '.github/extensions/dude/review.test.mjs',
     '.github/extensions/dude/node_modules',
