@@ -217,11 +217,17 @@ async function bounded(promise, timeout = 2_000) {
  *   sessionId?:string,
  *   pendingItems?:()=>unknown|Promise<unknown>,
  *   send?:(input:{prompt:string,mode:string})=>unknown|Promise<unknown>,
+ *   metadata?:{
+ *     activity?:()=>unknown|Promise<unknown>,
+ *     isProcessing?:()=>unknown|Promise<unknown>,
+ *   },
  * }} [options]
  */
 function createSessionFixture(options = {}) {
   const calls = {
     queue: 0,
+    activity: 0,
+    isProcessing: 0,
     sends: /** @type {Array<{prompt:string,mode:string}>} */ ([]),
   };
   const state = {
@@ -231,7 +237,23 @@ function createSessionFixture(options = {}) {
       inFlightSteeringCount: 0,
     })),
     send: options.send ?? (async () => `message-${calls.sends.length}`),
+    activity: options.metadata?.activity ?? null,
+    isProcessing: options.metadata?.isProcessing ?? null,
   };
+  const metadata = options.metadata ? {
+    ...(options.metadata.activity ? {
+      activity: async () => {
+        calls.activity += 1;
+        return state.activity?.();
+      },
+    } : {}),
+    ...(options.metadata.isProcessing ? {
+      isProcessing: async () => {
+        calls.isProcessing += 1;
+        return state.isProcessing?.();
+      },
+    } : {}),
+  } : undefined;
   const session = {
     sessionId: options.sessionId ?? `session-${++fixtureSequence}`,
     rpc: {
@@ -241,6 +263,7 @@ function createSessionFixture(options = {}) {
           return state.pendingItems();
         },
       },
+      ...(metadata ? { metadata } : {}),
     },
     send: async (input) => {
       calls.sends.push(input);
@@ -6727,5 +6750,706 @@ test('089 T004 lifecycle send resolving with messageId transitions from sending 
       fs.rmSync(root, { recursive: true, force: true });
     }
   }
+});
+
+test('idle probe discovers an already-idle session on bindSession and refresh without waiting for session.idle', async (t) => {
+  await t.test('deduplicates bindSession and refresh probes, publishes SSE update, and allows lifecycle action', async () => {
+    const root = temporaryRoot();
+    const draftPath = createDraft(root, '030', 'already-idle-lifecycle');
+    const activityGate = deferred();
+    const sessionFixture = createSessionFixture({
+      metadata: {
+        activity: () => activityGate.promise,
+        isProcessing: () => ({ processing: false }),
+      },
+    });
+    const provider = createNeedsYou({ root });
+    const hints = /** @type {string[]} */ ([]);
+    const unsubscribe = provider.subscribe((hint) => hints.push(hint));
+    sessionFixture.state.send = async ({ prompt }) => {
+      const messageId = `probe-lifecycle-${sessionFixture.calls.sends.length}`;
+      provider.onEvent(/** @type {any} */ ({
+        id: `evt-${messageId}`,
+        type: 'user.message',
+        data: { content: prompt, messageId, delivery: 'idle' },
+      }));
+      return messageId;
+    };
+    try {
+      provider.bindSession(/** @type {any} */ (sessionFixture.session));
+      assert.equal(provider.read().capture.idle, false, 'not idle until probe resolves');
+      assert.equal(sessionFixture.calls.activity, 1, 'bindSession starts one probe');
+      assert.equal(sessionFixture.calls.isProcessing, 1);
+      assert.equal(sessionFixture.calls.queue, 1);
+
+      // Concurrent refresh shares the same in-flight probe instead of issuing duplicate RPCs.
+      const refreshPromise = provider.refresh();
+      assert.equal(sessionFixture.calls.activity, 1, 'refresh deduplicates with bindSession probe');
+      assert.equal(sessionFixture.calls.isProcessing, 1);
+      assert.equal(sessionFixture.calls.queue, 1);
+
+      const hintsBefore = hints.length;
+      activityGate.resolve({ hasActiveWork: false, abortable: false });
+      const refreshed = await bounded(refreshPromise);
+      assert.equal(refreshed.capture.idle, true);
+      assert.equal(refreshed.coverage.state, 'current');
+      assert.ok(hints.length > hintsBefore, 'probe completion publishes a needs-you update');
+      assert.equal(hints.at(-1), 'needs-you');
+
+      // A subsequent refresh when already idle does not re-probe.
+      const secondRefresh = await provider.refresh();
+      assert.equal(secondRefresh.capture.idle, true);
+      assert.equal(sessionFixture.calls.activity, 1);
+
+      // Lifecycle action succeeds without any prior session.idle event.
+      const res = await provider.requestLifecycleAction({
+        action: 'define',
+        target: { kind: 'idea', ideaPath: draftPath },
+      });
+      assert.equal(res.status, 'sent');
+      assert.equal(res.applied, false);
+      assert.equal(sessionFixture.calls.sends.length, 1);
+    } finally {
+      unsubscribe();
+      provider.dispose();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test('enables issueCaptureReceipt and captureIdea without a prior session.idle event', async () => {
+    const root = temporaryRoot();
+    const fixture = createProviderFixture(root, {
+      session: {
+        metadata: {
+          activity: () => ({ hasActiveWork: false, abortable: false, needsCompute: false }),
+          isProcessing: () => ({ processing: false }),
+        },
+      },
+    });
+    fixture.state.send = async ({ prompt }) => {
+      const messageId = `probe-capture-${fixture.calls.sends.length}`;
+      fixture.provider.onEvent(/** @type {any} */ ({
+        id: `evt-${messageId}`,
+        type: 'user.message',
+        data: { content: prompt, messageId, delivery: 'idle' },
+      }));
+      return messageId;
+    };
+    try {
+      const refreshed = await fixture.provider.refresh();
+      assert.equal(refreshed.capture.idle, true);
+
+      const prepared = await fixture.provider.issueCaptureReceipt({ requestHandle: null });
+      assert.equal(prepared.status, 'prepared');
+      assert.equal(prepared.throughRequest, null);
+
+      const sent = await fixture.provider.captureIdea({
+        captureReceipt: prepared.captureReceipt,
+        intent: 'Capture works immediately after idle probe.',
+        continuation: 'capture_only',
+      });
+      assert.equal(sent.status, 'delivered');
+      assert.equal(fixture.calls.sends.length, 1);
+    } finally {
+      fixture.provider.dispose();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test('supports either metadata.activity or metadata.isProcessing alone', async () => {
+    for (const [label, metadata] of /** @type {const} */ ([
+      ['activity only', { activity: () => ({ hasActiveWork: false, abortable: false }) }],
+      ['isProcessing only', { isProcessing: () => ({ processing: false }) }],
+    ])) {
+      const root = temporaryRoot();
+      const fixture = createProviderFixture(root, { session: { metadata } });
+      try {
+        const refreshed = await fixture.provider.refresh();
+        assert.equal(refreshed.capture.idle, true, label);
+      } finally {
+        fixture.provider.dispose();
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+});
+
+test('idle probe fails closed on active work, queued input, RPC errors, malformed payloads, mid-probe turns, aborts, and sent lifecycle actions', async (t) => {
+  await t.test('active work keeps capture.idle false', async () => {
+    const cases = [
+      ['hasActiveWork: true', { hasActiveWork: true, abortable: false }, { processing: false }],
+      ['abortable: true', { hasActiveWork: false, abortable: true }, { processing: false }],
+      ['needsCompute: true', { hasActiveWork: false, abortable: false, needsCompute: true }, { processing: false }],
+      ['processing: true', { hasActiveWork: false, abortable: false }, { processing: true }],
+    ];
+    for (const [label, activity, proc] of cases) {
+      const root = temporaryRoot();
+      const fixture = createProviderFixture(root, {
+        session: {
+          metadata: {
+            activity: () => activity,
+            isProcessing: () => proc,
+          },
+        },
+      });
+      try {
+        const refreshed = await fixture.provider.refresh();
+        assert.equal(refreshed.capture.idle, false, label);
+        assert.equal(refreshed.coverage.state, 'current', label);
+      } finally {
+        fixture.provider.dispose();
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  await t.test('queued input keeps capture.idle false', async () => {
+    const cases = [
+      ['pending items', { items: [{ opaque: true }], steeringMessages: [], inFlightSteeringCount: 0 }],
+      ['queued steering', { items: [], steeringMessages: [{ opaque: true }], inFlightSteeringCount: 0 }],
+    ];
+    for (const [label, queueResult] of cases) {
+      const root = temporaryRoot();
+      const fixture = createProviderFixture(root, {
+        session: {
+          pendingItems: () => queueResult,
+          metadata: {
+            activity: () => ({ hasActiveWork: false, abortable: false }),
+            isProcessing: () => ({ processing: false }),
+          },
+        },
+      });
+      try {
+        const refreshed = await fixture.provider.refresh();
+        assert.equal(refreshed.capture.idle, false, label);
+        assert.equal(refreshed.coverage.state, 'current', label);
+      } finally {
+        fixture.provider.dispose();
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  await t.test('RPC error and malformed payloads fail closed without degrading coverage', async () => {
+    const cases = [
+      ['activity throws', {
+        activity: () => { throw new Error('activity rpc failed'); },
+        isProcessing: () => ({ processing: false }),
+      }],
+      ['isProcessing rejects', {
+        activity: () => ({ hasActiveWork: false, abortable: false }),
+        isProcessing: () => Promise.reject(new Error('isProcessing rpc failed')),
+      }],
+      ['pendingItems throws', {
+        activity: () => ({ hasActiveWork: false, abortable: false }),
+        isProcessing: () => ({ processing: false }),
+        pendingItems: () => { throw new Error('queue rpc failed'); },
+      }],
+      ['null activity', {
+        activity: () => null,
+        isProcessing: () => ({ processing: false }),
+      }],
+      ['missing abortable', {
+        activity: () => ({ hasActiveWork: false }),
+        isProcessing: () => ({ processing: false }),
+      }],
+      ['malformed processing', {
+        activity: () => ({ hasActiveWork: false, abortable: false }),
+        isProcessing: () => ({ processing: 'no' }),
+      }],
+    ];
+    for (const [label, spec] of cases) {
+      const root = temporaryRoot();
+      const fixture = createProviderFixture(root, {
+        session: {
+          pendingItems: spec.pendingItems,
+          metadata: {
+            activity: spec.activity,
+            isProcessing: spec.isProcessing,
+          },
+        },
+      });
+      try {
+        const refreshed = await fixture.provider.refresh();
+        assert.equal(refreshed.capture.idle, false, label);
+        assert.equal(refreshed.coverage.state, 'current', label);
+        assert.equal(refreshed.coverage.reason, null, label);
+      } finally {
+        fixture.provider.dispose();
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  await t.test('concurrent assistant.turn_start or user.message mid-probe discards idle result', async () => {
+    for (const event of /** @type {const} */ ([
+      { id: 'turn-mid', type: 'assistant.turn_start', data: {} },
+      { id: 'msg-mid', type: 'user.message', data: { content: 'concurrent user message', messageId: 'u-mid', delivery: 'foreground' } },
+    ])) {
+      const root = temporaryRoot();
+      const gate = deferred();
+      const fixture = createProviderFixture(root, {
+        session: {
+          metadata: {
+            activity: () => gate.promise,
+            isProcessing: () => ({ processing: false }),
+          },
+        },
+      });
+      try {
+        const refreshing = fixture.provider.refresh();
+        fixture.provider.onEvent(/** @type {any} */ (event));
+        gate.resolve({ hasActiveWork: false, abortable: false });
+        const refreshed = await bounded(refreshing);
+        assert.equal(refreshed.capture.idle, false, event.type);
+        assert.equal(refreshed.coverage.state, 'current', event.type);
+      } finally {
+        fixture.provider.dispose();
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  await t.test('abort and aborted session.idle suppress probing until a subsequent clean session.idle', async () => {
+    for (const [label, abortEvent] of /** @type {const} */ ([
+      ['session.idle aborted', { id: 'idle-aborted', type: 'session.idle', data: { aborted: true } }],
+      ['abort event', { id: 'evt-abort', type: 'abort', data: {} }],
+    ])) {
+      const root = temporaryRoot();
+      const draftPath = createDraft(root, '031', `abort-suppress-${label.replaceAll(/\W+/g, '-')}`);
+      const fixture = createProviderFixture(root, {
+        session: {
+          metadata: {
+            activity: () => ({ hasActiveWork: false, abortable: false }),
+            isProcessing: () => ({ processing: false }),
+          },
+        },
+      });
+      try {
+        assert.equal((await fixture.provider.refresh()).capture.idle, true, `${label}: initial probe idle`);
+
+        fixture.provider.onEvent(/** @type {any} */ (abortEvent));
+        assert.equal(fixture.provider.read().capture.idle, false, `${label}: cleared on abort`);
+
+        const activityCallsBefore = fixture.calls.activity;
+        const afterAbortRefresh = await fixture.provider.refresh();
+        assert.equal(afterAbortRefresh.capture.idle, false, `${label}: refresh must not re-enable idle`);
+        assert.equal(fixture.calls.activity, activityCallsBefore, `${label}: abort suppresses probe RPC`);
+
+        const busyLifecycle = await fixture.provider.requestLifecycleAction({
+          action: 'define',
+          target: { kind: 'idea', ideaPath: draftPath },
+        });
+        assert.equal(busyLifecycle.status, 'busy', label);
+        assert.equal(busyLifecycle.reason, 'session_not_idle', label);
+        await assert.rejects(
+          fixture.provider.issueCaptureReceipt({ requestHandle: null }),
+          (error) => error instanceof NeedsYouError && error.code === 'idle_required',
+          label,
+        );
+
+        // Subsequent turn starts (session is actively busy) and then settles cleanly on session.idle.
+        fixture.state.activity = () => ({ hasActiveWork: true, abortable: true });
+        fixture.state.isProcessing = () => ({ processing: true });
+        fixture.provider.onEvent(/** @type {any} */ ({ id: 'next-turn', type: 'assistant.turn_start', data: {} }));
+        assert.equal((await fixture.provider.refresh()).capture.idle, false, `${label}: busy during next turn`);
+
+        fixture.state.activity = () => ({ hasActiveWork: false, abortable: false });
+        fixture.state.isProcessing = () => ({ processing: false });
+        fixture.provider.onEvent(/** @type {any} */ ({ id: 'clean-idle', type: 'session.idle', data: { aborted: false } }));
+        assert.equal(fixture.provider.read().capture.idle, true, `${label}: clean session.idle restores idle`);
+        assert.equal((await fixture.provider.refresh()).capture.idle, true, `${label}: refresh preserves clean idle`);
+      } finally {
+        fixture.provider.dispose();
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  await t.test('sent lifecycle action awaiting its turn suppresses probing until real session.idle settles it', async () => {
+    const root = temporaryRoot();
+    const draftPath = createDraft(root, '032', 'sent-lifecycle-suppress');
+    const fixture = createProviderFixture(root, {
+      session: {
+        metadata: {
+          activity: () => ({ hasActiveWork: false, abortable: false }),
+          isProcessing: () => ({ processing: false }),
+        },
+      },
+    });
+    fixture.state.send = async ({ prompt }) => {
+      const messageId = `sent-lc-${fixture.calls.sends.length}`;
+      fixture.provider.onEvent(/** @type {any} */ ({
+        id: `evt-${messageId}`,
+        type: 'user.message',
+        data: { content: prompt, messageId, delivery: 'idle' },
+      }));
+      return messageId;
+    };
+    try {
+      assert.equal((await fixture.provider.refresh()).capture.idle, true);
+      const sent = await fixture.provider.requestLifecycleAction({
+        action: 'define',
+        target: { kind: 'idea', ideaPath: draftPath },
+      });
+      assert.equal(sent.status, 'sent');
+      assert.equal(fixture.provider.read().lifecycleActions.at(-1)?.phase, 'sent');
+      assert.equal(fixture.provider.read().capture.idle, false);
+
+      const activityBefore = fixture.calls.activity;
+      const processingBefore = fixture.calls.isProcessing;
+      const queueBefore = fixture.calls.queue;
+
+      // Refresh while the lifecycle action is in phase 'sent' must NOT probe idle.
+      const duringSent = await fixture.provider.refresh();
+      assert.equal(duringSent.capture.idle, false);
+      assert.equal(duringSent.lifecycleActions.at(-1)?.phase, 'sent');
+      assert.equal(fixture.calls.activity, activityBefore);
+      assert.equal(fixture.calls.isProcessing, processingBefore);
+      assert.equal(fixture.calls.queue, queueBefore);
+
+      const busy = await fixture.provider.requestLifecycleAction({
+        action: 'define',
+        target: { kind: 'idea', ideaPath: draftPath },
+      });
+      assert.equal(busy.status, 'busy');
+      assert.equal(busy.reason, 'session_not_idle');
+      assert.equal(fixture.calls.sends.length, 1);
+
+      // Only a real session.idle settles the sent lifecycle action and restores idle.
+      fixture.provider.onEvent(/** @type {any} */ ({ id: 'real-idle', type: 'session.idle', data: { aborted: false } }));
+      assert.equal(fixture.provider.read().lifecycleActions.at(-1)?.phase, 'settled');
+      assert.equal(fixture.provider.read().capture.idle, true);
+    } finally {
+      fixture.provider.dispose();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test('mid-probe tool invoke (still pending and 0 -> 1 -> 0 ABA via respond or signal abort) discards stale idle result', async () => {
+    // 1. Mid-probe invoke still pending when probe resolves.
+    {
+      const root = temporaryRoot();
+      const gate = deferred();
+      const fixture = createProviderFixture(root, {
+        session: {
+          metadata: {
+            activity: () => gate.promise,
+            isProcessing: () => ({ processing: false }),
+          },
+        },
+      });
+      let pending;
+      try {
+        const refreshing = fixture.provider.refresh();
+        assert.equal(fixture.calls.activity, 1);
+
+        pending = await publishRequest(
+          fixture.provider,
+          sessionRequest('fact', { requestRef: 'mid-probe-pending' }),
+          fixture.session.sessionId,
+        );
+        assert.equal(fixture.provider.read().capture.waitingRequests.length, 1);
+
+        gate.resolve({ hasActiveWork: false, abortable: false, needsCompute: false });
+        const refreshed = await bounded(refreshing);
+        assert.equal(refreshed.capture.idle, false, 'pending mid-probe invoke must discard idle');
+        assert.deepEqual(refreshed.capture.waitingRequests, [pending.record.requestHandle]);
+        assert.equal(refreshed.coverage.state, 'current');
+      } finally {
+        pending?.controller.abort();
+        fixture.provider.dispose();
+        if (pending) await Promise.allSettled([pending.result]);
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+
+    // 2. Mid-probe invoke ABA (0 -> 1 -> 0): published and settled via respond() or signal abort
+    // before the deferred probe resolves (without any lifecycle event bumping lifecycleRevision).
+    for (const settlement of /** @type {const} */ (['respond', 'abort'])) {
+      const root = temporaryRoot();
+      const gate = deferred();
+      const fixture = createProviderFixture(root, {
+        session: {
+          metadata: {
+            activity: () => gate.promise,
+            isProcessing: () => ({ processing: false }),
+          },
+        },
+      });
+      let pending;
+      try {
+        const refreshing = fixture.provider.refresh();
+        assert.equal(fixture.calls.activity, 1);
+
+        const request = sessionRequest('fact', { requestRef: `mid-probe-aba-${settlement}` });
+        pending = await publishRequest(fixture.provider, request, fixture.session.sessionId);
+        assert.equal(fixture.provider.read().capture.waitingRequests.length, 1);
+
+        if (settlement === 'respond') {
+          const delivered = await fixture.provider.respond({
+            requestHandle: pending.record.requestHandle,
+            revision: request.revision,
+            response: { class: 'fact', action: 'choose', optionId: 'alpha' },
+          });
+          assert.equal(delivered.status, 'delivered');
+        } else {
+          pending.controller.abort();
+        }
+        await bounded(pending.result);
+        assert.equal(
+          fixture.provider.read().capture.waitingRequests.length,
+          0,
+          `${settlement}: waiters must return to 0 before probe resolves (ABA)`,
+        );
+
+        gate.resolve({ hasActiveWork: false, abortable: false, needsCompute: false });
+        const refreshed = await bounded(refreshing);
+        assert.equal(refreshed.capture.idle, false, `${settlement}: stale ABA probe must be discarded`);
+        assert.equal(fixture.provider.read().capture.idle, false, `${settlement}: idle remains false`);
+        assert.equal(refreshed.coverage.state, 'current', `${settlement}: coverage stays current`);
+      } finally {
+        pending?.controller.abort();
+        fixture.provider.dispose();
+        if (pending) await Promise.allSettled([pending.result]);
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+
+    // 3. Guard check: requestHuman() bumps idleProbeRevision (not lifecycleRevision) so an
+    // unrelated concurrent respond() in another scope still delivers cleanly.
+    {
+      const root = temporaryRoot();
+      const firstIdea = createDraft(root, '035', 'scope-a');
+      const secondIdea = createDraft(root, '036', 'scope-b');
+      const fixture = createProviderFixture(root);
+      const scoped = (ideaPath, requestRef) => sessionRequest('fact', {
+        requestRef,
+        scope: { kind: 'idea', ideaPath },
+        source: { kind: 'file', path: ideaPath, revision: revision(bytes(root, ideaPath)) },
+        revision: `rev-${requestRef}`,
+      });
+      const firstReq = scoped(firstIdea, 'concurrent-scope-a');
+      const first = await publishRequest(fixture.provider, firstReq, fixture.session.sessionId);
+      let second;
+      const queueEntered = deferred();
+      const queueRelease = deferred();
+      try {
+        fixture.state.pendingItems = () => {
+          queueEntered.resolve();
+          return queueRelease.promise;
+        };
+        const responding = fixture.provider.respond({
+          requestHandle: first.record.requestHandle,
+          revision: firstReq.revision,
+          response: { class: 'fact', action: 'choose', optionId: 'alpha' },
+        });
+        await bounded(queueEntered.promise);
+
+        second = await publishRequest(
+          fixture.provider,
+          scoped(secondIdea, 'concurrent-scope-b'),
+          fixture.session.sessionId,
+        );
+
+        queueRelease.resolve({ items: [], steeringMessages: [], inFlightSteeringCount: 0 });
+        const delivered = await bounded(responding);
+        assert.equal(delivered.status, 'delivered');
+        assert.equal(details(await bounded(first.result)).status, 'awaiting_acknowledgment');
+      } finally {
+        queueRelease.resolve({ items: [], steeringMessages: [], inFlightSteeringCount: 0 });
+        first.controller.abort();
+        second?.controller.abort();
+        fixture.provider.dispose();
+        await Promise.allSettled([first.result, second?.result].filter(Boolean));
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
+  await t.test('mid-probe dispose aborts in-flight probe cleanly via lifetime.signal without committing idle or rejecting', async () => {
+    const root = temporaryRoot();
+    const gate = deferred();
+    const fixture = createProviderFixture(root, {
+      session: {
+        metadata: {
+          activity: () => gate.promise,
+          isProcessing: () => ({ processing: false }),
+        },
+      },
+    });
+    try {
+      const refreshing = fixture.provider.refresh();
+      assert.equal(fixture.calls.activity, 1);
+
+      fixture.provider.dispose('provider_ended');
+
+      // Resolves promptly without waiting for gate or NEEDS_YOU_LIMITS.operationMs, and never rejects.
+      const refreshed = await bounded(refreshing, 500);
+      assert.equal(refreshed.capture.idle, false);
+      assert.equal(refreshed.coverage.state, 'unavailable');
+      assert.equal(refreshed.coverage.reason, 'provider_ended');
+
+      // Even if the abandoned RPC later resolves idle, idleEventId is never committed.
+      gate.resolve({ hasActiveWork: false, abortable: false, needsCompute: false });
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(fixture.provider.read().capture.idle, false);
+    } finally {
+      gate.resolve({ hasActiveWork: false, abortable: false, needsCompute: false });
+      fixture.provider.dispose();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test('probe failure resets idleProbe in finally so a subsequent refresh recovers once RPC succeeds', async () => {
+    const root = temporaryRoot();
+    const fixture = createProviderFixture(root, {
+      session: {
+        metadata: {
+          activity: () => Promise.reject(new Error('transient metadata failure')),
+          isProcessing: () => ({ processing: false }),
+        },
+      },
+    });
+    try {
+      const failed = await fixture.provider.refresh();
+      assert.equal(failed.capture.idle, false);
+      assert.equal(failed.coverage.state, 'current');
+      assert.equal(fixture.calls.activity, 1);
+
+      fixture.state.activity = () => ({ hasActiveWork: false, abortable: false, needsCompute: false });
+      const recovered = await fixture.provider.refresh();
+      assert.equal(recovered.capture.idle, true);
+      assert.equal(recovered.coverage.state, 'current');
+      assert.equal(fixture.calls.activity, 2);
+    } finally {
+      fixture.provider.dispose();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test('malformed non-boolean activity.needsCompute fails closed without degrading coverage', async () => {
+    for (const invalid of ['yes', 1, 0, null, '', {}]) {
+      const root = temporaryRoot();
+      const fixture = createProviderFixture(root, {
+        session: {
+          metadata: {
+            activity: () => ({ hasActiveWork: false, abortable: false, needsCompute: invalid }),
+            isProcessing: () => ({ processing: false }),
+          },
+        },
+      });
+      try {
+        const refreshed = await fixture.provider.refresh();
+        assert.equal(refreshed.capture.idle, false, `needsCompute=${JSON.stringify(invalid)}`);
+        assert.equal(refreshed.coverage.state, 'current', `needsCompute=${JSON.stringify(invalid)}`);
+        assert.equal(refreshed.coverage.reason, null, `needsCompute=${JSON.stringify(invalid)}`);
+      } finally {
+        fixture.provider.dispose();
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+});
+
+test('pendingInput accepts optional SDK 1.0.124 withdrawableTurnMessageId string and rejects non-string values', async (t) => {
+  await t.test('accepts optional string withdrawableTurnMessageId without treating queue as non-empty', async () => {
+    const root = temporaryRoot();
+    const draftPath = createDraft(root, '033', 'withdrawable-turn');
+    const fixture = createProviderFixture(root, {
+      session: {
+        pendingItems: () => ({
+          items: [],
+          steeringMessages: [],
+          inFlightSteeringCount: 0,
+          withdrawableTurnMessageId: 'msg-123',
+        }),
+        metadata: {
+          activity: () => ({ hasActiveWork: false, abortable: false }),
+          isProcessing: () => ({ processing: false }),
+        },
+      },
+    });
+    fixture.state.send = async ({ prompt }) => {
+      const messageId = `withdrawable-send-${fixture.calls.sends.length}`;
+      fixture.provider.onEvent(/** @type {any} */ ({
+        id: `evt-${messageId}`,
+        type: 'user.message',
+        data: { content: prompt, messageId, delivery: 'idle' },
+      }));
+      return messageId;
+    };
+    try {
+      const refreshed = await fixture.provider.refresh();
+      assert.equal(refreshed.capture.idle, true);
+      assert.equal(refreshed.coverage.state, 'current');
+
+      const receipt = await fixture.provider.issueCaptureReceipt({ requestHandle: null });
+      assert.equal(receipt.status, 'prepared');
+
+      // Omitted inFlightSteeringCount with string withdrawableTurnMessageId also succeeds.
+      fixture.provider.onEvent(/** @type {any} */ ({ id: 't1', type: 'assistant.turn_start', data: {} }));
+      fixture.state.pendingItems = () => ({
+        items: [],
+        steeringMessages: [],
+        withdrawableTurnMessageId: 'msg-456',
+      });
+      fixture.provider.onEvent(/** @type {any} */ ({ id: 'i1', type: 'session.idle', data: { aborted: false } }));
+      const sent = await fixture.provider.requestLifecycleAction({
+        action: 'define',
+        target: { kind: 'idea', ideaPath: draftPath },
+      });
+      assert.equal(sent.status, 'sent');
+    } finally {
+      fixture.provider.dispose();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  await t.test('rejects non-string withdrawableTurnMessageId with operation_unavailable (503) and fails closed in probeIdle', async () => {
+    const root = temporaryRoot();
+    const draftPath = createDraft(root, '034', 'withdrawable-invalid');
+    const fixture = createProviderFixture(root, {
+      session: {
+        metadata: {
+          activity: () => ({ hasActiveWork: false, abortable: false }),
+          isProcessing: () => ({ processing: false }),
+        },
+      },
+    });
+    try {
+      for (const invalid of [123, null, {}, true, []]) {
+        fixture.state.pendingItems = () => ({
+          items: [],
+          steeringMessages: [],
+          inFlightSteeringCount: 0,
+          withdrawableTurnMessageId: invalid,
+        });
+
+        // Probe fails closed without degrading coverage.
+        fixture.provider.onEvent(/** @type {any} */ ({ id: `turn-${typeof invalid}`, type: 'assistant.turn_start', data: {} }));
+        const failedProbe = await fixture.provider.refresh();
+        assert.equal(failedProbe.capture.idle, false, `probe fails closed for ${JSON.stringify(invalid)}`);
+        assert.equal(failedProbe.coverage.state, 'current', `coverage stays current for ${JSON.stringify(invalid)}`);
+
+        // Direct pendingInput callers reject with operation_unavailable (503).
+        fixture.provider.onEvent(/** @type {any} */ ({ id: `idle-${typeof invalid}`, type: 'session.idle', data: { aborted: false } }));
+        await assert.rejects(
+          fixture.provider.issueCaptureReceipt({ requestHandle: null }),
+          (error) => error instanceof NeedsYouError && error.code === 'operation_unavailable' && error.status === 503,
+          `issueCaptureReceipt rejects ${JSON.stringify(invalid)}`,
+        );
+        const lcRes = await fixture.provider.requestLifecycleAction({
+          action: 'define',
+          target: { kind: 'idea', ideaPath: draftPath },
+        });
+        assert.equal(lcRes.status, 'unavailable', `lifecycle rejects ${JSON.stringify(invalid)}`);
+        assert.equal(lcRes.reason, 'operation_unavailable', `lifecycle reason for ${JSON.stringify(invalid)}`);
+      }
+    } finally {
+      fixture.provider.dispose();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
 
