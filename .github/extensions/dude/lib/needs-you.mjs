@@ -926,7 +926,11 @@ export function createNeedsYou({ root, reviewAdapter }) {
   let closed = false;
   /** @type {string|null} */
   let idleEventId = null;
+  let idleBlockedByAbort = false;
+  /** @type {Promise<void>|null} */
+  let idleProbe = null;
   let lifecycleRevision = 0;
+  let idleProbeRevision = 0;
   let retainedBytes = 0;
   const lifetime = new AbortController();
   // One bounded acquisition may precede allocation. Capture, import, and
@@ -1145,6 +1149,7 @@ export function createNeedsYou({ root, reviewAdapter }) {
   /** @param {RequestState} record @param {RequestPhase} phase @param {ToolResult} result @param {string|null} [reason] */
   function finish(record, phase, result, reason = null) {
     if (!isWaiting(record)) return false;
+    idleProbeRevision += 1;
     record.phase = phase;
     record.reason = reason;
     record.responding = false;
@@ -1206,8 +1211,11 @@ export function createNeedsYou({ root, reviewAdapter }) {
     const current = available();
     const bound = AbortSignal.any([AbortSignal.timeout(NEEDS_YOU_LIMITS.operationMs), ...(signal ? [signal] : [])]);
     const raw = await bounded(current.rpc.queue.pendingItems(), bound);
-    const queue = object(raw, ['items', 'steeringMessages'], ['inFlightSteeringCount']);
+    const queue = object(raw, ['items', 'steeringMessages'], ['inFlightSteeringCount', 'withdrawableTurnMessageId']);
     if (!Array.isArray(queue.items) || !Array.isArray(queue.steeringMessages)) throw new NeedsYouError('operation_unavailable', 503);
+    if (queue.withdrawableTurnMessageId !== undefined && typeof queue.withdrawableTurnMessageId !== 'string') {
+      throw new NeedsYouError('operation_unavailable', 503);
+    }
     const inFlight = queue.inFlightSteeringCount ?? 0;
     if (typeof inFlight !== 'number' || !Number.isSafeInteger(inFlight)
       || inFlight < 0 || inFlight > queue.steeringMessages.length) throw new NeedsYouError('operation_unavailable', 503);
@@ -1242,6 +1250,7 @@ export function createNeedsYou({ root, reviewAdapter }) {
   /** @param {HumanRequest} request @param {ToolInvocation} invocation @param {number} bytes */
   async function requestHuman(request, invocation, bytes) {
     checkInvocation(invocation);
+    idleProbeRevision += 1;
     // A bound permission belongs to exactly one live import receipt, in its own
     // closed operation set, and to no other class, scope or generation.
     const action = [...records.values()].find(entry => entry.kind === 'import'
@@ -1684,6 +1693,7 @@ export function createNeedsYou({ root, reviewAdapter }) {
     ].join('\n');
     record.promptRevision = digest(prompt);
     idleEventId = null;
+    idleProbeRevision += 1;
     record.sendStarted = true;
     try {
       const messageId = await bounded(current.send({ prompt, mode: 'immediate' }), bound);
@@ -1951,6 +1961,7 @@ export function createNeedsYou({ root, reviewAdapter }) {
       }
       // Consume idle boundary and record the active send synchronously before yielding.
       idleEventId = null;
+      idleProbeRevision += 1;
       records.set(handle, record);
       publish();
     } finally {
@@ -2028,6 +2039,7 @@ export function createNeedsYou({ root, reviewAdapter }) {
       if (outside || idleEventId !== capture.idleEventId || waiters().length) throw new NeedsYouError('idle_required');
       // The final freshness check and idle consumption must stay synchronous.
       idleEventId = null;
+      idleProbeRevision += 1;
     } catch (error) {
       if (capture.phase === 'sending') {
         capture.phase = 'unavailable'; capture.reason = 'idle_required';
@@ -2097,6 +2109,7 @@ export function createNeedsYou({ root, reviewAdapter }) {
    */
   function acknowledgeImport(ack, invocation, bytes) {
     checkInvocation(invocation);
+    idleProbeRevision += 1;
     const record = records.get(ack.receiptId);
     if (!record || record.kind !== 'import') throw new NeedsYouError('unknown_receipt', 404);
     const receipt = record.receipt;
@@ -2123,6 +2136,7 @@ export function createNeedsYou({ root, reviewAdapter }) {
   /** @param {Acknowledgment} ack @param {ToolInvocation} invocation @param {number} bytes */
   async function acknowledge(ack, invocation, bytes) {
     checkInvocation(invocation);
+    idleProbeRevision += 1;
     const record = [...records.values()].find((entry) => entry.receipt?.receiptId === ack.receiptId);
     if (isSendAction(record)) throw new NeedsYouError('acknowledgment_conflict');
     const receipt = record?.receipt;
@@ -2190,7 +2204,10 @@ export function createNeedsYou({ root, reviewAdapter }) {
       return toolResult({ status: ack.outcome, receipt: receiptView(receipt),
         saved: record.kind === 'capture' && ack.outcome === 'applied' && ack.source?.kind === 'file',
         applied: ack.outcome === 'applied' });
-    } finally { receipt.acknowledging = false; }
+    } finally {
+      idleProbeRevision += 1;
+      receipt.acknowledging = false;
+    }
   }
 
   /** @param {unknown} args @param {ToolInvocation} invocation @returns {Promise<ToolResult>} */
@@ -2224,6 +2241,8 @@ export function createNeedsYou({ root, reviewAdapter }) {
     if (['abort', 'session.error', 'assistant.turn_start', 'user.message', 'pending_messages.modified'].includes(event.type)) {
       lifecycleRevision += 1;
       idleEventId = null;
+      if (event.type === 'abort') idleBlockedByAbort = true;
+      else if (event.type === 'assistant.turn_start' || event.type === 'user.message') idleBlockedByAbort = false;
       for (const record of records.values()) {
         if (record.kind === 'capture' && record.phase === 'issued' && !record.waiterHandle) {
           record.phase = 'unavailable'; record.reason = 'idle_required';
@@ -2274,7 +2293,10 @@ export function createNeedsYou({ root, reviewAdapter }) {
       // Already-delivered outside input also invalidates, without interpreting it.
       for (const record of waiters()) invalidate(record, 'outside_input_available');
     } else if (event.type === 'session.idle') {
-      idleEventId = session && !event.data.aborted && !waiters().length ? event.id : null;
+      const aborted = Boolean(event.data?.aborted);
+      idleBlockedByAbort = aborted;
+      idleProbeRevision += 1;
+      idleEventId = session && !aborted && !waiters().length ? event.id : null;
       for (const record of records.values()) {
         if (record.kind !== 'lifecycle') continue;
         if (record.phase === 'sent' && idleEventId) {
@@ -2287,14 +2309,15 @@ export function createNeedsYou({ root, reviewAdapter }) {
       // A completed ordinary chat capture/definition may have no waiter at all.
       // This carries no content and is only a hint to reread canonical sources.
       let healthy = false;
-      try { available(); healthy = !event.data.aborted; } catch { /* unavailable is not publication */ }
+      try { available(); healthy = !aborted; } catch { /* unavailable is not publication */ }
       publish(healthy ? 'workspace' : 'needs-you');
     }
   }
   /** @param {ProviderEnd} [reason] */
   function dispose(reason = 'provider_ended') {
     if (closed) return;
-    closed = true; unavailable = reason; idleEventId = null;
+    closed = true; unavailable = reason; idleEventId = null; idleBlockedByAbort = false;
+    idleProbeRevision += 1;
     lifetime.abort();
     for (const record of waiters()) invalidate(record, 'unavailable');
     for (const record of records.values()) {
@@ -2360,12 +2383,70 @@ export function createNeedsYou({ root, reviewAdapter }) {
       })),
     };
   }
+  function hasSentLifecycleAction() {
+    return [...records.values()].some((entry) => entry.kind === 'lifecycle' && entry.phase === 'sent');
+  }
+  function hasAcknowledgingReceipt() {
+    return [...records.values()].some((entry) => (entry.kind === 'request' || entry.kind === 'capture')
+      && Boolean(entry.receipt?.acknowledging));
+  }
+  function canProbeIdle() {
+    return !closed && !unavailable && Boolean(session)
+      && idleEventId === null && !idleBlockedByAbort
+      && !waiters().length && !preparing && !idleAction()
+      && !hasSentLifecycleAction() && !hasAcknowledgingReceipt();
+  }
+  /**
+   * Deduplicated, fail-closed idle probe for sessions that are already idle
+   * when the extension joins or before any `session.idle` event arrives.
+   */
+  function probeIdle() {
+    if (idleProbe) return idleProbe;
+    if (!canProbeIdle()) return Promise.resolve();
+    const current = session;
+    if (!current) return Promise.resolve();
+    const metadata = /** @type {{ activity?: () => unknown, isProcessing?: () => unknown } | undefined} */ (
+      /** @type {any} */ (current.rpc)?.metadata
+    );
+    const readActivity = typeof metadata?.activity === 'function' ? metadata.activity : null;
+    const readProcessing = typeof metadata?.isProcessing === 'function' ? metadata.isProcessing : null;
+    if (!readActivity && !readProcessing) return Promise.resolve();
+    const epoch = lifecycleRevision;
+    const probeEpoch = idleProbeRevision;
+    const bound = AbortSignal.any([lifetime.signal, AbortSignal.timeout(NEEDS_YOU_LIMITS.operationMs)]);
+    /** @param {() => unknown} fn */
+    const callMetadata = async (fn) => fn.call(metadata);
+    const run = (async () => {
+      try {
+        const [activity, proc, queued] = await Promise.all([
+          readActivity ? bounded(callMetadata(readActivity), bound) : null,
+          readProcessing ? bounded(callMetadata(readProcessing), bound) : null,
+          pendingInput(bound),
+        ]);
+        if (readActivity && (!isObject(activity) || activity.hasActiveWork !== false
+          || activity.abortable !== false
+          || (activity.needsCompute !== undefined && activity.needsCompute !== false))) return;
+        if (readProcessing && (!isObject(proc) || proc.processing !== false)) return;
+        if (queued !== false) return;
+        if (!canProbeIdle() || session !== current || lifecycleRevision !== epoch || idleProbeRevision !== probeEpoch) return;
+        idleEventId = `probe:${randomUUID()}`;
+        publish();
+      } catch {
+        // Fail closed: any RPC throw, timeout, or malformed response leaves idleEventId unchanged.
+      } finally {
+        if (idleProbe === run) idleProbe = null;
+      }
+    })();
+    idleProbe = run;
+    return run;
+  }
   async function refresh() {
     if (closed || unavailable) return read();
     // Even an idle provider with no records must notice root replacement.
     try { checkRoot(); }
     catch { dispose('workspace_changed'); return read(); }
     retireUnsubmittedPreparations();
+    if (!idleEventId) await probeIdle();
     await Promise.all([...records.values()].map(async (entry) => {
       // Import and lifecycle action records do not reread target files here;
       // root or provider replacement ends their authority above.
@@ -2414,6 +2495,7 @@ export function createNeedsYou({ root, reviewAdapter }) {
       session = joined;
       unavailable = '';
       publish();
+      void probeIdle();
     },
     /** @param {string} candidate */
     matchesRoot(candidate) { return path.resolve(candidate) === workspaceRoot; },
