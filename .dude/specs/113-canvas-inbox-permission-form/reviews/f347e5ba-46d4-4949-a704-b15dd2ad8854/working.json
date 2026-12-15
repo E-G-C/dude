@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "submissionId": "f347e5ba-46d4-4949-a704-b15dd2ad8854",
+  "scope": {
+    "kind": "feature",
+    "ideaPath": ".dude/ideas/113-canvas-inbox-permission-form.md",
+    "specPath": ".dude/specs/113-canvas-inbox-permission-form/spec.md"
+  },
+  "preview": {
+    "artifact": {
+      "path": ".dude/specs/113-canvas-inbox-permission-form/design/canvas-permission-approval.html",
+      "revision": "sha256:2a4bed087a1d2fc2fa243e2cc5d63817fa5408db56729c0c46fa6bd41aeadbf4"
+    },
+    "assets": []
+  },
+  "requestRef": "113-phase1-mockup-review",
+  "requestRevision": "sha256:2a4bed087a1d2fc2fa243e2cc5d63817fa5408db56729c0c46fa6bd41aeadbf4",
+  "state": {
+    "annotations": [],
+    "notes": "",
+    "tool": "select",
+    "selectedId": null,
+    "caret": null,
+    "view": null,
+    "palette": null
+  }
+}

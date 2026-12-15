@@ -3640,7 +3640,7 @@ test('T012 anchoring regression: nested-scroll Open comment clips then recovers 
         )));
         assert.equal(
           productAppSha256,
-          '4329fd2c8cddb9566d126981fafe2c2ab8508c9170f1c94e59f1c0f2cbd42b6e',
+          '409df951227c53a997c6fb9920bb39dcd43f394c543d2522a0ffd11aa05188fd',
           'the exact-source regression executes the current published product UI',
         );
         const exactHarnessOptions = {
@@ -21572,9 +21572,18 @@ async function t005Driver(canvas) {
     needs: () => q(`(() => {
       const panel = document.querySelector('#dude-panel-needs');
       const buttons = [...panel.querySelectorAll('button:not([role="checkbox"])')].filter(node => node.getClientRects().length).map(node => node.innerText.trim());
+      const ol = panel.querySelector('.dude-needs-scope ol');
+      const details = panel.querySelector('details.dude-perm-details');
+      const consentLabel = [...panel.querySelectorAll('label')].find(node => node.textContent.trim() === 'I have reviewed what will change and approve this action.');
+      const consent = consentLabel ? document.getElementById(consentLabel.htmlFor) : null;
+      const literalLabel = [...panel.querySelectorAll('label')].find(node => node.textContent.trim() === 'Enter the exact confirmation');
       return { text: panel.innerText, buttons, scrollWidth: panel.scrollWidth, clientWidth: panel.clientWidth,
         paddingLeft: getComputedStyle(panel).paddingLeft, paddingRight: getComputedStyle(panel).paddingRight,
-        deferral: Boolean(panel.querySelector('section[aria-label="Deferral"]')), checkbox: Boolean(panel.querySelector('input[type="checkbox"]')) };
+        deferral: Boolean(panel.querySelector('section[aria-label="Deferral"]')), checkbox: Boolean(panel.querySelector('input[type="checkbox"]')),
+        olListStyleType: ol ? getComputedStyle(ol).listStyleType : null,
+        detailsOpen: Boolean(details?.open),
+        consentChecked: consent?.getAttribute('aria-checked') ?? null,
+        hasLiteralInput: Boolean(literalLabel) };
     })()`),
   };
   return d;
@@ -21628,20 +21637,22 @@ async function t005Respond(canvas, owner, permission, { decline = false, acknowl
   const labelled = label => `(() => { const node = [...document.querySelectorAll('#dude-panel-needs label')].find(label => label.textContent.trim() === ${JSON.stringify(label)}); return node && document.getElementById(node.htmlFor); })()`;
   if (decline) {
     await clickSettingsControl(page, buttonNamed('Decline'));
-    await evaluate(page, `${labelled('Reason for declining')}.focus()`);
+    await evaluate(page, `${labelled('Reason for declining (optional)')}.focus()`);
     await page.send('Input.insertText', { text: 'Leave this unchanged.' });
-    await clickSettingsControl(page, buttonNamed('Send decline'));
+    await clickSettingsControl(page, buttonNamed('Confirm decline'));
   } else {
-    await evaluate(page, `${labelled('Enter the exact confirmation')}.focus()`);
-    await page.send('Input.insertText', { text: permission.request.fields.confirmation });
-    await clickSettingsControl(page, labelled('I grant permission for this operation on these exact targets.'));
-    await clickSettingsControl(page, buttonNamed('Send permission'));
+    assert.equal(await evaluate(page, `Boolean(${labelled('Enter the exact confirmation')})`), false, 'Canvas permission omits the literal confirmation input');
+    await clickSettingsControl(page, labelled('I have reviewed what will change and approve this action.'));
+    await clickSettingsControl(page, buttonNamed('Approve'));
   }
   const answer = JSON.parse((await permission.result).textResultForLlm);
   assert.equal(answer.status, 'awaiting_acknowledgment');
   assert.equal(answer.acceptedAnswer, false, 'the response still needs the owner\'s recognition');
   assert.equal(answer.response.action, decline ? 'decline' : 'consent');
-  if (!decline) {
+  if (decline) {
+    assert.equal(answer.response.text, 'Leave this unchanged.');
+  } else {
+    assert.equal(answer.response.operation, permission.request.fields.operation);
     assert.deepEqual(answer.response.targets, permission.request.fields.targets, 'consent names the complete targets exactly');
     assert.equal(answer.response.confirmation, permission.request.fields.confirmation);
   }
@@ -21650,12 +21661,52 @@ async function t005Respond(canvas, owner, permission, { decline = false, acknowl
   return answer;
 }
 
-/** Every part of an owner-written permission, whole, in what Needs you shows. @param {{text:string,buttons:string[]}} needs */
+/** Every part of an owner-written permission shown on the default click-first Action summary card. @param {{text:string,buttons:string[],olListStyleType?:string|null,detailsOpen?:boolean,consentChecked?:string|null,hasLiteralInput?:boolean}} needs */
 function t005AssertCard(needs, sample) {
-  const parts = [sample.prompt, sample.operation, ...sample.targets.flatMap(entry => [...entry.target.split('\n'), `Revision: ${entry.revision}`]),
-    ...sample.consequences.split('\n'), ...sample.eligibility.split('\n'), 'Required literal confirmation', sample.confirmation,
-    'I grant permission for this operation on these exact targets.'];
+  const parts = [
+    sample.prompt,
+    'Action summary',
+    'What will happen',
+    ...sample.consequences.split('\n'),
+    `Items affected (${sample.targets.length})`,
+    ...sample.targets.flatMap(entry => entry.target.split('\n')),
+    'Why this is ready',
+    ...sample.eligibility.split('\n'),
+    'Technical details',
+    'I have reviewed what will change and approve this action.',
+    'The operation owner revalidates safety before running anything. Canvas does not execute this action directly.',
+  ];
   for (const part of parts) assert.ok(needs.text.includes(part), `Needs you shows ${JSON.stringify(part)} without truncation`);
+  assert.equal(needs.olListStyleType, 'decimal', 'Items affected list keeps decimal markers');
+  assert.equal(needs.detailsOpen, false, 'Technical details starts collapsed');
+  assert.equal(needs.consentChecked, 'false', 'consent checkbox starts unchecked');
+  assert.equal(needs.hasLiteralInput, false, 'Canvas permission omits Enter the exact confirmation');
+  assert.equal(needs.text.includes('Required literal confirmation'), false, 'Canvas permission omits Required literal confirmation');
+  assert.equal(needs.text.includes(sample.confirmation), false, 'Canvas permission hides raw literal confirmation phrase');
+  assert.equal(needs.buttons.some(label => /copy/i.test(label)), false, 'Canvas permission omits any Copy button');
+}
+
+/** Expand Technical details to verify full untruncated scope, operation, request/source revisions, and target revisions, then collapse back. */
+async function t005AssertTechnicalDetails(page, permission, sample) {
+  const summarySelector = `document.querySelector('#dude-panel-needs details.dude-perm-details > summary')`;
+  await clickSettingsControl(page, summarySelector);
+  assert.equal(await evaluate(page, `Boolean(document.querySelector('#dude-panel-needs details.dude-perm-details')?.open)`), true, 'Technical details expands');
+  const detailsText = await evaluate(page, `document.querySelector('#dude-panel-needs details.dude-perm-details')?.innerText ?? ''`);
+  const req = permission.request;
+  const parts = [
+    'This session · no canonical work item',
+    sample.operation,
+    req.requestRef,
+    `Revision: ${req.revision}`,
+    req.source.kind === 'file' ? req.source.path : req.source.kind,
+    `Revision: ${req.source.revision}`,
+    ...sample.targets.flatMap(entry => [...entry.target.split('\n'), `Revision: ${entry.revision}`]),
+  ];
+  for (const part of parts) {
+    assert.ok(detailsText.includes(part), `expanded Technical details shows ${JSON.stringify(part)} without truncation`);
+  }
+  await clickSettingsControl(page, summarySelector);
+  assert.equal(await evaluate(page, `Boolean(document.querySelector('#dude-panel-needs details.dude-perm-details')?.open)`), false, 'Technical details collapses back');
 }
 
 /** A status row by its label. @param {{sheet:string[][]}} status @param {string} label */
@@ -21840,7 +21891,8 @@ test('073 Add/import: every phase from preparing to waiting for the owner, with 
     await d.click('[data-import-permission]');
     const needs = await d.needs();
     t005AssertCard(needs, sample);
-    assert.deepEqual(needs.buttons, ['Back to Add/import', 'Inbox', 'Mark as unread', 'Previous', 'Next', 'Send permission', 'Decline'], 'only Send permission and Decline answer an import');
+    await t005AssertTechnicalDetails(page, permission, sample);
+    assert.deepEqual(needs.buttons, ['Back to Add/import', 'Inbox', 'Mark as unread', 'Previous', 'Next', 'Approve', 'Decline'], 'only Approve and Decline answer an import');
     assert.deepEqual([needs.deferral, needs.checkbox], [false, true]);
     await aboutScreenshot(page, output, 'import-needs-you-clean-1440x900-light');
     // The owner's ordinary acknowledgment of the response says "applied": that is the permission, never the import.
@@ -22294,6 +22346,7 @@ test('073 Add/import: Source and the exact request survive sub-tabs, About, Need
     await d.waitPhase('waiting_permission');
     await d.click('[data-import-permission]');
     t005AssertCard(await d.needs(), sample);
+    await t005AssertTechnicalDetails(page, permission, sample);
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button')].find(node => node.innerText.trim() === 'Back to Add/import')`);
     let status = await d.status();
     assert.deepEqual([status.phase, status.focused, status.source, t005Row(status, 'Receipt')], ['waiting_permission', true, sample.source, record.importReceipt]);
@@ -22559,7 +22612,8 @@ test('073 Add/import: the complete permission, result, return, and Show in Insta
         await settleAboutAnimations(page);
         const needs = await d.needs();
         t005AssertCard(needs, sample);
-        assert.deepEqual(needs.buttons.slice(-2), ['Send permission', 'Decline'], `${label}: only Send permission and Decline answer an import`);
+        await t005AssertTechnicalDetails(page, permission, sample);
+        assert.deepEqual(needs.buttons, ['Back to Add/import', 'Inbox', 'Mark as unread', 'Previous', 'Next', 'Approve', 'Decline'], `${label}: only Approve and Decline answer an import`);
         assert.equal(needs.deferral, false);
         audits.push(await audit('needs-you', { needs: true }));
         await shot('needs-you');
@@ -22570,25 +22624,23 @@ test('073 Add/import: the complete permission, result, return, and Show in Insta
           await shot('needs-you-end');
         }
 
-        // Consent: typed confirmation, then the checkbox and Send permission by keyboard or by pointer.
+        // Click-first consent: checkbox and Approve by keyboard or by pointer.
         const labelled = text => `(() => { const node = [...document.querySelectorAll('#dude-panel-needs label')].find(item => item.textContent.trim() === ${JSON.stringify(text)}); return node && document.getElementById(node.htmlFor); })()`;
-        const sendButton = `[...document.querySelectorAll('#dude-panel-needs button')].find(node => node.innerText.trim() === 'Send permission' && node.getClientRects().length)`;
-        await evaluate(page, `${labelled('Enter the exact confirmation')}.focus()`);
-        await page.send('Input.insertText', { text: sample.confirmation });
-        t005Step(steps, 'keyboard', 'Enter the exact confirmation', { typed: sample.confirmation });
+        const approveButton = `[...document.querySelectorAll('#dude-panel-needs button')].find(node => node.innerText.trim() === 'Approve' && node.getClientRects().length)`;
         if (keyboard) {
-          await evaluate(page, `${labelled('I grant permission for this operation on these exact targets.')}.focus()`);
+          await evaluate(page, `${labelled('I have reviewed what will change and approve this action.')}.focus()`);
           await space();
-          await evaluate(page, `${sendButton}.focus()`);
+          await evaluate(page, `${approveButton}.focus()`);
           await key(page, 'Enter');
-          t005Step(steps, 'keyboard', 'consent checkbox, then Send permission', { keys: ['Space', 'Enter'] });
+          t005Step(steps, 'keyboard', 'consent checkbox, then Approve', { keys: ['Space', 'Enter'] });
         } else {
-          await clickSettingsControl(page, labelled('I grant permission for this operation on these exact targets.'));
-          await clickSettingsControl(page, sendButton);
-          t005Step(steps, 'pointer', 'consent checkbox, then Send permission');
+          await clickSettingsControl(page, labelled('I have reviewed what will change and approve this action.'));
+          await clickSettingsControl(page, approveButton);
+          t005Step(steps, 'pointer', 'consent checkbox, then Approve');
         }
         const answer = JSON.parse((await permission.result).textResultForLlm);
-        assert.deepEqual([answer.status, answer.response.action, answer.response.confirmation], ['awaiting_acknowledgment', 'consent', sample.confirmation]);
+        assert.deepEqual([answer.status, answer.response.action, answer.response.operation, answer.response.confirmation],
+          ['awaiting_acknowledgment', 'consent', sample.operation, sample.confirmation]);
         assert.deepEqual(answer.response.targets, sample.targets, `${label}: consent names the complete targets exactly`);
         await owner.acknowledgePermission(permission, 'applied');
         await until(() => d.q(`document.querySelector('#dude-panel-needs [aria-label="Response status"]')?.innerText.startsWith('Permission acknowledged')`),
@@ -28215,7 +28267,7 @@ test('089 Redesign: email-client Inbox (unread/read, filters, Mark as unread, Ma
       ['Choose starter workflow', 'Options from dude'],
       ['Select checkout retry policy', 'Ask for clarification instead'],
       ['Verify host notification sound', 'Headless cannot hear audio.'],
-      ['Approve fixture cleanup', 'CLEANUP SAMPLE'],
+      ['Approve fixture cleanup', 'Deletes temp file.'],
     ]) {
       await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes(${JSON.stringify(promptText)}))`);
       await until(() => evaluate(page, `document.querySelector('#dude-panel-needs')?.innerText.includes(${JSON.stringify(expectedText)})`), `class view for ${promptText}`);
@@ -29232,12 +29284,27 @@ test('098 T002: A2UI Inbox SDK (15 controls, live validation, per-node degradati
 
     // F. Strictly native permission & preview remain unchanged (zero A2UI chrome) while live & pending.
     await openInboxItem('Native permission boundary check');
-    const permCheck = await evaluate(page, `({
-      hasSinput: Boolean(document.querySelector('.dude-sinput')),
-      hasA2ui: Boolean(document.querySelector('[data-a2ui-surface]')),
-      hasLiteral: document.querySelector('#dude-panel-needs')?.innerText?.includes('CONFIRM NATIVE'),
-    })`);
-    assert.deepEqual(permCheck, { hasSinput: false, hasA2ui: false, hasLiteral: true });
+    const permCheck = await evaluate(page, `(() => {
+      const panel = document.querySelector('#dude-panel-needs');
+      const consentLabel = [...panel.querySelectorAll('label')].find(n => n.textContent.trim() === 'I have reviewed what will change and approve this action.');
+      const literalLabel = [...panel.querySelectorAll('label')].find(n => n.textContent.trim() === 'Enter the exact confirmation');
+      return {
+        hasA2uiSinput: Boolean(panel.querySelector('.dude-sinput:not(.dude-perm-surface)')),
+        hasPermSurface: Boolean(panel.querySelector('section.dude-sinput.dude-perm-surface[aria-label="Exact operation"]')),
+        hasA2ui: Boolean(panel.querySelector('[data-a2ui-surface]')),
+        hasFallback: Boolean(panel.querySelector('[data-a2ui-fallback="true"]')),
+        hasConsentCheckbox: Boolean(consentLabel && document.getElementById(consentLabel.htmlFor)?.getAttribute('role') === 'checkbox'),
+        hasLiteralInput: Boolean(literalLabel || panel.innerText.includes('Required literal confirmation') || panel.innerText.includes('CONFIRM NATIVE')),
+      };
+    })()`);
+    assert.deepEqual(permCheck, {
+      hasA2uiSinput: false,
+      hasPermSurface: true,
+      hasA2ui: false,
+      hasFallback: false,
+      hasConsentCheckbox: true,
+      hasLiteralInput: false,
+    });
     await backToInbox();
 
     await openInboxItem('Native preview boundary check');
@@ -30377,6 +30444,823 @@ test('098 A2UI fallback regression: display-only and empty-children surfaces on 
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response')`);
     const emptyColumnResult = JSON.parse((await toolPromises.get('t098-empty-column-scope')).textResultForLlm);
     assert.deepEqual(emptyColumnResult.response, { class: 'scope_choice', action: 'choose', optionId: 'keep' });
+  } finally {
+    storeAppThemeChoice(null);
+    for (const c of controllers) c.abort();
+    await Promise.allSettled([...toolPromises.values()]);
+    if (driver) await cleanupBrowserDriver(driver);
+    if (instance) await closeInstance(id);
+    provider.dispose();
+    await closeBd();
+    fixture.cleanup();
+  }
+});
+
+test('113 T001: Click-first native Inbox permission form (Action summary, collapsed/expanded Technical details, zero typing consent & decline, unified action row, exclusive panels, isolated capture validation, settled read-only state, 9 themes WCAG AA, 5 viewports, forced-colors)', {
+  timeout: 240_000,
+  concurrency: false,
+}, async context => {
+  if (!t010BrowserReady(context)) return;
+  storeAppThemeChoice(null);
+  const { createNeedsYou, createReview, openInstance, closeInstance } = await load089Modules();
+  const fixture = create089WorkspaceFixture();
+  const closeBd = trackedBoardFixture(fixture.root);
+  const adapter = createReview({ root: fixture.root });
+  const sends = [];
+  const session = {
+    sessionId: `t113-perm-form-${randomUUID()}`,
+    send: async input => { sends.push(input); return `msg-${sends.length}`; },
+    rpc: { queue: { pendingItems: async () => ({ items: [], steeringMessages: [], inFlightSteeringCount: 0 }) } },
+  };
+  const provider = createNeedsYou({ root: fixture.root, reviewAdapter: adapter });
+  provider.bindSession(/** @type {any} */ (session));
+  provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+  const controllers = [];
+  /** @type {Map<string, Promise<any>>} */
+  const toolPromises = new Map();
+  const publish = request => {
+    const controller = new AbortController();
+    controllers.push(controller);
+    const promise = provider.tool.handler({ op: 'request', request }, {
+      sessionId: session.sessionId, toolName: 'dude_needs_you', toolCallId: `t113-req-${randomUUID()}`, signal: controller.signal,
+    });
+    toolPromises.set(request.requestRef, promise);
+    return controller;
+  };
+  const acknowledge = async (receipt, source, outcome, note) => {
+    const res = await provider.tool.handler({
+      op: 'acknowledge',
+      acknowledgment: {
+        receiptId: receipt.receiptId,
+        owner: receipt.owner,
+        requestRef: receipt.requestRef,
+        scope: receipt.scope,
+        previousRevision: receipt.previousRevision,
+        recognizes: receipt.recognizes,
+        source,
+        outcome,
+        note,
+      },
+    }, {
+      sessionId: session.sessionId,
+      toolName: 'dude_needs_you',
+      toolCallId: `t113-ack-${randomUUID()}`,
+      signal: new AbortController().signal,
+    });
+    assert.equal(res.resultType, 'success', res.textResultForLlm);
+    assert.equal(JSON.parse(res.textResultForLlm).status, outcome, res.textResultForLlm);
+    return res;
+  };
+
+  const shaA = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
+  const shaB = '09f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a';
+  const sessionTargets = [
+    { target: '.dude/cache/shadcn/components/ui/very-long-nested-target-path-alpha.jsx', revision: shaA },
+    { target: '.dude/cache/shadcn/components/ui/very-long-nested-target-path-beta.jsx\nSecondary target detail line', revision: shaB },
+  ];
+  const sessionConfirmation = 'REMOVE CACHE ARTIFACTS';
+  const multiLineConfirmation = 'APPLY CHECKOUT MIGRATION\nTARGET REVISION 011';
+
+  // 1. Session-scoped permission with 64-char target revision hashes.
+  publish({
+    owner: 'dude-ops',
+    requestRef: 't113-perm-session-single',
+    scope: { kind: 'session' },
+    source: { kind: 'session', revision: 'session-rev-113-a' },
+    revision: 'perm-rev-113-a',
+    class: 'permission',
+    prompt: 'Approve cached artifact cleanup for workspace',
+    whyHuman: 'Removes cached files from disk',
+    unblocks: 'Clean cache reset',
+    blocking: true,
+    fields: {
+      operation: 'cache:prune-artifacts',
+      targets: sessionTargets,
+      consequences: 'Deletes two cached files from disk.\nExisting project source files remain untouched.',
+      eligibility: 'Verified owner dude-ops on the joined workspace.\nReady to prune only the two listed cache artifacts.',
+      confirmation: sessionConfirmation,
+    },
+  });
+
+  // 2. Source-backed feature permission carrying a multi-line confirmation token underneath.
+  publish({
+    owner: 'dude-architect',
+    requestRef: 't113-perm-source-multi',
+    scope: { kind: 'feature', ideaPath: '.dude/ideas/011-beta-checkout.md', specPath: '.dude/specs/011-beta-checkout/spec.md' },
+    source: { kind: 'file', path: '.dude/ideas/011-beta-checkout.md', revision: fixture.idea011Revision },
+    revision: 'perm-rev-113-b',
+    class: 'permission',
+    prompt: 'Approve multi-line checkout migration permission',
+    whyHuman: 'Updates canonical checkout schema',
+    unblocks: 'Apply checkout migration',
+    blocking: true,
+    fields: {
+      operation: 'checkout:apply-migration',
+      targets: [
+        { target: '.dude/specs/011-beta-checkout/spec.md', revision: shaA },
+      ],
+      consequences: 'Applies migration plan to the checkout specification package.',
+      eligibility: 'Feature owner dude-architect verified exact spec ownership.',
+      confirmation: multiLineConfirmation,
+    },
+  });
+
+  // 3. Session-scoped permission for zero-typing blank Decline.
+  publish({
+    owner: 'dude-ops',
+    requestRef: 't113-perm-decline-blank',
+    scope: { kind: 'session' },
+    source: { kind: 'session', revision: 'session-rev-113-c' },
+    revision: 'perm-rev-113-c',
+    class: 'permission',
+    prompt: 'Decline zero-typing permission check',
+    whyHuman: 'Confirms default Canvas decline message',
+    unblocks: 'Skip optional cleanup',
+    blocking: false,
+    fields: {
+      operation: 'cache:drop-snapshots',
+      targets: [{ target: '.dude/cache/snapshots/latest.json', revision: shaB }],
+      consequences: 'Removes the latest cached snapshot file.',
+      eligibility: 'Owner dude-ops verified the snapshot file path.',
+      confirmation: 'DROP SNAPSHOTS',
+    },
+  });
+
+  // 4. Session-scoped permission for verbatim typed Decline note.
+  publish({
+    owner: 'dude-ops',
+    requestRef: 't113-perm-decline-verbatim',
+    scope: { kind: 'session' },
+    source: { kind: 'session', revision: 'session-rev-113-d' },
+    revision: 'perm-rev-113-d',
+    class: 'permission',
+    prompt: 'Decline verbatim-reason permission check',
+    whyHuman: 'Confirms custom decline text is preserved verbatim',
+    unblocks: 'Keep existing cache',
+    blocking: false,
+    fields: {
+      operation: 'cache:drop-archive',
+      targets: [{ target: '.dude/cache/archive/old.json', revision: shaA }],
+      consequences: 'Removes the archived cache file.',
+      eligibility: 'Owner dude-ops verified the archive file path.',
+      confirmation: 'DROP ARCHIVE',
+    },
+  });
+
+  // 5. Non-permission request to verify .dude-needs-meta[aria-label="Request scope"] stays intact on non-permission classes.
+  publish({
+    owner: 'dude',
+    requestRef: 't113-non-perm-fact',
+    scope: { kind: 'feature', ideaPath: '.dude/ideas/011-beta-checkout.md', specPath: '.dude/specs/011-beta-checkout/spec.md' },
+    source: { kind: 'file', path: '.dude/ideas/011-beta-checkout.md', revision: fixture.idea011Revision },
+    revision: 'fact-rev-113-e',
+    class: 'fact',
+    prompt: 'Non-permission request retains Request scope metadata',
+    whyHuman: 'Confirms non-permission layout continuity',
+    unblocks: 'Verify Request scope continuity',
+    blocking: false,
+    fields: { input: { kind: 'text' } },
+  });
+
+  await until(() => provider.read().requests.length === 5, 'all 5 Feature 113 requests published');
+
+  const id = `t113-perm-form-${randomUUID()}`;
+  const screenshotDir = process.env.DUDE_113_SCREENSHOT_DIR || null;
+  let instance, driver;
+  try {
+    instance = await openInstance(id, () => {}, null, { root: fixture.root }, provider);
+    const origin = new URL(instance.url).origin;
+    driver = await startBrowser();
+    const { page } = driver;
+    let respondPosts = 0;
+    page.on('Network.requestWillBeSent', event => {
+      if (event.request.method === 'POST' && event.request.url.startsWith(origin)
+        && new URL(event.request.url).pathname === '/api/needs-you/respond') {
+        respondPosts += 1;
+      }
+    });
+    const captureShot = async name => {
+      if (!screenshotDir) return;
+      fs.mkdirSync(screenshotDir, { recursive: true });
+      const { data } = await page.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
+      fs.writeFileSync(path.join(screenshotDir, `${name}.png`), Buffer.from(data, 'base64'));
+    };
+    const openInboxItem = async promptText => {
+      await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes(${JSON.stringify(promptText)}))`);
+      await until(() => evaluate(page, `document.querySelector('#dude-panel-needs h1.dude-title')?.textContent?.includes(${JSON.stringify(promptText)})`), `opened ${promptText}`);
+    };
+    const backToInbox = async () => {
+      await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(b => b.textContent.trim() === 'Inbox')`);
+      await until(() => evaluate(page, `Boolean(document.querySelector('[aria-label="Inbox filters"]'))`), 'returned to Inbox list');
+    };
+    const panelButton = label => `[...document.querySelectorAll('#dude-panel-needs button:not([role="checkbox"])')].find(b => b.textContent.trim() === ${JSON.stringify(label)} && b.getClientRects().length)`;
+    const labelledControl = label => `(() => { const l = [...document.querySelectorAll('#dude-panel-needs label')].find(n => n.textContent.trim() === ${JSON.stringify(label)}); return l && document.getElementById(l.htmlFor); })()`;
+    const detailsSummary = `document.querySelector('#dude-panel-needs details.dude-perm-details > summary')`;
+
+    await navigate(page, null, 1440, 'light', origin, 900);
+    await clickRailTab(page, 'needs');
+    await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 5`), 'all 5 Feature 113 requests listed');
+
+    // 0. Non-permission request retains .dude-needs-meta[aria-label="Request scope"].
+    await openInboxItem('Non-permission request retains Request scope metadata');
+    const nonPermScope = await evaluate(page, `(() => {
+      const scope = document.querySelector('#dude-panel-needs section.dude-needs-meta[aria-label="Request scope"]');
+      return {
+        present: Boolean(scope),
+        hasIdea: scope?.innerText?.includes('.dude/ideas/011-beta-checkout.md') ?? false,
+        hasSpec: scope?.innerText?.includes('.dude/specs/011-beta-checkout/spec.md') ?? false,
+        hasRef: scope?.innerText?.includes('Request: t113-non-perm-fact') ?? false,
+      };
+    })()`);
+    assert.deepEqual(nonPermScope, { present: true, hasIdea: true, hasSpec: true, hasRef: true },
+      'non-permission requests retain .dude-needs-meta[aria-label="Request scope"]');
+    await backToInbox();
+
+    // 1. Session-scoped permission default view: quiet header scope, flat hairline Action summary, decimal Items affected without inline hashes, collapsed Technical details, zero typing confirmation, unified wrapping row.
+    await openInboxItem('Approve cached artifact cleanup for workspace');
+    await settleAboutAnimations(page);
+    await captureShot('perm-session-1440x900-clearline-light');
+
+    const sessionView = await evaluate(page, `(() => {
+      const panel = document.querySelector('#dude-panel-needs');
+      const headerMeta = panel.querySelector('header p.dude-meta');
+      const scopeSlab = panel.querySelector('section[aria-label="Request scope"]');
+      const surface = panel.querySelector('section[aria-label="Exact operation"]');
+      const ol = surface?.querySelector('ol.dude-perm-targets');
+      const details = surface?.querySelector('details.dude-perm-details');
+      const approveBtn = [...panel.querySelectorAll('button[type="submit"]')].find(b => b.textContent.trim() === 'Approve');
+      const actionRow = approveBtn?.parentElement;
+      const rowButtons = [...(actionRow?.querySelectorAll('button') ?? [])].map(b => ({
+        label: b.textContent.trim(),
+        top: Math.round(b.getBoundingClientRect().top),
+        expanded: b.getAttribute('aria-expanded'),
+        variant: b.getAttribute('data-variant'),
+      }));
+      const allButtons = [...panel.querySelectorAll('button:not([role="checkbox"])')].map(b => b.textContent.trim());
+      const consentLabel = [...panel.querySelectorAll('label')].find(n => n.textContent.trim() === 'I have reviewed what will change and approve this action.');
+      const consentEl = consentLabel ? document.getElementById(consentLabel.htmlFor) : null;
+      const secHeadings = [...(surface?.querySelectorAll(':scope > .dude-perm-sec > .dude-perm-sec-h') ?? [])].map(h => h.textContent.trim());
+      const secProse = [...(surface?.querySelectorAll(':scope > .dude-perm-sec > p.dude-prose') ?? [])].map(p => p.textContent);
+      const targetTexts = [...(ol?.querySelectorAll('li') ?? [])].map(li => li.innerText);
+      return {
+        hasScopeSlab: Boolean(scopeSlab),
+        headerMetaSpans: [...(headerMeta?.querySelectorAll('span') ?? [])].map(s => s.textContent.trim()),
+        surfaceIsHairline: Boolean(surface?.matches('section.dude-sinput.dude-needs-scope.dude-perm-surface')),
+        surfaceIsLegacySlab: Boolean(surface?.classList.contains('dude-scope')),
+        hasInventedPills: Boolean(surface?.querySelector('.pill, .dude-pill')),
+        surfaceHeading: surface?.querySelector('.dude-sinput-h h2')?.textContent?.trim() ?? null,
+        secHeadings,
+        secProse,
+        olDecimal: ol ? getComputedStyle(ol).listStyleType : null,
+        needsScopeOlMatches: document.querySelector('.dude-needs-scope ol') === ol,
+        targetTexts,
+        detailsPresent: Boolean(details),
+        detailsOpen: Boolean(details?.open),
+        detailsSummary: details?.querySelector('summary')?.textContent?.trim() ?? null,
+        hasTokenBlock: Boolean(panel.querySelector('.dude-perm-token')),
+        hasConfirmLabel: Boolean([...panel.querySelectorAll('label')].find(n => n.textContent.trim() === 'Enter the exact confirmation')),
+        hasConfirmInput: Boolean(panel.querySelector('[data-slot="input"], [data-slot="textarea"]')),
+        hasRequiredLiteralText: panel.innerText.includes('Required literal confirmation'),
+        hasConfirmationPhraseText: panel.innerText.includes(${JSON.stringify(sessionConfirmation)}),
+        hasInlineHashA: panel.innerText.includes(${JSON.stringify(shaA)}),
+        hasInlineHashB: panel.innerText.includes(${JSON.stringify(shaB)}),
+        hasCopyButton: allButtons.some(label => /copy/i.test(label)),
+        consentChecked: consentEl?.getAttribute('aria-checked') ?? null,
+        hasSafeguard: panel.innerText.includes('The operation owner revalidates safety before running anything. Canvas does not execute this action directly.'),
+        rowButtons,
+        defaultVariantButtons: [...panel.querySelectorAll('button[data-variant="default"]')].map(b => b.textContent.trim()),
+        hasDisclaimer: panel.innerText.includes('Save as work item keeps this text for later. It does not answer the request or grant permission.'),
+        hasA2ui: Boolean(panel.querySelector('[data-a2ui-surface], [data-a2ui-fallback]')),
+      };
+    })()`);
+
+    assert.equal(sessionView.hasScopeSlab, false, 'FR-001/D2: permission omits stacked Request scope slab');
+    assert.deepEqual(sessionView.headerMetaSpans, ['Permission', 'Blocking', 'From dude-ops', 'This session · no canonical work item'],
+      'D2: permission shows quiet scope in header meta');
+    assert.equal(sessionView.surfaceIsHairline, true, 'FR-001: Action summary uses flat hairline .dude-sinput.dude-needs-scope.dude-perm-surface');
+    assert.equal(sessionView.surfaceIsLegacySlab, false, 'FR-001: Action summary does not use legacy .dude-scope');
+    assert.equal(sessionView.hasInventedPills, false, 'zero invented .pill badges on native permission');
+    assert.equal(sessionView.surfaceHeading, 'Action summary');
+    assert.deepEqual(sessionView.secHeadings, ['What will happen', 'Items affected (2)', 'Why this is ready']);
+    assert.deepEqual(sessionView.secProse, [
+      'Deletes two cached files from disk.\nExisting project source files remain untouched.',
+      'Verified owner dude-ops on the joined workspace.\nReady to prune only the two listed cache artifacts.',
+    ]);
+    assert.equal(sessionView.olDecimal, 'decimal', '.dude-needs-scope ol keeps decimal markers');
+    assert.equal(sessionView.needsScopeOlMatches, true, '.dude-needs-scope ol resolves to Items affected list');
+    assert.equal(sessionView.targetTexts.length, 2);
+    for (let i = 0; i < sessionTargets.length; i += 1) {
+      for (const line of sessionTargets[i].target.split('\n')) {
+        assert.ok(sessionView.targetTexts[i].includes(line), `target ${i} shows untruncated line ${line}`);
+      }
+      assert.equal(sessionView.targetTexts[i].includes(sessionTargets[i].revision), false, `target ${i} omits inline hash in primary scan`);
+    }
+    assert.equal(sessionView.detailsPresent, true);
+    assert.equal(sessionView.detailsOpen, false, 'FR-002: Technical details starts collapsed');
+    assert.equal(sessionView.detailsSummary, 'Technical details');
+    assert.equal(sessionView.hasTokenBlock, false, 'FR-003/D1: zero .dude-perm-token block');
+    assert.equal(sessionView.hasConfirmLabel, false, 'FR-003/D1: zero Enter the exact confirmation input');
+    assert.equal(sessionView.hasConfirmInput, false, 'FR-003/D1: zero text input or textarea on default permission form');
+    assert.equal(sessionView.hasRequiredLiteralText, false, 'FR-003/D1: zero Required literal confirmation phrase block');
+    assert.equal(sessionView.hasConfirmationPhraseText, false, 'FR-003/D1: literal confirmation string is never shown in Canvas');
+    assert.equal(sessionView.hasInlineHashA, false, 'FR-002: 64-char hash A stays collapsed inside Technical details');
+    assert.equal(sessionView.hasInlineHashB, false, 'FR-002: 64-char hash B stays collapsed inside Technical details');
+    assert.equal(sessionView.hasCopyButton, false, 'Functional Realism: zero Copy button');
+    assert.equal(sessionView.consentChecked, 'false', 'FR-003: consent checkbox starts unchecked');
+    assert.equal(sessionView.hasSafeguard, true, 'FR-003: exact safeguard notice is present');
+    assert.deepEqual(sessionView.rowButtons.map(b => b.label), ['Approve', 'Decline', 'Defer', 'Save as work item']);
+    assert.equal(new Set(sessionView.rowButtons.map(b => b.top)).size, 1, `FR-006: all 4 action buttons share one horizontal row at 1440x900 (${JSON.stringify(sessionView.rowButtons)})`);
+    assert.deepEqual(sessionView.rowButtons.slice(1).map(b => b.expanded), ['false', 'false', 'false']);
+    assert.deepEqual(sessionView.defaultVariantButtons, ['Approve'], 'Approve is the sole variant="default" primary CTA');
+    assert.equal(sessionView.hasDisclaimer, true);
+    assert.equal(sessionView.hasA2ui, false, 'FR-009: strictly native permission surface');
+
+    // 2. Expanded Technical details: full untruncated Scope, Operation, Request, Source, and 64-char Target revisions (2).
+    await clickSettingsControl(page, detailsSummary);
+    await settleAboutAnimations(page);
+    await captureShot('perm-session-details-open-1440x900-clearline-light');
+    const expandedDetails = await evaluate(page, `(() => {
+      const panel = document.querySelector('#dude-panel-needs');
+      const details = panel.querySelector('details.dude-perm-details');
+      const kvRows = [...(details?.querySelectorAll('.dude-kv dt') ?? [])].map((dt, i) => [
+        dt.textContent.trim(),
+        details.querySelectorAll('.dude-kv dd')[i]?.innerText ?? '',
+      ]);
+      const revHeading = details?.querySelector('.dude-perm-sec-h')?.textContent?.trim() ?? null;
+      const revItems = [...(details?.querySelectorAll('ol.dude-perm-revs li') ?? [])].map(li => {
+        const divs = [...li.querySelectorAll(':scope > .dude-code')];
+        return {
+          text: li.innerText,
+          pathRect: divs[0] ? { top: divs[0].getBoundingClientRect().top, bottom: divs[0].getBoundingClientRect().bottom } : null,
+          revRect: divs[1] ? { top: divs[1].getBoundingClientRect().top, bottom: divs[1].getBoundingClientRect().bottom } : null,
+        };
+      });
+      return {
+        open: Boolean(details?.open),
+        opBadge: details?.querySelector('code.dude-perm-op')?.textContent?.trim() ?? null,
+        kvRows,
+        revHeading,
+        revItems,
+        stillHidesConfirmation: !panel.innerText.includes(${JSON.stringify(sessionConfirmation)}),
+      };
+    })()`);
+    assert.equal(expandedDetails.open, true);
+    assert.equal(expandedDetails.opBadge, 'cache:prune-artifacts');
+    assert.deepEqual(expandedDetails.kvRows.map(([k]) => k), ['Scope', 'Operation', 'Request', 'Source']);
+    assert.ok(expandedDetails.kvRows[0][1].includes('This session · no canonical work item'));
+    assert.equal(expandedDetails.kvRows[1][1].trim(), 'cache:prune-artifacts');
+    assert.ok(expandedDetails.kvRows[2][1].includes('t113-perm-session-single'));
+    assert.ok(expandedDetails.kvRows[2][1].includes('Revision: perm-rev-113-a'));
+    assert.ok(expandedDetails.kvRows[3][1].includes('session'));
+    assert.ok(expandedDetails.kvRows[3][1].includes('Revision: session-rev-113-a'));
+    assert.equal(expandedDetails.revHeading, 'Target revisions (2)');
+    assert.equal(expandedDetails.revItems.length, 2);
+    for (let i = 0; i < sessionTargets.length; i += 1) {
+      for (const line of sessionTargets[i].target.split('\n')) {
+        assert.ok(expandedDetails.revItems[i].text.includes(line), `Target revision ${i} shows untruncated line ${line}`);
+      }
+      assert.ok(expandedDetails.revItems[i].text.includes(`Revision: ${sessionTargets[i].revision}`), `Target revision ${i} shows full 64-char hash`);
+      assert.ok(expandedDetails.revItems[i].revRect.top >= expandedDetails.revItems[i].pathRect.bottom - 1,
+        `Target revision ${i} sits cleanly below its path`);
+    }
+    assert.equal(expandedDetails.stillHidesConfirmation, true, 'expanded Technical details never reveals raw confirmation phrase');
+    await clickSettingsControl(page, detailsSummary);
+    assert.equal(await evaluate(page, `Boolean(document.querySelector('#dude-panel-needs details.dude-perm-details')?.open)`), false);
+
+    // 3. Exclusive secondary panels, accurate aria-expanded, sole variant="default" primary CTA (Approve), and isolated Save as work item validation.
+    const secondaryState = () => evaluate(page, `(() => {
+      const panel = document.querySelector('#dude-panel-needs');
+      const exp = label => [...panel.querySelectorAll('button:not([role="checkbox"])')].find(b => b.textContent.trim() === label)?.getAttribute('aria-expanded') ?? null;
+      return {
+        expanded: { decline: exp('Decline'), defer: exp('Defer'), capture: exp('Save as work item') },
+        sections: {
+          decline: Boolean(panel.querySelector('section[aria-label="Decline permission"]')),
+          defer: Boolean(panel.querySelector('section[aria-label="Deferral"]')),
+          capture: Boolean(panel.querySelector('section[aria-label="Save as work item"]')),
+        },
+        defaultVariantButtons: [...panel.querySelectorAll('button[data-variant="default"]')].map(b => b.textContent.trim()),
+      };
+    })()`);
+    await clickSettingsControl(page, panelButton('Decline'));
+    assert.deepEqual(await secondaryState(), {
+      expanded: { decline: 'true', defer: 'false', capture: 'false' },
+      sections: { decline: true, defer: false, capture: false },
+      defaultVariantButtons: ['Approve'],
+    }, 'Decline opens exclusively while Approve stays sole variant="default" CTA');
+    assert.equal(await evaluate(page, `${panelButton('Confirm decline')}?.disabled`), false,
+      'D3: Confirm decline is immediately enabled without typing a reason');
+    await clickSettingsControl(page, panelButton('Defer'));
+    assert.deepEqual(await secondaryState(), {
+      expanded: { decline: 'false', defer: 'true', capture: 'false' },
+      sections: { decline: false, defer: true, capture: false },
+      defaultVariantButtons: ['Approve'],
+    }, 'Defer closes Decline and opens exclusively while Approve stays sole variant="default" CTA');
+    await clickSettingsControl(page, panelButton('Save as work item'));
+    assert.deepEqual(await secondaryState(), {
+      expanded: { decline: 'false', defer: 'false', capture: 'true' },
+      sections: { decline: false, defer: false, capture: true },
+      defaultVariantButtons: ['Approve'],
+    }, 'Save as work item closes Defer and opens exclusively while Approve stays sole variant="default" CTA');
+
+    // Isolated Save as work item validation: blank submit shows Text required inside capture panel, never triggers Confirmation required or invalidates .dude-perm-check.
+    await clickSettingsControl(page, panelButton('Save this text'));
+    const captureValidation = await evaluate(page, `(() => {
+      const panel = document.querySelector('#dude-panel-needs');
+      const capSection = panel.querySelector('section[aria-label="Save as work item"]');
+      const capInput = ${labelledControl('Text to save')};
+      const consent = ${labelledControl('I have reviewed what will change and approve this action.')};
+      const permCheck = panel.querySelector('.dude-perm-check');
+      return {
+        hasTextRequiredInCapture: capSection?.innerText?.includes('Text required') ?? false,
+        focusOnCaptureTextarea: document.activeElement === capInput,
+        hasConfirmationRequired: panel.innerText.includes('Confirmation required'),
+        permCheckInvalid: permCheck?.getAttribute('data-invalid') ?? null,
+        consentAriaInvalid: consent?.getAttribute('aria-invalid') ?? null,
+      };
+    })()`);
+    assert.deepEqual(captureValidation, {
+      hasTextRequiredInCapture: true,
+      focusOnCaptureTextarea: true,
+      hasConfirmationRequired: false,
+      permCheckInvalid: null,
+      consentAriaInvalid: null,
+    }, 'Save as work item validation stays strictly isolated from permission consent validation');
+    await clickSettingsControl(page, panelButton('Save as work item'));
+    assert.deepEqual(await secondaryState(), {
+      expanded: { decline: 'false', defer: 'false', capture: 'false' },
+      sections: { decline: false, defer: false, capture: false },
+      defaultVariantButtons: ['Approve'],
+    }, 'toggling active secondary button closes all secondary panels');
+
+    // 4. Unchecked Approve is blocked with Confirmation required + focus on consent checkbox + zero provider POST.
+    const postsBeforeBlocked = respondPosts;
+    await clickSettingsControl(page, panelButton('Approve'));
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-needs')?.innerText?.includes('Confirmation required')`),
+      'Confirmation required notice shown when consent checkbox is unchecked');
+    const blockedCheck = await evaluate(page, `(() => {
+      const panel = document.querySelector('#dude-panel-needs');
+      const consent = ${labelledControl('I have reviewed what will change and approve this action.')};
+      const permCheck = panel.querySelector('.dude-perm-check');
+      return {
+        hasTitle: panel.innerText.includes('Confirmation required'),
+        hasMessage: panel.innerText.includes('Review the action summary and check the approval box before continuing.'),
+        focusOnConsent: document.activeElement === consent,
+        permCheckInvalid: permCheck?.getAttribute('data-invalid') ?? null,
+        consentAriaInvalid: consent?.getAttribute('aria-invalid') ?? null,
+      };
+    })()`);
+    assert.deepEqual(blockedCheck, {
+      hasTitle: true,
+      hasMessage: true,
+      focusOnConsent: true,
+      permCheckInvalid: 'true',
+      consentAriaInvalid: 'true',
+    }, 'FR-003: unchecked Approve shows Confirmation required, marks checkbox invalid, and focuses consent checkbox');
+    assert.equal(respondPosts, postsBeforeBlocked, 'FR-003: unchecked Approve sends nothing to the provider');
+
+    // Clear the validation notice cleanly by checking then unchecking consent before theme/viewport audits.
+    await clickSettingsControl(page, labelledControl('I have reviewed what will change and approve this action.'));
+    await clickSettingsControl(page, labelledControl('I have reviewed what will change and approve this action.'));
+    assert.equal(await evaluate(page, `document.querySelector('#dude-panel-needs')?.innerText?.includes('Confirmation required')`), false);
+
+    // 5. All 9 theme modes (Clearline, Dude, Strata light/dark + GitHub-app light/dark/deficient): WCAG 2.2 AA contrast & anti-vibe checks with Technical details expanded.
+    await clickSettingsControl(page, detailsSummary);
+    const themeMatrix = [
+      { label: 'clearline-light', followAppTheme: false, theme: 'clearline', mode: 'light', host: null, bg: '#ffffff', fg: '#201f1e' },
+      { label: 'clearline-dark', followAppTheme: false, theme: 'clearline', mode: 'dark', host: null, bg: '#2b2a29', fg: '#ffffff' },
+      { label: 'dude-light', followAppTheme: false, theme: 'dude', mode: 'light', host: null, bg: '#f9fbfa', fg: '#13211e' },
+      { label: 'dude-dark', followAppTheme: false, theme: 'dude', mode: 'dark', host: null, bg: '#1c2423', fg: '#e2edea' },
+      { label: 'strata-light', followAppTheme: false, theme: 'strata', mode: 'light', host: null, bg: '#ffffff', fg: '#14161a' },
+      { label: 'strata-dark', followAppTheme: false, theme: 'strata', mode: 'dark', host: null, bg: '#181b20', fg: '#edeff3' },
+      { label: 'github-app-light', followAppTheme: true, theme: 'clearline', mode: 'light', host: 'app-light', bg: '#fbfaff', fg: '#37306b' },
+      { label: 'github-app-dark', followAppTheme: true, theme: 'clearline', mode: 'dark', host: 'app-dark', bg: '#2d2b55', fg: '#ffffff' },
+      { label: 'github-app-deficient', followAppTheme: true, theme: 'clearline', mode: 'dark', host: 'deficient', bg: '#34325a', fg: null },
+    ];
+    for (const entry of themeMatrix) {
+      await setAppThemeHost(page, entry.host ?? 'none');
+      storeAppThemeChoice({ followAppTheme: entry.followAppTheme, theme: entry.theme, mode: entry.mode });
+      await evaluate(page, `window.dispatchEvent(new Event('focus'))`);
+      await until(async () => {
+        const cur = await evaluate(page, `(() => {${T085_KIT}
+          const root = document.querySelector('[data-dude-canvas-root]');
+          const bg = kit.hex(kit.surface(root));
+          const fg = kit.hex(kit.over(kit.token('dude-fg-default'), kit.surface(root)));
+          kit.done();
+          return { bg, fg };
+        })()`);
+        return cur.bg === entry.bg && (entry.fg === null || cur.fg === entry.fg);
+      }, `theme switched to ${entry.label}`);
+      await settleAboutAnimations(page);
+      if (['clearline-dark', 'dude-light', 'strata-dark'].includes(entry.label)) {
+        await captureShot(`perm-session-1440x900-${entry.label}`);
+      }
+
+      const textAudit = await t085TextSweep(page);
+      assert.deepEqual(textAudit.failures, [], `${entry.label}: all visible text meets WCAG 2.2 AA (${textAudit.count} runs, min ${textAudit.min})`);
+
+      const permAudit = await evaluate(page, `(() => {${T085_KIT}
+        const panel = document.querySelector('#dude-panel-needs');
+        const permSurface = panel.querySelector('.dude-perm-surface');
+        const details = panel.querySelector('.dude-perm-details');
+        const op = panel.querySelector('.dude-perm-op');
+        const checkbox = panel.querySelector('[data-slot="checkbox-control"]');
+        const approveBtn = [...panel.querySelectorAll('button[type="submit"]')].find(b => b.textContent.trim() === 'Approve');
+        const surfaceBorder = kit.over(kit.rgba(getComputedStyle(permSurface).borderTopColor), kit.surface(permSurface.parentElement));
+        const opBorder = kit.over(kit.rgba(getComputedStyle(op).borderTopColor), kit.surface(op.parentElement));
+        const cbBorder = kit.over(kit.rgba(getComputedStyle(checkbox).borderTopColor), kit.surface(checkbox.parentElement));
+        const approveSurf = kit.surface(approveBtn);
+        const approveText = kit.over(kit.rgba(getComputedStyle(approveBtn).color), approveSurf);
+        const focusRing = kit.over(kit.token('dude-focus-ring'), kit.surface(permSurface));
+        const gradients = [];
+        const blurs = [];
+        const shadows = [];
+        for (const el of [permSurface, details, op]) {
+          const cs = getComputedStyle(el);
+          if (/gradient\\(/i.test(cs.backgroundImage || '')) gradients.push(el.className);
+          if (cs.backdropFilter && cs.backdropFilter !== 'none') blurs.push(el.className);
+          if (cs.boxShadow && cs.boxShadow !== 'none') shadows.push({ cls: el.className, sh: cs.boxShadow });
+        }
+        const ratios = {
+          surfaceBorder: Math.round(kit.ratio(surfaceBorder, kit.surface(permSurface.parentElement)) * 100) / 100,
+          opBorder: Math.round(kit.ratio(opBorder, kit.surface(op.parentElement)) * 100) / 100,
+          checkboxBorder: Math.round(kit.ratio(cbBorder, kit.surface(checkbox.parentElement)) * 100) / 100,
+          approveFill: Math.round(kit.ratio(approveSurf, kit.surface(approveBtn.parentElement)) * 100) / 100,
+          approveText: Math.round(kit.ratio(approveText, approveSurf) * 100) / 100,
+          focusRing: Math.round(kit.ratio(focusRing, kit.surface(permSurface)) * 100) / 100,
+        };
+        kit.done();
+        return { ratios, gradients, blurs, shadows };
+      })()`);
+      assert.ok(permAudit.ratios.surfaceBorder >= 3.0, `${entry.label}: Action summary border >= 3.0 (${permAudit.ratios.surfaceBorder})`);
+      assert.ok(permAudit.ratios.opBorder >= 3.0, `${entry.label}: Operation badge border >= 3.0 (${permAudit.ratios.opBorder})`);
+      assert.ok(permAudit.ratios.checkboxBorder >= 3.0, `${entry.label}: checkbox border >= 3.0 (${permAudit.ratios.checkboxBorder})`);
+      assert.ok(permAudit.ratios.approveFill >= 3.0, `${entry.label}: Approve fill >= 3.0 (${permAudit.ratios.approveFill})`);
+      assert.ok(permAudit.ratios.approveText >= 4.5, `${entry.label}: Approve text >= 4.5 (${permAudit.ratios.approveText})`);
+      assert.ok(permAudit.ratios.focusRing >= 3.0, `${entry.label}: focus ring >= 3.0 (${permAudit.ratios.focusRing})`);
+      assert.deepEqual(permAudit.gradients, [], `${entry.label}: zero gradients`);
+      assert.deepEqual(permAudit.blurs, [], `${entry.label}: zero backdrop-filter`);
+      assert.deepEqual(permAudit.shadows, [], `${entry.label}: zero decorative shadows`);
+    }
+
+    // Restore Clearline Light and collapse Technical details for responsive checks.
+    await setAppThemeHost(page, 'none');
+    storeAppThemeChoice({ followAppTheme: false, theme: 'clearline', mode: 'light' });
+    await evaluate(page, `window.dispatchEvent(new Event('focus'))`);
+    await until(async () => (await t085Background(page)) === '#ffffff', 'restored Clearline light');
+    await clickSettingsControl(page, detailsSummary);
+    await settleAboutAnimations(page);
+
+    // 6. Responsive matrix: 1440x900, 768x900, 360x900, 180x450, 200% zoom (720x450 dpr 2) with Technical details CLOSED and EXPANDED.
+    const viewports = [
+      ['1440x900', 1440, 900, 1],
+      ['768x900', 768, 900, 1],
+      ['360x900', 360, 900, 1],
+      ['180x450', 180, 450, 1],
+      ['200pct-720x450', 720, 450, 2],
+    ];
+    const measureGeometry = () => evaluate(page, `(() => {
+      const panel = document.querySelector('#dude-panel-needs');
+      const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+      const clipped = [];
+      for (const el of panel.querySelectorAll('.dude-perm-surface, .dude-perm-targets li, .dude-perm-details, .dude-perm-op, .dude-kv dt, .dude-kv dd, .dude-perm-revs li > .dude-code, .dude-perm-safeguard')) {
+        if (!el.getClientRects().length) continue;
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        if ((cs.overflowX === 'hidden' || cs.overflowX === 'clip') && el.scrollWidth > el.clientWidth + 1) {
+          clipped.push({ reason: 'scrollWidth', cls: el.className, sw: el.scrollWidth, cw: el.clientWidth });
+        }
+        if (r.right > window.innerWidth + 1.5) {
+          clipped.push({ reason: 'rightEdge', cls: el.className, right: Math.round(r.right), limit: window.innerWidth });
+        }
+      }
+      const detailsOpen = Boolean(panel.querySelector('details.dude-perm-details')?.open);
+      const collapsedRevisions = detailsOpen ? [...panel.querySelectorAll('.dude-perm-revs li')].filter(li => {
+        const divs = [...li.querySelectorAll(':scope > .dude-code')];
+        return divs.length < 2 || divs[1].getBoundingClientRect().top < divs[0].getBoundingClientRect().bottom - 1;
+      }).length : 0;
+      const smallTargets = [];
+      for (const el of panel.querySelectorAll('button, input:not([type="hidden"]), textarea, [role="checkbox"], summary')) {
+        if (!el.getClientRects().length || el.closest('[hidden], [aria-hidden="true"]')) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 1 && r.height <= 1) continue;
+        if (r.width < 24 || r.height < 24) {
+          smallTargets.push({ tag: el.tagName, role: el.getAttribute('role'), text: el.textContent.trim().slice(0, 32), w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 });
+        }
+      }
+      return { overflow, clipped, detailsOpen, collapsedRevisions, smallTargets };
+    })()`);
+    for (const [vpLabel, width, height, dpr] of viewports) {
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dpr, mobile: false });
+      await settleBrowserWork(page);
+      if (vpLabel === '360x900' || vpLabel === '768x900') {
+        await captureShot(`perm-session-${vpLabel}-closed-clearline-light`);
+      }
+      const closedGeom = await measureGeometry();
+      assert.equal(closedGeom.detailsOpen, false, `${vpLabel} closed: Technical details is collapsed`);
+      assert.ok(closedGeom.overflow <= 0, `${vpLabel} closed: zero horizontal overflow (got ${closedGeom.overflow})`);
+      assert.deepEqual(closedGeom.clipped, [], `${vpLabel} closed: zero clipped elements`);
+      assert.deepEqual(closedGeom.smallTargets, [], `${vpLabel} closed: every interactive target is >= 24x24px`);
+
+      await clickSettingsControl(page, detailsSummary);
+      await settleBrowserWork(page);
+      if (vpLabel === '360x900' || vpLabel === '768x900') {
+        await captureShot(`perm-session-${vpLabel}-expanded-clearline-light`);
+      }
+      const openGeom = await measureGeometry();
+      assert.equal(openGeom.detailsOpen, true, `${vpLabel} expanded: Technical details is open`);
+      assert.ok(openGeom.overflow <= 0, `${vpLabel} expanded: zero horizontal overflow (got ${openGeom.overflow})`);
+      assert.deepEqual(openGeom.clipped, [], `${vpLabel} expanded: zero clipped elements`);
+      assert.equal(openGeom.collapsedRevisions, 0, `${vpLabel} expanded: every Revision line stays cleanly below its target path`);
+      assert.deepEqual(openGeom.smallTargets, [], `${vpLabel} expanded: every interactive target is >= 24x24px`);
+
+      await clickSettingsControl(page, detailsSummary);
+      await settleBrowserWork(page);
+    }
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await settleBrowserWork(page);
+
+    // 7. @media (forced-colors: active): crisp 1px solid CanvasText borders on permission surface, Technical details, operation badge, and secondary panel.
+    await clickSettingsControl(page, detailsSummary);
+    await clickSettingsControl(page, panelButton('Decline'));
+    await page.send('Emulation.setEmulatedMedia', {
+      media: '',
+      features: [
+        { name: 'prefers-color-scheme', value: 'dark' },
+        { name: 'forced-colors', value: 'active' },
+      ],
+    });
+    await settleBrowserWork(page);
+    await captureShot('perm-session-1440x900-forced-colors');
+    const forced = await evaluate(page, `(() => {
+      const panel = document.querySelector('#dude-panel-needs');
+      const probe = panel.appendChild(document.createElement('i'));
+      probe.style.cssText = 'color: CanvasText';
+      const canvasText = getComputedStyle(probe).color;
+      probe.remove();
+      const inspect = sel => {
+        const el = panel.querySelector(sel);
+        const cs = getComputedStyle(el);
+        return { width: cs.borderTopWidth, style: cs.borderTopStyle, matchesCanvasText: cs.borderTopColor === canvasText };
+      };
+      return {
+        matches: window.matchMedia('(forced-colors: active)').matches,
+        surface: inspect('.dude-sinput.dude-perm-surface'),
+        details: inspect('.dude-perm-details'),
+        op: inspect('.dude-perm-op'),
+        panel: inspect('.dude-perm-panel'),
+      };
+    })()`);
+    assert.deepEqual(forced, {
+      matches: true,
+      surface: { width: '1px', style: 'solid', matchesCanvasText: true },
+      details: { width: '1px', style: 'solid', matchesCanvasText: true },
+      op: { width: '1px', style: 'solid', matchesCanvasText: true },
+      panel: { width: '1px', style: 'solid', matchesCanvasText: true },
+    }, 'forced-colors renders 1px solid CanvasText borders on all permission surfaces');
+    await page.send('Emulation.setEmulatedMedia', {
+      media: '',
+      features: [
+        { name: 'prefers-color-scheme', value: 'light' },
+        { name: 'forced-colors', value: 'none' },
+      ],
+    });
+    await clickSettingsControl(page, panelButton('Cancel'));
+    await clickSettingsControl(page, detailsSummary);
+    await settleBrowserWork(page);
+
+    // 8. Checked Approve -> exact bound payload -> acknowledge -> settled read-only permission state (fields.confirmation === null, zero You sent, zero active inputs, intact Action summary + expandable Technical details + safeguard).
+    await clickSettingsControl(page, labelledControl('I have reviewed what will change and approve this action.'));
+    await clickSettingsControl(page, panelButton('Approve'));
+    const consentResult = JSON.parse((await toolPromises.get('t113-perm-session-single')).textResultForLlm);
+    assert.equal(consentResult.status, 'awaiting_acknowledgment');
+    assert.deepEqual(consentResult.response, {
+      class: 'permission',
+      action: 'consent',
+      operation: 'cache:prune-artifacts',
+      targets: sessionTargets,
+      confirmation: sessionConfirmation,
+    });
+    await acknowledge(consentResult.receipt, consentResult.receipt.source, 'applied', 'Cache cleanup completed.');
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-needs')?.innerText?.includes('Cache cleanup completed.')`), 'permission acknowledged settled');
+    await captureShot('perm-readonly-1440x900-clearline-light');
+    const settledRecord = provider.read().requests.find(r => r.request.requestRef === 't113-perm-session-single');
+    assert.equal(settledRecord?.request.fields.confirmation, null, 'settled permission record strips fields.confirmation to null');
+    const readOnlyState = await evaluate(page, `(() => {
+      const panel = document.querySelector('#dude-panel-needs');
+      const buttons = [...panel.querySelectorAll('button:not([role="checkbox"])')].map(b => b.textContent.trim());
+      return {
+        hasActionSummary: Boolean(panel.querySelector('section.dude-sinput.dude-perm-surface[aria-label="Exact operation"]')),
+        hasHeading: panel.querySelector('section.dude-perm-surface .dude-sinput-h h2')?.textContent?.trim() ?? null,
+        hasDetails: Boolean(panel.querySelector('details.dude-perm-details')),
+        detailsOpen: Boolean(panel.querySelector('details.dude-perm-details')?.open),
+        hasSafeguard: panel.innerText.includes('The operation owner revalidates safety before running anything. Canvas does not execute this action directly.'),
+        hasYouSent: Boolean(panel.querySelector('section[aria-label="You sent"]')),
+        hasActiveInputs: Boolean(panel.querySelector('input, textarea, [role="checkbox"], .dude-perm-check')),
+        hasApprove: buttons.includes('Approve'),
+        hasDecline: buttons.includes('Decline'),
+        hasDefer: buttons.includes('Defer'),
+        hasCapture: buttons.includes('Save as work item'),
+      };
+    })()`);
+    assert.deepEqual(readOnlyState, {
+      hasActionSummary: true,
+      hasHeading: 'Action summary',
+      hasDetails: true,
+      detailsOpen: false,
+      hasSafeguard: true,
+      hasYouSent: false,
+      hasActiveInputs: false,
+      hasApprove: false,
+      hasDecline: false,
+      hasDefer: false,
+      hasCapture: false,
+    }, 'FR-008: settled read-only permission keeps Action summary, collapsed Technical details, and safeguard with zero You sent and zero active inputs');
+    await clickSettingsControl(page, detailsSummary);
+    const settledDetailsText = await evaluate(page, `document.querySelector('#dude-panel-needs details.dude-perm-details')?.innerText ?? ''`);
+    assert.ok(settledDetailsText.includes('cache:prune-artifacts'), 'settled Technical details remains expandable and shows operation');
+    assert.ok(settledDetailsText.includes(`Revision: ${shaA}`), 'settled Technical details shows full 64-char hash A');
+    assert.ok(settledDetailsText.includes(`Revision: ${shaB}`), 'settled Technical details shows full 64-char hash B');
+
+    // 9. Source-backed feature permission with multi-line confirmation token underneath -> omits Save as work item, submits exact multi-line confirmation with zero typing.
+    await backToInbox();
+    await openInboxItem('Approve multi-line checkout migration permission');
+    await settleAboutAnimations(page);
+    await captureShot('perm-source-backed-1440x900-clearline-light');
+    await clickSettingsControl(page, detailsSummary);
+    const multiView = await evaluate(page, `(() => {
+      const panel = document.querySelector('#dude-panel-needs');
+      const details = panel.querySelector('details.dude-perm-details');
+      const approveBtn = [...panel.querySelectorAll('button[type="submit"]')].find(b => b.textContent.trim() === 'Approve');
+      const rowButtons = [...(approveBtn?.parentElement?.querySelectorAll('button') ?? [])].map(b => ({
+        label: b.textContent.trim(),
+        top: Math.round(b.getBoundingClientRect().top),
+      }));
+      return {
+        hasScopeSlab: Boolean(panel.querySelector('section[aria-label="Request scope"]')),
+        headerHasScope: Boolean(panel.querySelector('header p.dude-meta')?.innerText?.includes('011 · Beta checkout flow')),
+        detailsHasIdea: details?.innerText?.includes('.dude/ideas/011-beta-checkout.md') ?? false,
+        detailsHasSpec: details?.innerText?.includes('.dude/specs/011-beta-checkout/spec.md') ?? false,
+        detailsHasOp: details?.innerText?.includes('checkout:apply-migration') ?? false,
+        hasConfirmInput: Boolean(panel.querySelector('[data-slot="input"], [data-slot="textarea"]')),
+        hasMultiLineText: panel.innerText.includes('APPLY CHECKOUT MIGRATION'),
+        rowButtons,
+        hasDisclaimer: panel.innerText.includes('Save as work item keeps this text for later.'),
+      };
+    })()`);
+    assert.equal(multiView.hasScopeSlab, false);
+    assert.equal(multiView.headerHasScope, true);
+    assert.equal(multiView.detailsHasIdea, true);
+    assert.equal(multiView.detailsHasSpec, true);
+    assert.equal(multiView.detailsHasOp, true);
+    assert.equal(multiView.hasConfirmInput, false, 'zero confirmation typing control on multi-line confirmation token');
+    assert.equal(multiView.hasMultiLineText, false, 'raw multi-line confirmation token is not shown in Canvas');
+    assert.deepEqual(multiView.rowButtons.map(b => b.label), ['Approve', 'Decline', 'Defer'], 'FR-006: source-backed permission omits Save as work item');
+    assert.equal(new Set(multiView.rowButtons.map(b => b.top)).size, 1, 'source-backed action buttons share one horizontal row');
+    assert.equal(multiView.hasDisclaimer, false, 'FR-006: source-backed permission omits Save as work item disclaimer');
+
+    await clickSettingsControl(page, labelledControl('I have reviewed what will change and approve this action.'));
+    await clickSettingsControl(page, panelButton('Approve'));
+    const multiResult = JSON.parse((await toolPromises.get('t113-perm-source-multi')).textResultForLlm);
+    assert.equal(multiResult.status, 'awaiting_acknowledgment');
+    assert.deepEqual(multiResult.response, {
+      class: 'permission',
+      action: 'consent',
+      operation: 'checkout:apply-migration',
+      targets: [{ target: '.dude/specs/011-beta-checkout/spec.md', revision: shaA }],
+      confirmation: multiLineConfirmation,
+    }, 'FR-004: multi-line confirmation token submitted verbatim with zero typing');
+
+    // 10. Zero-typing blank Decline submits 'Declined in Canvas.'.
+    await backToInbox();
+    await openInboxItem('Decline zero-typing permission check');
+    await clickSettingsControl(page, panelButton('Decline'));
+    assert.equal(await evaluate(page, `${panelButton('Confirm decline')}?.disabled`), false, 'Confirm decline enabled immediately when blank');
+    await clickSettingsControl(page, panelButton('Confirm decline'));
+    const blankDeclineResult = JSON.parse((await toolPromises.get('t113-perm-decline-blank')).textResultForLlm);
+    assert.equal(blankDeclineResult.status, 'awaiting_acknowledgment');
+    assert.deepEqual(blankDeclineResult.response, {
+      class: 'permission',
+      action: 'decline',
+      text: 'Declined in Canvas.',
+    }, 'FR-005/D3: blank Decline submits default Declined in Canvas. reason with zero typing');
+
+    // 11. Typed Decline preserves leading/trailing/newline whitespace verbatim.
+    await backToInbox();
+    await openInboxItem('Decline verbatim-reason permission check');
+    await clickSettingsControl(page, panelButton('Decline'));
+    const verbatimDecline = '  Keep existing archive.\nDo not drop yet.  ';
+    await evaluate(page, `${labelledControl('Reason for declining (optional)')}.focus()`);
+    await page.send('Input.insertText', { text: '  Keep existing archive.' });
+    await key(page, 'Enter');
+    await page.send('Input.insertText', { text: 'Do not drop yet.  ' });
+    await clickSettingsControl(page, panelButton('Confirm decline'));
+    const verbatimDeclineResult = JSON.parse((await toolPromises.get('t113-perm-decline-verbatim')).textResultForLlm);
+    assert.equal(verbatimDeclineResult.status, 'awaiting_acknowledgment');
+    assert.deepEqual(verbatimDeclineResult.response, {
+      class: 'permission',
+      action: 'decline',
+      text: verbatimDecline,
+    }, 'FR-005/D3: typed Decline preserves leading, trailing, and newline whitespace verbatim');
   } finally {
     storeAppThemeChoice(null);
     for (const c of controllers) c.abort();

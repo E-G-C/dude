@@ -739,10 +739,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 118_154, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 121_141, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    'bbc42506d542a7088922832564afa0afb779c38fe76ca8f0cf44d89d06797279',
+    'f844912c5334ab289e61fb89da765f364bbc6e4d0666a3e1f3d157cedab96fb2',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);
@@ -762,10 +762,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_083_163, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_081_372, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    '4329fd2c8cddb9566d126981fafe2c2ab8508c9170f1c94e59f1c0f2cbd42b6e',
+    '409df951227c53a997c6fb9920bb39dcd43f394c543d2522a0ffd11aa05188fd',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');
@@ -1335,8 +1335,9 @@ function assertT011ClosedForms() {
   for (const requestClass of ['onboarding', 'fact', 'preview', 'manual_observation', 'permission', 'scope_choice']) {
     assert.match(needs, new RegExp(requestClass));
   }
-  assert.match(needs, /value\.confirmation !== fields\.confirmation/);
-  assert.match(needs, /targets: fields\.targets, confirmation: value\.confirmation/);
+  assert.match(needs, /if \(!value\.assent\)/);
+  assert.match(needs, /targets: fields\.targets, confirmation: fields\.confirmation/);
+  assert.doesNotMatch(needs, /Enter the exact confirmation|Required literal confirmation/);
   assert.match(needs, /Save as work item/);
   assert.match(needs, /Defer asks Dude to wait\. It does not save anything as a work item/);
   assert.match(needs, /void data\.capture\(value\.captureText, 'capture_only', record\)/);

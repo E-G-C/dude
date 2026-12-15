@@ -385,7 +385,6 @@ export function setPointer(dataModel, pointer, value) {
 const MAX_REGEX_QUANTIFIER_BOUND = 64;
 const MAX_REGEX_NFA_STATES = 512;
 const MAX_REGEX_COMPILE_STEPS = MAX_REGEX_NFA_STATES * 4;
-const MAX_REGEX_ALTERNATION_PATHS = 64;
 const MAX_REGEX_GROUP_DEPTH = 8;
 
 const REGEX_SIMPLE_ESCAPES = Object.freeze({
@@ -585,7 +584,7 @@ function matchesCharClassCode(cls, code) {
  * @param {string} pattern
  * @param {number} index
  * @param {number} maxBound
- * @returns {{ kind: 'repeat' | 'optional', unbounded: boolean, variable: boolean, min: number, max: number, next: number } | 'invalid' | null}
+ * @returns {{ min: number, max: number, next: number } | 'invalid' | null}
  */
 function readRegexQuantifier(pattern, index, maxBound) {
   if (index >= pattern.length) return null;
@@ -601,13 +600,13 @@ function readRegexQuantifier(pattern, index, maxBound) {
     let next = index + 1;
     if (pattern[next] === '?') next += 1;
     if (hasStackedQuantifier(next)) return 'invalid';
-    return { kind: 'repeat', unbounded: true, variable: true, min: ch === '+' ? 1 : 0, max: Infinity, next };
+    return { min: ch === '+' ? 1 : 0, max: Infinity, next };
   }
   if (ch === '?') {
     let next = index + 1;
     if (pattern[next] === '?') next += 1;
     if (hasStackedQuantifier(next)) return 'invalid';
-    return { kind: 'optional', unbounded: false, variable: true, min: 0, max: 1, next };
+    return { min: 0, max: 1, next };
   }
   if (ch === '{') {
     const m = /^\{(\d+)(?:,(\d*))?\}/.exec(pattern.slice(index));
@@ -615,16 +614,13 @@ function readRegexQuantifier(pattern, index, maxBound) {
     const min = Number(m[1]);
     const hasComma = m[0].includes(',');
     const maxStr = m[2];
-    const unbounded = hasComma && maxStr === '';
-    const max = hasComma ? (unbounded ? Infinity : Number(maxStr)) : min;
+    const max = hasComma ? (maxStr === '' ? Infinity : Number(maxStr)) : min;
     if (!Number.isSafeInteger(min) || min > maxBound) return 'invalid';
-    if (!unbounded && (!Number.isSafeInteger(max) || max > maxBound || max < min)) return 'invalid';
+    if (max !== Infinity && (!Number.isSafeInteger(max) || max > maxBound || max < min)) return 'invalid';
     let next = index + m[0].length;
     if (pattern[next] === '?') next += 1;
     if (hasStackedQuantifier(next)) return 'invalid';
-    const variable = unbounded || max > min;
-    const kind = unbounded || max > 1 ? 'repeat' : 'optional';
-    return { kind, unbounded, variable, min, max, next };
+    return { min, max, next };
   }
   return null;
 }
@@ -642,9 +638,11 @@ const NFA_ASSERT_NWB = 9;
 
 /**
  * Compile a regular expression pattern into a strictly linear-time Thompson NFA
- * matcher `(input: string) => boolean`, or `null` if the pattern uses unsupported
- * syntax (lookarounds, backreferences, Unicode properties) or exceeds state,
- * compile-step, or quantifier budgets (`maxStates <= 512`, `maxCompileSteps <= 2048`,
+ * matcher `(input: string) => boolean`, or `null` if the pattern is empty,
+ * oversized (`1..A2UI_LIMITS.maxRegexPatternLength`), contains control characters
+ * or invalid UTF-8, uses unsupported syntax (lookarounds, backreferences, Unicode
+ * properties), or exceeds group-depth, state, compile-step, or quantifier budgets
+ * (`maxGroupDepth <= 8`, `maxStates <= 512`, `maxCompileSteps <= 2048`,
  * `maxQuantifierBound <= 64`).
  *
  * Guarantees O(states * input.length) worst-case execution with zero backtracking:
@@ -655,7 +653,7 @@ const NFA_ASSERT_NWB = 9;
  * @returns {((input: string) => boolean) | null}
  */
 export function compileLinearRegex(pattern) {
-  if (typeof pattern !== 'string' || pattern.length > A2UI_LIMITS.maxRegexPatternLength) {
+  if (typeof pattern !== 'string' || pattern.length === 0 || pattern.length > A2UI_LIMITS.maxRegexPatternLength) {
     return null;
   }
   if (CONTROL_CHAR_RE.test(pattern) || !isValidUtf8String(pattern)) return null;
@@ -1074,384 +1072,11 @@ export function compileLinearRegex(pattern) {
 }
 
 /**
- * Static safety checker for user/agent-supplied regular expression patterns.
- * Rejects oversized patterns, backreferences, lookarounds, excessive repetition
- * counts, multiplicative alternation paths, nested quantifiers / catastrophic
- * backtracking shapes such as `(a+)+`, `(.*a){20}`, `([a-z]+)*`, `(a|aa)+`,
- * overlapping separators/groups, and nullable repeat prefixes before admitting
- * a pattern for linear-time Thompson NFA execution.
+ * Return `true` when `pattern` compiles under the bounded linear-time Thompson NFA.
  * @param {string} pattern
  * @returns {boolean}
  */
 export function isSafeRegexPattern(pattern) {
-  if (typeof pattern !== 'string' || pattern.length === 0 || pattern.length > A2UI_LIMITS.maxRegexPatternLength) {
-    return false;
-  }
-  if (CONTROL_CHAR_RE.test(pattern) || !isValidUtf8String(pattern)) return false;
-
-  /**
-   * @typedef {{ kind: 'literal', code: number }
-   *   | { kind: 'dot' }
-   *   | { kind: 'shorthand', code: string }
-   *   | { kind: 'class', cls: ParsedCharClass }
-   *   | { kind: 'group' }} RegexAtom
-   */
-  /** @typedef {{ atom: RegexAtom } | { branches: RequiredItem[][] }} RequiredItem */
-  /** @typedef {{ prefix: RequiredItem[], atom: RegexAtom }} LeadingRepeat */
-  /**
-   * @typedef {{
-   *   hasQuantifier: boolean,
-   *   hasOptional: boolean,
-   *   hasAlternation: boolean,
-   *   lastAtom: RegexAtom | null,
-   *   lastAtomQuantified: boolean,
-   *   branchHasRequired: boolean,
-   *   branchRequired: RequiredItem[],
-   *   groupBranches: RequiredItem[][],
-   *   leadingRepeats: LeadingRepeat[],
-   *   branchPaths: number,
-   *   altPaths: number,
-   *   nullable: boolean,
-   *   startsWithRepeat: boolean,
-   *   endsWithRepeat: boolean,
-   * }} GroupFrame
-   */
-  const MAX_VARIABLE_REPEATS = 6;
-  const MAX_VARIABLE_OPTIONALS = 8;
-  const MAX_LEADING_REPEATS = 64;
-  let variableRepeatCount = 0;
-  let variableOptionalCount = 0;
-
-  /** @returns {GroupFrame} */
-  const createFrame = () => ({
-    hasQuantifier: false,
-    hasOptional: false,
-    hasAlternation: false,
-    lastAtom: null,
-    lastAtomQuantified: false,
-    branchHasRequired: false,
-    branchRequired: [],
-    groupBranches: [],
-    leadingRepeats: [],
-    branchPaths: 1,
-    altPaths: 0,
-    nullable: false,
-    startsWithRepeat: false,
-    endsWithRepeat: false,
-  });
-
-  /** @type {GroupFrame[]} */
-  const stack = [createFrame()];
-
-  /**
-   * Return `true` when two atoms could match a common character.
-   * Proves disjointness for literal-vs-literal, literal-vs-dot, literal-vs-shorthand,
-   * and literal-vs-class; conservatively returns `true` for class/shorthand/dot/group pairs.
-   * @param {RegexAtom | null} prev
-   * @param {RegexAtom} curr
-   * @returns {boolean}
-   */
-  function atomsMayOverlap(prev, curr) {
-    if (!prev) return true;
-    if (prev.kind === 'literal' && curr.kind === 'literal') {
-      return prev.code === curr.code;
-    }
-    if (prev.kind === 'literal' || curr.kind === 'literal') {
-      const litCode = prev.kind === 'literal'
-        ? prev.code
-        : /** @type {{ kind: 'literal', code: number }} */ (curr).code;
-      const other = prev.kind === 'literal' ? curr : prev;
-      if (other.kind === 'dot') return !isLineTerminatorCode(litCode);
-      if (other.kind === 'shorthand') return matchesShorthandCode(other.code, litCode);
-      if (other.kind === 'class') return matchesCharClassCode(other.cls, litCode);
-      return true;
-    }
-    return true;
-  }
-
-  /**
-   * Return `true` when `item` guarantees matching an atom provably disjoint from `target`.
-   * @param {RequiredItem} item
-   * @param {RegexAtom | null} target
-   * @returns {boolean}
-   */
-  function isDisjointFromAll(item, target) {
-    if ('atom' in item) {
-      return !atomsMayOverlap(target, item.atom);
-    }
-    return item.branches.length > 0
-      && item.branches.every((branch) => branch.some((sub) => isDisjointFromAll(sub, target)));
-  }
-
-  /**
-   * Return `true` if any leading repeat inside a closed group can collide with `target`
-   * across an unguarded or overlapping required prefix.
-   * @param {LeadingRepeat[]} leadingRepeats
-   * @param {RegexAtom | null} target
-   * @returns {boolean}
-   */
-  function hasOverlappingLeadingRepeat(leadingRepeats, target) {
-    for (const lr of leadingRepeats) {
-      const disjointPrefix = lr.prefix.some((item) => isDisjointFromAll(item, target));
-      if (!disjointPrefix && atomsMayOverlap(target, lr.atom)) return true;
-    }
-    return false;
-  }
-
-  /**
-   * Propagate child group `leadingRepeats` into `parent` prefixed with `parent.branchRequired`.
-   * @param {GroupFrame} parent
-   * @param {LeadingRepeat[]} childRepeats
-   * @returns {boolean}
-   */
-  function propagateLeadingRepeats(parent, childRepeats) {
-    for (const lr of childRepeats) {
-      if (parent.leadingRepeats.length >= MAX_LEADING_REPEATS) return false;
-      parent.leadingRepeats.push({
-        prefix: parent.branchRequired.length > 0 ? [...parent.branchRequired, ...lr.prefix] : lr.prefix,
-        atom: lr.atom,
-      });
-    }
-    return true;
-  }
-
-  /**
-   * Record one parsed atom and its optional trailing quantifier on `frame`.
-   * Returns `-1` if overlapping adjacent repeating quantifiers or excessive
-   * variable-length quantifiers are detected.
-   * @param {GroupFrame} frame
-   * @param {RegexAtom} atom
-   * @param {{ kind: 'repeat' | 'optional', unbounded: boolean, variable: boolean, min: number, max: number, next: number } | 'invalid' | null} quant
-   * @param {number} fallbackNext
-   * @returns {number}
-   */
-  function applyAtom(frame, atom, quant, fallbackNext) {
-    if (quant === 'invalid') return -1;
-    if (quant && quant.kind === 'repeat') {
-      if (quant.variable) {
-        variableRepeatCount += 1;
-        if (variableRepeatCount > MAX_VARIABLE_REPEATS) return -1;
-      }
-      if (frame.lastAtomQuantified && atomsMayOverlap(frame.lastAtom, atom)) {
-        return -1;
-      }
-      const prevQuantified = frame.lastAtomQuantified;
-      if (!frame.branchHasRequired) frame.startsWithRepeat = true;
-      if (frame.leadingRepeats.length >= MAX_LEADING_REPEATS) return -1;
-      frame.leadingRepeats.push({ prefix: frame.branchRequired.slice(), atom });
-      if (quant.min > 0) {
-        frame.branchHasRequired = true;
-        frame.branchRequired.push({ atom });
-      }
-      frame.hasQuantifier = true;
-      // A zero-min repeat (`b*`) after an earlier repeat (`a+`) can match empty, so
-      // conservatively widen `lastAtom` so `a+b*a+` is still caught as overlapping.
-      frame.lastAtom = prevQuantified && quant.min === 0 ? { kind: 'group' } : atom;
-      frame.lastAtomQuantified = true;
-      return quant.next;
-    }
-    if (quant && quant.kind === 'optional') {
-      if (quant.variable) {
-        variableOptionalCount += 1;
-        if (variableOptionalCount > MAX_VARIABLE_OPTIONALS) return -1;
-      }
-      if (quant.min > 0) {
-        frame.branchHasRequired = true;
-        frame.branchRequired.push({ atom });
-      }
-      frame.hasOptional = true;
-      // Preserve lastAtomQuantified across nullable optional atoms so `a+b?a+`
-      // cannot disguise adjacent overlapping repeats when the optional matches empty.
-      if (!frame.lastAtomQuantified) frame.lastAtom = atom;
-      return quant.next;
-    }
-    frame.branchHasRequired = true;
-    frame.branchRequired.push({ atom });
-    // Preserve lastAtomQuantified and lastAtom across overlapping unquantified
-    // separators (`.*b.*`, `a+aa+`, `\w+a\w+`) so they cannot disguise backtracking chains.
-    if (!(frame.lastAtomQuantified && atomsMayOverlap(frame.lastAtom, atom))) {
-      frame.lastAtom = atom;
-      frame.lastAtomQuantified = false;
-    }
-    return fallbackNext;
-  }
-
-  let i = 0;
-  while (i < pattern.length) {
-    const frame = stack[stack.length - 1];
-    const ch = pattern[i];
-
-    if (ch === '\\') {
-      const esc = parseRegexEscape(pattern, i, false);
-      if (!esc) return false;
-      if (esc.kind === 'anchor') {
-        if (readRegexQuantifier(pattern, esc.next, MAX_REGEX_QUANTIFIER_BOUND) !== null) return false;
-        i = esc.next;
-        continue;
-      }
-      /** @type {RegexAtom} */
-      const atom = esc.kind === 'char'
-        ? { kind: 'literal', code: esc.code }
-        : { kind: 'shorthand', code: esc.code };
-      const advance = applyAtom(frame, atom, readRegexQuantifier(pattern, esc.next, MAX_REGEX_QUANTIFIER_BOUND), esc.next);
-      if (advance < 0) return false;
-      i = advance;
-      continue;
-    }
-
-    if (ch === '[') {
-      const parsed = parseCharClass(pattern, i);
-      if (!parsed) return false;
-      const advance = applyAtom(
-        frame,
-        { kind: 'class', cls: parsed.cls },
-        readRegexQuantifier(pattern, parsed.next, MAX_REGEX_QUANTIFIER_BOUND),
-        parsed.next,
-      );
-      if (advance < 0) return false;
-      i = advance;
-      continue;
-    }
-
-    if (ch === '(') {
-      if (stack.length > MAX_REGEX_GROUP_DEPTH) return false;
-      let next = i + 1;
-      if (pattern[next] === '?') {
-        const after = pattern.slice(next + 1);
-        // Reject all lookarounds (`(?=`, `(?!`, `(?<=`, `(?<!`).
-        if (after.startsWith('=') || after.startsWith('!')
-          || after.startsWith('<=') || after.startsWith('<!')) {
-          return false;
-        }
-        if (after.startsWith(':')) {
-          next += 2;
-        } else if (after.startsWith('<')) {
-          const endName = pattern.indexOf('>', next + 2);
-          if (endName === -1) return false;
-          const groupName = pattern.slice(next + 2, endName);
-          if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(groupName)) return false;
-          next = endName + 1;
-        } else {
-          return false;
-        }
-      }
-      stack.push(createFrame());
-      i = next;
-      continue;
-    }
-
-    if (ch === ')') {
-      if (stack.length <= 1) return false;
-      const closed = /** @type {GroupFrame} */ (stack.pop());
-      closed.endsWithRepeat = closed.endsWithRepeat || closed.lastAtomQuantified;
-      if (!closed.branchHasRequired) closed.nullable = true;
-      closed.groupBranches.push(closed.branchRequired);
-      closed.altPaths += closed.branchPaths;
-      if (closed.altPaths > MAX_REGEX_ALTERNATION_PATHS) return false;
-
-      const parent = stack[stack.length - 1];
-      const quant = readRegexQuantifier(pattern, i + 1, MAX_REGEX_QUANTIFIER_BOUND);
-      if (quant === 'invalid') return false;
-      const groupPaths = closed.altPaths + (quant && quant.kind === 'optional' ? 1 : 0);
-      parent.branchPaths *= groupPaths;
-      if (parent.branchPaths > MAX_REGEX_ALTERNATION_PATHS) return false;
-
-      const groupAtom = /** @type {RegexAtom} */ ({ kind: 'group' });
-      if (quant && quant.kind === 'repeat') {
-        if (closed.hasQuantifier || closed.hasOptional || closed.hasAlternation || closed.nullable) {
-          return false;
-        }
-        const advance = applyAtom(parent, groupAtom, quant, quant.next);
-        if (advance < 0) return false;
-        i = advance;
-      } else if (quant && quant.kind === 'optional') {
-        if (parent.lastAtomQuantified && closed.startsWithRepeat) return false;
-        if (parent.lastAtomQuantified && hasOverlappingLeadingRepeat(closed.leadingRepeats, parent.lastAtom)) {
-          return false;
-        }
-        if (closed.hasQuantifier) parent.hasQuantifier = true;
-        if (closed.hasAlternation) parent.hasAlternation = true;
-        if (!parent.branchHasRequired && closed.startsWithRepeat) parent.startsWithRepeat = true;
-        if (!propagateLeadingRepeats(parent, closed.leadingRepeats)) return false;
-        const effectiveQuant = closed.nullable ? { ...quant, min: 0 } : quant;
-        const advance = applyAtom(parent, groupAtom, effectiveQuant, quant.next);
-        if (advance < 0) return false;
-        if (closed.endsWithRepeat) {
-          parent.lastAtom = groupAtom;
-          parent.lastAtomQuantified = true;
-        }
-        i = advance;
-      } else {
-        if (parent.lastAtomQuantified && closed.startsWithRepeat) return false;
-        if (parent.lastAtomQuantified && hasOverlappingLeadingRepeat(closed.leadingRepeats, parent.lastAtom)) {
-          return false;
-        }
-        if (closed.hasQuantifier) parent.hasQuantifier = true;
-        if (closed.hasOptional) parent.hasOptional = true;
-        if (closed.hasAlternation) parent.hasAlternation = true;
-        if (!parent.branchHasRequired && closed.startsWithRepeat) parent.startsWithRepeat = true;
-        if (!propagateLeadingRepeats(parent, closed.leadingRepeats)) return false;
-        if (closed.nullable) {
-          // Nullable unquantified groups (`(?:)`, `(?:b*)`) cannot break adjacency.
-          if (closed.endsWithRepeat) {
-            parent.lastAtom = groupAtom;
-            parent.lastAtomQuantified = true;
-          }
-        } else {
-          const groupReq = /** @type {RequiredItem} */ ({ branches: closed.groupBranches });
-          const disjointFromParent = parent.lastAtomQuantified
-            && isDisjointFromAll(groupReq, parent.lastAtom);
-          parent.branchHasRequired = true;
-          parent.branchRequired.push(groupReq);
-          if (closed.endsWithRepeat) {
-            parent.lastAtom = !closed.hasAlternation && closed.lastAtom ? closed.lastAtom : groupAtom;
-            parent.lastAtomQuantified = true;
-          } else if (!parent.lastAtomQuantified || disjointFromParent) {
-            parent.lastAtom = groupAtom;
-            parent.lastAtomQuantified = false;
-          }
-        }
-        i += 1;
-      }
-      continue;
-    }
-
-    if (ch === '|') {
-      frame.endsWithRepeat = frame.endsWithRepeat || frame.lastAtomQuantified;
-      if (!frame.branchHasRequired) frame.nullable = true;
-      frame.groupBranches.push(frame.branchRequired);
-      frame.altPaths += frame.branchPaths;
-      if (frame.altPaths > MAX_REGEX_ALTERNATION_PATHS) return false;
-      frame.branchPaths = 1;
-      frame.hasAlternation = true;
-      frame.lastAtom = null;
-      frame.lastAtomQuantified = false;
-      frame.branchHasRequired = false;
-      frame.branchRequired = [];
-      i += 1;
-      continue;
-    }
-    if (ch === '^' || ch === '$') {
-      if (readRegexQuantifier(pattern, i + 1, MAX_REGEX_QUANTIFIER_BOUND) !== null) return false;
-      frame.lastAtom = null;
-      frame.lastAtomQuantified = false;
-      i += 1;
-      continue;
-    }
-    if (ch === '*' || ch === '+' || ch === '?') return false;
-    if (ch === '{' && readRegexQuantifier(pattern, i, MAX_REGEX_QUANTIFIER_BOUND) !== null) return false;
-
-    /** @type {RegexAtom} */
-    const atom = ch === '.' ? { kind: 'dot' } : { kind: 'literal', code: ch.charCodeAt(0) };
-    const advance = applyAtom(frame, atom, readRegexQuantifier(pattern, i + 1, MAX_REGEX_QUANTIFIER_BOUND), i + 1);
-    if (advance < 0) return false;
-    i = advance;
-  }
-
-  if (stack.length !== 1) return false;
-  const root = stack[0];
-  root.altPaths += root.branchPaths;
-  if (root.altPaths > MAX_REGEX_ALTERNATION_PATHS) return false;
   return compileLinearRegex(pattern) !== null;
 }
 
@@ -1556,7 +1181,7 @@ const DEFAULT_FUNCTIONS = Object.freeze({
     const value = args?.value;
     const pattern = args?.pattern;
     if (typeof value !== 'string' || value.length > A2UI_LIMITS.maxRegexInputLength) return false;
-    if (typeof pattern !== 'string' || !isSafeRegexPattern(pattern)) return false;
+    if (typeof pattern !== 'string') return false;
     const matcher = compileLinearRegex(pattern);
     return matcher !== null ? matcher(value) : false;
   },
@@ -1937,7 +1562,7 @@ function validateDynamicExpr(expr, registry, depth = 0) {
     }
     const args = expr.args ?? {};
     if (expr.call === 'regex' && typeof args.pattern === 'string') {
-      if (!isSafeRegexPattern(args.pattern)) {
+      if (compileLinearRegex(args.pattern) === null) {
         throw new A2uiError('unsafe_regex', 'Unsafe or oversized regular expression rejected.');
       }
     }
