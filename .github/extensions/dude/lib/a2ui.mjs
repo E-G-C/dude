@@ -2044,12 +2044,13 @@ function normalizeChecks(rawChecks, boundPath, registry) {
 /**
  * Normalize a child-ID list (`string[]` or `{ explicitList: string[] }`).
  * @param {unknown} raw
+ * @param {boolean} [requireNonEmpty]
  * @returns {string[]}
  */
-function normalizeChildIds(raw) {
+function normalizeChildIds(raw, requireNonEmpty = false) {
   const arr = isPlainObject(raw) && Array.isArray(raw.explicitList) ? raw.explicitList : raw;
-  if (!Array.isArray(arr)) {
-    throw new A2uiError('invalid_component', 'Container children must be an array of component IDs.');
+  if (!Array.isArray(arr) || (requireNonEmpty && arr.length === 0)) {
+    throw new A2uiError('invalid_component', 'Container children must be a non-empty array of component IDs.');
   }
   if (arr.length > A2UI_LIMITS.maxListItems) {
     throw new A2uiError('max_list_items_exceeded', `Children list exceeds maxListItems (${A2UI_LIMITS.maxListItems}).`);
@@ -2189,16 +2190,16 @@ function normalizeComponent(raw, registry, allowPartialDegradation, isRoot) {
 
   switch (component) {
     case 'Column': {
-      const children = normalizeChildIds(raw.children ?? []);
+      const children = normalizeChildIds(raw.children, true);
       return componentOutcome({ id, component, children }, children);
     }
     case 'Row': {
-      const children = normalizeChildIds(raw.children ?? []);
+      const children = normalizeChildIds(raw.children, true);
       const align = checkEnum(raw.align, ALIGN_VALUES, undefined);
       return componentOutcome(compact({ id, component, children, align }), children);
     }
     case 'List': {
-      const children = normalizeChildIds(raw.children ?? []);
+      const children = normalizeChildIds(raw.children, true);
       const direction = checkEnum(raw.direction, LIST_DIRECTIONS, 'vertical');
       const align = checkEnum(raw.align, ALIGN_VALUES, undefined);
       return componentOutcome(compact({ id, component, children, direction, align }), children);
@@ -2648,6 +2649,23 @@ export function parseA2uiSurface(input, options) {
   const normalizedCache = new Map();
   /** @type {Map<string, number>} */
   const completedHeight = new Map();
+  /** @type {Set<string>} */
+  const prunedIds = new Set();
+
+  /** @param {Record<string, unknown>} rawNode */
+  function markPruned(rawNode) {
+    const stack = collectChildIds(rawNode, registry);
+    while (stack.length > 0) {
+      const cid = /** @type {string} */ (stack.pop());
+      if (prunedIds.has(cid)) continue;
+      const childRaw = rawComponents.get(cid);
+      if (!childRaw) continue;
+      prunedIds.add(cid);
+      for (const next of collectChildIds(childRaw, registry)) {
+        if (!prunedIds.has(next)) stack.push(next);
+      }
+    }
+  }
 
   /**
    * Memoized O(V + E) DFS verifying acyclicity, reference integrity, and `maxDepth`.
@@ -2678,6 +2696,7 @@ export function parseA2uiSurface(input, options) {
       normalized = normalizeComponent(raw, registry, allowPartialDegradation, id === 'root');
       normalizedCache.set(id, normalized);
       componentsById[id] = normalized.node;
+      if (normalized.node.degraded === true) markPruned(raw);
       if (normalized.degradedEntry && !degradedSeen.has(id)) {
         degradedSeen.add(id);
         degradedNodes.push(normalized.degradedEntry);
@@ -2701,6 +2720,12 @@ export function parseA2uiSurface(input, options) {
 
   walk('root', 0);
 
+  for (const id of rawComponents.keys()) {
+    if (!Object.hasOwn(componentsById, id) && !prunedIds.has(id)) {
+      throw new A2uiError('invalid_component', `Unreachable component "${id}".`);
+    }
+  }
+
   return deepFreeze(/** @type {A2uiSurface} */ ({
     version: '1.0',
     surfaceId,
@@ -2711,6 +2736,34 @@ export function parseA2uiSurface(input, options) {
     degradedNodes,
     submitActions,
   }));
+}
+
+/**
+ * Extract referenced child IDs from a raw or normalized component node.
+ * @param {Readonly<Record<string, unknown>>} node
+ * @param {Readonly<A2uiRegistry>} registry
+ * @returns {string[]}
+ */
+function collectChildIds(node, registry) {
+  const comp = typeof node.component === 'string' && Object.hasOwn(registry.components, node.component)
+    ? registry.components[node.component]
+    : undefined;
+  if (comp && typeof comp.getChildren === 'function') {
+    return comp.getChildren(/** @type {Record<string, unknown>} */ (node)).filter((c) => typeof c === 'string');
+  }
+  /** @type {string[]} */
+  const out = [];
+  const list = isPlainObject(node.children) && Array.isArray(node.children.explicitList)
+    ? node.children.explicitList
+    : node.children;
+  if (Array.isArray(list)) for (const cid of list) if (typeof cid === 'string') out.push(cid);
+  for (const key of ['child', 'trigger', 'content', 'entryPointChild', 'contentChild']) {
+    if (typeof node[key] === 'string') out.push(/** @type {string} */ (node[key]));
+  }
+  if (Array.isArray(node.tabItems)) {
+    for (const tab of node.tabItems) if (isPlainObject(tab) && typeof tab.child === 'string') out.push(tab.child);
+  }
+  return out;
 }
 
 /**
@@ -2730,25 +2783,7 @@ function traverseSurface(surface, visitor, registry = DEFAULT_REGISTRY) {
     if (!node) return;
     visitor(node);
     if (node.degraded === true) return;
-    const comp = /** @type {string} */ (node.component);
-    const desc = Object.hasOwn(registry.components, comp) ? registry.components[comp] : undefined;
-    if (desc && typeof desc.getChildren === 'function') {
-      for (const cid of desc.getChildren(/** @type {Record<string, unknown>} */ (node))) {
-        if (typeof cid === 'string') visit(cid);
-      }
-      return;
-    }
-    if (Array.isArray(node.children)) {
-      for (const cid of node.children) visit(/** @type {string} */ (cid));
-    }
-    if (typeof node.child === 'string') visit(node.child);
-    if (Array.isArray(node.tabItems)) {
-      for (const tab of node.tabItems) {
-        if (tab && typeof tab.child === 'string') visit(tab.child);
-      }
-    }
-    if (typeof node.trigger === 'string') visit(node.trigger);
-    if (typeof node.content === 'string') visit(node.content);
+    for (const cid of collectChildIds(node, registry)) visit(cid);
   }
   visit(surface.rootId);
 }
@@ -2767,6 +2802,22 @@ function isWritableInputNode(node, registry) {
   if (BUILTIN_INPUT_COMPONENTS.has(comp)) return true;
   if (comp === 'Tabs' || comp === 'Button') return false;
   return Object.hasOwn(registry.components, comp) && registry.components[comp].kind === 'interactive';
+}
+
+/**
+ * Return `true` iff `surface` has at least one reachable non-degraded writable control or submit action.
+ * @param {Readonly<A2uiSurface>} surface
+ * @param {Readonly<A2uiRegistry>} [registry]
+ * @returns {boolean}
+ */
+export function hasInteractiveA2uiControls(surface, registry = DEFAULT_REGISTRY) {
+  if (!surface || !surface.componentsById) return false;
+  if (Array.isArray(surface.submitActions) && surface.submitActions.length > 0) return true;
+  let found = false;
+  traverseSurface(surface, (node) => {
+    if (!found && isWritableInputNode(node, registry)) found = true;
+  }, registry);
+  return found;
 }
 
 /**
@@ -3337,8 +3388,8 @@ export function validateA2uiSubmission(surface, dataModel, text, options = {}) {
     };
   }
 
-  // Reject completely blank submission when the surface has interactive controls.
-  if (state.interactiveCount > 0 && !state.hasAnyValue && !hasNote) {
+  // Reject completely blank submission unless the surface declares a submit action without inputs.
+  if (!state.hasAnyValue && !hasNote && (state.interactiveCount > 0 || !surface.submitActions?.length)) {
     addError('root', 'Submission', 'Provide at least one structured answer or a note.');
     return { ok: false, dataModel: authoritativeModel, errors, errorsByComponentId };
   }

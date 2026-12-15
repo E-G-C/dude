@@ -3640,7 +3640,7 @@ test('T012 anchoring regression: nested-scroll Open comment clips then recovers 
         )));
         assert.equal(
           productAppSha256,
-          'ec13f70a034d39fc561b803167650825c9d43a9e4e55a39b86225c8dbb3c5027',
+          '4329fd2c8cddb9566d126981fafe2c2ab8508c9170f1c94e59f1c0f2cbd42b6e',
           'the exact-source regression executes the current published product UI',
         );
         const exactHarnessOptions = {
@@ -30204,6 +30204,179 @@ test('098 T003: A2UI Inbox acceptance (4 eligible classes, 13 functions, 8 theme
     }
 
     assert.deepEqual(externalRequests, [], 'zero external network requests across full T003 acceptance test');
+  } finally {
+    storeAppThemeChoice(null);
+    for (const c of controllers) c.abort();
+    await Promise.allSettled([...toolPromises.values()]);
+    if (driver) await cleanupBrowserDriver(driver);
+    if (instance) await closeInstance(id);
+    provider.dispose();
+    await closeBd();
+    fixture.cleanup();
+  }
+});
+
+test('098 A2UI fallback regression: display-only and empty-children surfaces on scope_choice fall back to plain-text fields.options', {
+  timeout: 120_000,
+  concurrency: false,
+}, async context => {
+  if (!t010BrowserReady(context)) return;
+  storeAppThemeChoice(null);
+  const { createNeedsYou, createReview, openInstance, closeInstance } = await load089Modules();
+  const fixture = create089WorkspaceFixture();
+  const closeBd = trackedBoardFixture(fixture.root);
+  const adapter = createReview({ root: fixture.root });
+  const sends = [];
+  const session = {
+    sessionId: `t098-a2ui-empty-fallback-${randomUUID()}`,
+    send: async input => { sends.push(input); return `msg-${sends.length}`; },
+    rpc: { queue: { pendingItems: async () => ({ items: [], steeringMessages: [], inFlightSteeringCount: 0 }) } },
+  };
+  const provider = createNeedsYou({ root: fixture.root, reviewAdapter: adapter });
+  provider.bindSession(/** @type {any} */ (session));
+  provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+  const controllers = [];
+  /** @type {Map<string, Promise<any>>} */
+  const toolPromises = new Map();
+  const publish = request => {
+    const controller = new AbortController();
+    controllers.push(controller);
+    const promise = provider.tool.handler({ op: 'request', request }, {
+      sessionId: session.sessionId, toolName: 'dude_needs_you', toolCallId: `t098-fb-req-${randomUUID()}`, signal: controller.signal,
+    });
+    toolPromises.set(request.requestRef, promise);
+    return controller;
+  };
+
+  publish({
+    owner: 'dude-spec-lead', requestRef: 't098-display-only-scope', scope: { kind: 'session' },
+    source: { kind: 'session', revision: 'r1' }, revision: 'r1', class: 'scope_choice',
+    prompt: 'Choose rollout scope (display-only A2UI)', whyHuman: 'Verify non-interactive A2UI falls back', unblocks: 'Rollout',
+    blocking: true,
+    fields: {
+      options: [
+        { id: 'narrow', label: 'Narrow rollout', consequence: 'Ships only the targeted bug fix.' },
+        { id: 'broad', label: 'Broad rollout', consequence: 'Expands scope across additional modules.' },
+      ],
+    },
+  });
+  publish({
+    owner: 'dude-spec-lead', requestRef: 't098-empty-column-scope', scope: { kind: 'session' },
+    source: { kind: 'session', revision: 'r2' }, revision: 'r2', class: 'scope_choice',
+    prompt: 'Choose rollout scope (empty-column A2UI)', whyHuman: 'Verify empty Column A2UI falls back', unblocks: 'Defaults',
+    blocking: true,
+    fields: {
+      options: [
+        { id: 'keep', label: 'Keep current defaults', consequence: 'Retains existing workspace configuration.' },
+        { id: 'reset', label: 'Reset defaults', consequence: 'Restores factory configuration.' },
+      ],
+    },
+  });
+
+  await until(() => provider.read().requests.length === 2, 'both fallback regression requests published');
+
+  // Inject client-side A2UI payloads on /api/needs-you:
+  // 1) display-only Column -> [Text] (parses via parseA2uiSurface with zero interactive controls)
+  // 2) empty-children Column (rejected by parseA2uiSurface container check)
+  const injectedA2ui = {
+    't098-display-only-scope': {
+      version: '1.0',
+      surfaceId: 'surf-display-only',
+      components: [
+        { id: 'root', component: 'Column', children: ['txt-only'] },
+        { id: 'txt-only', component: 'Text', text: 'Read-only explanation without controls.' },
+      ],
+    },
+    't098-empty-column-scope': {
+      version: '1.0',
+      surfaceId: 'surf-empty-column',
+      components: [
+        { id: 'root', component: 'Column', children: [] },
+      ],
+    },
+  };
+  const injectClientA2ui = snap => ({
+    ...snap,
+    requests: snap.requests.map(entry => (
+      Object.hasOwn(injectedA2ui, entry.request.requestRef)
+        ? { ...entry, request: { ...entry.request, a2ui: injectedA2ui[entry.request.requestRef] } }
+        : entry
+    )),
+  });
+  const wrappedProvider = {
+    ...provider,
+    read() { return injectClientA2ui(provider.read()); },
+    async refresh() { return injectClientA2ui(await provider.refresh()); },
+  };
+
+  const id = `t098-a2ui-empty-fallback-${randomUUID()}`;
+  let instance, driver;
+  try {
+    instance = await openInstance(id, () => {}, null, { root: fixture.root }, /** @type {any} */ (wrappedProvider));
+    const origin = new URL(instance.url).origin;
+    driver = await startBrowser();
+    const { page } = driver;
+    const openInboxItem = async promptText => {
+      await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes(${JSON.stringify(promptText)}))`);
+      await until(() => evaluate(page, `document.querySelector('#dude-panel-needs h1.dude-title')?.textContent?.includes(${JSON.stringify(promptText)})`), `opened ${promptText}`);
+    };
+    const backToInbox = async () => {
+      await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(b => b.textContent.trim() === 'Inbox')`);
+      await until(() => evaluate(page, `Boolean(document.querySelector('[aria-label="Inbox filters"]'))`), 'returned to Inbox list');
+    };
+
+    await navigate(page, null, 1440, 'light', origin, 900);
+    await clickRailTab(page, 'needs');
+    await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 2`), 'both fallback regression requests listed');
+
+    // 1. Display-only Column -> [Text] surface must fall back instead of rendering an empty Options from <owner> A2UI surface.
+    await openInboxItem('Choose rollout scope (display-only A2UI)');
+    const displayOnlyState = await evaluate(page, `({
+      hasA2uiSurface: Boolean(document.querySelector('[data-a2ui-surface]')),
+      hasA2uiSection: Boolean(document.querySelector('section.dude-sinput')),
+      hasFallback: Boolean(document.querySelector('[data-a2ui-fallback="true"]')),
+      hasDisplayOnlyText: document.querySelector('#dude-panel-needs')?.innerText?.includes('Read-only explanation without controls.') ?? false,
+      hasNarrowOption: document.querySelector('section.dude-response')?.innerText?.includes('Narrow rollout') ?? false,
+      hasBroadOption: document.querySelector('section.dude-response')?.innerText?.includes('Broad rollout') ?? false,
+      radioCount: document.querySelectorAll('section.dude-response [role="radio"]').length,
+    })`);
+    assert.deepEqual(displayOnlyState, {
+      hasA2uiSurface: false,
+      hasA2uiSection: false,
+      hasFallback: true,
+      hasDisplayOnlyText: false,
+      hasNarrowOption: true,
+      hasBroadOption: true,
+      radioCount: 3,
+    }, 'display-only A2UI surface triggers [data-a2ui-fallback="true"] and renders plain-text fields.options radios');
+    await clickSettingsControl(page, `[...document.querySelectorAll('section.dude-response label')].find(el => el.textContent.includes('Narrow rollout'))`);
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response')`);
+    const displayOnlyResult = JSON.parse((await toolPromises.get('t098-display-only-scope')).textResultForLlm);
+    assert.deepEqual(displayOnlyResult.response, { class: 'scope_choice', action: 'choose', optionId: 'narrow' });
+    await backToInbox();
+
+    // 2. Empty-children Column surface triggers the exact same fallback and submits cleanly.
+    await openInboxItem('Choose rollout scope (empty-column A2UI)');
+    const emptyColumnState = await evaluate(page, `({
+      hasA2uiSurface: Boolean(document.querySelector('[data-a2ui-surface]')),
+      hasA2uiSection: Boolean(document.querySelector('section.dude-sinput')),
+      hasFallback: Boolean(document.querySelector('[data-a2ui-fallback="true"]')),
+      hasKeepOption: document.querySelector('section.dude-response')?.innerText?.includes('Keep current defaults') ?? false,
+      hasResetOption: document.querySelector('section.dude-response')?.innerText?.includes('Reset defaults') ?? false,
+      radioCount: document.querySelectorAll('section.dude-response [role="radio"]').length,
+    })`);
+    assert.deepEqual(emptyColumnState, {
+      hasA2uiSurface: false,
+      hasA2uiSection: false,
+      hasFallback: true,
+      hasKeepOption: true,
+      hasResetOption: true,
+      radioCount: 3,
+    }, 'empty-children Column triggers [data-a2ui-fallback="true"] and renders plain-text fields.options radios');
+    await clickSettingsControl(page, `[...document.querySelectorAll('section.dude-response label')].find(el => el.textContent.includes('Keep current defaults'))`);
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response')`);
+    const emptyColumnResult = JSON.parse((await toolPromises.get('t098-empty-column-scope')).textResultForLlm);
+    assert.deepEqual(emptyColumnResult.response, { class: 'scope_choice', action: 'choose', optionId: 'keep' });
   } finally {
     storeAppThemeChoice(null);
     for (const c of controllers) c.abort();
