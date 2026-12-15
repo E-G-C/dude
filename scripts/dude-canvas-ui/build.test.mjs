@@ -632,7 +632,7 @@ test('build configuration has one fixed browser-ESM entry, Tailwind v4 styleshee
   const workflow = read('.github/workflows/ci.yml');
   const canvasCommands = workflow.split(/\r?\n/)
     .map((line) => line.trim())
-    .filter((line) => line.startsWith('node --test --test-reporter=tap scripts/dude-canvas-ui/'));
+    .filter((line) => line.startsWith('node --test ') && line.includes('scripts/dude-canvas-ui/'));
 
   // Act + Assert
   assert.match(build, /const ENTRY_FILE = path\.join\([^;]*'app\.jsx'\)/);
@@ -657,8 +657,8 @@ test('build configuration has one fixed browser-ESM entry, Tailwind v4 styleshee
   assert.match(build, /if \(stat\.isSymbolicLink\(\) \|\| !stat\.isDirectory\(\)\)/);
   assert.match(build, /fs\.rmSync\(ASSETS_DIRECTORY, \{ recursive: true, force: true \}\)/);
   assert.deepEqual(canvasCommands, [
-    'node --test --test-reporter=tap scripts/dude-canvas-ui/build.test.mjs scripts/dude-canvas-ui/browser.test.mjs scripts/dude-canvas-ui/t011-browser.test.mjs',
-  ], 'required canvas CI registers build, T010, and published T011 browser entries exactly once');
+    'node --test --test-reporter=tap --test-concurrency=1 scripts/dude-canvas-ui/build.test.mjs scripts/dude-canvas-ui/browser.test.mjs scripts/dude-canvas-ui/t011-browser.test.mjs',
+  ], 'required canvas CI runs the build, T010, and published T011 files once and serially per shard');
 });
 
 test('Tailwind v4 CSS import and source containment rejects escaping, unknown, and symlinked targets', async (context) => {

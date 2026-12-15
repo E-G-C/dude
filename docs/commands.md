@@ -3288,16 +3288,20 @@ human smoke to replace failing automation.
 
 ### Releases and CI
 
-`.github/workflows/ci.yml` runs on every push and PR (Node 24), canceling
-superseded PR runs automatically while keeping `main` runs intact. Its
-`validate` job runs the dev-bundle drift check, bundle lint, pack-source verify,
-and a product build + lint; its `unit-tests` matrix shards all discovered
-`*.test.mjs` suites across 4 parallel runners (partitioning the four largest
-suites internally via `DUDE_TEST_SHARD`). Its separate `canvas-browser` matrix
-shards across 6 Ubuntu 24.04 runners using Node 24 and the runner-installed
+`.github/workflows/ci.yml` runs on PRs and pushes to `main` (Node 24), canceling
+superseded PR runs automatically. Its `validate` job checks dev-bundle drift,
+lints the bundle, verifies pack sources, and builds and lints the product. It
+also runs the model-mapping falsifier on its own because it compares the full
+checkout before and after the test. The `unit-tests` matrix shards the other
+discovered `*.test.mjs` files across four parallel runners (partitioning the
+four largest suites internally via `DUDE_TEST_SHARD`).
+
+The separate `canvas-browser` matrix runs six shards on Ubuntu 24.04 with
+Node 24 and the runner-installed
 `google-chrome`, resolved with `command -v`, checked for executability, and
 reported with `--version`. Missing Chrome fails the job. Only this job installs
-scoped dependencies and requires the explicit build and browser suites:
+scoped dependencies. It runs the required build and browser files serially
+within each shard so they do not compete for the same runner:
 `build.test.mjs`, `browser.test.mjs`, and `t011-browser.test.mjs` under
 `scripts/dude-canvas-ui/`. Each shard uploads its retained evidence from its
 runner-temp output parent even after failure. The dependency-free jobs keep
