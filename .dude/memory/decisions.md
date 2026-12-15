@@ -6,7 +6,7 @@ Durable project and process decisions that Dude should preserve.
 
 ### Lanes And Onboarding
 
-- Brainstorm-first workflow (historical): `@dude brainstorm <idea>` assigns the next permanent lifecycle number and captures one flat `.dude/ideas/<NNN>-<slug>.md` ledger with user-controlled `## Idea`; the exact unnumbered frontmatter `slug:` remains the semantic selector. `@dude define <slug>` reuses that number for `.dude/specs/<NNN>-<slug>/`. `@dude draft` was originally retained as a deprecated compatibility alias (retired under Current-Only Supersessions below). `@dude track` remains the normal handoff into Beads, with explicit manual import as a fallback.
+- Brainstorm-first workflow: `@dude brainstorm <idea>` assigns the next permanent lifecycle number and captures one flat `.dude/ideas/<NNN>-<slug>.md` ledger with user-controlled `## Idea`; the exact unnumbered frontmatter `slug:` remains the semantic selector. `@dude define <slug>` reuses that number for `.dude/specs/<NNN>-<slug>/`. `@dude track` remains the normal handoff into Beads, with explicit manual import as a fallback.
 - First-run default and onboarding: in a fresh repo with no active `.dude/ideas/` or `.dude/specs/` artifacts, open with the three onboarding questions (one feature vs many, implement-now vs define, hard constraints); skip any already answered by the first request. Default to Definition Only for a single small feature, or Lightweight Execution when implementation is requested without Beads, and ask humans only outcome-changing questions.
 
 ### Lightweight And Tracked Execution

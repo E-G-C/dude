@@ -214,7 +214,7 @@ it also reports Beads state without mutating it.
 
 `spec_path`, `status`, and `## Coordinator Log` are workflow metadata. Let Dude
 maintain them so define and track stay consistent. Valid status values are
-`draft|defined|resolved`; `draft` is a lifecycle value, not an intake command.
+`draft|defined|resolved`.
 
 A `resolved` ledger is terminal and package-less: it records an outcome that
 finished without the idea ever owning a `.dude/specs/**` package. Its
