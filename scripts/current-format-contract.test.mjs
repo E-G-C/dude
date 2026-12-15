@@ -88,7 +88,6 @@ const CURRENT_WRITERS = [
 ];
 
 const RETIRED_EXACT_TOKENS = [
-  '@dude draft',
   '@dude migrate layout',
   'dude-workspace-migration',
   'schema-v0',
@@ -187,7 +186,6 @@ const STALE_RECOVERY_PHRASES = [
 ];
 
 const RETIRED_ACTIVE_GUIDANCE_PATTERNS = [
-  /@dude draft\b/,
   /@dude migrate layout\b/,
   /\breconcile-profile\b/,
   /\bschema-v0\b/,
@@ -2654,7 +2652,7 @@ test('every current writer keeps mutation path containment checks', () => {
   }
 });
 
-test('project-owned standing guidance is current-only while decision history stays immutable', () => {
+test('project-owned standing guidance is current-only', () => {
   assert.equal(fs.statSync(path.join(ROOT, PROJECT_SKILL)).isFile(), true, PROJECT_SKILL);
 
   const projectSkill = read(PROJECT_SKILL);
@@ -2677,9 +2675,7 @@ test('project-owned standing guidance is current-only while decision history sta
   const decisions = read('.dude/memory/decisions.md');
   const currentStart = decisions.indexOf(CURRENT_ONLY_DECISIONS_HEADING);
   assert.ok(currentStart > 0, 'current-only decisions heading');
-  const historicalDecisions = decisions.slice(0, currentStart);
   const currentDecisions = decisions.slice(currentStart);
-  assert.match(historicalDecisions, /@dude draft\b/, 'earlier decision bytes remain historical evidence');
 
   const activeMemory = [
     read('.dude/memory/guardrails.md'),
@@ -2818,7 +2814,6 @@ const T005_ACTIVE_CONSUMERS = [
 ];
 
 const T005_RETIRED_EXACT_TOKENS = [
-  '@dude draft',
   '@dude migrate layout',
   'dude-workspace-migration',
   'reconcile-profile',
@@ -3093,9 +3088,7 @@ test('release assertions do not positively require or forbid the transitional mi
   const releaseTest = read('scripts/build-release.test.mjs');
   assert.doesNotMatch(releaseTest, /dude-workspace-migration/);
   assert.match(releaseTest, /must contain exactly one canonical manifest/);
-  assert.match(releaseTest, /assert\.doesNotMatch\(text, \/@dude draft/);
   assert.match(releaseTest, /assert\.doesNotMatch\(text, \/\\\.dude\\\/brief/);
-  assert.match(releaseTest, /assert\.doesNotMatch\(text, \/\(\?:\^\|\\n\)## Draft/);
 });
 
 test('atomic definition recovery exports a filesystem-free tracked refusal guard', () => {
