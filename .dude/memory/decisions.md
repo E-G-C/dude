@@ -6,7 +6,7 @@ Durable project and process decisions that Dude should preserve.
 
 ### Lanes And Onboarding
 
-- Brainstorm-first workflow: `@dude brainstorm <idea>` assigns the next permanent lifecycle number and captures one flat `.dude/ideas/<NNN>-<slug>.md` ledger with user-controlled `## Idea`; the exact unnumbered frontmatter `slug:` remains the semantic selector. `@dude define <slug>` reuses that number for `.dude/specs/<NNN>-<slug>/`. `@dude track` remains the normal handoff into Beads, with explicit manual import as a fallback.
+- Current-only brainstorm-first workflow: `@dude brainstorm <idea>` is the sole intake command, assigning the next permanent lifecycle number and capturing one flat `.dude/ideas/<NNN>-<slug>.md` ledger with user-controlled `## Idea`; the exact unnumbered frontmatter `slug:` remains the semantic selector, and `@dude define <slug>` promotes that exact ledger to `.dude/specs/<NNN>-<slug>/`. Supported lifecycle verbs are `brainstorm`, `define`, `track`, `work`, `flag`, `status`, `diff`, and `self-check` with no compatibility aliases; project state uses canonical `.dude/` surfaces only, and older layouts require external/manual recovery. `@dude track` remains the normal handoff into Beads, with explicit manual import as a fallback.
 - First-run default and onboarding: in a fresh repo with no active `.dude/ideas/` or `.dude/specs/` artifacts, open with the three onboarding questions (one feature vs many, implement-now vs define, hard constraints); skip any already answered by the first request. Default to Definition Only for a single small feature, or Lightweight Execution when implementation is requested without Beads, and ask humans only outcome-changing questions.
 
 ### Lightweight And Tracked Execution
@@ -42,19 +42,9 @@ Durable project and process decisions that Dude should preserve.
 
 ### Release
 
-- Tag-driven release versioning is the project standard for both GitHub Actions and Azure Pipelines: derive the package version from the `v*` tag before packaging, and sync `package.json` plus `package-lock.json` back to the default branch (direct push when allowed, PR fallback when branch protection blocks it).
+- Tag-driven release versioning is the project standard for both GitHub Actions and Azure Pipelines: derive the package version from the `v*` tag before packaging, and sync `package.json` plus `package-lock.json` back to the default branch (direct push when allowed, PR fallback when branch protection blocks it). Package version write-back applies to npm projects using the release pack, not to the Dude source manifest (see [context.md](context.md)).
 
-### Current-Only Supersessions
-
-Earlier sections retain historical decisions. This section and the current
-owning skills determine active behavior. `dude-work` owns current budgets,
-recovery, and stop rules; older summaries do not override it. This repository's
-core-bundle release format is described in [context.md](context.md). Package
-version write-back applies to npm projects using the release pack, not to the
-Dude source manifest.
-
-- Current-only workflow: `@dude brainstorm <idea>` is the sole intake command and creates or refreshes a canonical numbered idea ledger; `@dude define <slug>` promotes that exact ledger with the same lifecycle number. The supported lifecycle verbs are `brainstorm`, `define`, `track`, `work`, `flag`, `status`, `diff`, and `self-check`, with no active compatibility aliases; project state uses only canonical `.dude/` surfaces, and unsupported older Dude layouts require external/manual recovery rather than an in-bundle migration or reconciliation path.
-
-### UI Components
+### UI Components And Canvas Approvals
 
 - shadcn/ui components: scopes `src/extensions/dude/frontend`. Route component work in these scopes to `dude-pack-shadcn-specialist`. Appearance stays with the selected theme of each scope. shadcn CLI through the project package runner: allowed.
+- Click-first Canvas approvals (Feature 113): route non-destructive approvals and plan confirmations (such as Ship prerequisite plans) through click-first A2UI `scope_choice`. Keep Canvas `permission` approvals click-first (`Action summary`, collapsed `Technical details` for untruncated IDs and 64-character target revisions, unchecked deliberate consent checkbox plus `Approve`, and zero-typing `Decline` with optional note), binding `{ operation, targets, confirmation }` underneath while reserving literal typed confirmation for chat-only sessions without Canvas.
