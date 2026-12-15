@@ -6,7 +6,7 @@ Durable project and process decisions that Dude should preserve.
 
 ### Lanes And Onboarding
 
-- Current-only brainstorm-first workflow: `@dude brainstorm <idea>` is the sole intake command, assigning the next permanent lifecycle number and capturing one flat `.dude/ideas/<NNN>-<slug>.md` ledger with user-controlled `## Idea`; the exact unnumbered frontmatter `slug:` remains the semantic selector, and `@dude define <slug>` promotes that exact ledger to `.dude/specs/<NNN>-<slug>/`. Supported lifecycle verbs are `brainstorm`, `define`, `track`, `work`, `flag`, `status`, `diff`, and `self-check` with no compatibility aliases; project state uses canonical `.dude/` surfaces only, and older layouts require external/manual recovery. `@dude track` remains the normal handoff into Beads, with explicit manual import as a fallback.
+- Brainstorm-first workflow: `@dude brainstorm <idea>` assigns the next permanent lifecycle number and captures one flat `.dude/ideas/<NNN>-<slug>.md` ledger with user-controlled `## Idea`; the exact unnumbered frontmatter `slug:` remains the semantic selector, and `@dude define <slug>` reuses that number for `.dude/specs/<NNN>-<slug>/`. `@dude track` remains the normal handoff into Beads, with explicit manual import as a fallback.
 - First-run default and onboarding: in a fresh repo with no active `.dude/ideas/` or `.dude/specs/` artifacts, open with the three onboarding questions (one feature vs many, implement-now vs define, hard constraints); skip any already answered by the first request. Default to Definition Only for a single small feature, or Lightweight Execution when implementation is requested without Beads, and ask humans only outcome-changing questions.
 
 ### Lightweight And Tracked Execution
@@ -43,6 +43,10 @@ Durable project and process decisions that Dude should preserve.
 ### Release
 
 - Tag-driven release versioning is the project standard for both GitHub Actions and Azure Pipelines: derive the package version from the `v*` tag before packaging, and sync `package.json` plus `package-lock.json` back to the default branch (direct push when allowed, PR fallback when branch protection blocks it). Package version write-back applies to npm projects using the release pack, not to the Dude source manifest (see [context.md](context.md)).
+
+### Current-Only Supersessions
+
+- Current-only workflow: `@dude brainstorm <idea>` is the sole intake command, and `@dude define <slug>` promotes that exact ledger with the same lifecycle number. The supported lifecycle verbs are `brainstorm`, `define`, `track`, `work`, `flag`, `status`, `diff`, and `self-check` with no active compatibility aliases; project state uses canonical `.dude/` surfaces only, and older layouts require external/manual recovery.
 
 ### UI Components And Canvas Approvals
 
