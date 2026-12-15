@@ -59,7 +59,7 @@ const BROWSER = process.env.DUDE_CANVAS_BROWSER
   ?? '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 const REQUIRED = process.env.DUDE_CANVAS_BROWSER_REQUIRED === '1';
 const DEADLINE = 20_000;
-const PUBLISHED_APP_SHA256 = '4329fd2c8cddb9566d126981fafe2c2ab8508c9170f1c94e59f1c0f2cbd42b6e';
+const PUBLISHED_APP_SHA256 = '409df951227c53a997c6fb9920bb39dcd43f394c543d2522a0ffd11aa05188fd';
 /*
  * 085 App theme: every Canvas server here serves `/` with the one Canvas
  * preference, read from this owned, project-relative home, never the real
@@ -7100,7 +7100,17 @@ test('T011 browser: complete finder, six owner forms, keyboard context, late rea
         node.innerText.includes(${JSON.stringify(request.prompt)}) && node.getClientRects().length)`);
       await visible(page, request.prompt);
       await visible(page, `From ${request.owner}`);
-      await visible(page, `Request: ${request.requestRef}`);
+      if (request.class === 'permission') {
+        await visible(page, 'Action summary');
+        assert.equal(await evaluate(page, `Boolean(document.querySelector('#dude-panel-needs details.dude-perm-details')?.open)`), false,
+          'permission Technical details starts collapsed');
+        await click(page, `document.querySelector('#dude-panel-needs details.dude-perm-details > summary')`);
+        await visible(page, request.requestRef);
+        await visible(page, request.fields.operation);
+        await click(page, `document.querySelector('#dude-panel-needs details.dude-perm-details > summary')`);
+      } else {
+        await visible(page, `Request: ${request.requestRef}`);
+      }
       assert.equal(await evaluate(page, `document.querySelector('nav[aria-label="Canvas"] [role=tab][aria-selected=true]')?.innerText.trim().split(/\\s+/)[0]`), 'Inbox');
 
       for (const theme of ['light', 'dark']) {
@@ -7128,10 +7138,13 @@ test('T011 browser: complete finder, six owner forms, keyboard context, late rea
       } else if (request.class === 'manual_observation') {
         await fill(page, `document.querySelector('textarea[aria-label="What you observed"]')`, literal);
       } else if (request.class === 'permission') {
-        assert.equal(await evaluate(page, `${field('Enter the exact confirmation')}.value`), '',
-          'literal confirmation is never prefilled');
-        await fill(page, field('Enter the exact confirmation'), request.fields.confirmation);
-        await click(page, field('I grant permission for this operation on these exact targets.'));
+        assert.equal(await evaluate(page, `Boolean(${field('Enter the exact confirmation')})`), false,
+          'Canvas permission omits the literal confirmation input');
+        assert.equal(await evaluate(page, `document.querySelector('#dude-panel-needs')?.innerText.includes('Required literal confirmation')`), false,
+          'Canvas permission omits Required literal confirmation');
+        assert.equal(await evaluate(page, `${field('I have reviewed what will change and approve this action.')}.getAttribute('aria-checked')`), 'false',
+          'permission consent checkbox starts unchecked');
+        await click(page, field('I have reviewed what will change and approve this action.'));
       } else {
         await choose(page, 'Alternative', 'Keep the scope separate');
         await click(page, `[...document.querySelectorAll('#dude-panel-needs details summary')].find(s => s.textContent.includes('Add a note'))`);
@@ -7139,8 +7152,8 @@ test('T011 browser: complete finder, six owner forms, keyboard context, late rea
       }
 
       const responsePostsBefore = network.filter(({ url }) => url.endsWith('/api/needs-you/respond')).length;
-      await click(page, button(request.class === 'permission' ? 'Send permission' : 'Send response'));
-      await evaluate(page, `(${button(request.class === 'permission' ? 'Send permission' : 'Send response')})?.click()`);
+      await click(page, button(request.class === 'permission' ? 'Approve' : 'Send response'));
+      await evaluate(page, `(${button(request.class === 'permission' ? 'Approve' : 'Send response')})?.click()`);
       const delivered = JSON.parse((await publication.result).textResultForLlm);
       assert.equal(delivered.status, 'awaiting_acknowledgment');
       assert.equal(
@@ -18096,28 +18109,32 @@ async function t005Consent(page, owner, ui, sample, record, { keyboard = false, 
   await visible(page, sample.prompt);
   if (decline) {
     await click(page, button('Decline'));
-    await fill(page, field('Reason for declining'), 'Leave this unchanged.');
-    await click(page, button('Send decline'));
-    steps.push({ input: 'pointer', target: 'Decline, reason, Send decline' });
+    await fill(page, field('Reason for declining (optional)'), 'Leave this unchanged.');
+    await click(page, button('Confirm decline'));
+    steps.push({ input: 'pointer', target: 'Decline, reason, Confirm decline' });
   } else {
-    await fill(page, field('Enter the exact confirmation'), sample.confirmation);
+    assert.equal(await evaluate(page, `Boolean(${field('Enter the exact confirmation')})`), false,
+      'Canvas permission omits the literal confirmation input');
     if (keyboard) {
-      await evaluate(page, `${field('I grant permission for this operation on these exact targets.')}.focus()`);
+      await evaluate(page, `${field('I have reviewed what will change and approve this action.')}.focus()`);
       await press(page, ' ', 'Space');
-      await evaluate(page, `${button('Send permission')}.focus()`);
+      await evaluate(page, `${button('Approve')}.focus()`);
       await press(page, 'Enter');
-      steps.push({ input: 'keyboard', target: 'confirmation, consent checkbox, Send permission', keys: ['Space', 'Enter'] });
+      steps.push({ input: 'keyboard', target: 'consent checkbox, Approve', keys: ['Space', 'Enter'] });
     } else {
-      await click(page, field('I grant permission for this operation on these exact targets.'));
-      await click(page, button('Send permission'));
-      steps.push({ input: 'pointer', target: 'consent checkbox, Send permission' });
+      await click(page, field('I have reviewed what will change and approve this action.'));
+      await click(page, button('Approve'));
+      steps.push({ input: 'pointer', target: 'consent checkbox, Approve' });
     }
   }
   const answer = JSON.parse((await permission.result).textResultForLlm);
   assert.equal(answer.status, 'awaiting_acknowledgment');
   assert.equal(answer.acceptedAnswer, false, 'the permission response still needs owner recognition');
   assert.equal(answer.response.action, decline ? 'decline' : 'consent');
-  if (!decline) {
+  if (decline) {
+    assert.equal(answer.response.text, 'Leave this unchanged.');
+  } else {
+    assert.equal(answer.response.operation, sample.operation);
     assert.deepEqual(answer.response.targets, sample.targets, 'consent names the complete targets exactly');
     assert.equal(answer.response.confirmation, sample.confirmation);
   }
@@ -18226,35 +18243,89 @@ test('073 Add/import: the complete permission, result, return, and Show in Insta
         await click(page, `document.querySelector('[data-import-permission]')`);
         steps.push({ input: 'pointer', target: 'Open Inbox' });
         await visible(page, sample.prompt);
-        for (const part of [sample.operation, ...sample.targets.flatMap(entry => [...entry.target.split('\n'), `Revision: ${entry.revision}`]),
-          ...sample.consequences.split('\n'), ...sample.eligibility.split('\n'), 'Required literal confirmation', sample.confirmation]) {
+        for (const part of [
+          sample.prompt,
+          'Action summary',
+          'What will happen',
+          ...sample.consequences.split('\n'),
+          `Items affected (${sample.targets.length})`,
+          ...sample.targets.flatMap(entry => entry.target.split('\n')),
+          'Why this is ready',
+          ...sample.eligibility.split('\n'),
+          'Technical details',
+          'I have reviewed what will change and approve this action.',
+          'The operation owner revalidates safety before running anything. Canvas does not execute this action directly.',
+        ]) {
           assert.equal(await evaluate(page, `document.querySelector('#dude-panel-needs').innerText.includes(${JSON.stringify(part)})`), true,
             `${label}: Needs you shows ${JSON.stringify(part)} without truncation`);
         }
-        assert.deepEqual(await evaluate(page, `[...document.querySelectorAll('#dude-panel-needs button')].filter(node => node.getClientRects().length).map(node => node.innerText.trim()).slice(-2)`),
-          ['Send permission', 'Decline']);
-        assert.equal(await evaluate(page, `Boolean(document.querySelector('#dude-panel-needs section[aria-label="Deferral"]'))`), false, 'a bound import offers no Defer or Save as idea');
+        const defaultCard = await evaluate(page, `(() => {
+          const panel = document.querySelector('#dude-panel-needs');
+          const ol = panel.querySelector('.dude-needs-scope ol');
+          const details = panel.querySelector('details.dude-perm-details');
+          const consent = ${field('I have reviewed what will change and approve this action.')};
+          const buttons = [...panel.querySelectorAll('button:not([role="checkbox"])')]
+            .filter(node => node.getClientRects().length).map(node => node.innerText.trim());
+          return {
+            olDecimal: ol ? getComputedStyle(ol).listStyleType : null,
+            detailsOpen: Boolean(details?.open),
+            consentChecked: consent?.getAttribute('aria-checked') ?? null,
+            hasLiteralInput: Boolean(${field('Enter the exact confirmation')}),
+            hasRequiredLiteral: panel.innerText.includes('Required literal confirmation') || panel.innerText.includes(${JSON.stringify(sample.confirmation)}),
+            hasCopyButton: buttons.some(text => /copy/i.test(text)),
+            buttons,
+            hasDeferral: Boolean(panel.querySelector('section[aria-label="Deferral"]')),
+          };
+        })()`);
+        assert.deepEqual(defaultCard, {
+          olDecimal: 'decimal',
+          detailsOpen: false,
+          consentChecked: 'false',
+          hasLiteralInput: false,
+          hasRequiredLiteral: false,
+          hasCopyButton: false,
+          buttons: ['Back to Add/import', 'Inbox', 'Mark as unread', 'Previous', 'Next', 'Approve', 'Decline'],
+          hasDeferral: false,
+        }, `${label}: bound-import permission shows click-first Action summary and only Approve and Decline`);
+        await click(page, `document.querySelector('#dude-panel-needs details.dude-perm-details > summary')`);
+        assert.equal(await evaluate(page, `Boolean(document.querySelector('#dude-panel-needs details.dude-perm-details')?.open)`), true,
+          `${label}: Technical details expands`);
+        for (const part of [
+          'This session · no canonical work item',
+          sample.operation,
+          permission.request.requestRef,
+          `Revision: ${permission.request.revision}`,
+          permission.request.source.kind === 'file' ? permission.request.source.path : permission.request.source.kind,
+          `Revision: ${permission.request.source.revision}`,
+          ...sample.targets.flatMap(entry => [...entry.target.split('\n'), `Revision: ${entry.revision}`]),
+        ]) {
+          assert.equal(await evaluate(page, `document.querySelector('#dude-panel-needs details.dude-perm-details').innerText.includes(${JSON.stringify(part)})`), true,
+            `${label}: expanded Technical details shows ${JSON.stringify(part)} without truncation`);
+        }
+        await click(page, `document.querySelector('#dude-panel-needs details.dude-perm-details > summary')`);
+        assert.equal(await evaluate(page, `Boolean(document.querySelector('#dude-panel-needs details.dude-perm-details')?.open)`), false,
+          `${label}: Technical details collapses back`);
         await audit(page, output, `import-needs-you-${label}`);
 
         // Consent from the keyboard on odd runs and by pointer on even runs; the response is the same.
-        await evaluate(page, `${field('Enter the exact confirmation')}.focus()`);
-        await page.send('Input.insertText', { text: sample.confirmation });
         if (keyboard) {
-          await evaluate(page, `${field('I grant permission for this operation on these exact targets.')}.focus()`);
+          await evaluate(page, `${field('I have reviewed what will change and approve this action.')}.focus()`);
           await press(page, ' ', 'Space');
-          await evaluate(page, `${button('Send permission')}.focus()`);
+          await evaluate(page, `${button('Approve')}.focus()`);
           await press(page, 'Enter');
-          steps.push({ input: 'keyboard', target: 'confirmation, consent checkbox, Send permission', keys: ['Space', 'Enter'] });
+          steps.push({ input: 'keyboard', target: 'consent checkbox, Approve', keys: ['Space', 'Enter'] });
         } else {
-          await click(page, field('I grant permission for this operation on these exact targets.'));
-          await click(page, button('Send permission'));
-          steps.push({ input: 'pointer', target: 'consent checkbox, Send permission' });
+          await click(page, field('I have reviewed what will change and approve this action.'));
+          await click(page, button('Approve'));
+          steps.push({ input: 'pointer', target: 'consent checkbox, Approve' });
         }
         const answer = JSON.parse((await permission.result).textResultForLlm);
-        assert.deepEqual([answer.status, answer.response.action, answer.response.confirmation], ['awaiting_acknowledgment', 'consent', sample.confirmation]);
+        assert.deepEqual([answer.status, answer.response.action, answer.response.operation, answer.response.confirmation],
+          ['awaiting_acknowledgment', 'consent', sample.operation, sample.confirmation]);
         assert.deepEqual(answer.response.targets, sample.targets, `${label}: consent names the complete targets exactly`);
         await owner.acknowledgePermission(permission, 'applied');
         await until(() => evaluate(page, `document.querySelector('#dude-panel-needs [aria-label="Response status"]')?.innerText.startsWith('Permission acknowledged')`), `${label}: the permission acknowledgment`);
+        assert.equal(await evaluate(page, `document.activeElement?.getAttribute('aria-label')`), 'Response status', `${label}: focus moves to Response status`);
         await audit(page, output, `import-permission-acknowledged-${label}`);
 
         await click(page, button('Back to Add/import'));
@@ -18442,9 +18513,8 @@ test('073 Add/import: with the production provider an open import excludes every
     // Consent in Needs you and return to Add/import, as a person does.
     await click(page, `document.querySelector('[data-import-permission]')`);
     await visible(page, sample.prompt);
-    await fill(page, field('Enter the exact confirmation'), sample.confirmation);
-    await click(page, field('I grant permission for this operation on these exact targets.'));
-    await click(page, button('Send permission'));
+    await click(page, field('I have reviewed what will change and approve this action.'));
+    await click(page, button('Approve'));
     assert.equal(JSON.parse((await permission.result).textResultForLlm).status, 'awaiting_acknowledgment');
     await owner.acknowledgePermission(permission, 'applied');
     await until(() => evaluate(page, `document.querySelector('#dude-panel-needs [aria-label="Response status"]')?.innerText.startsWith('Permission acknowledged')`),

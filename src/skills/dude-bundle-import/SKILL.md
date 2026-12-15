@@ -432,7 +432,7 @@ Check fit before publishing or applying. The request parser allows 1 to 12 targe
 
 Publish with `dude_needs_you` using `op: request`, `class: permission`, `owner: dude`, `scope: {kind: session}`, `requestRef: import:<receiptId>`, `source: {kind: session, revision: <providerGeneration>}`, a fresh request `revision`, and `fields.operation` of `import:file` or `import:directory`. Fill `fields.targets`, `fields.consequences`, and `fields.eligibility` from the sections above and `fields.confirmation` from the table below.
 
-The provider binds the permission only to this live, sent receipt, and the outstanding receipt does not block the permission, its response, or its ordinary acknowledgment. Canvas offers only Send permission and Decline. Consent needs the checkbox and the exact typed confirmation. It never covers an unseen category, resolves a license ambiguity, or authorizes a transitive import.
+The provider binds the permission only to this live, sent receipt, and the outstanding receipt does not block the permission, its response, or its ordinary acknowledgment. Canvas offers only `Approve` and `Decline`. Technical IDs and target revisions appear under `Technical details`, and `Decline` needs no typing. Consent requires checking the approval box and clicking `Approve` in Canvas, or the exact typed confirmation in chat-only sessions without Canvas. It never covers an unseen category, resolves a license ambiguity, or authorizes a transitive import.
 
 | Reviewed case | Confirmation | Existing apply |
 | --- | --- | --- |

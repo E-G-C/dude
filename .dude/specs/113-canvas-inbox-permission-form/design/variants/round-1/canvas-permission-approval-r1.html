@@ -1,0 +1,2803 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Canvas Inbox Permission Approvals — Feature 113 Phase 1 Mockup</title>
+<link rel="icon" href="data:,">
+<!--
+  FEATURE 113: CANVAS INBOX NATIVE PERMISSION FORM FIX — PHASE 1 OFFLINE MOCKUP
+  Visual baseline: Canvas flat 1px Clearline hairline workspace (089 / 098).
+  Standalone offline HTML5: zero external network, CDN, font, image, or script requests.
+
+  URL query or hash params (hash overrides query):
+    ?scenario=multi-target|bound-import|ship-plan|settled|settled-declined|settled-stale|list
+    &theme=clearline|dude|strata|github-app|github-app-deficient
+    &mode=light|dark &density=comfortable|compact
+    &details=open|closed &strip=open|closed &panel=decline|defer|capture
+    &stale=1 &departures=open &fast=1
+-->
+<style>
+/* =====================================================================
+   0. Page and mock-only preview bar (outside .app)
+   ===================================================================== */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex; flex-direction: column; overflow: hidden;
+  background: #e6e6e3; color: #201f1e;
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+body[data-mode="dark"] { background: #1d1f1f; color: #e2e2e0; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled, [aria-disabled="true"] { cursor: default; }
+[hidden] { display: none !important; }
+.vh {
+  position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+
+.mockstrip {
+  flex: none; position: relative; z-index: 60;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
+  padding: 5px 10px; border-bottom: 1px dashed #6f6f6b;
+  background: #f2f2ef; color: #201f1e;
+  font: 12px/1.35 system-ui, -apple-system, sans-serif;
+  min-width: 0; max-width: 100%; max-height: 70vh; overflow-y: auto; overflow-x: hidden;
+}
+body[data-mode="dark"] .mockstrip { background: #262828; color: #e6e6e4; border-bottom-color: #9a9a9a; }
+.mockstrip .mk-title { font-weight: 700; white-space: nowrap; }
+.mockstrip label {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px;
+  min-height: 24px; max-width: 100%; min-width: 0;
+}
+.mockstrip select, .mockstrip .mk {
+  min-height: 24px; min-width: 24px; padding: 2px 7px;
+  border: 1px solid #666662; border-radius: 4px;
+  background: #ffffff; color: #201f1e; font-size: 12px;
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0;
+}
+.mockstrip .mk .ic { width: 14px; height: 14px; flex: none; }
+.mockstrip .mk[aria-pressed="true"] { background: #fff4ce; border-color: #7a5800; color: #3d2c00; font-weight: 600; }
+body[data-mode="dark"] .mockstrip select,
+body[data-mode="dark"] .mockstrip .mk { background: #2f3131; color: #f0f0ee; border-color: #9e9e9a; }
+body[data-mode="dark"] .mockstrip .mk[aria-pressed="true"] { background: #45391a; color: #ffe7a8; border-color: #ffb900; }
+.mockstrip .mk-note {
+  display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px;
+  border: 1px dashed #7a5800; border-radius: 4px; background: #fff4ce; color: #3d2c00;
+  font-weight: 600; max-width: 100%; overflow-wrap: anywhere;
+}
+body[data-mode="dark"] .mockstrip .mk-note { background: #45391a; color: #ffe7a8; border-color: #ffb900; }
+.mockstrip .mk-more { display: contents; }
+.mockstrip.closed .mk-more { display: none; }
+.mockstrip :focus-visible { outline: 2px solid #005a9e; outline-offset: 1px; }
+body[data-mode="dark"] .mockstrip :focus-visible { outline-color: #75b6e7; }
+
+.mk-dev { flex: 0 1 auto; max-width: 100%; min-width: 0; }
+.mk-dev[open] { flex: 1 0 100%; }
+.mk-dev > summary {
+  display: inline-flex; align-items: center; gap: 4px;
+  min-height: 24px; min-width: 24px; padding: 2px 7px;
+  border: 1px solid #666662; border-radius: 4px;
+  background: #ffffff; color: #201f1e; cursor: pointer; font-weight: 600;
+  list-style: none; max-width: 100%; overflow-wrap: anywhere;
+}
+body[data-mode="dark"] .mk-dev > summary { background: #2f3131; color: #f0f0ee; border-color: #9e9e9a; }
+.mk-dev > summary::-webkit-details-marker { display: none; }
+.mk-dev > summary .ic { width: 14px; height: 14px; flex: none; transition: transform 120ms; }
+.mk-dev[open] > summary .ic { transform: rotate(90deg); }
+.mk-dev-body {
+  margin-top: 6px; padding: 8px 10px; border: 1px dashed #666662; border-radius: 4px;
+  background: #ffffff; color: #201f1e; display: grid; gap: 6px;
+  width: 100%; max-width: min(100%, 920px); max-height: min(46vh, 360px);
+  overflow-y: auto; overflow-x: hidden; min-width: 0; overflow-wrap: anywhere;
+}
+body[data-mode="dark"] .mk-dev-body { background: #1f2121; color: #ebebea; border-color: #9e9e9a; }
+.mk-dev-body h4 { margin: 2px 0 0; font-size: 12px; font-weight: 700; color: inherit; }
+.mk-dev-body ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; min-width: 0; }
+.mk-dev-body li { min-width: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 420px) {
+  .mockstrip { padding: 4px 6px; gap: 4px 6px; }
+  .mockstrip select, .mockstrip .mk, .mk-dev > summary { white-space: normal; text-align: left; }
+  .mockstrip label { flex: 1 1 130px; }
+  .mockstrip select { width: 100%; }
+  .mockstrip.closed .mk-note { display: none; }
+}
+
+.stage {
+  position: relative; flex: 1; min-height: 0; min-width: 0;
+  display: flex; align-items: stretch; overflow: hidden;
+}
+
+/* =====================================================================
+   1. Canvas type, density, focus (exact shipped --d-* hairline tokens)
+   ===================================================================== */
+.app {
+  --t-md: var(--fs);
+  --t-sm: max(12px, calc(var(--fs) - 1px));
+  --t-xs: max(12px, calc(var(--fs) - 2px));
+  --t-h1: calc(var(--fs) + 6px);
+  --t-h2: calc(var(--fs) + 3px);
+  --t-h3: var(--fs);
+  --ctl: 32px; --row: 36px; --hdr: 46px; --pad: 20px; --gap: 12px;
+  position: relative; flex: 1; display: flex; flex-direction: column;
+  min-width: 0; min-height: 0; overflow: hidden;
+  background: var(--d-bg-surface); color: var(--d-fg-default);
+  font-family: var(--d-font-ui); font-size: var(--fs); line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  container: canvas / inline-size;
+}
+.app[data-mode="light"] { color-scheme: light; }
+.app[data-mode="dark"] { color-scheme: dark; }
+.app[data-density="compact"] { --ctl: 28px; --row: 30px; --hdr: 42px; --pad: 14px; --gap: 8px; }
+.app button { color: inherit; }
+.mono, code, kbd { font-family: var(--d-font-mono); }
+code { font-size: 0.92em; overflow-wrap: anywhere; }
+.muted { color: var(--d-fg-muted); }
+.subtle { color: var(--d-fg-subtle); }
+.app :focus { outline: none; }
+.app :focus-visible { outline: 2px solid var(--d-focus-ring); outline-offset: 2px; }
+.app [tabindex="-1"]:is(h1, h2, h3, p, section):focus-visible { outline: none; }
+.app .note[tabindex="-1"]:focus,
+.app .note[tabindex="-1"]:focus-visible { outline: 2px solid var(--d-focus-ring); outline-offset: 2px; }
+.app a, .app .link {
+  color: var(--d-fg-link); text-decoration: underline;
+  text-underline-offset: 2px; text-decoration-thickness: 1px;
+}
+.app .link { display: inline; padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.app .link.tl { display: inline-flex; align-items: center; min-height: 24px; min-width: 24px; }
+.app .link:hover { text-decoration-thickness: 2px; }
+svg.ic {
+  width: 16px; height: 16px; flex: none; fill: none;
+  stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round;
+}
+svg.ic .f { fill: currentColor; stroke: none; }
+h1, h2, h3, h4, p, ul, ol, dl, dd, figure { margin: 0; }
+ul.plain, ol.plain { list-style: none; padding: 0; }
+
+/* =====================================================================
+   2. Chrome: top bar, three-pane flat hairline shell, modal drawers, status bar
+   ===================================================================== */
+.skip {
+  position: absolute; left: 8px; top: -80px; z-index: 90;
+  padding: 6px 10px; border: 1px solid var(--d-border-control);
+  border-radius: var(--d-r-ctl); background: var(--d-bg-raised); color: var(--d-fg-default);
+}
+.skip:focus { top: 8px; }
+.topbar {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
+  min-height: var(--hdr); padding: 6px 10px;
+  border-bottom: 1px solid var(--d-divider); background: var(--d-bg-surface); min-width: 0;
+}
+.tb-left { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; flex: 1 1 110px; min-width: 0; }
+.tb-title { margin: 0; font-size: var(--t-h2); font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.tb-right {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
+  gap: 4px; margin-left: auto; min-width: 0; max-width: 100%;
+}
+.inchip {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: var(--ctl); min-width: 24px; padding: 0 10px;
+  border: var(--d-bw) solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-raised); font-size: var(--t-sm); white-space: nowrap; max-width: 100%;
+}
+.inchip:hover { background: var(--d-bg-hover-solid); }
+.inchip .cnt { font-weight: 600; }
+.inchip .blk { color: var(--d-attention-fg); }
+.inchip[aria-current="page"] { background: var(--d-bg-selected); border-color: var(--d-border-control); }
+.shell { position: relative; flex: 1; min-height: 0; min-width: 0; display: grid; grid-template-rows: minmax(0, 1fr); }
+.pane { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.pane.nav { background: var(--d-bg-nav); }
+.pane.center { background: var(--d-bg-surface); container: center / inline-size; }
+.pane.right { background: var(--d-bg-surface); container: right / inline-size; }
+.sep {
+  position: relative; z-index: 5; width: 24px; margin-inline: -11.5px;
+  min-height: 0; background: transparent; cursor: col-resize; touch-action: none;
+}
+.sep::after {
+  content: ""; position: absolute; inset-block: 0; left: 50%;
+  width: 1px; background: var(--d-border-default); pointer-events: none;
+}
+.sep:hover::after, .sep.dragging::after { background: var(--d-focus-ring); }
+.app .sep:focus-visible { outline: 2px solid var(--d-focus-ring); outline-offset: -2px; background: transparent; }
+.app .sep:focus-visible::after { background: var(--d-focus-ring); }
+.pane.drawer {
+  position: absolute; top: 0; bottom: 0; left: 0; z-index: 50;
+  width: var(--drawer-w); max-width: calc(100% - 12px);
+  border-right: 1px solid var(--d-border-control);
+}
+.pane.drawer.drawer-r {
+  left: auto; right: 0; border-right: 0; border-left: 1px solid var(--d-border-control);
+}
+.pane.right > .rbody { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.drawer-layer { position: absolute; inset: 0; z-index: 40; }
+.backdrop { position: absolute; inset: 0; z-index: 40; background: var(--d-scrim); }
+.scroll { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden; }
+.statusbar {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px;
+  min-height: 28px; padding: 3px 12px;
+  border-top: 1px solid var(--d-divider); background: var(--d-bg-nav);
+  color: var(--d-fg-muted); font-size: var(--t-xs); min-width: 0;
+}
+.statusbar .sb { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.statusbar .sb b { color: var(--d-fg-default); font-weight: 600; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--d-fg-muted); flex: none; }
+.dot.ok { background: var(--d-accent-emphasis); }
+
+/* =====================================================================
+   3. Controls (WCAG 2.2 AA >= 3:1 control borders, >= 24x24px hit targets)
+   ===================================================================== */
+.ib {
+  display: inline-flex; flex: none; align-items: center; justify-content: center;
+  min-width: var(--ctl); min-height: var(--ctl); height: var(--ctl); padding: 0;
+  border: 0; border-radius: var(--d-r-ctl); background: transparent; color: var(--d-fg-muted);
+}
+.ib:hover:not(:disabled), .ib[aria-expanded="true"] { background: var(--d-bg-hover); color: var(--d-fg-default); }
+.ib.lab { gap: 6px; padding: 0 8px; color: var(--d-fg-default); font-size: var(--t-sm); white-space: nowrap; }
+.ib.lab .ic { color: var(--d-fg-muted); }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: var(--ctl); min-width: 24px; padding: 4px 12px;
+  border: var(--d-bw) solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-raised); color: var(--d-fg-default);
+  font-size: var(--t-sm); font-weight: var(--d-w-med); line-height: 1.3;
+  white-space: nowrap; text-align: center; max-width: 100%;
+}
+.btn:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--d-bg-hover-solid); }
+.btn:active:not(:disabled):not([aria-disabled="true"]) { background: var(--d-bg-pressed); }
+.btn[aria-expanded="true"] { background: var(--d-bg-selected); border-color: var(--d-fg-default); }
+.btn.primary {
+  border-color: var(--d-accent-emphasis); background: var(--d-accent-emphasis);
+  color: var(--d-fg-onAccent); font-weight: 600;
+}
+.btn.primary:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--d-accent-emphasis-hover); border-color: var(--d-accent-emphasis-hover);
+}
+.btn.quiet { border-color: transparent; background: transparent; }
+.btn.quiet:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--d-bg-hover); }
+.btn.quiet[aria-expanded="true"] { background: var(--d-bg-selected); border-color: var(--d-border-control); }
+.btn:disabled, .btn[aria-disabled="true"] {
+  border-style: dashed; border-color: var(--d-border-control);
+  background: transparent; color: var(--d-fg-muted); font-weight: var(--d-w-med);
+}
+
+.input {
+  width: 100%; min-width: 0; max-width: 100%; min-height: var(--ctl);
+  padding: 4px 10px; border: var(--d-bw) solid var(--d-border-control);
+  border-radius: var(--d-r-ctl); background: var(--d-bg-raised);
+  color: var(--d-fg-default); font-size: var(--t-sm); line-height: 1.45;
+}
+textarea.input { resize: vertical; min-height: 76px; padding: 6px 10px; font-size: var(--t-md); }
+.input::placeholder { color: var(--d-fg-muted); opacity: 1; }
+.input:disabled { border-style: dashed; background: var(--d-bg-sunken); color: var(--d-fg-muted); }
+
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; min-width: 0; }
+.field[data-invalid="true"] .input { border-color: var(--d-danger-fg); }
+.lab { font-size: var(--t-sm); font-weight: 600; color: var(--d-fg-default); overflow-wrap: anywhere; }
+.hint { font-size: var(--t-sm); color: var(--d-fg-muted); overflow-wrap: anywhere; }
+.hint-xs { font-size: var(--t-xs); color: var(--d-fg-muted); overflow-wrap: anywhere; }
+
+/* Custom-rendered native checkbox & radio matching shipped Base UI controls (>= 24x24px hit area, >= 3:1 borders) */
+.perm-check {
+  display: inline-flex; align-items: flex-start; gap: 8px;
+  min-height: 28px; padding: 2px 0; cursor: pointer;
+  color: var(--d-fg-default); font-size: var(--t-md); max-width: 100%; min-width: 0;
+}
+.perm-check-hit {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; flex: none; border-radius: var(--d-r-ctl);
+}
+.perm-check-native {
+  position: absolute; inset: 0; width: 24px; height: 24px; margin: 0;
+  opacity: 0; cursor: pointer;
+}
+.perm-check-ctl {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; border-radius: min(3px, var(--d-r-sm));
+  border: 1.5px solid var(--d-border-control); background: var(--d-bg-raised);
+  color: var(--d-fg-onAccent); pointer-events: none;
+}
+.perm-check:hover .perm-check-ctl { background: var(--d-bg-hover-solid); }
+.perm-check-native:checked + .perm-check-ctl {
+  border-color: var(--d-accent-emphasis); background: var(--d-accent-emphasis);
+}
+.perm-check-native:focus-visible + .perm-check-ctl {
+  outline: 2px solid var(--d-focus-ring); outline-offset: 2px;
+}
+.perm-check[data-invalid="true"] .perm-check-ctl { border-color: var(--d-danger-fg); }
+.perm-check-ctl svg { width: 12px; height: 12px; stroke-width: 2.25; }
+.perm-check-text { padding-top: 2px; min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
+
+.opts { display: grid; gap: 4px; min-width: 0; }
+.opt {
+  display: flex; align-items: flex-start; gap: 8px;
+  min-height: 32px; padding: 7px 9px;
+  border: var(--d-bw) solid transparent; border-radius: var(--d-r-ctl);
+  cursor: pointer; min-width: 0;
+}
+.app[data-density="compact"] .opt { padding: 5px 7px; min-height: 28px; }
+.opt:hover:not(:has(input:disabled)) { background: var(--d-bg-hover); }
+.opt:has(input:checked) { border-color: var(--d-border-control); background: var(--d-bg-selected); }
+.opt:has(input:disabled) { border-style: dashed; color: var(--d-fg-muted); cursor: default; }
+.opt-body { min-width: 0; flex: 1; padding-top: 2px; overflow-wrap: anywhere; }
+.opt-title { display: block; font-weight: 600; color: var(--d-fg-default); }
+.opt .od { display: block; color: var(--d-fg-muted); font-size: var(--t-sm); margin-top: 2px; }
+
+.perm-radio-hit {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; flex: none;
+}
+.perm-radio-native {
+  position: absolute; inset: 0; width: 24px; height: 24px; margin: 0;
+  opacity: 0; cursor: pointer;
+}
+.perm-radio-ctl {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; border-radius: 50%;
+  border: 1.5px solid var(--d-border-control); background: var(--d-bg-raised);
+  pointer-events: none;
+}
+.perm-radio-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: transparent;
+}
+.perm-radio-native:checked + .perm-radio-ctl { border-color: var(--d-accent-emphasis); }
+.perm-radio-native:checked + .perm-radio-ctl .perm-radio-dot { background: var(--d-accent-emphasis); }
+.perm-radio-native:focus-visible + .perm-radio-ctl {
+  outline: 2px solid var(--d-focus-ring); outline-offset: 2px;
+}
+
+.pill {
+  display: inline-flex; align-items: center; flex: none;
+  padding: 1px 8px; min-height: 20px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-pill-r);
+  background: var(--d-bg-sunken); color: var(--d-fg-default);
+  font-size: var(--t-xs); font-weight: 500; line-height: 1.35; white-space: nowrap;
+}
+.tag {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 0 6px; border: 1px dashed var(--d-border-control);
+  border-radius: var(--d-r-sm); color: var(--d-fg-muted);
+  font-size: var(--t-xs); white-space: nowrap;
+}
+.tone-wait { color: var(--d-attention-fg); }
+.tone-danger { color: var(--d-danger-fg); }
+.tone-done { color: var(--d-success-fg); }
+
+.menu {
+  position: absolute; z-index: 70; min-width: 220px; max-width: calc(100% - 16px);
+  padding: 2px; border: var(--d-bw) solid var(--d-border-control);
+  border-radius: var(--d-r-menu); background: var(--d-bg-raised);
+}
+.tip {
+  position: fixed; z-index: 120; max-width: 300px; padding: 4px 8px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-raised); color: var(--d-fg-default);
+  font: 12px/1.35 var(--d-font-ui); pointer-events: none;
+}
+
+/* =====================================================================
+   4. Navigator rail (zero dead links — Inbox tabs & 4 scenarios)
+   ===================================================================== */
+.nav-head { flex: none; display: flex; align-items: center; gap: 4px; height: var(--hdr); padding: 0 12px; }
+.ws-name { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.nav-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 12px 12px; }
+.nav-group { margin-bottom: 14px; }
+.nav-group__header { display: flex; align-items: center; min-height: 30px; padding: 0 2px 0 0; gap: 4px; }
+.app[data-density="compact"] .nav-group__header { min-height: 26px; }
+.app .nav-group__toggle {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 26px; min-width: 24px;
+  padding: 2px 8px; border: 0; border-radius: var(--d-r-ctl);
+  background: transparent; color: var(--d-fg-muted);
+  font-size: var(--t-xs); font-weight: 600; text-align: left;
+}
+.app[data-density="compact"] .nav-group__toggle { min-height: 24px; }
+.app .nav-group__toggle:hover { background: var(--d-bg-hover); color: var(--d-fg-default); }
+.nav-group__chevron { width: 14px; height: 14px; flex: none; transition: transform 120ms ease; }
+.nav-group__toggle[aria-expanded="false"] .nav-group__chevron { transform: rotate(-90deg); }
+.nav-group__body { display: grid; gap: 1px; }
+.nav-row {
+  display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0;
+  min-height: var(--row); padding: 4px 10px; border: 0;
+  border-radius: var(--d-r-ctl); background: transparent; color: var(--d-fg-default);
+  font-size: var(--t-md); text-align: left;
+}
+.nav-row:hover { background: var(--d-bg-hover); }
+.nav-row[aria-current="page"] { background: var(--d-bg-selected); font-weight: 600; }
+.nav-row .ic { color: var(--d-fg-muted); }
+.nav-row[aria-current="page"] .ic { color: var(--d-fg-default); }
+.nav-row .nl { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.nav-row .nc { color: var(--d-fg-muted); font-size: var(--t-xs); font-weight: 400; white-space: nowrap; flex: none; }
+.nav-row .nc.unread {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 20px; padding: 0 6px; border: 1px solid var(--d-border-control);
+  border-radius: var(--d-pill-r); background: var(--d-bg-surface);
+  color: var(--d-fg-default); font-weight: 700; line-height: 1.4;
+}
+.nav-foot { flex: none; padding: 6px 12px; border-top: 1px solid var(--d-border-muted); }
+
+/* =====================================================================
+   5. Center content, right pane, notices, disclosures, kv
+   ===================================================================== */
+.cv { padding: 14px var(--pad) 40px; min-width: 0; }
+.sub {
+  color: var(--d-fg-muted); font-size: var(--t-sm);
+  display: flex; flex-wrap: wrap; gap: 2px 6px; align-items: center; min-width: 0;
+}
+.sub .sep-dot { color: var(--d-fg-muted); user-select: none; }
+.sub .ic { width: 14px; height: 14px; color: var(--d-fg-muted); }
+.sp { flex: 1 1 0; min-width: 0; }
+
+.note {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px;
+  align-items: start; padding: 9px 12px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-sunken); color: var(--d-fg-default);
+  font-size: var(--t-sm); max-width: 78ch; min-width: 0; overflow-wrap: anywhere;
+}
+.note .ic { margin-top: 2px; flex: none; }
+.note-body { display: grid; gap: 3px; min-width: 0; }
+.note-title { font-weight: 600; color: var(--d-fg-default); }
+.note.info { background: var(--d-info-subtle); border-color: var(--d-info-fg); }
+.note.info .ic { color: var(--d-info-fg); }
+.note.ok { background: var(--d-success-subtle); border-color: var(--d-success-fg); }
+.note.ok .ic { color: var(--d-success-fg); }
+.note.warn { background: var(--d-attention-subtle); border-color: var(--d-attention-fg); }
+.note.warn .ic { color: var(--d-attention-fg); }
+.note.err { background: var(--d-danger-subtle); border-color: var(--d-danger-fg); }
+.note.err .ic { color: var(--d-danger-fg); }
+
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+.kv {
+  display: grid; grid-template-columns: minmax(92px, max-content) minmax(0, 1fr);
+  gap: 5px 14px; font-size: var(--t-sm); min-width: 0;
+}
+.kv dt { color: var(--d-fg-muted); overflow-wrap: anywhere; }
+.kv dd { min-width: 0; overflow-wrap: anywhere; }
+@container center (max-width: 460px) {
+  .kv { grid-template-columns: minmax(0, 1fr); gap: 1px; }
+  .kv dd { margin-bottom: 6px; }
+}
+.ctl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; min-width: 0; }
+.ctl-row .search { flex: 1 1 140px; min-width: 0; max-width: 340px; }
+
+details.disc { min-width: 0; }
+details.disc > summary {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 28px; min-width: 24px; cursor: pointer;
+  color: var(--d-fg-default); font-size: var(--t-sm); font-weight: 600;
+  list-style: none; max-width: 100%; overflow-wrap: anywhere;
+  border-radius: var(--d-r-ctl); padding: 2px 4px; margin: 0 -4px;
+}
+details.disc > summary:hover { background: var(--d-bg-hover); }
+details.disc > summary::-webkit-details-marker { display: none; }
+details.disc > summary .ic { transition: transform 120ms; color: var(--d-fg-muted); width: 14px; height: 14px; }
+details.disc[open] > summary .ic.chev { transform: rotate(90deg); }
+details.disc > .dbody { margin: 8px 0 0 0; min-width: 0; }
+
+.empty { padding: 18px 0; color: var(--d-fg-muted); overflow-wrap: anywhere; }
+.lrow {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px;
+  align-items: center; width: 100%; min-height: var(--row); padding: 6px 8px;
+  border: 0; border-bottom: 1px solid var(--d-border-muted);
+  background: transparent; text-align: left; font-size: var(--t-sm);
+}
+.lrow:hover { background: var(--d-bg-hover); }
+.lrow .lt { min-width: 0; overflow-wrap: anywhere; display: flex; gap: 8px; align-items: baseline; }
+.lrow .lm { color: var(--d-fg-muted); font-size: var(--t-xs); white-space: nowrap; }
+mark {
+  background: var(--d-accent-subtle); color: var(--d-fg-default);
+  text-decoration: underline 2px var(--d-accent-fg); text-underline-offset: 3px;
+}
+
+.rhead {
+  flex: none; display: flex; align-items: center; gap: 6px;
+  min-height: var(--hdr); padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--d-border-muted);
+}
+.rhead h2 { flex: 1; min-width: 0; font-size: var(--t-md); font-weight: 600; overflow-wrap: anywhere; }
+.rbody { padding: 12px 14px 30px; display: grid; gap: 18px; align-content: start; min-width: 0; }
+.rsec { min-width: 0; display: grid; gap: 6px; }
+.rsec h3 { font-size: var(--t-sm); font-weight: 600; }
+.rsec .kv { grid-template-columns: minmax(0, 1fr); gap: 1px; }
+.rsec .kv dt { font-size: var(--t-xs); }
+.rsec .kv dd { margin-bottom: 6px; }
+
+/* =====================================================================
+   6. Inbox list + Feature 113 high-level click-first approval surface
+   ===================================================================== */
+.tabs {
+  display: flex; flex-wrap: wrap; gap: 2px;
+  border-bottom: 1px solid var(--d-border-default); margin-bottom: 10px; min-width: 0;
+}
+.tabs [role="tab"] {
+  min-height: var(--ctl); min-width: 24px; padding: 4px 12px;
+  border: 0; border-bottom: 2px solid transparent; background: transparent;
+  color: var(--d-fg-muted); font-size: var(--t-sm);
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+}
+.tabs [role="tab"][aria-selected="true"] {
+  color: var(--d-fg-default); font-weight: 600; border-bottom-color: var(--d-fg-default);
+}
+.tabs [role="tab"]:hover { background: var(--d-bg-hover); color: var(--d-fg-default); }
+.app .tabs [role="tab"]:focus-visible { outline-offset: -2px; }
+
+.mail-list { border-top: 1px solid var(--d-border-muted); min-width: 0; }
+.mail-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px;
+  border-bottom: 1px solid var(--d-border-muted); background: var(--d-bg-surface); min-width: 0;
+}
+.mail-row.is-read { background: var(--d-bg-sunken); }
+.mail-row.is-hist { grid-template-columns: minmax(0, 1fr); }
+.mail-open {
+  display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 0 8px;
+  align-items: start; width: 100%; min-width: 0; padding: 10px 8px;
+  border: 0; background: transparent; color: var(--d-fg-default); text-align: left;
+}
+.app[data-density="compact"] .mail-open { padding: 7px 6px; }
+.mail-open:hover { background: var(--d-bg-hover); }
+.app .mail-open:focus-visible { outline-offset: -2px; }
+.mail-dotcol { display: flex; align-items: center; justify-content: center; height: 20px; }
+.mail-dot { display: block; width: 8px; height: 8px; border-radius: 50%; background: var(--d-accent-emphasis); }
+.mail-body { display: grid; gap: 3px; min-width: 0; }
+.mail-l1 {
+  display: grid; grid-template-columns: minmax(68px, 84px) minmax(0, 1fr) auto;
+  gap: 2px 10px; align-items: baseline; font-size: var(--t-md);
+}
+.mail-from { min-width: 0; overflow-wrap: anywhere; }
+.mail-subj { min-width: 0; overflow-wrap: anywhere; }
+.mail-time { font-size: var(--t-xs); white-space: nowrap; }
+.mail-hist-r { display: inline-flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 2px 8px; }
+.mail-out { font-size: var(--t-xs); color: var(--d-fg-default); font-weight: 600; }
+.mail-row.is-unread .mail-from { font-weight: 700; color: var(--d-fg-default); }
+.mail-row.is-unread .mail-subj { font-weight: 600; color: var(--d-fg-default); }
+.mail-row.is-unread .mail-time { font-weight: 600; color: var(--d-fg-default); }
+.mail-row.is-read .mail-time { color: var(--d-fg-muted); }
+.mail-l2 {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px;
+  font-size: var(--t-xs); color: var(--d-fg-muted); min-width: 0;
+}
+.mail-cls { display: inline-flex; align-items: center; gap: 4px; color: var(--d-fg-muted); }
+.mail-cls .ic { width: 14px; height: 14px; }
+.mail-scope { color: var(--d-fg-muted); overflow-wrap: anywhere; }
+.mail-blk {
+  display: inline-flex; align-items: center; padding: 0 6px;
+  border: 1px solid var(--d-attention-fg); border-radius: var(--d-pill-r);
+  font-size: var(--t-xs); font-weight: 600; line-height: 1.35;
+}
+.mail-draft {
+  display: inline-flex; align-items: center; padding: 0 6px;
+  border: 1px dashed var(--d-border-control); border-radius: var(--d-r-sm);
+  color: var(--d-fg-default); font-size: var(--t-xs);
+}
+.mail-prev { color: var(--d-fg-muted); overflow-wrap: anywhere; }
+.app .mail-toggle { margin-right: 6px; color: var(--d-fg-muted); }
+.app .mail-toggle:hover, .app .mail-toggle:focus-visible { color: var(--d-fg-default); }
+@container center (max-width: 560px) {
+  .mail-l1 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+  .mail-time, .mail-hist-r { margin-left: auto; }
+  .mail-subj { flex: 1 0 100%; order: 3; }
+}
+
+.req-util {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
+  padding-bottom: 10px; border-bottom: 1px solid var(--d-border-muted); min-width: 0;
+}
+.req-pager { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.decide { display: grid; gap: 16px; max-width: 780px; min-width: 0; }
+.app[data-density="compact"] .decide { gap: 12px; }
+.req-head { display: grid; gap: 6px; min-width: 0; }
+.decide .dq { font-size: var(--t-h1); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.ansf { display: grid; gap: 8px; min-width: 0; border: 0; padding: 0; margin: 0; }
+
+/* Single flat 1px hairline approval & A2UI surface (.sinput — zero card-in-card nesting) */
+.sinput {
+  display: grid; gap: 14px; min-width: 0;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-menu);
+  background: var(--d-bg-surface);
+}
+.app[data-density="compact"] .sinput { gap: 10px; padding: 11px 12px 12px; }
+.sinput-h {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 6px 10px; padding-bottom: 10px; border-bottom: 1px solid var(--d-border-muted); min-width: 0;
+}
+.sinput-h h2, .sinput-h h3 {
+  font-size: var(--t-md); font-weight: 600; color: var(--d-fg-default); overflow-wrap: anywhere;
+}
+.sinput .opts { margin: 0 -8px; }
+
+/* High-level permission summary sections */
+.perm-block { display: grid; gap: 5px; min-width: 0; }
+.perm-block-label {
+  font-size: var(--t-xs); font-weight: 600; color: var(--d-fg-muted);
+  letter-spacing: 0.01em; overflow-wrap: anywhere;
+}
+.perm-prose {
+  font-size: var(--t-md); color: var(--d-fg-default);
+  max-width: 72ch; line-height: 1.5; overflow-wrap: anywhere;
+}
+.perm-targets {
+  list-style: decimal; margin: 0; padding-inline-start: 20px;
+  display: grid; gap: 5px; min-width: 0;
+}
+.perm-targets li {
+  font-family: var(--d-font-mono); font-size: var(--t-sm); color: var(--d-fg-default);
+  line-height: 1.45; overflow-wrap: anywhere;
+}
+.perm-targets.plan-seq li {
+  font-family: var(--d-font-ui); font-size: var(--t-md);
+}
+
+/* Collapsed-by-default Technical details disclosure inside .sinput bottom */
+.perm-details {
+  padding-top: 10px; border-top: 1px solid var(--d-border-muted); min-width: 0;
+}
+.perm-details > summary {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  min-height: 28px; min-width: 24px;
+}
+.perm-details-hint { font-weight: 400; color: var(--d-fg-muted); font-size: var(--t-xs); }
+.perm-tech-body {
+  display: grid; gap: 12px; min-width: 0;
+  padding-top: 10px;
+}
+.perm-op {
+  display: inline-block; padding: 1px 7px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-sm);
+  background: var(--d-bg-sunken); color: var(--d-fg-default);
+  font-family: var(--d-font-mono); font-size: var(--t-xs); line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.perm-tech-targets {
+  list-style: decimal; margin: 0; padding-inline-start: 20px;
+  display: grid; gap: 8px; min-width: 0;
+}
+.perm-tech-targets li {
+  min-width: 0;
+  padding-top: 6px; border-top: 1px solid var(--d-border-muted);
+}
+.perm-tech-targets li:first-child { padding-top: 0; border-top: 0; }
+.perm-hash {
+  display: block; margin-top: 2px;
+  font-family: var(--d-font-mono); font-size: var(--t-xs);
+  color: var(--d-fg-muted); line-height: 1.45; overflow-wrap: anywhere;
+}
+.perm-path {
+  display: block;
+  font-family: var(--d-font-mono); font-size: var(--t-xs);
+  color: var(--d-fg-default); font-weight: 600; line-height: 1.45; overflow-wrap: anywhere;
+}
+
+/* Consent block & mutually exclusive secondary panels */
+.perm-consent-wrap { display: grid; gap: 6px; min-width: 0; }
+.perm-safeguard {
+  display: flex; align-items: flex-start; gap: 8px;
+  font-size: var(--t-sm); color: var(--d-fg-muted); max-width: 74ch; min-width: 0;
+}
+.perm-safeguard-ic {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 20px; flex: none; color: var(--d-fg-muted);
+}
+.perm-safeguard-ic .ic { width: 15px; height: 15px; }
+.perm-safeguard-text { min-width: 0; overflow-wrap: anywhere; }
+.perm-action-wrap { display: grid; gap: 6px; min-width: 0; }
+.perm-panel {
+  display: grid; gap: 10px; min-width: 0;
+  padding: 12px 14px; border: 1px solid var(--d-border-control);
+  border-radius: var(--d-r-menu); background: var(--d-bg-sunken);
+}
+.perm-panel-h { font-size: var(--t-sm); font-weight: 600; color: var(--d-fg-default); }
+
+.sinote > .dbody { display: grid; gap: 5px; margin-left: 0; }
+.sinote textarea.input { min-height: 68px; }
+
+.rq-sent {
+  display: grid; gap: 6px; padding-top: 10px;
+  border-top: 1px solid var(--d-border-muted); min-width: 0;
+}
+.receipt-switch {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px;
+}
+.receipt-switch .btn { min-height: 28px; padding: 2px 10px; font-size: var(--t-xs); }
+.receipt-switch .btn[aria-pressed="true"] {
+  background: var(--d-bg-selected); border-color: var(--d-fg-default); font-weight: 600;
+}
+
+/* =====================================================================
+   7. Narrow viewport & 200% zoom reflow (zero overflow down to 360px)
+   ===================================================================== */
+@container canvas (max-width: 380px) {
+  .topbar { padding: 5px 8px; gap: 4px; }
+  .inchip { padding: 0 7px; gap: 4px; }
+  .statusbar { padding: 3px 8px; gap: 2px 8px; }
+}
+@container canvas (max-width: 300px) {
+  .statusbar .sb-read { display: none; }
+}
+@container center (max-width: 400px) {
+  .cv { padding: 8px 10px 28px; }
+  .decide { gap: 11px; }
+  .req-head { gap: 4px; }
+  .sinput { padding: 10px 11px 11px; gap: 9px; }
+  .sinput .opts { margin: 0; }
+  .perm-panel { padding: 10px 11px; }
+  .btn, .tabs [role="tab"] { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+  .tabs [role="tab"] { padding: 4px 8px; }
+  .mail-open { padding: 8px 4px; gap: 0 6px; }
+  .req-util { gap: 4px; padding-bottom: 8px; }
+}
+
+/* =====================================================================
+   8. Forced colors (Windows / macOS High Contrast) & reduced motion
+   ===================================================================== */
+@media (forced-colors: active) {
+  .app :focus-visible { outline: 2px solid Highlight; }
+  .btn, .inchip, .input, .opt, .note, .pill, .tag, .mail-blk, .mail-draft,
+  .nav-row .nc.unread, .sinput, .perm-panel, .perm-op, .perm-check-ctl,
+  .perm-radio-ctl, .perm-details > summary, .mk-dev > summary, .mk-dev-body {
+    border-color: CanvasText;
+  }
+  .btn.primary:not(:disabled):not([aria-disabled="true"]) {
+    forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight;
+  }
+  .btn:disabled, .btn[aria-disabled="true"] {
+    forced-color-adjust: none; background: Canvas; color: GrayText; border-color: GrayText;
+  }
+  .btn[aria-expanded="true"], .receipt-switch .btn[aria-pressed="true"] {
+    outline: 2px solid Highlight; outline-offset: -2px;
+  }
+  .perm-check-native:checked + .perm-check-ctl {
+    forced-color-adjust: none; background: Highlight; border-color: Highlight; color: HighlightText;
+  }
+  .perm-radio-native:checked + .perm-radio-ctl {
+    forced-color-adjust: none; border-color: Highlight; background: Canvas;
+  }
+  .perm-radio-native:checked + .perm-radio-ctl .perm-radio-dot {
+    forced-color-adjust: none; background: Highlight;
+  }
+  .opt:has(input:checked),
+  .nav-row[aria-current="page"],
+  .tabs [role="tab"][aria-selected="true"] {
+    outline: 2px solid Highlight; outline-offset: -2px;
+  }
+  .sep::after { forced-color-adjust: none; background: CanvasText; }
+  .mail-dot { forced-color-adjust: none; background: Highlight; }
+  .dot { forced-color-adjust: none; background: CanvasText; }
+  .pane.drawer, .menu { border: 1px solid CanvasText; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+<defs>
+  <symbol id="i-panel-left" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 2.75v10.5"/></symbol>
+  <symbol id="i-panel-right" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M10 2.75v10.5"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 16 16"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></symbol>
+  <symbol id="i-close" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></symbol>
+  <symbol id="i-chev-down" viewBox="0 0 16 16"><path d="M3.5 6 8 10.5 12.5 6"/></symbol>
+  <symbol id="i-chev-right" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></symbol>
+  <symbol id="i-chev-left" viewBox="0 0 16 16"><path d="M10 3.5 5.5 8 10 12.5"/></symbol>
+  <symbol id="i-back" viewBox="0 0 16 16"><path d="M13 8H3.5M7.5 4l-4 4 4 4"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="M10.25 10.25 13.5 13.5"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.45-3.55M13 2.75v3h-3"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2.25 9.25 4 3.25h8l1.75 6v3.5a1 1 0 0 1-1 1h-9.5a1 1 0 0 1-1-1z"/><path d="M2.25 9.25H5.5l.75 1.5h3.5l.75-1.5h3.25"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 16 16"><rect x="2" y="3.5" width="12" height="9" rx="1.25"/><path d="M2.5 4.25 8 8.5l5.5-4.25"/></symbol>
+  <symbol id="i-mail-open" viewBox="0 0 16 16"><path d="M2 6.25 8 2.5l6 3.75v6a1.25 1.25 0 0 1-1.25 1.25h-9.5A1.25 1.25 0 0 1 2 12.25z"/><path d="M2.5 6.5 8 10l5.5-3.5"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 16 16"><circle cx="4.5" cy="3.75" r="1.5"/><circle cx="4.5" cy="12.25" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.25v5.5M4.5 8.75c0-1.75 1.5-2.75 3.5-2.75h2"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></symbol>
+  <symbol id="i-send" viewBox="0 0 16 16"><path d="M2.5 7.75 13.5 2.5 10.25 13.5 7.75 9z"/><path d="M7.75 9 13.5 2.5"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 2.25 14.25 13H1.75z"/><path d="M8 6.5v3"/><circle class="f" cx="8" cy="11.1" r=".75"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M8 5v3.5"/><circle class="f" cx="8" cy="11" r=".8"/></symbol>
+  <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M8 7.25v3.5"/><circle class="f" cx="8" cy="5.25" r=".8"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M8 4.75V8l2.25 1.5"/></symbol>
+  <symbol id="i-history" viewBox="0 0 16 16"><path d="M2.75 8a5.25 5.25 0 1 0 1.55-3.7M2.5 2.5v2.75h2.75"/><path d="M8 5.25V8l2 1.25"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 16 16"><path d="M8 1.75 13 3.75v4c0 3-2.2 5.2-5 6.5-2.8-1.3-5-3.5-5-6.5v-4z"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 16 16"><path d="M4 2.25h5.5L13 5.75v8H4z"/><path d="M9.5 2.25v3.5H13M6 8.5h4.5M6 11h3"/></symbol>
+</defs>
+</svg>
+
+<div id="strip-root"></div>
+<div class="stage" id="stage"><div class="app" id="app"></div></div>
+<div id="live" class="vh" role="status" aria-live="polite"></div>
+<div id="tip" class="tip" role="tooltip" hidden></div>
+
+<script>
+"use strict";
+
+/* =====================================================================
+   1. Utilities & Constants
+   ===================================================================== */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ic = (id, cls = '') => `<svg class="ic${cls ? ` ${cls}` : ''}" aria-hidden="true" focusable="false"><use href="#i-${id}"></use></svg>`;
+const plural = (n, w, many = `${w}s`) => `${n} ${n === 1 ? w : many}`;
+const MOCK_NOW = '2026-12-15T19:45:00Z';
+const TZ = 'America/New_York';
+const fmtDT = (iso) => new Date(iso).toLocaleString('en-US', { timeZone: TZ, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const fmtT = (iso) => new Date(iso).toLocaleTimeString('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
+const announce = (msg) => { const l = $('#live'); if (!l) return; l.textContent = ''; setTimeout(() => { l.textContent = msg; }, 20); };
+const hl = (text, q) => {
+  const s = String(text ?? '');
+  if (!q) return esc(s);
+  const i = s.toLowerCase().indexOf(q.toLowerCase());
+  if (i < 0) return esc(s);
+  return `${esc(s.slice(0, i))}<mark>${esc(s.slice(i, i + q.length))}</mark>${esc(s.slice(i + q.length))}`;
+};
+const matchQ = (q, ...fields) => !q || fields.some((f) => String(f || '').toLowerCase().includes(q.toLowerCase()));
+
+const CLASSES = {
+  scope_choice: 'Scope choice',
+  permission: 'Permission',
+};
+const CLASS_IC = {
+  scope_choice: 'branch',
+  permission: 'lock',
+};
+const OUTCOME = {
+  pending: 'Current request',
+  sending: 'Sending',
+  sent: 'Sent — waiting for owner',
+  accepted: 'Accepted',
+  applied: 'Applied',
+  permission_ack: 'Permission acknowledged',
+  declined: 'Declined',
+  deferred: 'Deferred',
+  stale: 'Stale context',
+};
+
+/* =====================================================================
+   2. Exact Baked Themes + Shipped WCAG 2.2 AA Contrast Enforcement
+   ===================================================================== */
+const THEMES = {
+  clearline: {
+    id: 'clearline', name: 'Clearline',
+    fonts: {
+      ui: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+      mono: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace',
+    },
+    shape: { radiusSm: '2px', radiusMd: '4px', radiusLg: '8px', radiusXl: '8px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#F3F2F1', 'bg.nav': '#F3F2F1', 'bg.surface': '#FFFFFF', 'bg.raised': '#FFFFFF', 'bg.sunken': '#F3F2F1',
+        'bg.hover': 'rgba(32, 31, 30, 0.06)', 'bg.selected': '#EDEBE9',
+        'fg.default': '#201F1E', 'fg.muted': '#605E5C', 'fg.subtle': '#605E5C', 'fg.onAccent': '#FFFFFF', 'fg.link': '#0065B3',
+        'border.default': '#E1DFDD', 'border.muted': '#EDEBE9', 'border.control': '#767676',
+        'accent.fg': '#0065B3', 'accent.emphasis': '#0067B8', 'accent.subtle': '#DEECF9', 'focus.ring': '#005A9E',
+        'success.fg': '#107C10', 'success.subtle': '#DFF6DD', 'attention.fg': '#7A5800', 'attention.subtle': '#FFF4CE',
+        'danger.fg': '#A4262C', 'danger.subtle': '#FDE7E9', 'info.fg': '#0067B8', 'info.subtle': '#DEECF9',
+        scrim: 'rgba(32, 31, 30, 0.4)',
+      },
+      dark: {
+        'bg.canvas': '#1B1A19', 'bg.nav': '#1B1A19', 'bg.surface': '#2B2A29', 'bg.raised': '#323130', 'bg.sunken': '#1B1A19',
+        'bg.hover': 'rgba(255, 255, 255, 0.07)', 'bg.selected': '#3B3A39',
+        'fg.default': '#FFFFFF', 'fg.muted': '#C8C6C4', 'fg.subtle': '#C8C6C4', 'fg.onAccent': '#000000', 'fg.link': '#75B6E7',
+        'border.default': '#737373', 'border.muted': '#484644', 'border.control': '#A19F9D',
+        'accent.fg': '#75B6E7', 'accent.emphasis': '#297FC3', 'accent.subtle': '#20384D', 'focus.ring': '#75B6E7',
+        'success.fg': '#83BC08', 'success.subtle': '#054B16', 'attention.fg': '#FFB900', 'attention.subtle': '#45391A',
+        'danger.fg': '#F4734E', 'danger.subtle': '#4A2724', 'info.fg': '#75B6E7', 'info.subtle': '#20384D',
+        scrim: 'rgba(0, 0, 0, 0.55)',
+      },
+    },
+  },
+  dude: {
+    id: 'dude', name: 'Dude',
+    fonts: {
+      ui: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+      mono: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace',
+    },
+    shape: { radiusSm: '6px', radiusMd: '6px', radiusLg: '8px', radiusXl: '14px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#E7EDEB', 'bg.nav': '#EEF3F1', 'bg.surface': '#F9FBFA', 'bg.raised': '#FFFFFF', 'bg.sunken': '#EBF0EE',
+        'bg.hover': 'rgba(14, 64, 58, 0.06)', 'bg.selected': '#DAEDE9',
+        'fg.default': '#13211E', 'fg.muted': '#44544F', 'fg.subtle': '#52625D', 'fg.onAccent': '#FFFFFF', 'fg.link': '#0A6660',
+        'border.default': '#D3DDDA', 'border.muted': '#E1E8E5', 'border.control': '#71847F',
+        'accent.fg': '#0A6660', 'accent.emphasis': '#0E7A72', 'accent.subtle': '#D2EBE6', 'focus.ring': '#0A5C56',
+        'success.fg': '#1D6F33', 'success.subtle': '#DCF0E1', 'attention.fg': '#984307', 'attention.subtle': '#FBE9D6',
+        'danger.fg': '#B3261E', 'danger.subtle': '#FBE3DF', 'info.fg': '#1E5EAD', 'info.subtle': '#DFE9F8',
+        scrim: 'rgba(10, 22, 20, 0.28)',
+      },
+      dark: {
+        'bg.canvas': '#161D1C', 'bg.nav': '#222B2A', 'bg.surface': '#1C2423', 'bg.raised': '#27302F', 'bg.sunken': '#182020',
+        'bg.hover': 'rgba(190, 255, 240, 0.06)', 'bg.selected': '#213D39',
+        'fg.default': '#E2EDEA', 'fg.muted': '#A0B2AD', 'fg.subtle': '#94A7A1', 'fg.onAccent': '#0B1F1C', 'fg.link': '#7FC6BC',
+        'border.default': '#34433F', 'border.muted': '#2B3633', 'border.control': '#7B918B',
+        'accent.fg': '#7FC6BC', 'accent.emphasis': '#5BA89E', 'accent.subtle': '#1F3A36', 'focus.ring': '#9DD5CC',
+        'success.fg': '#71CF86', 'success.subtle': '#12301B', 'attention.fg': '#EEA56C', 'attention.subtle': '#3A2A1C',
+        'danger.fg': '#F09189', 'danger.subtle': '#3D2321', 'info.fg': '#8DB5E8', 'info.subtle': '#1C2B3D',
+        scrim: 'rgba(6, 12, 11, 0.50)',
+      },
+    },
+  },
+  strata: {
+    id: 'strata', name: 'Strata',
+    fonts: {
+      ui: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+      mono: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace',
+    },
+    shape: { radiusSm: '2px', radiusMd: '4px', radiusLg: '4px', radiusXl: '8px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#FFFFFF', 'bg.nav': '#F4F6F8', 'bg.surface': '#FFFFFF', 'bg.raised': '#FFFFFF', 'bg.sunken': '#EDEFF3',
+        'bg.hover': '#F4F6F8', 'bg.selected': '#E7EEFF',
+        'fg.default': '#14161A', 'fg.muted': '#565C66', 'fg.subtle': '#565C66', 'fg.onAccent': '#FFFFFF', 'fg.link': '#1348E8',
+        'border.default': '#828994', 'border.muted': '#E3E6EA', 'border.control': '#828994',
+        'accent.fg': '#1348E8', 'accent.emphasis': '#1348E8', 'accent.subtle': '#E7EEFF', 'focus.ring': '#7A2FE0',
+        'success.fg': '#00603A', 'success.subtle': '#DFF6EA', 'attention.fg': '#6B4A00', 'attention.subtle': '#FFF3D6',
+        'danger.fg': '#A32410', 'danger.subtle': '#FFE8E3', 'info.fg': '#005C63', 'info.subtle': '#DEF4F7',
+        scrim: 'rgba(20, 22, 26, 0.45)',
+      },
+      dark: {
+        'bg.canvas': '#101215', 'bg.nav': '#1E2228', 'bg.surface': '#181B20', 'bg.raised': '#181B20', 'bg.sunken': '#141719',
+        'bg.hover': '#1E2228', 'bg.selected': '#141F3D',
+        'fg.default': '#EDEFF3', 'fg.muted': '#A2A9B4', 'fg.subtle': '#A2A9B4', 'fg.onAccent': '#101215', 'fg.link': '#6A9BFF',
+        'border.default': '#828994', 'border.muted': '#2A2F36', 'border.control': '#828994',
+        'accent.fg': '#6A9BFF', 'accent.emphasis': '#6A9BFF', 'accent.subtle': '#141F3D', 'focus.ring': '#B98CFF',
+        'success.fg': '#7DE0B0', 'success.subtle': '#0C2E20', 'attention.fg': '#FFD97A', 'attention.subtle': '#33260A',
+        'danger.fg': '#FFAE99', 'danger.subtle': '#361510', 'info.fg': '#7FDDE6', 'info.subtle': '#0A2A2E',
+        scrim: 'rgba(0, 0, 0, 0.6)',
+      },
+    },
+  },
+  'github-app': {
+    id: 'github-app', name: 'GitHub app',
+    fonts: {
+      ui: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif',
+      mono: '"Monaspace Neon", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+    },
+    shape: { radiusSm: '6px', radiusMd: '6px', radiusLg: '8px', radiusXl: '14px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#FBFAFF', 'bg.nav': '#F3F2F9', 'bg.surface': '#FBFAFF', 'bg.raised': '#FBFAFF', 'bg.sunken': '#F3F2F9',
+        'bg.hover': '#EFEEF6', 'bg.selected': '#E3E2ED',
+        'fg.default': '#37306B', 'fg.muted': '#665A94', 'fg.subtle': '#665A94', 'fg.onAccent': '#FFFFFF', 'fg.link': '#4A2FA1',
+        'border.default': '#DAD6E6', 'border.muted': '#DAD6E6', 'border.control': '#665A94',
+        'accent.fg': '#4A2FA1', 'accent.emphasis': '#4A2FA1', 'accent.subtle': '#E0DCF1', 'focus.ring': '#4A2FA1',
+        'success.fg': '#0E700E', 'success.subtle': '#D7E5DB', 'attention.fg': '#726600', 'attention.subtle': '#E6E4D9',
+        'danger.fg': '#BA2F32', 'danger.subtle': '#F1DCE0', 'info.fg': '#4A2FA1', 'info.subtle': '#E0DCF1',
+        scrim: 'rgba(0, 0, 0, 0.4)',
+      },
+      dark: {
+        'bg.canvas': '#2D2B55', 'bg.nav': '#35335C', 'bg.surface': '#2D2B55', 'bg.raised': '#2D2B55', 'bg.sunken': '#35335C',
+        'bg.hover': '#3A385F', 'bg.selected': '#464469',
+        'fg.default': '#FFFFFF', 'fg.muted': '#BDB8D2', 'fg.subtle': '#BDB8D2', 'fg.onAccent': '#2D2B55', 'fg.link': '#B8AFEC',
+        'border.default': '#4E4B70', 'border.muted': '#4E4B70', 'border.control': '#BDB8D2',
+        'accent.fg': '#B8AFEC', 'accent.emphasis': '#A397E6', 'accent.subtle': '#3F3B6B', 'focus.ring': '#A397E6',
+        'success.fg': '#84C684', 'success.subtle': '#3A425C', 'attention.fg': '#C8CC00', 'attention.subtle': '#444348',
+        'danger.fg': '#EBA4A6', 'danger.subtle': '#4A3D61', 'info.fg': '#B8AFEC', 'info.subtle': '#423F6C',
+        scrim: 'rgba(0, 0, 0, 0.55)',
+      },
+    },
+  },
+  /* Exact deficient host fixture from browser.test.mjs (#34325A dark host with low-contrast raw seeds)
+     processed through Canvas's shipped replacementFor() WCAG 2.2 AA contrast enforcement below. */
+  'github-app-deficient': {
+    id: 'github-app-deficient', name: 'GitHub app (deficient fallback)',
+    fonts: {
+      ui: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif',
+      mono: '"Monaspace Neon", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+    },
+    shape: { radiusSm: '6px', radiusMd: '6px', radiusLg: '8px', radiusXl: '14px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#ECEAF6', 'bg.nav': '#E4E2F1', 'bg.surface': '#ECEAF6', 'bg.raised': '#ECEAF6', 'bg.sunken': '#E4E2F1',
+        'bg.hover': '#DFDCEF', 'bg.selected': '#D4D0E8',
+        'fg.default': '#8E8AA8', 'fg.muted': '#9A96B4', 'fg.subtle': '#9A96B4', 'fg.onAccent': '#FFFFFF', 'fg.link': '#827AC2',
+        'border.default': '#CBC7DE', 'border.muted': '#D6D2E6', 'border.control': '#9A96B4',
+        'accent.fg': '#827AC2', 'accent.emphasis': '#827AC2', 'accent.subtle': '#DFDCF2', 'focus.ring': '#827AC2',
+        'success.fg': '#107C10', 'success.subtle': '#DFF6DD', 'attention.fg': '#7A5800', 'attention.subtle': '#FFF4CE',
+        'danger.fg': '#A4262C', 'danger.subtle': '#FDE7E9', 'info.fg': '#0067B8', 'info.subtle': '#DEECF9',
+        scrim: 'rgba(0, 0, 0, 0.4)',
+      },
+      dark: {
+        'bg.canvas': '#393760', 'bg.nav': '#34325A', 'bg.surface': '#34325A', 'bg.raised': '#34325A', 'bg.sunken': '#38365F',
+        'bg.hover': '#3A3862', 'bg.selected': '#403E68',
+        'fg.default': '#8F8BAB', 'fg.muted': '#6F6B8F', 'fg.subtle': '#6F6B8F', 'fg.onAccent': '#FFFFFF', 'fg.link': '#5A52A8',
+        'border.default': '#45426A', 'border.muted': '#45426A', 'border.control': '#6F6B8F',
+        'accent.fg': '#5A52A8', 'accent.emphasis': '#5A52A8', 'accent.subtle': '#3E3B6B', 'focus.ring': '#5A52A8',
+        'success.fg': '#83BC08', 'success.subtle': '#054B16', 'attention.fg': '#FFB900', 'attention.subtle': '#45391A',
+        'danger.fg': '#F4734E', 'danger.subtle': '#4A2724', 'info.fg': '#75B6E7', 'info.subtle': '#20384D',
+        scrim: 'rgba(0, 0, 0, 0.55)',
+      },
+    },
+  },
+};
+
+const SIG = {
+  clearline: { pill: '999px', wMed: 600 },
+  dude: { pill: '999px', wMed: 500 },
+  strata: { pill: 'var(--d-r-sm)', wMed: 500 },
+  'github-app': { pill: '999px', wMed: 500 },
+  'github-app-deficient': { pill: '999px', wMed: 500 },
+};
+
+const BLACK = [0, 0, 0];
+const WHITE = [255, 255, 255];
+const chan = (v) => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+const lum = (c) => 0.2126 * chan(c[0]) + 0.7152 * chan(c[1]) + 0.0722 * chan(c[2]);
+const ratio = (a, b) => { const x = lum(a); const y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+const worst = (color, surfaces) => Math.min(...surfaces.map((s) => ratio(color, s)));
+const hex2rgb = (h) => { let m = h.replace('#', ''); if (m.length === 3) m = [...m].map((c) => c + c).join(''); return [0, 2, 4].map((i) => parseInt(m.slice(i, i + 2), 16)); };
+function parseColor(s) {
+  s = String(s).trim();
+  if (s.startsWith('#')) return [...hex2rgb(s), 1];
+  const p = s.slice(s.indexOf('(') + 1, s.indexOf(')')).split(/[ ,/]+/).filter(Boolean).map(Number);
+  return [p[0], p[1], p[2], p[3] ?? 1];
+}
+const overC = (top, under) => (top[3] >= 1 ? top.slice(0, 3) : top.slice(0, 3).map((v, i) => v * top[3] + under[i] * (1 - top[3])));
+const mixC = (a, b, t) => a.slice(0, 3).map((v, i) => v + (b[i] - v) * t);
+const roundC = (c) => c.slice(0, 3).map((v) => Math.round(Math.max(0, Math.min(255, v))));
+const toHex = (c) => `#${roundC(c).map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+
+function replacementFor(color, surfaces, min, toward = null) {
+  const need = min + 0.04;
+  if (worst(color, surfaces) >= need) return null;
+  const extreme = worst(WHITE, surfaces) >= worst(BLACK, surfaces) ? WHITE : BLACK;
+  const targets = toward && worst(toward, surfaces) >= need ? [toward, extreme] : [extreme];
+  for (const target of targets) {
+    for (let step = 1; step <= 100; step += 1) {
+      const cand = roundC(mixC(color, target, step / 100));
+      if (worst(cand, surfaces) >= need) return cand;
+    }
+  }
+  return extreme;
+}
+
+function themeVars(id, mode) {
+  const t = THEMES[id] || THEMES.clearline;
+  const tone = mode === 'dark' ? 'dark' : 'light';
+  const m = t.modes[tone];
+  const s = SIG[t.id] || SIG.clearline;
+  const surface = parseColor(m['bg.surface']).slice(0, 3);
+  const solid = (k) => overC(parseColor(m[k]), surface);
+  const hv = parseColor(m['bg.hover']);
+  const hoverSolid = roundC(overC(hv, surface));
+  const inkRaw = solid('fg.default');
+  const pressedSolid = roundC(hv[3] < 1
+    ? overC([hv[0], hv[1], hv[2], Math.min(1, hv[3] * 1.8)], surface)
+    : mixC(hoverSolid, inkRaw, 0.06));
+  const planes = ['bg.surface', 'bg.nav', 'bg.raised', 'bg.sunken', 'bg.selected', 'bg.canvas'].map(solid);
+  planes.push(hoverSolid, pressedSolid);
+  const statusSurfaces = ['success.subtle', 'attention.subtle', 'danger.subtle', 'info.subtle', 'accent.subtle'].map(solid);
+  const fit = (k, min, on = planes, toward = null) => {
+    const base = solid(k);
+    return toHex(replacementFor(base, on, min, toward) || base);
+  };
+  const fgDefaultHex = fit('fg.default', 4.5, [...planes, ...statusSurfaces]);
+  const fgDefaultRgb = parseColor(fgDefaultHex).slice(0, 3);
+  const emphBase = solid('accent.emphasis');
+  const emphFit = replacementFor(emphBase, [surface, solid('bg.nav'), solid('bg.sunken')], 3.0) || emphBase;
+  const emphHover = roundC(mixC(emphFit, fgDefaultRgb, 0.12));
+  const onAccentCandidates = [solid('fg.onAccent'), surface, fgDefaultRgb, WHITE, BLACK];
+  const onAccentRgb = onAccentCandidates.find((c) => worst(c, [emphFit, emphHover]) >= 4.54) || BLACK;
+
+  const v = {};
+  for (const [k, val] of Object.entries(m)) v[`--d-${k.replace(/\./g, '-')}`] = val;
+  v['--d-bg-hover-solid'] = toHex(hoverSolid);
+  v['--d-bg-pressed'] = toHex(pressedSolid);
+  v['--d-fg-default'] = fgDefaultHex;
+  v['--d-fg-muted'] = fit('fg.muted', 4.5, planes, fgDefaultRgb);
+  v['--d-fg-subtle'] = fit('fg.subtle', 4.5, planes, fgDefaultRgb);
+  v['--d-fg-link'] = fit('fg.link', 4.5, [...planes, solid('accent.subtle')]);
+  v['--d-border-control'] = fit('border.control', 3.0, planes, fgDefaultRgb);
+  v['--d-focus-ring'] = fit('focus.ring', 3.0, planes);
+  v['--d-accent-fg'] = fit('accent.fg', 4.5, [...planes, solid('accent.subtle')]);
+  v['--d-accent-emphasis'] = toHex(emphFit);
+  v['--d-accent-emphasis-hover'] = toHex(emphHover);
+  v['--d-fg-onAccent'] = toHex(onAccentRgb);
+  v['--d-success-fg'] = fit('success.fg', 4.5, [...planes, solid('success.subtle')]);
+  v['--d-attention-fg'] = fit('attention.fg', 4.5, [...planes, solid('attention.subtle')]);
+  v['--d-danger-fg'] = fit('danger.fg', 4.5, [...planes, solid('danger.subtle')]);
+  v['--d-info-fg'] = fit('info.fg', 4.5, [...planes, solid('info.subtle')]);
+  v['--d-r-sm'] = t.shape.radiusSm;
+  v['--d-r-ctl'] = t.shape.radiusMd;
+  v['--d-r-menu'] = t.shape.radiusLg;
+  v['--d-r-dlg'] = t.shape.radiusXl;
+  v['--d-bw'] = t.shape.borderWidth;
+  v['--d-font-ui'] = t.fonts.ui;
+  v['--d-font-mono'] = t.fonts.mono;
+  v['--d-pill-r'] = s.pill;
+  v['--d-w-med'] = String(s.wMed);
+  v['--d-divider'] = m['border.default'];
+  v['--fs'] = '14px';
+  return v;
+}
+
+/* =====================================================================
+   3. Realistic Buildable Scenario Data (All 4 Required States)
+   ===================================================================== */
+const REQUESTS = [
+  {
+    id: 'multi-target',
+    cls: 'permission',
+    owner: 'dude',
+    scopeLabel: 'This chat session',
+    sourceBacked: false,
+    importBound: false,
+    blocking: true,
+    at: '2:40 PM',
+    defaultUnread: true,
+    prompt: 'Apply Dude bundle upgrade to v2.1.0?',
+    preview: 'Updates three core Dude runtime files from the verified v2.1.0 upgrade plan.',
+    summaryBadge: 'Bundle upgrade · 3 files',
+    operation: 'bundle-upgrade-apply',
+    requestRef: 'upgrade-v2-1-0',
+    revision: 'sha256:9f84b2c1e6a04d73b518c2f4e9013a7d6c8e2b4f1a09d3c7e5b8a2f4d1c6e09a',
+    source: {
+      kind: 'session',
+      path: 'session',
+      revision: 'sha256:4a71d0e8c3b95f26a104e8d7c2b3f5a9e6d1c4b8a0f3e7d2c5b9a1f4e8d0c3b6',
+    },
+    consequences: 'Updates three core Dude runtime files from the verified v2.1.0 upgrade plan. Your project memory, ideas, specs, and installed packs stay untouched.',
+    eligibility: 'Fresh upgrade plan matches the current workspace files and has zero conflicts.',
+    targets: [
+      {
+        target: '.github/agents/dude.agent.md',
+        revision: 'sha256:1b4e9c7a2d05f83e6a1c4b9d7e2f0a5c8b3d6e1f9a4c7b2d5e8f0a3c6b9d1e4f',
+      },
+      {
+        target: '.github/skills/dude-engine/SKILL.md',
+        revision: 'sha256:7d2a5f8c1e4b903a6d7e2c5f8a1b4d9e0c3f6a8b2d5e9c1f4a7b0d3e6c9f2a5b',
+      },
+      {
+        target: '.github/instructions/dude-core.instructions.md',
+        revision: 'sha256:3e9c1a6f4b8d205e7a3c9f1b6d4e8a2c5f0b7d3e9a1c4f8b2d6e0a5c9f3b7d1e',
+      },
+    ],
+    /* Provider-bound confirmation token submitted silently after click-first consent (never shown as a typing chore in Canvas) */
+    boundConfirmation: 'APPLY UPGRADE v2.1.0',
+  },
+  {
+    id: 'bound-import',
+    cls: 'permission',
+    owner: 'dude',
+    scopeLabel: 'Add/import',
+    sourceBacked: false,
+    importBound: true,
+    blocking: true,
+    at: '2:32 PM',
+    defaultUnread: true,
+    prompt: 'Allow importing Release Manager agent?',
+    preview: 'Copies the verified Release Manager specialist into your local agent roster.',
+    summaryBadge: 'Import · 1 file',
+    operation: 'import:file',
+    requestRef: 'import:imp-20261215-release-mgr',
+    revision: 'sha256:c5a8f1d4e9b2073c6a5f8d1e4b9c2a7f0d3e6b8a1c4f9d2e5b7a0c3f6d8e1a4b',
+    source: {
+      kind: 'session',
+      path: 'Add/import (session)',
+      revision: 'sha256:8e1d4b7a0c3f6e9b2d5a8c1f4e7b0d3a6c9f2e5b8d1a4c7f0e3b6d9a2c5f8e1b',
+    },
+    consequences: "Copies the verified Release Manager specialist into your project's local agent roster so Dude can route release tasks to it. Existing core agents stay untouched.",
+    eligibility: 'Source verified clean; destination path is free and inside this workspace.',
+    targets: [
+      {
+        target: '.github/agents/dude-local-release-manager.agent.md',
+        revision: 'sha256:5f2c8e1a4b7d093f6c2e5a8b1d4f7c0e3a6b9d2f5c8e1a4b7d0f3c6e9a2b5d8c',
+      },
+    ],
+    boundConfirmation: 'IMPORT FILE .github/agents/dude-local-release-manager.agent.md',
+  },
+  {
+    id: 'ship-plan',
+    cls: 'scope_choice',
+    owner: 'dude',
+    scopeLabel: '105 Pack Mini-Apps',
+    sourceBacked: true,
+    importBound: false,
+    blocking: true,
+    at: '2:18 PM',
+    defaultUnread: true,
+    prompt: 'Approve 3-feature Ship plan for Pack Mini-Apps?',
+    preview: 'Runs define and Work in order for 103, 104, and 105; skips already-completed 089.',
+    summaryBadge: 'A2UI scope choice',
+    requestRef: 'ship-plan-105',
+    revision: 'r1',
+    source: {
+      kind: 'file',
+      path: '.dude/ideas/105-pack-mini-apps.md',
+      revision: 'sha256:6b3e9a1c4f7d205e8b3a6c9f1d4e7b2a5c8f0d3e6a9b1c4f7d2e5a8b3c6f9d1e',
+    },
+    sequence: [
+      '103 Pack Mini-App Contract (define -> Work)',
+      '104 Pack Apps Launcher UI (define -> Work)',
+      '105 Pack Mini-Apps (define -> Work)',
+    ],
+    skippedNote: 'Already complete (skipped): 089 Dude Canvas Redesign.',
+    options: [
+      {
+        id: 'approve',
+        label: 'Approve and run this 3-feature plan',
+        consequence: 'Runs define and Work in order for 103, 104, and 105, skipping already-completed 089.',
+      },
+      {
+        id: 'cancel',
+        label: 'Cancel — do not start Ship',
+        consequence: 'Stops before defining or changing any feature. Your workspace stays unchanged.',
+      },
+    ],
+  },
+];
+
+const SETTLED_SEED = [
+  {
+    id: 'settled',
+    shortLabel: 'Approved',
+    cls: 'permission',
+    owner: 'dude',
+    scopeLabel: 'Add/import',
+    prompt: 'Install the shadcn pack from packs/shadcn?',
+    outcome: 'permission_ack',
+    at: '2026-12-15T19:10:00Z',
+    statusNote: 'The owner acknowledged this permission response. Check Add/import for the verified import result.',
+    summaryBadge: 'Import · 2 files',
+    operation: 'import:directory',
+    requestRef: 'import:imp-20261215-shadcn-pack',
+    revision: 'sha256:2d8f4a1c6e9b307d5a2f8c1e4b6d9a3f0c7e2b5a8d1f4c9e6b3a0d7f2c5e8a1b',
+    source: {
+      path: 'Add/import (session)',
+      revision: 'sha256:a1c4e7b0d3f6925a8c1e4b7d0f3a6c9e2b5d8f1a4c7e0b3d6f9a2c5e8b1d4f7a',
+    },
+    consequences: 'Installs the shadcn specialist and setup skill from packs/shadcn into .github/ so Canvas component tasks route through the pack owner.',
+    eligibility: 'Pack manifest passed integrity validation; no conflicting local overrides exist.',
+    targets: [
+      {
+        target: '.github/agents/dude-pack-shadcn-specialist.agent.md',
+        revision: 'sha256:4f7a0c3e6b9d258f1a4c7e0b3d6f9a2c5e8b1d4f7a0c3e6b9d2f5a8c1e4b7d0a',
+      },
+      {
+        target: '.github/skills/dude-pack-shadcn-setup/SKILL.md',
+        revision: 'sha256:9b2d5f8a1c4e703b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c4e7b0d3f6a9c2e5b',
+      },
+    ],
+    sent: [
+      ['Decision', 'Approved'],
+      ['Consent', 'Confirmed via click-first checkbox'],
+    ],
+  },
+  {
+    id: 'settled-declined',
+    shortLabel: 'Declined',
+    cls: 'permission',
+    owner: 'dude',
+    scopeLabel: 'This chat session',
+    prompt: 'Replace workspace linter config from external draft?',
+    outcome: 'declined',
+    at: '2026-12-15T18:42:00Z',
+    statusNote: 'You declined this permission request. Nothing was modified. A fresh request is needed before responding again.',
+    summaryBadge: 'Config update · 1 file',
+    operation: 'workspace-config-replace',
+    requestRef: 'lint-config-replace-04',
+    revision: 'sha256:e3b6d9a2c5f8147e0b3d6a9c2f5e8b1d4a7c0f3e6b9d2a5c8f1e4b7d0a3c6f9e',
+    source: {
+      path: 'session',
+      revision: 'sha256:0c3f6a9d2e5b814c7f0a3d6e9b2c5f8a1d4e7b0c3f6a9d2e5b8c1f4a7d0e3b6c',
+    },
+    consequences: 'Overwrites the repository ESLint configuration with rules imported from an external draft.',
+    eligibility: 'Draft syntax validated, but rule thresholds differ from the current repository profile.',
+    targets: [
+      {
+        target: 'eslint.config.mjs',
+        revision: 'sha256:6e9b2d5f8a1c470e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c4e7b0d3f6a9c2e',
+      },
+    ],
+    sent: [
+      ['Decision', 'Declined'],
+      ['Reason', 'Declined in Canvas.'],
+    ],
+  },
+  {
+    id: 'settled-stale',
+    shortLabel: 'Stale',
+    cls: 'permission',
+    owner: 'dude',
+    scopeLabel: 'This chat session',
+    prompt: 'Remove unused local pack projection?',
+    outcome: 'stale',
+    at: '2026-12-15T17:30:00Z',
+    statusNote: 'The source changed after this request was published (source_changed). Active consent controls are withheld so stale permission cannot be sent.',
+    summaryBadge: 'Pack cleanup · 2 files',
+    operation: 'compose remove strata',
+    requestRef: 'remove-pack-strata-02',
+    revision: 'sha256:b7d0f3a6c9e2581b4d7f0a3c6e9b2d5f8a1c4e7b0d3f6a9c2e5b8d1f4a7c0e3b',
+    source: {
+      path: 'session',
+      revision: 'sha256:d4f7a0c3e6b9258d1f4a7c0e3b6d9f2a5c8e1b4d7f0a3c6e9b2d5f8a1c4e7b0d',
+    },
+    consequences: 'Deletes the two recorded safe files belonging to the strata pack projection while leaving profile history intact.',
+    eligibility: 'Recorded pack membership changed after this request was issued.',
+    targets: [
+      {
+        target: '.github/skills/dude-pack-strata-visual/SKILL.md',
+        revision: 'sha256:1f4a7c0e3b6d925f8a1c4e7b0d3f6a9c2e5b8d1f4a7c0e3b6d9f2a5c8e1b4d7f',
+      },
+      {
+        target: '.github/skills/dude-pack-strata-visual/tokens.json',
+        revision: 'sha256:8a1c4e7b0d3f692a5c8e1b4d7f0a3c6e9b2d5f8a1c4e7b0d3f6a9c2e5b8d1f4a',
+      },
+    ],
+    sent: null,
+  },
+];
+
+/* =====================================================================
+   4. Mock Controls (M) & Live Interactive UI State (S)
+   ===================================================================== */
+const M = {
+  theme: 'clearline',
+  mode: 'light',
+  density: 'comfortable',
+  strip: 'open',
+  departures: false,
+  fast: false,
+};
+
+function freshState() {
+  const read = new Set(['multi-target']);
+  const rq = {};
+  for (const r of REQUESTS) {
+    rq[r.id] = {
+      assent: false,
+      option: '',
+      noteOpen: false,
+      noteText: '',
+      declineText: '',
+      deferText: '',
+      captureText: '',
+      captureSaved: null,
+      panel: null, /* 'decline' | 'defer' | 'capture' | null */
+      detailsOpen: false,
+      validation: '',
+      stale: false,
+      phase: 'pending',
+      outcome: null,
+      statusNote: '',
+      sent: null,
+    };
+  }
+  const receiptDetails = {};
+  for (const h of SETTLED_SEED) receiptDetails[h.id] = false;
+  return {
+    view: { kind: 'req', id: 'multi-target' },
+    inbox: { tab: 'all', q: '', read },
+    rq,
+    receipts: [],
+    receiptDetails,
+    navCollapsed: new Set(),
+    layout: { navW: 224, rightW: 296, navOpen: true, rightOpen: true },
+    drawer: null,
+    drawerRet: null,
+    finder: { open: false, q: '', active: 0 },
+    refresh: { busy: false, at: null },
+    focusKey: null,
+    scrollMem: {},
+  };
+}
+
+let S = freshState();
+const BREAK = 1080;
+let CW = 1280;
+let TIMER_TICK = 0;
+
+const go = (fn) => setTimeout(fn, M.fast ? 20 : 280);
+const rqs = (id) => S.rq[id];
+const reqById = (id) => REQUESTS.find((r) => r.id === id) || null;
+const isReqRead = (id) => S.inbox.read.has(id);
+const isReqUnread = (id) => !isReqRead(id);
+const isReqSettled = (id) => {
+  const st = rqs(id);
+  return Boolean(st && st.outcome && st.outcome !== 'stale');
+};
+const openRequests = () => REQUESTS.filter((r) => !isReqSettled(r.id));
+const historyList = () => [...S.receipts.slice().reverse(), ...SETTLED_SEED];
+
+function hasDraft(q) {
+  const st = rqs(q.id);
+  if (!st || isReqSettled(q.id)) return false;
+  return Boolean(st.assent || st.option || st.noteText.trim() || st.declineText.trim() || st.deferText.trim() || st.captureText.trim());
+}
+
+function inboxStats() {
+  const open = openRequests();
+  const unread = open.filter((r) => isReqUnread(r.id)).length;
+  const blk = open.filter((r) => r.blocking).length;
+  return { n: open.length, unread, blk, hist: historyList().length };
+}
+
+function activeScenarioValue() {
+  if (S.view.kind === 'req') return S.view.id;
+  if (S.view.kind === 'receipt') {
+    if (S.view.id === 'settled-declined') return 'settled-declined';
+    if (S.view.id === 'settled-stale') return 'settled-stale';
+    return 'settled';
+  }
+  return 'list';
+}
+
+function activeDetailsOpen() {
+  if (S.view.kind === 'req') {
+    const q = reqById(S.view.id);
+    if (q && q.cls === 'permission') return Boolean(rqs(q.id).detailsOpen);
+    return null;
+  }
+  if (S.view.kind === 'receipt') {
+    const h = historyList().find((x) => x.id === S.view.id);
+    if (h && h.cls === 'permission') return Boolean(S.receiptDetails[h.id]);
+    return null;
+  }
+  return null;
+}
+
+function openScenario(scen) {
+  S.drawer = null;
+  S.finder.open = false;
+  if (scen === 'list') {
+    S.view = { kind: 'list', id: null };
+    S.focusKey = 'dest-h';
+  } else if (scen === 'settled' || scen === 'settled-declined' || scen === 'settled-stale') {
+    S.inbox.tab = 'history';
+    S.view = { kind: 'receipt', id: scen };
+    S.focusKey = 'rc-h';
+  } else if (reqById(scen)) {
+    S.inbox.read.add(scen);
+    S.view = { kind: 'req', id: scen };
+    S.focusKey = 'rq-h';
+  }
+}
+
+/* =====================================================================
+   5. URL Query & Hash Sync (Deterministic Automated Verification)
+   ===================================================================== */
+function readUrl() {
+  const merged = new URLSearchParams(location.search);
+  const hashRaw = location.hash ? location.hash.replace(/^#/, '') : '';
+  if (hashRaw.includes('=')) {
+    const hp = new URLSearchParams(hashRaw);
+    for (const [k, v] of hp.entries()) merged.set(k, v);
+  }
+  const t = merged.get('theme');
+  if (t && THEMES[t]) M.theme = t;
+  const mode = merged.get('mode');
+  if (mode === 'light' || mode === 'dark') M.mode = mode;
+  else if (M.theme === 'github-app-deficient') M.mode = 'dark';
+
+  const density = merged.get('density');
+  if (density === 'comfortable' || density === 'compact') M.density = density;
+
+  const strip = merged.get('strip');
+  if (strip === 'open' || strip === 'closed') M.strip = strip;
+  else if (window.innerWidth <= 420) M.strip = 'closed';
+
+  if (merged.get('departures') === 'open' || merged.get('departures') === '1') {
+    M.departures = true;
+    M.strip = 'open';
+  }
+  if (merged.get('fast') === '1') M.fast = true;
+
+  const scen = merged.get('scenario');
+  if (scen) openScenario(scen);
+
+  const det = merged.get('details');
+  if (det === 'open' || det === 'closed') {
+    const isOpen = det === 'open';
+    if (S.view.kind === 'req' && rqs(S.view.id)) rqs(S.view.id).detailsOpen = isOpen;
+    if (S.view.kind === 'receipt') S.receiptDetails[S.view.id] = isOpen;
+  }
+
+  const panel = merged.get('panel');
+  if (S.view.kind === 'req' && ['decline', 'defer', 'capture'].includes(panel)) {
+    const q = reqById(S.view.id);
+    const st = rqs(S.view.id);
+    if (panel === 'decline' && q.cls === 'permission') st.panel = 'decline';
+    else if (panel === 'defer' && !q.importBound) st.panel = 'defer';
+    else if (panel === 'capture' && !q.importBound && !q.sourceBacked) st.panel = 'capture';
+  }
+
+  if (merged.get('stale') === '1' && S.view.kind === 'req' && rqs(S.view.id)) {
+    rqs(S.view.id).stale = true;
+  }
+}
+
+function syncUrl() {
+  const p = new URLSearchParams();
+  p.set('scenario', activeScenarioValue());
+  p.set('theme', M.theme);
+  p.set('mode', M.mode);
+  p.set('density', M.density);
+  const det = activeDetailsOpen();
+  if (det === true) p.set('details', 'open');
+  if (M.strip === 'closed') p.set('strip', 'closed');
+  try { history.replaceState(null, '', `?${p.toString()}`); } catch { /* file: URLs may restrict replaceState */ }
+}
+
+/* =====================================================================
+   6. Mock-Only Preview Bar (Outside .app)
+   ===================================================================== */
+const SCENARIO_OPTIONS = [
+  ['multi-target', 'Multi-target permission'],
+  ['bound-import', 'Bound import permission'],
+  ['ship-plan', 'Ship plan (A2UI scope choice)'],
+  ['settled', 'Settled receipts (Approved)'],
+  ['settled-declined', 'Settled receipts (Declined)'],
+  ['settled-stale', 'Settled receipts (Stale)'],
+  ['list', 'Inbox list'],
+];
+
+const THEME_OPTIONS = [
+  ['clearline', 'Clearline'],
+  ['dude', 'Dude'],
+  ['strata', 'Strata'],
+  ['github-app', 'GitHub app'],
+  ['github-app-deficient', 'GitHub app (deficient fallback)'],
+];
+
+function stripHtml() {
+  const closed = M.strip === 'closed';
+  const curScen = activeScenarioValue();
+  const det = activeDetailsOpen();
+  const activeReq = S.view.kind === 'req' ? reqById(S.view.id) : null;
+  const staleOn = Boolean(activeReq && rqs(activeReq.id).stale);
+
+  return `<div class="mockstrip${closed ? ' closed' : ''}" role="region" aria-label="Mock preview controls (outside Canvas)">
+    <span class="mk-title">Mock 113</span>
+    <span class="mk-note">Offline mockup · zero network</span>
+    <span class="mk-more">
+      <label>Scenario
+        <select data-mk="scenario" aria-label="Scenario">
+          ${SCENARIO_OPTIONS.map(([v, l]) => `<option value="${v}"${curScen === v ? ' selected' : ''}>${l}</option>`).join('')}
+        </select>
+      </label>
+      <label>Theme
+        <select data-mk="theme" aria-label="Theme">
+          ${THEME_OPTIONS.map(([v, l]) => `<option value="${v}"${M.theme === v ? ' selected' : ''}>${l}</option>`).join('')}
+        </select>
+      </label>
+      <label>Mode
+        <select data-mk="mode" aria-label="Mode">
+          <option value="light"${M.mode === 'light' ? ' selected' : ''}>Light</option>
+          <option value="dark"${M.mode === 'dark' ? ' selected' : ''}>Dark</option>
+        </select>
+      </label>
+      <label>Density
+        <select data-mk="density" aria-label="Density">
+          <option value="comfortable"${M.density === 'comfortable' ? ' selected' : ''}>Comfortable</option>
+          <option value="compact"${M.density === 'compact' ? ' selected' : ''}>Compact</option>
+        </select>
+      </label>
+      <button type="button" class="mk" data-mk-act="details" aria-pressed="${Boolean(det)}"${det === null ? ' disabled' : ''}>Technical details: ${det ? 'Open' : 'Closed'}</button>
+      <button type="button" class="mk" data-mk-act="stale" aria-pressed="${staleOn}"${activeReq ? '' : ' disabled'}>${staleOn ? 'Clear stale' : 'Simulate stale'}</button>
+      <button type="button" class="mk" data-mk-act="reset">Reset demo</button>
+      <details class="mk-dev" data-mk-dev${M.departures ? ' open' : ''}>
+        <summary data-fkey="mk-dev-sum">${ic('chev-right', 'chev')}<span>Departures from 057/073/098</span></summary>
+        <div class="mk-dev-body">
+          <p>Grounded in GitHub pull request approvals, VS Code workspace trust confirmations, and macOS permission sheets inside Canvas's flat 1px Clearline hairline shell.</p>
+          <h4>Intentional departures in Canvas (Feature 113)</h4>
+          <ol>
+            <li><strong>Removed typed confirmation in Canvas:</strong> Dropped <code>Required literal confirmation</code> and <code>Enter the exact confirmation</code> in favor of one unchecked deliberate consent checkbox plus primary <code>Approve</code> click. Canvas still submits the exact bound operation, ordered targets with exact revisions, and confirmation token to the provider.</li>
+            <li><strong>Moved raw audit IDs and 64-character hashes into Technical details:</strong> Removed the stacked <code>Request scope</code> hash slab above the card and removed inline 64-character <code>Revision: sha256:...</code> lines from the primary scan. Expanding <code>Technical details</code> reveals every identifier and hash without truncation.</li>
+            <li><strong>Zero-typing Decline:</strong> Made the decline reason optional and kept <code>Confirm decline</code> immediately enabled, sending <code>Declined in Canvas.</code> when left blank or the user's note verbatim when entered.</li>
+            <li><strong>Non-destructive approvals use A2UI scope_choice:</strong> Ship prerequisite plans and similar non-destructive approvals route through click-first A2UI <code>scope_choice</code> rather than high-trust <code>permission</code>.</li>
+          </ol>
+          <h4>Security boundaries preserved unchanged</h4>
+          <ol start="5">
+            <li>Provider validation of exact operation, ordered targets, exact revisions, bound confirmation token, freshness (<code>source_changed</code>), one-shot delivery, owner revalidation, bound-import approve/decline restriction, strict native rejection of agent-supplied A2UI on <code>permission</code> and <code>preview</code>, and literal typed confirmation in chat-only sessions remain intact.</li>
+          </ol>
+        </div>
+      </details>
+    </span>
+    <button type="button" class="mk" data-mk-act="strip" aria-expanded="${!closed}">${closed ? 'Controls' : 'Fewer controls'}</button>
+  </div>`;
+}
+
+/* =====================================================================
+   7. Geometry & Shell Chrome
+   ===================================================================== */
+function layoutMode() { return CW >= BREAK ? 'docked' : 'compact'; }
+function geom() {
+  const mode = layoutMode();
+  if (mode === 'compact') return { mode, nav: 0, right: 0, center: CW };
+  const nav = S.layout.navOpen ? Math.max(200, Math.min(320, S.layout.navW)) : 0;
+  let right = S.layout.rightOpen ? Math.max(250, Math.min(440, S.layout.rightW)) : 0;
+  let center = CW - nav - right - (nav ? 1 : 0) - (right ? 1 : 0);
+  if (center < 440 && right) {
+    right = Math.max(240, right - (440 - center));
+    center = CW - nav - right - (nav ? 1 : 0) - 1;
+  }
+  return { mode, nav, right, center };
+}
+
+function navHtml(drawer) {
+  const st = inboxStats();
+  const group = (id, label, body) => {
+    const exp = !S.navCollapsed.has(id);
+    return `<section class="nav-group" aria-labelledby="ng-${id}">
+      <div class="nav-group__header">
+        <button type="button" class="nav-group__toggle" id="ng-${id}" aria-expanded="${exp}" aria-controls="nav-sec-${id}" data-act="nav-group" data-g="${id}" data-fkey="nav-g:${id}">
+          <span>${label}</span>${ic('chev-down', 'nav-group__chevron')}
+        </button>
+      </div>
+      <div id="nav-sec-${id}" class="nav-group__body"${exp ? '' : ' hidden'}>${body}</div>
+    </section>`;
+  };
+  const tabRow = (tab, icon, label, count, badgeCls = '') => {
+    const cur = S.view.kind === 'list' && S.inbox.tab === tab;
+    return `<button type="button" class="nav-row" data-act="nav-inbox" data-tab="${tab}" data-fkey="nav:${tab}"${cur ? ' aria-current="page"' : ''}>
+      ${ic(icon)}<span class="nl">${label}</span><span class="nc${badgeCls ? ` ${badgeCls}` : ''}">${count}</span>
+    </button>`;
+  };
+  const scenRow = (id, icon, label) => {
+    const cur = (S.view.kind === 'req' && S.view.id === id)
+      || (S.view.kind === 'receipt' && id === 'settled');
+    const req = reqById(id);
+    const badge = req && !isReqSettled(id) && isReqUnread(id) ? '<span class="nc unread">1</span>' : '';
+    return `<button type="button" class="nav-row" data-act="open-scenario" data-scen="${id}" data-fkey="nav-s:${id}"${cur ? ' aria-current="page"' : ''}>
+      ${ic(icon)}<span class="nl">${label}</span>${badge}
+    </button>`;
+  };
+
+  return `<div class="nav-head">
+      <span class="ws-name" title="dude (repository workspace)">dude</span>
+      <button type="button" class="ib" data-act="${drawer ? 'drawer-close' : 'nav-hide'}" data-fkey="nav-hide" aria-label="${drawer ? 'Close navigation' : 'Hide navigation'}" data-tip="${drawer ? 'Close navigation' : 'Hide navigation'}">${ic(drawer ? 'close' : 'panel-left')}</button>
+    </div>
+    <nav class="nav-scroll" aria-label="Canvas Inbox navigation">
+      ${group('inbox', 'Inbox', `
+        ${tabRow('all', 'inbox', 'All open', st.n)}
+        ${tabRow('unread', 'mail', 'Unread', st.unread, st.unread > 0 ? 'unread' : '')}
+        ${tabRow('blocking', 'warn', 'Blocking', st.blk)}
+        ${tabRow('history', 'history', 'History', st.hist)}
+      `)}
+      ${group('scenarios', 'Scenarios', `
+        ${scenRow('multi-target', 'lock', 'Multi-target permission')}
+        ${scenRow('bound-import', 'lock', 'Bound import permission')}
+        ${scenRow('ship-plan', 'branch', 'Ship plan (scope choice)')}
+        ${scenRow('settled', 'history', 'Settled receipts')}
+      `)}
+    </nav>
+    <div class="nav-foot">
+      <button type="button" class="nav-row" data-act="inbox-mark-all-read" data-fkey="nav-mark-all"${st.unread > 0 ? '' : ' disabled'}>${ic('check')}<span class="nl">Mark all read</span></button>
+    </div>`;
+}
+
+function topHtml() {
+  const mode = layoutMode();
+  const st = inboxStats();
+  const narrow = CW < 560;
+  const navBtn = mode === 'compact' || !S.layout.navOpen
+    ? `<button type="button" class="ib" data-act="${mode === 'compact' ? 'drawer-nav' : 'nav-show'}" data-fkey="nav-toggle"${mode === 'compact' ? ' aria-haspopup="dialog" aria-controls="nav-drawer"' : ''} aria-label="${mode === 'compact' ? 'Open navigation' : 'Show navigation'}" aria-expanded="${mode === 'compact' ? S.drawer === 'nav' : false}" data-tip="${mode === 'compact' ? 'Open navigation' : 'Show navigation'}">${ic('menu')}</button>`
+    : '';
+  const ctxBtn = mode === 'docked'
+    ? `<button type="button" class="ib" data-act="right-toggle" data-fkey="tb-right" aria-controls="right" aria-expanded="${S.layout.rightOpen}" aria-label="Context pane" data-tip="${S.layout.rightOpen ? 'Hide context pane' : 'Show context pane'}">${ic('panel-right')}</button>`
+    : `<button type="button" class="ib" data-act="drawer-right" data-fkey="tb-right" aria-haspopup="dialog" aria-controls="right-drawer" aria-expanded="${S.drawer === 'right'}" aria-label="Context pane" data-tip="${S.drawer === 'right' ? 'Close context pane' : 'Open context pane'}">${ic('panel-right')}</button>`;
+  const left = S.view.kind === 'list'
+    ? `<div class="tb-left">${navBtn}<h1 class="tb-title" id="dest-h" tabindex="-1" data-fkey="dest-h">Inbox</h1></div>`
+    : `<div class="tb-left">${navBtn}<button type="button" class="btn quiet" data-act="back-inbox" data-fkey="back" aria-label="Back to Inbox">${ic('back')}<span>Inbox</span></button></div>`;
+
+  let inC;
+  if (narrow) {
+    inC = `<span class="cnt">${st.unread > 0 ? st.unread : st.n}</span>`;
+  } else if (st.unread > 0) {
+    inC = `<span class="cnt">· ${st.unread} unread</span>${st.blk ? `<span class="blk">· ${st.blk} blocking</span>` : ''}`;
+  } else {
+    inC = `<span class="cnt">${st.n}</span>${st.blk ? `<span class="blk">· ${st.blk} blocking</span>` : ''}`;
+  }
+  const right = `<div class="tb-right" role="toolbar" aria-label="Workspace">
+    <button type="button" class="ib lab" data-act="finder" data-fkey="finder" aria-haspopup="dialog" aria-expanded="${S.finder.open}" aria-label="Find Inbox request or receipt" data-tip="Find Inbox request or receipt">${ic('search')}${narrow ? '' : '<span>Find work</span>'}</button>
+    <button type="button" class="inchip" data-act="nav-inbox" data-tab="all" data-fkey="chip-inbox" aria-current="page" aria-label="Inbox, ${st.unread} unread of ${st.n} open, ${st.blk} blocking">${ic('inbox')}${narrow ? '' : '<span>Inbox</span>'}${inC}</button>
+    <button type="button" class="ib${CW < 900 ? '' : ' lab'}" data-act="refresh" data-fkey="tb-refresh" aria-label="Refresh Inbox" data-tip="Refresh Inbox"${S.refresh.busy ? ' aria-disabled="true"' : ''}>${ic('refresh')}${CW < 900 ? '' : `<span>${S.refresh.busy ? 'Reading…' : 'Refresh'}</span>`}</button>
+    ${ctxBtn}
+  </div>`;
+  return `<header class="topbar">${left}${right}</header>`;
+}
+
+function statusHtml() {
+  const st = inboxStats();
+  const n = CW < 560;
+  const readStr = S.refresh.at ? `Work read ${fmtT(S.refresh.at)}` : `Work read ${fmtDT(MOCK_NOW)}`;
+  const covStr = `${st.n} open${st.blk ? ` · ${st.blk} blocking` : ''}`;
+  return `<footer class="statusbar" aria-label="Status">
+    <span class="sb"><span class="dot ok" aria-hidden="true"></span><span>${n ? '' : 'Connection: '}<b>Connected</b></span></span>
+    <span class="sb sb-read">${ic('clock')}<span>${esc(readStr)}</span></span>
+    <span class="sb">${ic('inbox')}<span>${n ? 'Inbox: ' : 'Inbox coverage: '}<b>${esc(covStr)}</b></span></span>
+  </footer>`;
+}
+
+/* =====================================================================
+   8. Find Work Popover (Live Search Across Requests & Settled Receipts)
+   ===================================================================== */
+function finderMatches() {
+  const q = S.finder.q.trim();
+  const items = [
+    ...openRequests().map((r) => ({ kind: 'req', id: r.id, prefix: r.owner, label: r.prompt, meta: CLASSES[r.cls] })),
+    ...historyList().map((h) => ({ kind: 'receipt', id: h.id, prefix: 'History', label: h.prompt, meta: OUTCOME[h.outcome] })),
+  ];
+  return (q ? items.filter((m) => matchQ(q, m.prefix, m.label, m.meta)) : items).slice(0, 10);
+}
+
+function finderHtml() {
+  const list = finderMatches();
+  const a = Math.min(S.finder.active, Math.max(0, list.length - 1));
+  const topPx = ($('.topbar') ? $('.topbar').offsetHeight + 4 : 50);
+  return `<div class="backdrop" data-act="finder-close" style="z-index:65;background:transparent"></div>
+    <div class="menu finder" role="dialog" aria-label="Find work" style="z-index:70;right:8px;top:${topPx}px;width:min(420px, calc(100% - 16px));padding:8px" data-trap>
+      <p class="hint" style="margin:0 0 6px">Jump to any open Inbox request or settled receipt.</p>
+      <input class="input" type="text" role="combobox" aria-expanded="true" aria-controls="finder-list" aria-autocomplete="list" aria-activedescendant="${list.length ? `fo-${a}` : ''}" aria-label="Find Inbox requests or receipts" placeholder="Search requests or history…" value="${esc(S.finder.q)}" data-bind="finder-q" data-fkey="finder-q">
+      <ul class="plain" id="finder-list" role="listbox" aria-label="Matching items" style="margin-top:6px;max-height:240px;overflow-y:auto">
+        ${list.length ? list.map((m, i) => `<li role="option" id="fo-${i}" aria-selected="${i === a}" class="lrow" data-act="finder-pick" data-kind="${m.kind}" data-id="${esc(m.id)}" style="cursor:pointer;${i === a ? 'background:var(--d-bg-selected)' : ''}">
+          <span class="lt"><span class="muted">${esc(m.prefix)}</span><span>${hl(m.label, S.finder.q)}</span></span>
+          <span class="lm">${esc(m.meta)}</span>
+        </li>`).join('') : '<li class="empty" role="presentation">No matches.</li>'}
+      </ul>
+      <div class="row-actions" style="margin-top:8px">
+        <button type="button" class="btn quiet" data-act="finder-close" data-fkey="finder-close">Close</button>
+      </div>
+    </div>`;
+}
+
+/* =====================================================================
+   9. Shared Permission Action Summary Surface & Status Notices
+   ===================================================================== */
+function metaLineHtml(parts) {
+  return parts
+    .filter(Boolean)
+    .map((p, i) => `${i > 0 ? '<span class="sep-dot" aria-hidden="true">·</span>' : ''}${p}`)
+    .join('');
+}
+
+function noticeHtml(intent, title, body, opts = {}) {
+  const icon = intent === 'ok' ? 'check' : intent === 'warn' ? 'warn' : intent === 'err' ? 'alert' : 'info';
+  const focusAttr = opts.focusable ? ' tabindex="-1" aria-label="Response status"' : '';
+  const fkeyAttr = opts.fkey ? ` data-fkey="${esc(opts.fkey)}"` : '';
+  const roleAttr = intent === 'err' || intent === 'warn' ? 'role="alert"' : 'role="status"';
+  return `<div class="note ${intent}" ${roleAttr}${focusAttr}${fkeyAttr}>
+    ${ic(icon)}
+    <div class="note-body">
+      <span class="note-title">${esc(title)}</span>
+      <span>${esc(body)}</span>
+    </div>
+  </div>`;
+}
+
+function sentHtml(rows) {
+  if (!rows || !rows.length) return '';
+  return `<section class="rq-sent" aria-label="You sent">
+    <h3 class="lab">You sent</h3>
+    <dl class="kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+  </section>`;
+}
+
+function permissionSummaryCardHtml(item, detailsOpen, detailsKey) {
+  const count = item.targets.length;
+  return `<section class="sinput perm-surface" aria-label="Action summary">
+    <div class="sinput-h">
+      <h2>Action summary</h2>
+      <span class="pill">${esc(item.summaryBadge)}</span>
+    </div>
+    <div class="perm-block">
+      <h3 class="perm-block-label">What will happen</h3>
+      <p class="perm-prose">${esc(item.consequences)}</p>
+    </div>
+    <div class="perm-block">
+      <h3 class="perm-block-label">Items affected (${count})</h3>
+      <ol class="perm-targets">
+        ${item.targets.map((t) => `<li>${esc(t.target)}</li>`).join('')}
+      </ol>
+    </div>
+    <div class="perm-block">
+      <h3 class="perm-block-label">Why this is ready</h3>
+      <p class="perm-prose">${esc(item.eligibility)}</p>
+    </div>
+    <details class="disc perm-details" data-tech-details="${esc(detailsKey)}"${detailsOpen ? ' open' : ''}>
+      <summary data-fkey="tech-sum:${esc(detailsKey)}">${ic('chev-right', 'chev')}<span>Technical details</span></summary>
+      <div class="perm-tech-body">
+        <dl class="kv">
+          <dt>Operation</dt>
+          <dd><code class="perm-op">${esc(item.operation)}</code></dd>
+          <dt>Request</dt>
+          <dd><code>${esc(item.requestRef)}</code><span class="perm-hash">Revision: ${esc(item.revision)}</span></dd>
+          <dt>Source</dt>
+          <dd><code>${esc(item.source.path)}</code><span class="perm-hash">Revision: ${esc(item.source.revision)}</span></dd>
+        </dl>
+        <div class="perm-block">
+          <h4 class="perm-block-label">Target revisions (${count})</h4>
+          <ol class="perm-tech-targets">
+            ${item.targets.map((t) => `<li>
+              <span class="perm-path">${esc(t.target)}</span>
+              <span class="perm-hash">Revision: ${esc(t.revision)}</span>
+            </li>`).join('')}
+          </ol>
+        </div>
+      </div>
+    </details>
+  </section>`;
+}
+
+function safeguardHtml() {
+  return `<p class="perm-safeguard"><span class="perm-safeguard-ic" aria-hidden="true">${ic('shield')}</span><span class="perm-safeguard-text">Dude revalidates safety before running anything. Canvas does not execute this action directly.</span></p>`;
+}
+
+/* =====================================================================
+   10. Inbox List, Opened Request, and Settled Receipt Views
+   ===================================================================== */
+function inboxListCenter() {
+  const open = openRequests();
+  const hist = historyList();
+  const tab = ['all', 'unread', 'blocking', 'history'].includes(S.inbox.tab) ? S.inbox.tab : 'all';
+  const q = (S.inbox.q || '').trim();
+  const unreadCount = open.filter((r) => isReqUnread(r.id)).length;
+  const blkCount = open.filter((r) => r.blocking).length;
+
+  const tabDefs = [
+    ['all', `All ${open.length}`],
+    ['unread', `Unread${unreadCount ? ` ${unreadCount}` : ''}`],
+    ['blocking', `Blocking${blkCount ? ` ${blkCount}` : ''}`],
+    ['history', `History ${hist.length}`],
+  ];
+  const tabs = `<div class="tabs" role="tablist" aria-label="Inbox">${tabDefs.map(([v, l]) => `<button type="button" role="tab" id="itab-${v}" aria-controls="ipanel" aria-selected="${tab === v}" tabindex="${tab === v ? 0 : -1}" data-act="inbox-tab" data-v="${v}" data-fkey="itab:${v}">${esc(l)}</button>`).join('')}</div>`;
+  const tools = `<div class="ctl-row">
+    <input class="input search" type="search" placeholder="Filter inbox…" aria-label="Filter inbox" value="${esc(S.inbox.q || '')}" data-bind="inbox-q" data-fkey="inbox-q">
+    <span class="sp"></span>
+    <button type="button" class="btn" data-act="inbox-mark-all-read" data-fkey="inbox-mark-all"${unreadCount > 0 ? '' : ' disabled'}>${ic('check')}<span>Mark all read</span></button>
+  </div>`;
+
+  let body;
+  if (tab !== 'history') {
+    let list = open;
+    if (tab === 'unread') list = list.filter((r) => isReqUnread(r.id));
+    if (tab === 'blocking') list = list.filter((r) => r.blocking);
+    if (q) list = list.filter((r) => matchQ(q, r.owner, r.prompt, r.preview, CLASSES[r.cls], r.scopeLabel));
+
+    const mailRow = (r) => {
+      const unread = isReqUnread(r.id);
+      const draft = hasDraft(r);
+      const toggleLabel = unread ? 'Mark as read' : 'Mark as unread';
+      return `<div class="mail-row ${unread ? 'is-unread' : 'is-read'}" data-req-id="${r.id}">
+        <button type="button" class="mail-open" data-act="open-req" data-id="${r.id}" data-fkey="ir:${r.id}">
+          <span class="mail-dotcol">${unread ? '<span class="mail-dot" aria-hidden="true"></span><span class="vh">Unread. </span>' : ''}</span>
+          <span class="mail-body">
+            <span class="mail-l1">
+              <span class="mail-from">${hl(r.owner, q)}</span>
+              <span class="mail-subj">${hl(r.prompt, q)}</span>
+              <span class="mail-time">${esc(r.at)}</span>
+            </span>
+            <span class="mail-l2">
+              <span class="mail-cls">${ic(CLASS_IC[r.cls])}<span>${esc(CLASSES[r.cls])}</span></span>
+              <span class="mail-scope">${hl(r.scopeLabel, q)}</span>
+              ${r.blocking ? '<span class="mail-blk tone-wait">Blocking</span>' : ''}
+              ${draft ? '<span class="mail-draft">Draft kept</span>' : ''}
+              ${rqs(r.id).stale ? '<span class="mail-draft">Stale context</span>' : ''}
+              <span class="mail-prev">${hl(r.preview, q)}</span>
+            </span>
+          </span>
+        </button>
+        <button type="button" class="ib mail-toggle" data-act="inbox-toggle-read" data-id="${r.id}" data-fkey="ir-read:${r.id}" aria-label="${esc(`${toggleLabel}: ${r.prompt}`)}" data-tip="${toggleLabel}">${ic(unread ? 'mail-open' : 'mail')}</button>
+      </div>`;
+    };
+    const emptyMsg = q
+      ? `<p class="empty">No Inbox items match your filter. <button type="button" class="link tl" data-act="inbox-clear-q">Clear filter</button></p>`
+      : tab === 'unread'
+        ? `<p class="empty">All open items are read. <button type="button" class="link tl" data-act="inbox-tab" data-v="all">Show all ${open.length}</button></p>`
+        : '<p class="empty">Nothing is waiting on you. Open History to inspect settled receipts.</p>';
+
+    body = list.length
+      ? `<div class="mail-list" role="region" aria-label="Inbox messages">${list.map(mailRow).join('')}</div>`
+      : emptyMsg;
+  } else {
+    let hlist = hist;
+    if (q) hlist = hlist.filter((h) => matchQ(q, h.owner, h.prompt, h.statusNote, CLASSES[h.cls], OUTCOME[h.outcome], h.scopeLabel));
+    const histRow = (h) => `<div class="mail-row is-read is-hist" data-receipt-id="${h.id}">
+      <button type="button" class="mail-open" data-act="open-receipt" data-id="${h.id}" data-fkey="ih:${h.id}">
+        <span class="mail-dotcol" aria-hidden="true"></span>
+        <span class="mail-body">
+          <span class="mail-l1">
+            <span class="mail-from">${hl(h.owner, q)}</span>
+            <span class="mail-subj">${hl(h.prompt, q)}</span>
+            <span class="mail-hist-r"><span class="mail-out">${esc(OUTCOME[h.outcome])}</span><span class="mail-time">${fmtDT(h.at)}</span></span>
+          </span>
+          <span class="mail-l2">
+            <span class="mail-cls">${ic(CLASS_IC[h.cls] || 'lock')}<span>${esc(CLASSES[h.cls] || 'Permission')}</span></span>
+            <span class="mail-scope">${esc(h.scopeLabel)}</span>
+            <span>${h.local ? 'This session' : 'Recorded'}</span>
+            <span class="mail-prev">${hl(h.statusNote, q)}</span>
+          </span>
+        </span>
+      </button>
+    </div>`;
+    body = hlist.length
+      ? `<div class="mail-list" role="region" aria-label="Receipt history">${hlist.map(histRow).join('')}</div>`
+      : '<p class="empty">No receipts match your filter. <button type="button" class="link tl" data-act="inbox-clear-q">Clear filter</button></p>';
+  }
+  return `<div class="cv">${tabs}${tools}<div id="ipanel" role="tabpanel" aria-labelledby="itab-${tab}">${body}</div></div>`;
+}
+
+function requestStatusBanner(q, st) {
+  if (st.stale) {
+    return noticeHtml(
+      'warn',
+      'Stale context',
+      'The source changed after this request was published (source_changed). Active submission controls are withheld; your unsent draft stays here.',
+      { focusable: true, fkey: `status:${q.id}` },
+    );
+  }
+  if (st.phase === 'sending') {
+    return noticeHtml('info', 'Sending', 'Sending your response to Dude. Do not submit again.', { focusable: true, fkey: `status:${q.id}` });
+  }
+  if (st.phase === 'sent') {
+    return noticeHtml('info', 'Sent — waiting for owner', 'Delivered to your Dude session. Waiting for owner acknowledgment.', { focusable: true, fkey: `status:${q.id}` });
+  }
+  if (st.outcome) {
+    const intent = ['permission_ack', 'applied', 'accepted'].includes(st.outcome) ? 'ok' : 'warn';
+    return noticeHtml(intent, OUTCOME[st.outcome] || 'Recorded', st.statusNote, { focusable: true, fkey: `status:${q.id}` });
+  }
+  return '';
+}
+
+function requestCenter(q) {
+  const st = rqs(q.id);
+  const live = st.phase === 'pending' && !st.stale;
+  const open = openRequests();
+  const idx = open.findIndex((x) => x.id === q.id);
+  const isOpen = idx >= 0;
+  const prev = isOpen && idx > 0 ? open[idx - 1] : null;
+  const next = isOpen ? (idx < open.length - 1 ? open[idx + 1] : null) : (open[0] || null);
+  const pos = isOpen ? `${idx + 1} of ${open.length}` : (open.length ? `${open.length} open remaining` : 'All open items settled');
+
+  const util = `<div class="req-util" role="toolbar" aria-label="Message actions">
+    <button type="button" class="btn quiet" data-act="rq-mark-unread" data-id="${q.id}" data-fkey="rq-unread"${isOpen ? '' : ' disabled'}>${ic('mail')}<span>Mark as unread</span></button>
+    <span class="sp"></span>
+    <span class="hint">${esc(pos)}</span>
+    <div class="req-pager">
+      <button type="button" class="btn" data-act="rq-nav" data-id="${prev ? prev.id : ''}" data-fkey="rq-prev" aria-label="Previous message"${prev ? '' : ' disabled'}>${ic('chev-left')}<span>Previous</span></button>
+      <button type="button" class="btn" data-act="rq-nav" data-id="${next ? next.id : ''}" data-fkey="rq-next" aria-label="Next message"${next ? '' : ' disabled'}><span>Next</span>${ic('chev-right')}</button>
+    </div>
+  </div>`;
+
+  const header = `<header class="req-head">
+    <p class="sub">${metaLineHtml([
+      `<span>${esc(CLASSES[q.cls])}</span>`,
+      `<span>${q.blocking ? 'Blocking' : 'Advisory'}</span>`,
+      `<span>From ${esc(q.owner)}</span>`,
+      `<span>${esc(q.scopeLabel)}</span>`,
+      st.outcome ? `<b>${esc(OUTCOME[st.outcome])}</b>` : '',
+    ])}</p>
+    <h1 class="dq" id="rq-h" tabindex="-1" data-fkey="rq-h">${esc(q.prompt)}</h1>
+  </header>`;
+
+  const statusHtml = requestStatusBanner(q, st);
+  const sentSummaryHtml = sentHtml(st.sent);
+
+  let bodyHtml = '';
+  let actionsHtml = '';
+  let secondaryPanelHtml = '';
+  let captureStatusHtml = '';
+
+  if (q.cls === 'permission') {
+    const card = permissionSummaryCardHtml(q, st.detailsOpen, `req:${q.id}`);
+    const consentBlock = live
+      ? `<div class="perm-consent-wrap">
+          <label class="perm-check"${st.validation ? ' data-invalid="true"' : ''}>
+            <span class="perm-check-hit">
+              <input class="perm-check-native" type="checkbox" id="consent-${q.id}"${st.assent ? ' checked' : ''} data-bind="perm-assent" data-id="${q.id}" data-fkey="consent:${q.id}">
+              <span class="perm-check-ctl" aria-hidden="true">${st.assent ? ic('check') : ''}</span>
+            </span>
+            <span class="perm-check-text">I have reviewed what will change and approve this action.</span>
+          </label>
+          ${safeguardHtml()}
+        </div>`
+      : safeguardHtml();
+
+    const validationHtml = st.validation
+      ? noticeHtml('err', 'Confirmation required', st.validation)
+      : '';
+
+    bodyHtml = `${card}${consentBlock}${validationHtml}`;
+
+    if (live) {
+      const canDefer = !q.importBound;
+      const canCapture = !q.importBound && !q.sourceBacked;
+      actionsHtml = `<div class="perm-action-wrap">
+        <div class="row-actions" role="group" aria-label="Permission actions">
+          <button type="button" class="btn primary" data-act="perm-approve" data-id="${q.id}" data-fkey="approve:${q.id}">${ic('check')}<span>Approve</span></button>
+          <button type="button" class="btn" data-act="toggle-panel" data-id="${q.id}" data-panel="decline" aria-expanded="${st.panel === 'decline'}" data-fkey="btn-decline:${q.id}">Decline</button>
+          ${canDefer ? `<button type="button" class="btn" data-act="toggle-panel" data-id="${q.id}" data-panel="defer" aria-expanded="${st.panel === 'defer'}" data-fkey="btn-defer:${q.id}">Defer</button>` : ''}
+          ${canCapture ? `<button type="button" class="btn quiet" data-act="toggle-panel" data-id="${q.id}" data-panel="capture" aria-expanded="${st.panel === 'capture'}" data-fkey="btn-capture:${q.id}">Save as work item</button>` : ''}
+        </div>
+        ${canCapture ? '<p class="hint-xs">Save as work item keeps this text for later. It does not answer the request or grant permission.</p>' : ''}
+      </div>`;
+
+      if (st.panel === 'decline') {
+        secondaryPanelHtml = `<section class="perm-panel" aria-label="Decline permission">
+          <div class="field">
+            <label class="lab" for="decline-note-${q.id}">Reason for declining (optional)</label>
+            <textarea class="input" id="decline-note-${q.id}" rows="3" placeholder="Add a note for Dude, or leave blank to decline without typing." data-bind="decline-text" data-id="${q.id}" data-fkey="decline-in:${q.id}">${esc(st.declineText)}</textarea>
+          </div>
+          <div class="row-actions">
+            <button type="button" class="btn primary" data-act="perm-confirm-decline" data-id="${q.id}" data-fkey="confirm-decline:${q.id}">Confirm decline</button>
+            <button type="button" class="btn quiet" data-act="close-panel" data-id="${q.id}" data-fkey="cancel-panel:${q.id}">Cancel</button>
+          </div>
+        </section>`;
+      } else if (st.panel === 'defer' && canDefer) {
+        const deferTitle = q.sourceBacked ? 'Request a source-backed deferral' : 'This request is not saved';
+        const deferCopy = q.sourceBacked
+          ? 'The owner must record and acknowledge the disposition in its existing source. Defer does not duplicate this work item.'
+          : 'Defer asks Dude to wait. It does not save anything as a work item or restore this request after a restart.';
+        secondaryPanelHtml = `<section class="perm-panel" aria-label="Deferral">
+          ${noticeHtml('info', deferTitle, deferCopy)}
+          <div class="field">
+            <label class="lab" for="defer-note-${q.id}">Deferral note (optional)</label>
+            <textarea class="input" id="defer-note-${q.id}" rows="3" placeholder="Optional context on why to wait." data-bind="defer-text" data-id="${q.id}" data-fkey="defer-in:${q.id}">${esc(st.deferText)}</textarea>
+          </div>
+          <div class="row-actions">
+            <button type="button" class="btn primary" data-act="confirm-defer" data-id="${q.id}" data-fkey="confirm-defer:${q.id}">Request deferral</button>
+            <button type="button" class="btn quiet" data-act="close-panel" data-id="${q.id}" data-fkey="cancel-panel:${q.id}">Cancel</button>
+          </div>
+        </section>`;
+      } else if (st.panel === 'capture' && canCapture) {
+        secondaryPanelHtml = `<section class="perm-panel" aria-label="Save as work item">
+          <div class="field">
+            <label class="lab" for="capture-note-${q.id}">Text to save</label>
+            <textarea class="input" id="capture-note-${q.id}" rows="3" placeholder="Describe the follow-up idea or note to save for later." data-bind="capture-text" data-id="${q.id}" data-fkey="capture-in:${q.id}">${esc(st.captureText)}</textarea>
+          </div>
+          <div class="row-actions">
+            <button type="button" class="btn primary" data-act="confirm-capture" data-id="${q.id}" data-fkey="confirm-capture:${q.id}">Save this text</button>
+            <button type="button" class="btn quiet" data-act="close-panel" data-id="${q.id}" data-fkey="cancel-panel:${q.id}">Cancel</button>
+          </div>
+        </section>`;
+      }
+
+      if (st.captureSaved) {
+        captureStatusHtml = noticeHtml(
+          'ok',
+          'Saved',
+          `Kept "${st.captureSaved}" as a draft work item for later. This did not answer or grant permission for the request above.`,
+        );
+      }
+    }
+  } else {
+    /* Non-destructive Ship plan approval via click-first A2UI scope_choice (ZERO typing) */
+    const dis = live ? '' : ' disabled';
+    const surface = `<section class="sinput" aria-labelledby="si-h-${q.id}">
+      <div class="sinput-h">
+        <h2 id="si-h-${q.id}">Options from ${esc(q.owner)}</h2>
+        <span class="pill">${esc(q.summaryBadge)}</span>
+      </div>
+      <div class="perm-block">
+        <h3 class="perm-block-label">Planned sequence (${q.sequence.length} features)</h3>
+        <ol class="perm-targets plan-seq">
+          ${q.sequence.map((step) => `<li>${esc(step)}</li>`).join('')}
+        </ol>
+        <p class="hint">${esc(q.skippedNote)}</p>
+      </div>
+      <fieldset class="ansf">
+        <legend class="lab">Choose how to proceed</legend>
+        <div class="opts">
+          ${q.options.map((o) => `<label class="opt">
+            <span class="perm-radio-hit">
+              <input class="perm-radio-native" type="radio" name="choice-${q.id}" value="${esc(o.id)}"${st.option === o.id ? ' checked' : ''} data-bind="scope-option" data-id="${q.id}" data-fkey="opt:${q.id}:${o.id}"${dis}>
+              <span class="perm-radio-ctl" aria-hidden="true"><span class="perm-radio-dot"></span></span>
+            </span>
+            <span class="opt-body">
+              <span class="opt-title">${esc(o.label)}</span>
+              <span class="od">${esc(o.consequence)}</span>
+            </span>
+          </label>`).join('')}
+        </div>
+      </fieldset>
+    </section>
+    <details class="disc sinote" data-note="${q.id}"${st.noteOpen ? ' open' : ''}>
+      <summary id="note-s-${q.id}" data-fkey="note-sum:${q.id}">${ic('chev-right', 'chev')}<span>Add a note (optional)</span></summary>
+      <div class="dbody">
+        <textarea class="input" id="note-in-${q.id}" rows="3" aria-labelledby="note-s-${q.id}" placeholder="Add optional context alongside your choice…" data-bind="scope-note" data-id="${q.id}" data-fkey="note-in:${q.id}"${dis}>${esc(st.noteText)}</textarea>
+        <span class="hint-xs">Sent alongside your choice. Kept in this tab until you send it.</span>
+      </div>
+    </details>`;
+
+    const validationHtml = st.validation
+      ? noticeHtml('err', 'Choose an option first', st.validation)
+      : '';
+
+    bodyHtml = `${surface}${validationHtml}`;
+
+    if (live) {
+      actionsHtml = `<div class="row-actions" role="group" aria-label="Response actions">
+        <button type="button" class="btn primary" data-act="scope-send" data-id="${q.id}" data-fkey="send:${q.id}">${ic('send')}<span>Send response</span></button>
+        <button type="button" class="btn" data-act="toggle-panel" data-id="${q.id}" data-panel="defer" aria-expanded="${st.panel === 'defer'}" data-fkey="btn-defer:${q.id}">Defer</button>
+      </div>`;
+
+      if (st.panel === 'defer') {
+        secondaryPanelHtml = `<section class="perm-panel" aria-label="Deferral">
+          ${noticeHtml('info', 'Request a source-backed deferral', 'The owner must record and acknowledge the disposition in its existing source. Defer does not duplicate this work item.')}
+          <div class="field">
+            <label class="lab" for="defer-note-${q.id}">Deferral note (optional)</label>
+            <textarea class="input" id="defer-note-${q.id}" rows="3" placeholder="Optional context on why to defer this Ship plan." data-bind="defer-text" data-id="${q.id}" data-fkey="defer-in:${q.id}">${esc(st.deferText)}</textarea>
+          </div>
+          <div class="row-actions">
+            <button type="button" class="btn primary" data-act="confirm-defer" data-id="${q.id}" data-fkey="confirm-defer:${q.id}">Request deferral</button>
+            <button type="button" class="btn quiet" data-act="close-panel" data-id="${q.id}" data-fkey="cancel-panel:${q.id}">Cancel</button>
+          </div>
+        </section>`;
+      }
+    }
+  }
+
+  return `<div class="cv"><div class="decide">
+    ${util}
+    ${header}
+    ${statusHtml}
+    ${sentSummaryHtml}
+    ${bodyHtml}
+    ${actionsHtml}
+    ${secondaryPanelHtml}
+    ${captureStatusHtml}
+  </div></div>`;
+}
+
+function receiptCenter(h) {
+  const intent = ['permission_ack', 'applied', 'accepted'].includes(h.outcome) ? 'ok' : 'warn';
+  const detailsOpen = Boolean(S.receiptDetails[h.id]);
+  const switcher = `<div class="req-util" role="toolbar" aria-label="Settled receipt examples">
+    <button type="button" class="btn quiet" data-act="nav-inbox" data-tab="history" data-fkey="rc-back">${ic('back')}<span>History</span></button>
+    <span class="sp"></span>
+    <div class="receipt-switch" role="group" aria-label="Switch settled receipt state">
+      ${SETTLED_SEED.map((item) => `<button type="button" class="btn" data-act="open-receipt" data-id="${item.id}" aria-pressed="${h.id === item.id}" data-fkey="rc-sw:${item.id}">${esc(item.shortLabel)}</button>`).join('')}
+    </div>
+  </div>`;
+
+  const header = `<header class="req-head">
+    <p class="sub">${metaLineHtml([
+      `<span>${esc(CLASSES[h.cls] || 'Permission')}</span>`,
+      '<span>Blocking</span>',
+      `<span>From ${esc(h.owner)}</span>`,
+      `<span>${esc(h.scopeLabel)}</span>`,
+      `<span>${fmtDT(h.at)}</span>`,
+      `<span class="tag">${h.local ? 'This session' : 'Recorded'}</span>`,
+    ])}</p>
+    <h1 class="dq" id="rc-h" tabindex="-1" data-fkey="rc-h">${esc(h.prompt)}</h1>
+  </header>`;
+
+  const summaryHtml = h.cls === 'permission' && h.targets
+    ? `${permissionSummaryCardHtml(h, detailsOpen, `rc:${h.id}`)}${safeguardHtml()}`
+    : '';
+
+  return `<div class="cv"><div class="decide">
+    ${switcher}
+    ${header}
+    ${noticeHtml(intent, OUTCOME[h.outcome] || 'Recorded', h.statusNote)}
+    ${sentHtml(h.sent)}
+    ${summaryHtml}
+  </div></div>`;
+}
+
+function rightPaneHtml() {
+  const st = inboxStats();
+  if (S.view.kind === 'req') {
+    const q = reqById(S.view.id);
+    if (!q) return '';
+    if (q.cls === 'permission') {
+      return `<div class="rhead"><h2>Request details</h2></div>
+        <div class="rbody">
+          <div class="rsec">
+            <dl class="kv">
+              <dt>From</dt><dd>${esc(q.owner)}</dd>
+              <dt>Scope</dt><dd>${esc(q.scopeLabel)}</dd>
+              <dt>Approval flow</dt><dd>Native click-first permission (zero typing)</dd>
+              <dt>Allowed actions</dt><dd>${q.importBound ? 'Approve or Decline only (bound import)' : 'Approve, Decline, Defer, or Save as work item'}</dd>
+            </dl>
+          </div>
+          <div class="rsec">
+            <h3>Native safety boundary</h3>
+            <p class="hint">Permission consent controls are always rendered natively by Canvas. Agent-supplied A2UI payloads are rejected on permission requests.</p>
+          </div>
+          <div class="rsec">
+            <h3>Auditability</h3>
+            <p class="hint">Expand Technical details inside Action summary to inspect the full operation identifier, request and source IDs, and every 64-character SHA-256 revision.</p>
+          </div>
+        </div>`;
+    }
+    return `<div class="rhead"><h2>Request details</h2></div>
+      <div class="rbody">
+        <div class="rsec">
+          <dl class="kv">
+            <dt>From</dt><dd>${esc(q.owner)}</dd>
+            <dt>Scope</dt><dd>${esc(q.scopeLabel)}</dd>
+            <dt>Source</dt><dd><code>${esc(q.source.path)}</code></dd>
+            <dt>Approval flow</dt><dd>A2UI scope choice (click-first)</dd>
+          </dl>
+        </div>
+        <div class="rsec">
+          <h3>Why not Permission?</h3>
+          <p class="hint">Non-destructive plans such as Ship prerequisite sequences route through click-first A2UI scope choice instead of a high-trust permission gate.</p>
+        </div>
+      </div>`;
+  }
+  if (S.view.kind === 'receipt') {
+    const h = historyList().find((x) => x.id === S.view.id);
+    return `<div class="rhead"><h2>Receipt details</h2></div>
+      <div class="rbody">
+        <div class="rsec">
+          <dl class="kv">
+            <dt>Outcome</dt><dd>${esc(h ? OUTCOME[h.outcome] : '')}</dd>
+            <dt>Recorded</dt><dd>${h ? fmtDT(h.at) : ''}</dd>
+            <dt>Scope</dt><dd>${esc(h ? h.scopeLabel : '')}</dd>
+            <dt>Controls</dt><dd>Read-only (submission withheld)</dd>
+          </dl>
+        </div>
+        <div class="rsec">
+          <h3>Audit record</h3>
+          <p class="hint">Settled and stale receipts keep the plain-language Action summary, expandable Technical details, and safeguard notice readable without exposing active consent inputs.</p>
+        </div>
+      </div>`;
+  }
+  return `<div class="rhead"><h2>About Inbox</h2></div>
+    <div class="rbody">
+      <div class="rsec"><h3>Coverage</h3><p class="hint">Confirmed: ${plural(st.n, 'open item')}${st.unread ? `, ${st.unread} unread` : ''}${st.blk ? `, ${st.blk} blocking` : ''} from Dude's live session.</p></div>
+      <div class="rsec"><h3>Zero-typing approvals</h3><p class="hint">Native permissions use a high-level Action summary, collapsed Technical details, an explicit checkbox, and click-first Approve or Decline. Non-destructive plans use A2UI scope choice.</p></div>
+      <div class="rsec"><h3>Chat-only fallback</h3><p class="hint">When Canvas is unavailable, chat-only sessions keep literal typed confirmation for high-trust permission operations.</p></div>
+    </div>`;
+}
+
+/* =====================================================================
+   11. Submission Engine (One-Shot Lock, Bound Import Focus Return)
+   ===================================================================== */
+function finalizeSubmission(q, st, outcome, statusNote, sentRows) {
+  st.sent = sentRows;
+  st.panel = null;
+  st.validation = '';
+  st.phase = 'sending';
+  if (q.importBound) S.focusKey = `status:${q.id}`;
+  render();
+  announce('Sending');
+
+  go(() => {
+    st.outcome = outcome;
+    st.phase = outcome;
+    st.statusNote = statusNote;
+    TIMER_TICK += 1;
+    const receiptId = `sess-${S.receipts.length + 1}`;
+    const receiptObj = {
+      id: receiptId,
+      shortLabel: OUTCOME[outcome],
+      cls: q.cls,
+      owner: q.owner,
+      scopeLabel: q.scopeLabel,
+      prompt: q.prompt,
+      outcome,
+      at: new Date(Date.parse(MOCK_NOW) + 60000 * TIMER_TICK).toISOString(),
+      statusNote,
+      summaryBadge: q.summaryBadge,
+      operation: q.operation,
+      requestRef: q.requestRef,
+      revision: q.revision,
+      source: q.source,
+      consequences: q.consequences,
+      eligibility: q.eligibility,
+      targets: q.targets,
+      sent: sentRows,
+      local: true,
+    };
+    S.receipts.push(receiptObj);
+    S.receiptDetails[receiptId] = false;
+    if (q.importBound) S.focusKey = `status:${q.id}`;
+    render();
+    announce(`${OUTCOME[outcome]}. ${statusNote}`);
+  });
+}
+
+/* =====================================================================
+   12. Render Loop (Focus & Scroll Preservation)
+   ===================================================================== */
+function applyLook() {
+  document.body.dataset.mode = M.mode;
+  const app = $('#app');
+  app.dataset.mode = M.mode;
+  app.dataset.density = M.density;
+  const vars = themeVars(M.theme, M.mode);
+  for (const [k, v] of Object.entries(vars)) app.style.setProperty(k, v);
+}
+
+function appHtml() {
+  const g = geom();
+  let centerContent = '';
+  if (S.view.kind === 'req') {
+    const q = reqById(S.view.id);
+    centerContent = q ? requestCenter(q) : '<div class="cv"><p class="empty">Request not found.</p></div>';
+  } else if (S.view.kind === 'receipt') {
+    const h = historyList().find((x) => x.id === S.view.id);
+    centerContent = h ? receiptCenter(h) : '<div class="cv"><p class="empty">Receipt not found.</p></div>';
+  } else {
+    centerContent = inboxListCenter();
+  }
+  const rightContent = rightPaneHtml();
+
+  if (g.mode === 'docked' && S.drawer) S.drawer = null;
+  const navPane = g.nav
+    ? `<div class="pane nav" id="nav">${navHtml(false)}</div><div class="sep" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize navigation" aria-valuemin="200" aria-valuemax="320" aria-valuenow="${g.nav}" data-sep="nav" data-fkey="sep-nav"></div>`
+    : '';
+  const rightPane = g.right
+    ? `<div class="sep" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize context pane" aria-valuemin="240" aria-valuemax="440" aria-valuenow="${g.right}" data-sep="right" data-fkey="sep-right"></div><aside class="pane right" id="right" aria-label="Context">${rightContent}</aside>`
+    : '';
+  const cols = [g.nav ? `${g.nav}px 1px` : '', 'minmax(0,1fr)', g.right ? `1px ${g.right}px` : ''].filter(Boolean).join(' ');
+  const center = `<main class="pane center" id="center"><div class="scroll" data-scroll="c:${S.view.kind}:${S.view.id || S.inbox.tab}" id="cscroll">${centerContent}</div></main>`;
+
+  const drawerW = Math.min(280, Math.max(180, CW - 16));
+  const rightDrawerW = Math.min(340, Math.max(180, CW - 16));
+  const rightClose = `<button type="button" class="ib" data-act="drawer-close" data-fkey="right-close" aria-label="Close context pane" data-tip="Close context pane">${ic('close')}</button>`;
+  const drawerHtml = g.mode === 'compact' && S.drawer === 'nav'
+    ? `<div class="drawer-layer" id="nav-drawer"><div class="backdrop" data-act="drawer-close"></div><div class="pane nav drawer" role="dialog" aria-modal="true" aria-label="Navigation" style="--drawer-w:${drawerW}px" data-trap>${navHtml(true)}</div></div>`
+    : g.mode === 'compact' && S.drawer === 'right'
+      ? `<div class="drawer-layer" id="right-drawer"><div class="backdrop" data-act="drawer-close"></div><aside class="pane right drawer drawer-r" role="dialog" aria-modal="true" aria-label="Context pane" style="--drawer-w:${rightDrawerW}px" data-trap>${rightContent.replace('</h2>', `</h2>${rightClose}`)}</aside></div>`
+      : '';
+
+  return `<a class="skip" href="#cscroll" data-act="skip">Skip to main content</a>
+    ${topHtml()}
+    <div class="shell" style="grid-template-columns:${cols}">${navPane}${center}${rightPane}${drawerHtml}</div>
+    ${statusHtml()}
+    ${S.finder.open ? finderHtml() : ''}`;
+}
+
+function render() {
+  const ae = document.activeElement;
+  const prevKey = ae && ae.dataset ? ae.dataset.fkey : null;
+  let selRange = null;
+  try {
+    if (ae && (ae.tagName === 'TEXTAREA' || (ae.tagName === 'INPUT' && ['text', 'search'].includes(ae.type)))) {
+      selRange = [ae.selectionStart, ae.selectionEnd];
+    }
+  } catch { /* ignore inputs without selectionRange */ }
+  $$('[data-scroll]').forEach((el) => { S.scrollMem[el.dataset.scroll] = el.scrollTop; });
+
+  applyLook();
+  $('#strip-root').innerHTML = stripHtml();
+  const app = $('#app');
+  const aw = Math.round(app.clientWidth);
+  if (aw > 0) CW = aw;
+  app.innerHTML = appHtml();
+
+  $$('[data-scroll]').forEach((el) => {
+    const top = S.scrollMem[el.dataset.scroll];
+    if (top) el.scrollTop = top;
+  });
+
+  const want = S.focusKey || prevKey;
+  S.focusKey = null;
+  if (want) {
+    const el = $(`[data-fkey="${CSS.escape(want)}"]`);
+    if (el) {
+      el.focus({ preventScroll: false });
+      if (selRange && want === prevKey) {
+        try { el.setSelectionRange(selRange[0], selRange[1]); } catch { /* ignore */ }
+      }
+    }
+  }
+  syncUrl();
+}
+
+/* =====================================================================
+   13. Event Handling (Clicks, Inputs, Keyboard, Splitters, Tooltips)
+   ===================================================================== */
+const ACT = {
+  skip: (_, e) => {
+    e.preventDefault();
+    const h = $('#cscroll h1[tabindex="-1"], #cscroll');
+    if (h) { if (!h.hasAttribute('tabindex')) h.tabIndex = -1; h.focus(); }
+  },
+  'nav-group': (el) => {
+    const g = el.dataset.g;
+    if (S.navCollapsed.has(g)) S.navCollapsed.delete(g); else S.navCollapsed.add(g);
+    S.focusKey = `nav-g:${g}`;
+    render();
+  },
+  'nav-hide': () => { S.layout.navOpen = false; S.focusKey = 'nav-toggle'; render(); },
+  'nav-show': () => { S.layout.navOpen = true; S.focusKey = 'nav-hide'; render(); },
+  'right-toggle': () => { S.layout.rightOpen = !S.layout.rightOpen; S.focusKey = 'tb-right'; render(); },
+  'drawer-nav': () => { S.drawer = 'nav'; S.drawerRet = 'nav-toggle'; S.focusKey = 'nav-hide'; render(); },
+  'drawer-right': () => {
+    if (S.drawer === 'right') { ACT['drawer-close'](); return; }
+    S.drawer = 'right'; S.drawerRet = 'tb-right'; S.focusKey = 'right-close'; render();
+  },
+  'drawer-close': () => { const ret = S.drawerRet || 'nav-toggle'; S.drawer = null; S.drawerRet = null; S.focusKey = ret; render(); },
+  'nav-inbox': (el) => {
+    S.inbox.tab = el.dataset.tab || 'all';
+    S.view = { kind: 'list', id: null };
+    S.drawer = null;
+    S.finder.open = false;
+    S.focusKey = `itab:${S.inbox.tab}`;
+    render();
+  },
+  'open-scenario': (el) => { openScenario(el.dataset.scen); render(); },
+  'back-inbox': () => { S.view = { kind: 'list', id: null }; S.focusKey = 'dest-h'; render(); },
+  'inbox-tab': (el) => { S.inbox.tab = el.dataset.v; S.focusKey = `itab:${el.dataset.v}`; render(); },
+  'inbox-clear-q': () => { S.inbox.q = ''; S.focusKey = 'inbox-q'; render(); },
+  'inbox-toggle-read': (el) => {
+    const id = el.dataset.id;
+    const wasRead = S.inbox.read.has(id);
+    if (wasRead) S.inbox.read.delete(id); else S.inbox.read.add(id);
+    S.focusKey = S.inbox.tab === 'unread' && !wasRead ? 'itab:unread' : `ir-read:${id}`;
+    render();
+    announce(wasRead ? 'Marked as unread' : 'Marked as read');
+  },
+  'inbox-mark-all-read': () => {
+    openRequests().forEach((r) => S.inbox.read.add(r.id));
+    render();
+    announce('Marked all open items as read');
+  },
+  'open-req': (el) => {
+    const id = el.dataset.id;
+    S.inbox.read.add(id);
+    S.view = { kind: 'req', id };
+    S.drawer = null;
+    S.finder.open = false;
+    S.focusKey = 'rq-h';
+    render();
+  },
+  'open-receipt': (el) => {
+    S.inbox.tab = 'history';
+    S.view = { kind: 'receipt', id: el.dataset.id };
+    S.drawer = null;
+    S.finder.open = false;
+    S.focusKey = 'rc-h';
+    render();
+  },
+  'rq-mark-unread': (el) => {
+    const id = el.dataset.id;
+    S.inbox.read.delete(id);
+    S.inbox.tab = 'all';
+    S.view = { kind: 'list', id: null };
+    S.focusKey = `ir:${id}`;
+    render();
+    announce('Marked as unread');
+  },
+  'rq-nav': (el) => {
+    const id = el.dataset.id;
+    if (!id) return;
+    S.inbox.read.add(id);
+    S.view = { kind: 'req', id };
+    S.focusKey = 'rq-h';
+    render();
+  },
+  'perm-approve': (el) => {
+    const q = reqById(el.dataset.id);
+    const st = rqs(el.dataset.id);
+    if (!q || !st || st.stale || st.phase !== 'pending') return;
+    if (!st.assent) {
+      st.validation = 'Check the box above to confirm you reviewed what will change. Nothing was sent.';
+      S.focusKey = `consent:${q.id}`;
+      render();
+      announce(st.validation);
+      return;
+    }
+    const note = q.importBound
+      ? 'The owner acknowledged this permission response. Check Add/import for the verified import result.'
+      : 'Permission acknowledged. Dude will revalidate safety and apply the upgrade.';
+    finalizeSubmission(q, st, 'permission_ack', note, [
+      ['Decision', 'Approved'],
+      ['Consent', 'Confirmed via click-first checkbox'],
+    ]);
+  },
+  'toggle-panel': (el) => {
+    const id = el.dataset.id;
+    const panel = el.dataset.panel;
+    const st = rqs(id);
+    if (!st || st.stale || st.phase !== 'pending') return;
+    st.validation = '';
+    st.panel = st.panel === panel ? null : panel;
+    S.focusKey = st.panel ? `${panel}-in:${id}` : el.dataset.fkey;
+    render();
+  },
+  'close-panel': (el) => {
+    const id = el.dataset.id;
+    const st = rqs(id);
+    if (!st) return;
+    const prev = st.panel;
+    st.panel = null;
+    S.focusKey = prev ? `btn-${prev}:${id}` : `approve:${id}`;
+    render();
+  },
+  'perm-confirm-decline': (el) => {
+    const q = reqById(el.dataset.id);
+    const st = rqs(el.dataset.id);
+    if (!q || !st || st.stale || st.phase !== 'pending') return;
+    const reason = st.declineText.trim() || 'Declined in Canvas.';
+    finalizeSubmission(
+      q,
+      st,
+      'declined',
+      'You declined this permission request. Nothing was modified. A fresh request is needed before responding again.',
+      [
+        ['Decision', 'Declined'],
+        ['Reason', reason],
+      ],
+    );
+  },
+  'confirm-defer': (el) => {
+    const q = reqById(el.dataset.id);
+    const st = rqs(el.dataset.id);
+    if (!q || !st || st.stale || st.phase !== 'pending' || q.importBound) return;
+    const note = q.sourceBacked
+      ? 'The owner recorded a source-backed deferral in the feature context.'
+      : 'Deferral recorded for this session. Nothing was saved as a work item.';
+    const rows = [['Decision', 'Deferred']];
+    if (st.deferText.trim()) rows.push(['Deferral note', st.deferText.trim()]);
+    finalizeSubmission(q, st, 'deferred', note, rows);
+  },
+  'confirm-capture': (el) => {
+    const q = reqById(el.dataset.id);
+    const st = rqs(el.dataset.id);
+    if (!q || !st || st.stale || st.phase !== 'pending' || q.importBound || q.sourceBacked) return;
+    const text = st.captureText.trim();
+    if (!text) {
+      st.validation = 'Enter the text to save before saving a work item.';
+      S.focusKey = `capture-in:${q.id}`;
+      render();
+      announce(st.validation);
+      return;
+    }
+    st.validation = '';
+    st.captureSaved = text;
+    st.captureText = '';
+    st.panel = null;
+    S.focusKey = `btn-capture:${q.id}`;
+    render();
+    announce('Saved as a draft work item without answering the permission request.');
+  },
+  'scope-send': (el) => {
+    const q = reqById(el.dataset.id);
+    const st = rqs(el.dataset.id);
+    if (!q || !st || st.stale || st.phase !== 'pending') return;
+    const chosen = q.options.find((o) => o.id === st.option);
+    if (!chosen) {
+      st.validation = 'Select one of the choices above before sending your response.';
+      S.focusKey = `opt:${q.id}:${q.options[0].id}`;
+      render();
+      announce(st.validation);
+      return;
+    }
+    const rows = [['Selection', chosen.label]];
+    if (st.noteText.trim()) rows.push(['Note', st.noteText.trim()]);
+    const statusNote = chosen.id === 'approve'
+      ? 'Dude accepted your approval and started the 3-feature Ship sequence.'
+      : 'Dude cancelled the Ship plan. Your workspace stays unchanged.';
+    finalizeSubmission(q, st, 'applied', statusNote, rows);
+  },
+  refresh: () => {
+    if (S.refresh.busy) return;
+    S.refresh.busy = true;
+    render();
+    announce('Refreshing Inbox');
+    go(() => {
+      TIMER_TICK += 1;
+      S.refresh = { busy: false, at: new Date(Date.parse(MOCK_NOW) + 60000 * TIMER_TICK).toISOString() };
+      render();
+      announce('Inbox refreshed');
+    });
+  },
+  finder: () => {
+    S.finder.open = !S.finder.open;
+    S.finder.q = '';
+    S.finder.active = 0;
+    S.focusKey = S.finder.open ? 'finder-q' : 'finder';
+    render();
+  },
+  'finder-close': () => { S.finder.open = false; S.focusKey = 'finder'; render(); },
+  'finder-pick': (el) => {
+    const { kind, id } = el.dataset;
+    S.finder.open = false;
+    if (kind === 'req') { S.inbox.read.add(id); S.view = { kind: 'req', id }; S.focusKey = 'rq-h'; }
+    else if (kind === 'receipt') { S.inbox.tab = 'history'; S.view = { kind: 'receipt', id }; S.focusKey = 'rc-h'; }
+    render();
+  },
+};
+
+document.addEventListener('click', (e) => {
+  const mkBtn = e.target.closest('[data-mk-act]');
+  if (mkBtn) {
+    const a = mkBtn.dataset.mkAct;
+    if (a === 'strip') { M.strip = M.strip === 'closed' ? 'open' : 'closed'; render(); }
+    else if (a === 'reset') { S = freshState(); render(); announce('Demo reset'); }
+    else if (a === 'details') {
+      const cur = activeDetailsOpen();
+      if (cur === null) return;
+      if (S.view.kind === 'req') rqs(S.view.id).detailsOpen = !cur;
+      else if (S.view.kind === 'receipt') S.receiptDetails[S.view.id] = !cur;
+      render();
+      announce(!cur ? 'Technical details expanded' : 'Technical details collapsed');
+    } else if (a === 'stale') {
+      if (S.view.kind !== 'req') return;
+      const st = rqs(S.view.id);
+      st.stale = !st.stale;
+      if (st.stale) { st.panel = null; st.validation = ''; }
+      render();
+      announce(st.stale ? 'Simulated stale context (source_changed).' : 'Cleared stale context simulation.');
+    }
+    return;
+  }
+  const el = e.target.closest('[data-act]');
+  if (!el || el.disabled) return;
+  const fn = ACT[el.dataset.act];
+  if (fn) fn(el, e);
+});
+
+document.addEventListener('change', (e) => {
+  const mk = e.target.closest('[data-mk]');
+  if (mk) {
+    if (mk.dataset.mk === 'scenario') openScenario(mk.value);
+    else if (mk.dataset.mk === 'theme') {
+      M.theme = mk.value;
+      if (M.theme === 'github-app-deficient') M.mode = 'dark';
+    } else if (mk.dataset.mk === 'mode') M.mode = mk.value;
+    else if (mk.dataset.mk === 'density') M.density = mk.value;
+    render();
+    return;
+  }
+  const el = e.target.closest('[data-bind]');
+  if (!el) return;
+  const b = el.dataset.bind;
+  if (b === 'perm-assent') {
+    const st = rqs(el.dataset.id);
+    st.assent = Boolean(el.checked);
+    st.validation = '';
+    render();
+  } else if (b === 'scope-option') {
+    const st = rqs(el.dataset.id);
+    st.option = el.value;
+    st.validation = '';
+    render();
+  }
+});
+
+document.addEventListener('input', (e) => {
+  const el = e.target.closest('[data-bind]');
+  if (!el) return;
+  const b = el.dataset.bind;
+  if (b === 'inbox-q') { S.inbox.q = el.value; render(); }
+  else if (b === 'finder-q') { S.finder.q = el.value; S.finder.active = 0; render(); }
+  else if (b === 'decline-text') { rqs(el.dataset.id).declineText = el.value; }
+  else if (b === 'defer-text') { rqs(el.dataset.id).deferText = el.value; }
+  else if (b === 'capture-text') { const st = rqs(el.dataset.id); st.captureText = el.value; st.validation = ''; }
+  else if (b === 'scope-note') { const st = rqs(el.dataset.id); st.noteText = el.value; if (el.value.trim()) st.noteOpen = true; }
+});
+
+document.addEventListener('toggle', (e) => {
+  const tech = e.target.closest('details[data-tech-details]');
+  if (tech) {
+    const key = tech.dataset.techDetails;
+    if (key.startsWith('req:')) {
+      const id = key.slice(4);
+      if (rqs(id)) rqs(id).detailsOpen = tech.open;
+    } else if (key.startsWith('rc:')) {
+      S.receiptDetails[key.slice(3)] = tech.open;
+    }
+    const mkDet = $('[data-mk-act="details"]');
+    if (mkDet && !mkDet.disabled) {
+      mkDet.setAttribute('aria-pressed', String(tech.open));
+      mkDet.textContent = `Technical details: ${tech.open ? 'Open' : 'Closed'}`;
+    }
+    syncUrl();
+    return;
+  }
+  const noteDet = e.target.closest('details[data-note]');
+  if (noteDet && rqs(noteDet.dataset.note)) { rqs(noteDet.dataset.note).noteOpen = noteDet.open; return; }
+  const devDet = e.target.closest('details[data-mk-dev]');
+  if (devDet) M.departures = devDet.open;
+}, true);
+
+/* Keyboard navigation: Escape, Focus Trap, Tabs Arrow keys, Finder Combobox, Splitters */
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (S.finder.open) { e.preventDefault(); ACT['finder-close'](); return; }
+    if (S.drawer) { e.preventDefault(); ACT['drawer-close'](); return; }
+  }
+  if (e.key === 'Tab') {
+    const trap = $('[data-trap]');
+    if (trap) {
+      const f = $$('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])', trap)
+        .filter((x) => x.offsetParent !== null);
+      if (f.length) {
+        if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+        else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+      }
+    }
+  }
+  if (S.finder.open && document.activeElement && document.activeElement.dataset.fkey === 'finder-q') {
+    const list = finderMatches();
+    if (e.key === 'ArrowDown' && list.length) { e.preventDefault(); S.finder.active = (S.finder.active + 1) % list.length; render(); return; }
+    if (e.key === 'ArrowUp' && list.length) { e.preventDefault(); S.finder.active = (S.finder.active - 1 + list.length) % list.length; render(); return; }
+    if (e.key === 'Enter' && list.length) {
+      e.preventDefault();
+      const pick = list[Math.min(S.finder.active, list.length - 1)];
+      ACT['finder-pick']({ dataset: { kind: pick.kind, id: pick.id } });
+      return;
+    }
+  }
+  const tabEl = document.activeElement && document.activeElement.closest('[role="tab"]');
+  if (tabEl && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+    const list = $$('[role="tab"]', tabEl.parentElement);
+    const i = list.indexOf(tabEl);
+    if (i >= 0) {
+      e.preventDefault();
+      const next = e.key === 'Home' ? 0 : e.key === 'End' ? list.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + list.length) % list.length;
+      list[next].click();
+    }
+  }
+  const sep = document.activeElement && document.activeElement.closest('.sep[data-sep]');
+  if (sep && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    e.preventDefault();
+    const d = e.key === 'ArrowRight' ? 16 : -16;
+    if (sep.dataset.sep === 'nav') S.layout.navW = Math.max(200, Math.min(320, S.layout.navW + d));
+    else S.layout.rightW = Math.max(240, Math.min(440, S.layout.rightW - d));
+    S.focusKey = sep.dataset.fkey;
+    render();
+  }
+});
+
+/* Pointer resize for docked vertical splitters */
+document.addEventListener('pointerdown', (e) => {
+  const sep = e.target.closest('.sep[data-sep]');
+  if (!sep) return;
+  e.preventDefault();
+  const which = sep.dataset.sep;
+  const startX = e.clientX;
+  const startW = which === 'nav' ? S.layout.navW : S.layout.rightW;
+  sep.classList.add('dragging');
+  const onMove = (ev) => {
+    const dx = ev.clientX - startX;
+    if (which === 'nav') S.layout.navW = Math.max(200, Math.min(320, startW + dx));
+    else S.layout.rightW = Math.max(240, Math.min(440, startW - dx));
+    render();
+  };
+  const onUp = () => {
+    sep.classList.remove('dragging');
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+  };
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+});
+
+/* Tooltips on [data-tip] */
+const tipEl = $('#tip');
+function showTip(el) {
+  const text = el.dataset.tip;
+  if (!text) return;
+  tipEl.textContent = text;
+  tipEl.hidden = false;
+  const r = el.getBoundingClientRect();
+  const left = Math.max(6, Math.min(window.innerWidth - tipEl.offsetWidth - 6, r.left + r.width / 2 - tipEl.offsetWidth / 2));
+  const top = r.bottom + 6 + tipEl.offsetHeight > window.innerHeight ? Math.max(6, r.top - tipEl.offsetHeight - 6) : r.bottom + 6;
+  tipEl.style.left = `${left}px`;
+  tipEl.style.top = `${top}px`;
+}
+function hideTip() { tipEl.hidden = true; }
+document.addEventListener('pointerover', (e) => { const el = e.target.closest('[data-tip]'); if (el) showTip(el); });
+document.addEventListener('pointerout', (e) => { if (e.target.closest('[data-tip]')) hideTip(); });
+document.addEventListener('focusin', (e) => { const el = e.target.closest('[data-tip]'); if (el) showTip(el); });
+document.addEventListener('focusout', () => hideTip());
+
+/* Resize observer for docked <-> compact layout switching */
+const ro = new ResizeObserver((entries) => {
+  for (const entry of entries) {
+    const w = Math.round(entry.contentRect.width);
+    if (w > 0 && w !== CW) {
+      CW = w;
+      render();
+    }
+  }
+});
+
+readUrl();
+CW = Math.round($('#app').clientWidth) || window.innerWidth;
+render();
+ro.observe($('#app'));
+</script>
+</body>
+</html>

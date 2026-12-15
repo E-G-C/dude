@@ -399,82 +399,72 @@ test('implements all 13 standard A2UI v1.0 client-side functions cleanly', () =>
   assert.equal(evaluateA2uiChecks(surface, { email: 'ok@example.com' }).valid, true);
 });
 
-test('static safe-regex checker rejects catastrophic backtracking and oversized patterns/inputs before compiling', () => {
-  const unsafe = [
-    '(a+)+',
-    '(.*a){20}',
-    '([a-z]+)*',
-    '(a|aa)+',
-    '((a|a))+',
-    '(?:(a|aa))+',
-    '(((a|a)?))+',
-    '(a?)+',
-    '((a+))+',
+test('bounded linear-time Thompson NFA rejects invalid, unsupported, oversized, and over-cap patterns', () => {
+  const rejected = [
+    '',
+    'a\u0000b',
+    'a\u0007b',
+    'a\u007fb',
+    '\uD800',
     '(\\u{1,128})+',
     '(\\p{1,128})+',
     '(\\P{1,128})+',
     '(\\x+x)+',
     '(\\u123)+',
-    'a+'.repeat(25) + 'b',
-    '\\w+[a-z]+'.repeat(8) + '!',
-    '(a)+'.repeat(25) + 'b',
-    '(a+)(a+)',
-    'a+\\x61+',
-    'a+b?a+',
-    'a+b*a+',
-    'a+(?:)a+',
-    '(a|)'.repeat(38) + 'b',
-    '(a|.)'.repeat(31) + 'b',
-    '(a|.|\\w)'.repeat(19) + 'b',
-    '(a|b)?'.repeat(5),
-    '.*b.*b.*b.*b.*b.*c',
-    '.*(?:b).*',
-    '.*(?:b.*)',
-    'a+aa+aa+aa+aa+aa+b',
-    'a+(?:aa+)',
-    '\\w+a\\w+a\\w+a\\w+a\\w+a\\w+!',
-    'a+(b?a+)',
-    'a+(?:(?:)a+)',
-    'b+((?:){1}a*)b+',
-    'b+((?:b?){1}a*)b+',
-    'a+(b?a+)(b?a+)(b?a+)(b?a+)(b?a+)c',
-    'a+(b*a+)',
-    'a+(?:b|a+)',
-    '([^](a+)+])',
-    'a+x'.repeat(7),
+    '\\cA',
+    '\\07',
+    '\\',
     '(?=a)',
     '(?!a)',
     '(?<=a)',
     '(?<!a)',
     '((?=a))+',
-    '.*.*a',
-    '\\w+\\w+',
+    '(?<a>x)(?<a>y)',
+    '(?<1bad>x)',
+    '(unclosed',
+    'unopened)',
+    '('.repeat(9) + 'a' + ')'.repeat(9),
     '(a+)\\1+',
+    '(?<name>a)\\k<name>',
     'a{65}',
     'a{200}',
     'a{2,1}',
     '{2}',
     '^{2}',
-    '()+b',
+    '$+',
+    '\\b+',
+    'a++',
+    'a+*',
+    'a{1}{2}',
+    '*a',
     '[z-a]',
     '[',
+    '(?:a{64}){10}',
+    '(' + '()'.repeat(35) + 'a){64}',
     'a'.repeat(A2UI_LIMITS.maxRegexPatternLength + 1),
   ];
   const regexStart = performance.now();
-  for (const pattern of unsafe) {
-    assert.equal(isSafeRegexPattern(pattern), false, `expected unsafe regex rejected: ${pattern.slice(0, 40)}`);
+  for (const pattern of rejected) {
+    assert.equal(compileLinearRegex(pattern), null, `expected compileLinearRegex to reject: ${pattern.slice(0, 40)}`);
+    assert.equal(isSafeRegexPattern(pattern), false, `expected isSafeRegexPattern to reject: ${pattern.slice(0, 40)}`);
     assert.equal(
       resolveDynamic({ call: 'regex', args: { value: 'a'.repeat(30) + '!', pattern } }, {}),
       false,
       `regex evaluation must fail closed quickly for ${pattern.slice(0, 40)}`,
     );
   }
+  for (const nonString of [null, undefined, 123, {}]) {
+    assert.equal(compileLinearRegex(/** @type {any} */ (nonString)), null);
+    assert.equal(isSafeRegexPattern(/** @type {any} */ (nonString)), false);
+  }
   const regexElapsed = performance.now() - regexStart;
-  assert.ok(regexElapsed < 1000, `unsafe regex rejections must complete without hanging (< 1000ms, got ${regexElapsed.toFixed(2)}ms)`);
+  assert.ok(regexElapsed < 1000, `rejected regex checks must complete without hanging (< 1000ms, got ${regexElapsed.toFixed(2)}ms)`);
 
-  const safe = [
+  const accepted = [
     '^[a-z0-9][a-z0-9._-]*$',
     '^[a-z0-9][a-z0-9-]*$',
+    '^[a-z0-9]+(-[a-z0-9]+)*$',
+    '^[a-z]+(\\.[a-z]+)*$',
     '^[a-f0-9]{64}$',
     '^(dev|staging|prod)$',
     '^(a|b)-(c|d)$',
@@ -490,9 +480,15 @@ test('static safe-regex checker rejects catastrophic backtracking and oversized 
     '^$',
     '[^a-z]+',
   ];
-  for (const pattern of safe) {
+  for (const pattern of accepted) {
     assert.equal(isSafeRegexPattern(pattern), true, `expected safe regex accepted: ${pattern}`);
+    assert.ok(compileLinearRegex(pattern) !== null, `expected compileLinearRegex to accept: ${pattern}`);
   }
+
+  // Slug regex with repeated separated group works cleanly via DEFAULT_FUNCTIONS.regex.
+  assert.equal(resolveDynamic({ call: 'regex', args: { value: 'my-feature-113', pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } }, {}), true);
+  assert.equal(resolveDynamic({ call: 'regex', args: { value: '-bad', pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } }, {}), false);
+  assert.equal(resolveDynamic({ call: 'regex', args: { value: 'a--b', pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } }, {}), false);
 
   // Oversized input rejected even for safe pattern.
   assert.equal(
@@ -500,11 +496,41 @@ test('static safe-regex checker rejects catastrophic backtracking and oversized 
     false,
   );
 
-  // Surface admission rejects literal unsafe regex inside checks (including nested boolean combinators).
+  // Surface admission rejects invalid, unsupported, oversized, and over-cap literal regexes
+  // (including inside nested boolean combinators) with A2uiError('unsafe_regex').
+  for (const badPattern of [
+    '',
+    'a{65}',
+    '(?:a{64}){10}',
+    '(?=a)',
+    '(a+)\\1+',
+    '[z-a]',
+    'a\u0000b',
+    'a'.repeat(A2UI_LIMITS.maxRegexPatternLength + 1),
+  ]) {
+    assert.throws(
+      () => parseA2uiSurface({
+        version: '1.0',
+        surfaceId: 's-bad-regex',
+        components: [
+          { id: 'root', component: 'Column', children: ['tf'] },
+          {
+            id: 'tf',
+            component: 'TextField',
+            label: 'Tag',
+            value: { path: '/tag' },
+            checks: [{ call: 'regex', args: { pattern: badPattern }, message: 'Bad' }],
+          },
+        ],
+      }),
+      (err) => err instanceof A2uiError && err.code === 'unsafe_regex',
+      `expected unsafe_regex on surface admission for ${badPattern.slice(0, 40)}`,
+    );
+  }
   assert.throws(
     () => parseA2uiSurface({
       version: '1.0',
-      surfaceId: 's-redos',
+      surfaceId: 's-bad-nested-regex',
       components: [
         { id: 'root', component: 'Column', children: ['tf'] },
         {
@@ -512,7 +538,18 @@ test('static safe-regex checker rejects catastrophic backtracking and oversized 
           component: 'TextField',
           label: 'Tag',
           value: { path: '/tag' },
-          checks: [{ call: 'regex', args: { pattern: '(a+)+' }, message: 'Bad' }],
+          checks: [{
+            condition: {
+              call: 'and',
+              args: {
+                values: [
+                  { call: 'required', args: { value: { path: '/tag' } } },
+                  { call: 'regex', args: { value: { path: '/tag' }, pattern: '(?:a{64}){10}' } },
+                ],
+              },
+            },
+            message: 'Bad nested',
+          }],
         },
       ],
     }),
@@ -524,6 +561,7 @@ test('compileLinearRegex matches RegExp.test parity across form regexes and exec
   /** @type {Array<[string, string[]]>} */
   const parityCases = [
     ['^[a-z0-9][a-z0-9-]*$', ['', 'a', 'a-1-b', '-a', 'A1', 'abc_1', '0-9']],
+    ['^[a-z0-9]+(-[a-z0-9]+)*$', ['', 'a', 'my-feature-113', '-a', 'a-', 'a--b', 'A1']],
     ['^[A-Z]{2,4}-\\d{1,6}$', ['AB-1', 'ABCD-123456', 'A-1', 'ABCDE-1', 'AB-1234567', 'ab-1', 'AB-']],
     ['^\\d+(?:\\.\\d+)?$', ['0', '42', '3.14159', '.5', '5.', '1.2.3', '', 'a1']],
     ['^(dev|staging|prod)$', ['dev', 'staging', 'prod', 'dev2', 'preprod', '']],
@@ -560,6 +598,7 @@ test('compileLinearRegex matches RegExp.test parity across form regexes and exec
   for (const [pattern, inputs] of parityCases) {
     const linear = compileLinearRegex(pattern);
     assert.ok(linear !== null, `expected compileLinearRegex to compile: ${pattern}`);
+    assert.equal(isSafeRegexPattern(pattern), true, `expected isSafeRegexPattern parity for: ${pattern}`);
     const native = new RegExp(pattern);
     for (const sample of inputs) {
       assert.equal(
@@ -567,17 +606,16 @@ test('compileLinearRegex matches RegExp.test parity across form regexes and exec
         native.test(sample),
         `parity mismatch for /${pattern}/ on ${JSON.stringify(sample)}`,
       );
-      if (isSafeRegexPattern(pattern)) {
-        assert.equal(
-          resolveDynamic({ call: 'regex', args: { value: sample, pattern } }, {}),
-          native.test(sample),
-          `DEFAULT_FUNCTIONS.regex parity mismatch for /${pattern}/ on ${JSON.stringify(sample)}`,
-        );
-      }
+      assert.equal(
+        resolveDynamic({ call: 'regex', args: { value: sample, pattern } }, {}),
+        native.test(sample),
+        `DEFAULT_FUNCTIONS.regex parity mismatch for /${pattern}/ on ${JSON.stringify(sample)}`,
+      );
     }
   }
 
-  // Budget enforcement: > 512 NFA states, > 2048 compile steps, or > 64 quantifier bound fail closed with null.
+  // Budget enforcement: empty pattern, > 512 NFA states, > 2048 compile steps, or > 64 quantifier bound fail closed with null.
+  assert.equal(compileLinearRegex(''), null);
   assert.equal(compileLinearRegex('(?:a{64}){10}'), null);
   assert.equal(compileLinearRegex('(' + '()'.repeat(35) + 'a){64}'), null);
   assert.equal(compileLinearRegex('a{65}'), null);
@@ -611,9 +649,13 @@ test('compileLinearRegex matches RegExp.test parity across form regexes and exec
   assert.equal(anchoredRepeat('ab'), true);
   assert.equal(anchoredRepeat('ba'), false);
 
-  // Adversarial worst-case inputs execute in strictly linear time (< 500ms budget for shared CI VMs; zero backtracking).
+  // Adversarial worst-case ReDoS inputs execute in strictly linear time (< 500ms budget for shared CI VMs; zero backtracking)
+  // through both compileLinearRegex and DEFAULT_FUNCTIONS.regex.
   const adversarial = [
     '(a+)+b',
+    '(.*a){20}z',
+    '([a-z]+)*b',
+    '((a|a))+b',
     '(a|aa)+b',
     '(?:a*)*b',
     '(?:)*b',
@@ -623,16 +665,20 @@ test('compileLinearRegex matches RegExp.test parity across form regexes and exec
     '.*b.*b.*b.*b.*b.*c',
     'a+aa+aa+aa+aa+aa+b',
     'a+(b?a+)(b?a+)(b?a+)(b?a+)(b?a+)c',
+    '([^](a+)+])',
     '[a-z._-]+@[a-z.-]+\\.[a-z]{2,}$',
   ];
   const worstInput = 'a'.repeat(A2UI_LIMITS.maxRegexInputLength) + '!';
+  const boundedWorstInput = 'a'.repeat(A2UI_LIMITS.maxRegexInputLength - 1) + '!';
   for (const pattern of adversarial) {
     const matcher = compileLinearRegex(pattern);
     assert.ok(matcher !== null, `expected NFA to compile adversarial pattern: ${pattern.slice(0, 40)}`);
     const t0 = performance.now();
     const matched = matcher(worstInput);
+    const fnMatched = resolveDynamic({ call: 'regex', args: { value: boundedWorstInput, pattern } }, {});
     const elapsed = performance.now() - t0;
     assert.equal(matched, false, `expected adversarial non-match for ${pattern.slice(0, 40)}`);
+    assert.equal(fnMatched, false, `expected DEFAULT_FUNCTIONS.regex non-match for ${pattern.slice(0, 40)}`);
     assert.ok(
       elapsed < 500,
       `expected < 500ms linear-time execution for ${pattern.slice(0, 40)}, got ${elapsed.toFixed(2)}ms`,

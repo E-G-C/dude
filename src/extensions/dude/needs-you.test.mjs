@@ -7701,7 +7701,7 @@ test('098 T001 admits optional A2UI v1.0 surfaces on eligible classes and strict
         surfaceId: 's-redos',
         components: [
           { id: 'root', component: 'Column', children: ['tf'] },
-          { id: 'tf', component: 'TextField', label: 'Tag', value: { path: '/t' }, checks: [{ call: 'regex', args: { pattern: '(a+)+' }, message: 'Bad' }] },
+          { id: 'tf', component: 'TextField', label: 'Tag', value: { path: '/t' }, checks: [{ call: 'regex', args: { pattern: '(?:a{64}){10}' }, message: 'Bad' }] },
         ],
       },
       // Exact stripped incident payload (host schema stripping left only id + component).
