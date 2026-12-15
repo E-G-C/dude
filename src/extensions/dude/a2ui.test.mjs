@@ -19,6 +19,7 @@ import {
   createA2uiRegistry,
   evaluateA2uiChecks,
   getPointer,
+  hasInteractiveA2uiControls,
   isSafeRegexPattern,
   parseA2uiSurface,
   parsePointer,
@@ -1232,4 +1233,170 @@ test('supports surface-agnostic custom internal registry extensions including cu
     [{ label: 'Confidence', value: '4 / 5' }],
   );
   assert.match(renderA2uiTextFallback(surface, customRegistry), /Rate confidence/);
+});
+
+test('rejects missing or empty children on Column, Row, and List and rejects unreachable orphan components', () => {
+  for (const container of ['Column', 'Row', 'List']) {
+    for (const rawNode of [
+      { id: 'root', component: container },
+      { id: 'root', component: container, children: [] },
+      { id: 'root', component: container, children: { explicitList: [] } },
+    ]) {
+      assert.throws(
+        () => parseA2uiSurface({ version: '1.0', surfaceId: `s-empty-${container}`, components: [rawNode] }),
+        (err) => err instanceof A2uiError && err.code === 'invalid_component',
+        `${container} must reject missing/empty children`,
+      );
+    }
+  }
+
+  // Exact stripped incident payload (`root: Column` without `children` + `cp-baseline: ChoicePicker`).
+  assert.throws(
+    () => parseA2uiSurface({
+      version: '1.0',
+      surfaceId: 's-stripped-incident',
+      components: [
+        { id: 'root', component: 'Column' },
+        { id: 'cp-baseline', component: 'ChoicePicker' },
+      ],
+    }),
+    (err) => err instanceof A2uiError && err.code === 'invalid_component',
+  );
+
+  // Valid non-empty Column plus an unrelated orphan component is rejected.
+  assert.throws(
+    () => parseA2uiSurface({
+      version: '1.0',
+      surfaceId: 's-orphan',
+      components: [
+        { id: 'root', component: 'Column', children: ['tx'] },
+        { id: 'tx', component: 'Text', text: 'Visible' },
+        { id: 'stray', component: 'Text', text: 'Unreachable orphan' },
+      ],
+    }),
+    (err) => err instanceof A2uiError && err.code === 'invalid_component',
+  );
+});
+
+test('prunes descendants of degraded nodes without false orphan errors and re-parses idempotently (FR-006)', () => {
+  const raw = {
+    version: '1.0',
+    surfaceId: 's-degrade-prune',
+    dataModel: { pick: '' },
+    components: [
+      { id: 'root', component: 'Column', children: ['ext-btn', 'mystery', 'mystery-tabs', 'shared-lbl', 'cp'] },
+      {
+        id: 'ext-btn',
+        component: 'Button',
+        child: 'lbl',
+        action: { functionCall: { call: 'openUrl', args: { url: 'https://example.invalid' } } },
+      },
+      { id: 'lbl', component: 'Row', children: ['lbl-ic', 'lbl-tx'] },
+      { id: 'lbl-ic', component: 'Icon', name: 'link' },
+      { id: 'lbl-tx', component: 'Text', text: 'External docs' },
+      { id: 'mystery', component: 'FutureContainer', children: ['sub', 'shared-lbl'] },
+      { id: 'sub', component: 'Text', text: 'Pruned child' },
+      {
+        id: 'mystery-tabs',
+        component: 'FutureTabs',
+        tabItems: [{ title: 'Hidden', child: 'hidden-modal' }],
+      },
+      { id: 'hidden-modal', component: 'Modal', entryPointChild: 'hm-trig', contentChild: 'hm-body' },
+      { id: 'hm-trig', component: 'Text', text: 'Trigger' },
+      { id: 'hm-body', component: 'Text', text: 'Body' },
+      { id: 'shared-lbl', component: 'Text', text: 'Still reachable from root' },
+      {
+        id: 'cp',
+        component: 'ChoicePicker',
+        variant: 'radio',
+        label: 'Continue?',
+        value: { path: '/pick' },
+        options: [{ value: 'yes', label: 'Yes' }],
+      },
+    ],
+  };
+
+  const surface = parseA2uiSurface(raw);
+  assert.deepEqual(
+    surface.degradedNodes.map((n) => [n.id, n.component, n.excluded]),
+    [
+      ['ext-btn', 'Button:openUrl', true],
+      ['mystery', 'FutureContainer', false],
+      ['mystery-tabs', 'FutureTabs', false],
+    ],
+  );
+  // Pruned descendants are omitted from componentsById, while shared live sibling remains.
+  for (const prunedId of ['lbl', 'lbl-ic', 'lbl-tx', 'sub', 'hidden-modal', 'hm-trig', 'hm-body']) {
+    assert.equal(Object.hasOwn(surface.componentsById, prunedId), false, `${prunedId} should be pruned`);
+  }
+  assert.equal(Object.hasOwn(surface.componentsById, 'shared-lbl'), true);
+
+  // Idempotent re-parse over JSON serialization boundary passes cleanly.
+  assert.deepEqual(parseA2uiSurface(JSON.parse(JSON.stringify(surface))), surface);
+
+  // An unrelated orphan alongside a degraded parent is still rejected.
+  assert.throws(
+    () => parseA2uiSurface({
+      ...raw,
+      components: [...raw.components, { id: 'true-orphan', component: 'Text', text: 'Unreferenced' }],
+    }),
+    (err) => err instanceof A2uiError && err.code === 'invalid_component',
+  );
+});
+
+test('hasInteractiveA2uiControls distinguishes interactive/submit surfaces from display-only and all-degraded surfaces', () => {
+  const interactive = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-interactive',
+    components: [
+      { id: 'root', component: 'Column', children: ['tf'] },
+      { id: 'tf', component: 'TextField', label: 'Handle', value: { path: '/handle' } },
+    ],
+  });
+  assert.equal(hasInteractiveA2uiControls(interactive), true);
+
+  const submitButtonOnly = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-submit-only',
+    components: [
+      { id: 'root', component: 'Column', children: ['msg', 'go'] },
+      { id: 'msg', component: 'Text', text: 'Confirm release?' },
+      { id: 'go', component: 'Button', label: 'Confirm', action: { event: { name: 'confirm' } } },
+    ],
+  });
+  assert.equal(hasInteractiveA2uiControls(submitButtonOnly), true);
+  assert.equal(validateA2uiSubmission(submitButtonOnly, {}).ok, true);
+
+  // parseA2uiSurface stays surface-agnostic: display-only and all-degraded surfaces still parse.
+  const displayOnly = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-display-only',
+    components: [
+      { id: 'root', component: 'Column', children: ['tx'] },
+      { id: 'tx', component: 'Text', text: 'Informational only.' },
+    ],
+  });
+  assert.equal(hasInteractiveA2uiControls(displayOnly), false);
+  assert.equal(validateA2uiSubmission(displayOnly, {}).ok, false);
+  assert.equal(validateA2uiSubmission(displayOnly, {}, 'Noted').ok, true);
+
+  const allDegraded = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-all-degraded',
+    components: [
+      { id: 'root', component: 'Column', children: ['img'] },
+      { id: 'img', component: 'Image', alt: 'External image', url: 'https://example.invalid/x.png' },
+    ],
+  });
+  assert.equal(hasInteractiveA2uiControls(allDegraded), false);
+
+  const unboundControl = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-unbound',
+    components: [
+      { id: 'root', component: 'Column', children: ['cp'] },
+      { id: 'cp', component: 'ChoicePicker', label: 'Unbound', options: [{ value: 'a', label: 'A' }] },
+    ],
+  });
+  assert.equal(hasInteractiveA2uiControls(unboundControl), false);
 });

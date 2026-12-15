@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, Info, Mail, MailOpen, MessageSquare, Search } from 'lucide-react';
-import { parseA2uiSurface, validateA2uiSubmission } from '../lib/a2ui.mjs';
+import { hasInteractiveA2uiControls, parseA2uiSurface, validateA2uiSubmission } from '../lib/a2ui.mjs';
 import { A2uiSurface, exceedsA2uiExpandedLimit } from './a2ui/surface.jsx';
 import { Button } from './components/ui/button.jsx';
 import { Checkbox } from './components/ui/checkbox.jsx';
@@ -338,7 +338,7 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed }) {
     }
     try {
       const surface = parseA2uiSurface(request.a2ui, { allowPartialDegradation: true });
-      if (exceedsA2uiExpandedLimit(surface)) {
+      if (exceedsA2uiExpandedLimit(surface) || !hasInteractiveA2uiControls(surface)) {
         return { present: true, ok: false, surface: null };
       }
       return { present: true, ok: true, surface };

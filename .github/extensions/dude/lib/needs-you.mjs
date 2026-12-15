@@ -29,6 +29,7 @@ import {
   A2UI_LIMITS,
   A2uiError,
   buildA2uiSummary,
+  hasInteractiveA2uiControls,
   parseA2uiSurface,
   validateA2uiSubmission,
 } from './a2ui.mjs';
@@ -437,12 +438,15 @@ function operationTarget(value) {
 }
 /** @param {unknown} value @returns {A2uiSurface} */
 function parseRequestA2ui(value) {
+  let surface;
   try {
-    return parseA2uiSurface(value);
+    surface = parseA2uiSurface(value);
   } catch (error) {
     if (error instanceof A2uiError) throw new NeedsYouError('invalid_input', 400);
     throw error;
   }
+  if (!hasInteractiveA2uiControls(surface)) throw new NeedsYouError('invalid_input', 400);
+  return surface;
 }
 /** @param {unknown} value @returns {HumanRequest} */
 function parseRequest(value) {
@@ -822,11 +826,7 @@ const fieldsSchema = schemaObject({
 const a2uiComponentSchema = {
   type: 'object',
   additionalProperties: true,
-  required: ['id', 'component'],
-  properties: {
-    id: shortSchema,
-    component: shortSchema,
-  },
+  description: 'A2UI v1.0 component object (id, component, and component-specific properties; validated at runtime).',
 };
 const a2uiMessageSchema = schemaObject({
   version: { type: 'string', enum: ['1.0'] },
@@ -842,11 +842,7 @@ const a2uiMessageSchema = schemaObject({
   updateDataModel: {
     type: 'object',
     additionalProperties: true,
-    required: ['surfaceId'],
-    properties: {
-      surfaceId: shortSchema,
-      path: pathSchema,
-    },
+    description: 'A2UI v1.0 updateDataModel payload (surfaceId, optional path, and value; validated at runtime).',
   },
   deleteSurface: schemaObject({
     surfaceId: shortSchema,

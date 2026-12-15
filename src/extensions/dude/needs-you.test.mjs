@@ -7472,7 +7472,20 @@ test('098 T001 NEEDS_YOU_PARAMETERS is deeply frozen with zero oneOf/anyOf/not c
       node.forEach((entry, idx) => assertFlatAndFrozen(entry, `${trail}[${idx}]`));
       return;
     }
-    for (const [key, val] of Object.entries(node)) {
+    const obj = /** @type {Record<string, unknown>} */ (node);
+    if (obj.additionalProperties === true) {
+      assert.equal(
+        Object.hasOwn(obj, 'properties'),
+        false,
+        `open schema must not combine additionalProperties: true with properties at ${trail}`,
+      );
+      assert.equal(
+        Object.hasOwn(obj, 'required'),
+        false,
+        `open schema must not combine additionalProperties: true with required at ${trail}`,
+      );
+    }
+    for (const [key, val] of Object.entries(obj)) {
       assert.notEqual(key, 'oneOf', `forbidden oneOf at ${trail}.${key}`);
       assert.notEqual(key, 'anyOf', `forbidden anyOf at ${trail}.${key}`);
       assert.notEqual(key, 'not', `forbidden not at ${trail}.${key}`);
@@ -7496,6 +7509,23 @@ test('098 T001 NEEDS_YOU_PARAMETERS is deeply frozen with zero oneOf/anyOf/not c
     Object.keys(req.properties.a2ui.properties).sort(),
     ['catalogId', 'components', 'dataModel', 'messages', 'surfaceId', 'version'],
   );
+  // Open A2UI object schemas stay unconstrained (no properties/required) so hosts never strip component/value keys.
+  for (const [label, openSchema] of /** @type {const} */ ([
+    ['a2ui.components.items', req.properties.a2ui.properties.components.items],
+    [
+      'a2ui.messages.items.updateComponents.components.items',
+      req.properties.a2ui.properties.messages.items.properties.updateComponents.properties.components.items,
+    ],
+    [
+      'a2ui.messages.items.updateDataModel',
+      req.properties.a2ui.properties.messages.items.properties.updateDataModel,
+    ],
+  ])) {
+    assert.equal(openSchema.type, 'object', `${label}: type`);
+    assert.equal(openSchema.additionalProperties, true, `${label}: additionalProperties`);
+    assert.equal(Object.hasOwn(openSchema, 'properties'), false, `${label}: no properties`);
+    assert.equal(Object.hasOwn(openSchema, 'required'), false, `${label}: no required`);
+  }
   const ack = NEEDS_YOU_PARAMETERS.properties.acknowledgment;
   assert.equal(ack.type, 'object');
   assert.equal(ack.properties.source.type, 'object');
@@ -7654,7 +7684,7 @@ test('098 T001 admits optional A2UI v1.0 surfaces on eligible classes and strict
       );
     }
 
-    // Malformed, cyclic, wrong-version, and unsafe-regex A2UI payloads are refused before admission.
+    // Malformed, cyclic, wrong-version, unsafe-regex, stripped-empty, display-only, and all-degraded A2UI payloads are refused before admission.
     for (const badEnvelope of [
       null,
       { version: '0.8', surfaceId: 's', components: [{ id: 'root', component: 'Column', children: [] }] },
@@ -7672,6 +7702,33 @@ test('098 T001 admits optional A2UI v1.0 surfaces on eligible classes and strict
         components: [
           { id: 'root', component: 'Column', children: ['tf'] },
           { id: 'tf', component: 'TextField', label: 'Tag', value: { path: '/t' }, checks: [{ call: 'regex', args: { pattern: '(a+)+' }, message: 'Bad' }] },
+        ],
+      },
+      // Exact stripped incident payload (host schema stripping left only id + component).
+      {
+        version: '1.0',
+        surfaceId: 's-stripped-incident',
+        components: [
+          { id: 'root', component: 'Column' },
+          { id: 'cp-baseline', component: 'ChoicePicker' },
+        ],
+      },
+      // Display-only surface with zero interactive controls or submit actions.
+      {
+        version: '1.0',
+        surfaceId: 's-display-only',
+        components: [
+          { id: 'root', component: 'Column', children: ['tx'] },
+          { id: 'tx', component: 'Text', text: 'Read-only notice.' },
+        ],
+      },
+      // All-degraded surface (external media only) with zero interactive controls.
+      {
+        version: '1.0',
+        surfaceId: 's-all-degraded',
+        components: [
+          { id: 'root', component: 'Column', children: ['img'] },
+          { id: 'img', component: 'Image', alt: 'External banner', url: 'https://example.invalid/x.png' },
         ],
       },
     ]) {
