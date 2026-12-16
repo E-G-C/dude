@@ -4800,9 +4800,19 @@ body,
   .dude-nw-dropzone-over { border-style: solid; border-color: var(--dude-accent-fg); background-color: var(--dude-bg-selected); }
   .dude-nw-list { list-style: none; margin: 0; padding: 0; min-width: 0; }
   .dude-nw-att-list { border: 1px solid var(--dude-border-default); border-radius: var(--dude-radius-md); background-color: var(--dude-bg-raised); }
-  .dude-nw-att-row, .dude-nw-picker-row { display: grid; align-items: center; gap: 4px 8px; min-height: 32px; border-bottom: 1px solid var(--dude-border-muted); min-width: 0; }
-  .dude-nw-att-row { grid-template-columns: 16px minmax(0, 1fr) auto auto; padding: 4px 6px 4px 10px; }
+  .dude-nw-att-row, .dude-nw-picker-row { display: grid; align-items: center; gap: 4px 8px; min-height: 36px; border-bottom: 1px solid var(--dude-border-muted); min-width: 0; }
+  .dude-nw-att-row { grid-template-columns: 44px minmax(0, 1fr) auto auto; grid-template-areas: "lead main meta acts"; gap: 4px 10px; padding: 4px 6px 4px 8px; }
   .dude-nw-att-row:last-child { border-bottom: 0; }
+  .dude-nw-att-image { min-height: 44px; }
+  .dude-nw-att-image[data-nw-annotatable] { cursor: pointer; user-select: none; }
+  .dude-nw-att-image[data-nw-annotatable]:hover { background-color: var(--dude-bg-hover); }
+  .dude-nw-att-lead { grid-area: lead; display: flex; align-items: center; justify-content: center; width: 44px; min-height: 20px; color: var(--dude-fg-muted); }
+  .dude-nw-att-thumb { display: block; width: 44px; height: 32px; flex: 0 0 auto; object-fit: contain; border: 1px solid var(--dude-border-control); border-radius: var(--dude-radius-sm); background-color: var(--dude-bg-sunken); }
+  .dude-nw-att-main { grid-area: main; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; }
+  .dude-nw-att-meta { grid-area: meta; }
+  .dude-nw-att-actions { grid-area: acts; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; min-width: 0; }
+  .dude-nw-save-ok { display: flex; align-items: flex-start; gap: 6px; color: var(--dude-fg-default); }
+  .dude-nw-save-ok > svg { margin-top: 2px; color: var(--dude-success-fg); }
   .dude-nw-att-meta, .dude-nw-picker-st, .dude-nw-checks { font-size: var(--dude-text-200); color: var(--dude-fg-muted); }
   .dude-nw-att-meta, .dude-nw-picker-st { white-space: nowrap; }
   .dude-nw-picker-list { border-top: 1px solid var(--dude-border-muted); max-height: 240px; overflow-y: auto; }
@@ -4828,17 +4838,38 @@ body,
     .dude-nw-gh-opt { grid-template-columns: 18px minmax(0, 1fr); }
     .dude-nw-gh-sel { grid-column: 2; justify-self: start; }
     .dude-nw-gh-bar-actions { margin-inline-start: 0; }
-  }
-  @container (max-width: 480px) {
-    .dude-nw-att-row { grid-template-columns: 16px minmax(0, 1fr) auto; }
-    .dude-nw-att-meta { grid-column: 2; white-space: normal; }
+    .dude-nw-att-row { grid-template-columns: 44px minmax(0, 1fr) auto; grid-template-areas: "lead main acts" "lead meta acts"; }
+    .dude-nw-att-meta { white-space: normal; }
   }
   @container (max-width: 400px) {
     .dude-nw-dropzone, .dude-nw-picker { padding: 8px; }
     .dude-nw-picker-row { grid-template-columns: 16px minmax(0, 1fr); }
     .dude-nw-picker-st { grid-column: 2; white-space: normal; }
   }
+  @container (max-width: 340px) {
+    .dude-nw-att-row { grid-template-columns: 44px minmax(0, 1fr); grid-template-areas: "lead main" "lead meta" "acts acts"; padding-inline-start: 6px; }
+    .dude-nw-att-actions { justify-content: flex-start; }
+  }
   @container (max-width: 260px) { .dude-nw-rm-label { display: none; } }
+
+  /* 9. Attachment Image Annotation Editor (Feature 114) */
+  .dude-review.dude-att-editor { overflow-x: hidden; overflow-y: auto; background-color: var(--dude-bg-nav); }
+  .dude-att-editor .dude-review-workspace { flex: 1 1 0; min-height: 260px; overflow: visible; }
+  .dude-att-editor .dude-canvas-band { flex: 1 1 0; min-height: 160px; }
+  .dude-review-frame img { display: block; max-width: 100%; height: auto; }
+  .dude-att-bar { flex-wrap: wrap; gap: 6px 10px; min-height: var(--d-hdr-h, 46px); padding: 6px 12px; }
+  .dude-att-id { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .dude-att-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: var(--dude-text-200); color: var(--dude-fg-muted); min-width: 0; }
+  .dude-att-acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 6px; margin-inline-start: auto; min-width: 0; max-width: 100%; }
+  .dude-att-overlay-msg { position: absolute; inset: 0; z-index: 2; display: flex; align-items: flex-start; justify-content: center; overflow: auto; padding: 16px; background-color: var(--dude-bg-sunken); border: 1px solid var(--dude-border-default); }
+  .dude-att-overlay-msg > * { margin: auto; min-width: 0; max-width: 100%; }
+  .dude-att-status { justify-content: space-between; gap: 2px 12px; min-height: 24px; height: auto; flex-wrap: wrap; }
+  .dude-att-geo { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+  .dude-att-geo legend { padding: 0; font-size: var(--dude-text-200); font-weight: var(--dude-font-weight-semibold); }
+  @container (max-width: 560px) {
+    .dude-att-bar { padding: 4px 8px; gap: 4px 6px; }
+    .dude-att-acts { margin-inline-start: 0; justify-content: flex-start; }
+  }
 }
 
 /* =====================================================================
@@ -5313,9 +5344,36 @@ body,
   border-color: var(--dude-border-control);
 }
 
+.dude-nw-att-btn,
 .dude-nw-att-rm {
   min-width: 24px;
   min-height: 24px;
+}
+
+/* Feature 114 Attachment Image Annotation Editor unlayered overrides */
+.dude-att-editor .dude-drawing-toolbar-horizontal {
+  max-width: calc(100% - 16px);
+  max-height: calc(100% - 16px);
+}
+
+.dude-att-editor .dude-drawing-tools-horizontal {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.dude-att-editor .dude-tool-button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px var(--dude-accent-fg);
+}
+
+@container (max-width: 420px) {
+  .dude-att-editor [data-slot="button"] {
+    max-width: 100%;
+    min-width: 0;
+    white-space: normal;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
 }
 
 .dude-nw-ext-link {
@@ -5329,6 +5387,7 @@ body,
 
 .dude-nw-gh-badge,
 .dude-nw [data-slot="badge"],
+.dude-att-editor [data-slot="badge"],
 .dude-pane-body [data-slot="badge"] {
   flex-shrink: 1;
   max-width: 100%;
@@ -5569,13 +5628,28 @@ body,
     outline-offset: -2px;
   }
 
-  /* Feature 099 Rich New Work forced-colors boundaries and selection cues */
+  /* Feature 099 Rich New Work & Feature 114 Attachment Image Annotation forced-colors boundaries */
   .dude-nw-seg,
   .dude-nw-dropzone,
   .dude-nw-att-list,
+  .dude-nw-att-thumb,
+  .dude-nw-att-annotated,
   .dude-nw-picker,
-  .dude-nw-gh-badge {
+  .dude-nw-gh-badge,
+  .dude-att-overlay-msg {
     border-color: CanvasText;
+  }
+
+  .dude-nw-att-image[data-nw-annotatable]:hover {
+    background-color: Canvas;
+  }
+
+  .dude-att-unsaved {
+    border: 2px double CanvasText;
+  }
+
+  .dude-att-editor .dude-tool-button[aria-pressed="true"] {
+    box-shadow: none;
   }
 
   .dude-nw-dropzone-over {

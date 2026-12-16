@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "submissionId": "75a128ff-1fff-4f81-99e7-f47e8a2baa3e",
+  "scope": {
+    "kind": "feature",
+    "ideaPath": ".dude/ideas/114-canvas-attachment-image-annotation.md",
+    "specPath": ".dude/specs/114-canvas-attachment-image-annotation/spec.md"
+  },
+  "preview": {
+    "artifact": {
+      "path": ".dude/specs/114-canvas-attachment-image-annotation/design/attachment-image-annotation.html",
+      "revision": "sha256:664cc19cf4dbe468355c9be47a2e2b3c41e5fc9b1429b64305a51e065cd24e41"
+    },
+    "assets": []
+  },
+  "requestRef": "design-114-phase1-preview-approval",
+  "requestRevision": "sha256:664cc19cf4dbe468355c9be47a2e2b3c41e5fc9b1429b64305a51e065cd24e41",
+  "state": {
+    "annotations": [],
+    "notes": "",
+    "tool": "select",
+    "selectedId": null,
+    "caret": null,
+    "view": null,
+    "palette": null
+  }
+}

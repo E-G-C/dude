@@ -100,6 +100,7 @@ const REVIEW_UI_FILES = Object.freeze([
   'capture.mjs',
   'engine.mjs',
   'geometry.mjs',
+  'image-editor.mjs',
   'inspector.mjs',
   'panel.mjs',
   'shapes.mjs',
@@ -565,7 +566,7 @@ test('T011 published Canvas runtime is byte-identical to source while frontend a
   }
   assert.equal(
     sha256(fs.readFileSync(path.join(repoRoot, 'src/extensions/dude/ui/assets/app.js'))),
-    'fb5c7958b88d42d6a216e75755b91e274278511758541c766dcfc217e957aa37',
+    '03d3708fd7f7b123fac9512e1e8062fc8c62590f273219e37b1eda128d689d5d',
   );
   assert.equal(has(repoRoot, '.github/extensions/dude/frontend'), false);
   assert.equal(has(repoRoot, '.github/extensions/dude/a2ui.test.mjs'), false);

@@ -25,6 +25,7 @@ import {
   listWorkspaceFiles,
   parseSingleIssueReference,
   precheckAttachmentUpload,
+  precheckImageReplaceContentType,
   readIssueComments,
   readOpenIssues,
 } from './lib/new-work-intake.mjs';
@@ -647,6 +648,339 @@ test('099 T002 createIntakeStagingStore enforces 10 MiB aggregate upload cap per
         { kind: 'upload', attachmentId: u3.attachmentId },
       ]),
       (err) => err instanceof NewWorkIntakeError && err.code === 'attachment_limit_exceeded' && err.status === 413,
+    );
+  } finally {
+    store.dispose();
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  }
+});
+
+test('114 T001 readImageUpload re-verifies regular single-link PNG/JPEG/WebP staged files and refuses text, unknown, invalid UUID, and tampered files without leaking tempPath', () => {
+  const sandbox = makeTempDir();
+  const root = path.join(sandbox, 'workspace');
+  fs.mkdirSync(root);
+  const store = createIntakeStagingStore({ root });
+  try {
+    const png = store.stageUpload({ rawFilename: 'shot.png', contentType: 'image/png', bytes: VALID_PNG });
+    const jpg = store.stageUpload({ rawFilename: 'photo.jpeg', contentType: 'image/jpeg', bytes: VALID_JPG });
+    const webp = store.stageUpload({ rawFilename: 'clip.webp', contentType: 'image/webp', bytes: VALID_WEBP });
+    const txt = store.stageUpload({ rawFilename: 'notes.txt', contentType: 'text/plain', bytes: Buffer.from('hello\n') });
+
+    // Reads PNG, JPEG, and WebP with exact bytes and zero tempPath exposure
+    const readPng = store.readImageUpload(png.attachmentId);
+    assert.deepEqual(Object.keys(readPng).sort(), ['attachmentId', 'buffer', 'bytes', 'mime', 'name', 'sha256']);
+    assert.equal(Object.hasOwn(readPng, 'tempPath'), false);
+    assert.equal(readPng.attachmentId, png.attachmentId);
+    assert.equal(readPng.name, 'shot.png');
+    assert.equal(readPng.mime, 'image/png');
+    assert.equal(readPng.bytes, VALID_PNG.length);
+    assert.equal(readPng.sha256, png.sha256);
+    assert.deepEqual(readPng.buffer, VALID_PNG);
+
+    const readJpg = store.readImageUpload(jpg.attachmentId);
+    assert.equal(readJpg.mime, 'image/jpeg');
+    assert.deepEqual(readJpg.buffer, VALID_JPG);
+
+    const readWebp = store.readImageUpload(webp.attachmentId);
+    assert.equal(readWebp.mime, 'image/webp');
+    assert.deepEqual(readWebp.buffer, VALID_WEBP);
+
+    // Invalid UUID -> 400, unknown UUID -> 404, text upload -> 415
+    for (const badId of ['', 'not-a-uuid', png.attachmentId.toUpperCase(), null, 123]) {
+      assert.throws(
+        () => store.readImageUpload(badId),
+        (err) => err instanceof NewWorkIntakeError && err.code === 'invalid_input' && err.status === 400,
+      );
+    }
+    assert.throws(
+      () => store.readImageUpload(randomUUID()),
+      (err) => err instanceof NewWorkIntakeError && err.code === 'unknown_attachment' && err.status === 404,
+    );
+    assert.throws(
+      () => store.readImageUpload(txt.attachmentId),
+      (err) => err instanceof NewWorkIntakeError && err.code === 'unsupported_type' && err.status === 415,
+    );
+
+    // Inspect temp paths via resolveSubmissionAttachments (test-only internal check)
+    const resolved = store.resolveSubmissionAttachments([
+      { kind: 'upload', attachmentId: png.attachmentId },
+      { kind: 'upload', attachmentId: jpg.attachmentId },
+      { kind: 'upload', attachmentId: webp.attachmentId },
+    ], { includeTempPaths: true, writeManifest: false });
+    const pngPath = /** @type {string} */ (resolved.uploads[0].tempPath);
+    const jpgPath = /** @type {string} */ (resolved.uploads[1].tempPath);
+    const webpPath = /** @type {string} */ (resolved.uploads[2].tempPath);
+    const tempDir = path.dirname(pngPath);
+
+    // Tampered bytes (same size -> sha256 mismatch) -> 422 attachment_invalid without leaking tempDir
+    const tamperedPng = Buffer.from(VALID_PNG);
+    tamperedPng[tamperedPng.length - 1] ^= 0xff;
+    fs.writeFileSync(pngPath, tamperedPng);
+    assert.throws(
+      () => store.readImageUpload(png.attachmentId),
+      (err) => err instanceof NewWorkIntakeError && err.code === 'attachment_invalid' && err.status === 422
+        && !err.message.includes(tempDir),
+    );
+
+    // Hard-linked temp file (nlink === 2) -> 422 attachment_invalid
+    fs.linkSync(jpgPath, path.join(tempDir, 'extra-link.jpg'));
+    assert.throws(
+      () => store.readImageUpload(jpg.attachmentId),
+      (err) => err instanceof NewWorkIntakeError && err.code === 'attachment_invalid' && err.status === 422
+        && !err.message.includes(tempDir),
+    );
+
+    // Symlinked temp file -> 422 attachment_invalid
+    const outsideWebp = writeFile(sandbox, 'outside.webp', VALID_WEBP);
+    fs.rmSync(webpPath);
+    fs.symlinkSync(outsideWebp, webpPath);
+    assert.throws(
+      () => store.readImageUpload(webp.attachmentId),
+      (err) => err instanceof NewWorkIntakeError && err.code === 'attachment_invalid' && err.status === 422
+        && !err.message.includes(tempDir),
+    );
+
+    // Deleted temp file -> 422 attachment_invalid
+    fs.rmSync(webpPath);
+    assert.throws(
+      () => store.readImageUpload(webp.attachmentId),
+      (err) => err instanceof NewWorkIntakeError && err.code === 'attachment_invalid' && err.status === 422,
+    );
+
+    // Disposed store -> 503 intake_unavailable
+    store.dispose();
+    assert.throws(
+      () => store.readImageUpload(png.attachmentId),
+      (err) => err instanceof NewWorkIntakeError && err.code === 'intake_unavailable' && err.status === 503,
+    );
+  } finally {
+    store.dispose();
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  }
+});
+
+test('114 T001 replaceImageUpload atomically swaps staged bytes under same attachmentId, normalizes extensions with collision suffixes, unlinks superseded files, enforces caps/signatures, and keeps prior state intact on any refusal', () => {
+  const sandbox = makeTempDir();
+  const root = path.join(sandbox, 'workspace');
+  fs.mkdirSync(root);
+
+  // Content-Type precheck helper
+  assert.deepEqual(precheckImageReplaceContentType('IMAGE/PNG; charset=binary'), {
+    mime: 'image/png',
+    ext: '.png',
+    maxBytes: ATTACHMENT_LIMITS.maxImageBytes,
+  });
+  assert.equal(precheckImageReplaceContentType('image/jpeg').ext, '.jpg');
+  assert.equal(precheckImageReplaceContentType('image/webp').ext, '.webp');
+  for (const badMime of [undefined, '', 'text/plain', 'application/json', 'image/svg+xml', 'image/gif', 'image/png\r\n']) {
+    assert.throws(
+      () => precheckImageReplaceContentType(badMime),
+      (err) => err instanceof NewWorkIntakeError && err.code === 'unsupported_type' && err.status === 415,
+      `rejects Content-Type ${JSON.stringify(badMime)}`,
+    );
+  }
+
+  // Tight cap store to verify net-delta byte accounting and in-place replacement when maxStagedFiles is full
+  const tight = createIntakeStagingStore({ root, maxStagedFiles: 2, maxStagedBytes: 200 });
+  try {
+    const imgA = tight.stageUpload({
+      rawFilename: 'alpha.png',
+      contentType: 'image/png',
+      bytes: Buffer.concat([VALID_PNG, Buffer.alloc(104, 0x11)]), // 120 B
+    });
+    const imgB = tight.stageUpload({
+      rawFilename: 'beta.jpg',
+      contentType: 'image/jpeg',
+      bytes: Buffer.concat([VALID_JPG, Buffer.alloc(54, 0x22)]), // 60 B -> total 180 B / 200 B
+    });
+
+    // Net-delta fits (180 - 120 + 140 = 200 <= 200) AND entries.size stays 2 (== maxStagedFiles)
+    const biggerA = Buffer.concat([VALID_PNG, Buffer.alloc(124, 0x33)]); // 140 B
+    const replacedA = tight.replaceImageUpload({
+      attachmentId: imgA.attachmentId,
+      contentType: 'image/png',
+      bytes: biggerA,
+    });
+    assert.equal(replacedA.attachmentId, imgA.attachmentId);
+    assert.equal(replacedA.bytes, 140);
+    assert.equal(Object.hasOwn(replacedA, 'tempPath'), false);
+
+    // Net-delta exceeds cap (200 - 140 + 141 = 201 > 200) -> 409 staging_limit_reached, prior file intact
+    const overCapA = Buffer.concat([VALID_PNG, Buffer.alloc(125, 0x44)]); // 141 B
+    assert.throws(
+      () => tight.replaceImageUpload({
+        attachmentId: imgA.attachmentId,
+        contentType: 'image/png',
+        bytes: overCapA,
+      }),
+      (err) => err instanceof NewWorkIntakeError && err.code === 'staging_limit_reached' && err.status === 409,
+    );
+    assert.deepEqual(tight.readImageUpload(imgA.attachmentId).buffer, biggerA);
+    assert.equal(tight.readImageUpload(imgB.attachmentId).bytes, 60);
+  } finally {
+    tight.dispose();
+  }
+
+  // Full replacement, extension normalization, collision suffixing, unlinking, manifest compatibility, and error preservation
+  const store = createIntakeStagingStore({ root });
+  try {
+    const png1 = store.stageUpload({ rawFilename: 'photo.png', contentType: 'image/png', bytes: VALID_PNG });
+    const jpg1 = store.stageUpload({ rawFilename: 'photo.jpg', contentType: 'image/jpeg', bytes: VALID_JPG });
+    const jpegKeep = store.stageUpload({ rawFilename: 'keep.jpeg', contentType: 'image/jpeg', bytes: VALID_JPG });
+    const longStem = `${'a'.repeat(76)}.jpg`; // exact 80 chars
+    const longImg = store.stageUpload({ rawFilename: longStem, contentType: 'image/jpeg', bytes: VALID_JPG });
+    const txt = store.stageUpload({ rawFilename: 'log.txt', contentType: 'text/plain', bytes: Buffer.from('abc\n') });
+
+    const beforeResolve = store.resolveSubmissionAttachments([
+      { kind: 'upload', attachmentId: png1.attachmentId },
+      { kind: 'upload', attachmentId: jpg1.attachmentId },
+    ], { includeTempPaths: true, writeManifest: false });
+    const oldPngPath = /** @type {string} */ (beforeResolve.uploads[0].tempPath);
+    const oldJpgPath = /** @type {string} */ (beforeResolve.uploads[1].tempPath);
+    const stagedDir = path.dirname(oldPngPath);
+    assert.equal(fs.existsSync(oldPngPath), true);
+    assert.equal(fs.existsSync(oldJpgPath), true);
+
+    // 1. Same-MIME PNG replacement keeps exact name (no self-collision), swaps file, unlinks old temp file
+    const editedPng = Buffer.concat([VALID_PNG, Buffer.from('redacted-layer-v2')]);
+    const rPng = store.replaceImageUpload({
+      attachmentId: png1.attachmentId,
+      contentType: 'image/png; charset=binary',
+      bytes: editedPng,
+    });
+    assert.equal(rPng.attachmentId, png1.attachmentId);
+    assert.equal(rPng.name, 'photo.png');
+    assert.equal(rPng.kind, 'image');
+    assert.equal(rPng.mime, 'image/png');
+    assert.equal(rPng.bytes, editedPng.length);
+    assert.notEqual(rPng.sha256, png1.sha256);
+    assert.equal(Object.hasOwn(rPng, 'tempPath'), false);
+    assert.equal(fs.existsSync(oldPngPath), false, 'superseded temp file unlinked on commit');
+    assert.deepEqual(store.readImageUpload(png1.attachmentId).buffer, editedPng);
+
+    // 2. Same-MIME .jpeg replacement preserves .jpeg extension
+    const editedJpeg = Buffer.concat([VALID_JPG, Buffer.from('jpeg-v2')]);
+    const rKeep = store.replaceImageUpload({
+      attachmentId: jpegKeep.attachmentId,
+      contentType: 'image/jpeg',
+      bytes: editedJpeg,
+    });
+    assert.equal(rKeep.name, 'keep.jpeg');
+    assert.equal(rKeep.mime, 'image/jpeg');
+
+    // 3. Format conversion photo.jpg -> image/png collides with existing photo.png -> deterministic photo-2.png
+    const convertedPng = Buffer.concat([VALID_PNG, Buffer.from('converted-from-jpg')]);
+    const rJpgToPng = store.replaceImageUpload({
+      attachmentId: jpg1.attachmentId,
+      contentType: 'image/png',
+      bytes: convertedPng,
+    });
+    assert.equal(rJpgToPng.attachmentId, jpg1.attachmentId);
+    assert.equal(rJpgToPng.name, 'photo-2.png');
+    assert.equal(rJpgToPng.mime, 'image/png');
+    assert.equal(fs.existsSync(oldJpgPath), false, 'superseded jpg temp file unlinked');
+
+    // 4. Third image with same stem converted to PNG gets deterministic photo-3.png
+    const webpPhoto = store.stageUpload({ rawFilename: 'photo.webp', contentType: 'image/webp', bytes: VALID_WEBP });
+    const rWebpToPng = store.replaceImageUpload({
+      attachmentId: webpPhoto.attachmentId,
+      contentType: 'image/png',
+      bytes: VALID_PNG,
+    });
+    assert.equal(rWebpToPng.name, 'photo-3.png');
+
+    // 5. Converting 80-char .jpg -> .webp truncates stem cleanly within 80-char limit, then -> .jpg works cleanly
+    const rLongWebp = store.replaceImageUpload({
+      attachmentId: longImg.attachmentId,
+      contentType: 'image/webp',
+      bytes: VALID_WEBP,
+    });
+    assert.equal(rLongWebp.name.endsWith('.webp'), true);
+    assert.ok(rLongWebp.name.length <= ATTACHMENT_LIMITS.maxFilenameLength);
+
+    // 6. Exact 4 MiB image succeeds; 4 MiB + 1 byte rejected with 413 file_too_large leaving prior bytes intact
+    const exactMaxPng = Buffer.concat([VALID_PNG, Buffer.alloc(ATTACHMENT_LIMITS.maxImageBytes - VALID_PNG.length, 0x55)]);
+    const rMax = store.replaceImageUpload({
+      attachmentId: png1.attachmentId,
+      contentType: 'image/png',
+      bytes: exactMaxPng,
+    });
+    assert.equal(rMax.bytes, ATTACHMENT_LIMITS.maxImageBytes);
+
+    const overMaxPng = Buffer.concat([VALID_PNG, Buffer.alloc(ATTACHMENT_LIMITS.maxImageBytes - VALID_PNG.length + 1, 0x66)]);
+    const filesBeforeRefusals = fs.readdirSync(stagedDir).sort();
+    assert.throws(
+      () => store.replaceImageUpload({ attachmentId: png1.attachmentId, contentType: 'image/png', bytes: overMaxPng }),
+      (err) => err instanceof NewWorkIntakeError && err.code === 'file_too_large' && err.status === 413,
+    );
+
+    // 7. Signature mismatch (forged SVG as PNG, PNG bytes as JPEG, empty buffer) -> 422 signature_mismatch
+    for (const [mime, bytes] of [
+      ['image/png', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>')],
+      ['image/jpeg', VALID_PNG],
+      ['image/webp', Buffer.from('<html></html>')],
+      ['image/png', Buffer.alloc(0)],
+    ]) {
+      assert.throws(
+        () => store.replaceImageUpload({ attachmentId: png1.attachmentId, contentType: mime, bytes }),
+        (err) => err instanceof NewWorkIntakeError && err.code === 'signature_mismatch' && err.status === 422,
+      );
+    }
+
+    // 8. Unsupported Content-Type, text attachment, unknown ID, malformed UUID -> 415/415/404/400
+    assert.throws(
+      () => store.replaceImageUpload({ attachmentId: png1.attachmentId, contentType: 'image/svg+xml', bytes: VALID_PNG }),
+      (err) => err instanceof NewWorkIntakeError && err.code === 'unsupported_type' && err.status === 415,
+    );
+    assert.throws(
+      () => store.replaceImageUpload({ attachmentId: txt.attachmentId, contentType: 'image/png', bytes: VALID_PNG }),
+      (err) => err instanceof NewWorkIntakeError && err.code === 'unsupported_type' && err.status === 415,
+    );
+    assert.throws(
+      () => store.replaceImageUpload({ attachmentId: randomUUID(), contentType: 'image/png', bytes: VALID_PNG }),
+      (err) => err instanceof NewWorkIntakeError && err.code === 'unknown_attachment' && err.status === 404,
+    );
+    assert.throws(
+      () => store.replaceImageUpload({ attachmentId: 'not-a-uuid', contentType: 'image/png', bytes: VALID_PNG }),
+      (err) => err instanceof NewWorkIntakeError && err.code === 'invalid_input' && err.status === 400,
+    );
+
+    // All refusals left prior staged bytes and temp directory entries 100% untouched
+    assert.deepEqual(fs.readdirSync(stagedDir).sort(), filesBeforeRefusals);
+    assert.equal(store.readImageUpload(png1.attachmentId).sha256, rMax.sha256);
+
+    // 9. Replace back to small PNG and verify publisher manifest compatibility with replaced entries
+    const finalPng = Buffer.concat([VALID_PNG, Buffer.from('final-annotated')]);
+    const rFinal = store.replaceImageUpload({
+      attachmentId: png1.attachmentId,
+      contentType: 'image/png',
+      bytes: finalPng,
+    });
+    const receiptId = randomUUID();
+    const submitted = store.resolveSubmissionAttachments([
+      { kind: 'upload', attachmentId: png1.attachmentId },
+      { kind: 'upload', attachmentId: jpg1.attachmentId },
+    ], { receiptId });
+    const manifestEntries = readStagedAttachmentManifest(/** @type {string} */ (submitted.manifestPath), { workspaceRoot: root });
+    assert.equal(manifestEntries.length, 2);
+    assert.equal(manifestEntries[0].name, 'photo.png');
+    assert.equal(manifestEntries[0].sha256, rFinal.sha256);
+    assert.deepEqual(manifestEntries[0].content, finalPng);
+    assert.equal(manifestEntries[1].name, 'photo-2.png');
+    assert.deepEqual(manifestEntries[1].content, convertedPng);
+
+    // 10. Temp write failure (e.g. removed tempDir) throws 503 intake_unavailable and keeps entry intact
+    fs.rmSync(stagedDir, { recursive: true, force: true });
+    assert.throws(
+      () => store.replaceImageUpload({ attachmentId: png1.attachmentId, contentType: 'image/png', bytes: VALID_PNG }),
+      (err) => err instanceof NewWorkIntakeError && err.code === 'intake_unavailable' && err.status === 503,
+    );
+
+    // 11. Disposed store -> 503 intake_unavailable
+    store.dispose();
+    assert.throws(
+      () => store.replaceImageUpload({ attachmentId: png1.attachmentId, contentType: 'image/png', bytes: VALID_PNG }),
+      (err) => err instanceof NewWorkIntakeError && err.code === 'intake_unavailable' && err.status === 503,
     );
   } finally {
     store.dispose();

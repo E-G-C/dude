@@ -883,6 +883,15 @@
     },
     "updated_at": "2026-12-15T23:16:52.767Z"
   },
+  ".dude/specs/114-canvas-attachment-image-annotation/tasks.md": {
+    "glyphs": {
+      "T001@1141a7c2": "x",
+      "T002@1142b8d4": "x",
+      "T003@1143c9e6": "x",
+      "T004@1144d1f8": "x"
+    },
+    "updated_at": "2026-12-16T22:52:24.590Z"
+  },
   ".dude/specs/114-canvas-inbox-request-titles/tasks.md": {
     "glyphs": {
       "T000@4c8a2f19": "x",

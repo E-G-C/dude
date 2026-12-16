@@ -74,6 +74,11 @@ const HOSTNAME_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0
 const BASE_MIME_RE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/;
 const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
 const HEX_COLOR_RE = /^[0-9a-fA-F]{6}$/;
+const CANONICAL_IMAGE_EXT_BY_MIME = Object.freeze({
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/webp': '.webp',
+});
 
 /**
  * Typed intake error carrying a closed error code, HTTP status, and optional
@@ -255,6 +260,30 @@ export function precheckAttachmentUpload(rawFilename, rawContentType) {
   }
 
   throw new NewWorkIntakeError('unsupported_type', 415, `Unsupported attachment extension '${ext}'.`);
+}
+
+/**
+ * Pre-validate `Content-Type` for in-place staged image replacement before
+ * streaming request bytes. Strictly allows `image/png`, `image/jpeg`, and
+ * `image/webp` (ignoring parameters, rejecting control characters).
+ * @param {unknown} rawContentType
+ * @returns {{ mime: string, ext: string, maxBytes: number }}
+ */
+export function precheckImageReplaceContentType(rawContentType) {
+  const baseMime = normalizeBaseMime(rawContentType);
+  if (!Object.hasOwn(CANONICAL_IMAGE_EXT_BY_MIME, baseMime)) {
+    const detail = baseMime ? ` '${baseMime}'` : '';
+    throw new NewWorkIntakeError(
+      'unsupported_type',
+      415,
+      `Unsupported Content-Type${detail} for image replacement. Allowed types: image/png, image/jpeg, image/webp.`,
+    );
+  }
+  return {
+    mime: baseMime,
+    ext: /** @type {Record<string, string>} */ (CANONICAL_IMAGE_EXT_BY_MIME)[baseMime],
+    maxBytes: ATTACHMENT_LIMITS.maxImageBytes,
+  };
 }
 
 /* -------------------------------------------------------------------------
@@ -1285,6 +1314,7 @@ function reverifyStagedUpload(tempDir, workspaceRoot, entry) {
   if (verified.kind !== entry.kind || verified.mime !== entry.mime || verified.sha256 !== entry.sha256) {
     fail(`Staged attachment '${entry.name}' failed digest or type verification.`);
   }
+  return diskBytes;
 }
 
 /**
@@ -1507,6 +1537,152 @@ export function createIntakeStagingStore({
   }
 
   /**
+   * Re-verify and read the raw bytes of one staged image upload from disk.
+   * Never exposes `tempPath`.
+   * @param {unknown} attachmentId
+   * @returns {{ attachmentId: string, name: string, mime: string, bytes: number, sha256: string, buffer: Buffer }}
+   */
+  function readImageUpload(attachmentId) {
+    ensureOpen();
+    if (typeof attachmentId !== 'string' || !UUID_V4_RE.test(attachmentId)) {
+      throw new NewWorkIntakeError('invalid_input', 400, 'attachmentId must be a valid UUID.');
+    }
+    const entry = entries.get(attachmentId);
+    if (!entry) {
+      throw new NewWorkIntakeError('unknown_attachment', 404, 'Staged attachment was not found.');
+    }
+    if (entry.kind !== 'image') {
+      throw new NewWorkIntakeError('unsupported_type', 415, 'Only staged image attachments can be read or annotated.');
+    }
+    if (tempDir === null) {
+      throw new NewWorkIntakeError('attachment_invalid', 422, `Staged attachment '${entry.name}' is no longer available.`);
+    }
+    const buffer = reverifyStagedUpload(tempDir, workspaceRoot, entry);
+    return {
+      attachmentId: entry.id,
+      name: entry.name,
+      mime: entry.mime,
+      bytes: entry.bytes,
+      sha256: entry.sha256,
+      buffer,
+    };
+  }
+
+  /**
+   * Atomically replace one existing staged image upload in place under the same
+   * `attachmentId`, writing the new temp file before swapping the entry and
+   * unlinking the superseded file. Leaves the prior entry and file untouched on
+   * any refusal, and never returns `tempPath`.
+   * @param {{ attachmentId: unknown, contentType: unknown, bytes: Buffer | Uint8Array }} input
+   * @returns {PublicStagedUpload}
+   */
+  function replaceImageUpload(input) {
+    ensureOpen();
+    if (!input || typeof input !== 'object') {
+      throw new NewWorkIntakeError('invalid_input', 400, 'Image replacement input must be an object.');
+    }
+    const { attachmentId, contentType, bytes } = input;
+    if (typeof attachmentId !== 'string' || !UUID_V4_RE.test(attachmentId)) {
+      throw new NewWorkIntakeError('invalid_input', 400, 'attachmentId must be a valid UUID.');
+    }
+    const existing = entries.get(attachmentId);
+    if (!existing) {
+      throw new NewWorkIntakeError('unknown_attachment', 404, 'Staged attachment was not found.');
+    }
+    if (existing.kind !== 'image') {
+      throw new NewWorkIntakeError('unsupported_type', 415, 'Only staged image attachments can be replaced.');
+    }
+    const { mime: normalizedMime, ext: canonicalExt } = precheckImageReplaceContentType(contentType);
+
+    const existingDot = existing.name.lastIndexOf('.');
+    const existingStem = existingDot > 0 ? existing.name.slice(0, existingDot) : existing.name;
+    const existingExt = existingDot > 0 ? existing.name.slice(existingDot).toLowerCase() : '';
+    const existingRule = Object.hasOwn(ALLOWED_IMAGE_SIGNATURES, existingExt)
+      ? ALLOWED_IMAGE_SIGNATURES[existingExt]
+      : null;
+    const targetExt = existingRule && existingRule.mime === normalizedMime ? existingExt : canonicalExt;
+
+    /** @type {string[]} */
+    const otherNames = [];
+    for (const [id, entry] of entries) {
+      if (id !== attachmentId) otherNames.push(entry.name);
+    }
+
+    /** @type {string} */
+    let nextName;
+    /** @type {ReturnType<typeof validateAttachmentBytes>} */
+    let validated;
+    try {
+      nextName = sanitizeAttachmentFilename(`${existingStem}${targetExt}`, otherNames);
+      validated = validateAttachmentBytes({
+        filename: nextName,
+        mime: normalizedMime,
+        bytes,
+      });
+    } catch (error) {
+      if (error instanceof AttachmentValidationError) throw mapAttachmentError(error);
+      throw new NewWorkIntakeError('invalid_input', 400, 'Attachment validation failed.');
+    }
+
+    const nextStagedBytes = Math.max(0, stagedBytes - existing.bytes) + validated.bytes;
+    if (nextStagedBytes > maxStagedBytes) {
+      throw new NewWorkIntakeError(
+        'staging_limit_reached',
+        409,
+        'Session attachment staging limit reached. Remove an attachment before replacing this image.',
+      );
+    }
+
+    const dir = ensureTempDir();
+    const nextTempPath = path.join(dir, `${attachmentId}-${randomUUID()}${validated.ext}`);
+    const buffer = Buffer.isBuffer(bytes)
+      ? bytes
+      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+    try {
+      fs.writeFileSync(nextTempPath, buffer, { flag: 'wx', mode: 0o600 });
+    } catch (error) {
+      if (/** @type {{ code?: string } | null} */ (error)?.code !== 'EEXIST') {
+        try {
+          fs.rmSync(nextTempPath, { force: true });
+        } catch {
+          // Best-effort cleanup of any partial file.
+        }
+      }
+      throw new NewWorkIntakeError('intake_unavailable', 503, 'Could not replace staged attachment.');
+    }
+
+    const previousTempPath = existing.tempPath;
+    entries.set(attachmentId, {
+      id: attachmentId,
+      name: nextName,
+      kind: 'image',
+      mime: validated.mime,
+      bytes: validated.bytes,
+      sha256: validated.sha256,
+      tempPath: nextTempPath,
+    });
+    stagedBytes = nextStagedBytes;
+
+    if (previousTempPath !== nextTempPath) {
+      try {
+        fs.rmSync(previousTempPath, { force: true });
+      } catch {
+        // Best-effort unlink; dispose() cleans the entire directory.
+      }
+    }
+
+    return {
+      attachmentId,
+      name: nextName,
+      kind: 'image',
+      mime: validated.mime,
+      bytes: validated.bytes,
+      sha256: validated.sha256,
+    };
+  }
+
+  /**
    * Remove one staged upload from the store and unlink its temp file.
    * @param {unknown} attachmentId
    * @returns {{ removed: true, attachmentId: string }}
@@ -1638,6 +1814,8 @@ export function createIntakeStagingStore({
 
   return {
     stageUpload,
+    readImageUpload,
+    replaceImageUpload,
     removeUpload,
     resolveSubmissionAttachments,
     dispose,

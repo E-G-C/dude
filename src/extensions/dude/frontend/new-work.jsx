@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, Check, CircleDot, FileText, MessageSquare, PanelRight, Plus, RefreshCw, Save, User, X,
+  AlertTriangle, Check, CircleDot, FileText, MessageSquare, PanelRight, Pencil, Plus, RefreshCw, Save, User, X,
 } from 'lucide-react';
 import { Badge } from './components/ui/badge.jsx';
 import { Button } from './components/ui/button.jsx';
@@ -18,7 +18,7 @@ import { Ico, plural, When } from './diagrams.jsx';
 import { authorityKey, LIFECYCLE_REASONS, lifecycleBlocker } from './use-canvas-data.js';
 
 const MAX_ATT = 5, MAX_UP = 10 * 1024 * 1024, ATT_DIR = '.dude/attachments/<NNN>-<slug>/';
-const EMPTY_SCOPE = { text: '', att: [], err: [], pick: false, pq: '', up: false, attempt: null };
+const EMPTY_SCOPE = { text: '', att: [], err: [], pick: false, pq: '', up: false, attempt: null, savedNotice: '' };
 const attPath = f => (f ? `.dude/attachments/${f}/` : ATT_DIR);
 
 export const DEFAULT_NEW_WORK_DRAFT = Object.freeze({
@@ -34,7 +34,7 @@ const REF_HINT = 'Use #123, owner/repo#123, or https://github.com/owner/repo/iss
 const STANDALONE_NOTE = <><b>Submit to Dude</b> triages now (session-temp uploads delete on session end). <b>Save for later</b> captures an idea (uploads in <code>{ATT_DIR}</code>).</>;
 const FLAG_NOTE = folder => <>Routes via <code>@dude flag</code> (no file writes). Uploads: <code>{attPath(folder)}</code>.</>;
 
-const fmtBytes = n => (n < 1024 ? `${n || 0} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1048576).toFixed(1)} MiB`);
+export const fmtBytes = n => (n < 1024 ? `${n || 0} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1048576).toFixed(1)} MiB`);
 const ghUrl = (o, r, n) => (/^[a-z\d][\w.-]{0,99}$/i.test(o) && /^[\w.-]{1,100}$/.test(r) && r !== '.' && r !== '..' && n > 0
   ? `https://github.com/${o}/${r}/issues/${n}` : null);
 
@@ -108,7 +108,7 @@ function hasUnconfirmed(data, draft) {
 
 async function uploadFiles(st, locked, data, onPatch, list) {
   if (locked || st.up || st.attempt?.status === 'sending' || !list?.length) return;
-  onPatch(p => ({ ...p, up: true, err: [] }));
+  onPatch(p => ({ ...p, up: true, err: [], savedNotice: '' }));
   let cnt = st.att.length, bytes = st.att.reduce((s, a) => s + (a.bytes || 0), 0);
   const added = [], err = [];
   for (const f of list) {
@@ -119,7 +119,7 @@ async function uploadFiles(st, locked, data, onPatch, list) {
     if (r.aborted) break;
     if (r.ok && r.body?.attachmentId) {
       const b = r.body;
-      added.push({ id: b.attachmentId, kind: 'upload', name: b.name, fk: b.kind, bytes: b.bytes });
+      added.push({ id: b.attachmentId, kind: 'upload', name: b.name, fk: b.kind, bytes: b.bytes, rev: 0 });
       cnt += 1; bytes += b.bytes || 0;
     } else err.push([name, r.body?.message || 'Not attached.']);
   }
@@ -147,7 +147,7 @@ const ActBtn = ({ why, whyId, I, ico, children, ...p }) => (
   </Button>
 );
 
-function Attachments({ scope, st, locked, capStore, data, onPatch }) {
+function Attachments({ scope, st, locked, capStore, data, onPatch, onAnnotate }) {
   const id = useId(), fileRef = useRef(null), [over, setOver] = useState(false);
   const [pk, setPk] = useState({ load: false, files: [], trunc: false, err: null });
   const n = st.att.length, full = n >= MAX_ATT, drag = e => { e.preventDefault(); setOver(true); };
@@ -170,13 +170,15 @@ function Attachments({ scope, st, locked, capStore, data, onPatch }) {
   }, [st.pick, st.pq, locked, data.readNewWorkFiles]);
 
   const addRepo = path => onPatch(p => (p.att.length >= MAX_ATT || p.att.some(a => a.path === path)
-    ? p : { ...p, att: [...p.att, { id: `repo:${path}`, kind: 'repo_path', path, name: path }] }));
+    ? p : { ...p, savedNotice: '', att: [...p.att, { id: `repo:${path}`, kind: 'repo_path', path, name: path }] }));
 
   const rm = async item => {
     if (locked) return;
     if (item.kind === 'upload') await data.removeNewWorkAttachment(item.id);
-    onPatch(p => ({ ...p, att: p.att.filter(e => e.id !== item.id) }));
+    onPatch(p => ({ ...p, savedNotice: '', att: p.att.filter(e => e.id !== item.id) }));
   };
+
+  const anyImage = st.att.some(a => a.kind === 'upload' && a.fk === 'image');
 
   return <div className="flex flex-col gap-2 min-w-0" role="group" aria-labelledby={`${id}-h`}>
     <div className="flex flex-wrap items-center gap-2">
@@ -234,15 +236,47 @@ function Attachments({ scope, st, locked, capStore, data, onPatch }) {
       </Notice>}
     </>}
     {n > 0 ? <ul className="dude-nw-list dude-nw-att-list" aria-label={`Attached, ${n} of ${MAX_ATT}`}>
-      {st.att.map(item => <li key={item.id} className="dude-nw-att-row" data-nw-attachment={item.name}>
-        <FileText className="size-4 text-muted-foreground" aria-hidden="true" />
-        <span className={cn('min-w-0 break-words', item.kind === 'repo_path' && 'dude-code')}>{item.name}</span>
-        <span className="dude-nw-att-meta">{item.kind === 'repo_path' ? 'Repo path · not copied' : `${fmtBytes(item.bytes)} · ${item.fk === 'image' ? 'Image' : 'Text'}`}</span>
-        {!locked && <Button variant="ghost" size="xs" className="dude-nw-att-rm" aria-label={`Remove ${item.name}`} onClick={() => rm(item)}>
-          <X data-icon="inline-start" aria-hidden="true" /><span className="dude-nw-rm-label">Remove</span>
-        </Button>}
-      </li>)}
+      {st.att.map(item => {
+        const isImg = item.kind === 'upload' && item.fk === 'image';
+        const canAnnotate = isImg && !locked && Boolean(onAnnotate);
+        const annotated = isImg && (item.rev || 0) > 0;
+        return <li key={item.id}
+          className={cn('dude-nw-att-row', isImg && 'dude-nw-att-image')}
+          data-nw-attachment={item.name}
+          data-nw-annotatable={canAnnotate ? scope : undefined}
+          onDoubleClick={canAnnotate ? event => {
+            if (event.target?.closest?.('button')) return;
+            onAnnotate(scope, item);
+          } : undefined}>
+          <span className="dude-nw-att-lead">
+            {isImg
+              ? <img className="dude-nw-att-thumb" src={data.attachmentContentUrl(item.id, item.rev || 0)} alt="" width={44} height={32} draggable={false} />
+              : <FileText className="size-4 text-muted-foreground" aria-hidden="true" />}
+          </span>
+          <span className="dude-nw-att-main">
+            <span className={cn('min-w-0 break-words', item.kind === 'repo_path' && 'dude-code')}>{item.name}</span>
+            {annotated && <Badge variant="secondary" className="dude-nw-att-annotated" data-nw-annotated="">
+              <Check aria-hidden="true" />Annotated
+            </Badge>}
+          </span>
+          <span className="dude-nw-att-meta">{item.kind === 'repo_path' ? 'Repo path · not copied' : `${fmtBytes(item.bytes)} · ${isImg ? 'Image' : 'Text'}`}</span>
+          {!locked && <span className="dude-nw-att-actions">
+            {canAnnotate && <Button variant="outline" size="xs" className="dude-nw-att-btn"
+              data-nw-annotate={item.id} aria-label={`Annotate ${item.name}`}
+              onClick={() => onAnnotate(scope, item)}>
+              <Pencil data-icon="inline-start" aria-hidden="true" /><span className="dude-nw-rm-label">Annotate</span>
+            </Button>}
+            <Button variant="ghost" size="xs" className="dude-nw-att-rm" aria-label={`Remove ${item.name}`} onClick={() => rm(item)}>
+              <X data-icon="inline-start" aria-hidden="true" /><span className="dude-nw-rm-label">Remove</span>
+            </Button>
+          </span>}
+        </li>;
+      })}
     </ul> : <Eye>No attachments.</Eye>}
+    {!locked && anyImage && <Eye>Double-click a screenshot, or choose Annotate, to mark it up or redact it before you send.</Eye>}
+    {st.savedNotice && <p className="dude-eyebrow dude-nw-save-ok" role="status" data-nw-annotation-saved="">
+      <Check className="size-3.5 shrink-0" aria-hidden="true" /><span>{st.savedNotice}</span>
+    </p>}
   </div>;
 }
 
@@ -312,7 +346,7 @@ function ModeFooter({ whyId, done, why, blocker, actions, attempt, data, rows, r
   </>;
 }
 
-export function NewWork({ draft, onChange, rows, data, docked, onAccounts, onInbox, onCancel, onOpenContext, onOpenItem }) {
+export function NewWork({ draft, onChange, rows, data, docked, onAccounts, onInbox, onCancel, onOpenContext, onOpenItem, onAnnotate }) {
   const ids = useId(), dlgRef = useRef(null), listRef = useRef(null), seqRef = useRef(draft.github.seq || 0);
   const ghCtrl = useRef(null), cmCtrl = useRef(null);
   const [shipDlg, setShipDlg] = useState(false), [txErr, setTxErr] = useState('');
@@ -455,18 +489,23 @@ export function NewWork({ draft, onChange, rows, data, docked, onAccounts, onInb
       <Field invalid={Boolean(err)}>
         <FieldLabel htmlFor={tid} className="dude-subheading">{label}</FieldLabel>
         <Textarea id={tid} rows={rowN} value={draft[k].text} readOnly={done} aria-invalid={err ? 'true' : undefined}
-          placeholder={ph} onChange={e => { setTxErr(''); patch(k, p => ({ ...p, text: e.target.value, attempt: clearRef(p.attempt) })); }} />
+          placeholder={ph} onChange={e => { setTxErr(''); patch(k, p => ({ ...p, text: e.target.value, savedNotice: '', attempt: clearRef(p.attempt) })); }} />
         <FieldDescription>{hint}</FieldDescription>
         {err && <FieldError>{err}</FieldError>}
       </Field>
-      <Attachments scope={k} st={draft[k]} locked={done} data={data} capStore={capStore} onPatch={u => patch(k, u)} />
+      <Attachments scope={k} st={draft[k]} locked={done} data={data} capStore={capStore} onPatch={u => patch(k, u)} onAnnotate={onAnnotate} />
       <ModeFooter {...ftr} whyId={`${tid}w`} done={done} why={why} attempt={draft[k].attempt} resetLabel={resetLabel}
         onReset={() => reset(k)} payload={payloadFor(k)} actions={actions} />
     </>;
   };
 
   return <div className="dude-nw" data-new-work="" data-new-work-mode={draft.mode}>
-    <Tabs value={draft.mode} onValueChange={v => { if (v) { setTxErr(''); onChange(p => ({ ...p, mode: v })); } }}>
+    <Tabs value={draft.mode} onValueChange={v => {
+      if (v) {
+        setTxErr('');
+        onChange(p => ({ ...p, mode: v, describe: { ...p.describe, savedNotice: '' }, problem: { ...p.problem, savedNotice: '' } }));
+      }
+    }}>
       <TabsList variant="segmented" aria-label="New work type" className="dude-nw-seg">
         <TabsTrigger value="describe"><Ico n="defined" data-icon="inline-start" />Describe work</TabsTrigger>
         <TabsTrigger value="github"><CircleDot data-icon="inline-start" aria-hidden="true" />GitHub issue</TabsTrigger>
@@ -664,11 +703,13 @@ export function NewWorkContext({ draft, rows, data, onAccounts }) {
       </Pane>
     </>;
   }
+  const annotateNote = <>Double-click a screenshot or choose <b>Annotate</b> to mark up or redact it before sending. Saving replaces the staged image in place. Text files and repo paths aren&apos;t annotated.</>;
   if (draft.mode === 'problem') {
     const t = targetsFor(rows), chosen = t.find(x => x.value === draft.problem.targetKey) || t[0], flag = Boolean(chosen.target);
     return <>
       {[['Standalone problem', STANDALONE_NOTE],
         [<>Existing work item (<code>@dude flag</code>)</>, FLAG_NOTE('')],
+        ['Annotate screenshots', annotateNote],
         ['Plain words', 'Plain words are enough; no need to classify.'],
       ].map(([h, b], i) => <Pane key={i} h={h}><Eye>{b}</Eye></Pane>)}
       <Pane h="Current choice">
@@ -684,6 +725,7 @@ export function NewWorkContext({ draft, rows, data, onAccounts }) {
     ['Actions', <><b>Brainstorm with Dude</b> continues in chat; <b>Save for later</b> keeps it under Captured.</>],
     ['Cancel', 'Your draft stays here.'],
     ['Attachments', <>Uploads commit to <code>{ATT_DIR}</code>; repo files are not copied.</>],
+    ['Annotate screenshots', annotateNote],
     ['After you send', 'Saved appears only after Dude confirms it and Canvas reads it back.'],
   ].map(([h, b], i) => <Pane key={i} h={h}><Eye>{b}</Eye></Pane>);
 }

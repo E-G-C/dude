@@ -41,7 +41,7 @@ const AGENT_MODEL_CONFIG_DESTINATION = '.github/skills/dude-engine/config/agent-
 const DUDE_EXTENSION_DEPLOY_ROOT = '.github/extensions/dude';
 const DUDE_REVIEW_RUNTIME_FILES = new Set([
   'engine.mjs', 'geometry.mjs', 'shapes.mjs', 'inspector.mjs', 'panel.mjs',
-  'capture.mjs', 'bridge.mjs', 'styles.css', 'NOTICE.txt',
+  'capture.mjs', 'bridge.mjs', 'image-editor.mjs', 'styles.css', 'NOTICE.txt',
 ]);
 const DUDE_REVIEW_LIBRARY_FILES = new Set(['browser.mjs', 'data.mjs', 'png.mjs']);
 

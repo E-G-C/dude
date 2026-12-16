@@ -110,6 +110,7 @@ const REVIEW_UI_FILES = Object.freeze([
   'capture.mjs',
   'engine.mjs',
   'geometry.mjs',
+  'image-editor.mjs',
   'inspector.mjs',
   'panel.mjs',
   'shapes.mjs',
@@ -1661,7 +1662,7 @@ test('buildRelease is byte-stable across repeated valid disposable outputs', () 
         .map((relPath) => path.posix.basename(relPath))
         .sort(),
       [...REVIEW_UI_FILES],
-      'release planning carries exactly the nine adopted Review static files',
+      'release planning carries exactly the allowlisted Review static files',
     );
     assert.deepEqual(
       extensionSources

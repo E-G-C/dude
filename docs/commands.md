@@ -1252,6 +1252,28 @@ flagged items and ledger refreshes commit uploads via `commit-attachments.mjs`.
 Uploads attached to a standalone direct fix that creates no ledger remain in
 session-temporary storage and are deleted when the session ends.
 
+Uploaded and clipboard-pasted PNG, JPEG, and WebP images in `Describe work` and
+`Report a problem` show a `44x32` inline thumbnail and an `Annotate` button
+beside `Remove`. Double-click the image row or thumbnail, or activate
+`Annotate`, to open the attachment image editor while keeping your unsent draft
+and other attachments in place. Text uploads and workspace `repo_path`
+references stay read-only and untouched on disk.
+
+The image editor provides eight tools (`Select`, `Redact`, `Comment`, `Box`,
+`Circle`, `Arrow`, `Line`, and `Highlight`), 60-step `Undo` and `Redo`, and a
+keyboard-accessible `Comments and geometry` drawer. `Redact` draws an
+unnumbered, comment-free opaque `#14161a` rectangle that overwrites the pixels
+underneath on export. Choosing `Save annotated image` flattens the image at full
+resolution, appends a numbered comment legend below the screenshot only when at
+least one annotation contains comment text (keeping the original dimensions
+otherwise), and replaces the staged upload in place within the `4 MiB`
+per-image and `10 MiB` per-draft upload limits. Closing with unsaved edits
+prompts before discarding and leaves the prior staged file unchanged. If a save
+fails, the editor stays open with your working annotations and the prior staged
+file intact. Attachment editing operates only on session-staged `New work`
+uploads and stays separate from canonical `Review`, with no `Approve` controls,
+`Send annotations` flow, or sealed review history.
+
 `Cancel` returns to the prior view. Both switching modes inside `New work` and
 choosing `Cancel` keep unsent drafts and valid attachments in this tab until
 you reload. `Saved` appears only after Dude acknowledges the capture and Canvas
