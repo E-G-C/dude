@@ -1205,12 +1205,59 @@ busy session. Disabled buttons stay focusable with their reason attached.
 
 #### Capturing new work (`New work`)
 
-`New work` sends your exact text unchanged to Dude without asking for
-classification. `Submit` continues with Dude in chat; `Save` keeps the work
-item for later; `Cancel` returns to the prior view and keeps the unsent draft
-in this tab until you reload. `Saved` appears only after Dude acknowledges the
-capture and Canvas reads back the canonical `.dude/ideas/<nnn>-<slug>.md` file.
-If delivery is uncertain, Canvas keeps your draft and sends nothing again.
+`New work` has three intake modes with neutral capture wording and no
+classification or internal blocker-code prompts (`work_intent`, `work_domain`,
+`spec-gap`, `plan-gap`, `contract-mismatch`, `test-failure`, or
+`external-dependency`). Each mode pairs with a contextual right pane (`About
+New work`, `Issue preview`, or `Problem routing`), docked at `1080 px` and
+wider or opened through the context drawer below `1080 px`:
+
+- **`Describe work`:** sends your exact text unchanged to Dude. `Brainstorm
+  with Dude` continues in chat; `Save for later` keeps the item under
+  `Captured`.
+- **`GitHub issue`:** reads open issues for the workspace's `github.com`
+  `origin` remote directly from `api.github.com` when you open the tab or
+  choose `Refresh`, with no background polling or disk cache. Pull requests are
+  excluded. Filter by `#number`, title, label, or author, and inspect the
+  selected issue's metadata, formatted Markdown description, and latest
+  comments in `Issue preview` (rendered offline so inline links, images, and
+  raw HTML stay plain text with zero remote fetches, alongside the single
+  verified GitHub link). Hand off one issue with `Brainstorm this issue`,
+  `Fix / Ship issue` (after confirming in a modal dialog), or `Save for later`.
+  When live browsing is unavailable (a private repository while signed
+  out, a rate limit, rejected access, an unreachable network, a non-`github.com`
+  remote, or no Git remote), Canvas shows a read-only explanation, links to
+  `Settings > Accounts` when sign-in can help, and accepts one manual issue
+  reference (`#123`, `owner/repo#123`, or an issue URL). Multi-issue input and
+  pull-request URLs are refused before handoff.
+- **`Report a problem`:** chooses between `Standalone problem (not in GitHub)`
+  and an existing workspace work item. Standalone reports include `Submit to
+  Dude` for normal intake and `Save for later` to capture a ledger without
+  starting work. Selecting an existing work item switches to `Flag problem`
+  (`@dude flag`) for diagnosis and routing only, with no writes to `spec.md`,
+  `plan.md`, `tasks.md`, or user-controlled idea sections.
+
+`Describe work` and `Report a problem` accept up to `5` optional context
+attachments per submission (`10 MiB` uploaded total), mixing validated
+workspace repo-relative file paths (referenced in place with zero copying and
+no symbolic links) and uploaded files: notes, Markdown, code, and logs (`<= 256
+KiB`, strict UTF-8 with no NUL bytes) plus PNG, JPEG, and WebP screenshots
+(`<= 4 MiB`, verified by magic bytes; clipboard screenshots can also be pasted
+directly with `Cmd/Ctrl+V` into `Describe work` and `Report a problem`).
+Invalid uploads or paths display an inline error without clearing your draft or
+valid attachments. Captured ledgers
+keep `.dude/ideas/` flat and persist uploads atomically into git-tracked
+`.dude/attachments/<NNN>-<slug>/` via `publish-first-capture.mjs --attachments`;
+flagged items and ledger refreshes commit uploads via `commit-attachments.mjs`.
+Uploads attached to a standalone direct fix that creates no ledger remain in
+session-temporary storage and are deleted when the session ends.
+
+`Cancel` returns to the prior view. Both switching modes inside `New work` and
+choosing `Cancel` keep unsent drafts and valid attachments in this tab until
+you reload. `Saved` appears only after Dude acknowledges the capture and Canvas
+reads back the canonical `.dude/ideas/<NNN>-<slug>.md` file. Send blockers
+follow the five-step order above; if delivery is uncertain, Canvas keeps your
+draft and sends nothing again.
 
 #### Inbox
 
@@ -1367,8 +1414,13 @@ settled" means its fonts, images, animations, or layout are still changing, so
 wait for them. "The mock did not answer in time" means the frame missed a
 bounded query; keep it visible on screen, then try again. "The mock kept
 changing while its view was read" means the view moved mid-read, so try again.
-Your markup is retained in every case, and capture reports the same readiness
-wording when the fresh rendering has not settled.
+When an offline mock carries its own meta Content-Security-Policy, Review
+amends only the served policy to allow its exact local bridge scripts while
+leaving the mock source and other restrictions intact. A genuine readiness
+error on opening or before a send is shown as a Review-not-ready notice rather
+than a failed annotation send. Your markup is retained in every case, and
+capture reports the same readiness wording when the fresh rendering has not
+settled.
 
 Capture owns the browser it launches and that browser's temporary profile, and
 it attempts to remove both before returning. It inventories helpers before the
@@ -1405,9 +1457,9 @@ That Windows path was not exercised in the documented Darwin acceptance.
 density, text size, fonts, and GitHub app theme following (see
 [Settings: Appearance](#settings-appearance)); `Packs` manages the current
 workspace's optional packs, artifact imports, and saved sources; `Accounts`
-manages this session's optional GitHub sign-in for pack reads (see
-[Settings: pack sources](#settings-pack-sources)); and `About` identifies the
-installation and checks for Dude updates (see
+manages this session's optional GitHub sign-in for open-issue browsing and pack
+reads (see [Settings: pack sources](#settings-pack-sources)); and `About`
+identifies the installation and checks for Dude updates (see
 [Settings: About](#settings-about)). Switching among Settings sections keeps
 the Packs view, use case, source, page, selection, and open details. Entering
 or leaving Settings keeps the selected work item, task inspection, unsent Inbox
@@ -1837,35 +1889,46 @@ password. A few seconds after you approve, Accounts updates on its own and names
 the signed-in account: `Signed in as @<login>`. Cancel ends a sign-in that has
 not finished.
 
-Dude requests no scopes, so the sign-in gives it read-only access to public
-information. A private repository, or a source you can reach only through Git's
-sign-in or proxy configuration, still fails as unreachable. Canvas sends the
-access only with its requests to GitHub's API, `api.github.com`, for Reload
-packs, Add source, and install and refresh previews and applies. File downloads
-from `raw.githubusercontent.com` stay anonymous. Compose commands in chat or on
-the command line never use the Canvas sign-in, and neither do bundle updates or
+Sign-in uses Dude's GitHub OAuth App (`Ov23liG1pVFOML0vKqsF`, owned by E-G-C,
+with Device Flow on and no client secret) and requests the classic `repo`
+scope. That scope lets authenticated sessions browse open issues in both public
+and private `github.com` repositories you can access and use your own GitHub
+allowance for public pack reads. GitHub's classic `repo` scope also allows
+repository writes because GitHub offers no read-only scope for private
+repositories; Canvas itself only reads open issues and packs. Pack sources on
+GitHub remain public-only (raw file downloads from `raw.githubusercontent.com`
+stay anonymous, and a source reachable only through Git's sign-in or proxy
+configuration still fails). Canvas sends the access only to `api.github.com`
+for `New work > GitHub issue` open-issue and comment reads, Reload packs, Add
+source, and install and refresh previews and applies, and never sends it on raw
+pack downloads or to non-GitHub hosts. Compose commands in chat or on the
+command line never use the Canvas sign-in, and neither do bundle updates or
 imports from Add/import.
 
 The access lasts for the current session only: Dude keeps its token in memory,
-never saves it, and a new session starts signed out. While you are signed in,
-pack reads from GitHub use your own GitHub allowance instead of the anonymous
-limit. Your allowance is normally 5,000 requests an hour, shared with your other
-GitHub tools; the anonymous limit is 60 requests an hour for each network
-address. Signing in or out starts no read by itself.
+never writes it to disk, and starts each new session signed out. Without
+sign-in, public `github.com` open-issue browsing and public pack reads run
+anonymously under GitHub's 60 requests an hour limit for each network address.
+While you are signed in, those reads use your own GitHub allowance (normally
+5,000 requests an hour, shared with your other GitHub tools). Signing in or out
+starts no pack read by itself.
 
-Sign out makes Dude forget the access but does not revoke it. GitHub keeps the
-authorization until you revoke it in GitHub's Applications settings at
-`https://github.com/settings/applications`, under Authorized OAuth Apps, and a
-token Dude has discarded can stay valid at GitHub until then. If GitHub rejects
-the access during a read, for example because you revoked it, Dude signs out
-and says so, and the next Reload packs reads anonymously.
+Sign out makes Dude forget the access without revoking GitHub's authorization.
+Revoke it on GitHub under Applications -> Authorized OAuth Apps at
+`https://github.com/settings/applications`; a token Dude has discarded can stay
+valid at GitHub until then. If GitHub rejects the access during a read, for
+example because you revoked it, Dude forgets it, signs out, and reports the
+refusal. The next Reload packs reads anonymously, and `New work > GitHub issue`
+falls back to its read-only state without retrying anonymously on its own. In
+any read-only fallback state (see [Capturing new work](#capturing-new-work-new-work)),
+`New work > GitHub issue` shows `Open Settings > Accounts` only when sign-in
+helps and accepts one manual issue reference for handoff.
 
-Dude signs in through an OAuth App that E-G-C owns, with Device Flow on and no
-client secret. Dude does not opt into expiring tokens and never requests
-`offline_access`. Without a configured Client ID, Sign in asks GitHub nothing,
-and Accounts shows `Sign-in unavailable`, as it does when GitHub refuses that
-registration for device sign-in. Anonymous reads and local folders keep working
-either way.
+Dude does not opt into expiring tokens and never requests `offline_access`.
+Without a configured Client ID, Sign in asks GitHub nothing, and Accounts shows
+`Sign-in unavailable`, as it does when GitHub refuses that registration for
+device sign-in. Anonymous public reads, local pack folders, and manual
+single-issue handoff keep working either way.
 
 In a development checkout, frequent Reloads while signed out can use up the
 anonymous limit and leave Bundle upstream `Unavailable` for a while; the local

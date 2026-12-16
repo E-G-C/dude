@@ -4792,6 +4792,53 @@ body,
     height: auto;
     border: 1px solid var(--dude-border-default);
   }
+
+  /* 8. Rich New Work Intake (Feature 099) */
+  .dude-nw { max-width: 820px; min-width: 0; }
+  .dude-nw-dropzone, .dude-nw-picker { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--dude-border-default); border-radius: var(--dude-radius-lg); background-color: var(--dude-bg-surface); min-width: 0; }
+  .dude-nw-dropzone { border-style: dashed; border-color: var(--dude-border-control); background-color: var(--dude-bg-sunken); }
+  .dude-nw-dropzone-over { border-style: solid; border-color: var(--dude-accent-fg); background-color: var(--dude-bg-selected); }
+  .dude-nw-list { list-style: none; margin: 0; padding: 0; min-width: 0; }
+  .dude-nw-att-list { border: 1px solid var(--dude-border-default); border-radius: var(--dude-radius-md); background-color: var(--dude-bg-raised); }
+  .dude-nw-att-row, .dude-nw-picker-row { display: grid; align-items: center; gap: 4px 8px; min-height: 32px; border-bottom: 1px solid var(--dude-border-muted); min-width: 0; }
+  .dude-nw-att-row { grid-template-columns: 16px minmax(0, 1fr) auto auto; padding: 4px 6px 4px 10px; }
+  .dude-nw-att-row:last-child { border-bottom: 0; }
+  .dude-nw-att-meta, .dude-nw-picker-st, .dude-nw-checks { font-size: var(--dude-text-200); color: var(--dude-fg-muted); }
+  .dude-nw-att-meta, .dude-nw-picker-st { white-space: nowrap; }
+  .dude-nw-picker-list { border-top: 1px solid var(--dude-border-muted); max-height: 240px; overflow-y: auto; }
+  .dude-nw-picker-row { grid-template-columns: 16px minmax(0, 1fr) auto; width: 100%; padding: 4px 8px; border-width: 0 0 1px; background: transparent; color: var(--dude-fg-default); text-align: start; cursor: pointer; }
+  .dude-nw-picker-row:focus-visible { outline-offset: -2px; }
+  .dude-nw-picker-row:hover:not(:disabled), .dude-nw-gh-opt:hover { background-color: var(--dude-bg-hover); }
+  .dude-nw-picker-row:disabled { cursor: default; color: var(--dude-fg-muted); }
+  .dude-nw-picker-row:not(:disabled) .dude-nw-picker-st { color: var(--dude-fg-link); font-weight: var(--dude-font-weight-semibold); }
+  .dude-nw-checks, .dude-nw-gh-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
+  .dude-nw-checks li { display: inline-flex; align-items: center; gap: 4px; }
+  .dude-nw-chk-ok svg { color: var(--dude-success-fg); }
+  .dude-nw-chk-bad { color: var(--dude-fg-default); font-weight: var(--dude-font-weight-semibold); }
+  .dude-nw-chk-bad svg { color: var(--dude-attention-fg); }
+  .dude-nw-gh-bar { padding-bottom: 10px; border-bottom: 1px solid var(--dude-border-muted); }
+  .dude-nw-gh-bar-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }
+  .dude-nw-gh-filter { flex: 1 1 200px; min-width: 0; }
+  .dude-nw-gh-list { display: flex; flex-direction: column; border-top: 1px solid var(--dude-border-muted); }
+  .dude-nw-gh-opt { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 4px 10px; align-items: start; width: 100%; min-width: 0; min-height: 44px; padding: 9px 10px 9px 8px; border: 1px solid transparent; border-inline-start-width: 2px; border-bottom-color: var(--dude-border-muted); background: transparent; color: var(--dude-fg-default); cursor: pointer; }
+  [data-density="compact"] .dude-nw-gh-opt { min-height: 36px; padding: 6px 8px 6px 6px; }
+  .dude-nw-gh-opt[aria-selected="true"] { background-color: var(--dude-bg-selected); border-color: var(--dude-accent-fg); }
+  .dude-nw-comments > li { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-top: 1px solid var(--dude-border-muted); min-width: 0; }
+  @container (max-width: 520px) {
+    .dude-nw-gh-opt { grid-template-columns: 18px minmax(0, 1fr); }
+    .dude-nw-gh-sel { grid-column: 2; justify-self: start; }
+    .dude-nw-gh-bar-actions { margin-inline-start: 0; }
+  }
+  @container (max-width: 480px) {
+    .dude-nw-att-row { grid-template-columns: 16px minmax(0, 1fr) auto; }
+    .dude-nw-att-meta { grid-column: 2; white-space: normal; }
+  }
+  @container (max-width: 400px) {
+    .dude-nw-dropzone, .dude-nw-picker { padding: 8px; }
+    .dude-nw-picker-row { grid-template-columns: 16px minmax(0, 1fr); }
+    .dude-nw-picker-st { grid-column: 2; white-space: normal; }
+  }
+  @container (max-width: 260px) { .dude-nw-rm-label { display: none; } }
 }
 
 /* =====================================================================
@@ -5249,6 +5296,59 @@ body,
   }
 }
 
+/* Feature 099 Rich New Work unlayered overrides (outranking Tailwind @layer utilities) */
+.dude-nw-seg {
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.dude-nw-seg [data-slot="tabs-trigger"] {
+  min-height: max(24px, calc(var(--d-ctrl-h, 32px) - 4px));
+  min-width: 24px;
+  border: 1px solid transparent;
+}
+
+.dude-nw-seg [data-slot="tabs-trigger"][data-active],
+.dude-nw-seg [data-slot="tabs-trigger"][aria-selected="true"] {
+  border-color: var(--dude-border-control);
+}
+
+.dude-nw-att-rm {
+  min-width: 24px;
+  min-height: 24px;
+}
+
+.dude-nw-ext-link {
+  display: inline-block;
+  min-height: 24px;
+  min-width: 24px;
+  max-width: 100%;
+  padding-block: 2px;
+  overflow-wrap: anywhere;
+}
+
+.dude-nw-gh-badge,
+.dude-nw [data-slot="badge"],
+.dude-pane-body [data-slot="badge"] {
+  flex-shrink: 1;
+  max-width: 100%;
+  min-width: 0;
+  white-space: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 400px) {
+  .dude-nw [data-slot="button"],
+  .dude-nw-seg [data-slot="tabs-trigger"] {
+    max-width: 100%;
+    min-width: 0;
+    white-space: normal;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+}
+
 /* =====================================================================
    9. Reduced motion & native Windows/macOS forced-colors accessibility
    ===================================================================== */
@@ -5467,6 +5567,44 @@ body,
   [data-slot="tabs-trigger"][aria-selected="true"] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
+  }
+
+  /* Feature 099 Rich New Work forced-colors boundaries and selection cues */
+  .dude-nw-seg,
+  .dude-nw-dropzone,
+  .dude-nw-att-list,
+  .dude-nw-picker,
+  .dude-nw-gh-badge {
+    border-color: CanvasText;
+  }
+
+  .dude-nw-dropzone-over {
+    border: 2px solid Highlight;
+  }
+
+  .dude-nw-picker-row:disabled {
+    color: GrayText;
+  }
+
+  .dude-nw-gh-opt {
+    border-color: Canvas;
+    border-bottom-color: GrayText;
+  }
+
+  .dude-nw-gh-opt[aria-selected="true"] {
+    border-color: Highlight;
+    border-inline-start-width: 4px;
+  }
+
+  .dude-nw-gh-sel {
+    forced-color-adjust: none;
+    background-color: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+
+  .dude-nw-gh-sel svg {
+    color: HighlightText;
   }
 
   /* Current nav, chip, row, card, and annotation markers */

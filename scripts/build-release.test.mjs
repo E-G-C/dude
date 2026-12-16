@@ -719,6 +719,8 @@ test('T011 release stages exact published Canvas runtime bytes without frontend,
     'extension.mjs',
     'lib/a2ui.mjs',
     'lib/canvas-server.mjs',
+    'lib/github-session.mjs',
+    'lib/new-work-intake.mjs',
     'lib/projection.mjs',
     'lib/needs-you.mjs',
     'lib/request-display.mjs',
@@ -744,6 +746,7 @@ test('T011 release stages exact published Canvas runtime bytes without frontend,
     const staged = listRelativeFiles(outDir);
     assert.equal(staged.some((relative) => relative.startsWith('.github/extensions/dude/frontend/')), false);
     assert.equal(staged.some((relative) => relative.endsWith('.test.mjs')), false);
+    assert.equal(staged.includes('.github/extensions/dude/new-work-intake.test.mjs'), false);
     assert.equal(staged.includes('scripts/dude-canvas-ui/build.mjs'), false);
     assert.equal(staged.includes('scripts/dude-canvas-ui/package-lock.json'), false);
   } finally {
@@ -2017,6 +2020,77 @@ test('a development build recording packs_path is refused by an engine from befo
       git(workspace, ['status', '--porcelain', '--untracked-files=all']).stdout,
       uncommitted,
       'the no-op preview wrote nothing',
+    );
+  } finally {
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  }
+});
+
+test('Feature 099 T001: buildRelease excludes .dude/attachments/ and ships attachment modules without tests', async () => {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-rel-attachments-'));
+  const fixtureRepo = path.join(sandbox, 'fixture-repo');
+  const fixtureOut = path.join(sandbox, 'fixture-out');
+  const realOut = path.join(sandbox, 'real-out');
+  try {
+    // 1. A source repository containing workspace `.dude/attachments/<NNN>-<slug>/*`
+    //    never packages `.dude/attachments/` into the core release output.
+    fs.mkdirSync(fixtureRepo);
+    writeReleaseFixture(fixtureRepo);
+    const sampleLog = 'error: timeout\n';
+    const samplePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    w(fixtureRepo, '.dude/attachments/001-demo/error-log.txt', sampleLog);
+    w(fixtureRepo, '.dude/attachments/001-demo/screen.png', samplePng);
+
+    const fixtureResult = buildRelease({ repoRoot: fixtureRepo, outDir: fixtureOut, ref: 'v1.9.0' });
+    assert.deepEqual(
+      listRelativeFiles(path.join(fixtureOut, '.dude')),
+      ['metadata/bundle-manifest.md', 'metadata/profile.md'],
+      'core release emits only .dude/metadata/, excluding .dude/attachments/',
+    );
+    assert.equal(fs.existsSync(path.join(fixtureOut, '.dude', 'attachments')), false);
+    assert.equal(fixtureResult.files.some((rel) => rel.startsWith('.dude/attachments/')), false);
+    assert.equal(fs.readFileSync(path.join(fixtureRepo, '.dude/attachments/001-demo/error-log.txt'), 'utf8'), sampleLog);
+    assert.deepEqual(fs.readFileSync(path.join(fixtureRepo, '.dude/attachments/001-demo/screen.png')), samplePng);
+
+    // 2. The real repository stages attachments.mjs, commit-attachments.mjs,
+    //    publish-first-capture.mjs, and workspace-paths.mjs byte-identically,
+    //    with zero *.test.mjs and zero .dude/attachments/ shipped.
+    const realResult = buildRelease({ repoRoot, outDir: realOut, ref: 'v9.9.9' });
+    const stagedFiles = listRelativeFiles(realOut);
+    assert.equal(stagedFiles.some((rel) => rel.startsWith('.dude/attachments/')), false);
+    assert.equal(stagedFiles.some((rel) => /\.test\.mjs$/.test(rel)), false);
+
+    const attachmentRuntimePairs = [
+      ['src/skills/dude-engine/lib/workspace-paths.mjs', '.github/skills/dude-engine/lib/workspace-paths.mjs'],
+      ['src/skills/dude-feature-definition/attachments.mjs', '.github/skills/dude-feature-definition/attachments.mjs'],
+      ['src/skills/dude-feature-definition/publish-first-capture.mjs', '.github/skills/dude-feature-definition/publish-first-capture.mjs'],
+      ['src/skills/dude-feature-definition/commit-attachments.mjs', '.github/skills/dude-feature-definition/commit-attachments.mjs'],
+    ];
+    for (const [sourceRel, deployRel] of attachmentRuntimePairs) {
+      assert.equal(realResult.files.includes(deployRel), true, `${deployRel} ships`);
+      assert.deepEqual(
+        fs.readFileSync(path.join(realOut, ...deployRel.split('/'))),
+        fs.readFileSync(path.join(repoRoot, ...sourceRel.split('/'))),
+        `${deployRel} matches ${sourceRel} byte-for-byte`,
+      );
+    }
+    for (const testName of ['attachments.test.mjs', 'commit-attachments.test.mjs', 'publish-first-capture.test.mjs']) {
+      assert.equal(fs.statSync(path.join(repoRoot, 'src/skills/dude-feature-definition', testName)).isFile(), true, testName);
+      assert.equal(realResult.files.includes(`.github/skills/dude-feature-definition/${testName}`), false, `${testName} excluded`);
+    }
+
+    const stagedPaths = await import(
+      pathToFileURL(path.join(realOut, '.github/skills/dude-engine/lib/workspace-paths.mjs')).href,
+    );
+    assert.equal(stagedPaths.WORKSPACE_PATHS.ATTACHMENTS_DIR, '.dude/attachments');
+    const stagedAttachments = await import(
+      pathToFileURL(path.join(realOut, '.github/skills/dude-feature-definition/attachments.mjs')).href,
+    );
+    assert.equal(typeof stagedAttachments.sanitizeAttachmentFilename, 'function');
+    assert.equal(typeof stagedAttachments.validateAttachmentBytes, 'function');
+    assert.equal(typeof stagedAttachments.readStagedAttachmentManifest, 'function');
+    await import(
+      pathToFileURL(path.join(realOut, '.github/skills/dude-feature-definition/commit-attachments.mjs')).href,
     );
   } finally {
     fs.rmSync(sandbox, { recursive: true, force: true });

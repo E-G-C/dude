@@ -278,8 +278,8 @@ const DEVELOPMENT_ABOUT = Object.freeze({
   rows: installedAboutRows('Development (main), based on v1.3.0', 'Development (main)'),
   footer: 'About · Development (main), based on v1.3.0',
 });
-const SOURCE_CSS_SHA256 = '155a87ad1a88811908c179d8ff76feff6549c83c6cfe798be116c40773143512';
-const SOURCE_APP_SHA256 = '013ab1ff068521b90e5fffc07490f2cf9a87291770a53c4edd7a97402f7a1e55';
+const SOURCE_CSS_SHA256 = '3005ad37d3d546c783273c6e3a89c07984d7a32812e3f1da4dbdca349bb1fd8b';
+const SOURCE_APP_SHA256 = 'fb5c7958b88d42d6a216e75755b91e274278511758541c766dcfc217e957aa37';
 const TASKS_PATH = path.posix.join(path.posix.dirname(SPEC_PATH), 'tasks.md');
 const DONE_IDEA_PATH = '.dude/ideas/052-dude-canvas-ui.md';
 const DONE_SPEC_PATH = '.dude/specs/052-dude-canvas-ui/spec.md';
@@ -5487,6 +5487,8 @@ function installedParity(root) {
     'lib/upgrade-action.mjs',
     // 089: the session's GitHub sign-in controller, which the installed extension creates at load.
     'lib/github-session.mjs',
+    // 099: rich New Work intake services and session-temp upload staging store.
+    'lib/new-work-intake.mjs',
     'lib/catalog-reader.mjs',
     'lib/needs-you.mjs',
     'lib/project-artifacts.mjs',
@@ -5536,6 +5538,7 @@ function installedParity(root) {
     'dude-bundle-upgrade/upgrade.mjs',
     'dude-bundle-upgrade/lib/release-source.mjs',
     'dude-bundle-import/SKILL.md',
+    'dude-feature-definition/attachments.mjs',
   ]) {
     const authored = sourceBytes(`src/skills/${relative}`);
     const installed = fs.readFileSync(path.join(root, '.github/skills', ...relative.split('/')));
@@ -5546,6 +5549,8 @@ function installedParity(root) {
     '.github/extensions/dude/frontend',
     '.github/extensions/dude/a2ui.test.mjs',
     '.github/extensions/dude/needs-you.test.mjs',
+    '.github/extensions/dude/new-work-intake.test.mjs',
+    '.github/extensions/dude/lib/github-session.test.mjs',
     '.github/extensions/dude/review.test.mjs',
     '.github/extensions/dude/node_modules',
     'scripts/dude-canvas-ui',

@@ -42,6 +42,128 @@ const liveBinding = input => ({
   requestHandle: input.requestHandle,
 });
 const encodePath = value => value.split('/').map(encodeURIComponent).join('/');
+const CSP_NONE_TOKENS = new Set(["'none'", '&#39;none&#39;', '&apos;none&apos;', '&#x27;none&#x27;']);
+
+/**
+ * Permit only the exact Review bridge modules inside one `<meta>` CSP policy
+ * string while keeping every other mock-declared restriction intact.
+ * @param {string} policy
+ * @param {string[]} bridgeSources
+ */
+function amendMetaCspPolicy(policy, bridgeSources) {
+  const directives = policy.split(';').map(part => part.trim()).filter(Boolean).map(raw => {
+    const parts = raw.split(/\s+/);
+    return { rawName: parts[0], name: parts[0].toLowerCase(), tokens: parts.slice(1) };
+  });
+  /** @param {string[]} tokens */
+  const withBridge = tokens => {
+    const kept = tokens.filter(token => !CSP_NONE_TOKENS.has(token.toLowerCase()));
+    for (const sourceUrl of bridgeSources) {
+      if (!kept.includes(sourceUrl)) kept.push(sourceUrl);
+    }
+    return kept;
+  };
+  const elemIndex = directives.findIndex(d => d.name === 'script-src-elem');
+  const scriptIndex = directives.findIndex(d => d.name === 'script-src');
+  const defaultIndex = directives.findIndex(d => d.name === 'default-src');
+  if (elemIndex >= 0) {
+    directives[elemIndex].tokens = withBridge(directives[elemIndex].tokens);
+  } else if (scriptIndex >= 0) {
+    directives[scriptIndex].tokens = withBridge(directives[scriptIndex].tokens);
+  } else if (defaultIndex >= 0) {
+    directives.push({ rawName: 'script-src-elem', name: 'script-src-elem', tokens: withBridge(directives[defaultIndex].tokens) });
+  } else {
+    return policy;
+  }
+  return directives.map(d => (d.tokens.length ? `${d.rawName} ${d.tokens.join(' ')}` : d.rawName)).join('; ');
+}
+
+/**
+ * Offline canonical mocks commonly embed `<meta http-equiv="Content-Security-Policy">`
+ * with `script-src 'unsafe-inline'` or `default-src 'none'`. Because browsers enforce
+ * the intersection of HTTP and `<meta>` CSPs, that policy otherwise blocks the
+ * injected Review bridge module and leaves a visible mock unresponsive.
+ * @param {string} html
+ * @param {string} origin
+ */
+function allowBridgeInMetaCsp(html, origin) {
+  const bridgeSources = [`${origin}/review/bridge.mjs`, `${origin}/review/inspector.mjs`];
+  let out = '';
+  let last = 0;
+  let i = 0;
+  while (i < html.length) {
+    const lt = html.indexOf('<', i);
+    if (lt < 0) break;
+    if (html.startsWith('<!--', lt)) {
+      const end = html.indexOf('-->', lt + 4);
+      i = end < 0 ? html.length : end + 3;
+      continue;
+    }
+    const rawMatch = /^<(script|style|textarea|title)(?=[\s/>])/i.exec(html.slice(lt, lt + 12));
+    if (rawMatch) {
+      let openEnd = lt + rawMatch[0].length;
+      let q = '';
+      while (openEnd < html.length) {
+        const ch = html[openEnd];
+        if (q) { if (ch === q) q = ''; }
+        else if (ch === '"' || ch === "'") q = ch;
+        else if (ch === '>') break;
+        openEnd++;
+      }
+      if (openEnd >= html.length) break;
+      const closer = new RegExp(`</${rawMatch[1]}[\\s>]`, 'gi');
+      closer.lastIndex = openEnd + 1;
+      const closed = closer.exec(html);
+      if (!closed) break;
+      const gt = closed[0].endsWith('>') ? closed.index + closed[0].length - 1 : html.indexOf('>', closed.index + closed[0].length);
+      i = gt < 0 ? html.length : gt + 1;
+      continue;
+    }
+    if (!/^<meta(?=[\s/>])/i.test(html.slice(lt, lt + 7))) {
+      i = lt + 1;
+      continue;
+    }
+    let pos = lt + 5;
+    /** @type {Array<{name:string, value:string, start:number, end:number, quote:string}>} */
+    const attrs = [];
+    while (pos < html.length) {
+      while (pos < html.length && /[\s/]/.test(html[pos])) pos++;
+      if (pos >= html.length || html[pos] === '>') break;
+      const nameStart = pos;
+      while (pos < html.length && !/[\s=/>]/.test(html[pos])) pos++;
+      const name = html.slice(nameStart, pos).toLowerCase();
+      while (pos < html.length && /\s/.test(html[pos])) pos++;
+      if (html[pos] !== '=') continue;
+      pos++;
+      while (pos < html.length && /\s/.test(html[pos])) pos++;
+      if (html[pos] === '"' || html[pos] === "'") {
+        const quote = html[pos++];
+        const valStart = pos;
+        const valEnd = html.indexOf(quote, pos);
+        if (valEnd < 0) { pos = html.length; break; }
+        attrs.push({ name, value: html.slice(valStart, valEnd), start: valStart, end: valEnd, quote });
+        pos = valEnd + 1;
+      } else {
+        const valStart = pos;
+        while (pos < html.length && !/[\s>]/.test(html[pos])) pos++;
+        attrs.push({ name, value: html.slice(valStart, pos), start: valStart, end: pos, quote: '' });
+      }
+    }
+    const tagEnd = pos < html.length && html[pos] === '>' ? pos + 1 : html.length;
+    const httpEquiv = attrs.find(a => a.name === 'http-equiv');
+    const content = attrs.find(a => a.name === 'content');
+    if (httpEquiv && httpEquiv.value.trim().toLowerCase() === 'content-security-policy' && content) {
+      const amended = amendMetaCspPolicy(content.value, bridgeSources);
+      if (amended !== content.value) {
+        const replacement = content.quote ? amended : `"${amended}"`;
+        out += html.slice(last, content.start) + replacement;
+        last = content.end;
+      }
+    }
+    i = tagEnd;
+  }
+  return last === 0 ? html : out + html.slice(last);
+}
 
 /** @param {{root:string}} options */
 export function createReview({ root }) {
@@ -221,7 +343,8 @@ export function createReview({ root }) {
     catch { throw new ReviewError('review_unavailable'); }
     // The bridge has no file/parent authority. sandbox allow-scripts deliberately
     // omits allow-same-origin, both on the element and in the response CSP.
-    frame.bytes = Buffer.from(`${html}\n<script type="module" data-dude-review-bridge src="${origin}/review/bridge.mjs"></script>\n`);
+    const servedHtml = allowBridgeInMetaCsp(html, origin);
+    frame.bytes = Buffer.from(`${servedHtml}\n<script type="module" data-dude-review-bridge src="${origin}/review/bridge.mjs"></script>\n`);
     frame.csp = csp;
     for (const [route, file] of routes) if (route !== framePath && file.mime.startsWith('text/html')) file.csp = csp;
     for (const name of ['bridge.mjs', 'inspector.mjs']) {

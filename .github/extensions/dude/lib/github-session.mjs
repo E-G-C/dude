@@ -9,14 +9,15 @@
  * its own: making the controller, reading it and opening Canvas ask GitHub
  * nothing, and only an explicit `start` begins a sign-in.
  *
- * Sign-in is GitHub's OAuth device flow for Dude's OAuth App, with an explicitly
- * empty scope, so its token reads public information only. The app's public
- * Client ID is the one constant below; while it is unset, `start` answers
- * `unavailable` and asks GitHub nothing. The endpoints are fixed. Every request
- * omits credentials, refuses redirects and is bounded in time and size. Any
- * failure ends the attempt, and so does GitHub's stated expiry, at that moment
- * even while a request is on its way: nothing answered after the end is used,
- * and nothing starts again until the next `start`.
+ * Sign-in is GitHub's OAuth device flow for Dude's OAuth App, requesting the
+ * `repo` scope for session-only access to public and private `github.com`
+ * repositories (used for pack reads and GitHub issue browsing). The app's
+ * public Client ID is the one constant below; while it is unset, `start`
+ * answers `unavailable` and asks GitHub nothing. The endpoints are fixed. Every
+ * request omits credentials, refuses redirects and is bounded in time and size.
+ * Any failure ends the attempt, and so does GitHub's stated expiry, at that
+ * moment even while a request is on its way: nothing answered after the end is
+ * used, and nothing starts again until the next `start`.
  *
  * `read` is everything a page may see: the state, the public login while signed
  * in, the user code, the fixed verification address and the expiry while
@@ -92,7 +93,8 @@ const GITHUB_ERRORS = new Map(/** @type {Array<[string, Outcome]>} */ ([
  * The closed outcome of the last attempt or sign-out, shown while signed out.
  * `unavailable` is a Client ID that is unset or that GitHub refuses for the
  * device flow; `failed` is any other answer that cannot sign in, such as a
- * token with a scope; `rejected` is access GitHub refused for a pack read.
+ * token whose granted scope is not strictly `['repo']`; `rejected` is access
+ * GitHub refused for a read.
  * @typedef {'cancelled' | 'denied' | 'expired' | 'unreachable' | 'unavailable' | 'failed' | 'signed_out' | 'rejected'} Outcome
  */
 /** @typedef {{ controller: AbortController }} Attempt */
@@ -196,12 +198,18 @@ function issuedCode(body) {
 }
 
 /**
- * The access a token answer grants, or null. Only a bearer token whose scope
- * GitHub reports as empty, which reads public information alone, is accepted.
+ * The access a token answer grants, or null. Only a bearer token whose parsed
+ * scope set GitHub reports as the exact single token `['repo']` is accepted;
+ * empty, missing, or unexpected/broader scopes fail closed.
  * @param {Record<string, unknown>} body
  */
 function grantedAccess(body) {
-  if (typeof body.token_type !== 'string' || body.token_type.toLowerCase() !== 'bearer' || body.scope !== '') return null;
+  if (typeof body.token_type !== 'string' || body.token_type.toLowerCase() !== 'bearer'
+    || typeof body.scope !== 'string') return null;
+  const trimmed = body.scope.trim();
+  if (!trimmed) return null;
+  const scopes = trimmed.split(/[\s,]+/);
+  if (scopes.length !== 1 || scopes[0] !== 'repo') return null;
   try { return new GitHubAccess(/** @type {string} */ (body.access_token)); }
   catch { return null; }
 }
@@ -317,7 +325,7 @@ export function createGitHubSession({
   async function signIn(attempt) {
     const { signal } = attempt.controller;
     const id = /** @type {string} */ (clientId);
-    const asked = await postForm(DEVICE_CODE_URL, { client_id: id, scope: '' }, signal);
+    const asked = await postForm(DEVICE_CODE_URL, { client_id: id, scope: 'repo' }, signal);
     if ('outcome' in asked) return asked.outcome;
     if (typeof asked.body.error === 'string') return refusedAs(asked.body.error);
     const code = asked.status === 200 ? issuedCode(asked.body) : null;

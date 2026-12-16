@@ -59,7 +59,7 @@ const BROWSER = process.env.DUDE_CANVAS_BROWSER
   ?? '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 const REQUIRED = process.env.DUDE_CANVAS_BROWSER_REQUIRED === '1';
 const DEADLINE = 20_000;
-const PUBLISHED_APP_SHA256 = '013ab1ff068521b90e5fffc07490f2cf9a87291770a53c4edd7a97402f7a1e55';
+const PUBLISHED_APP_SHA256 = 'fb5c7958b88d42d6a216e75755b91e274278511758541c766dcfc217e957aa37';
 /*
  * 085 App theme: every Canvas server here serves `/` with the one Canvas
  * preference, read from this owned, project-relative home, never the real
@@ -4416,7 +4416,7 @@ async function t089SignIn() {
       return answer({ device_code: `dc_${randomUUID().replaceAll('-', '')}`, user_code: T089_CODE,
         verification_uri: 'https://github.com/login/device', expires_in: 900, interval: 5 });
     }
-    if (endpoint === 'token') return answer({ access_token: world.secret, token_type: 'bearer', scope: '' });
+    if (endpoint === 'token') return answer({ access_token: world.secret, token_type: 'bearer', scope: 'repo' });
     return answer({ login: T089_LOGIN, id: 1 });
   };
   const session = createGitHubSession({ clientId: 'Iv1.t089fixtureclient', sleep: (_ms, signal) => (world.held
@@ -4505,7 +4505,7 @@ test('089 GitHub sign-in: with the production provider, Sources\' Settings > Acc
         await clickRailTab(page, 'new');
         await fill(page, field('Describe the work'), draft);
         signIn.session.signOut();
-        await until(async () => await said('status') === 'Signed out. Pack reads are anonymous again.', 'the sign-out announcement');
+        await until(async () => await said('status') === 'Signed out. Public pack reads and open-issue browsing are anonymous again.', 'the sign-out announcement');
         assert.equal(await evaluate(page, `${field('Describe the work')}.value`), draft);
         assert.equal(await evaluate(page, `document.activeElement === ${field('Describe the work')}`), true, 'focus stays in the draft');
         assert.equal(packReads(), reads, 'no sign-in change reads a pack');
@@ -4809,7 +4809,7 @@ test('T011 browser: published blank capture, ordinary-chat refresh, local state,
     const limit = blank.provider.read().limits.textBytes;
     const oversized = 'é'.repeat(limit);
     await fill(page, field('Describe the work'), oversized);
-    await click(page, button('Save'));
+    await click(page, button('Save for later'));
     await visible(page, '-byte limit');
     assert.equal(blank.provider.read().captures.length, 0,
       'client byte validation refuses before receipt preparation');
@@ -4832,7 +4832,7 @@ test('T011 browser: published blank capture, ordinary-chat refresh, local state,
       }
     }
     await viewport(page, 360, 'light');
-    await click(page, button('Save'));
+    await click(page, button('Save for later'));
     await until(() => blank.sends.length === 1, 'one same-session capture send');
     await visible(page, 'Sent to Dude');
     const captured = blank.provider.read().captures.find((item) => item.intent === literal);
@@ -4883,29 +4883,29 @@ test('T011 browser: published blank capture, ordinary-chat refresh, local state,
     blank.provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
     let paused = null;
     page.on('Fetch.requestPaused', (event) => {
-      if (event.request.url.endsWith('/api/needs-you/capture-receipt')) paused = event;
+      if (event.request.url.endsWith('/api/new-work/submit')) paused = event;
     });
     await page.send('Fetch.enable', {
-      patterns: [{ urlPattern: '*/api/needs-you/capture-receipt', requestStage: 'Request' }],
+      patterns: [{ urlPattern: '*/api/new-work/submit', requestStage: 'Request' }],
     });
     const capturesBeforeRace = blank.provider.read().captures.length;
-    await click(page, button('Submit'));
-    await until(() => paused, 'paused capture preparation request');
+    await click(page, button('Brainstorm with Dude'));
+    await until(() => paused, 'paused New work submit request');
     const racingRequest = requestFor(blank, 'fact', { input: { kind: 'text' } });
     racingRequest.prompt = 'Waiter admitted during New work preparation';
     const racing = await publish(blank, racingRequest);
     await page.send('Fetch.continueRequest', { requestId: paused.requestId });
     await page.send('Fetch.disable');
-    await visible(page, 'no waiting request');
+    await visible(page, 'Finish the request waiting in Inbox');
     assert.equal(blank.provider.read().captures.length, capturesBeforeRace,
-      'the raced explicit-null preparation leaves no unused receipt');
+      'the raced New work submission leaves no unused receipt');
     assert.equal(await evaluate(page, `${field('Describe the work')}.value`), brainstorm);
     racing.controller.abort();
     const racedResult = JSON.parse((await racing.result).textResultForLlm);
     assert.equal(racedResult.status, 'cancelled');
 
     blank.provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
-    await click(page, button('Submit'));
+    await click(page, button('Brainstorm with Dude'));
     await until(() => blank.sends.length === 2, 'one later explicit brainstorm send');
     const brainstormCapture = blank.provider.read().captures.find((item) => item.intent === brainstorm);
     assert.equal(brainstormCapture.continuation, 'brainstorm');
@@ -15394,7 +15394,7 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
         ['context', 'Open Inbox (1)'],
         ['overview', 'Open'],
         ['needs', 'Inbox'],
-        ['new', 'Cancel'],
+        ['new', 'Describe work'],
       ]) {
         await runPostReviewScenario(theme, view, expectedName);
       }
@@ -18501,9 +18501,9 @@ test('073 Add/import: with the production provider an open import excludes every
     await clickRailTab(page, 'new');
     assert.equal(await evaluate(page, `${field('Describe the work')}.value`), draft, 'the draft survives the open import');
     assert.deepEqual(await evaluate(page, `({
-      submit: ${button('Submit')}.getAttribute('aria-disabled') === 'true',
-      save: ${button('Save')}.getAttribute('aria-disabled') === 'true',
-      editable: !${field('Describe the work')}.disabled, described: ${button('Save')}.getAttribute('aria-describedby') !== null,
+      submit: ${button('Brainstorm with Dude')}.getAttribute('aria-disabled') === 'true',
+      save: ${button('Save for later')}.getAttribute('aria-disabled') === 'true',
+      editable: !${field('Describe the work')}.disabled, described: ${button('Save for later')}.getAttribute('aria-describedby') !== null,
       reason: document.body.innerText.includes('An artifact import is unfinished. Nothing is sent until it settles. Your draft stays here.') })`),
     { submit: true, save: true, editable: true, described: true, reason: true });
     // Settings returns with the request kept and the typed Source cleared.
@@ -18757,5 +18757,203 @@ test('085 App theme: Review saves, restores, seals, and captures under both appe
     await board.close();
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     fs.rmSync(PREFERENCE_FILE, { force: true });
+  }
+});
+
+test('T013 review regression: startup readiness timeout shows Review not ready while a failed send still shows Annotations not sent', {
+  timeout: 150_000,
+  concurrency: false,
+}, async (context) => {
+  if (!browserReady(context)) return;
+  const output = evidence(context, 't013-review-feedback-titles');
+  const board = installEmptyBoard();
+  let browserState;
+  let fixture;
+  const runtimeErrors = [];
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-t013-review-titles-'));
+  try {
+    // Arrange: one mock whose frame genuinely never answers the bridge query on open,
+    // and one normal mock whose seal request will fail during a real send.
+    const silentFeature = createIdea(root, 712, 'review-startup-unresponsive', 'defined');
+    const silentPath = `${path.posix.dirname(silentFeature.specPath)}/design/mock.html`;
+    const silentHtml = [
+      '<!doctype html><html lang="en"><head><meta charset="utf-8">',
+      '<title>Unresponsive review fixture</title>',
+      '<script>window.addEventListener("message", (event) => { if (event.data && event.data.type === "dude-review-query") event.stopImmediatePropagation(); }, true);</script>',
+      '<style>html,body{margin:0;font:16px/1.5 system-ui;background:#fff;color:#242424}main{padding:24px}</style>',
+      '</head><body><main><h1 id="silent-heading">Silent frame</h1></main></body></html>',
+    ].join('');
+    write(root, silentPath, silentHtml);
+    write(root, silentFeature.specPath, [
+      '---',
+      'work_type: design',
+      'design_status: proposed',
+      `preview_path: ${silentPath}`,
+      '---',
+      '',
+      '# Unresponsive mock fixture',
+      '',
+    ].join('\n'));
+    const silentPreview = {
+      artifact: {
+        path: silentPath,
+        revision: hash(fs.readFileSync(path.join(root, ...silentPath.split('/')))),
+      },
+      assets: [],
+    };
+    const sendFeature = createIdea(root, 713, 'review-failed-send', 'defined');
+    const sendPath = `${path.posix.dirname(sendFeature.specPath)}/design/mock.html`;
+    const sendHtml = [
+      '<!doctype html><html lang="en"><head><meta charset="utf-8">',
+      '<meta name="viewport" content="width=device-width">',
+      '<title>Working review fixture with demand silence</title>',
+      '<script>window.__t013Silent=false;window.addEventListener("message",(event)=>{if(event.data&&event.data.type==="t013-silence-bridge"){window.__t013Silent=true;return;}if(window.__t013Silent&&event.data&&event.data.type==="dude-review-query")event.stopImmediatePropagation();},true);</script>',
+      '<style>html,body{margin:0;font:16px/1.5 system-ui;background:#fff;color:#242424}main{padding:32px;min-height:1100px;box-sizing:border-box}</style>',
+      '</head><body><main><h1 id="heading">Source-aligned design</h1><p id="target">Preserve the current user wording.</p><p id="lower">Scrolled source content</p></main></body></html>',
+    ].join('');
+    write(root, sendPath, sendHtml);
+    write(root, sendFeature.specPath, [
+      '---',
+      'work_type: design',
+      'design_status: proposed',
+      `preview_path: ${sendPath}`,
+      '---',
+      '',
+      '# Working mock fixture',
+      '',
+    ].join('\n'));
+    const sendPreview = {
+      artifact: {
+        path: sendPath,
+        revision: hash(fs.readFileSync(path.join(root, ...sendPath.split('/')))),
+      },
+      assets: [],
+    };
+    fixture = await createFixture(root);
+
+    const silentScope = { kind: 'feature', ideaPath: silentFeature.ideaPath, specPath: silentFeature.specPath };
+    const silentRequest = requestFor(fixture, 'preview', silentPreview, silentScope);
+    silentRequest.prompt = 'Unresponsive startup mock';
+    const silentPub = await publish(fixture, silentRequest);
+
+    const sendScope = { kind: 'feature', ideaPath: sendFeature.ideaPath, specPath: sendFeature.specPath };
+    const sendRequest = requestFor(fixture, 'preview', sendPreview, sendScope);
+    sendRequest.prompt = 'Genuine failed send mock';
+    const sendPub = await publish(fixture, sendRequest);
+
+    browserState = await startBrowser();
+    const { page } = browserState;
+    page.on('Runtime.exceptionThrown', (event) => runtimeErrors.push(event));
+
+    await navigate(page, fixture, 1440, 'light');
+    await clickRailTab(page, 'needs');
+
+    const feedbackText = () => evaluate(page, `document.querySelector('[data-review-workspace]:not(.hidden) [data-review-feedback]')
+      ?.innerText.replace(/\\s+/g, ' ').trim() || ''`);
+
+    // Act 1: open the unresponsive mock without ever clicking Send.
+    await click(page, `[...document.querySelectorAll('button')].find(node => node.innerText.includes(${JSON.stringify(silentRequest.prompt)}))`);
+    await visible(page, 'Open Review');
+    await click(page, button('Open Review'));
+    await visible(page, 'Comments (0)');
+
+    const startupFeedback = await until(async () => {
+      const text = await feedbackText();
+      return text.includes('The mock did not answer in time.') ? text : null;
+    }, 'startup review_frame_unresponsive feedback', 20_000);
+
+    // Assert 1: startup readiness failure is labelled 'Review not ready', not 'Annotations not sent'.
+    assert.ok(startupFeedback.includes('Review not ready'), `expected Review not ready title, got: ${startupFeedback}`);
+    assert.ok(!startupFeedback.includes('Annotations not sent'), `startup readiness error must not say Annotations not sent, got: ${startupFeedback}`);
+    assert.ok(startupFeedback.includes('The mock did not answer in time. Keep it visible on screen, then try again.'));
+    assert.equal(
+      fixture.provider.read().requests.find(({ requestHandle }) => requestHandle === silentPub.record.requestHandle).phase,
+      'pending',
+    );
+
+    // Act 2: return to Inbox, open the working mock, add an annotation, and fail a real Send on seal.
+    await click(page, button('Back'));
+    await clickRailTab(page, 'needs');
+    if (await evaluate(page, `Boolean(document.querySelector('[aria-label="Message actions"]'))`)) {
+      await click(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(node => node.innerText.trim() === 'Inbox')`);
+    }
+    await click(page, `[...document.querySelectorAll('button')].find(node => node.innerText.includes(${JSON.stringify(sendRequest.prompt)}) && node.getClientRects().length)`);
+    await visible(page, 'Open Review');
+    await click(page, button('Open Review'));
+    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
+      && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`),
+    'working Review engine ready', 30_000);
+    await click(page, `document.querySelector('[aria-label="Box (B)"]')`);
+    await openReviewDetails(page);
+    await click(page, button('Add at center'));
+    await closeReviewDetails(page);
+    await visible(page, 'Comments (1)');
+
+    const sealErrorPayload = JSON.stringify({
+      error: 'review_frame_unresponsive',
+      message: 'The mock did not answer in time. Keep it visible on screen, then try again.',
+    });
+    page.on('Fetch.requestPaused', (event) => {
+      if (new URL(event.request.url).pathname === '/api/needs-you/review/seal') {
+        void page.send('Fetch.fulfillRequest', {
+          requestId: event.requestId,
+          responseCode: 503,
+          responseHeaders: [{ name: 'content-type', value: 'application/json' }],
+          body: Buffer.from(sealErrorPayload, 'utf8').toString('base64'),
+        });
+      } else {
+        void page.send('Fetch.continueRequest', { requestId: event.requestId });
+      }
+    });
+    await page.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/needs-you/review/seal*' }] });
+    await click(page, button('Send annotations'));
+
+    const failedSendFeedback = await until(async () => {
+      const text = await feedbackText();
+      return text.includes('The mock did not answer in time.') ? text : null;
+    }, 'failed send feedback', 20_000);
+    await page.send('Fetch.disable');
+
+    // Assert 2: a genuine failed send still uses 'Annotations not sent' and retains markup.
+    assert.ok(failedSendFeedback.includes('Annotations not sent'), `expected Annotations not sent title, got: ${failedSendFeedback}`);
+    assert.ok(!failedSendFeedback.includes('Review not ready'), `failed send must not say Review not ready, got: ${failedSendFeedback}`);
+    assert.ok(failedSendFeedback.includes('The mock did not answer in time. Keep it visible on screen, then try again.'));
+    await visible(page, 'Comments (1)');
+
+    // Act 3: after the failed send, trigger an unrelated engine timeout with the exact same code and message without retrying Send.
+    await evaluate(page, `document.querySelector('[data-review-workspace]:not(.hidden) .dude-review-frame iframe')
+      .contentWindow.postMessage({ type: 't013-silence-bridge' }, '*')`);
+    await evaluate(page, `(() => {
+      const overlay = document.querySelector('[data-review-workspace]:not(.hidden) .dude-review-overlay');
+      overlay.focus();
+      overlay.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    })()`);
+
+    const postSendReadinessFeedback = await until(async () => {
+      const text = await feedbackText();
+      return text !== failedSendFeedback && text.includes('The mock did not answer in time.') ? text : null;
+    }, 'post-failed-send review_frame_unresponsive feedback', 20_000);
+
+    // Assert 3: the later no-send readiness error shows 'Review not ready', not stale 'Annotations not sent'.
+    assert.ok(postSendReadinessFeedback.includes('Review not ready'), `expected Review not ready title after failed send, got: ${postSendReadinessFeedback}`);
+    assert.ok(!postSendReadinessFeedback.includes('Annotations not sent'), `post-failed-send readiness error must not say Annotations not sent, got: ${postSendReadinessFeedback}`);
+    assert.ok(postSendReadinessFeedback.includes('The mock did not answer in time. Keep it visible on screen, then try again.'));
+    await visible(page, 'Comments (1)');
+    assert.equal(
+      fixture.provider.read().requests.find(({ requestHandle }) => requestHandle === sendPub.record.requestHandle).phase,
+      'pending',
+    );
+    assert.deepEqual(runtimeErrors, []);
+    writeEvidenceJson(output, 't013-review-feedback-titles', {
+      browser: browserState.version.Browser,
+      startupFeedback,
+      failedSendFeedback,
+      postSendReadinessFeedback,
+    });
+  } finally {
+    if (fixture) await fixture.close({ removeRoot: false });
+    if (browserState) await cleanupBrowserDriver(browserState);
+    await board.close();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
