@@ -30,6 +30,7 @@ const EXPECTED_REVIEW_STATIC = Object.freeze([
   'capture.mjs',
   'engine.mjs',
   'geometry.mjs',
+  'image-editor.mjs',
   'inspector.mjs',
   'panel.mjs',
   'shapes.mjs',
@@ -739,10 +740,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 126_300, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 129_787, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    '2bf24d05a04c690006a0ebce5a870c9bc90cbf044c635a453dc078fa78234982',
+    '4300b43b08568694472db0f0e33885f5ca89668738b8bb94e040f60e26f4df39',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);
@@ -762,10 +763,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_116_010, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_141_328, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    'e52dfd5249f91c8d80cffba12c1380a8638fb338058dc4306629824ad1835c35',
+    '51cde0ab2923a150e9c892f123ce38cb81b4bc8d9cd3e250a50d41903f1c54a3',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');
@@ -1090,6 +1091,8 @@ function assertT011WorkspaceContract() {
   assert.match(hook, /`\/api\/new-work\/issues\$\{/);
   assert.match(hook, /`\/api\/new-work\/files\$\{/);
   assert.match(hook, /nwFetch\('\/api\/new-work\/attachments'/);
+  assert.match(hook, /`\/api\/new-work\/attachments\/content\?/);
+  assert.match(hook, /nwFetch\('\/api\/new-work\/attachments\/replace'/);
   assert.match(hook, /nwFetch\('\/api\/new-work\/attachments\/remove'/);
   assert.match(hook, /nwFetch\('\/api\/new-work\/submit'/);
 }
@@ -1395,7 +1398,7 @@ test('074 About reads through the shared helper, bound to the hook lifetime and 
     'either the hook lifetime or the caller exit aborts the read');
   assert.match(reader, /return json\('\/api\/about', \{ signal: link\.signal \}\)\.finally\(link\.off\);/);
   assert.match(reader, /\}, \[\]\);/, 'a stable reader cannot rerun an entry read');
-  assert.match(hook, /respond, capture, packAction, requestImport, openReview, readHistory, readAbout,\s*readCatalog, lifecycleAction, readNewWorkIssues, readNewWorkFiles, uploadNewWorkAttachment, removeNewWorkAttachment, submitNewWork \};/);
+  assert.match(hook, /respond, capture, packAction, requestImport, openReview, readHistory, readAbout,\s*readCatalog, lifecycleAction, readNewWorkIssues, readNewWorkFiles, attachmentContentUrl,\s*uploadNewWorkAttachment, replaceNewWorkAttachment, removeNewWorkAttachment, submitNewWork \};/);
   // 072 replaces the footer's "About · Read only" with the recorded installed version, and the
   // channel row's label with "Update channel"; the rest of About's copy is unchanged. The footer's
   // version is a template literal, so its fixed parts are what the published bundle keeps.
@@ -1849,7 +1852,7 @@ test('two clean fixture builds remove stale assets and preserve every non-asset 
     assert.deepEqual(
       filesBelow(path.join(repo, 'src', 'extensions', 'dude', 'ui', 'review')),
       EXPECTED_REVIEW_STATIC,
-      'clean frontend builds retain exactly the nine separately adopted Review static files',
+      'clean frontend builds retain exactly the allowlisted Review static files',
     );
     for (const filename of EXPECTED_REVIEW_STATIC) {
       const retained = fs.readFileSync(path.join(repo, 'src', 'extensions', 'dude', 'ui', 'review', filename));

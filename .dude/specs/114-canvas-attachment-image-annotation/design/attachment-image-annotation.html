@@ -1,0 +1,2960 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Attachment Image Annotation — Feature 114 Canonical Mockup</title>
+<link rel="icon" href="data:,">
+<!--
+  FEATURE 114: ATTACHMENT IMAGE ANNOTATION EDITOR — CANONICAL PHASE 1 OFFLINE MOCKUP
+  Shell and tokens: .dude/specs/099-canvas-rich-new-work-intake/design/rich-new-work-intake.html (rev8 baseline)
+  Editor chrome: src/extensions/dude/frontend/review.jsx and src/extensions/dude/ui/review/{styles.css,shapes.mjs,geometry.mjs}
+  Data boundary: .dude/specs/114-canvas-attachment-image-annotation/contracts/api.md
+  Standalone offline HTML5: zero external network, CDN, font, image, or script requests.
+
+  URL query or hash params (hash overrides query):
+    theme=clearline|dude|strata|github-app|github-deficient   mode=light|dark
+    density=comfortable|compact   text=13|14|15|16
+    view=newwork|editor   nw=describe|problem|github
+    editorState=ready|seeded|loading|load-error|save-error-size|save-error-gate   (seeded=1 is an alias)
+    comments=closed|open   orient=vertical|horizontal   draft=editable|locked
+    discard=1 (opens the discard dialog on a seeded editor)   drawer=nav|right (below 1080px)
+    strip=open|closed   notes=open   fast=1
+-->
+<style>
+/* =====================================================================
+   0. Page and mock-only preview bar (outside .app)
+   ===================================================================== */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; overflow: hidden; background: #e6e6e3; color: #222; font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-text-size-adjust: 100%; }
+body[data-mode="dark"] { background: #1d1f1f; color: #ddd; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled, [aria-disabled="true"] { cursor: default; }
+[hidden] { display: none !important; }
+.vh { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+.mockstrip { flex: none; position: relative; z-index: 60; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 10px; border-bottom: 1px dashed #8a8a86; background: #f2f2ef; color: #2b2b2b; font: 12px/1.35 system-ui, -apple-system, sans-serif; min-width: 0; max-width: 100%; max-height: 70vh; overflow-y: auto; overflow-x: hidden; }
+body[data-mode="dark"] .mockstrip { background: #262828; color: #dcdcdc; border-bottom-color: #777; }
+.mockstrip .mk-title { font-weight: 600; white-space: nowrap; }
+.mockstrip label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 24px; max-width: 100%; min-width: 0; }
+.mockstrip select, .mockstrip .mk { min-height: 24px; padding: 1px 6px; border: 1px solid #6f6f6b; border-radius: 4px; background: #fff; color: #222; font-size: 12px; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; }
+.mockstrip .mk { min-width: 24px; }
+.mockstrip .mk .ic { width: 14px; height: 14px; flex: none; }
+body[data-mode="dark"] .mockstrip select, body[data-mode="dark"] .mockstrip .mk { background: #2f3131; color: #e8e8e8; border-color: #9a9a9a; }
+.mockstrip .mk-note { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border: 1px dashed #8a5a00; border-radius: 4px; background: #fff6df; color: #4a3200; font-weight: 600; max-width: 100%; overflow-wrap: anywhere; }
+body[data-mode="dark"] .mockstrip .mk-note { background: #3a2c0b; color: #ffe2a3; border-color: #c08a2a; }
+.mockstrip .mk-more { display: contents; }
+.mockstrip.closed .mk-more { display: none; }
+.mockstrip :focus-visible { outline: 2px solid #005a9e; outline-offset: 1px; }
+body[data-mode="dark"] .mockstrip :focus-visible { outline-color: #75b6e7; }
+.mk-dev { flex: 0 1 auto; max-width: 100%; min-width: 0; }
+.mk-dev[open] { flex: 1 0 100%; }
+.mk-dev > summary { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; min-width: 24px; padding: 2px 7px; border: 1px solid #6f6f6b; border-radius: 4px; background: #fff; color: #222; cursor: pointer; font-weight: 600; list-style: none; max-width: 100%; overflow-wrap: anywhere; }
+body[data-mode="dark"] .mk-dev > summary { background: #2f3131; color: #e8e8e8; border-color: #9a9a9a; }
+.mk-dev > summary::-webkit-details-marker { display: none; }
+.mk-dev > summary .ic { width: 14px; height: 14px; flex: none; transition: transform 120ms; }
+.mk-dev[open] > summary .ic { transform: rotate(90deg); }
+.mk-dev-body { margin-top: 6px; padding: 8px 10px; border: 1px dashed #6f6f6b; border-radius: 4px; background: #ffffff; color: #222; display: grid; gap: 6px; width: 100%; max-width: min(100%, 920px); max-height: min(46vh, 380px); overflow-y: auto; overflow-x: hidden; min-width: 0; overflow-wrap: anywhere; }
+body[data-mode="dark"] .mk-dev-body { background: #1f2121; color: #e6e6e6; border-color: #9a9a9a; }
+.mk-dev-body h4 { margin: 2px 0 0; font-size: 12px; font-weight: 700; color: inherit; overflow-wrap: anywhere; }
+.mk-dev-body p { margin: 0; }
+.mk-dev-body ol, .mk-dev-body ul { margin: 0; padding-left: 20px; display: grid; gap: 4px; min-width: 0; }
+.mk-dev-body li { min-width: 0; overflow-wrap: anywhere; }
+.mk-dev-body code { font: 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+@media (max-width: 420px) {
+  .mockstrip { padding: 4px 6px; gap: 4px 6px; }
+  .mockstrip select, .mockstrip .mk, .mk-dev > summary { white-space: normal; text-align: left; }
+  .mockstrip label { flex: 1 1 130px; }
+  .mockstrip select { width: 100%; }
+  .mockstrip.closed .mk-note { display: none; }
+}
+.stage { position: relative; flex: 1; min-height: 0; min-width: 0; display: flex; align-items: stretch; overflow: hidden; }
+
+/* =====================================================================
+   1. Canvas type, density, focus (rev8 --d-* token system, as in 099)
+   ===================================================================== */
+.app {
+  --t-md: var(--fs);
+  --t-sm: max(12px, calc(var(--fs) - 1px));
+  --t-xs: max(12px, calc(var(--fs) - 2px));
+  --t-h1: calc(var(--fs) + 6px);
+  --t-h2: calc(var(--fs) + 2px);
+  --ctl: 32px; --row: 36px; --hdr: 48px; --pad: 20px; --gap: 12px;
+  --drawer-w: 300px;
+  position: relative; flex: 1; display: flex; flex-direction: column;
+  min-width: 0; min-height: 0; overflow: hidden;
+  background: var(--d-bg-surface); color: var(--d-fg-default);
+  font-family: var(--d-font-ui); font-size: var(--fs); line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  container: canvas / inline-size;
+}
+.app[data-mode="light"] { color-scheme: light; }
+.app[data-mode="dark"] { color-scheme: dark; }
+.app[data-density="compact"] { --ctl: 28px; --row: 30px; --hdr: 44px; --pad: 14px; --gap: 8px; }
+.app.fast *, .app.fast *::before, .app.fast *::after { transition: none !important; animation-duration: 0s !important; }
+.app button { color: inherit; }
+.mono, code, kbd, pre { font-family: var(--d-font-mono); }
+code { font-size: 0.92em; overflow-wrap: anywhere; }
+.muted { color: var(--d-fg-muted); }
+.app :focus { outline: none; }
+.app :focus-visible { outline: 2px solid var(--d-focus-ring); outline-offset: 2px; box-shadow: 0 0 0 2px var(--d-focus-halo, transparent); }
+.app [tabindex="-1"]:is(h1, h2, h3, p, div:not([role]), section):focus-visible { outline: none; box-shadow: none; }
+svg.ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.35; stroke-linecap: round; stroke-linejoin: round; }
+svg.ic .f { fill: currentColor; stroke: none; }
+h1, h2, h3, h4, p, ul, ol, dl, dd, figure, blockquote, fieldset { margin: 0; }
+ul.plain, ol.plain { list-style: none; padding: 0; }
+
+/* =====================================================================
+   2. Chrome: top bar, three-pane shell, modal drawers, status bar (099)
+   ===================================================================== */
+.root { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.skip { position: absolute; left: 8px; top: -80px; z-index: 90; padding: 6px 10px; border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl); background: var(--d-bg-raised); color: var(--d-fg-default); }
+.skip:focus { top: 8px; }
+.topbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-height: var(--hdr); padding: 6px 10px; border-bottom: 1px solid var(--d-divider); background: var(--d-bg-surface); min-width: 0; }
+.tb-left { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; flex: 1 1 110px; min-width: 0; }
+.tb-title { margin: 0; font-size: var(--t-h2); font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.tb-right { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 6px; margin-left: auto; min-width: 0; max-width: 100%; }
+.shell { position: relative; flex: 1; min-height: 0; min-width: 0; display: grid; grid-template-rows: minmax(0, 1fr); }
+.shell.wide { grid-template-columns: var(--nav-w, 248px) 1px minmax(0, 1fr) 1px var(--right-w, 320px); }
+.shell.narrow { grid-template-columns: minmax(0, 1fr); }
+.pane { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.pane.nav { background: var(--d-bg-nav); }
+.pane.center { background: var(--d-bg-surface); container: center / inline-size; }
+.pane.right { background: var(--d-bg-surface); container: right / inline-size; }
+.sep { position: relative; z-index: 5; width: 24px; margin-inline: -11.5px; min-height: 0; background: transparent; cursor: col-resize; touch-action: none; }
+.sep::after { content: ""; position: absolute; inset-block: 0; left: 50%; width: 1px; background: var(--d-border-default); pointer-events: none; }
+.sep:hover::after, .sep.dragging::after { background: var(--d-focus-ring); }
+.app .sep:focus-visible { outline: 2px solid var(--d-focus-ring); outline-offset: -2px; box-shadow: none; background: transparent; }
+.app .sep:focus-visible::after { background: var(--d-focus-ring); }
+.pane.drawer { position: absolute; top: 0; bottom: 0; left: 0; z-index: 50; width: var(--drawer-w); max-width: calc(100% - 12px); border-right: 1px solid var(--d-divider); box-shadow: var(--d-shadow-overlay); }
+.pane.drawer.drawer-r { left: auto; right: 0; border-right: 0; border-left: 1px solid var(--d-divider); }
+.pane.right > .rbody { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.backdrop { position: absolute; inset: 0; z-index: 40; background: var(--d-scrim); }
+.scroll { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden; }
+.statusbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-height: 28px; padding: 3px 12px; border-top: 1px solid var(--d-divider); background: var(--d-bg-nav); color: var(--d-fg-muted); font-size: var(--t-xs); min-width: 0; }
+.statusbar .sb { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.statusbar .sb b { color: var(--d-fg-default); font-weight: 600; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--d-fg-muted); flex: none; }
+.dot.ok { background: var(--d-accent-emphasis); }
+
+/* =====================================================================
+   3. Controls (rev8 baseline; control boundaries use border.control)
+   ===================================================================== */
+.ib { display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: var(--ctl); min-height: var(--ctl); padding: 0; border: 0; border-radius: var(--d-r-ctl); background: transparent; color: var(--d-fg-muted); }
+.ib:hover:not(:disabled):not([aria-disabled="true"]), .ib[aria-expanded="true"] { background: var(--d-bg-hover); color: var(--d-fg-default); }
+.ib[aria-disabled="true"] { color: var(--d-fg-muted); }
+.ib.lab { gap: 6px; padding: 0 8px; color: var(--d-fg-default); font-size: var(--t-sm); white-space: nowrap; }
+.ib.lab .ic { color: var(--d-fg-muted); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--ctl); min-width: 24px; padding: 2px 12px; border: var(--d-bw) solid var(--d-border-control); border-radius: var(--d-r-ctl); background: var(--d-bg-raised); color: var(--d-fg-default); font-size: var(--t-sm); font-weight: var(--d-w-med); line-height: 1.3; white-space: nowrap; text-align: center; max-width: 100%; }
+.btn:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--d-bg-hover-solid); }
+.btn:active:not(:disabled):not([aria-disabled="true"]) { background: var(--d-bg-pressed); }
+.btn.primary { border-color: var(--d-accent-emphasis); background: var(--d-accent-emphasis); color: var(--d-fg-onAccent); font-weight: 600; }
+.btn.primary:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--d-accent-emphasis-hover); border-color: var(--d-accent-emphasis-hover); }
+.btn.danger { border-color: var(--d-danger-fg); color: var(--d-danger-fg); font-weight: 600; }
+.btn.danger:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--d-bg-raised); box-shadow: inset 0 0 0 1px var(--d-danger-fg); }
+.btn.quiet { border-color: transparent; background: transparent; }
+.btn.quiet:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--d-bg-hover); }
+.btn.sm { min-height: 24px; padding: 1px 8px; font-size: var(--t-xs); }
+.btn:disabled, .btn[aria-disabled="true"] { border-style: dashed; border-color: var(--d-border-control); background: transparent; color: var(--d-fg-muted); font-weight: var(--d-w-med); }
+.input { width: 100%; min-width: 0; max-width: 100%; min-height: var(--ctl); padding: 3px 8px; border: var(--d-bw) solid var(--d-border-control); border-radius: var(--d-r-menu); background: var(--d-bg-raised); color: var(--d-fg-default); font-size: var(--t-sm); line-height: 1.4; }
+textarea.input { resize: vertical; min-height: 84px; padding: 6px 8px; font-size: var(--t-md); }
+.input::placeholder { color: var(--d-fg-muted); opacity: 1; }
+.input[readonly] { background: var(--d-bg-sunken); }
+select.input { width: auto; max-width: 100%; padding-right: 8px; }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
+.lab { font-size: var(--t-sm); font-weight: 600; color: var(--d-fg-default); overflow-wrap: anywhere; }
+.big-lab { font-size: var(--t-h2); }
+.hint { font-size: var(--t-sm); color: var(--d-fg-muted); overflow-wrap: anywhere; }
+.pill { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 0 7px; min-height: 18px; border: 1px solid var(--d-border-control); border-radius: var(--d-pill-r); color: var(--d-fg-muted); font-size: var(--t-xs); line-height: 1.35; white-space: nowrap; max-width: 100%; }
+.pill .ic { width: 12px; height: 12px; }
+.pill.unsaved { border-color: var(--d-attention-fg); color: var(--d-fg-default); font-weight: 600; white-space: normal; }
+.pill.unsaved .ic { color: var(--d-attention-fg); }
+.tag { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border: 1px dashed var(--d-border-control); border-radius: var(--d-r-sm); color: var(--d-fg-muted); font-size: var(--t-xs); white-space: nowrap; }
+.tag.done { border-style: solid; color: var(--d-fg-default); font-weight: 600; }
+.tag.done .ic { width: 12px; height: 12px; color: var(--d-success-fg); }
+.cnt { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; min-height: 18px; padding: 0 5px; border: 1px solid var(--d-border-control); border-radius: var(--d-pill-r); font-size: var(--t-xs); font-weight: 600; line-height: 1; }
+.spin { display: inline-block; flex: none; width: 14px; height: 14px; border: 2px solid var(--d-border-control); border-top-color: var(--d-fg-default); border-radius: 50%; animation: spin 900ms linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+kbd { display: inline-flex; align-items: center; padding: 0 4px; min-height: 16px; border: 1px solid var(--d-border-control); border-radius: var(--d-r-sm); font-size: 0.92em; line-height: 1.2; white-space: nowrap; }
+
+/* =====================================================================
+   4. Navigator rail (rev8, one Work > New work row)
+   ===================================================================== */
+.nav-head { flex: none; display: flex; align-items: center; gap: 4px; min-height: var(--hdr); padding: 0 8px 0 14px; }
+.ws-name { flex: 1; min-width: 0; font-size: var(--t-md); font-weight: 600; overflow-wrap: anywhere; }
+.nav-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 4px 12px 12px; }
+.nav-group { margin-bottom: 12px; }
+.nav-group__header { display: flex; align-items: center; min-height: 30px; gap: 4px; }
+.app .nav-group__toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; min-width: 24px; padding: 2px 8px; border: 0; border-radius: var(--d-r-ctl); background: transparent; color: var(--d-fg-muted); font-size: var(--t-xs); font-weight: 600; text-align: left; }
+.app[data-density="compact"] .nav-group__toggle { min-height: 24px; }
+.app .nav-group__toggle:hover { background: var(--d-bg-hover); color: var(--d-fg-default); }
+.nav-group__chevron { width: 14px; height: 14px; flex: none; transition: transform 120ms ease; }
+.nav-group__toggle[aria-expanded="false"] .nav-group__chevron { transform: rotate(-90deg); }
+.nav-group__body { display: grid; gap: 1px; }
+.nav-row { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; min-height: var(--row); padding: 4px 10px; border: 0; border-radius: var(--d-r-ctl); background: transparent; color: var(--d-fg-default); font-size: var(--t-md); text-align: left; }
+.nav-row:hover { background: var(--d-bg-hover); }
+.nav-row[aria-current="page"] { background: var(--d-bg-selected); font-weight: 600; }
+.nav-row .ic { color: var(--d-fg-muted); }
+.nav-row .nl { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.nav-row .nc { color: var(--d-fg-muted); font-size: var(--t-xs); font-weight: 400; flex: none; overflow-wrap: anywhere; }
+
+/* =====================================================================
+   5. Center content, right pane, notes
+   ===================================================================== */
+.cv { padding: 14px var(--pad) 40px; min-width: 0; }
+.qual { display: flex; gap: 8px; align-items: flex-start; padding: 6px 10px; border: 1px dashed var(--d-border-control); border-radius: var(--d-r-ctl); color: var(--d-fg-muted); font-size: var(--t-sm); max-width: 75ch; min-width: 0; overflow-wrap: anywhere; }
+.qual > .ic { margin-top: 2px; }
+.note { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--d-border-default); border-radius: var(--d-r-ctl); background: var(--d-bg-sunken); font-size: var(--t-sm); max-width: 75ch; min-width: 0; overflow-wrap: anywhere; }
+.note > .ic { margin-top: 2px; flex: none; }
+.note.err { border-color: var(--d-danger-fg); }
+.note.err > .ic { color: var(--d-danger-fg); }
+.note-b { flex: 1 1 auto; display: grid; gap: 4px; min-width: 0; }
+.note-b > b { font-weight: 600; }
+.errs { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+.rhead { flex: none; display: flex; align-items: center; gap: 6px; min-height: var(--hdr); padding: 0 8px 0 14px; border-bottom: 1px solid var(--d-border-muted); }
+.rhead h2 { flex: 1; min-width: 0; font-size: var(--t-md); font-weight: 600; overflow-wrap: anywhere; }
+.rbody { padding: 12px 14px 30px; display: grid; gap: 18px; align-content: start; min-width: 0; }
+.rsec { min-width: 0; display: grid; gap: 6px; }
+.rsec h3 { font-size: var(--t-sm); font-weight: 600; overflow-wrap: anywhere; }
+.kv { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; font-size: var(--t-sm); min-width: 0; }
+.kv dt { color: var(--d-fg-muted); font-size: var(--t-xs); overflow-wrap: anywhere; }
+.kv dd { min-width: 0; margin-bottom: 6px; overflow-wrap: anywhere; }
+/* =====================================================================
+   6. New work (099 classes) and image attachment rows (114)
+   ===================================================================== */
+.decide { display: grid; gap: 16px; max-width: 820px; min-width: 0; }
+.app[data-density="compact"] .decide { gap: 12px; }
+.nw-panel { display: grid; gap: 16px; min-width: 0; }
+.app[data-density="compact"] .nw-panel { gap: 12px; }
+.nw-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border: 1px solid var(--d-border-default); border-radius: var(--d-r-menu); background: var(--d-bg-surface); max-width: 100%; min-width: 0; }
+.seg > button { display: inline-flex; align-items: center; gap: 6px; min-height: max(24px, calc(var(--ctl) - 4px)); min-width: 24px; padding: 2px 10px; border: 1px solid transparent; border-radius: var(--d-r-ctl); background: transparent; color: var(--d-fg-default); font-size: var(--t-sm); line-height: 1.3; white-space: nowrap; max-width: 100%; text-align: left; }
+.seg > button .ic { color: var(--d-fg-muted); }
+.seg > button:hover { background: var(--d-bg-hover); }
+.seg > button[aria-selected="true"] { background: var(--d-bg-selected); border-color: var(--d-border-control); font-weight: 600; }
+.seg > button[aria-selected="true"] .ic { color: var(--d-fg-default); }
+.nw-att { display: grid; gap: 8px; min-width: 0; }
+.nw-att-h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.dropzone { display: grid; gap: 8px; padding: 10px 12px; border: 1px dashed var(--d-border-control); border-radius: var(--d-r-menu); background: var(--d-bg-sunken); min-width: 0; }
+.dropzone.over { border-style: solid; border-color: var(--d-accent-fg); background: var(--d-bg-selected); }
+.dz-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; }
+.dz-main > .ic { color: var(--d-fg-muted); }
+.dz-copy { flex: 1 1 180px; min-width: 0; font-size: var(--t-sm); overflow-wrap: anywhere; }
+.dz-actions { display: flex; flex-wrap: wrap; gap: 6px 8px; min-width: 0; }
+.att-list { display: grid; border: 1px solid var(--d-border-default); border-radius: var(--d-r-ctl); background: var(--d-bg-raised); min-width: 0; }
+.att-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto auto; grid-template-areas: "lead main meta acts"; align-items: center; gap: 4px 10px; min-height: 36px; padding: 4px 6px 4px 8px; border-bottom: 1px solid var(--d-border-muted); font-size: var(--t-sm); min-width: 0; }
+.att-row:last-child { border-bottom: 0; }
+.att-row.img { min-height: 44px; }
+.att-row[data-annotatable] { -webkit-user-select: none; user-select: none; }
+.att-row[data-annotatable]:hover { background: var(--d-bg-hover); }
+.att-lead { grid-area: lead; display: flex; align-items: center; justify-content: center; width: 44px; min-height: 20px; color: var(--d-fg-muted); }
+.att-thumb { display: block; width: 44px; height: 32px; object-fit: contain; border: 1px solid var(--d-border-control); border-radius: var(--d-r-sm); background: var(--d-bg-sunken); }
+.att-main { grid-area: main; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; }
+.att-name { min-width: 0; overflow-wrap: anywhere; font-weight: var(--d-w-med); }
+.att-name.mono { font-family: var(--d-font-mono); font-size: var(--t-xs); }
+.att-meta { grid-area: meta; color: var(--d-fg-muted); font-size: var(--t-xs); white-space: nowrap; }
+.att-acts { grid-area: acts; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; min-width: 0; }
+.att-btn { min-width: 24px; min-height: 24px; padding: 2px 8px; font-size: var(--t-xs); }
+.att-btn .ic { width: 14px; height: 14px; }
+.save-ok { display: flex; gap: 6px; align-items: flex-start; color: var(--d-fg-default); }
+.save-ok > .ic { margin-top: 2px; color: var(--d-success-fg); }
+.rp { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--d-border-default); border-radius: var(--d-r-menu); background: var(--d-bg-surface); min-width: 0; }
+.rp-list { display: grid; min-width: 0; border-top: 1px solid var(--d-border-muted); }
+.rp-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; width: 100%; min-height: 32px; padding: 4px 8px; border: 0; border-bottom: 1px solid var(--d-border-muted); background: transparent; color: var(--d-fg-default); font-size: var(--t-sm); text-align: left; }
+.rp-row:hover:not([aria-disabled="true"]) { background: var(--d-bg-hover); }
+.rp-row .ic { color: var(--d-fg-muted); }
+.rp-path { min-width: 0; font-family: var(--d-font-mono); font-size: var(--t-xs); overflow-wrap: anywhere; }
+.rp-st { font-size: var(--t-xs); color: var(--d-fg-muted); white-space: nowrap; }
+.rp-row:not([aria-disabled="true"]) .rp-st { color: var(--d-fg-link); font-weight: 600; }
+.rp-row[aria-disabled="true"] { color: var(--d-fg-muted); }
+
+/* =====================================================================
+   7. Annotate image workspace (Review bar, stage, status line)
+   ===================================================================== */
+.rv { position: relative; flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow-x: hidden; overflow-y: auto; background: var(--d-bg-nav); }
+.rv-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: var(--hdr); padding: 6px 12px; border-bottom: 1px solid var(--d-divider); background: var(--d-bg-surface); min-width: 0; }
+.rv-id { flex: 1 1 180px; min-width: 0; display: grid; gap: 1px; }
+.rv-eyebrow { font-size: var(--t-xs); color: var(--d-fg-muted); overflow-wrap: anywhere; }
+.rv-name { margin: 0; font-size: var(--t-h2); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.rv-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: var(--t-xs); color: var(--d-fg-muted); min-width: 0; }
+.rv-acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 6px; margin-left: auto; min-width: 0; max-width: 100%; }
+.rv-acts .ib:not([aria-disabled="true"]) { color: var(--d-fg-default); }
+.rv-work { flex: 1 1 0; min-height: 260px; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 4px; }
+.rv-band { position: relative; flex: 1 1 0; min-height: 160px; min-width: 0; display: flex; }
+.rv-engine { flex: 1; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 12px; background: var(--d-bg-sunken); border: 1px solid var(--d-border-default); border-radius: var(--d-r-sm); }
+.rv-frame { position: relative; max-width: 100%; margin: 0 auto; forced-color-adjust: none; }
+.rv-frame > img { display: block; width: 100%; height: auto; -webkit-user-drag: none; -webkit-user-select: none; user-select: none; pointer-events: none; }
+.rv-ov { position: absolute; inset: 0; width: 100%; height: 100%; display: block; overflow: visible; touch-action: none; cursor: crosshair; }
+.rv-ov[data-tool="select"] { cursor: default; }
+.rv-ov[data-action="move"] { cursor: move; }
+.rv-ov[data-action="nwse-resize"] { cursor: nwse-resize; }
+.rv-ov[data-action="nesw-resize"] { cursor: nesw-resize; }
+.rv-ov[data-action="ew-resize"] { cursor: ew-resize; }
+.rv-ov[data-action="ns-resize"] { cursor: ns-resize; }
+.rv-ov[data-busy] { cursor: progress; }
+.app .rv-ov:focus-visible { outline: none; box-shadow: none; }
+.rv-frame:has(> .rv-ov:focus-visible)::after { content: ""; position: absolute; inset: 0; border: 2px solid var(--d-focus-ring); box-shadow: inset 0 0 0 2px var(--d-bg-surface); pointer-events: none; }
+.rv-msg { display: flex; align-items: center; gap: 8px; padding: 24px 12px; color: var(--d-fg-default); font-size: var(--t-sm); overflow-wrap: anywhere; }
+.rv-loaderr { margin: 12px auto; }
+.rv-status { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; min-height: 24px; padding: 2px 6px; color: var(--d-fg-muted); font-size: var(--t-xs); min-width: 0; overflow-wrap: anywhere; }
+.rv-status > span { min-width: 0; }
+
+/* Floating palette: Review geometry (36px tools, 24px grip, 1px hairline) */
+.pal { position: absolute; z-index: 4; display: flex; gap: 2px; padding: 2px; min-width: 0; min-height: 0; background: var(--d-bg-surface); border: 1px solid var(--d-border-default); border-radius: var(--d-r-ctl); box-shadow: var(--d-shadow-overlay); }
+.pal.v { left: 8px; top: 8px; flex-direction: column; align-items: stretch; max-height: calc(100% - 16px); }
+.pal.h { right: 8px; bottom: 8px; flex-direction: row; align-items: center; max-width: calc(100% - 16px); max-height: calc(100% - 16px); }
+.pal-tools { display: flex; gap: 2px; min-width: 0; min-height: 0; }
+.pal.v .pal-tools { flex-direction: column; flex: 0 1 auto; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
+.pal.h .pal-tools { flex: 0 1 auto; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; max-width: 100%; scrollbar-width: thin; }
+.app .pbtn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--d-r-ctl); background: transparent; color: var(--d-fg-default); }
+.pbtn .ic { width: 18px; height: 18px; }
+.pbtn:hover:not([aria-disabled="true"]):not([aria-pressed="true"]) { background: var(--d-bg-hover); }
+.pbtn[aria-pressed="true"] { background: var(--d-bg-selected); box-shadow: inset 0 0 0 2px var(--d-accent-fg); }
+.pbtn[aria-pressed="true"] .ic { stroke-width: 1.9; }
+.pbtn[aria-disabled="true"] { color: var(--d-fg-muted); }
+.app .pbtn:focus-visible, .app .pal-grip:focus-visible { outline: 2px solid var(--d-focus-ring); outline-offset: -2px; box-shadow: inset 0 0 0 4px var(--d-focus-halo, transparent); }
+.app .pbtn[aria-pressed="true"]:focus-visible { box-shadow: inset 0 0 0 4px var(--d-bg-surface), inset 0 0 0 6px var(--d-accent-fg); }
+.app .pal-grip { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; padding: 0; border: 0; border-radius: var(--d-r-sm); background: transparent; color: var(--d-fg-muted); cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
+.pal.v .pal-grip { width: 100%; height: 24px; }
+.pal.h .pal-grip { width: 24px; align-self: stretch; }
+.pal-grip:hover, .pal-grip[aria-expanded="true"] { background: var(--d-bg-hover); color: var(--d-fg-default); }
+.pal-grip.dragging { cursor: grabbing; }
+.pal-sep { flex: none; background: var(--d-border-default); }
+.pal.v .pal-sep { height: 1px; margin: 2px 4px; }
+.pal.h .pal-sep { width: 1px; height: 24px; margin: 0 2px; align-self: center; }
+.pal-dismiss { position: absolute; inset: 0; z-index: 3; }
+.pal-menu { position: absolute; left: 0; top: 0; z-index: 6; display: grid; min-width: min(180px, calc(100% - 8px)); max-width: calc(100% - 8px); padding: 4px; background: var(--d-bg-raised); border: 1px solid var(--d-border-default); border-radius: var(--d-r-menu); box-shadow: var(--d-shadow-overlay); }
+.app .pal-menu [role="menuitem"] { display: flex; align-items: center; min-height: 28px; padding: 4px 10px; border: 0; border-radius: var(--d-r-ctl); background: transparent; color: var(--d-fg-default); font-size: var(--t-sm); text-align: left; white-space: normal; }
+.pal-menu [role="menuitem"]:hover { background: var(--d-bg-hover); }
+.pal-menu-sep { height: 1px; margin: 4px 2px; background: var(--d-border-muted); }
+.app .pal-menu [role="menuitem"]:focus-visible { outline-offset: -2px; box-shadow: none; }
+
+.tip { position: absolute; left: 0; top: 0; z-index: 85; max-width: min(280px, calc(100% - 8px)); padding: 4px 8px; border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl); background: var(--d-bg-raised); color: var(--d-fg-default); font-size: var(--t-xs); line-height: 1.35; box-shadow: var(--d-shadow-overlay); overflow-wrap: anywhere; }
+.tip kbd { margin-left: 4px; }
+
+/* Comments and geometry drawer (modal, right side, as in Review) */
+.rv-scrim { position: absolute; inset: 0; z-index: 40; background: var(--d-scrim); }
+.rv-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 50; display: flex; flex-direction: column; width: min(400px, calc(100% - 12px)); min-width: 0; background: var(--d-bg-raised); border-left: 1px solid var(--d-divider); box-shadow: var(--d-shadow-overlay); }
+.dr-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: var(--hdr); padding: 0 8px 0 14px; border-bottom: 1px solid var(--d-border-muted); }
+.dr-head h2 { flex: 1; min-width: 0; font-size: var(--t-md); font-weight: 600; overflow-wrap: anywhere; }
+.dr-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 12px 14px 16px; display: grid; gap: 14px; align-content: start; min-width: 0; }
+.dr-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 14px 12px; border-top: 1px solid var(--d-border-muted); min-width: 0; }
+.dr-foot .hint { flex: 1 1 160px; }
+.an-list { display: grid; border: 1px solid var(--d-border-default); border-radius: var(--d-r-ctl); min-width: 0; }
+.an-list > li + li { border-top: 1px solid var(--d-border-muted); }
+.app .an-item { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: start; gap: 2px 8px; width: 100%; min-height: 40px; padding: 6px 8px 6px 6px; border: 0; border-left: 2px solid transparent; background: transparent; color: var(--d-fg-default); font-size: var(--t-sm); text-align: left; }
+.an-item:hover { background: var(--d-bg-hover); }
+.an-item[aria-current="true"] { background: var(--d-bg-selected); border-left-color: var(--d-accent-fg); }
+.an-item > .ic { margin-top: 2px; color: var(--d-fg-muted); }
+.an-t { font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.an-c { grid-column: 2 / -1; color: var(--d-fg-muted); font-size: var(--t-xs); overflow-wrap: anywhere; white-space: pre-wrap; min-width: 0; }
+.an-sel { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--d-border-muted); min-width: 0; }
+.an-sel-h { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.an-sel-h h3 { font-size: var(--t-sm); font-weight: 600; overflow-wrap: anywhere; }
+.geo { border: 0; padding: 0; min-width: 0; display: grid; gap: 6px; }
+.geo legend { padding: 0; margin-bottom: 4px; font-size: var(--t-sm); font-weight: 600; }
+.geo-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 6px 8px; min-width: 0; }
+
+/* =====================================================================
+   8. Native dialog (discard confirmation)
+   ===================================================================== */
+dialog.dlg { padding: 0; margin: auto; width: min(480px, calc(100vw - 24px)); max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); border: var(--d-bw) solid var(--d-border-default); border-radius: var(--d-r-dlg); background: var(--d-bg-raised); color: var(--d-fg-default); box-shadow: var(--d-shadow-overlay); overflow: hidden; font: inherit; }
+dialog.dlg:not([open]) { display: none; }
+dialog.dlg[open] { display: flex; flex-direction: column; }
+dialog.dlg::backdrop { background: var(--d-scrim, rgba(20, 20, 20, 0.45)); }
+.dlg-h { display: flex; align-items: flex-start; gap: 8px; padding: 12px 16px 8px; border-bottom: 1px solid var(--d-border-muted); }
+.dlg-h h2 { flex: 1; min-width: 0; font-size: var(--t-h2); font-weight: 600; overflow-wrap: anywhere; }
+.dlg-b { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px; display: grid; gap: 10px; align-content: start; min-width: 0; overflow-wrap: anywhere; }
+.dlg-f { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 10px 16px 14px; border-top: 1px solid var(--d-border-muted); }
+
+/* =====================================================================
+   9. Narrow reflow (768, 360, 180, 200% zoom; zero page overflow)
+   ===================================================================== */
+@container canvas (max-width: 560px) {
+  .rv-bar { padding: 4px 8px; gap: 4px 6px; }
+  .rv-acts { margin-left: 0; justify-content: flex-start; }
+}
+@container canvas (max-width: 420px) {
+  .topbar { padding: 4px 6px; gap: 4px; }
+  .statusbar { padding: 3px 6px; gap: 2px 8px; }
+  .seg > button, .ib.lab, .btn { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+  .rv-engine { padding: 6px; }
+  .rv-work { padding: 2px; }
+}
+@container center (max-width: 520px) {
+  .att-row { grid-template-columns: 44px minmax(0, 1fr) auto; grid-template-areas: "lead main acts" "lead meta acts"; }
+  .att-meta { white-space: normal; }
+}
+@container center (max-width: 400px) {
+  .cv { padding: 10px 8px 32px; }
+  .btn, .seg > button { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+  .dropzone, .rp { padding: 8px; }
+  .rp-row { grid-template-columns: 16px minmax(0, 1fr); }
+  .rp-st { grid-column: 2; white-space: normal; }
+}
+@container center (max-width: 340px) {
+  .att-row { grid-template-columns: 44px minmax(0, 1fr); grid-template-areas: "lead main" "lead meta" "acts acts"; padding-left: 6px; }
+  .att-acts { justify-content: flex-start; }
+}
+@container center (max-width: 260px) {
+  .att-btn .rm-t { display: none; }
+  .att-btn { padding: 2px 4px; }
+}
+@container right (max-width: 240px) {
+  .rbody { padding: 10px 8px 24px; }
+}
+
+/* =====================================================================
+   10. Forced colors and reduced motion
+   ===================================================================== */
+@media (forced-colors: active) {
+  .app :focus-visible { outline: 2px solid Highlight; }
+  .btn, .input, .seg, .pill, .tag, .note, .qual, .dropzone, .att-list, .rp, .cnt, kbd, dialog.dlg, .pane.drawer, .pal, .pal-menu, .tip, .rv-drawer, .an-list, .att-thumb, .rv-engine { border-color: CanvasText; }
+  .btn.primary:not(:disabled):not([aria-disabled="true"]) { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
+  .btn:disabled, .btn[aria-disabled="true"] { forced-color-adjust: none; background: Canvas; color: GrayText; border-color: GrayText; border-style: dashed; }
+  .ib[aria-disabled="true"], .pbtn[aria-disabled="true"] { color: GrayText; }
+  .seg > button { border-color: Canvas; }
+  .seg > button[aria-selected="true"], .nav-row[aria-current="page"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .pbtn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; box-shadow: none; outline: 2px solid CanvasText; outline-offset: -4px; }
+  .app .pbtn[aria-pressed="true"]:focus-visible { box-shadow: none; outline: 2px solid CanvasText; outline-offset: -2px; }
+  .an-item[aria-current="true"] { outline: 2px solid Highlight; outline-offset: -2px; border-left-color: Highlight; }
+  .note.err { border-width: 2px; }
+  .pill.unsaved { border-width: 2px; border-style: double; }
+  .dropzone.over { border: 2px solid Highlight; }
+  .rp-row[aria-disabled="true"] { color: GrayText; }
+  .att-row[data-annotatable]:hover { background: Canvas; }
+  .sep::after { forced-color-adjust: none; background: CanvasText; }
+  .app .sep:focus-visible::after { background: Highlight; }
+  .dot { forced-color-adjust: none; background: CanvasText; }
+  .spin { forced-color-adjust: none; border-color: CanvasText; border-top-color: Canvas; }
+  .rv-frame:has(> .rv-ov:focus-visible)::after { border-color: Highlight; box-shadow: inset 0 0 0 2px Canvas; }
+  .pal-sep, .pal-menu-sep { forced-color-adjust: none; background: CanvasText; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+<defs>
+  <symbol id="i-panel-left" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 2.75v10.5"/></symbol>
+  <symbol id="i-panel-right" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M10 2.75v10.5"/></symbol>
+  <symbol id="i-panel-bottom" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M1.75 9.75h12.5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></symbol>
+  <symbol id="i-chev-down" viewBox="0 0 16 16"><path d="M3.5 6 8 10.5 12.5 6"/></symbol>
+  <symbol id="i-chev-right" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.45-3.55M13 2.75v3h-3"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 2.25 14.25 13H1.75z"/><path d="M8 6.5v3"/><circle class="f" cx="8" cy="11.1" r=".75"/></symbol>
+  <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M8 7.25v3.5"/><circle class="f" cx="8" cy="5.25" r=".8"/></symbol>
+  <symbol id="i-dot" viewBox="0 0 16 16"><circle class="f" cx="8" cy="8" r="3"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 16 16"><path d="M4 2.25h5.5L13 5.75v8H4z"/><path d="M9.5 2.25v3.5H13M6 8.5h4.5M6 11h3"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 16 16"><path d="M8 10.5V2.75M5 5.5 8 2.5l3 3"/><path d="M2.75 10v2.25a1 1 0 0 0 1 1h8.5a1 1 0 0 0 1-1V10"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+  <symbol id="i-comment" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7.25h-6L4.5 13.25v-2.5h-2z"/></symbol>
+  <symbol id="i-save" viewBox="0 0 16 16"><path d="M3 2.75h8l2.25 2.25v8.25H3z"/><path d="M5.25 2.75v3h5v-3M5.25 13.25V9.5h5.5v3.75"/></symbol>
+  <symbol id="i-issue" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><circle class="f" cx="8" cy="8" r="1.5"/></symbol>
+  <symbol id="i-flag" viewBox="0 0 16 16"><path d="M3.5 14V2.5M3.5 3h8l-1.75 2.75L11.5 8.5h-8"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 16 16"><path d="M10.75 2.75 13.25 5.25 5.5 13H3v-2.5z"/><path d="M9.25 4.25l2.5 2.5"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.5"/><circle cx="10.5" cy="8" r="1.5"/><circle cx="6.5" cy="11.5" r="1.5"/></symbol>
+  <symbol id="i-arrow-left" viewBox="0 0 16 16"><path d="M13 8H3.5M7.5 4 3.5 8l4 4"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 16 16"><path d="M5.5 6.5h5.25a2.75 2.75 0 0 1 0 5.5H7"/><path d="M7.5 4 5 6.5 7.5 9"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 16 16"><path d="M10.5 6.5H5.25a2.75 2.75 0 0 0 0 5.5H9"/><path d="M8.5 4 11 6.5 8.5 9"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.25a1 1 0 0 0 1 .75h3.8a1 1 0 0 0 1-.75l.6-8.25"/></symbol>
+  <symbol id="i-t-select" viewBox="0 0 16 16"><path d="M4 2.5 12 8.4l-3.6.7 2 3.9-1.7.9-2-3.9L4 12.5z"/></symbol>
+  <symbol id="i-t-redact" viewBox="0 0 16 16"><path d="M2.5 3h7M2.5 13h5"/><rect class="f" x="2" y="5.5" width="12" height="5"/></symbol>
+  <symbol id="i-t-box" viewBox="0 0 16 16"><rect x="2.75" y="3.25" width="10.5" height="9.5" rx="1"/></symbol>
+  <symbol id="i-t-circle" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/></symbol>
+  <symbol id="i-t-arrow" viewBox="0 0 16 16"><path d="M4 12 12 4M6.5 4H12v5.5"/></symbol>
+  <symbol id="i-t-line" viewBox="0 0 16 16"><path d="M3 13 13 3"/></symbol>
+  <symbol id="i-t-highlight" viewBox="0 0 16 16"><path d="M10 2.5 13.5 6l-6 6H4v-3.5z"/><path d="M2.5 14.25h6"/></symbol>
+  <symbol id="i-grip-v" viewBox="0 0 16 16"><circle class="f" cx="6" cy="4" r="1.1"/><circle class="f" cx="10" cy="4" r="1.1"/><circle class="f" cx="6" cy="8" r="1.1"/><circle class="f" cx="10" cy="8" r="1.1"/><circle class="f" cx="6" cy="12" r="1.1"/><circle class="f" cx="10" cy="12" r="1.1"/></symbol>
+  <symbol id="i-grip-h" viewBox="0 0 16 16"><circle class="f" cx="4" cy="6" r="1.1"/><circle class="f" cx="8" cy="6" r="1.1"/><circle class="f" cx="12" cy="6" r="1.1"/><circle class="f" cx="4" cy="10" r="1.1"/><circle class="f" cx="8" cy="10" r="1.1"/><circle class="f" cx="12" cy="10" r="1.1"/></symbol>
+</defs>
+</svg>
+
+<div id="strip-root"></div>
+<div class="stage" id="stage">
+  <div class="app" id="app">
+    <div class="root" id="root"></div>
+    <div class="tip" id="tip" hidden aria-hidden="true"></div>
+    <dialog class="dlg" id="discard-dlg" aria-labelledby="dd-h" aria-describedby="dd-d">
+      <div class="dlg-h"><h2 id="dd-h">Discard unsaved annotations?</h2></div>
+      <div class="dlg-b">
+        <p id="dd-d">Your unsaved annotations will be lost. The staged image stays exactly as it was.</p>
+        <p class="hint">Keep editing returns to your marks. Discard changes closes the editor and leaves New work as it was.</p>
+      </div>
+      <div class="dlg-f">
+        <button type="button" class="btn danger" data-dlg="discard"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-trash"></use></svg>Discard changes</button>
+        <button type="button" class="btn primary" data-dlg="keep" autofocus>Keep editing</button>
+      </div>
+    </dialog>
+  </div>
+</div>
+<div id="live" class="vh" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+/* =====================================================================
+   1. Utilities
+   ===================================================================== */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ic = (id, cls = '') => `<svg class="ic${cls ? ` ${cls}` : ''}" aria-hidden="true" focusable="false"><use href="#i-${id}"></use></svg>`;
+const plural = (n, w, many = `${w}s`) => `${n} ${n === 1 ? w : many}`;
+const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+const announce = (msg) => { const l = $('#live'); if (!l) return; l.textContent = ''; setTimeout(() => { l.textContent = msg; }, 30); };
+const later = (fn, ms = 700) => setTimeout(fn, M.fast ? 0 : ms);
+/* Same formatter as fmtBytes in src/extensions/dude/frontend/new-work.jsx. */
+const fmtBytes = (n) => (n < 1024 ? `${n || 0} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1048576).toFixed(1)} MiB`);
+const isTyping = (el) => el instanceof Element && (el.matches('input, textarea, select') || el.isContentEditable);
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+
+/* =====================================================================
+   2. Baked themes (copied from the 099 mockup): Clearline default, Dude,
+      Strata, GitHub app, and a contrast-deficient host palette that
+      guardContrast() repairs before anything renders.
+   ===================================================================== */
+const THEMES = {
+  clearline: {
+    id: 'clearline', name: 'Clearline',
+    fonts: {
+      ui: 'Inter, "Inter Variable", system-ui, -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif',
+      mono: '"JetBrains Mono", "JetBrains Mono NL", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    },
+    shape: { radiusSm: '2px', radiusMd: '4px', radiusLg: '8px', radiusXl: '8px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#F3F2F1', 'bg.nav': '#F3F2F1', 'bg.surface': '#FFFFFF', 'bg.raised': '#FFFFFF', 'bg.sunken': '#F3F2F1',
+        'bg.hover': 'rgba(32, 31, 30, 0.06)', 'bg.selected': '#EDEBE9',
+        'fg.default': '#201F1E', 'fg.muted': '#605E5C', 'fg.subtle': '#605E5C', 'fg.onAccent': '#FFFFFF', 'fg.link': '#0065B3',
+        'border.default': '#E1DFDD', 'border.muted': '#EDEBE9', 'border.control': '#767676',
+        'accent.fg': '#0065B3', 'accent.emphasis': '#0067B8', 'accent.subtle': '#DEECF9', 'focus.ring': '#005A9E',
+        'success.fg': '#107C10', 'success.subtle': '#DFF6DD', 'attention.fg': '#7A5800', 'attention.subtle': '#FFF4CE',
+        'danger.fg': '#A4262C', 'danger.subtle': '#FDE7E9', 'info.fg': '#0067B8', 'info.subtle': '#DEECF9',
+        'shadow.overlay': '0 4px 12px rgba(0, 0, 0, 0.12)', 'scrim': 'rgba(32, 31, 30, 0.4)',
+      },
+      dark: {
+        'bg.canvas': '#1B1A19', 'bg.nav': '#1B1A19', 'bg.surface': '#2B2A29', 'bg.raised': '#323130', 'bg.sunken': '#1B1A19',
+        'bg.hover': 'rgba(255, 255, 255, 0.07)', 'bg.selected': '#3B3A39',
+        'fg.default': '#FFFFFF', 'fg.muted': '#C8C6C4', 'fg.subtle': '#C8C6C4', 'fg.onAccent': '#000000', 'fg.link': '#75B6E7',
+        'border.default': '#737373', 'border.muted': '#484644', 'border.control': '#A19F9D',
+        'accent.fg': '#75B6E7', 'accent.emphasis': '#297FC3', 'accent.subtle': '#20384D', 'focus.ring': '#75B6E7',
+        'success.fg': '#83BC08', 'success.subtle': '#054B16', 'attention.fg': '#FFB900', 'attention.subtle': '#45391A',
+        'danger.fg': '#F4734E', 'danger.subtle': '#4A2724', 'info.fg': '#75B6E7', 'info.subtle': '#20384D',
+        'shadow.overlay': '0 4px 12px rgba(0, 0, 0, 0.12)', 'scrim': 'rgba(0, 0, 0, 0.55)',
+      },
+    },
+  },
+  dude: {
+    id: 'dude', name: 'Dude',
+    fonts: {
+      ui: '"Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif',
+      mono: '"Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, "SFMono-Regular", monospace',
+    },
+    shape: { radiusSm: '6px', radiusMd: '6px', radiusLg: '8px', radiusXl: '14px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#E7EDEB', 'bg.nav': '#EEF3F1', 'bg.surface': '#F9FBFA', 'bg.raised': '#FFFFFF', 'bg.sunken': '#EBF0EE',
+        'bg.hover': 'rgba(14, 64, 58, 0.06)', 'bg.selected': '#DAEDE9',
+        'fg.default': '#13211E', 'fg.muted': '#44544F', 'fg.subtle': '#52625D', 'fg.onAccent': '#FFFFFF', 'fg.link': '#0A6660',
+        'border.default': '#D3DDDA', 'border.muted': '#E1E8E5', 'border.control': '#71847F',
+        'accent.fg': '#0A6660', 'accent.emphasis': '#0E7A72', 'accent.subtle': '#D2EBE6', 'focus.ring': '#0A5C56',
+        'success.fg': '#1D6F33', 'success.subtle': '#DCF0E1', 'attention.fg': '#984307', 'attention.subtle': '#FBE9D6',
+        'danger.fg': '#B3261E', 'danger.subtle': '#FBE3DF', 'info.fg': '#1E5EAD', 'info.subtle': '#DFE9F8',
+        'shadow.overlay': '0 8px 24px rgba(17, 44, 40, 0.16), 0 1px 3px rgba(17, 44, 40, 0.10)', 'scrim': 'rgba(10, 22, 20, 0.28)',
+      },
+      dark: {
+        'bg.canvas': '#161D1C', 'bg.nav': '#222B2A', 'bg.surface': '#1C2423', 'bg.raised': '#27302F', 'bg.sunken': '#182020',
+        'bg.hover': 'rgba(190, 255, 240, 0.06)', 'bg.selected': '#213D39',
+        'fg.default': '#E2EDEA', 'fg.muted': '#A0B2AD', 'fg.subtle': '#94A7A1', 'fg.onAccent': '#0B1F1C', 'fg.link': '#7FC6BC',
+        'border.default': '#34433F', 'border.muted': '#2B3633', 'border.control': '#7B918B',
+        'accent.fg': '#7FC6BC', 'accent.emphasis': '#5BA89E', 'accent.subtle': '#1F3A36', 'focus.ring': '#9DD5CC',
+        'success.fg': '#71CF86', 'success.subtle': '#12301B', 'attention.fg': '#EEA56C', 'attention.subtle': '#3A2A1C',
+        'danger.fg': '#F09189', 'danger.subtle': '#3D2321', 'info.fg': '#8DB5E8', 'info.subtle': '#1C2B3D',
+        'shadow.overlay': '0 8px 24px rgba(0, 0, 0, 0.40), 0 1px 3px rgba(0, 0, 0, 0.30)', 'scrim': 'rgba(6, 12, 11, 0.50)',
+      },
+    },
+  },
+  strata: {
+    id: 'strata', name: 'Strata',
+    fonts: {
+      ui: '"Atkinson Hyperlegible", "Noto Sans", system-ui, -apple-system, BlinkMacSystemFont, sans-serif',
+      mono: '"Noto Sans Mono", "Liberation Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    },
+    shape: { radiusSm: '2px', radiusMd: '4px', radiusLg: '4px', radiusXl: '8px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#FFFFFF', 'bg.nav': '#F4F6F8', 'bg.surface': '#FFFFFF', 'bg.raised': '#FFFFFF', 'bg.sunken': '#EDEFF3',
+        'bg.hover': '#F4F6F8', 'bg.selected': '#E7EEFF',
+        'fg.default': '#14161A', 'fg.muted': '#565C66', 'fg.subtle': '#565C66', 'fg.onAccent': '#FFFFFF', 'fg.link': '#1348E8',
+        'border.default': '#828994', 'border.muted': '#E3E6EA', 'border.control': '#828994',
+        'accent.fg': '#1348E8', 'accent.emphasis': '#1348E8', 'accent.subtle': '#E7EEFF', 'focus.ring': '#7A2FE0',
+        'success.fg': '#00603A', 'success.subtle': '#DFF6EA', 'attention.fg': '#6B4A00', 'attention.subtle': '#FFF3D6',
+        'danger.fg': '#A32410', 'danger.subtle': '#FFE8E3', 'info.fg': '#005C63', 'info.subtle': '#DEF4F7',
+        'shadow.overlay': 'none', 'scrim': 'rgba(20, 22, 26, 0.45)',
+      },
+      dark: {
+        'bg.canvas': '#101215', 'bg.nav': '#1E2228', 'bg.surface': '#181B20', 'bg.raised': '#181B20', 'bg.sunken': '#141719',
+        'bg.hover': '#1E2228', 'bg.selected': '#141F3D',
+        'fg.default': '#EDEFF3', 'fg.muted': '#A2A9B4', 'fg.subtle': '#A2A9B4', 'fg.onAccent': '#101215', 'fg.link': '#6A9BFF',
+        'border.default': '#828994', 'border.muted': '#2A2F36', 'border.control': '#828994',
+        'accent.fg': '#6A9BFF', 'accent.emphasis': '#6A9BFF', 'accent.subtle': '#141F3D', 'focus.ring': '#B98CFF',
+        'success.fg': '#7DE0B0', 'success.subtle': '#0C2E20', 'attention.fg': '#FFD97A', 'attention.subtle': '#33260A',
+        'danger.fg': '#FFAE99', 'danger.subtle': '#361510', 'info.fg': '#7FDDE6', 'info.subtle': '#0A2A2E',
+        'shadow.overlay': 'none', 'scrim': 'rgba(0, 0, 0, 0.6)',
+      },
+    },
+  },
+  'github-app': {
+    id: 'github-app', name: 'GitHub app',
+    fonts: {
+      ui: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif',
+      mono: '"Monaspace Neon", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+    },
+    shape: { radiusSm: '6px', radiusMd: '6px', radiusLg: '8px', radiusXl: '14px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#FBFAFF', 'bg.nav': '#F3F2F9', 'bg.surface': '#FBFAFF', 'bg.raised': '#FBFAFF', 'bg.sunken': '#F3F2F9',
+        'bg.hover': '#EFEEF6', 'bg.selected': '#E3E2ED',
+        'fg.default': '#37306B', 'fg.muted': '#665A94', 'fg.subtle': '#665A94', 'fg.onAccent': '#FFFFFF', 'fg.link': '#4A2FA1',
+        'border.default': '#DAD6E6', 'border.muted': '#DAD6E6', 'border.control': '#665A94',
+        'accent.fg': '#4A2FA1', 'accent.emphasis': '#4A2FA1', 'accent.subtle': '#E0DCF1', 'focus.ring': '#4A2FA1',
+        'success.fg': '#0E700E', 'success.subtle': '#D7E5DB', 'attention.fg': '#726600', 'attention.subtle': '#E6E4D9',
+        'danger.fg': '#BA2F32', 'danger.subtle': '#F1DCE0', 'info.fg': '#4A2FA1', 'info.subtle': '#E0DCF1',
+        'shadow.overlay': '0 0 2px rgba(0, 0, 0, 0.12), 0 4px 8px rgba(0, 0, 0, 0.14)', 'scrim': 'rgba(0, 0, 0, 0.4)',
+      },
+      dark: {
+        'bg.canvas': '#2D2B55', 'bg.nav': '#35335C', 'bg.surface': '#2D2B55', 'bg.raised': '#2D2B55', 'bg.sunken': '#35335C',
+        'bg.hover': '#3A385F', 'bg.selected': '#464469',
+        'fg.default': '#FFFFFF', 'fg.muted': '#BDB8D2', 'fg.subtle': '#BDB8D2', 'fg.onAccent': '#2D2B55', 'fg.link': '#B8AFEC',
+        'border.default': '#4E4B70', 'border.muted': '#4E4B70', 'border.control': '#BDB8D2',
+        'accent.fg': '#B8AFEC', 'accent.emphasis': '#A397E6', 'accent.subtle': '#3F3B6B', 'focus.ring': '#A397E6',
+        'success.fg': '#84C684', 'success.subtle': '#3A425C', 'attention.fg': '#C8CC00', 'attention.subtle': '#444348',
+        'danger.fg': '#EBA4A6', 'danger.subtle': '#4A3D61', 'info.fg': '#B8AFEC', 'info.subtle': '#423F6C',
+        'shadow.overlay': '0 0 2px rgba(0, 0, 0, 0.24), 0 4px 8px rgba(0, 0, 0, 0.28)', 'scrim': 'rgba(0, 0, 0, 0.55)',
+      },
+    },
+  },
+  /* Observed host palette that fails WCAG on muted text, links, strokes, focus, and
+     on-accent text. Canvas never renders these raw values: guardContrast() repairs them. */
+  'github-deficient': {
+    id: 'github-deficient', name: 'GitHub app (deficient host palette)',
+    fonts: {
+      ui: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif',
+      mono: '"Monaspace Neon", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+    },
+    shape: { radiusSm: '6px', radiusMd: '6px', radiusLg: '8px', radiusXl: '14px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#FBFAFF', 'bg.nav': '#F3F2F9', 'bg.surface': '#FBFAFF', 'bg.raised': '#FBFAFF', 'bg.sunken': '#F3F2F9',
+        'bg.hover': '#EFEEF6', 'bg.selected': '#E3E2ED',
+        'fg.default': '#37306B', 'fg.muted': '#A39CC4', 'fg.subtle': '#B3ADCF', 'fg.onAccent': '#FFFFFF', 'fg.link': '#8B7FD6',
+        'border.default': '#ECE9F4', 'border.muted': '#F0EEF6', 'border.control': '#CFCAE2',
+        'accent.fg': '#9A8FE0', 'accent.emphasis': '#A79CE8', 'accent.subtle': '#E0DCF1', 'focus.ring': '#C7C0F0',
+        'success.fg': '#5DB55D', 'success.subtle': '#D7E5DB', 'attention.fg': '#C9B800', 'attention.subtle': '#E6E4D9',
+        'danger.fg': '#E57B7E', 'danger.subtle': '#F1DCE0', 'info.fg': '#9A8FE0', 'info.subtle': '#E0DCF1',
+        'shadow.overlay': '0 0 2px rgba(0, 0, 0, 0.12), 0 4px 8px rgba(0, 0, 0, 0.14)', 'scrim': 'rgba(0, 0, 0, 0.4)',
+      },
+      dark: {
+        'bg.canvas': '#2D2B55', 'bg.nav': '#35335C', 'bg.surface': '#2D2B55', 'bg.raised': '#2D2B55', 'bg.sunken': '#35335C',
+        'bg.hover': '#3A385F', 'bg.selected': '#464469',
+        'fg.default': '#E9E7F5', 'fg.muted': '#7F7AA3', 'fg.subtle': '#6E6993', 'fg.onAccent': '#FFFFFF', 'fg.link': '#7B70C9',
+        'border.default': '#3E3B63', 'border.muted': '#3A375E', 'border.control': '#55527A',
+        'accent.fg': '#7B70C9', 'accent.emphasis': '#8A7FD8', 'accent.subtle': '#3F3B6B', 'focus.ring': '#5E5A8A',
+        'success.fg': '#4E8F4E', 'success.subtle': '#3A425C', 'attention.fg': '#8C8F00', 'attention.subtle': '#444348',
+        'danger.fg': '#B5585B', 'danger.subtle': '#4A3D61', 'info.fg': '#7B70C9', 'info.subtle': '#423F6C',
+        'shadow.overlay': '0 0 2px rgba(0, 0, 0, 0.24), 0 4px 8px rgba(0, 0, 0, 0.28)', 'scrim': 'rgba(0, 0, 0, 0.55)',
+      },
+    },
+  },
+};
+const SIG = {
+  clearline: { pill: '999px', wMed: 600, halo: { light: '#FFFFFF', dark: '#1B1A19' } },
+  dude: { pill: '999px', wMed: 500 },
+  strata: { pill: 'var(--d-r-sm)', wMed: 500 },
+  'github-app': { pill: '999px', wMed: 500 },
+  'github-deficient': { pill: '999px', wMed: 500 },
+};
+const hex2rgb = (h) => { let m = h.replace('#', ''); if (m.length === 3) m = [...m].map((c) => c + c).join(''); return [0, 2, 4].map((i) => parseInt(m.slice(i, i + 2), 16)); };
+function parseColor(s) {
+  s = String(s).trim();
+  if (s.startsWith('#')) return [...hex2rgb(s), 1];
+  const p = s.slice(s.indexOf('(') + 1, s.indexOf(')')).split(/[ ,/]+/).filter(Boolean).map(Number);
+  return [p[0], p[1], p[2], p[3] ?? 1];
+}
+const overC = (top, under) => (top[3] >= 1 ? top.slice(0, 3) : top.slice(0, 3).map((v, i) => v * top[3] + under[i] * (1 - top[3])));
+const mixC = (a, b, t) => a.slice(0, 3).map((v, i) => v + (b[i] - v) * t);
+const toHex = (c) => `#${c.slice(0, 3).map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+const lum = (c) => {
+  const [r, g, b] = c.slice(0, 3).map((x) => { const s = x / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const cr = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+
+/* Contrast-safe substitution: text tokens reach 4.5:1 and strokes/focus reach 3:1 on
+   every plane they sit on; on-accent text reaches 4.5:1 on the accent fill. */
+function guardContrast(m, dark) {
+  const subs = [];
+  const surf0 = overC(parseColor(m['bg.surface']), dark ? [0, 0, 0] : [255, 255, 255]);
+  const plane = (k) => overC(parseColor(m[k]), surf0);
+  const base = ['bg.surface', 'bg.raised', 'bg.sunken', 'bg.nav'].map(plane);
+  const all = [...base, plane('bg.selected'), plane('bg.hover')];
+  const toward = dark ? [255, 255, 255] : [0, 0, 0];
+  const fix = (key, min, against) => {
+    const orig = overC(parseColor(m[key]), surf0);
+    if (against.every((bg) => cr(orig, bg) >= min)) return;
+    let c = orig;
+    for (let i = 1; i <= 20; i += 1) { c = mixC(orig, toward, i / 20); if (against.every((bg) => cr(c, bg) >= min)) break; }
+    const hex = toHex(c);
+    subs.push({ key, from: m[key], to: hex });
+    m[key] = hex;
+  };
+  fix('fg.default', 4.5, [...all, plane('accent.subtle')]);
+  ['fg.muted', 'fg.subtle', 'fg.link', 'accent.fg'].forEach((k) => fix(k, 4.5, all));
+  ['success.fg', 'attention.fg', 'danger.fg', 'info.fg'].forEach((k) => fix(k, 4.5, base));
+  ['border.control', 'focus.ring'].forEach((k) => fix(k, 3, all));
+  /* Primary fill: fg.onAccent reaches 4.5:1 on accent.emphasis AND the fill/border keeps
+     3:1 against bg.surface. If moving the fill away from its ink sinks it into the surface
+     (light ink on a dark surface), move the fill toward the surface's contrast pole and
+     switch to surface-colored ink (fallback #141414 / #FFFFFF), as github-app dark does. */
+  const on0 = overC(parseColor(m['fg.onAccent']), surf0);
+  const em0 = overC(parseColor(m['accent.emphasis']), surf0);
+  const fillOk = (c) => cr(c, surf0) >= 3;
+  let em = em0;
+  let on = on0;
+  if (cr(on0, em0) < 4.5) {
+    const away = lum(on0) > 0.4 ? [0, 0, 0] : [255, 255, 255];
+    for (let i = 1; i <= 20; i += 1) { em = mixC(em0, away, i / 20); if (cr(on0, em) >= 4.5) break; }
+  }
+  if (!fillOk(em)) {
+    const pick = (ink) => {
+      for (let i = 0; i <= 20; i += 1) { const c = mixC(em0, toward, i / 20); if (fillOk(c) && cr(ink, c) >= 4.5) return c; }
+      return null;
+    };
+    for (const ink of [surf0, dark ? [20, 20, 20] : [255, 255, 255]]) {
+      const c = pick(ink);
+      if (c) { em = c; on = ink; break; }
+    }
+  }
+  if (toHex(em) !== toHex(em0)) {
+    const hex = toHex(em);
+    subs.push({ key: 'accent.emphasis', from: m['accent.emphasis'], to: hex });
+    m['accent.emphasis'] = hex;
+  }
+  if (toHex(on) !== toHex(on0)) {
+    const hex = toHex(on);
+    subs.push({ key: 'fg.onAccent', from: m['fg.onAccent'], to: hex });
+    m['fg.onAccent'] = hex;
+  }
+  return subs;
+}
+
+function themeVars(id, mode) {
+  const t = THEMES[id] || THEMES.clearline;
+  const dark = mode === 'dark';
+  const m = { ...t.modes[dark ? 'dark' : 'light'] };
+  const subs = guardContrast(m, dark);
+  const s = SIG[t.id] || SIG.clearline;
+  const v = {};
+  const W = [255, 255, 255];
+  for (const [k, val] of Object.entries(m)) v[`--d-${k.replace(/\./g, '-')}`] = val;
+  const surface = overC(parseColor(m['bg.surface']), W);
+  const hv = parseColor(m['bg.hover']);
+  const press = (b) => (hv[3] < 1
+    ? overC([hv[0], hv[1], hv[2], Math.min(1, hv[3] * 1.8)], b)
+    : mixC(overC(hv, b), overC(parseColor(m['fg.default']), W), 0.06));
+  const emph = overC(parseColor(m['accent.emphasis']), W);
+  const ink = overC(parseColor(m['fg.default']), W);
+  v['--d-bg-hover-solid'] = toHex(overC(hv, surface));
+  v['--d-bg-pressed'] = toHex(press(surface));
+  v['--d-accent-emphasis-hover'] = toHex(mixC(emph, ink, 0.12));
+  v['--d-r-sm'] = t.shape.radiusSm;
+  v['--d-r-ctl'] = t.shape.radiusMd;
+  v['--d-r-menu'] = t.shape.radiusLg;
+  v['--d-r-dlg'] = t.shape.radiusXl;
+  v['--d-bw'] = t.shape.borderWidth;
+  v['--d-font-ui'] = t.fonts.ui;
+  v['--d-font-mono'] = t.fonts.mono;
+  v['--d-pill-r'] = s.pill;
+  v['--d-w-med'] = String(s.wMed);
+  v['--d-focus-halo'] = s.halo ? s.halo[dark ? 'dark' : 'light'] : 'transparent';
+  v['--d-divider'] = m['border.default'];
+  v['--fs'] = `${M.text}px`;
+  return { vars: v, subs, font: t.fonts.ui };
+}
+
+/* =====================================================================
+   3. Fixtures and closed vocabularies
+   ===================================================================== */
+const LIM = { count: 5, text: 256 * 1024, image: 4 * 1024 * 1024, total: 10 * 1024 * 1024 };
+/* Same canonical extensions as POST /api/new-work/attachments (099 contract). */
+const IMG_EXT = { png: 'png', jpg: 'jpg', jpeg: 'jpg', webp: 'webp' };
+const TEXT_EXT = new Set(['md', 'markdown', 'txt', 'log', 'json', 'yaml', 'yml', 'csv', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'css', 'html', 'xml', 'py', 'sh', 'ps1', 'sql', 'diff', 'patch']);
+const ACCEPT = [...TEXT_EXT, ...Object.keys(IMG_EXT)].map((e) => `.${e}`).join(',');
+const ATT_DIR = '.dude/attachments/&lt;NNN&gt;-&lt;slug&gt;/';
+/* Regular files that exist in this repository. Repo picker rows are path references only. */
+const REPO_FILES = [
+  'src/extensions/dude/lib/canvas-server.mjs',
+  'src/extensions/dude/lib/new-work-intake.mjs',
+  'src/extensions/dude/frontend/new-work.jsx',
+  'src/extensions/dude/frontend/review.jsx',
+  'src/extensions/dude/ui/review/shapes.mjs',
+  'docs/commands.md',
+  'README.md',
+  '.dude/specs/052-dude-canvas-ui/design/screenshots/2026-09-04-review-1-duplicate-selectors.png',
+];
+/* [value, label, <NNN>-<slug> folder] in the label shape new-work.jsx builds. */
+const PROBLEM_TARGETS = [
+  ['standalone', 'Standalone problem (not in GitHub)', ''],
+  ['099', '099 · Rich New Work Intake (Completed)', '099-canvas-rich-new-work-intake'],
+  ['114', '114 · Attachment Image Annotation Editor (Defined)', '114-canvas-attachment-image-annotation'],
+];
+const STANDALONE_NOTE = `<b>Submit to Dude</b> triages now (session-temp uploads delete on session end). <b>Save for later</b> captures an idea (uploads in <code>${ATT_DIR}</code>).`;
+const flagNote = (folder) => `Routes via <code>@dude flag</code> (no file writes). Uploads: <code>.dude/attachments/${esc(folder)}/</code>.`;
+const SCOPE_LABEL = { describe: 'Describe work', problem: 'Report a problem' };
+const NW_MODES = [['describe', 'Describe work', 'pen'], ['github', 'GitHub issue', 'issue'], ['problem', 'Report a problem', 'flag']];
+
+/* IMAGE_TOOLS order from contracts/api.md: Review's seven tools plus Redact. */
+const TOOLS = [
+  ['select', 'Select', 'V'], ['redact', 'Redact', 'R'], ['comment', 'Comment', 'C'], ['box', 'Box', 'B'],
+  ['circle', 'Circle', 'O'], ['arrow', 'Arrow', 'A'], ['line', 'Line', 'L'], ['highlight', 'Highlight', 'H'],
+];
+const TOOL_KEYS = Object.fromEntries(TOOLS.map(([t, , k]) => [k.toLowerCase(), t]));
+const TOOL_ICON = { select: 't-select', redact: 't-redact', comment: 'comment', box: 't-box', circle: 't-circle', arrow: 't-arrow', line: 't-line', highlight: 't-highlight' };
+const TOOL_NOUN = { redact: 'redaction', comment: 'comment pin', box: 'box', circle: 'circle', arrow: 'arrow', line: 'line', highlight: 'highlight' };
+const SEGMENT = new Set(['line', 'arrow']);
+const TOOL_HINT = {
+  select: 'Select: click a mark to select it, drag it to move it, or drag a handle to resize it. Double-click a mark to write its comment.',
+  redact: 'Redact: drag over anything you want hidden. The box is fully opaque, and saving replaces the pixels under it.',
+  comment: 'Comment: click to place a numbered pin. Click a pin to select it, drag it to move it, or double-click it to write its comment.',
+  box: 'Box: drag to draw; hold Shift for a square. The selected box keeps its handles, and its border moves it.',
+  circle: 'Circle: drag to draw; hold Shift for a round circle. The selected circle keeps its handles, and its ring moves it.',
+  arrow: 'Arrow: drag from the tail to the point. Drag either end of the selected arrow to adjust it.',
+  line: 'Line: drag from one end to the other. Hold Shift for straight or 45 degree lines.',
+  highlight: 'Highlight: drag over the area to mark. The tint keeps the content underneath readable.',
+};
+/* Mark paint. Review's engine draws every mark in one red stroke and highlights in
+   yellow (Fluent palette tokens that do not change with light or dark mode). Redact fill
+   and legend colors are the literal values in contracts/api.md. Selection is a two-tone
+   outline so handles stay visible on light and dark screenshots. */
+const MARKS = { stroke: '#D13438', hlFill: '#FFE34D', hlOpacity: 0.45, hlStroke: '#A37A00', redact: '#14161a', sel: '#0B4F9E', halo: '#FFFFFF' };
+const LEGEND = { bg: '#ffffff', line: '#d1d1d1', ink: '#14161a' };
+const SAVE_ERR = {
+  size: { title: 'Too large to save', body: 'The annotated image is over 4 MiB, the limit for each image, even after trying WebP and JPEG.' },
+  total: { title: 'Over the 10 MiB total', body: "Saving would take this draft's uploads over 10 MiB. Remove another upload, then save again." },
+  gate: { title: "Can't save during an update", body: "Dude is applying an update, so Canvas isn't accepting changes right now. Try again when the update finishes." },
+  export: { title: "Couldn't create the image", body: "This browser couldn't encode the annotated image." },
+  gone: { title: 'Attachment no longer staged', body: "This image was removed from the draft, so there's nothing to replace." },
+};
+const CORNERS = [['Top left', 'minX', 'minY'], ['Top right', 'maxX', 'minY'], ['Bottom left', 'minX', 'maxY'], ['Bottom right', 'maxX', 'maxY']];
+const TB_STEP = 16;
+const SHOT_BYTES = 188416; /* Fixture size of the pasted original: 184.0 KiB. */
+
+/* =====================================================================
+   4. Synthetic pasted screenshot, painted offline on <canvas>
+   ===================================================================== */
+const SHOT_TOKEN = 'dude-demo-token-0000-0000';
+let SHOT = { w: 960, h: 540, url: '', rects: {} };
+function roundRect(g, x, y, w, h, r) {
+  const rr = Math.max(0, Math.min(r, w / 2, h / 2));
+  g.beginPath();
+  g.moveTo(x + rr, y);
+  g.arcTo(x + w, y, x + w, y + h, rr);
+  g.arcTo(x + w, y + h, x, y + h, rr);
+  g.arcTo(x, y + h, x, y, rr);
+  g.arcTo(x, y, x + w, y, rr);
+  g.closePath();
+}
+function glyph(g, kind, cx, cy, col) {
+  g.save();
+  g.strokeStyle = col; g.fillStyle = col; g.lineWidth = 2; g.lineCap = 'round'; g.lineJoin = 'round';
+  g.beginPath();
+  if (kind === '@pass') { g.moveTo(cx - 5, cy); g.lineTo(cx - 1.5, cy + 3.5); g.lineTo(cx + 5, cy - 4); g.stroke(); }
+  else if (kind === '@fail') { g.moveTo(cx - 4, cy - 4); g.lineTo(cx + 4, cy + 4); g.moveTo(cx + 4, cy - 4); g.lineTo(cx - 4, cy + 4); g.stroke(); }
+  else { g.moveTo(cx - 3, cy - 5); g.lineTo(cx + 4, cy); g.lineTo(cx - 3, cy + 5); g.closePath(); g.fill(); }
+  g.restore();
+}
+function paintShot() {
+  const W = 960, H = 540;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.fillStyle = '#E3E6EA'; g.fillRect(0, 0, W, H);
+  const wx = 24, wy = 18, ww = W - 48, wh = H - 36;
+  roundRect(g, wx + 0.5, wy + 0.5, ww - 1, wh - 1, 10);
+  g.fillStyle = '#FBFBFA'; g.fill();
+  g.save();
+  g.clip();
+  g.fillStyle = '#EEF0F2'; g.fillRect(wx, wy, ww, 34);
+  g.fillStyle = '#D5D9DE'; g.fillRect(wx, wy + 34, ww, 1);
+  g.restore();
+  roundRect(g, wx + 0.5, wy + 0.5, ww - 1, wh - 1, 10);
+  g.strokeStyle = '#BFC4CA'; g.lineWidth = 1; g.stroke();
+  [0, 1, 2].forEach((i) => { g.beginPath(); g.arc(wx + 22 + i * 18, wy + 17, 6, 0, Math.PI * 2); g.fillStyle = '#C4C9CF'; g.fill(); });
+  g.font = '600 13px system-ui, -apple-system, "Segoe UI", sans-serif';
+  g.fillStyle = '#4B5058'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+  g.fillText('zsh · ~/work/dude', W / 2, wy + 22);
+  g.textAlign = 'left';
+  g.font = '15px ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace';
+  const cw = g.measureText('MMMMMMMMMM').width / 10;
+  const C = { text: '#24292F', mute: '#6E7781', blue: '#0550AE', purple: '#8250DF', green: '#1A7F37', red: '#CF222E' };
+  const rects = {};
+  const x0 = wx + 24;
+  const lh = 24;
+  let y = wy + 34 + 36;
+  const put = (parts) => {
+    let x = x0;
+    for (const [t, col, key] of parts) {
+      if (t === '@cursor') { g.fillStyle = col; g.fillRect(x, y - 14, Math.max(6, cw), 18); x += cw; continue; }
+      if (t[0] === '@') { glyph(g, t, x + cw * 0.6, y - 5, col); x += cw * 2; continue; }
+      g.fillStyle = col; g.fillText(t, x, y);
+      const w = g.measureText(t).width;
+      if (key) rects[key] = { x: Math.round(x), y: Math.round(y - 16), w: Math.round(w), h: 22 };
+      x += w;
+    }
+    y += lh;
+  };
+  put([['~/work/dude', C.blue], [' main', C.purple], [' $ ', C.mute], ['node --test scripts/dude-canvas-ui/browser.test.mjs', C.text]]);
+  y += 6;
+  put([['@group', C.text], ['New work attachments', C.text]]);
+  put([['  ', C.text], ['@pass', C.green], ['renders attachment rows', C.text], [' (318ms)', C.mute]]);
+  put([['  ', C.text], ['@pass', C.green], ['keeps the draft across tabs', C.text], [' (204ms)', C.mute]]);
+  put([['@group', C.text], ['GitHub issue list', C.text]]);
+  put([['  ', C.text], ['@fail', C.red], ['lists open issues for the signed-in user', C.red, 'fail'], [' (1203ms)', C.mute, 'failms']]);
+  put([['      GET https://api.github.com/repos/E-G-C/dude/issues?state=open', C.text]]);
+  put([['      status ', C.mute], ['401 Unauthorized', C.red, 's401'], ['  {"message":"Bad credentials"}', C.text, 'json']]);
+  put([['      request headers', C.mute]]);
+  put([['        accept: ', C.mute], ['application/vnd.github+json', C.text]]);
+  put([['        authorization: ', C.mute], ['Bearer ', C.text], [SHOT_TOKEN, C.text, 'token']]);
+  put([['        user-agent: ', C.mute], ['dude-canvas-tests', C.text]]);
+  put([['      git user.email: ', C.mute], ['eg@example.com', C.text, 'email']]);
+  y += 6;
+  put([['@pass', C.green], ['pass 2', C.green], ['   ', C.text], ['@fail', C.red], ['fail 1', C.red], ['   duration 1.73s', C.mute]]);
+  put([['~/work/dude', C.blue], [' main', C.purple], [' $ ', C.mute], ['@cursor', C.text]]);
+  return { w: W, h: H, url: c.toDataURL('image/png'), rects };
+}
+
+/* =====================================================================
+   5. Mock params (M) and tab state (S)
+   ===================================================================== */
+const VALID = {
+  theme: ['clearline', 'dude', 'strata', 'github-app', 'github-deficient'],
+  mode: ['light', 'dark'],
+  density: ['comfortable', 'compact'],
+  text: ['13', '14', '15', '16'],
+  view: ['newwork', 'editor'],
+  nw: ['describe', 'problem', 'github'],
+  editorState: ['ready', 'seeded', 'loading', 'load-error', 'save-error-size', 'save-error-gate'],
+  comments: ['closed', 'open'],
+  orient: ['vertical', 'horizontal'],
+  draft: ['editable', 'locked'],
+  drawer: ['none', 'nav', 'right'],
+  strip: ['open', 'closed'],
+  notes: ['closed', 'open'],
+};
+const M = {
+  theme: 'clearline', mode: 'light', density: 'comfortable', text: '14',
+  view: 'newwork', nw: 'describe', editorState: 'ready', comments: 'closed', orient: 'vertical', draft: 'editable',
+  strip: 'open', notes: 'closed', fast: false,
+};
+const S = {
+  describe: {
+    text: 'Mask the Authorization header when a Canvas browser test request fails. The GitHub issue list test printed the whole token in its failure output; the screenshot shows where.',
+    att: [], errs: [], picker: false, pq: '', note: '', noteAction: '', saved: '',
+  },
+  problem: {
+    text: 'The GitHub issue list browser test prints the full Authorization header when the request fails with 401.',
+    target: 'standalone', att: [], errs: [], picker: false, pq: '', note: '', noteAction: '', saved: '',
+  },
+  navW: 248, rightW: 320, groups: { work: true },
+  drawer: null, drawerReturn: null, pendingDrawer: null, pendingDiscard: false,
+  uid: 0, focusKey: null, subs: [], pal: { bg: '#FFFFFF', fg: '#201F1E', font: 'system-ui, sans-serif' },
+  ed: null, switchedAt: 0, palDragged: false, silentClose: false, tipFor: null,
+};
+let lastWide = null;
+
+function readParams() {
+  const q = new URLSearchParams(location.search);
+  const h = new URLSearchParams(location.hash.replace(/^#/, ''));
+  const get = (k) => (h.has(k) ? h.get(k) : q.get(k));
+  const pick = (k) => { const v = get(k); return v != null && VALID[k].includes(v) ? v : null; };
+  return { get, pick };
+}
+function applyParams() {
+  const { get, pick } = readParams();
+  ['theme', 'mode', 'density', 'text', 'view', 'nw', 'editorState', 'comments', 'orient', 'draft', 'strip', 'notes'].forEach((k) => { const v = pick(k); if (v) M[k] = v; });
+  const truthy = (v) => v === '1' || v === 'true';
+  const f = get('fast'); if (f != null) M.fast = truthy(f);
+  if (truthy(get('seeded'))) M.editorState = 'seeded';
+  /* An editor-only param without an explicit view opens the editor. */
+  if (!pick('view') && ((pick('editorState') && M.editorState !== 'ready') || truthy(get('seeded')) || M.comments === 'open')) M.view = 'editor';
+  S.pendingDiscard = truthy(get('discard'));
+  if (S.pendingDiscard) { M.view = 'editor'; if (['loading', 'load-error'].includes(M.editorState)) M.editorState = 'seeded'; }
+  if (M.view === 'editor') M.draft = 'editable';
+  const dr = pick('drawer'); S.pendingDrawer = dr && dr !== 'none' ? dr : null;
+}
+function writeUrl() {
+  const p = new URLSearchParams();
+  p.set('theme', M.theme); p.set('mode', M.mode); p.set('density', M.density); p.set('text', M.text);
+  p.set('view', M.view); p.set('nw', M.nw); p.set('editorState', M.editorState); p.set('comments', M.comments);
+  p.set('orient', M.orient); p.set('draft', M.draft);
+  if (S.drawer) p.set('drawer', S.drawer);
+  const d = $('#discard-dlg');
+  if (d && d.open) p.set('discard', '1');
+  p.set('strip', M.strip);
+  if (M.notes === 'open') p.set('notes', 'open');
+  if (M.fast) p.set('fast', '1');
+  const next = `#${p.toString()}`;
+  if (location.hash === next) return;
+  try { history.replaceState(null, '', next); } catch (_) { /* Some file:// hosts refuse; state still works. */ }
+}
+
+/* =====================================================================
+   6. Derived state and attachment model
+   ===================================================================== */
+const isWide = () => document.documentElement.clientWidth >= 1080;
+const editable = () => M.draft !== 'locked';
+const ready = (ed) => Boolean(ed) && (ed.phase === 'ready' || ed.phase === 'saving');
+const drawerOpen = () => M.view === 'editor' && M.comments === 'open' && ready(S.ed);
+function hasDraft(scope) { const st = S[scope]; return Boolean(st.text.trim()) || st.att.length > 0; }
+function problemTarget() { return PROBLEM_TARGETS.find((t) => t[0] === S.problem.target) || PROBLEM_TARGETS[0]; }
+function rightTitle() { return { describe: 'About New work', github: 'Issue preview', problem: 'Problem routing' }[M.nw]; }
+function newId() { S.uid += 1; return `a${S.uid}`; }
+function makeImage(name, bytes, src, w, h) { return { id: newId(), kind: 'upload', fk: 'image', name, bytes, src, w, h, rev: 0, annotated: false }; }
+function makeText(name, bytes) { return { id: newId(), kind: 'upload', fk: 'text', name, bytes }; }
+function makeRepo(path) { return { id: `repo:${path}`, kind: 'repo', name: path, path }; }
+const uploadedBytes = (st) => st.att.filter((a) => a.kind === 'upload').reduce((n, a) => n + (a.bytes || 0), 0);
+function sanitizeName(name) {
+  const m = String(name).match(/^(.*?)(\.[^.]*)?$/);
+  const stem = (m[1] || '').normalize('NFKD').replace(/[^\x20-\x7E]/g, '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 80) || 'attachment';
+  return `${stem}${(m[2] || '').toLowerCase()}`;
+}
+function uniqueName(st, name) {
+  const taken = new Set(st.att.map((a) => a.name.toLowerCase()));
+  if (!taken.has(name.toLowerCase())) return name;
+  const m = name.match(/^(.*?)(\.[^.]+)?$/);
+  let i = 2;
+  while (taken.has(`${m[1]}-${i}${m[2] || ''}`.toLowerCase())) i += 1;
+  return `${m[1]}-${i}${m[2] || ''}`;
+}
+function capStore(scope) {
+  if (scope === 'describe') return `stored in <code>${ATT_DIR}</code>`;
+  const t = problemTarget();
+  return t[0] === 'standalone' ? `session-temp or <code>${ATT_DIR}</code> when saved` : `stored in <code>.dude/attachments/${esc(t[2])}/</code>`;
+}
+
+/* =====================================================================
+   7. Geometry (ported from src/extensions/dude/ui/review/geometry.mjs)
+   ===================================================================== */
+const BADGE_R = 9;
+const BADGE_PAINT = BADGE_R + 0.75;
+const bounds = (a) => ({ x: Math.min(a.x1, a.x2), y: Math.min(a.y1, a.y2), width: Math.abs(a.x2 - a.x1), height: Math.abs(a.y2 - a.y1) });
+const contains = (b, p, pad = 0) => p.x >= b.x - pad && p.x <= b.x + b.width + pad && p.y >= b.y - pad && p.y <= b.y + b.height + pad;
+const imgClip = (ed) => ({ left: 0, top: 0, right: ed.w, bottom: ed.h });
+function segDist(p, a) {
+  const dx = a.x2 - a.x1, dy = a.y2 - a.y1;
+  const len = dx * dx + dy * dy;
+  const t = len ? clamp(((p.x - a.x1) * dx + (p.y - a.y1) * dy) / len, 0, 1) : 0;
+  return Math.hypot(p.x - a.x1 - t * dx, p.y - a.y1 - t * dy);
+}
+/* Redactions carry no badge; every other non-pin mark keeps Review's anchoring. */
+function badgeAnchor(a, clip) {
+  if (a.tool === 'comment' || a.tool === 'redact') return null;
+  let p;
+  if (SEGMENT.has(a.tool)) {
+    const dx = a.x1 - a.x2, dy = a.y1 - a.y2, len = Math.hypot(dx, dy) || 1, reach = BADGE_R + 5;
+    p = { x: a.x1 + (dx / len) * reach, y: a.y1 + (dy / len) * reach };
+  } else {
+    const b = bounds(a);
+    p = { x: b.x - BADGE_R, y: b.y - BADGE_R };
+  }
+  const fit = (v, lo, hi) => (lo > hi ? (lo + hi) / 2 : Math.min(Math.max(v, lo), hi));
+  return { x: fit(p.x, clip.left + BADGE_PAINT, clip.right - BADGE_PAINT), y: fit(p.y, clip.top + BADGE_PAINT, clip.bottom - BADGE_PAINT) };
+}
+function hitTest(a, p, clip, tol) {
+  if (a.tool === 'redact') return contains(bounds(a), p, tol);
+  const anc = badgeAnchor(a, clip);
+  if (anc && Math.hypot(p.x - anc.x, p.y - anc.y) <= BADGE_PAINT + tol) return true;
+  if (a.tool === 'comment') return Math.hypot(p.x - a.x1, p.y - a.y1) <= 12 + tol;
+  if (SEGMENT.has(a.tool)) return segDist(p, a) <= tol + 2;
+  const b = bounds(a);
+  if (a.tool === 'circle') {
+    const rx = Math.max(1, b.width / 2), ry = Math.max(1, b.height / 2);
+    const d = Math.hypot((p.x - b.x - rx) / rx, (p.y - b.y - ry) / ry);
+    return Math.abs(d - 1) <= tol / Math.min(rx, ry);
+  }
+  return contains(b, p, tol);
+}
+function hitBoundary(a, p, tol) {
+  if (a.tool === 'comment') return false;
+  if (SEGMENT.has(a.tool)) return segDist(p, a) <= tol + 2;
+  const b = bounds(a);
+  if (a.tool === 'circle') {
+    const rx = Math.max(1, b.width / 2), ry = Math.max(1, b.height / 2);
+    const d = Math.hypot((p.x - b.x - rx) / rx, (p.y - b.y - ry) / ry);
+    return Math.abs(d - 1) <= tol / Math.min(rx, ry);
+  }
+  return contains(b, p, tol) && !contains(b, p, -tol);
+}
+function handlesFor(a) {
+  if (SEGMENT.has(a.tool)) return [{ name: 'p1', x: a.x1, y: a.y1 }, { name: 'p2', x: a.x2, y: a.y2 }];
+  if (a.tool === 'comment') return [];
+  const b = bounds(a);
+  return [
+    { name: 'nw', x: b.x, y: b.y }, { name: 'ne', x: b.x + b.width, y: b.y },
+    { name: 'se', x: b.x + b.width, y: b.y + b.height }, { name: 'sw', x: b.x, y: b.y + b.height },
+  ];
+}
+function cursorForHandle(a, name) {
+  if (name === 'p1' || name === 'p2') {
+    const deg = ((Math.atan2(a.y2 - a.y1, a.x2 - a.x1) * 180 / Math.PI) % 180 + 180) % 180;
+    if (deg < 22.5 || deg >= 157.5) return 'ew-resize';
+    if (deg < 67.5) return 'nwse-resize';
+    if (deg < 112.5) return 'ns-resize';
+    return 'nesw-resize';
+  }
+  return name === 'nw' || name === 'se' ? 'nwse-resize' : 'nesw-resize';
+}
+function resizeBy(a, handle, p) {
+  if (handle === 'p1') { a.x1 = p.x; a.y1 = p.y; return; }
+  if (handle === 'p2') { a.x2 = p.x; a.y2 = p.y; return; }
+  const b = bounds(a);
+  const left = handle.includes('w') ? p.x : b.x;
+  const right = handle.includes('e') ? p.x : b.x + b.width;
+  const top = handle.includes('n') ? p.y : b.y;
+  const bottom = handle.includes('s') ? p.y : b.y + b.height;
+  a.x1 = Math.min(left, right); a.x2 = Math.max(left, right);
+  a.y1 = Math.min(top, bottom); a.y2 = Math.max(top, bottom);
+}
+function constrainSegment(start, p) {
+  const dx = p.x - start.x, dy = p.y - start.y;
+  if (Math.abs(dx) > Math.abs(dy) * 2) return { x: p.x, y: start.y };
+  if (Math.abs(dy) > Math.abs(dx) * 2) return { x: start.x, y: p.y };
+  const size = Math.min(Math.abs(dx), Math.abs(dy));
+  return { x: start.x + Math.sign(dx) * size, y: start.y + Math.sign(dy) * size };
+}
+function constrainBox(start, p) {
+  const dx = p.x - start.x, dy = p.y - start.y;
+  const size = Math.max(Math.abs(dx), Math.abs(dy));
+  return { x: start.x + (dx < 0 ? -size : size), y: start.y + (dy < 0 ? -size : size) };
+}
+function normalize(a) {
+  if (SEGMENT.has(a.tool) || a.tool === 'comment') return;
+  const b = bounds(a);
+  a.x1 = b.x; a.y1 = b.y; a.x2 = b.x + b.width; a.y2 = b.y + b.height;
+}
+/* Redactions paint above every other mark, live and saved, matching the export order. */
+const paintOrder = (ann) => [...ann.filter((a) => a.tool !== 'redact'), ...ann.filter((a) => a.tool === 'redact')];
+/* Numbers count visible marks only, so legend numbers always match a badge. */
+function numbered(ann) { let n = 0; return ann.map((a) => ({ a, num: a.tool === 'redact' ? 0 : (n += 1) })); }
+const numOf = (ed, a) => (numbered(ed.ann).find((x) => x.a === a) || { num: 0 }).num;
+const toolName = (t) => (TOOLS.find((x) => x[0] === t) || [t, t])[1];
+const annLabel = (a, num) => (a.tool === 'redact' ? 'Redaction' : `${num}. ${toolName(a.tool)}`);
+
+/* =====================================================================
+   8. Overlay SVG (live) and raster export (save)
+   ===================================================================== */
+function markSvg(a, num, clip) {
+  const pal = S.pal;
+  const font = esc(pal.font);
+  const b = bounds(a);
+  const st = `stroke="${MARKS.stroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"`;
+  if (a.tool === 'redact') return `<rect x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" fill="${MARKS.redact}" fill-opacity="1" stroke="none" shape-rendering="crispEdges"/>`;
+  if (a.tool === 'comment') {
+    return `<g><circle cx="${a.x1}" cy="${a.y1}" r="12" ${st} fill="${pal.bg}"/><text x="${a.x1}" y="${a.y1}" fill="${pal.fg}" text-anchor="middle" dominant-baseline="central" font-size="12" font-family="${font}" font-weight="600">${num}</text></g>`;
+  }
+  let g = '';
+  if (a.tool === 'circle') g = `<ellipse cx="${b.x + b.width / 2}" cy="${b.y + b.height / 2}" rx="${Math.max(1, b.width / 2)}" ry="${Math.max(1, b.height / 2)}" ${st} fill="none"/>`;
+  else if (a.tool === 'box') g = `<rect x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="2" ${st} fill="none"/>`;
+  else if (a.tool === 'highlight') g = `<rect x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}" rx="2" stroke="${MARKS.hlStroke}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="${MARKS.hlFill}" fill-opacity="${MARKS.hlOpacity}"/>`;
+  else {
+    g = `<line x1="${a.x1}" y1="${a.y1}" x2="${a.x2}" y2="${a.y2}" ${st} fill="none"/>`;
+    if (a.tool === 'arrow') {
+      const ang = Math.atan2(a.y2 - a.y1, a.x2 - a.x1), s = 10;
+      const pts = [[a.x2, a.y2], [a.x2 - s * Math.cos(ang - 0.5), a.y2 - s * Math.sin(ang - 0.5)], [a.x2 - s * Math.cos(ang + 0.5), a.y2 - s * Math.sin(ang + 0.5)]];
+      g += `<polygon points="${pts.map((p) => p.map((v) => v.toFixed(2)).join(',')).join(' ')}" fill="${MARKS.stroke}"/>`;
+    }
+  }
+  const p = badgeAnchor(a, clip);
+  if (p) g += `<circle cx="${p.x}" cy="${p.y}" r="${BADGE_R}" fill="${pal.bg}" stroke="${MARKS.stroke}" stroke-width="1.5"/><text x="${p.x}" y="${p.y}" fill="${pal.fg}" text-anchor="middle" dominant-baseline="central" font-size="10" font-family="${font}" font-weight="600">${num}</text>`;
+  return `<g>${g}</g>`;
+}
+function selectionSvg(a, scale) {
+  const k = 1 / (scale || 1);
+  const b = a.tool === 'comment' ? { x: a.x1 - 12, y: a.y1 - 12, width: 24, height: 24 } : bounds(a);
+  const pad = 4 * k;
+  const r = `x="${b.x - pad}" y="${b.y - pad}" width="${b.width + pad * 2}" height="${b.height + pad * 2}"`;
+  let out = `<g pointer-events="none"><rect ${r} fill="none" stroke="${MARKS.halo}" stroke-width="4" vector-effect="non-scaling-stroke"/><rect ${r} fill="none" stroke="${MARKS.sel}" stroke-width="2" stroke-dasharray="6 3" vector-effect="non-scaling-stroke"/>`;
+  const hs = 10 * k;
+  for (const h of handlesFor(a)) out += `<rect x="${h.x - hs / 2}" y="${h.y - hs / 2}" width="${hs}" height="${hs}" rx="${2 * k}" fill="${MARKS.halo}" stroke="${MARKS.sel}" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`;
+  return `${out}</g>`;
+}
+function overlayInner() {
+  const ed = S.ed;
+  if (!ed) return '';
+  const clip = imgClip(ed);
+  const list = numbered(ed.ann);
+  let out = '';
+  list.filter(({ a }) => a.tool !== 'redact').forEach(({ a, num }) => { out += markSvg(a, num, clip); });
+  list.filter(({ a }) => a.tool === 'redact').forEach(({ a }) => { out += markSvg(a, 0, clip); });
+  const sel = ed.ann.find((a) => a.id === ed.sel);
+  if (sel) out += selectionSvg(sel, ed.scale);
+  return out;
+}
+function paintOverlay() {
+  const ov = $('#rv-ov');
+  if (ov && S.ed) ov.innerHTML = overlayInner();
+}
+
+/* Same paths as shapes.mjs, painted on a 2D context at natural resolution. */
+function drawMarks(g, ed) {
+  const pal = S.pal;
+  const clip = imgClip(ed);
+  const pen = (col, w) => { g.strokeStyle = col; g.lineWidth = w; g.lineCap = 'round'; g.lineJoin = 'round'; };
+  const disc = (x, y, r, num, size, w) => {
+    g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2);
+    g.fillStyle = pal.bg; g.fill(); pen(MARKS.stroke, w); g.stroke();
+    g.fillStyle = pal.fg; g.font = `600 ${size}px ${pal.font}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(String(num), x, y + 0.5);
+  };
+  for (const { a, num } of numbered(ed.ann)) {
+    if (a.tool === 'redact') continue;
+    if (a.tool === 'comment') { disc(a.x1, a.y1, 12, num, 12, 2); continue; }
+    const b = bounds(a);
+    g.save();
+    if (a.tool === 'circle') {
+      pen(MARKS.stroke, 2);
+      g.beginPath(); g.ellipse(b.x + b.width / 2, b.y + b.height / 2, Math.max(1, b.width / 2), Math.max(1, b.height / 2), 0, 0, Math.PI * 2); g.stroke();
+    } else if (a.tool === 'box' || a.tool === 'highlight') {
+      roundRect(g, b.x, b.y, b.width, b.height, 2);
+      if (a.tool === 'highlight') { g.globalAlpha = MARKS.hlOpacity; g.fillStyle = MARKS.hlFill; g.fill(); g.globalAlpha = 1; pen(MARKS.hlStroke, 2); } else pen(MARKS.stroke, 2);
+      g.stroke();
+    } else {
+      pen(MARKS.stroke, 2);
+      g.beginPath(); g.moveTo(a.x1, a.y1); g.lineTo(a.x2, a.y2); g.stroke();
+      if (a.tool === 'arrow') {
+        const ang = Math.atan2(a.y2 - a.y1, a.x2 - a.x1), s = 10;
+        g.beginPath(); g.moveTo(a.x2, a.y2);
+        g.lineTo(a.x2 - s * Math.cos(ang - 0.5), a.y2 - s * Math.sin(ang - 0.5));
+        g.lineTo(a.x2 - s * Math.cos(ang + 0.5), a.y2 - s * Math.sin(ang + 0.5));
+        g.closePath(); g.fillStyle = MARKS.stroke; g.fill();
+      }
+    }
+    g.restore();
+    const p = badgeAnchor(a, clip);
+    if (p) disc(p.x, p.y, BADGE_R, num, 10, 1.5);
+  }
+  /* Redactions last, on integer-aligned bounds, so no edge pixel of hidden content survives. */
+  g.fillStyle = MARKS.redact;
+  for (const a of ed.ann) {
+    if (a.tool !== 'redact') continue;
+    const b = bounds(a);
+    const x0 = Math.floor(b.x), y0 = Math.floor(b.y), x1 = Math.ceil(b.x + b.width), y1 = Math.ceil(b.y + b.height);
+    g.fillRect(x0, y0, x1 - x0, y1 - y0);
+  }
+}
+function legendLines(ed, meas) {
+  const lines = [];
+  const maxW = ed.w - 32;
+  for (const { a, num } of numbered(ed.ann)) {
+    const text = a.tool === 'redact' ? '' : a.comment.trim().replace(/\s+/g, ' ');
+    if (!text) continue;
+    const lead = `${num}. `;
+    const indent = meas.measureText(lead).width;
+    const words = text.split(' ').flatMap((w) => (w.length > 40 ? w.match(/.{1,40}/g) : [w]));
+    let line = '';
+    let first = true;
+    const fits = (s) => meas.measureText(first ? lead + s : s).width <= (first ? maxW : maxW - indent);
+    const push = () => { lines.push({ t: first ? lead + line : line, x: first ? 16 : 16 + indent }); first = false; };
+    for (const w of words) {
+      const cand = line ? `${line} ${w}` : w;
+      if (!line || fits(cand)) { line = cand; continue; }
+      push(); line = w;
+    }
+    if (line) push();
+  }
+  return lines;
+}
+/* exportImage() from contracts/api.md: source pixels, marks, opaque redactions, and a
+   numbered legend strip only when at least one mark has comment text. */
+function exportImage(ed) {
+  return new Promise((resolve, reject) => {
+    const W = ed.w, H = ed.h, font = S.pal.font;
+    const meas = document.createElement('canvas').getContext('2d');
+    meas.font = `14px ${font}`;
+    const lines = legendLines(ed, meas);
+    const legendH = lines.length ? 1 + 12 + lines.length * 20 + 12 : 0;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H + legendH;
+    const g = c.getContext('2d');
+    g.drawImage(ed.img, 0, 0, W, H);
+    drawMarks(g, ed);
+    if (legendH) {
+      g.fillStyle = LEGEND.bg; g.fillRect(0, H, W, legendH);
+      g.fillStyle = LEGEND.line; g.fillRect(0, H, W, 1);
+      g.fillStyle = LEGEND.ink; g.font = `14px ${font}`; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+      lines.forEach((l, i) => g.fillText(l.t, l.x, H + 1 + 12 + 15 + i * 20));
+    }
+    c.toBlob((blob) => {
+      if (!blob) { reject(new Error('encode_failed')); return; }
+      const fr = new FileReader();
+      fr.onload = () => resolve({ blob, url: String(fr.result), bytes: blob.size, w: W, h: H + legendH, mime: 'image/png' });
+      fr.onerror = () => reject(fr.error || new Error('read_failed'));
+      fr.readAsDataURL(blob);
+    }, 'image/png');
+  });
+}
+
+/* =====================================================================
+   9. Shell renderers (099 rev8 shell)
+   ===================================================================== */
+function view() { return M.view === 'editor' && S.ed ? editorView() : shellView(); }
+function shellView() {
+  const inert = S.drawer ? ' inert' : '';
+  return `<a class="skip" href="#main" data-act="skip"${inert}>Skip to main content</a>${topbar()}${shell()}${statusbar(Boolean(S.drawer))}`;
+}
+function topbar() {
+  const wide = isWide();
+  const rt = rightTitle();
+  return `<header class="topbar"${S.drawer ? ' inert' : ''}>
+    <div class="tb-left">${wide ? '' : `<button type="button" class="ib" data-act="drawer" data-v="nav" data-fkey="tb-nav" aria-label="Open navigator" aria-expanded="${S.drawer === 'nav'}">${ic('panel-left')}</button>`}<h1 class="tb-title" id="dest-h" tabindex="-1" data-fkey="dest-h">New work</h1></div>
+    <div class="tb-right">
+      <button type="button" class="ib${wide ? ' lab' : ''}" data-act="go-new" data-fkey="tb-new" aria-label="New work"${wide ? '' : ' title="New work"'}>${ic('plus')}${wide ? '<span>New work</span>' : ''}</button>
+      <button type="button" class="ib lab" data-act="refresh" data-fkey="tb-refresh">${ic('refresh')}Refresh</button>
+      ${wide ? '' : `<button type="button" class="ib" data-act="drawer" data-v="right" data-fkey="tb-right" aria-label="Open context: ${esc(rt)}" aria-expanded="${S.drawer === 'right'}">${ic('panel-right')}</button>`}
+    </div>
+  </header>`;
+}
+function sepRange(which) {
+  const w = ($('#app') && $('#app').clientWidth) || window.innerWidth;
+  const other = which === 'nav' ? S.rightW : S.navW;
+  const min = which === 'nav' ? 180 : 260;
+  const hard = which === 'nav' ? 360 : 480;
+  return [min, Math.max(min, Math.min(hard, w - other - 2 - 420))];
+}
+function sep(which) {
+  const nav = which === 'nav';
+  const [min, max] = sepRange(which);
+  const now = nav ? S.navW : S.rightW;
+  return `<div class="sep" role="separator" tabindex="0" aria-orientation="vertical" aria-label="${nav ? 'Resize navigator' : 'Resize context pane'}" aria-controls="${nav ? 'nav' : 'right'}" aria-valuemin="${min}" aria-valuemax="${max}" aria-valuenow="${now}" data-sep="${which}" data-fkey="sep-${which}"></div>`;
+}
+function shell() {
+  const center = `<main class="pane center" id="center"${S.drawer ? ' inert' : ''}><div class="scroll" id="main" tabindex="-1" data-scroll="center">${centerInner()}</div></main>`;
+  const navPane = (drawer) => `<div class="pane nav${drawer ? ' drawer' : ''}" id="nav"${drawer ? ' role="dialog" aria-modal="true" aria-labelledby="nav-h"' : ''}>${navInner(drawer)}</div>`;
+  const rightPane = (drawer) => (drawer
+    ? `<div class="pane right drawer drawer-r" id="right" role="dialog" aria-modal="true" aria-labelledby="right-h">${rightInner(true)}</div>`
+    : `<aside class="pane right" id="right" aria-labelledby="right-h">${rightInner(false)}</aside>`);
+  if (isWide()) {
+    return `<div class="shell wide" style="--nav-w:${S.navW}px;--right-w:${S.rightW}px">${navPane(false)}${sep('nav')}${center}${sep('right')}${rightPane(false)}</div>`;
+  }
+  const layer = S.drawer ? `<div class="backdrop" data-act="drawer-close"></div>${S.drawer === 'nav' ? navPane(true) : rightPane(true)}` : '';
+  return `<div class="shell narrow">${center}${layer}</div>`;
+}
+function navInner(drawer) {
+  /* rev8 rail: one Work > New work row. Modes switch only in the center tab strip. */
+  const draft = ['describe', 'problem'].some(hasDraft) ? '<span class="nc"><span class="vh">, unsent </span>Draft</span>' : '';
+  const row = `<button type="button" class="nav-row" data-act="go-new" data-fkey="nav:new" aria-current="page">${ic('plus')}<span class="nl">New work</span>${draft}</button>`;
+  const open = S.groups.work;
+  return `<div class="nav-head"><h2 class="ws-name" id="nav-h">dude</h2>${drawer ? `<button type="button" class="ib" data-act="drawer-close" data-fkey="drawer-close-nav" aria-label="Close navigator">${ic('close')}</button>` : ''}</div>
+    <nav class="nav-scroll" aria-label="Navigator" data-scroll="nav">
+      <div class="nav-group"><div class="nav-group__header"><button type="button" class="nav-group__toggle" data-act="nav-group" data-fkey="ng:work" aria-expanded="${open}"${open ? ' aria-controls="ng-work"' : ''}>${ic('chev-down', 'nav-group__chevron')}Work</button></div>${open ? `<div class="nav-group__body" id="ng-work">${row}</div>` : ''}</div>
+    </nav>`;
+}
+function rightInner(drawer) {
+  const t = rightTitle();
+  return `<div class="rhead"><h2 id="right-h">${esc(t)}</h2>${drawer ? `<button type="button" class="ib" data-act="drawer-close" data-fkey="drawer-close-right" aria-label="Close ${esc(t)}">${ic('close')}</button>` : ''}</div><div class="rbody" data-scroll="right">${rightBody()}</div>`;
+}
+function statusbar(inert) {
+  return `<footer class="statusbar"${inert ? ' inert' : ''}>
+    <span class="sb"><span class="dot ok"></span>Connection: <b>Connected</b></span>
+    <span class="sb">Session: <b>Idle</b></span>
+    <span class="sb">Workspace: <b>dude</b></span>
+  </footer>`;
+}
+
+/* =====================================================================
+   10. Center: New work modes and the attachment list
+   ===================================================================== */
+function centerInner() {
+  const body = M.nw === 'github' ? githubHtml() : M.nw === 'problem' ? problemHtml() : describeHtml();
+  const label = NW_MODES.find((x) => x[0] === M.nw)[1];
+  return `<div class="cv"><div class="decide">
+    <div class="nw-switch"><div class="seg" role="tablist" aria-label="New work type">${NW_MODES.map(([v, l, i]) => `<button type="button" role="tab" id="nwtab-${v}" aria-selected="${M.nw === v}" aria-controls="nw-panel" tabindex="${M.nw === v ? 0 : -1}" data-act="nw" data-v="${v}" data-fkey="nwtab:${v}">${ic(i)}${l}</button>`).join('')}</div></div>
+    <div class="nw-panel" role="tabpanel" id="nw-panel" aria-labelledby="nwtab-${M.nw}"${M.nw !== 'github' ? ` data-paste="${M.nw}"` : ''}><h2 class="vh">${label}</h2>${body}</div>
+  </div></div>`;
+}
+function lockedNote() {
+  if (editable()) return '';
+  return `<p class="qual">${ic('lock')}<span><span class="tag">Mock state: sent</span> This draft was sent, so it's read-only. Attachments can't be annotated or removed, and double-clicking a screenshot does nothing. The sent receipt belongs to feature 099 and isn't shown here.</span></p>`;
+}
+function describeHtml() {
+  const st = S.describe;
+  const locked = !editable();
+  return `${lockedNote()}
+    <div class="field"><label class="lab big-lab" for="dw-text">Describe the work</label>
+      <textarea class="input" id="dw-text" rows="5" data-bind="nw-text" data-scope="describe" data-fkey="dw-text" aria-describedby="dw-hint" placeholder="Describe what you want to build, fix, or change in your own words."${locked ? ' readonly' : ''}>${esc(st.text)}</textarea>
+      <p class="hint" id="dw-hint">Your exact text is carried unchanged to Dude.</p></div>
+    ${attachSection('describe')}
+    ${locked ? '' : `<div class="row-actions">
+      <button type="button" class="btn primary" data-act="send" data-scope="describe" data-v="Brainstorm with Dude" data-fkey="dw-brainstorm">${ic('comment')}Brainstorm with Dude</button>
+      <button type="button" class="btn" data-act="send" data-scope="describe" data-v="Save for later" data-fkey="dw-save">${ic('save')}Save for later</button>
+      <button type="button" class="btn quiet" data-act="cancel" data-scope="describe" data-fkey="dw-cancel">Cancel</button></div>`}
+    ${sendNote('describe')}`;
+}
+function problemHtml() {
+  const st = S.problem;
+  const locked = !editable();
+  const t = problemTarget();
+  const flag = t[0] !== 'standalone';
+  const btns = flag
+    ? `<button type="button" class="btn primary" data-act="send" data-scope="problem" data-v="Flag problem" data-fkey="pr-flag">${ic('flag')}Flag problem</button>`
+    : `<button type="button" class="btn primary" data-act="send" data-scope="problem" data-v="Submit to Dude" data-fkey="pr-submit">${ic('comment')}Submit to Dude</button>
+       <button type="button" class="btn" data-act="send" data-scope="problem" data-v="Save for later" data-fkey="pr-save">${ic('save')}Save for later</button>`;
+  return `${lockedNote()}
+    <div class="field"><label class="lab" for="pr-target">Affects existing work?</label>
+      <select class="input" id="pr-target" data-bind="pr-target" data-fkey="pr-target" aria-describedby="pr-route"${locked ? ' disabled' : ''}>${PROBLEM_TARGETS.map(([v, l]) => `<option value="${v}"${st.target === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
+    <div class="note" id="pr-route">${ic(flag ? 'flag' : 'info')}<div class="note-b"><b>${flag ? `Flags ${esc(t[1])}` : 'Standalone problem'}</b><span>${flag ? flagNote(t[2]) : STANDALONE_NOTE}</span></div></div>
+    <div class="field"><label class="lab big-lab" for="pr-text">What's broken or blocked?</label>
+      <textarea class="input" id="pr-text" rows="4" data-bind="nw-text" data-scope="problem" data-fkey="pr-text" aria-describedby="pr-hint" placeholder="What happened, what you expected, and where."${locked ? ' readonly' : ''}>${esc(st.text)}</textarea>
+      <p class="hint" id="pr-hint">Plain words are enough; no need to classify.</p></div>
+    ${attachSection('problem')}
+    ${locked ? '' : `<div class="row-actions">${btns}<button type="button" class="btn quiet" data-act="cancel" data-scope="problem" data-fkey="pr-cancel">Cancel</button></div>`}
+    ${sendNote('problem')}`;
+}
+function githubHtml() {
+  return `<p class="qual">${ic('info')}<span><span class="tag">Outside this mockup</span> GitHub issue mode has no attachment list, so there is nothing to annotate here. Feature 099 owns this mode, and this feature leaves it unchanged. Choose Describe work or Report a problem to see image annotation.</span></p>`;
+}
+function sendNote(scope) {
+  const st = S[scope];
+  if (st.note === 'cancel') return '<p class="hint" role="status">Nothing was sent. Your draft stays here.</p>';
+  if (st.note !== 'send') return '';
+  const items = st.att.map((a) => `<li><code>${esc(a.name)}</code>: ${a.kind === 'repo' ? 'path only, not copied' : `${fmtBytes(a.bytes)}${a.annotated ? ', annotated copy' : ''}`}</li>`).join('');
+  return `<div class="qual" role="status">${ic('info')}<div class="note-b"><span><span class="tag">Outside this mockup</span> ${esc(st.noteAction)} is feature 099's handoff and works the same with this feature. Nothing was sent. It would send your text and these attachments exactly as they're staged now:</span>${items ? `<ul class="errs">${items}</ul>` : '<span>No attachments.</span>'}</div></div>`;
+}
+function attRow(scope, a, locked) {
+  const img = a.kind === 'upload' && a.fk === 'image';
+  const can = img && !locked;
+  const meta = a.kind === 'repo' ? 'Repo path · not copied' : `${fmtBytes(a.bytes)} · ${img ? 'Image' : 'Text'}`;
+  const lead = img ? `<img class="att-thumb" src="${a.src}" alt="" width="44" height="32" draggable="false">` : ic('doc');
+  const tag = a.annotated ? `<span class="tag done">${ic('check')}Annotated</span>` : '';
+  const id = esc(a.id);
+  const acts = locked ? '' : `<span class="att-acts">${can ? `<button type="button" class="btn sm att-btn" data-act="annotate" data-scope="${scope}" data-id="${id}" data-fkey="ann:${scope}:${id}" aria-label="Annotate ${esc(a.name)}">${ic('pen')}<span class="rm-t">Annotate</span></button>` : ''}<button type="button" class="btn quiet att-btn" data-act="att-rm" data-scope="${scope}" data-id="${id}" data-fkey="rm:${scope}:${id}" aria-label="Remove ${esc(a.name)}">${ic('close')}<span class="rm-t">Remove</span></button></span>`;
+  return `<li class="att-row${img ? ' img' : ''}"${can ? ` data-annotatable="${scope}" data-id="${id}"` : ''}><span class="att-lead">${lead}</span><span class="att-main"><span class="att-name${a.kind === 'repo' ? ' mono' : ''}">${esc(a.name)}</span>${tag}</span><span class="att-meta">${esc(meta)}</span>${acts}</li>`;
+}
+function pickerHtml(scope) {
+  const st = S[scope];
+  const q = st.pq.trim().toLowerCase();
+  const full = st.att.length >= LIM.count;
+  const list = REPO_FILES.filter((p) => !q || p.toLowerCase().includes(q));
+  const rows = list.map((p) => {
+    const has = st.att.some((a) => a.path === p);
+    return `<li><button type="button" class="rp-row" data-act="rp-add" data-scope="${scope}" data-path="${esc(p)}" data-fkey="rp:${scope}:${esc(p)}"${has || full ? ' aria-disabled="true"' : ''}>${ic('doc')}<span class="rp-path">${esc(p)}</span><span class="rp-st">${has ? 'Attached' : full ? 'Max 5' : 'Add'}</span></button></li>`;
+  }).join('');
+  return `<div class="rp" id="${scope}-rp" role="group" aria-labelledby="${scope}-rp-h">
+    <span class="lab" id="${scope}-rp-h">Reference repo file</span>
+    <input class="input" type="search" placeholder="Filter repository files" aria-label="Filter repository files" aria-describedby="${scope}-rp-count" value="${esc(st.pq)}" data-bind="rp-q" data-scope="${scope}" data-fkey="${scope}-rp-q" autocomplete="off" spellcheck="false">
+    <p class="hint" id="${scope}-rp-count" role="status">${list.length ? plural(list.length, 'file') : 'No matching files.'}</p>
+    ${list.length ? `<ul class="plain rp-list">${rows}</ul>` : ''}
+    <div><button type="button" class="btn sm" data-act="rp-toggle" data-scope="${scope}" data-fkey="${scope}-rp-close">Done</button></div>
+  </div>`;
+}
+function errHtml(scope) {
+  const errs = S[scope].errs;
+  return `<div class="note err" role="alert">${ic('warn')}<div class="note-b"><b>${errs.length === 1 ? 'Not attached' : `${errs.length} files not attached`}</b>${errs.map(([n, m]) => `<span><code>${esc(n)}</code>: ${esc(m)}</span>`).join('')}<span class="hint">Your draft stays here.</span></div><button type="button" class="btn quiet sm" data-act="err-dismiss" data-scope="${scope}" data-fkey="${scope}-err-x">Dismiss</button></div>`;
+}
+function attachSection(scope) {
+  const st = S[scope];
+  const locked = !editable();
+  const n = st.att.length;
+  const full = n >= LIM.count;
+  const head = `<div class="nw-att-h"><span class="lab" id="${scope}-att-h">Context &amp; attachments (optional)</span><span class="pill"><span class="vh">Attachments: </span>${n} / ${LIM.count}</span></div>`;
+  const list = n ? `<ul class="plain att-list" aria-label="Attached, ${n} of ${LIM.count}">${st.att.map((a) => attRow(scope, a, locked)).join('')}</ul>` : '<p class="hint">No attachments.</p>';
+  if (locked) return `<div class="nw-att" role="group" aria-labelledby="${scope}-att-h">${head}${list}</div>`;
+  const anyImg = st.att.some((a) => a.fk === 'image');
+  const tip = anyImg ? '<p class="hint">Double-click a screenshot, or choose Annotate, to mark it up or redact it before you send.</p>' : '';
+  const saved = st.saved ? `<p class="hint save-ok" role="status">${ic('check')}<span>${esc(st.saved)}</span></p>` : '';
+  return `<div class="nw-att" role="group" aria-labelledby="${scope}-att-h">
+    ${head}
+    <p class="hint" id="${scope}-cap">Up to 5 files · text/logs &lt;= 256 KiB · PNG/JPEG/WebP &lt;= 4 MiB · 10 MiB total · ${capStore(scope)}</p>
+    <div class="dropzone" data-dropzone="${scope}">
+      <div class="dz-main">${ic('upload')}<span class="dz-copy">Drop, paste, or choose files or screenshots here${full ? ' (5 of 5)' : ''}.</span></div>
+      <div class="dz-actions">
+        <button type="button" class="btn" data-act="file-pick" data-scope="${scope}" data-fkey="${scope}-pick" aria-describedby="${scope}-cap">${ic('plus')}Choose file</button>
+        <input type="file" multiple class="vh" tabindex="-1" aria-hidden="true" accept="${ACCEPT}" data-file-input="${scope}" id="${scope}-file">
+        <button type="button" class="btn" data-act="rp-toggle" data-scope="${scope}" data-fkey="${scope}-rp" aria-expanded="${st.picker}"${st.picker ? ` aria-controls="${scope}-rp"` : ''}>${ic('plus')}Reference repo file</button>
+      </div>
+    </div>
+    ${st.picker ? pickerHtml(scope) : ''}
+    ${st.errs.length ? errHtml(scope) : ''}
+    ${list}
+    ${tip}
+    ${saved}
+  </div>`;
+}
+
+/* ---- Right pane (new-work.jsx NewWorkContext copy plus one 114 section) ---- */
+const ANNOTATE_SEC = `<div class="rsec"><h3>Annotate screenshots</h3><p class="hint">Double-click an uploaded or pasted screenshot, or choose <b>Annotate</b>, to mark it up or redact it before you send. Saving replaces the staged image in its slot, so only the edited copy goes to Dude. Text files and repo paths can't be annotated.</p></div>`;
+function rightBody() {
+  if (M.nw === 'github') return '<div class="rsec"><p class="hint">No issue preview in this mockup. GitHub issue mode is unchanged by this feature.</p></div>';
+  if (M.nw === 'problem') {
+    const t = problemTarget();
+    const flag = t[0] !== 'standalone';
+    return `<div class="rsec"><h3>Standalone problem</h3><p class="hint">${STANDALONE_NOTE}</p></div>
+      <div class="rsec"><h3>Existing work item (<code>@dude flag</code>)</h3><p class="hint">Routes via <code>@dude flag</code> (no file writes). Uploads: <code>${ATT_DIR}</code>.</p></div>
+      ${ANNOTATE_SEC}
+      <div class="rsec"><h3>Plain words</h3><p class="hint">Plain words are enough; no need to classify.</p></div>
+      <div class="rsec"><h3>Current choice</h3><dl class="kv"><dt>Affects</dt><dd>${esc(t[1])}</dd><dt>Route</dt><dd>${flag ? '<code>@dude flag</code> (diagnosis only)' : 'Standalone or Save for later'}</dd><dt>Uploads</dt><dd>${flag ? `<code>.dude/attachments/${esc(t[2])}/</code>` : `Session-temp; <code>${ATT_DIR}</code> if saved`}</dd></dl></div>`;
+  }
+  return `<div class="rsec"><h3>Actions</h3><p class="hint"><b>Brainstorm with Dude</b> continues in chat; <b>Save for later</b> keeps it under Captured.</p></div>
+    <div class="rsec"><h3>Cancel</h3><p class="hint">Your draft stays here.</p></div>
+    <div class="rsec"><h3>Attachments</h3><p class="hint">Uploads commit to <code>${ATT_DIR}</code>; repo files are not copied.</p></div>
+    ${ANNOTATE_SEC}
+    <div class="rsec"><h3>After you send</h3><p class="hint">Saved appears only after Dude confirms it and Canvas reads it back.</p></div>`;
+}
+
+/* =====================================================================
+   11. Annotate image workspace renderers
+   ===================================================================== */
+function saveWhy(ed) {
+  if (!ed) return '';
+  if (ed.phase === 'loading') return 'Wait for the image to load.';
+  if (ed.phase === 'load-error') return "The image didn't load, so there's nothing to save.";
+  if (ed.phase === 'saving') return 'Saving the annotated image now.';
+  if (!ed.ann.length) return "Add a mark or a redaction first. Nothing has changed yet.";
+  return '';
+}
+const zoomText = () => {
+  const ed = S.ed;
+  return ed && ed.w ? `Shown at ${Math.round(Math.min(1, ed.scale || 1) * 100)}% of ${ed.w} × ${ed.h} px` : '';
+};
+function ovLabel() {
+  const ed = S.ed;
+  const sel = ed.ann.find((a) => a.id === ed.sel);
+  return `Drawing surface for ${ed.name}, ${plural(ed.ann.length, 'annotation')}. ${toolName(ed.tool)} tool.${sel ? ` Selected: ${annLabel(sel, numOf(ed, sel))}.` : ''}`;
+}
+function editorView() {
+  const ed = S.ed;
+  const dr = drawerOpen();
+  const rd = ready(ed);
+  return `<section class="rv" id="rv" aria-labelledby="rv-name">
+    ${rvBar()}
+    <div class="rv-work"${dr ? ' inert' : ''}>
+      ${rvNotice()}
+      <div class="rv-band" id="rv-band">${rvEngine()}${rd ? palette() : ''}</div>
+      ${rd ? rvStatus() : ''}
+    </div>
+  </section>${statusbar(dr)}${dr ? drawerHtml() : ''}`;
+}
+function rvBar() {
+  const ed = S.ed;
+  const n = ed.ann.length;
+  const rd = ready(ed);
+  const saving = ed.phase === 'saving';
+  const busy = !rd || saving;
+  const why = saveWhy(ed);
+  const dis = (on) => (on ? ' aria-disabled="true"' : '');
+  const noun = n === 1 ? 'annotation' : 'annotations';
+  const state = n ? `<span class="pill unsaved">${ic('dot')}Unsaved changes · ${n}<span class="vh"> ${noun}</span></span>` : rd ? '<span class="pill">No changes</span>' : '';
+  return `<header class="rv-bar"${drawerOpen() ? ' inert' : ''}>
+    <button type="button" class="btn" data-act="ed-close" data-fkey="ed-back">${ic('arrow-left')}Back to New work</button>
+    <div class="rv-id">
+      <span class="rv-eyebrow">Annotate image · ${esc(SCOPE_LABEL[ed.scope])} draft</span>
+      <h1 class="rv-name" id="rv-name" tabindex="-1" data-fkey="rv-name">${esc(ed.name)}</h1>
+      <span class="rv-meta">${rd && ed.w ? `<span>${ed.w} × ${ed.h} px</span>` : ''}<span>${fmtBytes(ed.bytes)} · Image</span>${state}</span>
+    </div>
+    <div class="rv-acts">
+      <button type="button" class="ib" data-act="ed-undo" data-fkey="h-undo" aria-label="Undo" aria-keyshortcuts="Control+Z Meta+Z" data-tip="Undo" data-kbd="Ctrl/⌘ Z"${dis(busy || !ed.past.length)}>${ic('undo')}</button>
+      <button type="button" class="ib" data-act="ed-redo" data-fkey="h-redo" aria-label="Redo" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" data-tip="Redo" data-kbd="Ctrl/⌘ Shift Z"${dis(busy || !ed.future.length)}>${ic('redo')}</button>
+      <button type="button" class="btn" data-act="ed-comments" data-fkey="ed-comments" aria-haspopup="dialog" aria-expanded="${drawerOpen()}"${dis(!rd)}>${ic('comment')}Comments <span class="cnt">${n}</span><span class="vh"> ${noun}</span></button>
+      <button type="button" class="btn quiet" data-act="ed-close" data-fkey="ed-cancel">Cancel</button>
+      <button type="button" class="btn primary" data-act="ed-save" data-fkey="ed-save"${why ? ` aria-disabled="true" aria-describedby="ed-save-why" data-tip="${esc(why)}"` : ''}>${saving ? '<span class="spin" aria-hidden="true"></span>Saving…' : `${ic('save')}Save annotated image`}</button>
+      ${why ? `<span class="vh" id="ed-save-why">${esc(why)}</span>` : ''}
+    </div>
+  </header>`;
+}
+function rvNotice() {
+  const ed = S.ed;
+  if (!ed.err || !ready(ed)) return '';
+  const e = SAVE_ERR[ed.err] || SAVE_ERR.export;
+  const n = ed.ann.length;
+  return `<div class="note err" role="alert" id="ed-err">${ic('warn')}<div class="note-b"><b>${esc(e.title)}</b><span>${esc(e.body)}</span><span class="hint">Nothing was replaced. <code>${esc(ed.name)}</code> is still the ${fmtBytes(ed.bytes)} image in New work, and your ${plural(n, 'annotation')} ${n === 1 ? 'is' : 'are'} still here.</span></div><button type="button" class="btn quiet sm" data-act="ed-err-x" data-fkey="ed-err-x">Dismiss</button></div>`;
+}
+function rvEngine() {
+  const ed = S.ed;
+  if (ed.phase === 'loading') return `<div class="rv-engine" id="rv-engine"><p class="rv-msg" role="status"><span class="spin" aria-hidden="true"></span>Loading ${esc(ed.name)}…</p></div>`;
+  if (ed.phase === 'load-error') {
+    return `<div class="rv-engine" id="rv-engine"><div class="note err rv-loaderr" role="alert">${ic('warn')}<div class="note-b"><b>Couldn't load the image</b><span>Canvas couldn't read <code>${esc(ed.name)}</code> from this session's staged uploads. Nothing was changed.</span><span class="hint">Try again. If it still fails, go back and attach the screenshot again.</span><span class="row-actions"><button type="button" class="btn" data-act="ed-retry" data-fkey="ed-retry">${ic('refresh')}Try again</button><button type="button" class="btn quiet" data-act="ed-close" data-fkey="ed-back2">Back to New work</button></span></div></div></div>`;
+  }
+  return `<div class="rv-engine" id="rv-engine" data-scroll="engine"><div class="rv-frame" id="rv-frame" data-key="${ed.key}" style="width:${ed.w}px"><img src="${ed.src}" alt="${esc(`Staged image ${ed.name}`)}" width="${ed.w}" height="${ed.h}" draggable="false"><svg class="rv-ov" id="rv-ov" viewBox="0 0 ${ed.w} ${ed.h}" preserveAspectRatio="none" tabindex="0" role="application" aria-roledescription="drawing surface" aria-label="${esc(ovLabel())}" aria-describedby="rv-hint" data-tool="${ed.tool}" data-fkey="rv-ov">${overlayInner()}</svg></div></div>`;
+}
+function rvStatus() {
+  const ed = S.ed;
+  return `<div class="rv-status"><span id="rv-tool-hint">${esc(TOOL_HINT[ed.tool])}</span><span id="rv-zoom">${esc(zoomText())}</span><span class="vh" id="rv-hint">Shortcuts: V select, R redact, C comment, B box, O circle, A arrow, L line, H highlight. Delete removes the selected annotation. Enter opens its comment. Comments lists every annotation with exact positions and can add one at the center.</span></div>`;
+}
+function palette() {
+  const ed = S.ed;
+  const v = M.orient === 'vertical';
+  const busy = ed.phase !== 'ready';
+  const items = [
+    ...TOOLS.map(([t, l, k]) => ({ act: 'tool', v: t, label: `${l} (${k})`, tip: l, kbd: k, icon: TOOL_ICON[t], pressed: ed.tool === t })),
+    { sep: true },
+    { act: 'ed-undo', label: 'Undo annotation', tip: 'Undo', kbd: 'Ctrl/⌘ Z', icon: 'undo', off: !ed.past.length },
+    { act: 'ed-redo', label: 'Redo annotation', tip: 'Redo', kbd: 'Ctrl/⌘ Shift Z', icon: 'redo', off: !ed.future.length },
+  ];
+  let idx = -1;
+  const btns = items.map((it) => {
+    if (it.sep) return `<span class="pal-sep" role="separator" aria-orientation="${v ? 'horizontal' : 'vertical'}"></span>`;
+    idx += 1;
+    const tool = it.v ? ` data-v="${it.v}" aria-pressed="${it.pressed}" aria-keyshortcuts="${it.kbd}"` : '';
+    return `<button type="button" class="pbtn" data-act="${it.act}"${tool} data-tbi="${idx}" data-fkey="tb:${idx}" tabindex="${idx === ed.tbIdx ? 0 : -1}" aria-label="${esc(it.label)}" data-tip="${esc(it.tip)}" data-kbd="${esc(it.kbd)}"${it.off || busy ? ' aria-disabled="true"' : ''}>${ic(it.icon)}</button>`;
+  }).join('');
+  const orient = v ? 'Switch tools to horizontal' : 'Switch tools to vertical';
+  return `${ed.menu ? '<div class="pal-dismiss" data-act="pal-menu-x" aria-hidden="true"></div>' : ''}<div class="pal ${v ? 'v' : 'h'}" id="pal" style="transform:translate(${ed.tb.x}px, ${ed.tb.y}px)">
+    <button type="button" class="pal-grip" data-act="pal-grip" data-fkey="pal-grip" aria-label="Move tools" aria-describedby="pal-hint" aria-haspopup="menu" aria-expanded="${ed.menu}" data-tip="Move tools">${ic(v ? 'grip-h' : 'grip-v')}</button>
+    <div class="pal-tools" role="toolbar" aria-label="Annotation tools" aria-orientation="${v ? 'vertical' : 'horizontal'}">${btns}</div>
+    <button type="button" class="pbtn" data-act="pal-orient" data-fkey="pal-orient" aria-label="${orient}" data-tip="${orient}">${ic(v ? 'panel-bottom' : 'panel-left')}</button>
+    <span class="vh" id="pal-hint">Click or tap to choose a corner or reset the tools. Drag to park them elsewhere. Arrow keys move 16 px; hold Shift for 48 px. Enter, Space, or Home returns them to the default spot.</span>
+    <span class="vh" role="status" id="pal-spot">${esc(ed.spot || '')}</span>
+  </div>${ed.menu ? menuHtml() : ''}`;
+}
+function menuHtml() {
+  return `<div class="pal-menu" id="pal-menu" role="menu" aria-label="Move tools to">${CORNERS.map(([l, x, y], i) => `<button type="button" role="menuitem" tabindex="-1" data-act="pal-park" data-x="${x}" data-y="${y}" data-fkey="pm:${i}">${l}</button>`).join('')}<div class="pal-menu-sep" role="separator"></div><button type="button" role="menuitem" tabindex="-1" data-act="pal-park" data-x="home" data-y="home" data-fkey="pm:4">Reset to default spot</button></div>`;
+}
+function drStatus() {
+  const ed = S.ed;
+  const a = ed && ed.ann.find((x) => x.id === ed.sel);
+  if (!a) return '';
+  if (a.tool === 'redact') return 'Redaction selected. Edits apply right away and stay unsaved until Save annotated image.';
+  const n = numOf(ed, a);
+  return a.comment.trim() ? `Comment kept on annotation ${n}. It goes into the image legend when you save.` : `Annotation ${n} has no comment.`;
+}
+function geoFields(a) {
+  const keys = a.tool === 'comment' ? ['x1', 'y1'] : ['x1', 'y1', 'x2', 'y2'];
+  return keys.map((k) => `<div class="field"><label class="lab" for="geo-${k}">${k.toUpperCase()}</label><input class="input" type="number" inputmode="numeric" id="geo-${k}" min="0" max="${k[0] === 'x' ? S.ed.w : S.ed.h}" step="1" value="${Math.round(a[k])}" data-geo="${k}" data-fkey="geo-${k}"></div>`).join('');
+}
+function drawerHtml() {
+  const ed = S.ed;
+  const list = numbered(ed.ann);
+  const sel = ed.ann.find((a) => a.id === ed.sel);
+  const items = list.map(({ a, num }) => {
+    const on = a.id === ed.sel;
+    const note = a.tool === 'redact' ? 'Opaque mask · no number' : (a.comment.trim() || 'No comment');
+    return `<li><button type="button" class="an-item" id="an-${a.id}" data-act="an-pick" data-id="${a.id}" data-fkey="an:${a.id}"${on ? ' aria-current="true"' : ''}>${ic(TOOL_ICON[a.tool])}<span class="an-t">${esc(annLabel(a, num))}</span>${on ? '<span class="tag">Selected</span>' : ''}<span class="an-c">${esc(note)}</span></button></li>`;
+  }).join('');
+  const t = ed.tool;
+  const can = t !== 'select';
+  const add = `<div class="row-actions"><button type="button" class="btn sm" data-act="an-add" data-fkey="an-add"${can ? '' : ' aria-disabled="true" aria-describedby="an-add-why"'}>${ic('plus')}${can ? `Add ${TOOL_NOUN[t]} at center` : 'Add at center'}</button>${can ? '' : '<span class="hint" id="an-add-why">Choose a drawing tool first: close this list and press R, C, B, O, A, L, or H.</span>'}</div>`;
+  const selHtml = !sel
+    ? `<p class="hint">${ed.ann.length ? 'Choose an annotation to edit its comment or position.' : 'No annotations yet. Draw on the image, or add one at the center.'}</p>`
+    : `<section class="an-sel" aria-labelledby="an-sel-h">
+        <div class="an-sel-h"><h3 id="an-sel-h">Selected: ${esc(annLabel(sel, numOf(ed, sel)))}</h3><span class="pill">Not saved yet</span></div>
+        ${sel.tool === 'redact'
+    ? '<p class="hint">Redactions have no number and no comment, so nothing in the saved image says what was hidden.</p>'
+    : `<div class="field"><label class="lab" for="an-cm">Comment (optional)</label><textarea class="input" id="an-cm" rows="3" data-bind="an-cm" data-fkey="an-cm" aria-describedby="an-cm-h">${esc(sel.comment)}</textarea><p class="hint" id="an-cm-h">Comments with text are listed by number in a legend below the saved image.</p></div>`}
+        <fieldset class="geo"><legend>Position in image pixels</legend><div class="geo-grid">${geoFields(sel)}</div><p class="hint">0 to ${ed.w} across, 0 to ${ed.h} down.</p></fieldset>
+        <div class="row-actions"><button type="button" class="btn" data-act="an-del" data-fkey="an-del">${ic('trash')}Delete annotation</button></div>
+      </section>`;
+  return `<div class="rv-scrim" data-act="dr-close" aria-hidden="true"></div>
+    <div class="rv-drawer" id="dr" role="dialog" aria-modal="true" aria-labelledby="dr-h">
+      <div class="dr-head"><h2 id="dr-h">Comments and geometry</h2><button type="button" class="ib" data-act="dr-close" data-fkey="dr-x" aria-label="Close comments" title="Close this list. Your comments stay on their annotations.">${ic('close')}</button></div>
+      <div class="dr-body" data-scroll="drawer">
+        <p class="hint">Select an annotation to write its comment or set its exact position without dragging. Comments are saved into the image legend when you click Save annotated image.</p>
+        ${ed.ann.length ? `<ul class="plain an-list" aria-label="Annotations">${items}</ul>` : ''}
+        ${add}
+        ${selHtml}
+      </div>
+      <div class="dr-foot"><button type="button" class="btn primary" data-act="dr-close" data-fkey="dr-done">Done</button><span class="hint" role="status" id="dr-status">${esc(drStatus())}</span></div>
+    </div>`;
+}
+
+/* =====================================================================
+   12. Render core
+   ===================================================================== */
+function applyTheme() {
+  const app = $('#app');
+  const { vars, subs, font } = themeVars(M.theme, M.mode);
+  for (const [k, v] of Object.entries(vars)) app.style.setProperty(k, v);
+  app.dataset.mode = M.mode;
+  app.dataset.density = M.density;
+  app.dataset.theme = M.theme;
+  app.classList.toggle('fast', M.fast);
+  document.body.dataset.mode = M.mode;
+  document.documentElement.style.colorScheme = M.mode;
+  S.subs = subs;
+  S.pal = { bg: vars['--d-bg-raised'], fg: vars['--d-fg-default'], font };
+}
+function measureScale() {
+  const ed = S.ed;
+  const ov = $('#rv-ov');
+  if (!ed || !ov || !ed.w) return;
+  const r = ov.getBoundingClientRect();
+  if (r.width) ed.scale = r.width / ed.w;
+  const z = $('#rv-zoom');
+  if (z) z.textContent = zoomText();
+}
+function afterRender() {
+  const ed = S.ed;
+  if (M.view !== 'editor' || !ready(ed)) return;
+  const ov = $('#rv-ov');
+  if (ov) {
+    /* The frame node is kept across renders, so refresh what the new markup carried. */
+    ov.dataset.tool = ed.tool;
+    ov.setAttribute('aria-label', ovLabel());
+    if (ed.phase === 'saving') ov.setAttribute('data-busy', ''); else ov.removeAttribute('data-busy');
+    delete ov.dataset.action;
+  }
+  measureScale();
+  paintOverlay();
+  clampPalette();
+  positionMenu();
+}
+function render() {
+  const root = $('#root');
+  const ae = document.activeElement;
+  let fk = S.focusKey;
+  const explicit = Boolean(fk);
+  let id = null, ss = null, se = null, st = 0;
+  if (!fk && ae && root.contains(ae)) {
+    fk = ae.dataset ? ae.dataset.fkey : null;
+    id = ae.id || null;
+    if (typeof ae.selectionStart === 'number') { try { ss = ae.selectionStart; se = ae.selectionEnd; } catch (_) { ss = null; } }
+    st = ae.scrollTop || 0;
+  }
+  const scrolls = {};
+  $$('[data-scroll]', root).forEach((el) => { scrolls[el.dataset.scroll] = el.scrollTop; });
+  const keep = S.ed ? $('#rv-frame', root) : null;
+  root.innerHTML = view();
+  if (keep) { const ph = $('#rv-frame', root); if (ph && ph.dataset.key === keep.dataset.key) ph.replaceWith(keep); }
+  $$('[data-scroll]', root).forEach((el) => { if (scrolls[el.dataset.scroll] != null) el.scrollTop = scrolls[el.dataset.scroll]; });
+  afterRender();
+  let target = fk ? $$('[data-fkey]', root).find((el) => el.dataset.fkey === fk) : null;
+  if (!target && id) target = document.getElementById(id);
+  if (target) {
+    target.focus({ preventScroll: !explicit });
+    if (ss != null && typeof target.setSelectionRange === 'function') { try { target.setSelectionRange(ss, se); } catch (_) { /* not a text field */ } }
+    if (st) target.scrollTop = st;
+  }
+  S.focusKey = null;
+}
+function update() { render(); syncStrip(); writeUrl(); }
+/* Pointer gestures never re-render the whole editor; they refresh only the bar. */
+function syncChrome() {
+  const ed = S.ed;
+  if (!ed || M.view !== 'editor') return;
+  const bar = $('.rv-bar');
+  if (bar) {
+    const ae = document.activeElement;
+    const fk = ae && bar.contains(ae) ? ae.dataset.fkey : null;
+    bar.outerHTML = rvBar();
+    if (fk) { const t = $$('.rv-bar [data-fkey]').find((x) => x.dataset.fkey === fk); if (t) t.focus({ preventScroll: true }); }
+  }
+  const ov = $('#rv-ov');
+  if (ov) ov.setAttribute('aria-label', ovLabel());
+  [['ed-undo', !ed.past.length], ['ed-redo', !ed.future.length]].forEach(([act, off]) => {
+    const b = $(`#pal [data-act="${act}"]`);
+    if (b) { if (off || ed.phase !== 'ready') b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled'); }
+  });
+}
+
+/* =====================================================================
+   13. Editor session: open, state, save, close
+   ===================================================================== */
+function startEditor(scope, id, { keepComments = false } = {}) {
+  if (S.ed && M.view === 'editor') return false;
+  const st = S[scope];
+  const a = st.att.find((x) => x.id === id);
+  if (!a || a.fk !== 'image' || !editable()) return false;
+  S.ed = {
+    scope, id, key: `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`,
+    name: a.name, bytes: a.bytes, src: a.src, w: a.w || 0, h: a.h || 0, img: null,
+    phase: 'loading', ann: [], sel: null, past: [], future: [], tool: 'select', err: null, fail: null,
+    menu: false, tb: { x: 0, y: 0 }, tbWant: { x: 0, y: 0 }, spot: '', typing: null, uid: 0, tbIdx: 0,
+    opened: performance.now(), scale: 1, drag: null, drawerReturn: 'ed-comments', closeReturn: 'ed-back',
+  };
+  M.view = 'editor';
+  M.nw = scope;
+  if (!keepComments) M.comments = 'closed';
+  st.saved = ''; st.note = '';
+  S.switchedAt = performance.now();
+  hideTip();
+  return true;
+}
+function applyEditorState(state, { reseed = false, focus = false } = {}) {
+  const ed = S.ed;
+  if (!ed) return;
+  ed.err = null; ed.fail = null; ed.menu = false;
+  if (state === 'loading' || state === 'load-error') {
+    ed.phase = state;
+    if (focus) S.focusKey = 'ed-back';
+    update();
+    return;
+  }
+  const finish = () => {
+    if (S.ed !== ed) return;
+    ed.phase = 'ready';
+    const err = state === 'save-error-size' ? 'size' : state === 'save-error-gate' ? 'gate' : null;
+    if ((state === 'seeded' && (reseed || !ed.ann.length)) || (err && !ed.ann.length)) seed(ed);
+    ed.fail = err; ed.err = err;
+    if (focus) S.focusKey = M.comments === 'open' ? 'dr-x' : 'rv-ov';
+    update();
+    flushDiscard();
+  };
+  if (ed.img && ed.img.naturalWidth) { finish(); return; }
+  ed.phase = 'loading';
+  if (focus) S.focusKey = 'ed-back';
+  update();
+  const img = new Image();
+  img.onload = () => { if (S.ed !== ed) return; ed.img = img; ed.w = img.naturalWidth; ed.h = img.naturalHeight; finish(); };
+  img.onerror = () => { if (S.ed !== ed) return; ed.phase = 'load-error'; update(); };
+  img.src = ed.src;
+}
+const annId = (ed) => { ed.uid += 1; return `n${ed.uid}`; };
+/* Seeded set: one Redact over the printed token, one Arrow at the failing test, one Comment. */
+function seed(ed) {
+  const R = SHOT.rects;
+  const fit = ed.w === SHOT.w && R.token;
+  const W = ed.w, H = ed.h;
+  const tk = fit ? R.token : { x: W * 0.4, y: H * 0.55, w: W * 0.3, h: 22 };
+  const fm = fit ? R.failms : { x: W * 0.45, y: H * 0.3, w: W * 0.08, h: 22 };
+  const js = fit ? R.json : { x: W * 0.3, y: H * 0.4, w: W * 0.25, h: 22 };
+  const mk = (tool, x1, y1, x2, y2, comment = '') => ({
+    id: annId(ed), tool, comment,
+    x1: Math.round(clamp(x1, 0, W)), y1: Math.round(clamp(y1, 0, H)), x2: Math.round(clamp(x2, 0, W)), y2: Math.round(clamp(y2, 0, H)),
+  });
+  ed.uid = 0;
+  ed.ann = [
+    mk('redact', tk.x - 4, tk.y, tk.x + tk.w + 4, tk.y + tk.h),
+    mk('arrow', fm.x + fm.w + 160, fm.y - 34, fm.x + fm.w + 12, fm.y + fm.h / 2),
+    mk('comment', js.x + js.w + 28, js.y + js.h / 2, js.x + js.w + 28, js.y + js.h / 2, 'Fails with 401 Bad credentials, and the request headers below print the whole token.'),
+  ];
+  ed.sel = null; ed.past = []; ed.future = []; ed.typing = null;
+}
+function requestClose(fkey) {
+  const ed = S.ed;
+  if (!ed) return;
+  if (ed.phase === 'saving') { announce('Saving. Wait for it to finish.'); return; }
+  if (ed.ann.length) { openDiscard(fkey || 'ed-back'); return; }
+  closeEditor('cancel');
+}
+function closeEditor(kind) {
+  const ed = S.ed;
+  if (!ed) return;
+  const st = S[ed.scope];
+  S.ed = null;
+  M.view = 'newwork';
+  M.nw = ed.scope;
+  M.comments = 'closed';
+  M.editorState = 'ready';
+  S.switchedAt = performance.now();
+  hideTip();
+  S.focusKey = st.att.some((a) => a.id === ed.id) ? `ann:${ed.scope}:${ed.id}` : 'dest-h';
+  update();
+  if (kind === 'saved') announce(st.saved);
+  else if (kind === 'discard') announce('Discarded your unsaved annotations. The staged image is unchanged.');
+  else announce('Back in New work. The staged image is unchanged.');
+}
+function openDiscard(ret) {
+  const ed = S.ed;
+  const d = $('#discard-dlg');
+  if (!ed || d.open) return;
+  ed.closeReturn = ret || 'ed-back';
+  hideTip();
+  $('#dd-d').textContent = `Your ${plural(ed.ann.length, 'unsaved annotation')} on ${ed.name} will be lost. The staged image stays exactly as it was.`;
+  d.returnValue = '';
+  d.showModal();
+  writeUrl();
+}
+function flushDiscard() {
+  const ed = S.ed;
+  if (!S.pendingDiscard || !ed || ed.phase !== 'ready') return;
+  S.pendingDiscard = false;
+  if (!ed.ann.length) seed(ed);
+  M.comments = 'closed';
+  update();
+  openDiscard('ed-back');
+}
+function doSave() {
+  const ed = S.ed;
+  const why = saveWhy(ed);
+  if (!ed || why) { if (why) announce(why); return; }
+  ed.phase = 'saving'; ed.err = null; ed.menu = false;
+  S.focusKey = 'ed-save';
+  render();
+  announce('Saving the annotated image.');
+  exportImage(ed).then((out) => { later(() => finishSave(ed, out), 600); }, () => {
+    if (S.ed !== ed) return;
+    ed.phase = 'ready'; ed.err = 'export'; S.focusKey = 'ed-save'; render();
+  });
+}
+/* Stands in for POST /api/new-work/attachments/replace: same slot, new bytes, revision + 1. */
+function finishSave(ed, out) {
+  if (S.ed !== ed) return;
+  const st = S[ed.scope];
+  const a = st.att.find((x) => x.id === ed.id);
+  let err = null;
+  if (!a) err = 'gone';
+  else if (ed.fail === 'size' || out.bytes > LIM.image) err = 'size';
+  else if (uploadedBytes(st) - a.bytes + out.bytes > LIM.total) err = 'total';
+  else if (ed.fail === 'gate') err = 'gate';
+  if (err) {
+    ed.phase = 'ready'; ed.err = err; S.focusKey = 'ed-save';
+    render();
+    announce(`${SAVE_ERR[err].title}. Your annotations are still here.`);
+    return;
+  }
+  const n = ed.ann.length;
+  const legend = out.h > ed.h;
+  Object.assign(a, { src: out.url, bytes: out.bytes, w: out.w, h: out.h, rev: (a.rev || 0) + 1, annotated: true });
+  st.saved = `Saved ${a.name} in place with ${plural(n, 'annotation')}${legend ? ' and a comment legend' : ''}. It's now ${fmtBytes(out.bytes)}, and the unedited copy is no longer staged.`;
+  closeEditor('saved');
+}
+
+/* =====================================================================
+   14. Editing commands (closed set from contracts/api.md: tool, select,
+       addAtCenter, edit, delete, undo, redo) with a 60-step history
+   ===================================================================== */
+const snap = (ed) => ({ ann: ed.ann.map((a) => ({ ...a })), sel: ed.sel });
+function pushHistory(before) {
+  const ed = S.ed;
+  ed.past.push(before);
+  if (ed.past.length > 60) ed.past.shift();
+  ed.future = [];
+}
+function restore(ed, s) {
+  ed.ann = s.ann.map((a) => ({ ...a }));
+  ed.sel = s.sel && ed.ann.some((a) => a.id === s.sel) ? s.sel : null;
+  ed.typing = null;
+}
+function undo() {
+  const ed = S.ed;
+  if (!ed || ed.phase !== 'ready' || !ed.past.length) return;
+  ed.future.push(snap(ed));
+  if (ed.future.length > 60) ed.future.shift();
+  restore(ed, ed.past.pop());
+  render();
+  announce(`Undone. ${plural(ed.ann.length, 'annotation')}.`);
+}
+function redo() {
+  const ed = S.ed;
+  if (!ed || ed.phase !== 'ready' || !ed.future.length) return;
+  ed.past.push(snap(ed));
+  restore(ed, ed.future.pop());
+  render();
+  announce(`Redone. ${plural(ed.ann.length, 'annotation')}.`);
+}
+function setTool(t) {
+  const ed = S.ed;
+  if (!ed || ed.phase !== 'ready' || !TOOLS.some((x) => x[0] === t)) return;
+  ed.tool = t;
+  ed.menu = false;
+  const ae = document.activeElement;
+  if (!(ae && ae.closest && ae.closest('.pal-tools'))) ed.tbIdx = TOOLS.findIndex((x) => x[0] === t);
+  hideTip();
+  render();
+  announce(`${toolName(t)} tool.`);
+}
+function deleteSel(fromDrawer) {
+  const ed = S.ed;
+  const i = ed ? ed.ann.findIndex((a) => a.id === ed.sel) : -1;
+  if (i < 0) return;
+  const a = ed.ann[i];
+  const label = annLabel(a, numOf(ed, a));
+  pushHistory(snap(ed));
+  ed.ann.splice(i, 1);
+  ed.sel = null; ed.typing = null;
+  if (fromDrawer) { const next = ed.ann[i] || ed.ann[i - 1]; S.focusKey = next ? `an:${next.id}` : 'dr-x'; }
+  render();
+  announce(`${label} deleted. Undo brings it back.`);
+}
+function addAtCenter() {
+  const ed = S.ed;
+  const t = ed.tool;
+  if (t === 'select') return;
+  const cx = Math.round(ed.w / 2), cy = Math.round(ed.h / 2), s = Math.round(Math.min(ed.w, ed.h) * 0.18);
+  let g;
+  if (t === 'comment') g = { x1: cx, y1: cy, x2: cx, y2: cy };
+  else if (SEGMENT.has(t)) g = { x1: cx - s, y1: cy, x2: cx + s, y2: cy };
+  else g = { x1: cx - s, y1: cy - Math.round(s / 2), x2: cx + s, y2: cy + Math.round(s / 2) };
+  pushHistory(snap(ed));
+  const a = { id: annId(ed), tool: t, comment: '', ...g };
+  ed.ann.push(a);
+  ed.sel = a.id;
+  S.focusKey = t === 'redact' ? 'geo-x1' : 'an-cm';
+  render();
+  announce(`${toolName(t)} added at the center. Set its position below.`);
+}
+function openDrawer({ field = null, ret = 'ed-comments' } = {}) {
+  const ed = S.ed;
+  if (!ready(ed)) return;
+  ed.menu = false;
+  ed.drawerReturn = ret;
+  hideTip();
+  M.comments = 'open';
+  const a = ed.ann.find((x) => x.id === ed.sel);
+  S.focusKey = field && a && !(field === 'an-cm' && a.tool === 'redact') ? field : 'dr-x';
+  update();
+}
+function closeDrawer() {
+  const ed = S.ed;
+  M.comments = 'closed';
+  if (ed) { ed.typing = null; S.focusKey = ed.drawerReturn || 'ed-comments'; }
+  update();
+}
+function openSelectedComment() {
+  const ed = S.ed;
+  const a = ed.ann.find((x) => x.id === ed.sel);
+  if (!a) { announce('Select an annotation first, or open Comments to choose one.'); return; }
+  openDrawer({ field: a.tool === 'redact' ? 'geo-x1' : 'an-cm', ret: 'rv-ov' });
+}
+function commentInput(t) {
+  const ed = S.ed;
+  const a = ed && ed.ann.find((x) => x.id === ed.sel);
+  if (!a) return;
+  if (ed.typing !== a.id) { pushHistory(snap(ed)); ed.typing = a.id; }
+  a.comment = t.value;
+  const item = document.getElementById(`an-${a.id}`);
+  const c = item && item.querySelector('.an-c');
+  if (c) c.textContent = a.comment.trim() || 'No comment';
+  const s = $('#dr-status');
+  if (s) s.textContent = drStatus();
+}
+function geoChange(t) {
+  const ed = S.ed;
+  const a = ed && ed.ann.find((x) => x.id === ed.sel);
+  if (!a) return;
+  const k = t.dataset.geo;
+  const v = Number(t.value);
+  if (t.value.trim() === '' || !Number.isFinite(v)) { t.value = String(Math.round(a[k])); announce('Enter a whole number of pixels.'); return; }
+  const nv = clamp(Math.round(v), 0, k[0] === 'x' ? ed.w : ed.h);
+  if (nv === a[k]) { if (t.value !== String(nv)) t.value = String(nv); return; }
+  pushHistory(snap(ed));
+  ed.typing = null;
+  a[k] = nv;
+  if (a.tool === 'comment') { a.x2 = a.x1; a.y2 = a.y1; }
+  render();
+  announce(`${k.toUpperCase()} set to ${nv}${nv !== Math.round(v) ? ', the nearest value inside the image' : ''}.`);
+}
+
+/* =====================================================================
+   15. Pointer gestures on the drawing surface (Review's targetAt model)
+   ===================================================================== */
+function toImg(e) {
+  const ed = S.ed;
+  const ov = $('#rv-ov');
+  const r = ov.getBoundingClientRect();
+  return {
+    x: clamp(Math.round((e.clientX - r.left) * (ed.w / r.width)), 0, ed.w),
+    y: clamp(Math.round((e.clientY - r.top) * (ed.h / r.height)), 0, ed.h),
+  };
+}
+function targetAt(p) {
+  const ed = S.ed;
+  const s = ed.scale || 1;
+  const tol = 8 / s, htol = 12 / s;
+  const clip = imgClip(ed);
+  const sel = ed.ann.find((a) => a.id === ed.sel);
+  if (sel) for (const h of handlesFor(sel)) if (Math.abs(p.x - h.x) <= htol && Math.abs(p.y - h.y) <= htol) return { kind: 'resize', a: sel, handle: h.name };
+  const top = paintOrder(ed.ann).reverse();
+  if (ed.tool === 'select') { const hit = top.find((a) => hitTest(a, p, clip, tol)); return hit ? { kind: 'move', a: hit } : { kind: 'none' }; }
+  if (ed.tool === 'comment') { const pin = top.find((a) => a.tool === 'comment' && hitTest(a, p, clip, tol)); if (pin) return { kind: 'move', a: pin }; }
+  if (sel && hitBoundary(sel, p, tol)) return { kind: 'move', a: sel };
+  return { kind: ed.tool === 'comment' ? 'place' : 'draw' };
+}
+function ovHover(e) {
+  const ed = S.ed;
+  const ov = $('#rv-ov');
+  if (!ed || ed.phase !== 'ready' || !ov) return;
+  const t = targetAt(toImg(e));
+  const act = t.kind === 'resize' ? cursorForHandle(t.a, t.handle) : t.kind === 'move' ? 'move' : '';
+  if (act) ov.dataset.action = act; else delete ov.dataset.action;
+}
+function ovDown(e) {
+  const ed = S.ed;
+  const ov = $('#rv-ov');
+  if (!ed || ed.phase !== 'ready' || !ov || e.button !== 0 || !e.isPrimary) return;
+  if (performance.now() - ed.opened < 450) return;
+  e.preventDefault();
+  ov.focus({ preventScroll: true });
+  const p = toImg(e);
+  const t = targetAt(p);
+  const before = snap(ed);
+  if (t.kind === 'none') { if (ed.sel) { ed.sel = null; paintOverlay(); syncChrome(); } return; }
+  try { ov.setPointerCapture(e.pointerId); } catch (_) { /* capture is optional */ }
+  if (t.kind === 'draw' || t.kind === 'place') {
+    const a = { id: annId(ed), tool: t.kind === 'place' ? 'comment' : ed.tool, x1: p.x, y1: p.y, x2: p.x, y2: p.y, comment: '' };
+    ed.ann.push(a);
+    ed.sel = a.id;
+    ed.drag = t.kind === 'place'
+      ? { kind: 'move', id: a.id, start: p, origin: { ...a }, before, moved: false, pid: e.pointerId, placed: true }
+      : { kind: 'draw', id: a.id, start: p, before, moved: false, pid: e.pointerId };
+  } else {
+    ed.sel = t.a.id;
+    ed.drag = { kind: t.kind, id: t.a.id, handle: t.handle, start: p, origin: { ...t.a }, before, moved: false, pid: e.pointerId };
+  }
+  paintOverlay();
+}
+function ovMove(e) {
+  const ed = S.ed;
+  const d = ed && ed.drag;
+  if (!d || d.pid !== e.pointerId) return;
+  const a = ed.ann.find((x) => x.id === d.id);
+  if (!a) return;
+  const p = toImg(e);
+  if (!d.moved && Math.hypot(p.x - d.start.x, p.y - d.start.y) * (ed.scale || 1) < 3) return;
+  d.moved = true;
+  if (d.kind === 'draw') {
+    const q = e.shiftKey ? (SEGMENT.has(a.tool) ? constrainSegment(d.start, p) : constrainBox(d.start, p)) : p;
+    a.x2 = clamp(Math.round(q.x), 0, ed.w);
+    a.y2 = clamp(Math.round(q.y), 0, ed.h);
+  } else if (d.kind === 'move') {
+    const o = d.origin;
+    const b = bounds(o);
+    const dx = clamp(p.x - d.start.x, -b.x, ed.w - (b.x + b.width));
+    const dy = clamp(p.y - d.start.y, -b.y, ed.h - (b.y + b.height));
+    a.x1 = o.x1 + dx; a.x2 = o.x2 + dx; a.y1 = o.y1 + dy; a.y2 = o.y2 + dy;
+  } else if (d.kind === 'resize') {
+    Object.assign(a, { x1: d.origin.x1, y1: d.origin.y1, x2: d.origin.x2, y2: d.origin.y2 });
+    resizeBy(a, d.handle, p);
+  }
+  paintOverlay();
+}
+function ovUp(e) {
+  const ed = S.ed;
+  const d = ed && ed.drag;
+  if (!d || d.pid !== e.pointerId) return;
+  ed.drag = null;
+  const ov = $('#rv-ov');
+  try { if (ov) ov.releasePointerCapture(e.pointerId); } catch (_) { /* already released */ }
+  const a = ed.ann.find((x) => x.id === d.id);
+  const s = ed.scale || 1;
+  if (d.kind === 'draw') {
+    const b = a ? bounds(a) : null;
+    const tiny = !a || (SEGMENT.has(a.tool) ? Math.hypot(a.x2 - a.x1, a.y2 - a.y1) * s < 4 : b.width * s < 4 || b.height * s < 4);
+    if (tiny) { ed.ann = ed.ann.filter((x) => x.id !== d.id); ed.sel = d.before.sel; paintOverlay(); syncChrome(); return; }
+    normalize(a);
+    pushHistory(d.before);
+    paintOverlay(); syncChrome();
+    announce(`${annLabel(a, numOf(ed, a))} added.`);
+    return;
+  }
+  if (d.placed) {
+    pushHistory(d.before);
+    paintOverlay(); syncChrome();
+    announce(`Comment pin ${numOf(ed, a)} placed. Press Enter or double-click it to write its comment.`);
+    return;
+  }
+  if (d.moved && a) { normalize(a); pushHistory(d.before); }
+  paintOverlay(); syncChrome();
+}
+function cancelDrag() {
+  const ed = S.ed;
+  const d = ed && ed.drag;
+  if (!d) return;
+  ed.drag = null;
+  ed.ann = d.before.ann.map((a) => ({ ...a }));
+  ed.sel = d.before.sel;
+  paintOverlay(); syncChrome();
+  announce('Cancelled.');
+}
+function ovDbl(e) {
+  const ed = S.ed;
+  if (!ed || ed.phase !== 'ready') return;
+  const p = toImg(e);
+  const hit = paintOrder(ed.ann).reverse().find((a) => hitTest(a, p, imgClip(ed), 8 / (ed.scale || 1)));
+  if (!hit) return;
+  ed.sel = hit.id;
+  openDrawer({ field: hit.tool === 'redact' ? 'geo-x1' : 'an-cm', ret: 'rv-ov' });
+}
+
+/* =====================================================================
+   16. Floating palette parking (review.jsx toolsLimits / describeToolsSpot)
+   ===================================================================== */
+let palDrag = null;
+function palLimits() {
+  const p = $('#pal'), band = $('#rv-band');
+  if (!p || !band) return null;
+  const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = p;
+  const W = band.clientWidth, H = band.clientHeight;
+  if (!offsetWidth || !offsetHeight || !W || !H) return null;
+  return {
+    minX: Math.ceil(Math.min(-offsetLeft, 0)), maxX: Math.floor(Math.max(W - offsetLeft - offsetWidth, 0)),
+    minY: Math.ceil(Math.min(-offsetTop, 0)), maxY: Math.floor(Math.max(H - offsetTop - offsetHeight, 0)),
+  };
+}
+function clampOff(o, lim) {
+  if (!lim) return { x: Math.round(o.x), y: Math.round(o.y) };
+  return { x: clamp(Math.round(o.x), lim.minX, lim.maxX), y: clamp(Math.round(o.y), lim.minY, lim.maxY) };
+}
+function describeSpot({ x, y }, lim) {
+  const dist = [];
+  if (x) dist.push(`${Math.abs(x)} px ${x > 0 ? 'right' : 'left'}`);
+  if (y) dist.push(`${Math.abs(y)} px ${y > 0 ? 'down' : 'up'}`);
+  const edges = [];
+  if (lim) {
+    if (y === lim.minY) edges.push('top');
+    if (x === lim.maxX) edges.push('right');
+    if (y === lim.maxY) edges.push('bottom');
+    if (x === lim.minX) edges.push('left');
+  }
+  const spot = dist.length ? `Tools ${dist.join(' and ')} from the default spot.` : 'Tools at the default spot.';
+  return edges.length ? `${spot} At the ${edges.join(' and ')} edge${edges.length > 1 ? 's' : ''}.` : spot;
+}
+function paintPal() {
+  const p = $('#pal');
+  if (p && S.ed) p.style.transform = `translate(${S.ed.tb.x}px, ${S.ed.tb.y}px)`;
+}
+function setSpot(lim) {
+  const ed = S.ed;
+  ed.spot = describeSpot(ed.tb, lim);
+  const el = $('#pal-spot');
+  if (el) el.textContent = ed.spot;
+}
+function parkTools(want) {
+  const ed = S.ed;
+  const lim = palLimits();
+  ed.tb = clampOff(want, lim);
+  ed.tbWant = { ...ed.tb };
+  paintPal();
+  setSpot(lim);
+}
+function clampPalette() {
+  const ed = S.ed;
+  if (!ed || palDrag || !$('#pal')) return;
+  const n = clampOff(ed.tbWant, palLimits());
+  if (n.x !== ed.tb.x || n.y !== ed.tb.y) { ed.tb = n; paintPal(); }
+}
+function positionMenu() {
+  const m = $('#pal-menu'), p = $('#pal'), band = $('#rv-band');
+  if (!m || !p || !band) return;
+  const b = band.getBoundingClientRect(), r = p.getBoundingClientRect();
+  const mw = m.offsetWidth, mh = m.offsetHeight;
+  let x, y;
+  if (M.orient === 'vertical') { x = r.right - b.left + 4; y = r.top - b.top; if (x + mw > b.width - 4) x = r.left - b.left - mw - 4; }
+  else { x = r.right - b.left - mw; y = r.top - b.top - mh - 4; if (y < 4) y = r.bottom - b.top + 4; }
+  m.style.left = `${clamp(x, 4, Math.max(4, b.width - mw - 4))}px`;
+  m.style.top = `${clamp(y, 4, Math.max(4, b.height - mh - 4))}px`;
+}
+function closeMenu(focusGrip) {
+  const ed = S.ed;
+  if (!ed || !ed.menu) return;
+  ed.menu = false;
+  if (focusGrip) S.focusKey = 'pal-grip';
+  render();
+}
+function palDown(e, grip) {
+  if (e.button !== 0 || !e.isPrimary || !S.ed) return;
+  try { grip.setPointerCapture(e.pointerId); } catch (_) { /* capture is optional */ }
+  S.palDragged = false;
+  palDrag = { pid: e.pointerId, x: e.clientX, y: e.clientY, origin: { ...S.ed.tb }, limits: palLimits(), moved: false, grip };
+}
+function palMove(e) {
+  const d = palDrag;
+  if (!d || d.pid !== e.pointerId || !S.ed) return;
+  const dx = e.clientX - d.x, dy = e.clientY - d.y;
+  if (!d.moved && Math.hypot(dx, dy) < 3) return;
+  if (!d.moved) {
+    d.moved = true;
+    d.grip.classList.add('dragging');
+    if (S.ed.menu) {
+      S.ed.menu = false;
+      ['#pal-menu', '.pal-dismiss'].forEach((sel) => { const el = $(sel); if (el) el.remove(); });
+      d.grip.setAttribute('aria-expanded', 'false');
+    }
+  }
+  S.ed.tb = clampOff({ x: d.origin.x + dx, y: d.origin.y + dy }, d.limits);
+  paintPal();
+}
+function palUp(e) {
+  const d = palDrag;
+  if (!d || d.pid !== e.pointerId) return;
+  palDrag = null;
+  d.grip.classList.remove('dragging');
+  try { d.grip.releasePointerCapture(e.pointerId); } catch (_) { /* already released */ }
+  if (d.moved && S.ed) { S.palDragged = true; S.ed.tbWant = { ...S.ed.tb }; setSpot(d.limits); }
+}
+
+/* =====================================================================
+   17. Tooltips: hover or keyboard focus, hoverable, Escape dismisses
+   ===================================================================== */
+let tipTimer = 0;
+function showTip(el) {
+  clearTimeout(tipTimer);
+  const tip = $('#tip'), app = $('#app');
+  if (!el || !el.isConnected || !el.dataset.tip) return;
+  tip.innerHTML = `${esc(el.dataset.tip)}${el.dataset.kbd ? `<kbd>${esc(el.dataset.kbd)}</kbd>` : ''}`;
+  tip.hidden = false;
+  S.tipFor = el;
+  const a = app.getBoundingClientRect(), r = el.getBoundingClientRect(), t = tip.getBoundingClientRect();
+  let x, y;
+  if (el.closest('.pal.v')) { x = r.right + 6; y = r.top + (r.height - t.height) / 2; if (x + t.width > a.right - 4) x = r.left - 6 - t.width; }
+  else if (el.closest('.rv-bar')) { x = r.left + (r.width - t.width) / 2; y = r.bottom + 6; }
+  else { x = r.left + (r.width - t.width) / 2; y = r.top - 6 - t.height; if (y < a.top + 4) y = r.bottom + 6; }
+  x = clamp(x, a.left + 4, Math.max(a.left + 4, a.right - 4 - t.width));
+  y = clamp(y, a.top + 4, Math.max(a.top + 4, a.bottom - 4 - t.height));
+  tip.style.left = `${Math.round(x - a.left)}px`;
+  tip.style.top = `${Math.round(y - a.top)}px`;
+}
+function hideTip() {
+  clearTimeout(tipTimer);
+  const tip = $('#tip');
+  if (tip) tip.hidden = true;
+  S.tipFor = null;
+}
+function scheduleHide() { clearTimeout(tipTimer); tipTimer = setTimeout(hideTip, 150); }
+
+/* =====================================================================
+   18. New work actions: local file reads (stand-in for 099's upload route)
+   ===================================================================== */
+const readUrl = (f) => new Promise((resolve, reject) => { const fr = new FileReader(); fr.onload = () => resolve(String(fr.result)); fr.onerror = () => reject(fr.error); fr.readAsDataURL(f); });
+const imgSize = (src) => new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve({ w: i.naturalWidth, h: i.naturalHeight }); i.onerror = () => reject(new Error('decode')); i.src = src; });
+function magicOk(ext, h) {
+  if (ext === 'png') return [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A].every((b, i) => h[i] === b);
+  if (ext === 'jpg') return h[0] === 0xFF && h[1] === 0xD8 && h[2] === 0xFF;
+  if (ext === 'webp') return String.fromCharCode(...h.slice(0, 4)) === 'RIFF' && String.fromCharCode(...h.slice(8, 12)) === 'WEBP';
+  return false;
+}
+async function addFiles(scope, files, pasted) {
+  const st = S[scope];
+  if (!editable() || !files.length) return;
+  st.errs = []; st.saved = ''; st.note = '';
+  let added = 0;
+  for (const f of files) {
+    let name = String(f.name || '').trim();
+    if (pasted && !/[a-z0-9].*\.[a-z0-9]+$/i.test(name)) name = `pasted-screenshot.${(String(f.type).split(';')[0].toLowerCase().slice(6).replace(/^jpeg$/, 'jpg')) || 'png'}`;
+    const raw = ((name.match(/\.([^.]+)$/) || [])[1] || '').toLowerCase();
+    if (st.att.length >= LIM.count) { st.errs.push([name, '5 attachments max.']); continue; }
+    const up = uploadedBytes(st);
+    if (up + f.size > LIM.total) { st.errs.push([name, `Exceeds 10 MiB (${fmtBytes(up + f.size)}).`]); continue; }
+    try {
+      if (IMG_EXT[raw]) {
+        const ext = IMG_EXT[raw];
+        if (f.size > LIM.image) { st.errs.push([name, `This image is ${fmtBytes(f.size)}. PNG, JPEG, and WebP images can be up to 4 MiB each.`]); continue; }
+        const head = new Uint8Array(await f.slice(0, 12).arrayBuffer());
+        if (!magicOk(ext, head)) { st.errs.push([name, `This file is named .${raw} but doesn't contain that image data, so it wasn't attached.`]); continue; }
+        const src = await readUrl(f);
+        const dims = await imgSize(src);
+        st.att.push(makeImage(uniqueName(st, sanitizeName(name)), f.size, src, dims.w, dims.h));
+        added += 1;
+      } else if (TEXT_EXT.has(raw)) {
+        if (f.size > LIM.text) { st.errs.push([name, `This file is ${fmtBytes(f.size)}. Text and log files can be up to 256 KiB.`]); continue; }
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(await f.arrayBuffer());
+        if (text.includes('\u0000')) throw new Error('nul');
+        st.att.push(makeText(uniqueName(st, sanitizeName(name)), f.size));
+        added += 1;
+      } else {
+        st.errs.push([name, 'Only text, Markdown, code, logs, and PNG, JPEG, or WebP images can be attached.']);
+      }
+    } catch (_) {
+      st.errs.push([name, IMG_EXT[raw] ? "This image couldn't be read, so it wasn't attached." : "This file isn't valid UTF-8 text, so it wasn't attached."]);
+    }
+  }
+  update();
+  announce(`${added ? `Attached ${plural(added, 'file')}. ` : ''}${st.errs.length ? `${plural(st.errs.length, 'file')} not attached. ` : ''}${st.att.length} of 5 attachments.`);
+}
+function openFromRow(scope, id) {
+  if (M.view !== 'newwork' || !editable()) return;
+  if (!startEditor(scope, id)) return;
+  applyEditorState(M.editorState, { focus: true });
+}
+function openShellDrawer(which, fromKey) {
+  S.drawer = which;
+  S.drawerReturn = fromKey || (which === 'nav' ? 'tb-nav' : 'tb-right');
+  S.focusKey = which === 'nav' ? 'drawer-close-nav' : 'drawer-close-right';
+  update();
+}
+function closeShellDrawer(focusBack = true) {
+  const back = S.drawerReturn;
+  S.drawer = null;
+  S.drawerReturn = null;
+  if (focusBack && back) S.focusKey = back;
+  update();
+}
+
+/* =====================================================================
+   19. Mockstrip (outside .app)
+   ===================================================================== */
+const STRIP_FIELDS = [
+  ['theme', 'Theme', [['clearline', 'Clearline'], ['dude', 'Dude'], ['strata', 'Strata'], ['github-app', 'GitHub app'], ['github-deficient', 'GitHub app (deficient host)']]],
+  ['mode', 'Mode', ['light', 'dark']],
+  ['density', 'Density', ['comfortable', 'compact']],
+  ['text', 'Text', ['13', '14', '15', '16']],
+  ['view', 'View', [['newwork', 'New work'], ['editor', 'Annotate image']]],
+  ['nw', 'New work tab', [['describe', 'Describe work'], ['problem', 'Report a problem'], ['github', 'GitHub issue (no attachments)']]],
+  ['editorState', 'Editor state', [['ready', 'ready'], ['seeded', 'seeded (redact, arrow, comment)'], ['loading', 'loading'], ['load-error', 'load-error'], ['save-error-size', 'save-error-size (413)'], ['save-error-gate', 'save-error-gate (409)']]],
+  ['comments', 'Comments drawer', ['closed', 'open']],
+  ['orient', 'Toolbar', ['vertical', 'horizontal']],
+  ['draft', 'Draft', [['editable', 'editable'], ['locked', 'sent (locked)']]],
+];
+const NOTES_HTML = `<h4>What this mockup shows</h4>
+  <ul>
+    <li><b>New work rows (FR-001, FR-002).</b> Uploaded and pasted images get a bordered 44 × 32 thumbnail and an Annotate button beside Remove, and the row or thumbnail opens the editor on double-click. Text uploads and repo paths, including the repo image path in Report a problem, keep the file icon and Remove only.</li>
+    <li><b>Annotate image workspace (FR-004 to FR-007).</b> A full-workspace view with Review's bar, stage, floating palette, and Comments and geometry drawer. Drawing, selecting, moving, resizing, undo, redo, and Save all work. Save composites a real PNG in this page and swaps it into the same attachment slot.</li>
+    <li><b>Safety and errors (FR-009).</b> Cancel, Back to New work, or Escape with Select armed asks before discarding unsaved marks. Save errors keep every annotation and leave the row unchanged.</li>
+  </ul>
+  <h4>Where displayed values come from</h4>
+  <ul>
+    <li>Name, kind, and size come from the staged upload record (<code>name</code>, <code>kind</code>, <code>bytes</code>) returned by 099's upload route and by <code>POST /api/new-work/attachments/replace</code>. The original 184.0 KiB is a fixture. After Save, the size is the byte length of the PNG this page encoded.</li>
+    <li>Row meta (<code>184.0 KiB · Image</code>, <code>4.2 KiB · Text</code>, <code>Repo path · not copied</code>) uses the wording and formatter in <code>new-work.jsx</code>.</li>
+    <li>Pixel dimensions are the loaded image's <code>naturalWidth</code> × <code>naturalHeight</code> and appear only after it loads.</li>
+    <li>The Annotated tag means the client preview revision is above 0 in this tab. The server stores no such flag.</li>
+    <li>Error states map to <code>413 file_too_large</code> (or the client's PNG, WebP, and JPEG attempts all exceeding 4 MiB), <code>409 update_in_progress</code>, and a failed <code>GET /api/new-work/attachments/content</code>.</li>
+  </ul>
+  <h4>Decisions that differ from the brief or plan</h4>
+  <ol>
+    <li><b>No color swatches.</b> Review's palette has none, spec.md puts multi-color pickers out of scope for v1, and the contract's annotation record has no color field. Marks use Review's single red stroke and yellow highlight.</li>
+    <li><b>Tool order follows <code>IMAGE_TOOLS</code>:</b> Select, Redact, Comment, Box, Circle, Arrow, Line, Highlight.</li>
+    <li><b>Redact fill is <code>#14161a</code></b>, the value in contracts/api.md and plan.md, both on screen and in saved pixels.</li>
+    <li><b>The text row says Text</b>, as new-work.jsx does, not Markdown.</li>
+    <li><b>Thumbnails are 44 × 32</b> rather than plan.md's 28 × 28, so 16:9 screenshots stay recognizable. plan.md would need the same change after approval.</li>
+    <li><b>Undo and Redo appear twice:</b> in the header, as requested, and in the palette, where FR-004 and Review place them.</li>
+    <li><b>Redactions are unnumbered and take no comment.</b> Numbers count only visible marks, so every legend number matches a badge and the saved image never labels what was hidden. Redactions also paint above other marks, on screen and in the export, matching the export order.</li>
+    <li><b>Escape steps back:</b> it cancels a drag, then switches a drawing tool to Select, then acts as Back to New work. This keeps the engine's Escape behavior from the contract.</li>
+    <li><b>The selection outline is two-tone</b> (navy dashes on a white halo) so handles stay visible on light and dark screenshots.</li>
+    <li><b>Comments and geometry is modal</b>, like Review's drawer. Add at center lives there so keyboard users can create marks without dragging.</li>
+  </ol>
+  <h4>Shell scoping (mockup only)</h4>
+  <ul>
+    <li>The rail has one Work &gt; New work row with a Draft tag. Settings and rev8's other destinations are left out so there are no dead links.</li>
+    <li>GitHub issue stays in the tab strip as in 099 and shows a short scoping note, because it has no attachments.</li>
+    <li>Send buttons explain that sending is 099's unchanged flow and list what would be sent. Draft: sent (locked) shows the read-only list with no Annotate or Remove.</li>
+  </ul>
+  <h4>Simulated here</h4>
+  <p>Nothing is fetched or sent. The staged image is an in-page data URL. Save encodes the PNG locally, then a short delay stands in for the replace request. Choose file, drop, and paste read files locally.</p>`;
+function buildStrip() {
+  const sel = ([k, label, opts]) => `<label>${esc(label)} <select data-mk="${k}">${opts.map((o) => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}">${esc(l)}</option>`; }).join('')}</select></label>`;
+  $('#strip-root').innerHTML = `<div class="mockstrip" id="mockstrip" role="region" aria-label="Mock controls">
+    <span class="mk-title">Mock</span>
+    <button type="button" class="mk" id="mk-toggle" data-mkact="toggle" aria-expanded="true" aria-controls="mk-more">${ic('sliders')}<span id="mk-toggle-t">Hide controls</span></button>
+    <span class="mk-note">Simulated: nothing is sent or fetched</span>
+    <div class="mk-more" id="mk-more">
+      ${STRIP_FIELDS.map(sel).join('')}
+      <button type="button" class="mk" data-mkact="discard">Open discard dialog</button>
+      <span class="mk-note" id="mk-contrast" hidden></span>
+      <details class="mk-dev" id="mk-dev"><summary>${ic('chev-right')}Disclosed design notes</summary><div class="mk-dev-body">${NOTES_HTML}</div></details>
+    </div>
+  </div>`;
+}
+function syncStrip() {
+  const vals = { theme: M.theme, mode: M.mode, density: M.density, text: M.text, view: M.view, nw: M.nw, editorState: M.editorState, comments: M.comments, orient: M.orient, draft: M.draft };
+  for (const [k, v] of Object.entries(vals)) {
+    const s = $(`#mockstrip select[data-mk="${k}"]`);
+    if (s && s.value !== v) s.value = v;
+  }
+  const closed = M.strip === 'closed';
+  $('#mockstrip').classList.toggle('closed', closed);
+  $('#mk-toggle').setAttribute('aria-expanded', String(!closed));
+  $('#mk-toggle-t').textContent = closed ? 'Mock controls' : 'Hide controls';
+  const dev = $('#mk-dev');
+  if (dev.open !== (M.notes === 'open')) dev.open = M.notes === 'open';
+  const cn = $('#mk-contrast');
+  if (S.subs.length) {
+    cn.hidden = false;
+    cn.textContent = `Contrast-safe fallback: ${plural(S.subs.length, 'host token')} replaced (${S.subs.map((x) => x.key).join(', ')})`;
+  } else { cn.hidden = true; cn.textContent = ''; }
+}
+function dropEditor() {
+  if (!S.ed) return;
+  S.ed = null;
+  M.view = 'newwork';
+  M.comments = 'closed';
+  hideTip();
+  const d = $('#discard-dlg');
+  if (d.open) { S.silentClose = true; d.close(); }
+}
+function openFromStrip(state, reseed) {
+  M.draft = 'editable';
+  if (!S.ed) {
+    const scope = M.nw === 'github' ? 'describe' : M.nw;
+    const st = S[scope];
+    let a = st.att.find((x) => x.fk === 'image');
+    if (!a) {
+      if (st.att.length >= LIM.count) { M.view = 'newwork'; update(); announce('This draft has 5 attachments and no screenshot. Remove one first.'); return; }
+      a = makeImage(uniqueName(st, 'pasted-screenshot.png'), SHOT_BYTES, SHOT.url, SHOT.w, SHOT.h);
+      st.att.unshift(a);
+    }
+    if (!startEditor(scope, a.id, { keepComments: true })) { M.view = 'newwork'; update(); return; }
+  }
+  applyEditorState(state, { reseed });
+}
+function stripDiscard() {
+  if (['loading', 'load-error'].includes(M.editorState)) M.editorState = 'seeded';
+  S.pendingDiscard = true;
+  if (S.ed && S.ed.phase === 'ready') { flushDiscard(); return; }
+  openFromStrip(M.editorState, false);
+}
+function stripChange(k, v) {
+  if (!VALID[k] || !VALID[k].includes(v)) return;
+  if (['theme', 'mode', 'density', 'text'].includes(k)) { M[k] = v; applyTheme(); update(); return; }
+  if (k === 'view') { if (v === 'editor') { openFromStrip(M.editorState, false); return; } dropEditor(); update(); return; }
+  if (k === 'nw') { dropEditor(); M.nw = v; update(); return; }
+  if (k === 'editorState') { M.editorState = v; openFromStrip(v, true); return; }
+  if (k === 'comments') {
+    M.comments = v;
+    if (!S.ed) { openFromStrip(M.editorState, false); return; }
+    if (v === 'open' && S.ed) S.ed.drawerReturn = 'ed-comments';
+    update();
+    return;
+  }
+  if (k === 'orient') { M.orient = v; if (S.ed) { S.ed.tb = { x: 0, y: 0 }; S.ed.tbWant = { x: 0, y: 0 }; S.ed.menu = false; S.ed.spot = 'Tools at the default spot.'; } update(); return; }
+  if (k === 'draft') { M.draft = v; if (v === 'locked') dropEditor(); update(); }
+}
+
+/* =====================================================================
+   20. Events
+   ===================================================================== */
+function trap(e, box) {
+  if (!box) return;
+  const f = $$(FOCUSABLE, box).filter((el) => el.getClientRects().length > 0);
+  if (!f.length) return;
+  const first = f[0], last = f[f.length - 1];
+  const inside = box.contains(document.activeElement);
+  if (e.shiftKey && (!inside || document.activeElement === first)) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && (!inside || document.activeElement === last)) { e.preventDefault(); first.focus(); }
+}
+
+document.addEventListener('click', (e) => {
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t) return;
+  const dl = t.closest('[data-dlg]');
+  if (dl) { $('#discard-dlg').close(dl.dataset.dlg); return; }
+  const mk = t.closest('[data-mkact]');
+  if (mk) {
+    if (mk.dataset.mkact === 'discard') stripDiscard();
+    else { M.strip = M.strip === 'closed' ? 'open' : 'closed'; syncStrip(); writeUrl(); }
+    return;
+  }
+  const el = t.closest('[data-act]');
+  if (!el || !$('#root').contains(el)) return;
+  /* The second click of a double-click that switched views never acts on the new view. */
+  if (e.detail > 1 && performance.now() - S.switchedAt < 700) return;
+  const act = el.dataset.act, v = el.dataset.v, scope = el.dataset.scope;
+  const off = el.getAttribute('aria-disabled') === 'true';
+  const ed = S.ed;
+  switch (act) {
+    case 'skip': e.preventDefault(); $('#main').focus(); return;
+    case 'go-new':
+      if (S.drawer) { S.drawer = null; S.drawerReturn = null; }
+      S.focusKey = `nwtab:${M.nw}`;
+      update();
+      return;
+    case 'refresh': announce('Refreshed. Your drafts and attachments are unchanged.'); return;
+    case 'nw': M.nw = v; S.focusKey = `nwtab:${v}`; update(); return;
+    case 'nav-group': S.groups.work = !S.groups.work; S.focusKey = 'ng:work'; update(); return;
+    case 'drawer': openShellDrawer(v, el.dataset.fkey); return;
+    case 'drawer-close': closeShellDrawer(); return;
+    case 'file-pick': { const inp = document.getElementById(`${scope}-file`); if (inp) inp.click(); return; }
+    case 'rp-toggle': { const st = S[scope]; st.picker = !st.picker; S.focusKey = st.picker ? `${scope}-rp-q` : `${scope}-rp`; update(); return; }
+    case 'rp-add': {
+      const st = S[scope];
+      const p = el.dataset.path;
+      if (off) { announce(st.att.some((a) => a.path === p) ? `${p} is already attached.` : 'You already have 5 attachments. Remove one to add another.'); return; }
+      if (!REPO_FILES.includes(p)) return;
+      st.att.push(makeRepo(p));
+      st.saved = ''; st.note = '';
+      S.focusKey = `rp:${scope}:${p}`;
+      update();
+      announce(`Referenced ${p}. ${st.att.length} of 5 attachments.`);
+      return;
+    }
+    case 'att-rm': {
+      if (e.detail > 1) return; /* A double-click on Remove removes one file and never opens the editor. */
+      const st = S[scope];
+      const i = st.att.findIndex((a) => a.id === el.dataset.id);
+      if (i < 0) return;
+      const [gone] = st.att.splice(i, 1);
+      const next = st.att[i] || st.att[i - 1];
+      st.saved = ''; st.note = '';
+      S.focusKey = next ? `rm:${scope}:${next.id}` : `${scope}-pick`;
+      update();
+      announce(`Removed ${gone.name}. ${st.att.length} of 5 attachments.`);
+      return;
+    }
+    case 'err-dismiss': S[scope].errs = []; S.focusKey = `${scope}-pick`; update(); return;
+    case 'annotate': if (e.detail > 1) return; openFromRow(scope, el.dataset.id); return;
+    case 'send': { const st = S[scope]; st.note = 'send'; st.noteAction = v; update(); announce(`${v} is outside this mockup. Nothing was sent.`); return; }
+    case 'cancel': { const st = S[scope]; st.note = 'cancel'; st.picker = false; update(); announce('Nothing was sent. Your draft stays here.'); return; }
+    case 'tool': if (!off) setTool(v); return;
+    case 'ed-undo': if (!off) undo(); return;
+    case 'ed-redo': if (!off) redo(); return;
+    case 'ed-close': requestClose(el.dataset.fkey); return;
+    case 'ed-save': if (off) { announce(saveWhy(ed)); return; } doSave(); return;
+    case 'ed-comments': if (!off) openDrawer({ ret: 'ed-comments' }); return;
+    case 'ed-retry':
+      if (!ed) return;
+      M.editorState = 'ready';
+      ed.phase = 'loading';
+      S.focusKey = 'ed-back';
+      update();
+      later(() => { if (S.ed === ed) applyEditorState('ready', { focus: true }); }, 500);
+      return;
+    case 'ed-err-x': if (ed) { ed.err = null; S.focusKey = 'ed-save'; render(); } return;
+    case 'dr-close': closeDrawer(); return;
+    case 'an-pick': if (ed) { ed.sel = el.dataset.id; ed.typing = null; S.focusKey = `an:${el.dataset.id}`; render(); } return;
+    case 'an-add': if (off) { announce('Choose a drawing tool first.'); return; } addAtCenter(); return;
+    case 'an-del': deleteSel(true); return;
+    case 'pal-grip':
+      if (!ed || e.detail === 0) return; /* Keyboard parks with arrows; Enter, Space, and Home reset. */
+      if (S.palDragged) { S.palDragged = false; return; }
+      ed.menu = !ed.menu;
+      S.focusKey = ed.menu ? 'pm:0' : 'pal-grip';
+      render();
+      return;
+    case 'pal-menu-x': closeMenu(false); return;
+    case 'pal-park': {
+      if (!ed) return;
+      const lim = palLimits();
+      const want = el.dataset.x === 'home' || !lim ? { x: 0, y: 0 } : { x: lim[el.dataset.x], y: lim[el.dataset.y] };
+      ed.menu = false;
+      ed.tb = clampOff(want, lim);
+      ed.tbWant = { ...ed.tb };
+      ed.spot = describeSpot(ed.tb, lim);
+      S.focusKey = 'pal-grip';
+      render();
+      announce(ed.spot);
+      return;
+    }
+    case 'pal-orient':
+      if (!ed) return;
+      M.orient = M.orient === 'vertical' ? 'horizontal' : 'vertical';
+      ed.tb = { x: 0, y: 0 }; ed.tbWant = { x: 0, y: 0 }; ed.menu = false; ed.spot = 'Tools at the default spot.';
+      S.focusKey = 'pal-orient';
+      update();
+      announce(`Tools ${M.orient}.`);
+      return;
+    default: return;
+  }
+});
+
+document.addEventListener('dblclick', (e) => {
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t) return;
+  if (t.closest('#rv-ov')) { if (S.ed && performance.now() - S.ed.opened > 700) ovDbl(e); return; }
+  const row = t.closest('[data-annotatable]');
+  if (!row || t.closest('button, a, input, select, textarea')) return;
+  openFromRow(row.dataset.annotatable, row.dataset.id);
+});
+
+document.addEventListener('input', (e) => {
+  const t = e.target;
+  const b = t && t.dataset ? t.dataset.bind : null;
+  if (!b) return;
+  if (b === 'nw-text') {
+    const scope = t.dataset.scope;
+    const st = S[scope];
+    const before = hasDraft(scope);
+    const had = st.note;
+    st.text = t.value;
+    st.note = '';
+    if (e.isComposing) return;
+    if (before !== hasDraft(scope) || had) update();
+    return;
+  }
+  if (b === 'rp-q') { S[t.dataset.scope].pq = t.value; if (!e.isComposing) render(); return; }
+  if (b === 'an-cm') commentInput(t);
+});
+
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (!(t instanceof HTMLElement)) return;
+  if (t.matches('[data-file-input]')) { const files = [...(t.files || [])]; t.value = ''; addFiles(t.dataset.fileInput, files, false); return; }
+  if (t.matches('#mockstrip select[data-mk]')) { stripChange(t.dataset.mk, t.value); return; }
+  if (t.dataset.bind === 'pr-target') {
+    S.problem.target = t.value;
+    S.problem.note = '';
+    update();
+    const tg = problemTarget();
+    announce(tg[0] === 'standalone' ? 'Standalone problem. Submit to Dude or Save for later.' : `Flag problem on ${tg[1]}.`);
+    return;
+  }
+  if (t.dataset.geo) geoChange(t);
+});
+
+document.addEventListener('toggle', (e) => {
+  const d = e.target;
+  if (d instanceof HTMLDetailsElement && d.id === 'mk-dev') { M.notes = d.open ? 'open' : 'closed'; writeUrl(); }
+}, true);
+
+document.addEventListener('focusin', (e) => {
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t) return;
+  const tb = t.closest('[data-tbi]');
+  if (tb && S.ed) {
+    S.ed.tbIdx = Number(tb.dataset.tbi);
+    $$('#pal [data-tbi]').forEach((b) => b.setAttribute('tabindex', b === tb ? '0' : '-1'));
+  }
+  const tipEl = t.closest('[data-tip]');
+  if (tipEl && $('#root').contains(tipEl) && t.matches(':focus-visible')) showTip(tipEl);
+  else if (S.tipFor && !S.tipFor.contains(t)) hideTip();
+});
+document.addEventListener('focusout', (e) => {
+  const t = e.target instanceof Element ? e.target : null;
+  if (t && t.id === 'an-cm' && S.ed) S.ed.typing = null;
+  if (S.tipFor && t === S.tipFor) scheduleHide();
+});
+document.addEventListener('pointerover', (e) => {
+  if (e.pointerType === 'touch') return;
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t) return;
+  if (t.closest('#tip')) { clearTimeout(tipTimer); return; }
+  const el = t.closest('[data-tip]');
+  if (el && $('#root').contains(el)) { if (S.tipFor !== el) showTip(el); else clearTimeout(tipTimer); }
+});
+document.addEventListener('pointerout', (e) => {
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t || !S.tipFor) return;
+  const rel = e.relatedTarget instanceof Node ? e.relatedTarget : null;
+  const fromTip = t.closest('[data-tip]') === S.tipFor || t.closest('#tip');
+  if (fromTip && !(rel && (S.tipFor.contains(rel) || $('#tip').contains(rel)))) scheduleHide();
+});
+document.addEventListener('scroll', () => { if (S.tipFor) hideTip(); }, true);
+
+function editorKeys(e, t) {
+  const ed = S.ed;
+  if (drawerOpen()) {
+    if (e.key === 'Escape') { e.preventDefault(); closeDrawer(); return; }
+    if (e.key === 'Tab') { trap(e, $('#dr')); return; }
+    if (t.classList.contains('an-item') && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+      e.preventDefault();
+      const items = $$('#dr .an-item');
+      const i = items.indexOf(t);
+      const n = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : clamp(i + (e.key === 'ArrowDown' ? 1 : -1), 0, items.length - 1);
+      if (items[n]) items[n].focus();
+    }
+    return;
+  }
+  if (ed.menu) {
+    if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); closeMenu(true); return; }
+    if (t.closest('#pal-menu')) {
+      const items = $$('#pal-menu [role="menuitem"]');
+      const i = items.indexOf(t);
+      let n = -1;
+      if (e.key === 'ArrowDown') n = (i + 1) % items.length;
+      else if (e.key === 'ArrowUp') n = (i - 1 + items.length) % items.length;
+      else if (e.key === 'Home') n = 0;
+      else if (e.key === 'End') n = items.length - 1;
+      if (n >= 0) { e.preventDefault(); items[n].focus(); }
+      return;
+    }
+  }
+  if (t.classList.contains('pal-grip')) {
+    const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    const reset = ['Home', 'Enter', ' '].includes(e.key);
+    if (step || reset) {
+      e.preventDefault();
+      e.stopPropagation();
+      const sc = e.shiftKey ? TB_STEP * 3 : TB_STEP;
+      parkTools(step ? { x: ed.tb.x + step[0] * sc, y: ed.tb.y + step[1] * sc } : { x: 0, y: 0 });
+      return;
+    }
+  }
+  if (t.closest('.pal-tools') && ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+    e.preventDefault();
+    const items = $$('#pal [data-tbi]');
+    const i = items.indexOf(t.closest('[data-tbi]'));
+    const fwd = e.key === 'ArrowDown' || e.key === 'ArrowRight';
+    const n = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (i + (fwd ? 1 : -1) + items.length) % items.length;
+    if (items[n]) items[n].focus();
+    return;
+  }
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    if (ed.drag) { cancelDrag(); return; }
+    if (ed.phase === 'ready' && ed.tool !== 'select') { setTool('select'); return; }
+    requestClose(t.dataset && t.dataset.fkey ? t.dataset.fkey : 'ed-back');
+    return;
+  }
+  if (isTyping(t) || ed.phase !== 'ready' || ed.drag) return;
+  const mod = e.ctrlKey || e.metaKey;
+  const k = e.key.toLowerCase();
+  if (mod && k === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+  if (e.ctrlKey && !e.metaKey && k === 'y') { e.preventDefault(); redo(); return; }
+  if (mod || e.altKey) return;
+  if (TOOL_KEYS[k] && !e.shiftKey) { e.preventDefault(); setTool(TOOL_KEYS[k]); return; }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && ed.sel) { e.preventDefault(); deleteSel(false); return; }
+  if (e.key === 'Enter' && t.id === 'rv-ov') { e.preventDefault(); openSelectedComment(); }
+}
+function newWorkKeys(e, t) {
+  if (t.getAttribute('role') === 'tab' && t.closest('.seg[role="tablist"]')) {
+    const order = NW_MODES.map((m) => m[0]);
+    const i = order.indexOf(t.dataset.v);
+    let n = -1;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') n = (i + 1) % order.length;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') n = (i - 1 + order.length) % order.length;
+    else if (e.key === 'Home') n = 0;
+    else if (e.key === 'End') n = order.length - 1;
+    if (n >= 0) { e.preventDefault(); M.nw = order[n]; S.focusKey = `nwtab:${order[n]}`; update(); }
+    return;
+  }
+  if (t.classList.contains('sep')) {
+    const which = t.dataset.sep;
+    const now = which === 'nav' ? S.navW : S.rightW;
+    const [min, max] = sepRange(which);
+    let w = null;
+    if (e.key === 'ArrowLeft') w = which === 'nav' ? now - 16 : now + 16;
+    else if (e.key === 'ArrowRight') w = which === 'nav' ? now + 16 : now - 16;
+    else if (e.key === 'Home') w = min;
+    else if (e.key === 'End') w = max;
+    if (w != null) { e.preventDefault(); setSepWidth(which, w, t); }
+    return;
+  }
+  if (e.key === 'Escape' && S.drawer) { e.preventDefault(); closeShellDrawer(); return; }
+  if (e.key === 'Tab' && S.drawer) trap(e, $('.pane.drawer'));
+}
+document.addEventListener('keydown', (e) => {
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t) return;
+  if (e.key === 'Escape' && S.tipFor) { e.preventDefault(); hideTip(); return; }
+  if ($('#discard-dlg').open || $('#strip-root').contains(t)) return;
+  if (t.dataset && t.dataset.geo && e.key === 'Enter') { e.preventDefault(); geoChange(t); return; }
+  if (M.view === 'editor' && S.ed) { editorKeys(e, t); return; }
+  newWorkKeys(e, t);
+});
+
+/* Clipboard paste into Describe work or Report a problem (new-work.jsx pasteImages naming). */
+document.addEventListener('paste', (e) => {
+  const t = e.target instanceof Element ? e.target : null;
+  const panel = t && t.closest('[data-paste]');
+  if (!panel || !editable() || M.view !== 'newwork') return;
+  const files = [];
+  for (const it of (e.clipboardData && e.clipboardData.items) || []) {
+    if (it.kind === 'file' && /^image\//i.test(it.type)) { const f = it.getAsFile(); if (f) files.push(f); }
+  }
+  if (!files.length) return;
+  e.preventDefault();
+  addFiles(panel.dataset.paste, files, true);
+});
+
+/* Drag and drop: only dropzones accept files; the page never navigates to a dropped file. */
+const dzOf = (e) => (e.target instanceof Element ? e.target.closest('[data-dropzone]') : null);
+document.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  const dz = dzOf(e);
+  $$('.dropzone.over').forEach((d) => { if (d !== dz) d.classList.remove('over'); });
+  if (dz) dz.classList.add('over');
+  if (e.dataTransfer) e.dataTransfer.dropEffect = dz ? 'copy' : 'none';
+});
+document.addEventListener('dragleave', (e) => {
+  const dz = dzOf(e);
+  if (dz && !(e.relatedTarget instanceof Node && dz.contains(e.relatedTarget))) dz.classList.remove('over');
+});
+document.addEventListener('drop', (e) => {
+  e.preventDefault();
+  const dz = dzOf(e);
+  $$('.dropzone.over').forEach((d) => d.classList.remove('over'));
+  if (dz && e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) addFiles(dz.dataset.dropzone, [...e.dataTransfer.files], false);
+});
+
+/* Splitters: 24px hit box, 1px hairline, pointer and keyboard resizing (099). */
+let sepDrag = null;
+function setSepWidth(which, w, el) {
+  const [min, max] = sepRange(which);
+  const v = Math.round(clamp(w, min, max));
+  if (which === 'nav') S.navW = v; else S.rightW = v;
+  const sh = $('.shell.wide');
+  if (sh) sh.style.setProperty(which === 'nav' ? '--nav-w' : '--right-w', `${v}px`);
+  if (el) el.setAttribute('aria-valuenow', String(v));
+}
+function endSepDrag() { if (sepDrag) { sepDrag.el.classList.remove('dragging'); sepDrag = null; } }
+
+document.addEventListener('pointerdown', (e) => {
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t) return;
+  if (!t.closest('#tip')) hideTip();
+  if (t.closest('#rv-ov')) { ovDown(e); return; }
+  const grip = t.closest('.pal-grip');
+  if (grip) { palDown(e, grip); return; }
+  const s = t.closest('.sep');
+  if (!s) return;
+  e.preventDefault();
+  s.focus({ preventScroll: true });
+  try { s.setPointerCapture(e.pointerId); } catch (_) { /* capture is optional */ }
+  s.classList.add('dragging');
+  sepDrag = { which: s.dataset.sep, x: e.clientX, w: s.dataset.sep === 'nav' ? S.navW : S.rightW, el: s };
+});
+document.addEventListener('pointermove', (e) => {
+  if (S.ed && S.ed.drag) { ovMove(e); return; }
+  if (palDrag) { palMove(e); return; }
+  if (sepDrag) { const dx = e.clientX - sepDrag.x; setSepWidth(sepDrag.which, sepDrag.which === 'nav' ? sepDrag.w + dx : sepDrag.w - dx, sepDrag.el); return; }
+  const t = e.target instanceof Element ? e.target : null;
+  if (t && t.closest('#rv-ov')) ovHover(e);
+});
+document.addEventListener('pointerup', (e) => { if (S.ed && S.ed.drag) ovUp(e); if (palDrag) palUp(e); endSepDrag(); });
+document.addEventListener('pointercancel', (e) => { if (S.ed && S.ed.drag) cancelDrag(); if (palDrag) palUp(e); endSepDrag(); });
+
+$('#discard-dlg').addEventListener('close', () => {
+  const d = $('#discard-dlg');
+  if (S.silentClose) { S.silentClose = false; writeUrl(); return; }
+  if (d.returnValue === 'discard') { closeEditor('discard'); return; }
+  if (S.ed) { S.focusKey = S.ed.closeReturn || 'ed-back'; render(); }
+  writeUrl();
+  announce('Kept editing. Your annotations are unchanged.');
+});
+
+function onResized() {
+  if (M.view !== 'editor' || !ready(S.ed)) return;
+  measureScale();
+  paintOverlay();
+  clampPalette();
+  positionMenu();
+  if (S.tipFor) hideTip();
+}
+window.addEventListener('resize', () => {
+  const w = isWide();
+  if (w !== lastWide) {
+    lastWide = w;
+    if (w && S.drawer) { S.drawer = null; S.drawerReturn = null; }
+    if (M.view !== 'editor') update();
+    return;
+  }
+  if (w && M.view !== 'editor') {
+    const [n0, n1] = sepRange('nav');
+    const [r0, r1] = sepRange('right');
+    const nw = clamp(S.navW, n0, n1);
+    const rw = clamp(S.rightW, r0, r1);
+    if (nw !== S.navW || rw !== S.rightW) { S.navW = nw; S.rightW = rw; render(); }
+  }
+});
+window.addEventListener('hashchange', () => {
+  applyParams();
+  applyTheme();
+  if (M.view === 'editor') { if (S.ed) applyEditorState(M.editorState); else openFromStrip(M.editorState, false); return; }
+  dropEditor();
+  update();
+});
+
+/* =====================================================================
+   21. Init
+   ===================================================================== */
+(function init() {
+  SHOT = paintShot();
+  S.describe.att = [
+    makeImage('pasted-screenshot.png', SHOT_BYTES, SHOT.url, SHOT.w, SHOT.h),
+    makeText('intake-notes.md', 4301),
+    makeRepo('src/extensions/dude/lib/canvas-server.mjs'),
+  ];
+  S.problem.att = [
+    makeImage('pasted-screenshot.png', SHOT_BYTES, SHOT.url, SHOT.w, SHOT.h),
+    makeRepo('.dude/specs/052-dude-canvas-ui/design/screenshots/2026-09-04-review-1-duplicate-selectors.png'),
+  ];
+  buildStrip();
+  applyParams();
+  lastWide = isWide();
+  if (!lastWide && S.pendingDrawer && M.view !== 'editor') { S.drawer = S.pendingDrawer; S.drawerReturn = S.drawer === 'nav' ? 'tb-nav' : 'tb-right'; }
+  applyTheme();
+  if (M.view === 'editor') openFromStrip(M.editorState, false);
+  else update();
+  syncStrip();
+  writeUrl();
+  let roFrame = 0;
+  new ResizeObserver(() => { cancelAnimationFrame(roFrame); roFrame = requestAnimationFrame(onResized); }).observe($('#app'));
+}());
+</script>
+</body>
+</html>

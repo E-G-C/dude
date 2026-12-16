@@ -278,8 +278,8 @@ const DEVELOPMENT_ABOUT = Object.freeze({
   rows: installedAboutRows('Development (main), based on v1.3.0', 'Development (main)'),
   footer: 'About · Development (main), based on v1.3.0',
 });
-const SOURCE_CSS_SHA256 = '2bf24d05a04c690006a0ebce5a870c9bc90cbf044c635a453dc078fa78234982';
-const SOURCE_APP_SHA256 = 'e52dfd5249f91c8d80cffba12c1380a8638fb338058dc4306629824ad1835c35';
+const SOURCE_CSS_SHA256 = '4300b43b08568694472db0f0e33885f5ca89668738b8bb94e040f60e26f4df39';
+const SOURCE_APP_SHA256 = '51cde0ab2923a150e9c892f123ce38cb81b4bc8d9cd3e250a50d41903f1c54a3';
 const TASKS_PATH = path.posix.join(path.posix.dirname(SPEC_PATH), 'tasks.md');
 const DONE_IDEA_PATH = '.dude/ideas/052-dude-canvas-ui.md';
 const DONE_SPEC_PATH = '.dude/specs/052-dude-canvas-ui/spec.md';
@@ -5507,6 +5507,7 @@ function installedParity(root) {
     'ui/review/panel.mjs',
     'ui/review/capture.mjs',
     'ui/review/bridge.mjs',
+    'ui/review/image-editor.mjs',
     'ui/review/styles.css',
     'ui/review/NOTICE.txt',
   ];
@@ -7850,7 +7851,7 @@ const UPGRADE_REPLACED = Object.freeze([
 const UPGRADE_ASSET_ROUTES = Object.freeze([
   '/assets/app.css', '/assets/app.js', '/assets/app.js.LEGAL.txt', '/review/engine.mjs', '/review/geometry.mjs',
   '/review/shapes.mjs', '/review/inspector.mjs', '/review/panel.mjs', '/review/capture.mjs',
-  '/review/bridge.mjs', '/review/styles.css', '/review/NOTICE.txt',
+  '/review/bridge.mjs', '/review/image-editor.mjs', '/review/styles.css', '/review/NOTICE.txt',
 ]);
 /** Every workspace-changing POST an old server refuses at its write gate, before it reads a body. */
 const UPGRADE_GATED_POSTS = Object.freeze([

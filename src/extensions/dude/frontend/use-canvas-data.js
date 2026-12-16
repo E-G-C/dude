@@ -882,8 +882,16 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     const link = linkSig(owner, extra);
     try {
       const res = await fetch(url, { cache: 'no-store', ...init, signal: link.signal });
-      if (key404 && res.status === 404) return { ok: false, status: 404, body: { [key404]: 'restart_required', message: NW_RESTART } };
       const body = await res.json().catch(() => null);
+      if (key404 && res.status === 404 && (!body?.error || body.error === 'Not found.')) {
+        return { ok: false, status: 404, body: { [key404]: 'restart_required', message: NW_RESTART } };
+      }
+      if (res.status === 404 && body?.error === 'unknown_attachment') {
+        return {
+          ok: false, status: 404,
+          body: { ...body, error: 'unknown_attachment', message: body.message || 'This image is no longer staged. Return to New work and re-attach it.' },
+        };
+      }
       return { ok: res.ok && body !== null, status: res.status, body };
     } catch {
       return link.signal.aborted
@@ -900,6 +908,11 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     `/api/new-work/files${typeof q === 'string' && q.length ? `?q=${encodeURIComponent(q)}` : ''}`, {}, signal, 'error',
   ), []);
 
+  const attachmentContentUrl = useCallback(
+    (attachmentId, rev = 0) => `/api/new-work/attachments/content?attachmentId=${encodeURIComponent(attachmentId)}&v=${rev}`,
+    [],
+  );
+
   const uploadNewWorkAttachment = async (file, signal = null) => {
     let body;
     try { body = await file.arrayBuffer(); }
@@ -910,6 +923,25 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
       method: 'POST', body,
       headers: { 'Content-Type': img ? `image/${img}` : 'text/plain', 'X-Dude-Filename': encodeURIComponent(name) },
     }, signal, 'error');
+  };
+
+  const replaceNewWorkAttachment = async (attachmentId, blob, mime, signal = null) => {
+    let body;
+    try { body = await blob.arrayBuffer(); }
+    catch {
+      const err = { error: 'invalid_input', message: "Couldn't read image." };
+      return { ok: false, status: 400, body: err, data: null, error: err.error, message: err.message };
+    }
+    const r = await nwFetch('/api/new-work/attachments/replace', {
+      method: 'POST', body,
+      headers: { 'Content-Type': mime, 'X-Dude-Attachment-Id': attachmentId },
+    }, signal, 'error');
+    return {
+      ...r,
+      data: r.ok ? r.body : null,
+      error: r.ok ? null : r.body?.error || 'unavailable',
+      message: r.ok ? null : r.body?.message || null,
+    };
   };
 
   const removeNewWorkAttachment = attachmentId => nwFetch('/api/new-work/attachments/remove', postJson({ attachmentId }));
@@ -949,5 +981,6 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     // Reload packs is the existing full workspace refresh plus the one explicit catalog discovery.
     reloadPacks: () => { if (!packsWanted.current) return Promise.resolve(null); queue(true, false); return discover(); }, addSource, removeSource,
     rereadUpdates, updateAction, githubAction, respond, capture, packAction, requestImport, openReview, readHistory, readAbout,
-    readCatalog, lifecycleAction, readNewWorkIssues, readNewWorkFiles, uploadNewWorkAttachment, removeNewWorkAttachment, submitNewWork };
+    readCatalog, lifecycleAction, readNewWorkIssues, readNewWorkFiles, attachmentContentUrl,
+    uploadNewWorkAttachment, replaceNewWorkAttachment, removeNewWorkAttachment, submitNewWork };
 }
