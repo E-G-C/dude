@@ -16259,6 +16259,15 @@ test('T011 review regression: dynamic status notices reach native live regions',
     // is retained when its edited geometry is outside the reviewed viewport.
     await click(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(node => node.innerText.trim() === 'Inbox')`);
     const refusalText = await triggerReviewCaptureRefusal(page, previewRequest.prompt);
+    await settleFocusPaint(page);
+    await closeReviewDetails(page);
+    await settleFocusPaint(page);
+    await evaluate(page, `document.querySelector('[data-review-return]')?.focus()`);
+    await until(
+      () => evaluate(page, `document.activeElement === document.querySelector('[data-review-return]')`),
+      'Back focus after capture refusal notice settles',
+    );
+    await settleFocusPaint(page);
     const focus = await evaluate(page, `({
       name: document.activeElement?.getAttribute('aria-label')
         || document.activeElement?.innerText?.trim() || null,
