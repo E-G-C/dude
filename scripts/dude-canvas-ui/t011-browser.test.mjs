@@ -59,7 +59,7 @@ const BROWSER = process.env.DUDE_CANVAS_BROWSER
   ?? '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 const REQUIRED = process.env.DUDE_CANVAS_BROWSER_REQUIRED === '1';
 const DEADLINE = 20_000;
-const PUBLISHED_APP_SHA256 = 'a0a5493d2ab627a1124db53031cb838a597be4a03ed5b48de695eaafa12b7271';
+const PUBLISHED_APP_SHA256 = 'e52dfd5249f91c8d80cffba12c1380a8638fb338058dc4306629824ad1835c35';
 /*
  * 085 App theme: every Canvas server here serves `/` with the one Canvas
  * preference, read from this owned, project-relative home, never the real
@@ -4416,7 +4416,7 @@ async function t089SignIn() {
       return answer({ device_code: `dc_${randomUUID().replaceAll('-', '')}`, user_code: T089_CODE,
         verification_uri: 'https://github.com/login/device', expires_in: 900, interval: 5 });
     }
-    if (endpoint === 'token') return answer({ access_token: world.secret, token_type: 'bearer', scope: '' });
+    if (endpoint === 'token') return answer({ access_token: world.secret, token_type: 'bearer', scope: 'repo' });
     return answer({ login: T089_LOGIN, id: 1 });
   };
   const session = createGitHubSession({ clientId: 'Iv1.t089fixtureclient', sleep: (_ms, signal) => (world.held
@@ -4505,7 +4505,7 @@ test('089 GitHub sign-in: with the production provider, Sources\' Settings > Acc
         await clickRailTab(page, 'new');
         await fill(page, field('Describe the work'), draft);
         signIn.session.signOut();
-        await until(async () => await said('status') === 'Signed out. Pack reads are anonymous again.', 'the sign-out announcement');
+        await until(async () => await said('status') === 'Signed out. Public pack reads and open-issue browsing are anonymous again.', 'the sign-out announcement');
         assert.equal(await evaluate(page, `${field('Describe the work')}.value`), draft);
         assert.equal(await evaluate(page, `document.activeElement === ${field('Describe the work')}`), true, 'focus stays in the draft');
         assert.equal(packReads(), reads, 'no sign-in change reads a pack');
@@ -4809,7 +4809,7 @@ test('T011 browser: published blank capture, ordinary-chat refresh, local state,
     const limit = blank.provider.read().limits.textBytes;
     const oversized = 'é'.repeat(limit);
     await fill(page, field('Describe the work'), oversized);
-    await click(page, button('Save'));
+    await click(page, button('Save for later'));
     await visible(page, '-byte limit');
     assert.equal(blank.provider.read().captures.length, 0,
       'client byte validation refuses before receipt preparation');
@@ -4832,7 +4832,7 @@ test('T011 browser: published blank capture, ordinary-chat refresh, local state,
       }
     }
     await viewport(page, 360, 'light');
-    await click(page, button('Save'));
+    await click(page, button('Save for later'));
     await until(() => blank.sends.length === 1, 'one same-session capture send');
     await visible(page, 'Sent to Dude');
     const captured = blank.provider.read().captures.find((item) => item.intent === literal);
@@ -4883,29 +4883,29 @@ test('T011 browser: published blank capture, ordinary-chat refresh, local state,
     blank.provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
     let paused = null;
     page.on('Fetch.requestPaused', (event) => {
-      if (event.request.url.endsWith('/api/needs-you/capture-receipt')) paused = event;
+      if (event.request.url.endsWith('/api/new-work/submit')) paused = event;
     });
     await page.send('Fetch.enable', {
-      patterns: [{ urlPattern: '*/api/needs-you/capture-receipt', requestStage: 'Request' }],
+      patterns: [{ urlPattern: '*/api/new-work/submit', requestStage: 'Request' }],
     });
     const capturesBeforeRace = blank.provider.read().captures.length;
-    await click(page, button('Submit'));
-    await until(() => paused, 'paused capture preparation request');
+    await click(page, button('Brainstorm with Dude'));
+    await until(() => paused, 'paused New work submit request');
     const racingRequest = requestFor(blank, 'fact', { input: { kind: 'text' } });
     racingRequest.prompt = 'Waiter admitted during New work preparation';
     const racing = await publish(blank, racingRequest);
     await page.send('Fetch.continueRequest', { requestId: paused.requestId });
     await page.send('Fetch.disable');
-    await visible(page, 'no waiting request');
+    await visible(page, 'Finish the request waiting in Inbox');
     assert.equal(blank.provider.read().captures.length, capturesBeforeRace,
-      'the raced explicit-null preparation leaves no unused receipt');
+      'the raced New work submission leaves no unused receipt');
     assert.equal(await evaluate(page, `${field('Describe the work')}.value`), brainstorm);
     racing.controller.abort();
     const racedResult = JSON.parse((await racing.result).textResultForLlm);
     assert.equal(racedResult.status, 'cancelled');
 
     blank.provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
-    await click(page, button('Submit'));
+    await click(page, button('Brainstorm with Dude'));
     await until(() => blank.sends.length === 2, 'one later explicit brainstorm send');
     const brainstormCapture = blank.provider.read().captures.find((item) => item.intent === brainstorm);
     assert.equal(brainstormCapture.continuation, 'brainstorm');
@@ -15394,7 +15394,7 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
         ['context', 'Open Inbox (1)'],
         ['overview', 'Open'],
         ['needs', 'Inbox'],
-        ['new', 'Cancel'],
+        ['new', 'Describe work'],
       ]) {
         await runPostReviewScenario(theme, view, expectedName);
       }
@@ -18501,9 +18501,9 @@ test('073 Add/import: with the production provider an open import excludes every
     await clickRailTab(page, 'new');
     assert.equal(await evaluate(page, `${field('Describe the work')}.value`), draft, 'the draft survives the open import');
     assert.deepEqual(await evaluate(page, `({
-      submit: ${button('Submit')}.getAttribute('aria-disabled') === 'true',
-      save: ${button('Save')}.getAttribute('aria-disabled') === 'true',
-      editable: !${field('Describe the work')}.disabled, described: ${button('Save')}.getAttribute('aria-describedby') !== null,
+      submit: ${button('Brainstorm with Dude')}.getAttribute('aria-disabled') === 'true',
+      save: ${button('Save for later')}.getAttribute('aria-disabled') === 'true',
+      editable: !${field('Describe the work')}.disabled, described: ${button('Save for later')}.getAttribute('aria-describedby') !== null,
       reason: document.body.innerText.includes('An artifact import is unfinished. Nothing is sent until it settles. Your draft stays here.') })`),
     { submit: true, save: true, editable: true, described: true, reason: true });
     // Settings returns with the request kept and the typed Source cleared.

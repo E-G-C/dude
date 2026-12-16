@@ -12,7 +12,8 @@ import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs.jsx';
 import { Toolbar, ToolbarButton } from './components/ui/toolbar.jsx';
 import { cn } from './lib/utils.js';
 import { useCanvasTheme } from './theme.js';
-import { currentRequests, matchesRequestScope, NeedsYou, NewIdea, Notice } from './needs-you.jsx';
+import { currentRequests, matchesRequestScope, NeedsYou, Notice } from './needs-you.jsx';
+import { DEFAULT_NEW_WORK_DRAFT, NewWork, NewWorkContext, newWorkContextTitle } from './new-work.jsx';
 import { loadReviewEngine, ReviewHistory, ReviewWorkspace } from './review.jsx';
 import { CATALOG_KINDS, importPermission, requestKey, useCanvasData } from './use-canvas-data.js';
 import { AppearanceLivePreview, Settings } from './settings.jsx';
@@ -307,7 +308,7 @@ function App() {
   const { hostTone, density } = useCanvasTheme();
   const [tab, setTab] = useState('overview'), [selection, setSelection] = useState(null);
   const [selectedRequest, setSelectedRequest] = useState(null), [wb, setWb] = useState(DEFAULT_WORKBENCH);
-  const [idea, setIdea] = useState(''), [drafts, setDrafts] = useState({});
+  const [newWork, setNewWork] = useState(DEFAULT_NEW_WORK_DRAFT), [drafts, setDrafts] = useState({});
   const [review, setReview] = useState(null), [reviewActive, setReviewActive] = useState(false);
   const [reviewed, setReviewed] = useState(null), [history, setHistory] = useState(null), [message, setMessage] = useState('');
   // 089: each work item's open view, task view, status filter, selected task, and last direct action, kept per exact record.
@@ -399,7 +400,7 @@ function App() {
       cancelHistory();
       opening.current = null;
       setTab('overview'); setSelection(null); setSelectedRequest(null); setWb(DEFAULT_WORKBENCH); setItemViews({});
-      setIdea(''); setDrafts({}); setReview(null); setReviewActive(false); setReviewed(null); setHistory(null);
+      setNewWork(DEFAULT_NEW_WORK_DRAFT); setDrafts({}); setReview(null); setReviewActive(false); setReviewed(null); setHistory(null);
       setMessage(''); setReadKeys(new Set()); setMemo({});
       setSettingsReturn(null);
       setSettingsSection('appearance'); setPacksSub('installed');
@@ -488,7 +489,8 @@ function App() {
     focusNext.current = null;
     const panel = main.current?.querySelector('[role="tabpanel"]:not([hidden])');
     const returnRow = selection || position.current;
-    const node = destination === 'search' ? search.current || pageHeading(panel) : destination === 'idea' ? panel?.querySelector('textarea')
+    const node = destination === 'search' ? search.current || pageHeading(panel)
+      : destination === 'idea' ? panel?.querySelector('textarea, input:not([type="file"])') || pageHeading(panel)
       : destination === 'row' && returnRow ? panel?.querySelector(`[data-work-path="${CSS.escape(returnRow.ideaPath)}"]`) || pageHeading(panel)
         : destination === 'reveal' && reveal ? panel?.querySelector(`[data-catalog-item="${CSS.escape(reveal)}"]`) || pageHeading(panel)
         : destination === 'request-row' ? panel?.querySelector(`[data-request-key="${CSS.escape(requestRow.current)}"]`) || pageHeading(panel)
@@ -739,11 +741,13 @@ function App() {
     inboxName: inbox.name, specialists: counted('specialists'), skills: counted('skills'), memory: counted('memory'),
   };
   const railCurrent = reviewActive || history ? 'needs' : tab === 'settings' && settingsSection === 'packs' ? 'packs' : tab;
-  // The context pane belongs to the view: provenance and links beside work, the Appearance live preview
-  // beside Settings > Appearance, and nothing beside New work or other Settings sections (FR-001).
+  // The context pane belongs to the view: provenance and links beside work, mode-specific
+  // guidance/preview beside New work, the Appearance live preview beside Settings > Appearance,
+  // and nothing beside Settings > Accounts or other Settings sections (099 Deviation 9).
   const rightKind = reviewActive || history ? null : tab === 'settings' ? (settingsSection === 'appearance' ? 'preview' : null)
-    : tab === 'new' ? null : tab;
-  const rightTitle = { overview: 'Workspace', needs: 'About Inbox', preview: 'Preview' }[rightKind] ?? 'Details';
+    : tab;
+  const rightTitle = rightKind === 'new' ? newWorkContextTitle(newWork.mode)
+    : ({ overview: 'Workspace', needs: 'About Inbox', preview: 'Preview' }[rightKind] ?? 'Details');
   const rightDocked = Boolean(docked && rightKind && rightOpen);
   if (drawer === 'right' && (docked || !rightKind)) setDrawer(null);
   if (drawer === 'nav' && docked) setDrawer(null);
@@ -757,6 +761,14 @@ function App() {
     if (!docked) { openDrawer('right', trigger); return; }
     if (rightDocked) { paneBodyRef.current?.focus({ preventScroll: true }); return; }
     focusPreview.current = true;
+    setRightOpen(true);
+  };
+  const openAccounts = useCallback(() => {
+    navigate('settings');
+    setSettingsSection('accounts');
+  }, [navigate]);
+  const openNewWorkContext = event => {
+    if (!docked) { openDrawer('right', event?.currentTarget); return; }
     setRightOpen(true);
   };
   const refreshPacks = packsListed;
@@ -791,7 +803,8 @@ function App() {
       started, Clarification, Scope choice, Design review, Permission, and Host observation.</p></section>
     <section className="dude-pane-section"><h3>Receipts</h3><p className="dude-eyebrow">Sent means delivered. Accepted means the owner
       recognized it. Applied appears only when the owner reports the change.</p></section>
-  </> : rightKind === 'preview' ? <AppearanceLivePreview onBack={drawer === 'right' ? closeDrawer : null} />
+  </> : rightKind === 'new' ? <NewWorkContext draft={newWork} rows={rows} data={data} onAccounts={openAccounts} />
+    : rightKind === 'preview' ? <AppearanceLivePreview onBack={drawer === 'right' ? closeDrawer : null} />
     : rightKind === 'context' ? (selectedRow ? <FeatureDetails data={data} row={selectedRow} p={orientation} links={links} view={itemView}
       onOpen={openWork} onSelectRequest={record => selectRequest(requestKey(data.needs, record))} />
       : <p className="dude-eyebrow">Details of the selected work item appear here.</p>)
@@ -901,7 +914,9 @@ function App() {
                   returnLabel="Back to Add/import" />
                 {(notice || kept.length > 0) && <NeedsUpdates panel={needsPanel} notice={notice} kept={kept} onReview={openUpdate}
                   onLater={() => void later()} />}</>
-                : <NewIdea value={idea} onChange={setIdea} data={data} onInbox={() => navigate('needs')}
+                : <NewWork draft={newWork} onChange={setNewWork} rows={rows} data={data} docked={docked}
+                  onAccounts={openAccounts} onInbox={() => navigate('needs')} onOpenContext={openNewWorkContext}
+                  onOpenItem={openWork}
                   onCancel={() => navigate(beforeNew.current, beforeNew.current === 'overview' ? 'row' : undefined)} />}
           </div>)}
           {review && <ReviewWorkspace key={review.review.submissionId} entry={review} active={reviewActive && !history}

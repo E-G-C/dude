@@ -48,6 +48,7 @@ import { createBundleUpgrade } from './lib/bundle-upgrade.mjs';
 import { closeInstance, openInstance } from './lib/canvas-server.mjs';
 import { createGitHubSession } from './lib/github-session.mjs';
 import { createNeedsYou } from './lib/needs-you.mjs';
+import { createIntakeStagingStore } from './lib/new-work-intake.mjs';
 import { createReview } from './lib/review.mjs';
 
 const joined = await loadExtensionSdk();
@@ -56,7 +57,8 @@ if (typeof joined.api.createCanvas !== 'function' || typeof joined.api.joinSessi
 }
 const { createCanvas, joinSession } = /** @type {typeof import('@github/copilot-sdk/extension')} */ (/** @type {unknown} */ (joined.api));
 const root = process.cwd();
-const needsYou = createNeedsYou({ root, reviewAdapter: createReview({ root }) });
+const intakeStaging = createIntakeStagingStore({ root });
+const needsYou = createNeedsYou({ root, reviewAdapter: createReview({ root }), intakeStaging });
 const a2a = createA2a({ root, extension: { loader: joined.provenance, pid: process.pid } });
 // Made before the join, like the other providers, so a Canvas opened at any
 // moment gets it; it does nothing until `startSessionCheck` below.
@@ -96,7 +98,10 @@ function onEvent(event) {
     needsYou.onEvent(event);
   } finally {
     a2a.onEvent(event);
-    if (event.type === 'session.shutdown' && !event.agentId) githubSession.end();
+    if (event.type === 'session.shutdown' && !event.agentId) {
+      githubSession.end();
+      intakeStaging.dispose();
+    }
   }
 }
 
@@ -119,6 +124,7 @@ const session = await joinSession({
           needsYou,
           updates,
           githubSession,
+          intakeStaging,
         );
         await logToSession(`Dude canvas ${ctx.instanceId}: open at ${instance.url}`);
         return { title: 'Dude', status: 'Work and Needs you', url: instance.url };

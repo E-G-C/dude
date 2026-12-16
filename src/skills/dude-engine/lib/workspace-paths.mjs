@@ -15,6 +15,7 @@ export const WORKSPACE_PATHS = Object.freeze({
   ROOT: '.dude',
   IDEAS_DIR,
   SPECS_DIR: '.dude/specs',
+  ATTACHMENTS_DIR: '.dude/attachments',
   MEMORY_DIR: '.dude/memory',
   STATE_DIR: '.dude/state',
   METADATA_DIR: '.dude/metadata',
