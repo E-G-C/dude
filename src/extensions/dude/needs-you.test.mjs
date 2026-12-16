@@ -26,6 +26,7 @@ import {
   NeedsYouError,
   createNeedsYou,
 } from './lib/needs-you.mjs';
+import { resolveRequestDisplay } from './lib/request-display.mjs';
 import { createReview, REVIEW_LIMITS, ReviewError } from './lib/review.mjs';
 import { createIntakeStagingStore, NewWorkIntakeError } from './lib/new-work-intake.mjs';
 import { closeInstance, openInstance } from './lib/canvas-server.mjs';
@@ -8196,6 +8197,221 @@ test('098 T001 validates a2ui_submit server-side, freezes server-only summary ac
 });
 
 /*
+ * 114 T001: Bounded optional 60-char Inbox request `title`, flat SDK tool
+ * schema compliance, legacy title-less fingerprint compatibility, and pure
+ * browser-safe `resolveRequestDisplay` zero-data-loss fallback.
+ */
+test('114 T001 NEEDS_YOU_LIMITS.titleChars and flat NEEDS_YOU_PARAMETERS expose optional 60-char title without combinators', () => {
+  assert.equal(NEEDS_YOU_LIMITS.titleChars, 60);
+  const req = NEEDS_YOU_PARAMETERS.properties.request;
+  assert.deepEqual(req.properties.title, {
+    type: 'string',
+    minLength: 1,
+    maxLength: 60,
+  });
+  assert.equal(Object.isFrozen(req.properties.title), true);
+  assert.equal(req.required.includes('title'), false, 'title stays optional for legacy callers');
+  assert.equal(req.required.includes('prompt'), true, 'prompt stays required as full request body');
+
+  const root = temporaryRoot();
+  const fixture = createProviderFixture(root);
+  try {
+    assert.equal(fixture.provider.read().limits.titleChars, 60);
+  } finally {
+    fixture.provider.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('114 T001 parseRequest admits valid 1- and 60-code-point titles across all six classes and rejects invalid titles without silent truncation', async () => {
+  const root = temporaryRoot();
+  const feature = createFeature(root, '114', 'inbox-titles');
+  const fixture = createProviderFixture(root);
+  try {
+    // 1. Valid titles across all six classes: 1-char, 60-char ASCII, 60-code-point multibyte/astral Unicode, verbatim preservation.
+    const oneChar = 'A';
+    const sixtyAscii = '0123456789'.repeat(6);
+    assert.equal([...sixtyAscii].length, 60);
+    // 60 Unicode code points mixing accented Latin (2 UTF-8 bytes) and astral emoji (4 UTF-8 bytes): 20*2 + 20*4 + 20*1 = 140 bytes <= 256.
+    const sixtyUnicode = `${'é'.repeat(20)}${'🚀'.repeat(20)}${'a'.repeat(20)}`;
+    assert.equal([...sixtyUnicode].length, 60);
+    assert.equal(sixtyUnicode.length, 80, 'astral code points occupy 2 UTF-16 code units each');
+    assert.ok(Buffer.byteLength(sixtyUnicode) <= 256);
+    const verbatimSpaced = '  Approve exact release window  ';
+    const multiSentencePrompt = 'Confirm whether to ship the bounded title contract first.\n\nIncludes full details for the owner without truncation.';
+
+    /** @type {Array<{ label: string, request: any, response: any }>} */
+    const validCases = [
+      {
+        label: 'onboarding with 1-char title',
+        request: sessionRequest('onboarding', { title: oneChar, prompt: multiSentencePrompt }),
+        response: { class: 'onboarding', action: 'answer', text: 'Single feature.' },
+      },
+      {
+        label: 'fact with 60-char ASCII title',
+        request: sessionRequest('fact', { title: sixtyAscii, prompt: multiSentencePrompt }),
+        response: { class: 'fact', action: 'choose', optionId: 'alpha' },
+      },
+      {
+        label: 'scope_choice with 60-code-point astral Unicode title',
+        request: sessionRequest('scope_choice', { title: sixtyUnicode, prompt: multiSentencePrompt }),
+        response: { class: 'scope_choice', action: 'choose', optionId: 'narrow' },
+      },
+      {
+        label: 'manual_observation with verbatim spaced title',
+        request: sessionRequest('manual_observation', { title: verbatimSpaced, prompt: multiSentencePrompt }),
+        response: { class: 'manual_observation', action: 'observation', text: 'Observed cleanly.', evidence: [] },
+      },
+      {
+        label: 'permission with concise title preserving native consent',
+        request: sessionRequest('permission', { title: 'Confirm stale claim cleanup', prompt: multiSentencePrompt }),
+        response: {
+          class: 'permission',
+          action: 'consent',
+          operation: 'remove-exact-claim',
+          targets: [
+            { target: 'claim:alpha', revision: 'claim-rev-a' },
+            { target: 'checkpoint:alpha', revision: 'checkpoint-rev-a' },
+          ],
+          confirmation: 'REMOVE claim:alpha + checkpoint:alpha',
+        },
+      },
+      {
+        label: 'preview with concise title preserving native artifact binding',
+        request: previewRequest(feature, { title: 'Review Inbox title mockup', prompt: multiSentencePrompt }),
+        response: null,
+      },
+    ];
+
+    for (const entry of validCases) {
+      const pending = await publishRequest(fixture.provider, entry.request, fixture.session.sessionId);
+      assert.equal(pending.record.request.title, entry.request.title, `${entry.label}: title preserved verbatim`);
+      assert.equal(pending.record.request.prompt, multiSentencePrompt, `${entry.label}: full prompt body preserved`);
+      assert.equal(pending.record.request.whyHuman, entry.request.whyHuman);
+      assert.equal(pending.record.request.unblocks, entry.request.unblocks);
+      assert.equal(pending.record.request.blocking, entry.request.blocking);
+
+      const reply = entry.response ?? {
+        class: 'preview',
+        action: 'approve',
+        artifactRevision: entry.request.fields.artifact.revision,
+      };
+      const delivered = await fixture.provider.respond({
+        requestHandle: pending.record.requestHandle,
+        revision: entry.request.revision,
+        response: reply,
+      });
+      const ownerResult = details(await bounded(pending.result));
+      assert.equal(ownerResult.status, 'awaiting_acknowledgment', `${entry.label}: resolves waiter`);
+      const ackPayload = entry.request.class === 'preview'
+        ? acknowledgment(delivered.receipt, 'applied', entry.request.source, {
+          preview: {
+            reviewedRevision: entry.request.fields.artifact.revision,
+            current: entry.request.fields,
+          },
+        })
+        : acknowledgment(delivered.receipt, 'applied', entry.request.source);
+      const ack = await acknowledge(
+        fixture.provider,
+        ackPayload,
+        fixture.session.sessionId,
+      );
+      assert.equal(ack.resultType, 'success', `${entry.label}: acknowledges cleanly`);
+    }
+
+    // 2. Native permission and preview still reject a2ui even when valid title is supplied.
+    const validA2ui = {
+      version: '1.0',
+      surfaceId: 's-disallowed',
+      components: [
+        { id: 'root', component: 'Column', children: ['btn'] },
+        { id: 'btn', component: 'Button', label: 'Ok', action: { name: 'submit' } },
+      ],
+    };
+    assertRefused(
+      await fixture.provider.tool.handler(
+        { op: 'request', request: sessionRequest('permission', { title: 'Confirm cleanup', a2ui: validA2ui }) },
+        invocation(fixture.session.sessionId).invocation,
+      ),
+      'invalid_input',
+    );
+    assertRefused(
+      await fixture.provider.tool.handler(
+        { op: 'request', request: previewRequest(feature, { title: 'Review mock', a2ui: validA2ui }) },
+        invocation(fixture.session.sessionId).invocation,
+      ),
+      'invalid_input',
+    );
+
+    // 3. Invalid titles rejected with invalid_input (never silently truncated or rewritten).
+    const invalidTitles = [
+      ['empty string', ''],
+      ['whitespace only', '   '],
+      ['61 ASCII chars', 'a'.repeat(61)],
+      ['61 Unicode code points', `${'🚀'.repeat(61)}`],
+      ['LF newline', 'Line one\nLine two'],
+      ['CR newline', 'Line one\rLine two'],
+      ['CRLF newline', 'Line one\r\nLine two'],
+      ['Unicode line separator U+2028', 'Line one\u2028Line two'],
+      ['Unicode paragraph separator U+2029', 'Line one\u2029Line two'],
+      ['NUL control char', 'Bad\u0000title'],
+      ['TAB control char', 'Bad\ttitle'],
+      ['US control char U+001F', 'Bad\u001ftitle'],
+      ['DEL control char U+007F', 'Bad\u007ftitle'],
+      ['C1 control char U+0085', 'Bad\u0085title'],
+      ['lone UTF-16 surrogate', 'Bad\ud800title'],
+      ['null', null],
+      ['undefined', undefined],
+      ['number', 42],
+      ['object', { text: 'Bad' }],
+      ['array', ['Bad']],
+    ];
+    for (const [label, badTitle] of invalidTitles) {
+      const beforeCount = fixture.provider.read().requests.length;
+      const result = await fixture.provider.tool.handler(
+        { op: 'request', request: sessionRequest('fact', { title: badTitle }) },
+        invocation(fixture.session.sessionId).invocation,
+      );
+      assertRefused(result, 'invalid_input');
+      assert.equal(
+        fixture.provider.read().requests.length,
+        beforeCount,
+        `rejected title (${label}) must not create a record`,
+      );
+    }
+
+    // 4. Legacy title-less admission omits `title` from stored request and preserves exact fingerprint/republish identity.
+    const legacyReq = sessionRequest('fact', {
+      requestRef: 'legacy-no-title',
+      prompt: 'A legacy prompt-only description that exceeds sixty characters so Canvas derives a bounded title while preserving the full body.',
+    });
+    assert.equal(Object.hasOwn(legacyReq, 'title'), false);
+    const legacyPending = await publishRequest(fixture.provider, legacyReq, fixture.session.sessionId);
+    assert.equal(
+      Object.hasOwn(legacyPending.record.request, 'title'),
+      false,
+      'legacy request must omit title key so request fingerprint stays byte-identical',
+    );
+    // Identical re-publish hits already_published (matching exact requestJson digest).
+    const duplicate = await fixture.provider.tool.handler(
+      { op: 'request', request: legacyReq },
+      invocation(fixture.session.sessionId).invocation,
+    );
+    assert.equal(details(duplicate).status, 'already_published');
+    // Re-publishing same requestRef/revision with an added title fails publication_conflict and invalidates prior waiter.
+    const conflictingWithTitle = await fixture.provider.tool.handler(
+      { op: 'request', request: { ...legacyReq, title: 'Added title' } },
+      invocation(fixture.session.sessionId).invocation,
+    );
+    assertRefused(conflictingWithTitle, 'publication_conflict');
+    assert.equal(details(await bounded(legacyPending.result)).status, 'source_changed');
+  } finally {
+    fixture.provider.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/*
  * 099 T002: Rich New Work Intake (`submitNewWork`) across all 4 closed modes,
  * exact session.send payloads, capture acknowledgment, target verification,
  * attachment manifests, and joined-session guard invariants.
@@ -8393,6 +8609,103 @@ test('099 T002 submitNewWork builds exact handoff payloads across all 4 modes an
     fixture.provider.dispose();
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('114 T001 resolveRequestDisplay handles explicit titles, deduplication, exact-60 multi-line, word boundaries, and astral Unicode without data loss', () => {
+  // Explicit title + different body: title trimmed, full original prompt preserved verbatim in body.
+  const fullPrompt = '  Full details on line one.\n\nLine two keeps intentional spacing.  ';
+  assert.deepEqual(
+    resolveRequestDisplay({ title: '  Pick rollout strategy  ', prompt: fullPrompt }),
+    { title: 'Pick rollout strategy', body: fullPrompt, fallback: false },
+  );
+
+  // Explicit title identical to trimmed prompt: body deduplicated to null.
+  assert.deepEqual(
+    resolveRequestDisplay({ title: 'Confirm target branch', prompt: '  Confirm target branch  ' }),
+    { title: 'Confirm target branch', body: null, fallback: false },
+  );
+
+  // Legacy single-line <= 60 chars identical to first line: body deduplicated to null.
+  assert.deepEqual(
+    resolveRequestDisplay({ prompt: 'Confirm target branch' }),
+    { title: 'Confirm target branch', body: null, fallback: true },
+  );
+
+  // Legacy single-line <= 60 chars with extra internal whitespace: title collapses whitespace, body preserves full original.
+  assert.deepEqual(
+    resolveRequestDisplay({ prompt: 'Confirm   target   branch' }),
+    { title: 'Confirm target branch', body: 'Confirm   target   branch', fallback: true },
+  );
+
+  // Legacy exact-60 first line WITH additional lines: full 60-char first line preserved without ellipsis, full prompt in body.
+  const exact60Line = 'a'.repeat(60);
+  const exact60MultiLine = `${exact60Line}\nSecond line with extra context.`;
+  assert.deepEqual(
+    resolveRequestDisplay({ prompt: exact60MultiLine }),
+    { title: exact60Line, body: exact60MultiLine, fallback: true },
+  );
+
+  // Legacy standalone CR line boundary (short first line + second line): first line becomes title, full raw prompt in body.
+  const crShortMultiLine = 'First line\rSecond line';
+  assert.deepEqual(
+    resolveRequestDisplay({ prompt: crShortMultiLine }),
+    { title: 'First line', body: crShortMultiLine, fallback: true },
+  );
+
+  // Legacy standalone CR line boundary (exact-60 first line + second line): full 60-char title without ellipsis, full raw prompt in body.
+  const exact60CrMultiLine = `${exact60Line}\rSecond line with extra context.`;
+  assert.deepEqual(
+    resolveRequestDisplay({ prompt: exact60CrMultiLine }),
+    { title: exact60Line, body: exact60CrMultiLine, fallback: true },
+  );
+
+  // Legacy prompt with leading blank lines: extracts first non-empty line, keeps full original prompt in body.
+  const leadingBlank = '\n\n   \nFirst real line\nSecond line';
+  assert.deepEqual(
+    resolveRequestDisplay({ prompt: leadingBlank }),
+    { title: 'First real line', body: leadingBlank, fallback: true },
+  );
+
+  // Legacy > 60 chars with word boundary >= half budget: clips cleanly at word boundary + ellipsis, full prompt in body.
+  const longSentence = 'Choose whether to merge the bounded title schema before updating the Canvas Inbox detail layout.';
+  const clippedWord = resolveRequestDisplay({ prompt: longSentence });
+  assert.equal(clippedWord.fallback, true);
+  assert.equal(clippedWord.body, longSentence);
+  assert.ok([...clippedWord.title].length <= 60, `clipped title length ${[...clippedWord.title].length} <= 60`);
+  assert.ok(clippedWord.title.endsWith('…'));
+  assert.equal(clippedWord.title, 'Choose whether to merge the bounded title schema before…');
+
+  // Legacy > 60 chars with no word boundary in second half: clips at maxChars - 1 + ellipsis, exact 60 code points.
+  const longToken = `prefix ${'x'.repeat(80)}`;
+  const clippedToken = resolveRequestDisplay({ prompt: longToken });
+  assert.equal(clippedToken.fallback, true);
+  assert.equal(clippedToken.body, longToken);
+  assert.equal([...clippedToken.title].length, 60);
+  assert.ok(clippedToken.title.endsWith('…'));
+
+  // Legacy > 60 astral Unicode code points: counts code points (never splits surrogate pairs), full prompt in body.
+  const astralLong = `${'🚀'.repeat(35)} ${'🎉'.repeat(35)}`;
+  const clippedAstral = resolveRequestDisplay({ prompt: astralLong });
+  assert.equal(clippedAstral.fallback, true);
+  assert.equal(clippedAstral.body, astralLong);
+  assert.ok([...clippedAstral.title].length <= 60);
+  assert.ok(clippedAstral.title.endsWith('…'));
+  assert.equal(
+    Buffer.from(clippedAstral.title).toString('utf8'),
+    clippedAstral.title,
+    'clipped astral title must remain valid UTF-8 with no split surrogate pairs',
+  );
+  assert.equal(clippedAstral.title, `${'🚀'.repeat(35)}…`);
+});
+
+test('114 T001 producer guidance instructs concise <=60 title with full details in prompt', () => {
+  const intake = fs.readFileSync(new URL('../../../src/skills/dude-work-intake/SKILL.md', import.meta.url), 'utf8');
+  const start = intake.indexOf('\n## Needs You Handoff\n') + 1;
+  const end = intake.indexOf('\n## ', start + 3);
+  const section = intake.slice(start, end).replace(/\s+/g, ' ');
+  assert.match(section, /`title` \(`<= 60` Unicode characters/);
+  assert.match(section, /full description and extra details in `prompt`/);
+  assert.match(section, /without silent truncation/);
 });
 
 test('099 T002 submitNewWork rejects invalid/forbidden inputs and enforces idle, waiter, import, unreconciled, and uncertain-delivery non-replay guards', async () => {

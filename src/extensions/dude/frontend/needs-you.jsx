@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, Info, Mail, MailOpen, MessageSquare, Search, Shield } from 'lucide-react';
 import { hasInteractiveA2uiControls, parseA2uiSurface, validateA2uiSubmission } from '../lib/a2ui.mjs';
+import { resolveRequestDisplay } from '../lib/request-display.mjs';
 import { A2uiSurface, exceedsA2uiExpandedLimit } from './a2ui/surface.jsx';
 import { Button } from './components/ui/button.jsx';
 import { Checkbox } from './components/ui/checkbox.jsx';
@@ -760,8 +761,10 @@ export function NeedsYou({ data, selected, onSelect, drafts, onDraft, onReview, 
     {returnLabel}
   </Button>;
   const scopeOf = scope => scopeName?.(scope) || scopeLabel(scope);
+  const titleMaxChars = data.needs?.limits?.titleChars ?? 60;
+  const displayOf = request => resolveRequestDisplay(request, titleMaxChars);
   if (record) {
-    const request = record.request, at = pending.indexOf(record);
+    const request = record.request, display = displayOf(request), at = pending.indexOf(record);
     const previous = pending[at - 1], next = at < 0 ? pending[0] : pending[at + 1];
     return <div className="dude-measure">
       {back}
@@ -789,8 +792,21 @@ export function NeedsYou({ data, selected, onSelect, drafts, onDraft, onReview, 
         <p className="dude-meta"><span>{CLASSES[request.class]}</span><span>{request.blocking ? 'Blocking' : 'Advisory'}</span>
           <span>From {request.owner}</span>{request.class === 'permission' && <span>{scopeOf(request.scope)}</span>}
           {at < 0 && <b>{outcome(record)}</b>}</p>
-        <h1 className="dude-title">{request.prompt}</h1>
+        <h1 className="dude-title dude-request-title">{display.title}</h1>
       </header>
+      {display.body !== null && <p className="dude-prose dude-request-body">{display.body}</p>}
+      {(request.whyHuman || request.unblocks) && <details key={`why-${selected}`} className="dude-disclosure dude-request-why">
+        <summary>
+          <ChevronRight aria-hidden="true" className="dude-perm-chev" />
+          Why this needs you
+        </summary>
+        <div className="dude-intent-quote dude-request-why-body">
+          <dl className="dude-kv">
+            {request.whyHuman && <><dt>Why human input</dt><dd>{request.whyHuman}</dd></>}
+            {request.unblocks && <><dt>Unblocks</dt><dd>{request.unblocks}</dd></>}
+          </dl>
+        </div>
+      </details>}
       {request.class !== 'permission' && <section className="dude-needs-meta flex flex-col gap-1 min-w-0" aria-label="Request scope">
         <ScopeIdentity scope={request.scope} title={scopeTitle} browsingLabel={browsingLabel} />
         <span className="dude-code">Request: {request.requestRef} · Revision: {request.revision}{'\n'}Source: {request.source.kind === 'file'
@@ -807,21 +823,25 @@ export function NeedsYou({ data, selected, onSelect, drafts, onDraft, onReview, 
   const q = query.trim().toLocaleLowerCase();
   const lists = { all: pending, unread: pending.filter(isUnread), blocking: pending.filter(item => item.request.blocking),
     history: records.filter(item => item.phase !== 'pending') };
-  const shown = lists[tab].filter(item => !q || [item.request.owner, item.request.prompt, CLASSES[item.request.class],
-    scopeOf(item.request.scope), item.phase === 'pending' ? '' : outcome(item)].some(text => text?.toLocaleLowerCase().includes(q)));
+  const shown = lists[tab].filter(item => {
+    if (!q) return true;
+    const display = displayOf(item.request);
+    return [item.request.owner, display.title, item.request.prompt, CLASSES[item.request.class],
+      scopeOf(item.request.scope), item.phase === 'pending' ? '' : outcome(item)].some(text => text?.toLocaleLowerCase().includes(q));
+  });
   const empty = tab === 'history' ? q ? 'No receipts match this filter.' : 'No receipts yet. Answers you send appear here with what happened to them.'
     : unavailable ? null : q ? 'No Inbox items match this filter.' : !pending.length ? feed.coverage.state === 'current'
       ? 'Nothing is waiting on you.' : 'No requests could be confirmed. Others may be waiting.'
       : tab === 'unread' ? 'All open items are read.' : 'No blocking items are waiting.';
   const row = item => {
-    const k = key(item), r = item.request, unread = isUnread(item), open = item.phase === 'pending';
+    const k = key(item), r = item.request, display = displayOf(r), unread = isUnread(item), open = item.phase === 'pending';
     const note = open ? null : item.receipt?.acknowledgment?.note;
     return <li key={k} className="dude-mail" data-unread={unread ? 'true' : undefined}>
       <button type="button" className="dude-request-option" data-request-key={k} onClick={() => onSelect(k)}>
         <span className={unread ? 'dude-mail-dot' : undefined} aria-hidden="true" />
         <span className="flex flex-col gap-1 min-w-0">
           <span className={cn('dude-mail-line', unread && 'dude-mail-bold')}>{unread && <span className="dude-visually-hidden">Unread. </span>}
-            <span className="dude-mail-from">{r.owner}</span> <span>{r.prompt}</span></span>
+            <span className="dude-mail-from">{r.owner}</span> <span>{display.title}</span></span>
           <span className="dude-meta"><span>{CLASSES[r.class]}</span><span>{scopeOf(r.scope)}</span>
             {open ? r.blocking ? <span className="dude-wait-flag">Blocking</span> : <span>Advisory</span> : <b>{outcome(item)}</b>}
             {(open || item.phase === 'source_changed') && drafted(drafts[k], item) && <span>Draft kept</span>}
@@ -829,7 +849,7 @@ export function NeedsYou({ data, selected, onSelect, drafts, onDraft, onReview, 
         </span>
       </button>
       {open && <Button variant="ghost" size="icon" title={unread ? 'Mark as read' : 'Mark as unread'}
-        aria-label={`${unread ? 'Mark as read' : 'Mark as unread'}: ${r.prompt}`} onClick={() => onRead([k], unread)}>
+        aria-label={`${unread ? 'Mark as read' : 'Mark as unread'}: ${display.title}`} onClick={() => onRead([k], unread)}>
         {unread ? <MailOpen aria-hidden="true" /> : <Mail aria-hidden="true" />}
       </Button>}
     </li>;
