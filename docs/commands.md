@@ -1367,8 +1367,13 @@ settled" means its fonts, images, animations, or layout are still changing, so
 wait for them. "The mock did not answer in time" means the frame missed a
 bounded query; keep it visible on screen, then try again. "The mock kept
 changing while its view was read" means the view moved mid-read, so try again.
-Your markup is retained in every case, and capture reports the same readiness
-wording when the fresh rendering has not settled.
+When an offline mock carries its own meta Content-Security-Policy, Review
+amends only the served policy to allow its exact local bridge scripts while
+leaving the mock source and other restrictions intact. A genuine readiness
+error on opening or before a send is shown as a Review-not-ready notice rather
+than a failed annotation send. Your markup is retained in every case, and
+capture reports the same readiness wording when the fresh rendering has not
+settled.
 
 Capture owns the browser it launches and that browser's temporary profile, and
 it attempts to remove both before returning. It inventories helpers before the

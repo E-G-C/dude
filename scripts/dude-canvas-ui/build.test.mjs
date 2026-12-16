@@ -762,10 +762,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_081_372, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_081_664, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    '409df951227c53a997c6fb9920bb39dcd43f394c543d2522a0ffd11aa05188fd',
+    'a0a5493d2ab627a1124db53031cb838a597be4a03ed5b48de695eaafa12b7271',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');
