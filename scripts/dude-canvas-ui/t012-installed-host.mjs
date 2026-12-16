@@ -278,8 +278,8 @@ const DEVELOPMENT_ABOUT = Object.freeze({
   rows: installedAboutRows('Development (main), based on v1.3.0', 'Development (main)'),
   footer: 'About · Development (main), based on v1.3.0',
 });
-const SOURCE_CSS_SHA256 = '1baab62a2af5edaddbb043c6bdbf205fb614ca5553aab5d8231c45852528162f';
-const SOURCE_APP_SHA256 = 'fbbd793b739a7f2b0810f4c6a6d696cccc1b5d1079401b37454d0cc00cb3247e';
+const SOURCE_CSS_SHA256 = '2bf24d05a04c690006a0ebce5a870c9bc90cbf044c635a453dc078fa78234982';
+const SOURCE_APP_SHA256 = 'e52dfd5249f91c8d80cffba12c1380a8638fb338058dc4306629824ad1835c35';
 const TASKS_PATH = path.posix.join(path.posix.dirname(SPEC_PATH), 'tasks.md');
 const DONE_IDEA_PATH = '.dude/ideas/052-dude-canvas-ui.md';
 const DONE_SPEC_PATH = '.dude/specs/052-dude-canvas-ui/spec.md';
@@ -6288,27 +6288,77 @@ async function driveInstalledImportRoundTrip(page, canvasUrl, fixture, ownerMode
   await click(page, `document.querySelector('[data-import-permission]')`);
   const permission = owner.permission.request;
   await visible(page, permission.prompt);
-  for (const part of [
-    permission.fields.operation,
-    ...permission.fields.targets.flatMap((entry) => [...entry.target.split('\n'), `Revision: ${entry.revision}`]),
-    ...permission.fields.consequences.split('\n'),
-    ...permission.fields.eligibility.split('\n'),
-    'Required literal confirmation',
-    permission.fields.confirmation,
-  ]) {
-    assert.equal(await evaluate(page, `document.querySelector('#dude-panel-needs').innerText.includes(${JSON.stringify(part)})`),
-      true, `Needs you shows ${JSON.stringify(part)} without truncation`);
-  }
-  assert.deepEqual(await evaluate(page, `[...document.querySelectorAll('#dude-panel-needs button')]
-    .filter(node => node.getClientRects().length).map(node => node.innerText.trim()).slice(-2)`),
-  ['Send permission', 'Decline']);
-  assert.equal(await evaluate(page, `Boolean(document.querySelector('#dude-panel-needs section[aria-label="Deferral"]'))`),
-    false, 'a bound import offers no Defer or Save as idea');
+  const assertPermissionSurface = async (perm, label) => {
+    const defaultParts = [
+      perm.prompt,
+      'Action summary',
+      'What will happen',
+      ...perm.fields.consequences.split('\n'),
+      `Items affected (${perm.fields.targets.length})`,
+      ...perm.fields.targets.flatMap((entry) => entry.target.split('\n')),
+      'Why this is ready',
+      ...perm.fields.eligibility.split('\n'),
+      'Technical details',
+      'I have reviewed what will change and approve this action.',
+      'The operation owner revalidates safety before running anything. Canvas does not execute this action directly.',
+    ];
+    for (const part of defaultParts) {
+      assert.equal(await evaluate(page, `document.querySelector('#dude-panel-needs').innerText.includes(${JSON.stringify(part)})`),
+        true, `${label}: Needs you shows ${JSON.stringify(part)} without truncation`);
+    }
+    const defaultChecks = await evaluate(page, `(() => {
+      const panel = document.querySelector('#dude-panel-needs');
+      const details = panel.querySelector('details.dude-perm-details');
+      const ol = panel.querySelector('.dude-needs-scope ol');
+      const consent = ${field('I have reviewed what will change and approve this action.')};
+      const buttons = [...panel.querySelectorAll('button:not([role="checkbox"])')]
+        .filter((node) => node.getClientRects().length).map((node) => node.innerText.trim());
+      return {
+        detailsOpen: Boolean(details?.open),
+        olDecimal: ol ? getComputedStyle(ol).listStyleType : null,
+        consentChecked: consent?.getAttribute('aria-checked') ?? null,
+        hasLiteralInput: Boolean(${field('Enter the exact confirmation')}),
+        hasRequiredLiteral: panel.innerText.includes('Required literal confirmation') || panel.innerText.includes(${JSON.stringify(perm.fields.confirmation)}),
+        hasCopyButton: buttons.some((text) => /copy/i.test(text)),
+        buttons,
+        hasDeferral: Boolean(panel.querySelector('section[aria-label="Deferral"]')),
+      };
+    })()`);
+    assert.deepEqual(defaultChecks, {
+      detailsOpen: false,
+      olDecimal: 'decimal',
+      consentChecked: 'false',
+      hasLiteralInput: false,
+      hasRequiredLiteral: false,
+      hasCopyButton: false,
+      buttons: ['Back to Add/import', 'Inbox', 'Mark as unread', 'Previous', 'Next', 'Approve', 'Decline'],
+      hasDeferral: false,
+    }, `${label}: bound-import permission uses click-first Action summary with only Approve and Decline`);
+    await click(page, `document.querySelector('#dude-panel-needs details.dude-perm-details > summary')`);
+    assert.equal(await evaluate(page, `Boolean(document.querySelector('#dude-panel-needs details.dude-perm-details')?.open)`),
+      true, `${label}: Technical details expands on click`);
+    const expandedParts = [
+      'This session · no canonical work item',
+      perm.fields.operation,
+      perm.requestRef,
+      `Revision: ${perm.revision}`,
+      perm.source.kind === 'file' ? perm.source.path : perm.source.kind,
+      `Revision: ${perm.source.revision}`,
+      ...perm.fields.targets.flatMap((entry) => [...entry.target.split('\n'), `Revision: ${entry.revision}`]),
+    ];
+    for (const part of expandedParts) {
+      assert.equal(await evaluate(page, `document.querySelector('#dude-panel-needs details.dude-perm-details').innerText.includes(${JSON.stringify(part)})`),
+        true, `${label}: expanded Technical details shows ${JSON.stringify(part)} without truncation`);
+    }
+    await click(page, `document.querySelector('#dude-panel-needs details.dude-perm-details > summary')`);
+    assert.equal(await evaluate(page, `Boolean(document.querySelector('#dude-panel-needs details.dude-perm-details')?.open)`),
+      false, `${label}: Technical details collapses back cleanly`);
+  };
+  await assertPermissionSurface(permission, 'file import');
   audits.push(await auditInstalledWorkspace(page, 'import-needs-you-file'));
-  await fill(page, field('Enter the exact confirmation'), permission.fields.confirmation);
-  await click(page, field('I grant permission for this operation on these exact targets.'));
-  await click(page, button('Send permission'));
-  step('pointer', 'Needs you: confirmation typed, consent checked, Send permission', { confirmation: permission.fields.confirmation });
+  await click(page, field('I have reviewed what will change and approve this action.'));
+  await click(page, button('Approve'));
+  step('pointer', 'Needs you: consent checked, Approve', { confirmation: permission.fields.confirmation });
   // A permission reply is acknowledged in either word, and is never the import: Add/import keeps waiting.
   const replyTitle = { accepted: 'Accepted', applied: 'Permission acknowledged' };
   await settled('permission acknowledged', () => evaluate(page,
@@ -6418,25 +6468,13 @@ async function driveInstalledImportRoundTrip(page, canvasUrl, fixture, ownerMode
   await click(page, `document.querySelector('[data-import-permission]')`);
   const directoryPermission = owner.permission.request;
   await visible(page, directoryPermission.prompt);
-  for (const part of [
-    directoryPermission.fields.operation,
-    ...directoryPermission.fields.targets.flatMap((entry) => [...entry.target.split('\n'), `Revision: ${entry.revision}`]),
-    ...directoryPermission.fields.consequences.split('\n'),
-    ...directoryPermission.fields.eligibility.split('\n'),
-    'Required literal confirmation',
-    directoryPermission.fields.confirmation,
-  ]) {
-    assert.equal(await evaluate(page, `document.querySelector('#dude-panel-needs').innerText.includes(${JSON.stringify(part)})`),
-      true, `Needs you shows ${JSON.stringify(part)} without truncation`);
-  }
+  await assertPermissionSurface(directoryPermission, 'directory import');
   audits.push(await auditInstalledWorkspace(page, 'import-needs-you-directory'));
-  await evaluate(page, `${field('Enter the exact confirmation')}.focus()`);
-  await page.send('Input.insertText', { text: directoryPermission.fields.confirmation });
-  await evaluate(page, `${field('I grant permission for this operation on these exact targets.')}.focus()`);
+  await evaluate(page, `${field('I have reviewed what will change and approve this action.')}.focus()`);
   await pressSpace(page);
-  await evaluate(page, `${button('Send permission')}.focus()`);
+  await evaluate(page, `${button('Approve')}.focus()`);
   await pressKey(page, 'Enter');
-  step('keyboard', 'Needs you: confirmation, Space on the consent checkbox, Enter on Send permission',
+  step('keyboard', 'Needs you: Space on the consent checkbox, Enter on Approve',
     { keys: ['Space', 'Enter'], confirmation: directoryPermission.fields.confirmation });
   await settled('directory permission acknowledged', () => evaluate(page,
     `document.querySelector('#dude-panel-needs [aria-label="Response status"]')?.innerText.startsWith(${JSON.stringify(replyTitle[fixture.directory.permissionAck])})`));

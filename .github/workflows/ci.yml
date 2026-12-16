@@ -63,6 +63,10 @@ jobs:
             exit 1
           fi
 
+      # This test compares the full checkout before and after it runs.
+      - name: Model mapping workspace isolation
+        run: node --test scripts/model-mapping-falsifier.test.mjs
+
       - name: Bundle lint
         run: node .github/skills/dude-lint/lint.mjs .
 
@@ -93,8 +97,8 @@ jobs:
           node-version: '24'
 
       # Dependency-free ESM: no install step. Large suites shard internally via
-      # DUDE_TEST_SHARD so every runner shares them in parallel; all other
-      # discovered *.test.mjs files are sorted and partitioned deterministically.
+      # DUDE_TEST_SHARD so every runner shares them in parallel. Sort and
+      # partition the remaining files, except the isolated model mapping test.
       - name: Unit tests (shard ${{ matrix.shard }}/4)
         run: |
           set -euo pipefail
@@ -112,6 +116,7 @@ jobs:
           mapfile -d '' OTHER_TESTS < <(
             find . -type d \( -name node_modules -o -name dist \) -prune \
               -o -type f -name '*.test.mjs' \
+              ! -path './scripts/model-mapping-falsifier.test.mjs' \
               ! -path './src/skills/dude-work/host-adapter.test.mjs' \
               ! -path './src/skills/dude-work/recovery.test.mjs' \
               ! -path './src/skills/dude-work/driver.test.mjs' \
@@ -158,7 +163,7 @@ jobs:
           test -x "$DUDE_CANVAS_BROWSER"
           export DUDE_CANVAS_BROWSER
           "$DUDE_CANVAS_BROWSER" --version
-          node --test --test-reporter=tap scripts/dude-canvas-ui/build.test.mjs scripts/dude-canvas-ui/browser.test.mjs scripts/dude-canvas-ui/t011-browser.test.mjs
+          node --test --test-reporter=tap --test-concurrency=1 scripts/dude-canvas-ui/build.test.mjs scripts/dude-canvas-ui/browser.test.mjs scripts/dude-canvas-ui/t011-browser.test.mjs
 
       - name: Retain canvas evidence, including partial failures
         if: always()

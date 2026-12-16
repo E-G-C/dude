@@ -59,7 +59,7 @@ const BROWSER = process.env.DUDE_CANVAS_BROWSER
   ?? '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 const REQUIRED = process.env.DUDE_CANVAS_BROWSER_REQUIRED === '1';
 const DEADLINE = 20_000;
-const PUBLISHED_APP_SHA256 = 'fbbd793b739a7f2b0810f4c6a6d696cccc1b5d1079401b37454d0cc00cb3247e';
+const PUBLISHED_APP_SHA256 = 'e52dfd5249f91c8d80cffba12c1380a8638fb338058dc4306629824ad1835c35';
 /*
  * 085 App theme: every Canvas server here serves `/` with the one Canvas
  * preference, read from this owned, project-relative home, never the real
@@ -7100,7 +7100,17 @@ test('T011 browser: complete finder, six owner forms, keyboard context, late rea
         node.innerText.includes(${JSON.stringify(request.prompt)}) && node.getClientRects().length)`);
       await visible(page, request.prompt);
       await visible(page, `From ${request.owner}`);
-      await visible(page, `Request: ${request.requestRef}`);
+      if (request.class === 'permission') {
+        await visible(page, 'Action summary');
+        assert.equal(await evaluate(page, `Boolean(document.querySelector('#dude-panel-needs details.dude-perm-details')?.open)`), false,
+          'permission Technical details starts collapsed');
+        await click(page, `document.querySelector('#dude-panel-needs details.dude-perm-details > summary')`);
+        await visible(page, request.requestRef);
+        await visible(page, request.fields.operation);
+        await click(page, `document.querySelector('#dude-panel-needs details.dude-perm-details > summary')`);
+      } else {
+        await visible(page, `Request: ${request.requestRef}`);
+      }
       assert.equal(await evaluate(page, `document.querySelector('nav[aria-label="Canvas"] [role=tab][aria-selected=true]')?.innerText.trim().split(/\\s+/)[0]`), 'Inbox');
 
       for (const theme of ['light', 'dark']) {
@@ -7128,10 +7138,13 @@ test('T011 browser: complete finder, six owner forms, keyboard context, late rea
       } else if (request.class === 'manual_observation') {
         await fill(page, `document.querySelector('textarea[aria-label="What you observed"]')`, literal);
       } else if (request.class === 'permission') {
-        assert.equal(await evaluate(page, `${field('Enter the exact confirmation')}.value`), '',
-          'literal confirmation is never prefilled');
-        await fill(page, field('Enter the exact confirmation'), request.fields.confirmation);
-        await click(page, field('I grant permission for this operation on these exact targets.'));
+        assert.equal(await evaluate(page, `Boolean(${field('Enter the exact confirmation')})`), false,
+          'Canvas permission omits the literal confirmation input');
+        assert.equal(await evaluate(page, `document.querySelector('#dude-panel-needs')?.innerText.includes('Required literal confirmation')`), false,
+          'Canvas permission omits Required literal confirmation');
+        assert.equal(await evaluate(page, `${field('I have reviewed what will change and approve this action.')}.getAttribute('aria-checked')`), 'false',
+          'permission consent checkbox starts unchecked');
+        await click(page, field('I have reviewed what will change and approve this action.'));
       } else {
         await choose(page, 'Alternative', 'Keep the scope separate');
         await click(page, `[...document.querySelectorAll('#dude-panel-needs details summary')].find(s => s.textContent.includes('Add a note'))`);
@@ -7139,8 +7152,8 @@ test('T011 browser: complete finder, six owner forms, keyboard context, late rea
       }
 
       const responsePostsBefore = network.filter(({ url }) => url.endsWith('/api/needs-you/respond')).length;
-      await click(page, button(request.class === 'permission' ? 'Send permission' : 'Send response'));
-      await evaluate(page, `(${button(request.class === 'permission' ? 'Send permission' : 'Send response')})?.click()`);
+      await click(page, button(request.class === 'permission' ? 'Approve' : 'Send response'));
+      await evaluate(page, `(${button(request.class === 'permission' ? 'Approve' : 'Send response')})?.click()`);
       const delivered = JSON.parse((await publication.result).textResultForLlm);
       assert.equal(delivered.status, 'awaiting_acknowledgment');
       assert.equal(
@@ -18096,28 +18109,32 @@ async function t005Consent(page, owner, ui, sample, record, { keyboard = false, 
   await visible(page, sample.prompt);
   if (decline) {
     await click(page, button('Decline'));
-    await fill(page, field('Reason for declining'), 'Leave this unchanged.');
-    await click(page, button('Send decline'));
-    steps.push({ input: 'pointer', target: 'Decline, reason, Send decline' });
+    await fill(page, field('Reason for declining (optional)'), 'Leave this unchanged.');
+    await click(page, button('Confirm decline'));
+    steps.push({ input: 'pointer', target: 'Decline, reason, Confirm decline' });
   } else {
-    await fill(page, field('Enter the exact confirmation'), sample.confirmation);
+    assert.equal(await evaluate(page, `Boolean(${field('Enter the exact confirmation')})`), false,
+      'Canvas permission omits the literal confirmation input');
     if (keyboard) {
-      await evaluate(page, `${field('I grant permission for this operation on these exact targets.')}.focus()`);
+      await evaluate(page, `${field('I have reviewed what will change and approve this action.')}.focus()`);
       await press(page, ' ', 'Space');
-      await evaluate(page, `${button('Send permission')}.focus()`);
+      await evaluate(page, `${button('Approve')}.focus()`);
       await press(page, 'Enter');
-      steps.push({ input: 'keyboard', target: 'confirmation, consent checkbox, Send permission', keys: ['Space', 'Enter'] });
+      steps.push({ input: 'keyboard', target: 'consent checkbox, Approve', keys: ['Space', 'Enter'] });
     } else {
-      await click(page, field('I grant permission for this operation on these exact targets.'));
-      await click(page, button('Send permission'));
-      steps.push({ input: 'pointer', target: 'consent checkbox, Send permission' });
+      await click(page, field('I have reviewed what will change and approve this action.'));
+      await click(page, button('Approve'));
+      steps.push({ input: 'pointer', target: 'consent checkbox, Approve' });
     }
   }
   const answer = JSON.parse((await permission.result).textResultForLlm);
   assert.equal(answer.status, 'awaiting_acknowledgment');
   assert.equal(answer.acceptedAnswer, false, 'the permission response still needs owner recognition');
   assert.equal(answer.response.action, decline ? 'decline' : 'consent');
-  if (!decline) {
+  if (decline) {
+    assert.equal(answer.response.text, 'Leave this unchanged.');
+  } else {
+    assert.equal(answer.response.operation, sample.operation);
     assert.deepEqual(answer.response.targets, sample.targets, 'consent names the complete targets exactly');
     assert.equal(answer.response.confirmation, sample.confirmation);
   }
@@ -18226,35 +18243,89 @@ test('073 Add/import: the complete permission, result, return, and Show in Insta
         await click(page, `document.querySelector('[data-import-permission]')`);
         steps.push({ input: 'pointer', target: 'Open Inbox' });
         await visible(page, sample.prompt);
-        for (const part of [sample.operation, ...sample.targets.flatMap(entry => [...entry.target.split('\n'), `Revision: ${entry.revision}`]),
-          ...sample.consequences.split('\n'), ...sample.eligibility.split('\n'), 'Required literal confirmation', sample.confirmation]) {
+        for (const part of [
+          sample.prompt,
+          'Action summary',
+          'What will happen',
+          ...sample.consequences.split('\n'),
+          `Items affected (${sample.targets.length})`,
+          ...sample.targets.flatMap(entry => entry.target.split('\n')),
+          'Why this is ready',
+          ...sample.eligibility.split('\n'),
+          'Technical details',
+          'I have reviewed what will change and approve this action.',
+          'The operation owner revalidates safety before running anything. Canvas does not execute this action directly.',
+        ]) {
           assert.equal(await evaluate(page, `document.querySelector('#dude-panel-needs').innerText.includes(${JSON.stringify(part)})`), true,
             `${label}: Needs you shows ${JSON.stringify(part)} without truncation`);
         }
-        assert.deepEqual(await evaluate(page, `[...document.querySelectorAll('#dude-panel-needs button')].filter(node => node.getClientRects().length).map(node => node.innerText.trim()).slice(-2)`),
-          ['Send permission', 'Decline']);
-        assert.equal(await evaluate(page, `Boolean(document.querySelector('#dude-panel-needs section[aria-label="Deferral"]'))`), false, 'a bound import offers no Defer or Save as idea');
+        const defaultCard = await evaluate(page, `(() => {
+          const panel = document.querySelector('#dude-panel-needs');
+          const ol = panel.querySelector('.dude-needs-scope ol');
+          const details = panel.querySelector('details.dude-perm-details');
+          const consent = ${field('I have reviewed what will change and approve this action.')};
+          const buttons = [...panel.querySelectorAll('button:not([role="checkbox"])')]
+            .filter(node => node.getClientRects().length).map(node => node.innerText.trim());
+          return {
+            olDecimal: ol ? getComputedStyle(ol).listStyleType : null,
+            detailsOpen: Boolean(details?.open),
+            consentChecked: consent?.getAttribute('aria-checked') ?? null,
+            hasLiteralInput: Boolean(${field('Enter the exact confirmation')}),
+            hasRequiredLiteral: panel.innerText.includes('Required literal confirmation') || panel.innerText.includes(${JSON.stringify(sample.confirmation)}),
+            hasCopyButton: buttons.some(text => /copy/i.test(text)),
+            buttons,
+            hasDeferral: Boolean(panel.querySelector('section[aria-label="Deferral"]')),
+          };
+        })()`);
+        assert.deepEqual(defaultCard, {
+          olDecimal: 'decimal',
+          detailsOpen: false,
+          consentChecked: 'false',
+          hasLiteralInput: false,
+          hasRequiredLiteral: false,
+          hasCopyButton: false,
+          buttons: ['Back to Add/import', 'Inbox', 'Mark as unread', 'Previous', 'Next', 'Approve', 'Decline'],
+          hasDeferral: false,
+        }, `${label}: bound-import permission shows click-first Action summary and only Approve and Decline`);
+        await click(page, `document.querySelector('#dude-panel-needs details.dude-perm-details > summary')`);
+        assert.equal(await evaluate(page, `Boolean(document.querySelector('#dude-panel-needs details.dude-perm-details')?.open)`), true,
+          `${label}: Technical details expands`);
+        for (const part of [
+          'This session · no canonical work item',
+          sample.operation,
+          permission.request.requestRef,
+          `Revision: ${permission.request.revision}`,
+          permission.request.source.kind === 'file' ? permission.request.source.path : permission.request.source.kind,
+          `Revision: ${permission.request.source.revision}`,
+          ...sample.targets.flatMap(entry => [...entry.target.split('\n'), `Revision: ${entry.revision}`]),
+        ]) {
+          assert.equal(await evaluate(page, `document.querySelector('#dude-panel-needs details.dude-perm-details').innerText.includes(${JSON.stringify(part)})`), true,
+            `${label}: expanded Technical details shows ${JSON.stringify(part)} without truncation`);
+        }
+        await click(page, `document.querySelector('#dude-panel-needs details.dude-perm-details > summary')`);
+        assert.equal(await evaluate(page, `Boolean(document.querySelector('#dude-panel-needs details.dude-perm-details')?.open)`), false,
+          `${label}: Technical details collapses back`);
         await audit(page, output, `import-needs-you-${label}`);
 
         // Consent from the keyboard on odd runs and by pointer on even runs; the response is the same.
-        await evaluate(page, `${field('Enter the exact confirmation')}.focus()`);
-        await page.send('Input.insertText', { text: sample.confirmation });
         if (keyboard) {
-          await evaluate(page, `${field('I grant permission for this operation on these exact targets.')}.focus()`);
+          await evaluate(page, `${field('I have reviewed what will change and approve this action.')}.focus()`);
           await press(page, ' ', 'Space');
-          await evaluate(page, `${button('Send permission')}.focus()`);
+          await evaluate(page, `${button('Approve')}.focus()`);
           await press(page, 'Enter');
-          steps.push({ input: 'keyboard', target: 'confirmation, consent checkbox, Send permission', keys: ['Space', 'Enter'] });
+          steps.push({ input: 'keyboard', target: 'consent checkbox, Approve', keys: ['Space', 'Enter'] });
         } else {
-          await click(page, field('I grant permission for this operation on these exact targets.'));
-          await click(page, button('Send permission'));
-          steps.push({ input: 'pointer', target: 'consent checkbox, Send permission' });
+          await click(page, field('I have reviewed what will change and approve this action.'));
+          await click(page, button('Approve'));
+          steps.push({ input: 'pointer', target: 'consent checkbox, Approve' });
         }
         const answer = JSON.parse((await permission.result).textResultForLlm);
-        assert.deepEqual([answer.status, answer.response.action, answer.response.confirmation], ['awaiting_acknowledgment', 'consent', sample.confirmation]);
+        assert.deepEqual([answer.status, answer.response.action, answer.response.operation, answer.response.confirmation],
+          ['awaiting_acknowledgment', 'consent', sample.operation, sample.confirmation]);
         assert.deepEqual(answer.response.targets, sample.targets, `${label}: consent names the complete targets exactly`);
         await owner.acknowledgePermission(permission, 'applied');
         await until(() => evaluate(page, `document.querySelector('#dude-panel-needs [aria-label="Response status"]')?.innerText.startsWith('Permission acknowledged')`), `${label}: the permission acknowledgment`);
+        assert.equal(await evaluate(page, `document.activeElement?.getAttribute('aria-label')`), 'Response status', `${label}: focus moves to Response status`);
         await audit(page, output, `import-permission-acknowledged-${label}`);
 
         await click(page, button('Back to Add/import'));
@@ -18442,9 +18513,8 @@ test('073 Add/import: with the production provider an open import excludes every
     // Consent in Needs you and return to Add/import, as a person does.
     await click(page, `document.querySelector('[data-import-permission]')`);
     await visible(page, sample.prompt);
-    await fill(page, field('Enter the exact confirmation'), sample.confirmation);
-    await click(page, field('I grant permission for this operation on these exact targets.'));
-    await click(page, button('Send permission'));
+    await click(page, field('I have reviewed what will change and approve this action.'));
+    await click(page, button('Approve'));
     assert.equal(JSON.parse((await permission.result).textResultForLlm).status, 'awaiting_acknowledgment');
     await owner.acknowledgePermission(permission, 'applied');
     await until(() => evaluate(page, `document.querySelector('#dude-panel-needs [aria-label="Response status"]')?.innerText.startsWith('Permission acknowledged')`),
@@ -18687,5 +18757,203 @@ test('085 App theme: Review saves, restores, seals, and captures under both appe
     await board.close();
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     fs.rmSync(PREFERENCE_FILE, { force: true });
+  }
+});
+
+test('T013 review regression: startup readiness timeout shows Review not ready while a failed send still shows Annotations not sent', {
+  timeout: 150_000,
+  concurrency: false,
+}, async (context) => {
+  if (!browserReady(context)) return;
+  const output = evidence(context, 't013-review-feedback-titles');
+  const board = installEmptyBoard();
+  let browserState;
+  let fixture;
+  const runtimeErrors = [];
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-t013-review-titles-'));
+  try {
+    // Arrange: one mock whose frame genuinely never answers the bridge query on open,
+    // and one normal mock whose seal request will fail during a real send.
+    const silentFeature = createIdea(root, 712, 'review-startup-unresponsive', 'defined');
+    const silentPath = `${path.posix.dirname(silentFeature.specPath)}/design/mock.html`;
+    const silentHtml = [
+      '<!doctype html><html lang="en"><head><meta charset="utf-8">',
+      '<title>Unresponsive review fixture</title>',
+      '<script>window.addEventListener("message", (event) => { if (event.data && event.data.type === "dude-review-query") event.stopImmediatePropagation(); }, true);</script>',
+      '<style>html,body{margin:0;font:16px/1.5 system-ui;background:#fff;color:#242424}main{padding:24px}</style>',
+      '</head><body><main><h1 id="silent-heading">Silent frame</h1></main></body></html>',
+    ].join('');
+    write(root, silentPath, silentHtml);
+    write(root, silentFeature.specPath, [
+      '---',
+      'work_type: design',
+      'design_status: proposed',
+      `preview_path: ${silentPath}`,
+      '---',
+      '',
+      '# Unresponsive mock fixture',
+      '',
+    ].join('\n'));
+    const silentPreview = {
+      artifact: {
+        path: silentPath,
+        revision: hash(fs.readFileSync(path.join(root, ...silentPath.split('/')))),
+      },
+      assets: [],
+    };
+    const sendFeature = createIdea(root, 713, 'review-failed-send', 'defined');
+    const sendPath = `${path.posix.dirname(sendFeature.specPath)}/design/mock.html`;
+    const sendHtml = [
+      '<!doctype html><html lang="en"><head><meta charset="utf-8">',
+      '<meta name="viewport" content="width=device-width">',
+      '<title>Working review fixture with demand silence</title>',
+      '<script>window.__t013Silent=false;window.addEventListener("message",(event)=>{if(event.data&&event.data.type==="t013-silence-bridge"){window.__t013Silent=true;return;}if(window.__t013Silent&&event.data&&event.data.type==="dude-review-query")event.stopImmediatePropagation();},true);</script>',
+      '<style>html,body{margin:0;font:16px/1.5 system-ui;background:#fff;color:#242424}main{padding:32px;min-height:1100px;box-sizing:border-box}</style>',
+      '</head><body><main><h1 id="heading">Source-aligned design</h1><p id="target">Preserve the current user wording.</p><p id="lower">Scrolled source content</p></main></body></html>',
+    ].join('');
+    write(root, sendPath, sendHtml);
+    write(root, sendFeature.specPath, [
+      '---',
+      'work_type: design',
+      'design_status: proposed',
+      `preview_path: ${sendPath}`,
+      '---',
+      '',
+      '# Working mock fixture',
+      '',
+    ].join('\n'));
+    const sendPreview = {
+      artifact: {
+        path: sendPath,
+        revision: hash(fs.readFileSync(path.join(root, ...sendPath.split('/')))),
+      },
+      assets: [],
+    };
+    fixture = await createFixture(root);
+
+    const silentScope = { kind: 'feature', ideaPath: silentFeature.ideaPath, specPath: silentFeature.specPath };
+    const silentRequest = requestFor(fixture, 'preview', silentPreview, silentScope);
+    silentRequest.prompt = 'Unresponsive startup mock';
+    const silentPub = await publish(fixture, silentRequest);
+
+    const sendScope = { kind: 'feature', ideaPath: sendFeature.ideaPath, specPath: sendFeature.specPath };
+    const sendRequest = requestFor(fixture, 'preview', sendPreview, sendScope);
+    sendRequest.prompt = 'Genuine failed send mock';
+    const sendPub = await publish(fixture, sendRequest);
+
+    browserState = await startBrowser();
+    const { page } = browserState;
+    page.on('Runtime.exceptionThrown', (event) => runtimeErrors.push(event));
+
+    await navigate(page, fixture, 1440, 'light');
+    await clickRailTab(page, 'needs');
+
+    const feedbackText = () => evaluate(page, `document.querySelector('[data-review-workspace]:not(.hidden) [data-review-feedback]')
+      ?.innerText.replace(/\\s+/g, ' ').trim() || ''`);
+
+    // Act 1: open the unresponsive mock without ever clicking Send.
+    await click(page, `[...document.querySelectorAll('button')].find(node => node.innerText.includes(${JSON.stringify(silentRequest.prompt)}))`);
+    await visible(page, 'Open Review');
+    await click(page, button('Open Review'));
+    await visible(page, 'Comments (0)');
+
+    const startupFeedback = await until(async () => {
+      const text = await feedbackText();
+      return text.includes('The mock did not answer in time.') ? text : null;
+    }, 'startup review_frame_unresponsive feedback', 20_000);
+
+    // Assert 1: startup readiness failure is labelled 'Review not ready', not 'Annotations not sent'.
+    assert.ok(startupFeedback.includes('Review not ready'), `expected Review not ready title, got: ${startupFeedback}`);
+    assert.ok(!startupFeedback.includes('Annotations not sent'), `startup readiness error must not say Annotations not sent, got: ${startupFeedback}`);
+    assert.ok(startupFeedback.includes('The mock did not answer in time. Keep it visible on screen, then try again.'));
+    assert.equal(
+      fixture.provider.read().requests.find(({ requestHandle }) => requestHandle === silentPub.record.requestHandle).phase,
+      'pending',
+    );
+
+    // Act 2: return to Inbox, open the working mock, add an annotation, and fail a real Send on seal.
+    await click(page, button('Back'));
+    await clickRailTab(page, 'needs');
+    if (await evaluate(page, `Boolean(document.querySelector('[aria-label="Message actions"]'))`)) {
+      await click(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(node => node.innerText.trim() === 'Inbox')`);
+    }
+    await click(page, `[...document.querySelectorAll('button')].find(node => node.innerText.includes(${JSON.stringify(sendRequest.prompt)}) && node.getClientRects().length)`);
+    await visible(page, 'Open Review');
+    await click(page, button('Open Review'));
+    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
+      && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`),
+    'working Review engine ready', 30_000);
+    await click(page, `document.querySelector('[aria-label="Box (B)"]')`);
+    await openReviewDetails(page);
+    await click(page, button('Add at center'));
+    await closeReviewDetails(page);
+    await visible(page, 'Comments (1)');
+
+    const sealErrorPayload = JSON.stringify({
+      error: 'review_frame_unresponsive',
+      message: 'The mock did not answer in time. Keep it visible on screen, then try again.',
+    });
+    page.on('Fetch.requestPaused', (event) => {
+      if (new URL(event.request.url).pathname === '/api/needs-you/review/seal') {
+        void page.send('Fetch.fulfillRequest', {
+          requestId: event.requestId,
+          responseCode: 503,
+          responseHeaders: [{ name: 'content-type', value: 'application/json' }],
+          body: Buffer.from(sealErrorPayload, 'utf8').toString('base64'),
+        });
+      } else {
+        void page.send('Fetch.continueRequest', { requestId: event.requestId });
+      }
+    });
+    await page.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/needs-you/review/seal*' }] });
+    await click(page, button('Send annotations'));
+
+    const failedSendFeedback = await until(async () => {
+      const text = await feedbackText();
+      return text.includes('The mock did not answer in time.') ? text : null;
+    }, 'failed send feedback', 20_000);
+    await page.send('Fetch.disable');
+
+    // Assert 2: a genuine failed send still uses 'Annotations not sent' and retains markup.
+    assert.ok(failedSendFeedback.includes('Annotations not sent'), `expected Annotations not sent title, got: ${failedSendFeedback}`);
+    assert.ok(!failedSendFeedback.includes('Review not ready'), `failed send must not say Review not ready, got: ${failedSendFeedback}`);
+    assert.ok(failedSendFeedback.includes('The mock did not answer in time. Keep it visible on screen, then try again.'));
+    await visible(page, 'Comments (1)');
+
+    // Act 3: after the failed send, trigger an unrelated engine timeout with the exact same code and message without retrying Send.
+    await evaluate(page, `document.querySelector('[data-review-workspace]:not(.hidden) .dude-review-frame iframe')
+      .contentWindow.postMessage({ type: 't013-silence-bridge' }, '*')`);
+    await evaluate(page, `(() => {
+      const overlay = document.querySelector('[data-review-workspace]:not(.hidden) .dude-review-overlay');
+      overlay.focus();
+      overlay.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    })()`);
+
+    const postSendReadinessFeedback = await until(async () => {
+      const text = await feedbackText();
+      return text !== failedSendFeedback && text.includes('The mock did not answer in time.') ? text : null;
+    }, 'post-failed-send review_frame_unresponsive feedback', 20_000);
+
+    // Assert 3: the later no-send readiness error shows 'Review not ready', not stale 'Annotations not sent'.
+    assert.ok(postSendReadinessFeedback.includes('Review not ready'), `expected Review not ready title after failed send, got: ${postSendReadinessFeedback}`);
+    assert.ok(!postSendReadinessFeedback.includes('Annotations not sent'), `post-failed-send readiness error must not say Annotations not sent, got: ${postSendReadinessFeedback}`);
+    assert.ok(postSendReadinessFeedback.includes('The mock did not answer in time. Keep it visible on screen, then try again.'));
+    await visible(page, 'Comments (1)');
+    assert.equal(
+      fixture.provider.read().requests.find(({ requestHandle }) => requestHandle === sendPub.record.requestHandle).phase,
+      'pending',
+    );
+    assert.deepEqual(runtimeErrors, []);
+    writeEvidenceJson(output, 't013-review-feedback-titles', {
+      browser: browserState.version.Browser,
+      startupFeedback,
+      failedSendFeedback,
+      postSendReadinessFeedback,
+    });
+  } finally {
+    if (fixture) await fixture.close({ removeRoot: false });
+    if (browserState) await cleanupBrowserDriver(browserState);
+    await board.close();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });

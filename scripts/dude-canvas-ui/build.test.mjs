@@ -38,7 +38,7 @@ const EXPECTED_REVIEW_STATIC = Object.freeze([
 const PACKAGE_SECTION_START = '----- BEGIN BUNDLED PACKAGE LICENSE -----';
 const PACKAGE_SECTION_END = '----- END BUNDLED PACKAGE LICENSE -----';
 const SCOPED_DEPENDENCY_SKIP = 'requires installed scoped dependencies; run `npm ci --prefix scripts/dude-canvas-ui` (intentionally outside recursive tests)';
-const APP_GZIP_BUDGET_BYTES = 358_400;
+const APP_GZIP_BUDGET_BYTES = 368_640;
 const LEGACY_FRAMEWORK_PATTERN = /@fluentui|@griffel|\btabster\b|\bkeyborg\b/i;
 
 /** @param {string} relative */
@@ -632,7 +632,7 @@ test('build configuration has one fixed browser-ESM entry, Tailwind v4 styleshee
   const workflow = read('.github/workflows/ci.yml');
   const canvasCommands = workflow.split(/\r?\n/)
     .map((line) => line.trim())
-    .filter((line) => line.startsWith('node --test --test-reporter=tap scripts/dude-canvas-ui/'));
+    .filter((line) => line.startsWith('node --test ') && line.includes('scripts/dude-canvas-ui/'));
 
   // Act + Assert
   assert.match(build, /const ENTRY_FILE = path\.join\([^;]*'app\.jsx'\)/);
@@ -657,8 +657,8 @@ test('build configuration has one fixed browser-ESM entry, Tailwind v4 styleshee
   assert.match(build, /if \(stat\.isSymbolicLink\(\) \|\| !stat\.isDirectory\(\)\)/);
   assert.match(build, /fs\.rmSync\(ASSETS_DIRECTORY, \{ recursive: true, force: true \}\)/);
   assert.deepEqual(canvasCommands, [
-    'node --test --test-reporter=tap scripts/dude-canvas-ui/build.test.mjs scripts/dude-canvas-ui/browser.test.mjs scripts/dude-canvas-ui/t011-browser.test.mjs',
-  ], 'required canvas CI registers build, T010, and published T011 browser entries exactly once');
+    'node --test --test-reporter=tap --test-concurrency=1 scripts/dude-canvas-ui/build.test.mjs scripts/dude-canvas-ui/browser.test.mjs scripts/dude-canvas-ui/t011-browser.test.mjs',
+  ], 'required canvas CI runs the build, T010, and published T011 files once and serially per shard');
 });
 
 test('Tailwind v4 CSS import and source containment rejects escaping, unknown, and symlinked targets', async (context) => {
@@ -739,10 +739,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 123_313, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 126_300, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    '1baab62a2af5edaddbb043c6bdbf205fb614ca5553aab5d8231c45852528162f',
+    '2bf24d05a04c690006a0ebce5a870c9bc90cbf044c635a453dc078fa78234982',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);
@@ -762,10 +762,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_111_666, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_116_010, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    'fbbd793b739a7f2b0810f4c6a6d696cccc1b5d1079401b37454d0cc00cb3247e',
+    'e52dfd5249f91c8d80cffba12c1380a8638fb338058dc4306629824ad1835c35',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');
@@ -1342,8 +1342,9 @@ function assertT011ClosedForms() {
   for (const requestClass of ['onboarding', 'fact', 'preview', 'manual_observation', 'permission', 'scope_choice']) {
     assert.match(needs, new RegExp(requestClass));
   }
-  assert.match(needs, /value\.confirmation !== fields\.confirmation/);
-  assert.match(needs, /targets: fields\.targets, confirmation: value\.confirmation/);
+  assert.match(needs, /if \(!value\.assent\)/);
+  assert.match(needs, /targets: fields\.targets, confirmation: fields\.confirmation/);
+  assert.doesNotMatch(needs, /Enter the exact confirmation|Required literal confirmation/);
   assert.match(needs, /Save as work item/);
   assert.match(needs, /Defer asks Dude to wait\. It does not save anything as a work item/);
   assert.match(needs, /void data\.capture\(value\.captureText, 'capture_only', record\)/);

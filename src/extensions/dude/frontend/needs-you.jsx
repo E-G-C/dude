@@ -1,10 +1,10 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ChevronLeft, ChevronRight, Info, Mail, MailOpen, MessageSquare, Search } from 'lucide-react';
-import { parseA2uiSurface, validateA2uiSubmission } from '../lib/a2ui.mjs';
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, Info, Mail, MailOpen, MessageSquare, Search, Shield } from 'lucide-react';
+import { hasInteractiveA2uiControls, parseA2uiSurface, validateA2uiSubmission } from '../lib/a2ui.mjs';
 import { A2uiSurface, exceedsA2uiExpandedLimit } from './a2ui/surface.jsx';
 import { Button } from './components/ui/button.jsx';
 import { Checkbox } from './components/ui/checkbox.jsx';
-import { Field, FieldDescription, FieldError, FieldLabel, FieldTitle } from './components/ui/field.jsx';
+import { Field, FieldDescription, FieldError, FieldLabel } from './components/ui/field.jsx';
 import { Input } from './components/ui/input.jsx';
 import { Notice as UiNotice } from './components/ui/notice.jsx';
 import { RadioGroup, RadioGroupItem } from './components/ui/radio-group.jsx';
@@ -298,8 +298,11 @@ function hasA2uiDraft(value, record) {
   return Object.keys(value.a2uiModel).length > 0;
 }
 
+const CONSENT_ERROR = 'Review the action summary and check the approval box before continuing.';
+
 const drafted = (value, record) => Boolean(value && (
-  ['text', 'option', 'confirmation', 'captureText', 'deferText'].some(key => value[key]?.trim?.())
+  ['text', 'option', 'captureText', 'deferText'].some(key => value[key]?.trim?.())
+  || value.assent
   || hasA2uiDraft(value, record)
 ));
 
@@ -316,21 +319,24 @@ function YouSentSummary({ summary }) {
   </section>;
 }
 
-function RequestForm({ record, data, value, onChange, onReview, reviewed }) {
+function RequestForm({ record, data, value, onChange, onReview, reviewed, scopeTitle, browsingLabel }) {
   const id = useId();
   const request = record.request, fields = request.fields, cls = request.class;
   const statusFocus = useRef(null);
   const surfaceRef = useRef(null);
+  const consentRef = useRef(null);
+  const captureRef = useRef(null);
   // A bound import permission moves focus to its live outcome once consumed.
   const action = actionKind(request) !== null;
   const importBound = boundImport(record, data);
   const [error, setError] = useState('');
+  const [captureError, setCaptureError] = useState('');
   const [showA2uiValidation, setShowA2uiValidation] = useState(false);
   const attempt = data.attempts[requestKey(data.needs, record)];
   const busy = Boolean(attempt && !attempt.retryable) || record.responding || record.reviewing;
   const current = record.phase === 'pending' && data.needs?.coverage.state !== 'unavailable' && !data.issues.needs;
   const disabled = !current || busy;
-  const set = change => { setError(''); onChange({ ...value, ...change }); };
+  const set = change => { setError(''); setCaptureError(''); onChange({ ...value, ...change }); };
   const tooLong = "The response exceeds the provider's UTF-8 byte limit. Edit it before sending; your text has not been truncated.";
   const parsedA2ui = useMemo(() => {
     if (!A2UI_CLASSES.has(cls) || request.a2ui === undefined || request.a2ui === null) {
@@ -338,7 +344,7 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed }) {
     }
     try {
       const surface = parseA2uiSurface(request.a2ui, { allowPartialDegradation: true });
-      if (exceedsA2uiExpandedLimit(surface)) {
+      if (exceedsA2uiExpandedLimit(surface) || !hasInteractiveA2uiControls(surface)) {
         return { present: true, ok: false, surface: null };
       }
       return { present: true, ok: true, surface };
@@ -432,10 +438,11 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed }) {
         evidence: value.includeSource && request.source.kind === 'file'
           ? [{ path: request.source.path, revision: request.source.revision }] : [] });
     } else if (cls === 'permission') {
-      if (!value.assent || value.confirmation !== fields.confirmation) {
-        setError('Confirm the exact operation and enter the current literal confirmation. Copying the text alone is not permission.');
+      if (!value.assent) {
+        setError(CONSENT_ERROR);
+        consentRef.current?.focus();
       } else send({ class: 'permission', action: 'consent', operation: fields.operation,
-        targets: fields.targets, confirmation: value.confirmation });
+        targets: fields.targets, confirmation: fields.confirmation });
     } else if (cls === 'scope_choice') {
       if (value.clarify) {
         if (requireText(value.text)) send({ class: cls, action: 'clarify', text: value.text });
@@ -444,9 +451,12 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed }) {
       } else setError('Choose an option or ask for clarification.');
     }
   };
-  const field = (label, prop) => <Field disabled={disabled || undefined} data-disabled={disabled ? '' : undefined}>
+  const field = (label, prop, { placeholder, invalid = false, inputRef } = {}) => <Field
+    disabled={disabled || undefined} data-disabled={disabled ? '' : undefined}
+    invalid={invalid || undefined} data-invalid={invalid ? '' : undefined}>
     <FieldLabel htmlFor={`${id}-${prop}`}>{label}</FieldLabel>
-    <Textarea id={`${id}-${prop}`} className="min-w-0 w-full" value={value[prop] || ''} rows={3}
+    <Textarea ref={inputRef} id={`${id}-${prop}`} className="min-w-0 w-full" value={value[prop] || ''} rows={3}
+      placeholder={placeholder} aria-invalid={invalid ? 'true' : undefined}
       disabled={disabled} onChange={event => set({ [prop]: event.target.value })} />
   </Field>;
   // The primary response space (FR-024): the owner's own choices, or an honest
@@ -535,6 +545,16 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed }) {
       </div>
     </details>
   </>;
+  const canSecondary = current && !importBound;
+  const consentInvalid = cls === 'permission' && error === CONSENT_ERROR;
+  const closePanels = () => set({ declining: false, deferring: false, capturing: false });
+  const togglePanel = key => () => set({ declining: false, deferring: false, capturing: false, [key]: !value[key] });
+  const secondaryActions = canSecondary && <>
+    <Button disabled={disabled} aria-expanded={Boolean(value.deferring)} onClick={togglePanel('deferring')}>Defer</Button>
+    {!sourceBacked && <Button variant="ghost" disabled={disabled} aria-expanded={Boolean(value.capturing)}
+      onClick={togglePanel('capturing')}>Save as work item</Button>}
+  </>;
+  const showActions = (cls === 'permission' && current) || (cls !== 'permission' && (cls !== 'preview' || Boolean(secondaryActions)));
   return <div className="flex flex-col gap-3 min-w-0">
     {(attempt || !current || action) && <ResponseStatus record={record} attempt={attempt} focusRef={action ? statusFocus : undefined} />}
     <YouSentSummary summary={sentSummary} />
@@ -565,28 +585,69 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed }) {
         {note('What you observed', true)}
       </>}
       {cls === 'permission' && <>
-        <section className="dude-scope dude-needs-scope" aria-label="Exact operation">
-          <span className="font-semibold">{fields.operation}</span>
-          <ol>{fields.targets.map((target, index) => <li key={index}>
-            <p className="dude-code">{target.target}{'\n'}Revision: {target.revision}</p>
-          </li>)}</ol>
-          <p className="dude-prose">{fields.consequences}</p>
-          <span className="font-semibold">Owner eligibility context</span><p className="dude-prose">{fields.eligibility}</p>
+        <section className="dude-sinput dude-needs-scope dude-perm-surface" aria-label="Exact operation">
+          <div className="dude-sinput-h">
+            <h2>Action summary</h2>
+          </div>
+          <div className="dude-perm-sec">
+            <h3 className="dude-perm-sec-h">What will happen</h3>
+            <p className="dude-prose">{fields.consequences}</p>
+          </div>
+          <div className="dude-perm-sec">
+            <h3 className="dude-perm-sec-h">Items affected ({fields.targets.length})</h3>
+            <ol className="dude-perm-targets">
+              {fields.targets.map((target, index) => <li key={index}>
+                <span className="dude-code dude-perm-target-path">{target.target}</span>
+              </li>)}
+            </ol>
+          </div>
+          <div className="dude-perm-sec">
+            <h3 className="dude-perm-sec-h">Why this is ready</h3>
+            <p className="dude-prose">{fields.eligibility}</p>
+          </div>
+          <details className="dude-disclosure dude-perm-details">
+            <summary>
+              <ChevronRight aria-hidden="true" className="dude-perm-chev" />
+              Technical details
+            </summary>
+            <div className="dude-perm-details-body">
+              <dl className="dude-kv">
+                <dt>Scope</dt>
+                <dd><ScopeIdentity scope={request.scope} title={scopeTitle} browsingLabel={browsingLabel} /></dd>
+                <dt>Operation</dt>
+                <dd><code className="dude-code dude-perm-op">{fields.operation}</code></dd>
+                <dt>Request</dt>
+                <dd><span className="dude-code">{request.requestRef}{'\n'}<span className="dude-quiet">Revision: {request.revision}</span></span></dd>
+                <dt>Source</dt>
+                <dd><span className="dude-code">{request.source.kind === 'file' ? request.source.path : request.source.kind}{'\n'}<span className="dude-quiet">Revision: {request.source.revision}</span></span></dd>
+              </dl>
+              <div className="dude-perm-sec">
+                <h4 className="dude-perm-sec-h">Target revisions ({fields.targets.length})</h4>
+                <ol className="dude-perm-revs">
+                  {fields.targets.map((target, index) => <li key={index}>
+                    <div className="dude-code font-semibold">{target.target}</div>
+                    <div className="dude-code dude-quiet">Revision: {target.revision}</div>
+                  </li>)}
+                </ol>
+              </div>
+            </div>
+          </details>
         </section>
-        {current && <>
-          <Field>
-            <FieldTitle>Required literal confirmation</FieldTitle>
-            <p className="dude-code">{fields.confirmation}</p>
-          </Field>
-          <Field disabled={disabled || undefined} data-disabled={disabled ? '' : undefined}>
-            <FieldLabel htmlFor={`${id}-confirm`}>Enter the exact confirmation</FieldLabel>
-            <Textarea id={`${id}-confirm`} className="min-w-0 w-full" value={value.confirmation || ''} autoComplete="off" disabled={disabled}
-              onChange={event => set({ confirmation: event.target.value })} />
-          </Field>
-          {checkbox('assent', Boolean(value.assent), disabled, assent => set({ assent }),
-            'I grant permission for this operation on these exact targets.')}
-        </>}
-        <span className="dude-eyebrow">The operation owner revalidates safety and executes or refuses. Canvas does not execute this operation.</span>
+        <div className="flex flex-col gap-1.5 min-w-0">
+          {current && <div className="dude-perm-check" data-invalid={consentInvalid ? 'true' : undefined}>
+            <Checkbox ref={consentRef} id={`${id}-assent`} checked={Boolean(value.assent)} disabled={disabled}
+              aria-invalid={consentInvalid ? 'true' : undefined}
+              onCheckedChange={next => set({ assent: next === true })} />
+            <label htmlFor={`${id}-assent`}
+              className={cn('min-w-0 flex-1 break-words pt-0.5 font-medium', disabled ? 'cursor-default text-disabled-foreground' : 'cursor-pointer text-foreground')}>
+              I have reviewed what will change and approve this action.
+            </label>
+          </div>}
+          <p className="dude-perm-safeguard">
+            <span className="dude-perm-safeguard-ic" aria-hidden="true"><Shield /></span>
+            <span className="min-w-0 flex-1">The operation owner revalidates safety before running anything. Canvas does not execute this action directly.</span>
+          </p>
+        </div>
       </>}
       {cls === 'preview' && <>
         <span className="dude-code">{fields.artifact.path}{'\n'}Revision: {fields.artifact.revision}</span>
@@ -606,43 +667,69 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed }) {
           Approve this revision
         </Button>
       </>}
-      {error && <Notice intent="error" title="Response not sent">{error}</Notice>}
-      {cls !== 'preview' && <div className="flex flex-wrap items-center gap-2 pt-2">
-        <Button type="submit" variant="default" disabled={disabled}>
-          {cls === 'permission' ? 'Send permission' : 'Send response'}
-        </Button>
-        {cls === 'permission' && <Button disabled={disabled} onClick={() => set({ declining: !value.declining })}>Decline</Button>}
+      {current && error && <Notice intent="error" title={consentInvalid ? 'Confirmation required' : 'Response not sent'}>{error}</Notice>}
+      {showActions && <div className="flex flex-col gap-1.5 min-w-0">
+        <div className="flex flex-wrap items-center gap-2 pt-2">
+          {cls === 'permission' ? <>
+            <Button type="submit" variant="default" disabled={disabled}>
+              <Check data-icon="inline-start" aria-hidden="true" />
+              Approve
+            </Button>
+            <Button disabled={disabled} aria-expanded={Boolean(value.declining && current)}
+              onClick={togglePanel('declining')}>Decline</Button>
+          </> : cls !== 'preview' && <Button type="submit" variant="default" disabled={disabled}>Send response</Button>}
+          {secondaryActions}
+        </div>
+        {canSecondary && !sourceBacked && <span className="dude-eyebrow">Save as work item keeps this text for later. It does not answer the request or grant permission.</span>}
       </div>}
     </form>
-    {value.declining && current && <section className="flex flex-col gap-3 min-w-0" aria-label="Decline permission">
-      {field('Reason for declining', 'text')}
-      <Button className="self-start shrink-0" disabled={disabled} onClick={() => {
-        if (requireText(value.text)) send({ class: 'permission', action: 'decline', text: value.text });
-      }}>Send decline</Button>
-    </section>}
-    {current && !importBound && <>
-      <div className="flex flex-wrap items-center gap-2 pt-2">
-        <Button disabled={disabled} aria-expanded={Boolean(value.deferring)} onClick={() => set({ deferring: !value.deferring })}>Defer</Button>
-        {!sourceBacked && <Button variant="ghost" disabled={disabled} aria-expanded={Boolean(value.capturing)}
-          onClick={() => set({ capturing: !value.capturing })}>Save as work item</Button>}
+    {value.declining && current && <section className="dude-perm-panel" aria-label="Decline permission">
+      {field('Reason for declining (optional)', 'text', { placeholder: 'Optional — add context for why you declined' })}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button disabled={disabled} onClick={() => {
+          if (value.text && exceedsTextLimit(value.text, data)) { setError(tooLong); return; }
+          send({ class: 'permission', action: 'decline', text: value.text?.trim() ? value.text : 'Declined in Canvas.' });
+        }}>Confirm decline</Button>
+        <Button variant="ghost" disabled={disabled} onClick={closePanels}>Cancel</Button>
       </div>
-      {!sourceBacked && <span className="dude-eyebrow">Save as work item keeps this text for later. It does not answer the request or grant permission.</span>}
-      {value.deferring && <section className="flex flex-col gap-3 min-w-0" aria-label="Deferral">
-        <Notice title={sourceBacked ? 'Request a source-backed deferral' : 'This request is not saved'}>
-          {sourceBacked ? 'The owner must record and acknowledge the disposition in its existing source. Defer does not duplicate this work item.'
-            : 'Defer asks Dude to wait. It does not save anything as a work item or restore this request after a restart.'}
-        </Notice>
-        {field('Deferral note (optional)', 'deferText')}
-        <Button className="self-start shrink-0" disabled={disabled} onClick={() => send({ class: cls, action: 'defer',
+    </section>}
+    {canSecondary && value.deferring && <section className="dude-perm-panel" aria-label="Deferral">
+      <Notice title={sourceBacked ? 'Request a source-backed deferral' : 'This request is not saved'}>
+        {sourceBacked ? 'The owner must record and acknowledge the disposition in its existing source. Defer does not duplicate this work item.'
+          : 'Defer asks Dude to wait. It does not save anything as a work item or restore this request after a restart.'}
+      </Notice>
+      {field('Deferral note (optional)', 'deferText', { placeholder: 'Optional context on why to wait.' })}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button disabled={disabled} onClick={() => send({ class: cls, action: 'defer',
           ...(value.deferText?.trim() ? { text: value.deferText } : {}) })}>Request deferral</Button>
-      </section>}
-      {value.capturing && !sourceBacked && <section className="flex flex-col gap-3 min-w-0" aria-label="Save as work item">
-        {field('Text to save', 'captureText')}
-        <Button className="self-start shrink-0" disabled={disabled || Boolean(captureAttempt && !captureAttempt.retryable)} onClick={() => {
-          if (requireText(value.captureText)) void data.capture(value.captureText, 'capture_only', record);
+        <Button variant="ghost" disabled={disabled} onClick={closePanels}>Cancel</Button>
+      </div>
+    </section>}
+    {canSecondary && value.capturing && !sourceBacked && <section className="dude-perm-panel" aria-label="Save as work item">
+      {field('Text to save', 'captureText', {
+        placeholder: 'Describe the follow-up idea or note to save for later.',
+        invalid: Boolean(captureError),
+        inputRef: captureRef,
+      })}
+      {captureError && <Notice intent="error" title={captureError === tooLong ? 'Response not sent' : 'Text required'}>{captureError}</Notice>}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button disabled={disabled || Boolean(captureAttempt && !captureAttempt.retryable)} onClick={() => {
+          if (!value.captureText?.trim()) {
+            setCaptureError('Enter the text to save before saving a work item.');
+            captureRef.current?.focus();
+            return;
+          }
+          if (exceedsTextLimit(value.captureText, data)) {
+            setCaptureError(tooLong);
+            captureRef.current?.focus();
+            return;
+          }
+          setCaptureError('');
+          void data.capture(value.captureText, 'capture_only', record);
         }}>Save this text</Button>
-      </section>}
-    </>}
+        <Button variant="ghost" disabled={disabled} onClick={closePanels}>Cancel</Button>
+      </div>
+    </section>}
     {(captureAttempt || captured) && <ResponseStatus record={captured} attempt={captureAttempt} capture />}
   </div>;
 }
@@ -672,6 +759,7 @@ export function NeedsYou({ data, selected, onSelect, drafts, onDraft, onReview, 
     <ArrowLeft data-icon="inline-start" aria-hidden="true" />
     {returnLabel}
   </Button>;
+  const scopeOf = scope => scopeName?.(scope) || scopeLabel(scope);
   if (record) {
     const request = record.request, at = pending.indexOf(record);
     const previous = pending[at - 1], next = at < 0 ? pending[0] : pending[at + 1];
@@ -699,23 +787,24 @@ export function NeedsYou({ data, selected, onSelect, drafts, onDraft, onReview, 
       </Toolbar>
       <header className="flex flex-col gap-2 min-w-0">
         <p className="dude-meta"><span>{CLASSES[request.class]}</span><span>{request.blocking ? 'Blocking' : 'Advisory'}</span>
-          <span>From {request.owner}</span>{at < 0 && <b>{outcome(record)}</b>}</p>
+          <span>From {request.owner}</span>{request.class === 'permission' && <span>{scopeOf(request.scope)}</span>}
+          {at < 0 && <b>{outcome(record)}</b>}</p>
         <h1 className="dude-title">{request.prompt}</h1>
       </header>
-      <section className="dude-scope dude-needs-scope" aria-label="Request scope">
+      {request.class !== 'permission' && <section className="dude-needs-meta flex flex-col gap-1 min-w-0" aria-label="Request scope">
         <ScopeIdentity scope={request.scope} title={scopeTitle} browsingLabel={browsingLabel} />
         <span className="dude-code">Request: {request.requestRef} · Revision: {request.revision}{'\n'}Source: {request.source.kind === 'file'
           ? request.source.path : request.source.kind} · {request.source.revision}</span>
-      </section>
+      </section>}
       {unavailable && <Notice intent="warning" title="Current request coverage unavailable">
         {data.issues.needs || 'Canvas cannot reach your Dude session right now.'} Your input stays here.
       </Notice>}
       <RequestForm key={selected} record={record} data={data} value={drafts[selected] || {}} onChange={value => onDraft(selected, value)}
-        onReview={() => onReview(record)} reviewed={reviewedKey === selected} />
+        onReview={() => onReview(record)} reviewed={reviewedKey === selected}
+        scopeTitle={scopeTitle} browsingLabel={browsingLabel} />
     </div>;
   }
   const q = query.trim().toLocaleLowerCase();
-  const scopeOf = scope => scopeName?.(scope) || scopeLabel(scope);
   const lists = { all: pending, unread: pending.filter(isUnread), blocking: pending.filter(item => item.request.blocking),
     history: records.filter(item => item.phase !== 'pending') };
   const shown = lists[tab].filter(item => !q || [item.request.owner, item.request.prompt, CLASSES[item.request.class],

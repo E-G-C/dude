@@ -19,6 +19,7 @@ import {
   createA2uiRegistry,
   evaluateA2uiChecks,
   getPointer,
+  hasInteractiveA2uiControls,
   isSafeRegexPattern,
   parseA2uiSurface,
   parsePointer,
@@ -398,53 +399,72 @@ test('implements all 13 standard A2UI v1.0 client-side functions cleanly', () =>
   assert.equal(evaluateA2uiChecks(surface, { email: 'ok@example.com' }).valid, true);
 });
 
-test('NFA-backed isSafeRegexPattern accepts linear patterns and rejects unsupported syntax or over-budget patterns', () => {
+test('bounded linear-time Thompson NFA rejects invalid, unsupported, oversized, and over-cap patterns', () => {
   const rejected = [
     '',
+    'a\u0000b',
+    'a\u0007b',
+    'a\u007fb',
+    '\uD800',
     '(\\u{1,128})+',
     '(\\p{1,128})+',
     '(\\P{1,128})+',
     '(\\x+x)+',
     '(\\u123)+',
+    '\\cA',
+    '\\07',
+    '\\',
     '(?=a)',
     '(?!a)',
     '(?<=a)',
     '(?<!a)',
     '((?=a))+',
-    '(a+)\\1+',
     '(?<a>x)(?<a>y)',
+    '(?<1bad>x)',
+    '(unclosed',
+    'unopened)',
+    '('.repeat(9) + 'a' + ')'.repeat(9),
+    '(a+)\\1+',
+    '(?<name>a)\\k<name>',
     'a{65}',
     'a{200}',
     'a{2,1}',
     '{2}',
     '^{2}',
+    '$+',
+    '\\b+',
     'a++',
+    'a+*',
+    'a{1}{2}',
+    '*a',
     '[z-a]',
     '[',
-    '(((((((((a)))))))))',
     '(?:a{64}){10}',
     '(' + '()'.repeat(35) + 'a){64}',
     'a'.repeat(A2UI_LIMITS.maxRegexPatternLength + 1),
   ];
-  assert.equal(isSafeRegexPattern(/** @type {any} */ (null)), false);
-  assert.equal(isSafeRegexPattern(/** @type {any} */ (123)), false);
-
   const regexStart = performance.now();
   for (const pattern of rejected) {
-    assert.equal(isSafeRegexPattern(pattern), false, `expected unsupported/over-budget regex rejected: ${pattern.slice(0, 40)}`);
+    assert.equal(compileLinearRegex(pattern), null, `expected compileLinearRegex to reject: ${pattern.slice(0, 40)}`);
+    assert.equal(isSafeRegexPattern(pattern), false, `expected isSafeRegexPattern to reject: ${pattern.slice(0, 40)}`);
     assert.equal(
       resolveDynamic({ call: 'regex', args: { value: 'a'.repeat(30) + '!', pattern } }, {}),
       false,
       `regex evaluation must fail closed quickly for ${pattern.slice(0, 40)}`,
     );
   }
+  for (const nonString of [null, undefined, 123, {}]) {
+    assert.equal(compileLinearRegex(/** @type {any} */ (nonString)), null);
+    assert.equal(isSafeRegexPattern(/** @type {any} */ (nonString)), false);
+  }
   const regexElapsed = performance.now() - regexStart;
-  assert.ok(regexElapsed < 1000, `unsafe regex rejections must complete without hanging (< 1000ms, got ${regexElapsed.toFixed(2)}ms)`);
+  assert.ok(regexElapsed < 1000, `rejected regex checks must complete without hanging (< 1000ms, got ${regexElapsed.toFixed(2)}ms)`);
 
-  const safe = [
-    '^[a-z0-9]+(-[a-z0-9]+)*$',
+  const accepted = [
     '^[a-z0-9][a-z0-9._-]*$',
     '^[a-z0-9][a-z0-9-]*$',
+    '^[a-z0-9]+(-[a-z0-9]+)*$',
+    '^[a-z]+(\\.[a-z]+)*$',
     '^[a-f0-9]{64}$',
     '^(dev|staging|prod)$',
     '^(a|b)-(c|d)$',
@@ -461,9 +481,11 @@ test('NFA-backed isSafeRegexPattern accepts linear patterns and rejects unsuppor
     '[^a-z]+',
     '[a-z._-]+@[a-z.-]+\\.[a-z]{2,}$',
   ];
-  for (const pattern of safe) {
-    assert.equal(isSafeRegexPattern(pattern), true, `expected safe linear regex accepted: ${pattern}`);
+  for (const pattern of accepted) {
+    assert.equal(isSafeRegexPattern(pattern), true, `expected safe regex accepted: ${pattern}`);
+    assert.ok(compileLinearRegex(pattern) !== null, `expected compileLinearRegex to accept: ${pattern}`);
   }
+  // Slug regex with repeated separated group works cleanly via DEFAULT_FUNCTIONS.regex.
   assert.equal(
     resolveDynamic({ call: 'regex', args: { value: 'canvas-rich-new-work', pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } }, {}),
     true,
@@ -472,6 +494,9 @@ test('NFA-backed isSafeRegexPattern accepts linear patterns and rejects unsuppor
     resolveDynamic({ call: 'regex', args: { value: 'bad--slug', pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } }, {}),
     false,
   );
+  assert.equal(resolveDynamic({ call: 'regex', args: { value: 'my-feature-113', pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } }, {}), true);
+  assert.equal(resolveDynamic({ call: 'regex', args: { value: '-bad', pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } }, {}), false);
+  assert.equal(resolveDynamic({ call: 'regex', args: { value: 'a--b', pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } }, {}), false);
 
   // Oversized input rejected even for safe pattern.
   assert.equal(
@@ -479,12 +504,22 @@ test('NFA-backed isSafeRegexPattern accepts linear patterns and rejects unsuppor
     false,
   );
 
-  // Surface admission rejects unsupported syntax and over-budget patterns inside checks with unsafe_regex.
-  for (const badPattern of ['(?=a)', '(a+)\\1+', 'a{65}', '(?:a{64}){10}']) {
+  // Surface admission rejects invalid, unsupported, oversized, and over-cap literal regexes
+  // (including inside nested boolean combinators) with A2uiError('unsafe_regex').
+  for (const badPattern of [
+    '',
+    'a{65}',
+    '(?:a{64}){10}',
+    '(?=a)',
+    '(a+)\\1+',
+    '[z-a]',
+    'a\u0000b',
+    'a'.repeat(A2UI_LIMITS.maxRegexPatternLength + 1),
+  ]) {
     assert.throws(
       () => parseA2uiSurface({
         version: '1.0',
-        surfaceId: 's-unsafe-regex',
+        surfaceId: 's-bad-regex',
         components: [
           { id: 'root', component: 'Column', children: ['tf'] },
           {
@@ -497,16 +532,44 @@ test('NFA-backed isSafeRegexPattern accepts linear patterns and rejects unsuppor
         ],
       }),
       (err) => err instanceof A2uiError && err.code === 'unsafe_regex',
-      `expected unsafe_regex for ${badPattern}`,
+      `expected unsafe_regex on surface admission for ${badPattern.slice(0, 40)}`,
     );
   }
+  assert.throws(
+    () => parseA2uiSurface({
+      version: '1.0',
+      surfaceId: 's-bad-nested-regex',
+      components: [
+        { id: 'root', component: 'Column', children: ['tf'] },
+        {
+          id: 'tf',
+          component: 'TextField',
+          label: 'Tag',
+          value: { path: '/tag' },
+          checks: [{
+            condition: {
+              call: 'and',
+              args: {
+                values: [
+                  { call: 'required', args: { value: { path: '/tag' } } },
+                  { call: 'regex', args: { value: { path: '/tag' }, pattern: '(?:a{64}){10}' } },
+                ],
+              },
+            },
+            message: 'Bad nested',
+          }],
+        },
+      ],
+    }),
+    (err) => err instanceof A2uiError && err.code === 'unsafe_regex',
+  );
 });
 
 test('compileLinearRegex matches RegExp.test parity across form regexes and executes adversarial inputs in linear time', () => {
   /** @type {Array<[string, string[]]>} */
   const parityCases = [
-    ['^[a-z0-9]+(-[a-z0-9]+)*$', ['', 'a', 'a-1-b', 'canvas-rich-new-work', '-a', 'a-', 'a--b', 'A1', 'abc_1']],
     ['^[a-z0-9][a-z0-9-]*$', ['', 'a', 'a-1-b', '-a', 'A1', 'abc_1', '0-9']],
+    ['^[a-z0-9]+(-[a-z0-9]+)*$', ['', 'a', 'a-1-b', 'canvas-rich-new-work', 'my-feature-113', '-a', 'a-', 'a--b', 'A1', 'abc_1']],
     ['^[A-Z]{2,4}-\\d{1,6}$', ['AB-1', 'ABCD-123456', 'A-1', 'ABCDE-1', 'AB-1234567', 'ab-1', 'AB-']],
     ['^\\d+(?:\\.\\d+)?$', ['0', '42', '3.14159', '.5', '5.', '1.2.3', '', 'a1']],
     ['^(dev|staging|prod)$', ['dev', 'staging', 'prod', 'dev2', 'preprod', '']],
@@ -543,6 +606,7 @@ test('compileLinearRegex matches RegExp.test parity across form regexes and exec
   for (const [pattern, inputs] of parityCases) {
     const linear = compileLinearRegex(pattern);
     assert.ok(linear !== null, `expected compileLinearRegex to compile: ${pattern}`);
+    assert.equal(isSafeRegexPattern(pattern), true, `expected isSafeRegexPattern parity for: ${pattern}`);
     const native = new RegExp(pattern);
     for (const sample of inputs) {
       assert.equal(
@@ -550,17 +614,16 @@ test('compileLinearRegex matches RegExp.test parity across form regexes and exec
         native.test(sample),
         `parity mismatch for /${pattern}/ on ${JSON.stringify(sample)}`,
       );
-      if (isSafeRegexPattern(pattern)) {
-        assert.equal(
-          resolveDynamic({ call: 'regex', args: { value: sample, pattern } }, {}),
-          native.test(sample),
-          `DEFAULT_FUNCTIONS.regex parity mismatch for /${pattern}/ on ${JSON.stringify(sample)}`,
-        );
-      }
+      assert.equal(
+        resolveDynamic({ call: 'regex', args: { value: sample, pattern } }, {}),
+        native.test(sample),
+        `DEFAULT_FUNCTIONS.regex parity mismatch for /${pattern}/ on ${JSON.stringify(sample)}`,
+      );
     }
   }
 
-  // Budget enforcement: > 512 NFA states, > 2048 compile steps, or > 64 quantifier bound fail closed with null.
+  // Budget enforcement: empty pattern, > 512 NFA states, > 2048 compile steps, or > 64 quantifier bound fail closed with null.
+  assert.equal(compileLinearRegex(''), null);
   assert.equal(compileLinearRegex('(?:a{64}){10}'), null);
   assert.equal(compileLinearRegex('(' + '()'.repeat(35) + 'a){64}'), null);
   assert.equal(compileLinearRegex('a{65}'), null);
@@ -594,9 +657,13 @@ test('compileLinearRegex matches RegExp.test parity across form regexes and exec
   assert.equal(anchoredRepeat('ab'), true);
   assert.equal(anchoredRepeat('ba'), false);
 
-  // Adversarial worst-case inputs execute in strictly linear time (< 500ms budget for shared CI VMs; zero backtracking).
+  // Adversarial worst-case ReDoS inputs execute in strictly linear time (< 500ms budget for shared CI VMs; zero backtracking)
+  // through both compileLinearRegex and DEFAULT_FUNCTIONS.regex.
   const adversarial = [
     '(a+)+b',
+    '(.*a){20}z',
+    '([a-z]+)*b',
+    '((a|a))+b',
     '(a|aa)+b',
     '(?:a*)*b',
     '(?:)*b',
@@ -606,16 +673,20 @@ test('compileLinearRegex matches RegExp.test parity across form regexes and exec
     '.*b.*b.*b.*b.*b.*c',
     'a+aa+aa+aa+aa+aa+b',
     'a+(b?a+)(b?a+)(b?a+)(b?a+)(b?a+)c',
+    '([^](a+)+])',
     '[a-z._-]+@[a-z.-]+\\.[a-z]{2,}$',
   ];
   const worstInput = 'a'.repeat(A2UI_LIMITS.maxRegexInputLength) + '!';
+  const boundedWorstInput = 'a'.repeat(A2UI_LIMITS.maxRegexInputLength - 1) + '!';
   for (const pattern of adversarial) {
     const matcher = compileLinearRegex(pattern);
     assert.ok(matcher !== null, `expected NFA to compile adversarial pattern: ${pattern.slice(0, 40)}`);
     const t0 = performance.now();
     const matched = matcher(worstInput);
+    const fnMatched = resolveDynamic({ call: 'regex', args: { value: boundedWorstInput, pattern } }, {});
     const elapsed = performance.now() - t0;
     assert.equal(matched, false, `expected adversarial non-match for ${pattern.slice(0, 40)}`);
+    assert.equal(fnMatched, false, `expected DEFAULT_FUNCTIONS.regex non-match for ${pattern.slice(0, 40)}`);
     assert.ok(
       elapsed < 500,
       `expected < 500ms linear-time execution for ${pattern.slice(0, 40)}, got ${elapsed.toFixed(2)}ms`,
@@ -1216,4 +1287,170 @@ test('supports surface-agnostic custom internal registry extensions including cu
     [{ label: 'Confidence', value: '4 / 5' }],
   );
   assert.match(renderA2uiTextFallback(surface, customRegistry), /Rate confidence/);
+});
+
+test('rejects missing or empty children on Column, Row, and List and rejects unreachable orphan components', () => {
+  for (const container of ['Column', 'Row', 'List']) {
+    for (const rawNode of [
+      { id: 'root', component: container },
+      { id: 'root', component: container, children: [] },
+      { id: 'root', component: container, children: { explicitList: [] } },
+    ]) {
+      assert.throws(
+        () => parseA2uiSurface({ version: '1.0', surfaceId: `s-empty-${container}`, components: [rawNode] }),
+        (err) => err instanceof A2uiError && err.code === 'invalid_component',
+        `${container} must reject missing/empty children`,
+      );
+    }
+  }
+
+  // Exact stripped incident payload (`root: Column` without `children` + `cp-baseline: ChoicePicker`).
+  assert.throws(
+    () => parseA2uiSurface({
+      version: '1.0',
+      surfaceId: 's-stripped-incident',
+      components: [
+        { id: 'root', component: 'Column' },
+        { id: 'cp-baseline', component: 'ChoicePicker' },
+      ],
+    }),
+    (err) => err instanceof A2uiError && err.code === 'invalid_component',
+  );
+
+  // Valid non-empty Column plus an unrelated orphan component is rejected.
+  assert.throws(
+    () => parseA2uiSurface({
+      version: '1.0',
+      surfaceId: 's-orphan',
+      components: [
+        { id: 'root', component: 'Column', children: ['tx'] },
+        { id: 'tx', component: 'Text', text: 'Visible' },
+        { id: 'stray', component: 'Text', text: 'Unreachable orphan' },
+      ],
+    }),
+    (err) => err instanceof A2uiError && err.code === 'invalid_component',
+  );
+});
+
+test('prunes descendants of degraded nodes without false orphan errors and re-parses idempotently (FR-006)', () => {
+  const raw = {
+    version: '1.0',
+    surfaceId: 's-degrade-prune',
+    dataModel: { pick: '' },
+    components: [
+      { id: 'root', component: 'Column', children: ['ext-btn', 'mystery', 'mystery-tabs', 'shared-lbl', 'cp'] },
+      {
+        id: 'ext-btn',
+        component: 'Button',
+        child: 'lbl',
+        action: { functionCall: { call: 'openUrl', args: { url: 'https://example.invalid' } } },
+      },
+      { id: 'lbl', component: 'Row', children: ['lbl-ic', 'lbl-tx'] },
+      { id: 'lbl-ic', component: 'Icon', name: 'link' },
+      { id: 'lbl-tx', component: 'Text', text: 'External docs' },
+      { id: 'mystery', component: 'FutureContainer', children: ['sub', 'shared-lbl'] },
+      { id: 'sub', component: 'Text', text: 'Pruned child' },
+      {
+        id: 'mystery-tabs',
+        component: 'FutureTabs',
+        tabItems: [{ title: 'Hidden', child: 'hidden-modal' }],
+      },
+      { id: 'hidden-modal', component: 'Modal', entryPointChild: 'hm-trig', contentChild: 'hm-body' },
+      { id: 'hm-trig', component: 'Text', text: 'Trigger' },
+      { id: 'hm-body', component: 'Text', text: 'Body' },
+      { id: 'shared-lbl', component: 'Text', text: 'Still reachable from root' },
+      {
+        id: 'cp',
+        component: 'ChoicePicker',
+        variant: 'radio',
+        label: 'Continue?',
+        value: { path: '/pick' },
+        options: [{ value: 'yes', label: 'Yes' }],
+      },
+    ],
+  };
+
+  const surface = parseA2uiSurface(raw);
+  assert.deepEqual(
+    surface.degradedNodes.map((n) => [n.id, n.component, n.excluded]),
+    [
+      ['ext-btn', 'Button:openUrl', true],
+      ['mystery', 'FutureContainer', false],
+      ['mystery-tabs', 'FutureTabs', false],
+    ],
+  );
+  // Pruned descendants are omitted from componentsById, while shared live sibling remains.
+  for (const prunedId of ['lbl', 'lbl-ic', 'lbl-tx', 'sub', 'hidden-modal', 'hm-trig', 'hm-body']) {
+    assert.equal(Object.hasOwn(surface.componentsById, prunedId), false, `${prunedId} should be pruned`);
+  }
+  assert.equal(Object.hasOwn(surface.componentsById, 'shared-lbl'), true);
+
+  // Idempotent re-parse over JSON serialization boundary passes cleanly.
+  assert.deepEqual(parseA2uiSurface(JSON.parse(JSON.stringify(surface))), surface);
+
+  // An unrelated orphan alongside a degraded parent is still rejected.
+  assert.throws(
+    () => parseA2uiSurface({
+      ...raw,
+      components: [...raw.components, { id: 'true-orphan', component: 'Text', text: 'Unreferenced' }],
+    }),
+    (err) => err instanceof A2uiError && err.code === 'invalid_component',
+  );
+});
+
+test('hasInteractiveA2uiControls distinguishes interactive/submit surfaces from display-only and all-degraded surfaces', () => {
+  const interactive = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-interactive',
+    components: [
+      { id: 'root', component: 'Column', children: ['tf'] },
+      { id: 'tf', component: 'TextField', label: 'Handle', value: { path: '/handle' } },
+    ],
+  });
+  assert.equal(hasInteractiveA2uiControls(interactive), true);
+
+  const submitButtonOnly = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-submit-only',
+    components: [
+      { id: 'root', component: 'Column', children: ['msg', 'go'] },
+      { id: 'msg', component: 'Text', text: 'Confirm release?' },
+      { id: 'go', component: 'Button', label: 'Confirm', action: { event: { name: 'confirm' } } },
+    ],
+  });
+  assert.equal(hasInteractiveA2uiControls(submitButtonOnly), true);
+  assert.equal(validateA2uiSubmission(submitButtonOnly, {}).ok, true);
+
+  // parseA2uiSurface stays surface-agnostic: display-only and all-degraded surfaces still parse.
+  const displayOnly = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-display-only',
+    components: [
+      { id: 'root', component: 'Column', children: ['tx'] },
+      { id: 'tx', component: 'Text', text: 'Informational only.' },
+    ],
+  });
+  assert.equal(hasInteractiveA2uiControls(displayOnly), false);
+  assert.equal(validateA2uiSubmission(displayOnly, {}).ok, false);
+  assert.equal(validateA2uiSubmission(displayOnly, {}, 'Noted').ok, true);
+
+  const allDegraded = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-all-degraded',
+    components: [
+      { id: 'root', component: 'Column', children: ['img'] },
+      { id: 'img', component: 'Image', alt: 'External image', url: 'https://example.invalid/x.png' },
+    ],
+  });
+  assert.equal(hasInteractiveA2uiControls(allDegraded), false);
+
+  const unboundControl = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-unbound',
+    components: [
+      { id: 'root', component: 'Column', children: ['cp'] },
+      { id: 'cp', component: 'ChoicePicker', label: 'Unbound', options: [{ value: 'a', label: 'A' }] },
+    ],
+  });
+  assert.equal(hasInteractiveA2uiControls(unboundControl), false);
 });
