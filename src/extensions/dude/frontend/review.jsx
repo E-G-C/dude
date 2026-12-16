@@ -27,6 +27,8 @@ export function loadReviewEngine() {
   return import(entry);
 }
 
+const READINESS_ERRORS = new Set(['review_frame_unresponsive', 'review_not_ready', 'review_view_unsettled']);
+
 const TOOLS = [
   ['select', 'Select', MousePointer2, 'V'], ['comment', 'Comment', MessageSquare, 'C'],
   ['box', 'Box', Square, 'B'], ['circle', 'Circle', Circle, 'O'],
@@ -235,6 +237,13 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
   const attempt = data.attempts[entry.key];
   const actionError = messageError ? currentMessage : submission?.phase === 'failed' && !annotationBlocked
     ? { message: attempt?.message || submission.message } : null;
+  const submissionError = submission?.phase === 'failed' && (
+    !messageError || (
+      Boolean(message?.duringSend)
+      && currentMessage.code === (submission.code ?? 'review_unavailable')
+      && currentMessage.message === submission.message
+    )
+  );
   // Local delivery is a past fact; the current receipt still owns its outcome.
   const receiptOutcome = record?.receipt?.acknowledgment?.outcome;
   const sentStale = state?.stale || record?.phase === 'source_changed' || record?.receipt?.freshness === 'stale';
@@ -267,7 +276,9 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
     text: 'This request is no longer waiting. Your markup is retained; return to the owner context.', error: true,
   } : actionError && actionError.code !== 'review_outside_viewport' ? {
     title: actionError.code === 'review_drawing_outside' ? 'Drawing needs more room'
-      : submission?.phase === 'failed' && !submission.code ? 'Delivery not confirmed' : 'Annotations not sent',
+      : submissionError
+        ? (!submission.code ? 'Delivery not confirmed' : 'Annotations not sent')
+        : READINESS_ERRORS.has(actionError.code) ? 'Review not ready' : 'Review needs attention',
     text: actionError.message, error: true,
   } : annotationBlocked && blockers.length ? {
     title: 'Send blocked',
@@ -304,7 +315,7 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
         callbacks.current.onReviewed(entry.key, Boolean(value.ready && !value.stale && value.editable));
       },
       onMessage: value => {
-        setMessage(value);
+        setMessage(value?.error ? { ...value, duringSend: sending.current } : value);
         // The engine has already selected the annotation it names, so opening
         // this list is the whole answer for both codes. Only the gesture that
         // asked for a comment claims the comment field.
@@ -552,6 +563,7 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
   const send = async () => {
     if (sending.current || busy || !state.capture?.available || !state.annotations.length) return;
     sending.current = true;
+    setMessage(null);
     setSubmission({ phase: 'capturing' });
     try {
       // seal returns the exact adapter-validated response; never manufacture

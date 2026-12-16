@@ -3406,6 +3406,53 @@ test('T013 Review readiness: initialize retries genuine and changing-view refusa
         );
       });
 
+test('T013 Review readiness: offline canonical mock with meta Content-Security-Policy becomes ready without timing out', {
+        timeout: 120_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const profileOwnership = trackT010ReviewProfiles();
+        context.after(() => profileOwnership.finish(
+          'T013 meta-CSP readiness coverage leaves no exact Review profile created by this test process',
+        ));
+        const offlineMetaCspHtml = [
+          '<!doctype html><html lang="en"><head><meta charset="utf-8">',
+          '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data:; connect-src \'none\'; form-action \'none\'; base-uri \'none\'">',
+          '<style>html,body{margin:0;background:#fff;color:#111;font:16px/1.4 system-ui,sans-serif}main{padding:24px}</style>',
+          '</head><body><main><h1 id="offline-title">Offline canonical mock</h1><p id="inline-status">pending</p></main>',
+          '<script>document.getElementById("inline-status").textContent = "inline-ok";</script>',
+          '</body></html>',
+        ].join('\n');
+        let harness;
+        try {
+          harness = await createT010ReviewHarness(context, {
+            number: '768',
+            slug: 'readiness-offline-meta-csp',
+            html: offlineMetaCspHtml,
+            assets: {},
+            width: 480,
+            height: 360,
+            profileOwnership,
+          });
+          const state = await evaluate(harness.page, 'window.__review.getState()');
+          assert.equal(state.ready, true, 'offline mock with strict meta CSP reaches ready without timing out');
+          assert.equal(state.error, null);
+          assert.deepEqual(await evaluate(harness.page, 'window.__reviewMessages'), []);
+          const source = await attachT010SourceFrame(harness);
+          assert.equal(
+            await source.evaluate('document.getElementById("inline-status").textContent'),
+            'inline-ok',
+            'the mock inline script still runs under its meta CSP',
+          );
+          await harness.command({ type: 'element', selector: '#offline-title' });
+          await harness.command({ type: 'addComment' });
+          const sealed = await harness.command({ type: 'seal' }, 45_000);
+          assert.equal(sealed.status, 'sealed', 'fresh-viewport capture succeeds without CSP resource failure');
+        } finally {
+          if (harness) await harness.close();
+        }
+      });
+
 test('T013 capture readiness: a fresh capture refused by a running animation says so', {
         timeout: 120_000,
         concurrency: false,
@@ -3640,7 +3687,7 @@ test('T012 anchoring regression: nested-scroll Open comment clips then recovers 
         )));
         assert.equal(
           productAppSha256,
-          '409df951227c53a997c6fb9920bb39dcd43f394c543d2522a0ffd11aa05188fd',
+          'a0a5493d2ab627a1124db53031cb838a597be4a03ed5b48de695eaafa12b7271',
           'the exact-source regression executes the current published product UI',
         );
         const exactHarnessOptions = {
