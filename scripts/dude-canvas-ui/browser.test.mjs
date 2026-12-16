@@ -3687,7 +3687,7 @@ test('T012 anchoring regression: nested-scroll Open comment clips then recovers 
         )));
         assert.equal(
           productAppSha256,
-          '51cde0ab2923a150e9c892f123ce38cb81b4bc8d9cd3e250a50d41903f1c54a3',
+          '03d3708fd7f7b123fac9512e1e8062fc8c62590f273219e37b1eda128d689d5d',
           'the exact-source regression executes the current published product UI',
         );
         const exactHarnessOptions = {
@@ -28243,10 +28243,11 @@ test('089 Redesign: email-client Inbox (unread/read, filters, Mark as unread, Ma
     return controller;
   };
   // Publish all 6 request classes.
+  const factPrompt = 'Clarify API pagination default before finalizing the v2 cursor contract: confirm whether unauthenticated list endpoints should default to 50 items per page, enforce a 200-item ceiling, and preserve backward-compatible links in /api/v2/workspaces/collections/items/pagination-cursor-default-configuration-and-compat-headers';
   publish({
     owner: 'dude-spec-lead', requestRef: 't089-fact', scope: { kind: 'session' },
     source: { kind: 'session', revision: 'r1' }, revision: 'r1', class: 'fact',
-    prompt: 'Clarify API pagination default', whyHuman: 'Spec ambiguity', unblocks: 'Finalize spec',
+    prompt: factPrompt, whyHuman: 'Spec ambiguity', unblocks: 'Finalize spec',
     blocking: true, fields: { input: { kind: 'text' } },
   });
   publish({
@@ -28315,6 +28316,51 @@ test('089 Redesign: email-client Inbox (unread/read, filters, Mark as unread, Ma
     // Open text-fact request -> reserved Response space + Save as work item disclaimer + Defer notice + Mark as unread round-trip.
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes('Clarify API pagination default'))`);
     await until(() => evaluate(page, `document.querySelector('#dude-panel-needs')?.innerText.includes('No fixed choices were supplied with this request. Write your answer below.')`), 'reserved Response space shown');
+    const detailHeadingStyle = await evaluate(page, `(() => {
+      const h1 = document.querySelector('#dude-panel-needs h1.dude-title.dude-request-title');
+      const body = document.querySelector('#dude-panel-needs p.dude-request-body');
+      if (!h1 || !body) return null;
+      const hs = getComputedStyle(h1);
+      const bs = getComputedStyle(body);
+      return {
+        titleLength: [...(h1.textContent?.trim() || '')].length,
+        titleEndsWithEllipsis: (h1.textContent?.trim() || '').endsWith('…'),
+        fontSize: hs.fontSize,
+        lineHeight: hs.lineHeight,
+        fontWeight: hs.fontWeight,
+        noHorizontalOverflow: h1.scrollWidth === h1.clientWidth,
+        bodyText: body.textContent,
+        bodyFontSize: bs.fontSize,
+        bodyWrapsMultipleLines: body.getBoundingClientRect().height > parseFloat(bs.lineHeight),
+        bodyNoHorizontalOverflow: body.scrollWidth === body.clientWidth,
+      };
+    })()`);
+    assert.ok(detailHeadingStyle && detailHeadingStyle.titleLength <= 60, 'legacy >60-char prompt derives <= 60-char detail heading');
+    assert.deepEqual(
+      {
+        titleEndsWithEllipsis: detailHeadingStyle.titleEndsWithEllipsis,
+        fontSize: detailHeadingStyle.fontSize,
+        lineHeight: detailHeadingStyle.lineHeight,
+        fontWeight: detailHeadingStyle.fontWeight,
+        noHorizontalOverflow: detailHeadingStyle.noHorizontalOverflow,
+        bodyText: detailHeadingStyle.bodyText,
+        bodyFontSize: detailHeadingStyle.bodyFontSize,
+        bodyWrapsMultipleLines: detailHeadingStyle.bodyWrapsMultipleLines,
+        bodyNoHorizontalOverflow: detailHeadingStyle.bodyNoHorizontalOverflow,
+      },
+      {
+        titleEndsWithEllipsis: true,
+        fontSize: '16px',
+        lineHeight: '22px',
+        fontWeight: '400',
+        noHorizontalOverflow: true,
+        bodyText: factPrompt,
+        bodyFontSize: '14px',
+        bodyWrapsMultipleLines: true,
+        bodyNoHorizontalOverflow: true,
+      },
+      'Inbox open-request detail renders bounded 16px/22px/400 heading and full 14px wrapping body without horizontal overflow',
+    );
     const factDetail = await evaluate(page, `document.querySelector('#dude-panel-needs').innerText`);
     assert.match(factDetail, /Save as work item keeps this text for later\. It does not answer the request or grant permission\./);
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button')].find(b => b.textContent.trim() === 'Defer')`);
@@ -28376,6 +28422,13 @@ test('089 Redesign: email-client Inbox (unread/read, filters, Mark as unread, Ma
     await until(() => evaluate(page, `document.querySelectorAll('[data-catalog="skills"] [data-catalog-item]').length === 1`), 'skills search filters by description');
     await clickSettingsControl(page, `document.querySelector('[data-catalog="skills"] [data-catalog-item]')`);
     await until(() => evaluate(page, `document.querySelector('[data-catalog="skills"]')?.innerText.includes('quartz-skill-body')`), 'skill detail renders SKILL.md document');
+    const skillTitleStyle = await evaluate(page, `(() => {
+      const heading = document.querySelector('[data-catalog="skills"] h2.dude-title');
+      if (!heading) return null;
+      const s = getComputedStyle(heading);
+      return { fontSize: s.fontSize, lineHeight: s.lineHeight, fontWeight: s.fontWeight };
+    })()`);
+    assert.deepEqual(skillTitleStyle, { fontSize: '16px', lineHeight: '22px', fontWeight: '600' }, 'catalog h2.dude-title keeps intentional 16px / 22px / semibold 600 override');
 
     // Memory body search + Save memory update confirm dialog.
     await clickRailTab(page, 'memory');
@@ -29338,10 +29391,11 @@ test('098 T002: A2UI Inbox SDK (15 controls, live validation, per-node degradati
     await openInboxItem('Fallback text request');
     const fbText = await evaluate(page, `({
       hasFallback: Boolean(document.querySelector('[data-a2ui-fallback="true"]')),
-      noteOpen: Boolean(document.querySelector('details.dude-disclosure')?.open),
+      noteCount: document.querySelectorAll('#dude-panel-needs form details.dude-disclosure').length,
+      noteOpen: Boolean(document.querySelector('#dude-panel-needs form details.dude-disclosure')?.open),
     })`);
-    assert.deepEqual(fbText, { hasFallback: true, noteOpen: true }, 'malformed A2UI text auto-opens note box');
-    await evaluate(page, `document.querySelector('details.dude-disclosure textarea').focus()`);
+    assert.deepEqual(fbText, { hasFallback: true, noteCount: 1, noteOpen: true }, 'malformed A2UI text auto-opens note box');
+    await evaluate(page, `document.querySelector('#dude-panel-needs form details.dude-disclosure textarea').focus()`);
     await page.send('Input.insertText', { text: 'Plain fallback answer' });
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response')`);
     const fbTextResult = JSON.parse((await toolPromises.get('t098-malformed-text')).textResultForLlm);
@@ -31327,6 +31381,548 @@ test('113 T001: Click-first native Inbox permission form (Action summary, collap
       action: 'decline',
       text: verbatimDecline,
     }, 'FR-005/D3: typed Decline preserves leading, trailing, and newline whitespace verbatim');
+  } finally {
+    storeAppThemeChoice(null);
+    for (const c of controllers) c.abort();
+    await Promise.allSettled([...toolPromises.values()]);
+    if (driver) await cleanupBrowserDriver(driver);
+    if (instance) await closeInstance(id);
+    provider.dispose();
+    await closeBd();
+    fixture.cleanup();
+  }
+});
+
+test('114 T002: Canvas Inbox request titles and bodies (explicit title/body, identical dedup, legacy >60 fallback, body-only search, History, aria labels, Why disclosure, and Review header/Source body)', {
+  timeout: 300_000,
+  concurrency: false,
+}, async context => {
+  if (!t010BrowserReady(context)) return;
+  storeAppThemeChoice(null);
+  const screenshotDir = process.env.DUDE_114_SCREENSHOT_DIR || '';
+  const { createNeedsYou, createReview, openInstance, closeInstance } = await load089Modules();
+  const fixture = create089WorkspaceFixture();
+  const closeBd = trackedBoardFixture(fixture.root);
+  const adapter = createReview({ root: fixture.root });
+  const sends = [];
+  const session = {
+    sessionId: `t114-titles-${randomUUID()}`,
+    send: async input => { sends.push(input); return `msg-${sends.length}`; },
+    rpc: { queue: { pendingItems: async () => ({ items: [], steeringMessages: [], inFlightSteeringCount: 0 }) } },
+  };
+  const provider = createNeedsYou({ root: fixture.root, reviewAdapter: adapter });
+  provider.bindSession(/** @type {any} */ (session));
+  provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+  const controllers = [];
+  /** @type {Map<string, Promise<any>>} */
+  const toolPromises = new Map();
+  const publish = request => {
+    const controller = new AbortController();
+    controllers.push(controller);
+    const promise = provider.tool.handler({ op: 'request', request }, {
+      sessionId: session.sessionId, toolName: 'dude_needs_you', toolCallId: `t114-req-${randomUUID()}`, signal: controller.signal,
+    });
+    toolPromises.set(request.requestRef, promise);
+    return controller;
+  };
+
+  const explicitTitle = 'Choose retry backoff strategy for checkout';
+  const explicitBody = 'Decide whether transient payment gateway timeouts should use exponential jitter or a fixed 5-second delay.\nInclude body-only keyword: QUARTZ_BACKOFF_TOKEN.';
+  const dedupTitle = 'Confirm exact release channel';
+  const legacyLongPrompt = 'Legacy prompt-only request without an explicit title field that exceeds sixty Unicode characters so Canvas derives a bounded label while preserving every detail including LEGACY_TAIL_MARKER.';
+  const previewTitle = 'Review Inbox request title mockup';
+  const previewBody = 'Inspect the revised Canvas Inbox request title and body hierarchy across Clearline, Dude, and Strata before approving.\nVerify REVIEW_BODY_SENTINEL stays accessible in Source.';
+  const historyTitle = 'Settled database pool size choice';
+  const historyBody = 'Historical request body confirming pool size 16 for staging workers with HISTORY_BODY_SENTINEL.';
+
+  // 1. Explicit title + multi-line body.
+  publish({
+    owner: 'dude-architect',
+    requestRef: 't114-explicit',
+    scope: { kind: 'session' },
+    source: { kind: 'session', revision: 'r114-1' },
+    revision: 'r114-1',
+    class: 'scope_choice',
+    title: explicitTitle,
+    prompt: explicitBody,
+    whyHuman: 'Retry behavior affects duplicate-charge risk.',
+    unblocks: 'Finalize checkout retry implementation',
+    blocking: true,
+    fields: {
+      options: [
+        { id: 'exp', label: 'Exponential jitter', consequence: 'Spreads retries under load.' },
+        { id: 'fixed', label: 'Fixed 5s delay', consequence: 'Predictable retry timing.' },
+      ],
+    },
+  });
+
+  // 2. Identical title and prompt (dedup omits .dude-request-body).
+  publish({
+    owner: 'dude-release',
+    requestRef: 't114-dedup',
+    scope: { kind: 'session' },
+    source: { kind: 'session', revision: 'r114-2' },
+    revision: 'r114-2',
+    class: 'fact',
+    title: dedupTitle,
+    prompt: `  ${dedupTitle}  `,
+    whyHuman: 'Release channel choice is human-owned.',
+    unblocks: 'Tag release build',
+    blocking: false,
+    fields: { input: { kind: 'text' } },
+  });
+
+  // 3. Legacy >60-char prompt-only request (no title).
+  publish({
+    owner: 'dude-legacy',
+    requestRef: 't114-legacy',
+    scope: { kind: 'session' },
+    source: { kind: 'session', revision: 'r114-3' },
+    revision: 'r114-3',
+    class: 'fact',
+    prompt: legacyLongPrompt,
+    whyHuman: 'Legacy caller omitted title.',
+    unblocks: 'Compatibility verification',
+    blocking: false,
+    fields: { input: { kind: 'text' } },
+  });
+
+  // 4. Preview request with explicit title + longer body for Review header & Source parity.
+  publish({
+    owner: 'dude-designer',
+    requestRef: 't114-preview',
+    scope: { kind: 'feature', ideaPath: '.dude/ideas/011-beta-checkout.md', specPath: '.dude/specs/011-beta-checkout/spec.md' },
+    source: { kind: 'file', path: '.dude/ideas/011-beta-checkout.md', revision: fixture.idea011Revision },
+    revision: 'r114-4',
+    class: 'preview',
+    title: previewTitle,
+    prompt: previewBody,
+    whyHuman: 'Visual sign-off required.',
+    unblocks: 'Phase 3 implementation',
+    blocking: true,
+    fields: {
+      artifact: { path: fixture.mockPath, revision: fixture.mockRevision },
+      assets: [],
+    },
+  });
+
+  // 5. History item (cancelled) with explicit title + body.
+  const histCtrl = publish({
+    owner: 'dude-ops',
+    requestRef: 't114-history',
+    scope: { kind: 'session' },
+    source: { kind: 'session', revision: 'r114-5' },
+    revision: 'r114-5',
+    class: 'fact',
+    title: historyTitle,
+    prompt: historyBody,
+    whyHuman: 'Staging pool sizing confirmation.',
+    unblocks: 'Worker deployment',
+    blocking: false,
+    fields: { input: { kind: 'text' } },
+  });
+
+  await until(() => provider.read().requests.length === 5, 'all 5 Feature 114 requests registered');
+  histCtrl.abort();
+  await until(() => provider.read().requests.some(r => r.request.requestRef === 't114-history' && r.phase !== 'pending'), 'history request settled');
+
+  const id = `t114-inbox-${randomUUID()}`;
+  let instance, driver;
+  try {
+    instance = await openInstance(id, () => {}, null, { root: fixture.root }, provider);
+    const origin = new URL(instance.url).origin;
+    driver = await startBrowser();
+    const { page } = driver;
+    await navigate(page, null, 1440, 'light', origin, 900);
+    await clickRailTab(page, 'needs');
+    await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 4`), '4 pending requests listed');
+
+    // A. List rows & read/unread toggle aria-labels use concise display.title (never raw long prompt).
+    const listSnapshot = await evaluate(page, `(() => {
+      return [...document.querySelectorAll('#dude-panel-needs li.dude-mail')].map(li => {
+        const line = li.querySelector('.dude-mail-line');
+        const from = li.querySelector('.dude-mail-from')?.textContent?.trim();
+        const spans = [...(line?.querySelectorAll(':scope > span:not(.dude-visually-hidden):not(.dude-mail-from)') || [])];
+        const title = spans.map(s => s.textContent).join('').trim();
+        const toggle = li.querySelector('button[aria-label^="Mark as "]')?.getAttribute('aria-label') || null;
+        return { from, title, titleChars: [...title].length, toggle };
+      });
+    })()`);
+    const explicitRow = listSnapshot.find(r => r.from === 'dude-architect');
+    assert.equal(explicitRow?.title, explicitTitle, 'explicit title row shows concise title');
+    assert.equal(explicitRow?.toggle, `Mark as read: ${explicitTitle}`, 'read/unread aria-label uses concise explicit title');
+    const legacyRow = listSnapshot.find(r => r.from === 'dude-legacy');
+    assert.ok(legacyRow && legacyRow.titleChars <= 60 && legacyRow.title.endsWith('…'), 'legacy >60-char row derives <= 60-char title with ellipsis');
+    assert.equal(legacyRow?.toggle, `Mark as read: ${legacyRow.title}`, 'legacy read/unread aria-label uses derived <= 60-char title');
+    assert.equal(legacyRow?.title.includes('LEGACY_TAIL_MARKER'), false, 'legacy row label does not dump full prompt');
+
+    // B. Body-only search matches full request.prompt while placeholder stays Filter inbox…
+    const searchPlaceholder = await evaluate(page, `document.querySelector('#dude-panel-needs input[type="search"]')?.getAttribute('placeholder')`);
+    assert.equal(searchPlaceholder, 'Filter inbox…', 'Inbox search placeholder remains Filter inbox…');
+    await evaluate(page, `(() => {
+      const input = document.querySelector('#dude-panel-needs input[type="search"]');
+      input.focus();
+    })()`);
+    await page.send('Input.insertText', { text: 'QUARTZ_BACKOFF_TOKEN' });
+    await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 1`), 'body-only search filters to explicit request');
+    assert.equal(
+      await evaluate(page, `document.querySelector('#dude-panel-needs [data-request-key]')?.textContent?.includes(${JSON.stringify(explicitTitle)})`),
+      true,
+      'body-only search matches request whose keyword lives only in prompt',
+    );
+    // Clear search.
+    await evaluate(page, `(() => {
+      const input = document.querySelector('#dude-panel-needs input[type="search"]');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(input, '');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 4`), 'clearing search restores all 4 pending rows');
+
+    // C. Open explicit title/body request: verify 16px/22px/400 heading, 14px body verbatim, and collapsed Why disclosure.
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes(${JSON.stringify(explicitTitle)}))`);
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-needs h1.dude-request-title')?.textContent?.trim() === ${JSON.stringify(explicitTitle)}`), 'explicit detail heading shown');
+    const explicitDetail = await evaluate(page, `(() => {
+      const h1 = document.querySelector('#dude-panel-needs h1.dude-title.dude-request-title');
+      const body = document.querySelector('#dude-panel-needs p.dude-request-body');
+      const why = document.querySelector('#dude-panel-needs details.dude-request-why');
+      const hs = getComputedStyle(h1);
+      const bs = getComputedStyle(body);
+      return {
+        title: h1.textContent?.trim(),
+        hSize: hs.fontSize, hLine: hs.lineHeight, hWeight: hs.fontWeight,
+        body: body?.textContent,
+        bSize: bs.fontSize,
+        bLineRatio: parseFloat(bs.lineHeight) / parseFloat(bs.fontSize),
+        whyPresent: Boolean(why),
+        whyOpenInitially: Boolean(why?.open),
+        whySummary: why?.querySelector('summary')?.textContent?.trim(),
+      };
+    })()`);
+    assert.equal(explicitDetail.title, explicitTitle);
+    assert.equal(explicitDetail.hSize, '16px');
+    assert.equal(explicitDetail.hLine, '22px');
+    assert.equal(explicitDetail.hWeight, '400');
+    assert.equal(explicitDetail.body, explicitBody, 'explicit body rendered verbatim in .dude-request-body');
+    assert.equal(explicitDetail.bSize, '14px');
+    assert.ok(explicitDetail.bLineRatio >= 1.4, `expected readable body line-height ratio >= 1.4, got ${explicitDetail.bLineRatio}`);
+    assert.equal(explicitDetail.whyPresent, true);
+    assert.equal(explicitDetail.whyOpenInitially, false, 'Why this needs you starts collapsed');
+    assert.equal(explicitDetail.whySummary, 'Why this needs you');
+
+    // Expand Why this needs you and confirm whyHuman & unblocks.
+    await clickSettingsControl(page, `document.querySelector('#dude-panel-needs details.dude-request-why > summary')`);
+    const whyText = await evaluate(page, `document.querySelector('#dude-panel-needs details.dude-request-why')?.innerText`);
+    assert.match(whyText, /Retry behavior affects duplicate-charge risk\./);
+    assert.match(whyText, /Finalize checkout retry implementation/);
+
+    // D. Identical title/prompt deduplication omits .dude-request-body.
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(b => b.textContent.trim() === 'Inbox')`);
+    await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 4`), 'returned to Inbox list');
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes(${JSON.stringify(dedupTitle)}))`);
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-needs h1.dude-request-title')?.textContent?.trim() === ${JSON.stringify(dedupTitle)}`), 'dedup detail opened');
+    assert.equal(
+      await evaluate(page, `document.querySelector('#dude-panel-needs p.dude-request-body') === null`),
+      true,
+      'identical title and trimmed prompt omits redundant .dude-request-body',
+    );
+    assert.equal(
+      await evaluate(page, `document.querySelectorAll('#dude-panel-needs details.dude-request-why').length`),
+      1,
+      'exactly one Why disclosure renders in detail view',
+    );
+    assert.equal(
+      await evaluate(page, `document.querySelector('#dude-panel-needs details.dude-request-why')?.open`),
+      false,
+      'Why disclosure resets to collapsed on newly opened request',
+    );
+
+    // E. Legacy >60-char prompt-only detail shows bounded <= 60-char title and complete untruncated body.
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(b => b.textContent.trim() === 'Inbox')`);
+    await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 4`), 'returned to Inbox list');
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes('dude-legacy'))`);
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-needs p.dude-request-body')?.textContent === ${JSON.stringify(legacyLongPrompt)}`), 'legacy detail shows full untruncated prompt in body');
+    const legacyHeading = await evaluate(page, `document.querySelector('#dude-panel-needs h1.dude-request-title')?.textContent?.trim()`);
+    assert.ok([...legacyHeading].length <= 60 && legacyHeading.endsWith('…'), 'legacy detail heading is <= 60 chars ending in ellipsis');
+
+    // F. History tab list & detail preserve concise title and full body.
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(b => b.textContent.trim() === 'Inbox')`);
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Inbox filters"] [role="tab"]')].find(t => t.textContent.startsWith('History'))`);
+    await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 1`), 'History tab shows 1 settled item');
+    const historyRowText = await evaluate(page, `document.querySelector('#dude-panel-needs [data-request-key]')?.textContent`);
+    assert.equal(historyRowText?.includes(historyTitle), true, 'History row displays concise title');
+    assert.equal(historyRowText?.includes('HISTORY_BODY_SENTINEL'), false, 'History row does not dump full body');
+    await clickSettingsControl(page, `document.querySelector('#dude-panel-needs [data-request-key]')`);
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-needs h1.dude-request-title')?.textContent?.trim() === ${JSON.stringify(historyTitle)}`), 'History detail opens with concise title');
+    assert.equal(
+      await evaluate(page, `document.querySelector('#dude-panel-needs p.dude-request-body')?.textContent`),
+      historyBody,
+      'History detail renders full body verbatim in .dude-request-body',
+    );
+
+    // G. Review header parity & Source popover body access.
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(b => b.textContent.trim() === 'Inbox')`);
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Inbox filters"] [role="tab"]')].find(t => t.textContent.startsWith('All'))`);
+    await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 4`), 'back on All tab');
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes(${JSON.stringify(previewTitle)}))`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('#dude-panel-needs [data-review-entry]'))`), 'Open Review button ready');
+    await clickSettingsControl(page, `document.querySelector('#dude-panel-needs [data-review-entry]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-review-workspace]:not(.hidden) h1.dude-review-prompt')?.textContent?.trim() === ${JSON.stringify(previewTitle)}`), 'Review header displays concise title');
+    await clickSettingsControl(page, `[...document.querySelectorAll('[data-review-workspace]:not(.hidden) header.dude-review-bar button')].find(b => b.textContent.trim() === 'Source')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-review-workspace]:not(.hidden) .dude-source-details'))`), 'Review Source popover opened');
+    const sourceText = await evaluate(page, `document.querySelector('[data-review-workspace]:not(.hidden) .dude-source-details')?.textContent`);
+    assert.equal(sourceText?.includes('Request description'), true, 'Review Source popover includes Request description heading');
+    assert.equal(sourceText?.includes(previewBody), true, 'Review Source popover exposes full untruncated request body');
+
+    const captureShot = async name => {
+      if (!screenshotDir) return;
+      fs.mkdirSync(screenshotDir, { recursive: true });
+      const { data } = await page.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true });
+      fs.writeFileSync(path.join(screenshotDir, `${name}.png`), Buffer.from(data, 'base64'));
+    };
+    const themeMatrix = [
+      { label: 'clearline-light', followAppTheme: false, theme: 'clearline', mode: 'light', host: null, bg: '#ffffff', fg: '#201f1e' },
+      { label: 'clearline-dark', followAppTheme: false, theme: 'clearline', mode: 'dark', host: null, bg: '#2b2a29', fg: '#ffffff' },
+      { label: 'dude-light', followAppTheme: false, theme: 'dude', mode: 'light', host: null, bg: '#f9fbfa', fg: '#13211e' },
+      { label: 'dude-dark', followAppTheme: false, theme: 'dude', mode: 'dark', host: null, bg: '#1c2423', fg: '#e2edea' },
+      { label: 'strata-light', followAppTheme: false, theme: 'strata', mode: 'light', host: null, bg: '#ffffff', fg: '#14161a' },
+      { label: 'strata-dark', followAppTheme: false, theme: 'strata', mode: 'dark', host: null, bg: '#181b20', fg: '#edeff3' },
+      { label: 'github-app-light', followAppTheme: true, theme: 'clearline', mode: 'light', host: 'app-light', bg: '#fbfaff', fg: '#37306b' },
+      { label: 'github-app-dark', followAppTheme: true, theme: 'clearline', mode: 'dark', host: 'app-dark', bg: '#2d2b55', fg: '#ffffff' },
+      { label: 'github-app-deficient', followAppTheme: true, theme: 'clearline', mode: 'dark', host: 'deficient', bg: '#34325a', fg: null },
+    ];
+    const applyTheme = async entry => {
+      await setAppThemeHost(page, entry.host ?? 'none');
+      storeAppThemeChoice({ followAppTheme: entry.followAppTheme, theme: entry.theme, mode: entry.mode });
+      await evaluate(page, `window.dispatchEvent(new Event('focus'))`);
+      await until(async () => {
+        const cur = await evaluate(page, `(() => {${T085_KIT}
+          const root = document.querySelector('[data-dude-canvas-root]');
+          const bg = kit.hex(kit.surface(root));
+          const fg = kit.hex(kit.over(kit.token('dude-fg-default'), kit.surface(root)));
+          kit.done();
+          return { bg, fg };
+        })()`);
+        return cur.bg === entry.bg && (entry.fg === null || cur.fg === entry.fg);
+      }, `theme switched to ${entry.label}`);
+      await settleAboutAnimations(page);
+    };
+    const ensureReviewSourceOpen = async () => {
+      const open = await evaluate(page, `Boolean(document.querySelector('[data-review-workspace]:not(.hidden) .dude-source-details'))`);
+      if (!open) {
+        await clickSettingsControl(page, `[...document.querySelectorAll('[data-review-workspace]:not(.hidden) header.dude-review-bar button')].find(b => b.textContent.trim() === 'Source')`);
+        await until(() => evaluate(page, `Boolean(document.querySelector('[data-review-workspace]:not(.hidden) .dude-source-details'))`), 'Review Source popover reopened');
+      }
+    };
+    const returnFromReviewToInboxList = async () => {
+      await clickSettingsControl(page, `document.querySelector('[data-review-workspace]:not(.hidden) header.dude-review-bar button')`);
+      await until(() => evaluate(page, `Boolean(document.querySelector('#dude-panel-needs h1.dude-request-title'))`), 'returned from Review to Inbox detail');
+      await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(b => b.textContent.trim() === 'Inbox')`);
+      await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 4`), 'returned to Inbox list');
+    };
+    const openExplicitDetailWithWhy = async () => {
+      await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes(${JSON.stringify(explicitTitle)}))`);
+      await until(() => evaluate(page, `document.querySelector('#dude-panel-needs h1.dude-request-title')?.textContent?.trim() === ${JSON.stringify(explicitTitle)}`), 'opened explicit detail');
+      const isOpen = await evaluate(page, `Boolean(document.querySelector('#dude-panel-needs details.dude-request-why')?.open)`);
+      if (!isOpen) {
+        await clickSettingsControl(page, `document.querySelector('#dude-panel-needs details.dude-request-why > summary')`);
+        await until(() => evaluate(page, `Boolean(document.querySelector('#dude-panel-needs details.dude-request-why')?.open)`), 'expanded Why this needs you');
+      }
+      await settleBrowserWork(page);
+    };
+    const auditDetailGeometry = label => evaluate(page, `(() => {
+      const panel = document.querySelector('#dude-panel-needs');
+      const h1 = panel.querySelector('h1.dude-title.dude-request-title');
+      const body = panel.querySelector('p.dude-request-body');
+      const whyBody = panel.querySelector('.dude-request-why-body');
+      const hs = getComputedStyle(h1);
+      const bs = getComputedStyle(body);
+      const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+      const clipped = [];
+      for (const el of [h1, body, whyBody].filter(Boolean)) {
+        const cs = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        if ((cs.overflowX === 'hidden' || cs.overflowX === 'clip') && el.scrollWidth > el.clientWidth + 1) {
+          clipped.push({ reason: 'scrollWidth', cls: el.className, sw: el.scrollWidth, cw: el.clientWidth });
+        }
+        if (r.right > window.innerWidth + 1.5) {
+          clipped.push({ reason: 'rightEdge', cls: el.className, right: Math.round(r.right), limit: window.innerWidth });
+        }
+      }
+      const smallTargets = [];
+      for (const el of panel.querySelectorAll('button, input:not([type="hidden"]), textarea, [role="radio"], [role="checkbox"], summary')) {
+        if (!el.getClientRects().length || el.closest('[hidden], [aria-hidden="true"]')) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 1 && r.height <= 1) continue;
+        if (r.width < 24 || r.height < 24) {
+          smallTargets.push({ tag: el.tagName, role: el.getAttribute('role'), text: el.textContent.trim().slice(0, 32), w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 });
+        }
+      }
+      return {
+        label: ${JSON.stringify(label)},
+        hSize: hs.fontSize, hLine: hs.lineHeight, hWeight: hs.fontWeight,
+        bSize: bs.fontSize, bLineRatio: Math.round((parseFloat(bs.lineHeight) / parseFloat(bs.fontSize)) * 100) / 100,
+        bWhiteSpace: bs.whiteSpace, bOverflowWrap: bs.overflowWrap,
+        overflow, clipped, smallTargets,
+      };
+    })()`);
+
+    // H. 9-theme visual matrix at 1440x900: Review Source, Inbox list, and Inbox detail (with Why expanded).
+    for (const entry of themeMatrix) {
+      await applyTheme(entry);
+      await ensureReviewSourceOpen();
+      await captureShot(`t114-1440x900-review-source-${entry.label}`);
+      const textAudit = await t085TextSweep(page);
+      assert.deepEqual(textAudit.failures, [], `${entry.label} Review Source: WCAG AA text contrast (${textAudit.count} runs, min ${textAudit.min})`);
+    }
+
+    await applyTheme(themeMatrix[0]);
+    await returnFromReviewToInboxList();
+    for (const entry of themeMatrix) {
+      await applyTheme(entry);
+      await captureShot(`t114-1440x900-list-${entry.label}`);
+      const textAudit = await t085TextSweep(page);
+      assert.deepEqual(textAudit.failures, [], `${entry.label} Inbox list: WCAG AA text contrast (${textAudit.count} runs, min ${textAudit.min})`);
+    }
+
+    await applyTheme(themeMatrix[0]);
+    await openExplicitDetailWithWhy();
+    // Verify keyboard focus outline visibility on Why summary control.
+    await evaluate(page, `document.querySelector('#dude-panel-needs details.dude-request-why > summary')?.focus()`);
+    await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', modifiers: 8, windowsVirtualKeyCode: 9 });
+    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', modifiers: 8, windowsVirtualKeyCode: 9 });
+    const focusStyle = await evaluate(page, `(() => {
+      const el = document.activeElement;
+      const cs = el ? getComputedStyle(el) : null;
+      return { tag: el?.tagName ?? null, outlineStyle: cs?.outlineStyle ?? null, outlineWidth: cs?.outlineWidth ?? null };
+    })()`);
+    assert.equal(focusStyle.outlineStyle, 'solid', 'keyboard-focused Inbox detail control shows solid focus ring');
+    assert.equal(focusStyle.outlineWidth, '2px', 'keyboard-focused Inbox detail control shows 2px focus ring');
+
+    for (const entry of themeMatrix) {
+      await applyTheme(entry);
+      await captureShot(`t114-1440x900-detail-${entry.label}`);
+      const textAudit = await t085TextSweep(page);
+      assert.deepEqual(textAudit.failures, [], `${entry.label} Inbox detail: WCAG AA text contrast (${textAudit.count} runs, min ${textAudit.min})`);
+      const geom = await auditDetailGeometry(`${entry.label}-1440x900`);
+      assert.equal(geom.hSize, '16px', `${entry.label}: title 16px`);
+      assert.equal(geom.hLine, '22px', `${entry.label}: title 22px line-height`);
+      assert.equal(geom.hWeight, '400', `${entry.label}: title 400 weight`);
+      assert.equal(geom.bSize, '14px', `${entry.label}: body 14px`);
+      assert.ok(geom.bLineRatio >= 1.5 && geom.bLineRatio <= 1.6, `${entry.label}: body line-height ~1.55 (got ${geom.bLineRatio})`);
+      assert.equal(geom.bWhiteSpace, 'pre-wrap', `${entry.label}: body white-space pre-wrap`);
+      assert.equal(geom.bOverflowWrap, 'anywhere', `${entry.label}: body overflow-wrap anywhere`);
+      assert.ok(geom.overflow <= 0, `${entry.label}: zero horizontal overflow (${geom.overflow})`);
+      assert.deepEqual(geom.clipped, [], `${entry.label}: zero clipped elements`);
+      assert.deepEqual(geom.smallTargets, [], `${entry.label}: all interactive targets >= 24x24px`);
+
+      const detailContrast = await evaluate(page, `(() => {${T085_KIT}
+        const panel = document.querySelector('#dude-panel-needs');
+        const body = panel.querySelector('p.dude-request-body');
+        const whyBody = panel.querySelector('.dude-request-why-body');
+        const whyBorder = kit.over(kit.rgba(getComputedStyle(whyBody).borderLeftColor), kit.surface(whyBody));
+        const focusRing = kit.over(kit.token('dude-focus-ring'), kit.surface(body));
+        const gradients = [], blurs = [], shadows = [];
+        for (const el of [body, whyBody]) {
+          const cs = getComputedStyle(el);
+          if (/gradient\\(/i.test(cs.backgroundImage || '')) gradients.push(el.className);
+          if (cs.backdropFilter && cs.backdropFilter !== 'none') blurs.push(el.className);
+          if (cs.boxShadow && cs.boxShadow !== 'none') shadows.push(el.className);
+        }
+        const ratios = {
+          whyBorder: Math.round(kit.ratio(whyBorder, kit.surface(whyBody)) * 100) / 100,
+          focusRing: Math.round(kit.ratio(focusRing, kit.surface(body)) * 100) / 100,
+        };
+        kit.done();
+        return { ratios, gradients, blurs, shadows };
+      })()`);
+      assert.ok(detailContrast.ratios.whyBorder >= 3.0, `${entry.label}: Why body left border >= 3.0 (${detailContrast.ratios.whyBorder})`);
+      assert.ok(detailContrast.ratios.focusRing >= 3.0, `${entry.label}: focus ring >= 3.0 (${detailContrast.ratios.focusRing})`);
+      assert.deepEqual(detailContrast.gradients, [], `${entry.label}: zero gradients`);
+      assert.deepEqual(detailContrast.blurs, [], `${entry.label}: zero backdrop-filter`);
+      assert.deepEqual(detailContrast.shadows, [], `${entry.label}: zero decorative shadows`);
+    }
+
+    // I. Responsive & 200% zoom matrix (768x900, 360x900, 720x450 dpr 2) in Clearline light and dark.
+    const responsiveThemes = [themeMatrix[0], themeMatrix[1]];
+    const responsiveViewports = [
+      ['768x900', 768, 900, 1],
+      ['360x900', 360, 900, 1],
+      ['200pct-720x450', 720, 450, 2],
+    ];
+    for (const entry of responsiveThemes) {
+      await applyTheme(entry);
+      for (const [vpLabel, width, height, dpr] of responsiveViewports) {
+        await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dpr, mobile: false });
+        await settleBrowserWork(page);
+        await captureShot(`t114-${vpLabel}-detail-${entry.label}`);
+        const geom = await auditDetailGeometry(`${entry.label}-${vpLabel}`);
+        assert.equal(geom.hSize, '16px', `${entry.label} ${vpLabel}: title 16px`);
+        assert.equal(geom.hLine, '22px', `${entry.label} ${vpLabel}: title 22px line-height`);
+        assert.equal(geom.hWeight, '400', `${entry.label} ${vpLabel}: title 400 weight`);
+        assert.equal(geom.bSize, '14px', `${entry.label} ${vpLabel}: body 14px`);
+        assert.ok(geom.bLineRatio >= 1.5 && geom.bLineRatio <= 1.6, `${entry.label} ${vpLabel}: body line-height ~1.55 (${geom.bLineRatio})`);
+        assert.ok(geom.overflow <= 0, `${entry.label} ${vpLabel} detail: zero horizontal overflow (${geom.overflow})`);
+        assert.deepEqual(geom.clipped, [], `${entry.label} ${vpLabel} detail: zero clipped elements`);
+        assert.deepEqual(geom.smallTargets, [], `${entry.label} ${vpLabel} detail: all interactive targets >= 24x24px`);
+
+        // Inbox list at this viewport.
+        await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(b => b.textContent.trim() === 'Inbox')`);
+        await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 4`), `${vpLabel} returned to Inbox list`);
+        await settleBrowserWork(page);
+        await captureShot(`t114-${vpLabel}-list-${entry.label}`);
+        const listOverflow = await evaluate(page, `document.documentElement.scrollWidth - document.documentElement.clientWidth`);
+        assert.ok(listOverflow <= 0, `${entry.label} ${vpLabel} list: zero horizontal overflow (${listOverflow})`);
+
+        // Re-open explicit detail with Why expanded for next viewport / forced-colors.
+        await openExplicitDetailWithWhy();
+      }
+    }
+
+    // J. @media (forced-colors: active) at 1440x900 on Inbox detail (Why expanded).
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await applyTheme(themeMatrix[0]);
+    await page.send('Emulation.setEmulatedMedia', {
+      media: '',
+      features: [
+        { name: 'prefers-color-scheme', value: 'dark' },
+        { name: 'forced-colors', value: 'active' },
+      ],
+    });
+    await settleBrowserWork(page);
+    await captureShot('t114-1440x900-detail-forced-colors');
+    const forced114 = await evaluate(page, `(() => {
+      const panel = document.querySelector('#dude-panel-needs');
+      const probe = panel.appendChild(document.createElement('i'));
+      probe.style.cssText = 'color: CanvasText';
+      const canvasText = getComputedStyle(probe).color;
+      probe.remove();
+      const bodyCs = getComputedStyle(panel.querySelector('p.dude-request-body'));
+      const whyCs = getComputedStyle(panel.querySelector('.dude-request-why-body'));
+      const metaCs = getComputedStyle(panel.querySelector('.dude-needs-meta'));
+      return {
+        matches: window.matchMedia('(forced-colors: active)').matches,
+        bodyBorder: { width: bodyCs.borderBottomWidth, style: bodyCs.borderBottomStyle, matchesCanvasText: bodyCs.borderBottomColor === canvasText },
+        whyBorder: { width: whyCs.borderLeftWidth, style: whyCs.borderLeftStyle, matchesCanvasText: whyCs.borderLeftColor === canvasText },
+        metaBorder: { width: metaCs.borderTopWidth, style: metaCs.borderTopStyle, matchesCanvasText: metaCs.borderTopColor === canvasText },
+      };
+    })()`);
+    assert.deepEqual(forced114, {
+      matches: true,
+      bodyBorder: { width: '1px', style: 'solid', matchesCanvasText: true },
+      whyBorder: { width: '2px', style: 'solid', matchesCanvasText: true },
+      metaBorder: { width: '1px', style: 'solid', matchesCanvasText: true },
+    }, 'forced-colors renders crisp CanvasText borders on .dude-request-body, .dude-request-why-body, and .dude-needs-meta');
+    await page.send('Emulation.setEmulatedMedia', {
+      media: '',
+      features: [
+        { name: 'prefers-color-scheme', value: 'light' },
+        { name: 'forced-colors', value: 'none' },
+      ],
+    });
+    await settleBrowserWork(page);
   } finally {
     storeAppThemeChoice(null);
     for (const c of controllers) c.abort();

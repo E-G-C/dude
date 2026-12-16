@@ -83,12 +83,12 @@ Use this procedure only when an existing workflow owner has a current human-only
 
 The coordinator invokes the one `dude_needs_you` tool with `op: 'request'` and one `request` object. Use the exact shipped JSDoc and schema in `.github/extensions/dude/lib/needs-you.mjs`; do not reconstruct a broader API or send arbitrary commands, endpoints, paths, or operations.
 
-Every request supplies `owner`, `requestRef`, `scope`, `source`, `revision`, `class`, `prompt`, `whyHuman`, `unblocks`, `blocking`, and the class-specific `fields`.
+Every request supplies `owner`, `requestRef`, `scope`, `source`, `revision`, `class`, `prompt`, `whyHuman`, `unblocks`, `blocking`, and the class-specific `fields`. New requests should also supply a concise single-line `title` (`<= 60` Unicode characters, no line breaks or control characters) while placing the full description and extra details in `prompt`; `title` stays optional only for backward compatibility with legacy callers, and the provider rejects blank, multi-line, control-character, or `> 60`-character titles without silent truncation.
 
 - Bind scope to the current session, an exact direct `ideaPath`, or an exact owned `ideaPath` and `specPath` pair. Bind source to the current session revision, an exact file path and `sha256:<hex>` revision, or a current tracked revision in the supported schema. A stable `requestRef` identifies one logical request within that exact owner and scope; similar wording in another scope is distinct. Repeated appearances of the same current request reuse its pending or unacknowledged record. `already_published` is a non-answer, not another waiter.
 - Treat `owner` and other labels as cooperative routing only. Exact source ownership, current workflow context, and owner validation establish authority.
 - The provider binds workspace, session, provider generation, tool-call ID, and cancellation signal. Callers never fabricate or substitute those values.
-- Treat `blocking` as presentation for this request, not a scheduler or cross-context lock. Write a bounded prompt that states the response needed, why only a human can supply it, and what it unblocks. Present natural action wording in Canvas rather than dumping a request payload.
+- Treat `blocking` as presentation for this request, not a scheduler or cross-context lock. Write a scannable `title` (`<= 60` characters) naming the decision or ask, and put the complete explanation, context, and extra details in `prompt` as the request body alongside `whyHuman` and `unblocks`. Present natural action wording in Canvas rather than dumping a request payload.
 
 Use the closed class that matches the interaction:
 

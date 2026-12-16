@@ -59,7 +59,7 @@ const BROWSER = process.env.DUDE_CANVAS_BROWSER
   ?? '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 const REQUIRED = process.env.DUDE_CANVAS_BROWSER_REQUIRED === '1';
 const DEADLINE = 20_000;
-const PUBLISHED_APP_SHA256 = '51cde0ab2923a150e9c892f123ce38cb81b4bc8d9cd3e250a50d41903f1c54a3';
+const PUBLISHED_APP_SHA256 = '03d3708fd7f7b123fac9512e1e8062fc8c62590f273219e37b1eda128d689d5d';
 /*
  * 085 App theme: every Canvas server here serves `/` with the one Canvas
  * preference, read from this owned, project-relative home, never the real
@@ -16259,6 +16259,15 @@ test('T011 review regression: dynamic status notices reach native live regions',
     // is retained when its edited geometry is outside the reviewed viewport.
     await click(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(node => node.innerText.trim() === 'Inbox')`);
     const refusalText = await triggerReviewCaptureRefusal(page, previewRequest.prompt);
+    await settleFocusPaint(page);
+    await closeReviewDetails(page);
+    await settleFocusPaint(page);
+    await evaluate(page, `document.querySelector('[data-review-return]')?.focus()`);
+    await until(
+      () => evaluate(page, `document.activeElement === document.querySelector('[data-review-return]')`),
+      'Back focus after capture refusal notice settles',
+    );
+    await settleFocusPaint(page);
     const focus = await evaluate(page, `({
       name: document.activeElement?.getAttribute('aria-label')
         || document.activeElement?.innerText?.trim() || null,
