@@ -39,6 +39,7 @@ import { REVIEW_LIMITS } from './review/data.mjs';
 export const NEEDS_YOU_LIMITS = Object.freeze({
   bodyBytes: 128 * 1024,
   textBytes: 32 * 1024,
+  titleChars: 60,
   records: 64,
   retainedBytes: 2 * 1024 * 1024,
   options: 12,
@@ -72,6 +73,7 @@ export const NEEDS_YOU_LIMITS = Object.freeze({
  * @property {Scope} scope Paths are exact selectors in the provider's workspace.
  * @property {Source} source
  * @property {string} revision Owner's request revision, also binding options/targets.
+ * @property {string} [title] Optional concise single-line subject (<= 60 Unicode code points).
  * @property {string} prompt
  * @property {string} whyHuman
  * @property {string} unblocks
@@ -323,6 +325,16 @@ function text(value, limit = NEEDS_YOU_LIMITS.textBytes) {
     && Buffer.from(value).toString('utf8') === value);
   return value;
 }
+/** @param {unknown} value @returns {string} */
+function requestTitle(value) {
+  requireInput(typeof value === 'string');
+  requireInput(value.trim().length > 0
+    && [...value].length <= NEEDS_YOU_LIMITS.titleChars
+    && Buffer.byteLength(value) <= 256
+    && !/[\p{Cc}\u2028\u2029]/u.test(value)
+    && Buffer.from(value).toString('utf8') === value);
+  return value;
+}
 /** @param {unknown} value */
 function identifier(value) {
   const result = text(value, 160);
@@ -453,16 +465,19 @@ function parseRequest(value) {
   const record = object(value, [
     'owner', 'requestRef', 'scope', 'source', 'revision', 'class',
     'prompt', 'whyHuman', 'unblocks', 'blocking', 'fields',
-  ], ['a2ui']);
+  ], ['a2ui', 'title']);
   requireInput(typeof record.blocking === 'boolean');
   const hasA2ui = Object.hasOwn(record, 'a2ui');
+  const hasTitle = Object.hasOwn(record, 'title');
   if (record.class === 'permission' || record.class === 'preview') {
     requireInput(!hasA2ui);
   }
   const base = {
     owner: identifier(record.owner), requestRef: identifier(record.requestRef),
     scope: parseScope(record.scope), source: parseSource(record.source),
-    revision: identifier(record.revision), prompt: text(record.prompt),
+    revision: identifier(record.revision),
+    ...(hasTitle ? { title: requestTitle(record.title) } : {}),
+    prompt: text(record.prompt),
     whyHuman: text(record.whyHuman, 4_096), unblocks: text(record.unblocks, 4_096),
     blocking: record.blocking,
   };
@@ -787,6 +802,7 @@ function schemaObject(properties, required = Object.keys(properties)) {
   return { type: 'object', additionalProperties: false, properties, required };
 }
 const shortSchema = { type: 'string', minLength: 1, maxLength: 160 };
+const titleSchema = { type: 'string', minLength: 1, maxLength: NEEDS_YOU_LIMITS.titleChars };
 const textSchema = { type: 'string', minLength: 1, maxLength: NEEDS_YOU_LIMITS.textBytes };
 const hashSchema = { type: 'string', pattern: '^sha256:[a-f0-9]{64}$' };
 const uuidSchema = { type: 'string', pattern: '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$' };
@@ -863,6 +879,7 @@ const requestSchema = schemaObject({
   source: sourceSchema,
   revision: shortSchema,
   class: { type: 'string', enum: ['onboarding', 'fact', 'preview', 'manual_observation', 'permission', 'scope_choice'] },
+  title: titleSchema,
   prompt: textSchema,
   whyHuman: textSchema,
   unblocks: textSchema,

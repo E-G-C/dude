@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source not inline("blur filter ring transform container outline static sticky contents table resize visible");
 
 /*
  * Dude Canvas stylesheet (Feature 111): Tailwind CSS v4 + owned Base UI
@@ -191,6 +192,12 @@ body,
     outline-offset: 2px;
   }
 
+  .dude-request-title {
+    font-size: var(--dude-text-400, 16px);
+    line-height: var(--dude-leading-400, 22px);
+    font-weight: 400;
+  }
+
   .dude-subheading {
     margin: 0;
     font-size: var(--dude-text-400, 16px);
@@ -246,6 +253,15 @@ body,
     overflow-wrap: anywhere;
     font-size: var(--dude-text-300, 14px);
     line-height: var(--dude-leading-300, 20px);
+  }
+
+  .dude-request-body {
+    max-width: 72ch;
+    min-width: 0;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--dude-border-muted);
+    line-height: 1.55;
+    color: var(--dude-fg-default);
   }
 
   .dude-code {
@@ -509,16 +525,6 @@ body,
 
   .dude-nav-toggle[aria-expanded="false"] svg {
     transform: rotate(-90deg);
-  }
-
-  .dude-nav-list {
-    display: grid;
-    gap: 1px;
-    width: 100%;
-    min-width: 0;
-    margin: 0;
-    padding: 0;
-    list-style: none;
   }
 
   .dude-nav-row {
@@ -1396,6 +1402,12 @@ body,
     background-color: var(--dude-bg-sunken);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+
+  .dude-request-why-body {
+    padding: 8px 10px;
+    border-left-width: 2px;
+    min-width: 0;
   }
 
   .dude-intent-prov {
@@ -2662,7 +2674,8 @@ body,
     min-width: 0;
   }
 
-  .dude-perm-details > summary {
+  .dude-perm-details > summary,
+  .dude-request-why > summary {
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -2676,12 +2689,23 @@ body,
     overflow-wrap: anywhere;
   }
 
-  .dude-perm-details > summary::-webkit-details-marker {
+  .dude-perm-details > summary::-webkit-details-marker,
+  .dude-request-why > summary::-webkit-details-marker {
     display: none;
   }
 
-  .dude-perm-details > summary:hover {
+  .dude-perm-details > summary:hover,
+  .dude-request-why > summary:hover {
     background-color: var(--dude-bg-hover);
+  }
+
+  .dude-request-why > summary {
+    color: var(--dude-fg-muted);
+    font-weight: 500;
+  }
+
+  .dude-request-why > summary:hover {
+    color: var(--dude-fg-default);
   }
 
   .dude-perm-chev {
@@ -2692,7 +2716,8 @@ body,
     transition: transform 120ms ease;
   }
 
-  .dude-perm-details[open] > summary > .dude-perm-chev {
+  .dude-perm-details[open] > summary > .dude-perm-chev,
+  .dude-request-why[open] > summary > .dude-perm-chev {
     transform: rotate(90deg);
   }
 
@@ -5271,6 +5296,8 @@ body,
   /* Feature 098 A2UI structured input & Feature 113 native permission forced-colors boundaries and states */
   .dude-sinput,
   .dude-needs-meta,
+  .dude-request-body,
+  .dude-request-why-body,
   .dude-perm-details,
   .dude-perm-op,
   .dude-perm-panel,

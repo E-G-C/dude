@@ -167,6 +167,11 @@ function buildFixture() {
   );
   write(
     repo,
+    'src/extensions/dude/lib/request-display.mjs',
+    fs.readFileSync(path.join(ROOT, 'src', 'extensions', 'dude', 'lib', 'request-display.mjs')),
+  );
+  write(
+    repo,
     'scripts/dude-canvas-ui/build.mjs',
     fs.readFileSync(path.join(TOOL_ROOT, 'build.mjs')),
   );
@@ -739,10 +744,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 121_141, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 119_071, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    'f844912c5334ab289e61fb89da765f364bbc6e4d0666a3e1f3d157cedab96fb2',
+    '155a87ad1a88811908c179d8ff76feff6549c83c6cfe798be116c40773143512',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);
@@ -762,10 +767,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_081_372, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_083_185, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    '409df951227c53a997c6fb9920bb39dcd43f394c543d2522a0ffd11aa05188fd',
+    '013ab1ff068521b90e5fffc07490f2cf9a87291770a53c4edd7a97402f7a1e55',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');
@@ -1657,6 +1662,95 @@ test('Canvas row typography polish smooths body text and tightens row hierarchy 
   for (const leaked of ['--font-sans:', '--font-mono:', '--color-white:', '--font-weight-semibold:']) {
     assert.equal(cssBundle.includes(leaked), false, `compiled app.css must not emit ${leaked}`);
   }
+});
+
+test('Inbox request detail heading uses 16px regular tokens with bounded display title, dedicated body, Why disclosure, and Review parity', () => {
+  const { needs, review, styles, cssBundle } = t011Sources();
+
+  assert.match(
+    needs,
+    /import \{ resolveRequestDisplay \} from '\.\.\/lib\/request-display\.mjs';/,
+    'needs-you.jsx imports shared resolveRequestDisplay helper',
+  );
+  assert.match(
+    needs,
+    /<h1 className="dude-title dude-request-title">\{display\.title\}<\/h1>/,
+    'Inbox open-request detail heading keeps h1.dude-title and scopes .dude-request-title to display.title',
+  );
+  assert.match(
+    needs,
+    /\{display\.body !== null && <p className="dude-prose dude-request-body">\{display\.body\}<\/p>\}/,
+    'Inbox open-request detail renders display.body in dedicated .dude-prose.dude-request-body when non-null',
+  );
+  assert.match(
+    needs,
+    /className="dude-disclosure dude-request-why"[\s\S]*Why this needs you[\s\S]*request\.whyHuman[\s\S]*request\.unblocks/,
+    'Inbox open-request detail renders collapsed Why this needs you disclosure for whyHuman/unblocks',
+  );
+  assert.match(
+    needs,
+    /display\.title, item\.request\.prompt/,
+    'Inbox search matches both display.title and full request.prompt',
+  );
+  assert.match(
+    review,
+    /import \{ resolveRequestDisplay \} from '\.\.\/lib\/request-display\.mjs';/,
+    'review.jsx imports shared resolveRequestDisplay helper',
+  );
+  assert.match(
+    review,
+    /<h1 className="dude-review-prompt">\{requestDisplay\.title\}<\/h1>/,
+    'Review header shows concise requestDisplay.title',
+  );
+  assert.match(
+    review,
+    /Request description[\s\S]*\{requestDisplay\.body\}/,
+    'Review Source popover exposes full requestDisplay.body when non-null',
+  );
+
+  const requestTitleRule = cssRule(styles, 'dude-request-title');
+  assert.match(requestTitleRule, /font-size:\s*var\(--dude-text-400,\s*16px\);/);
+  assert.match(requestTitleRule, /line-height:\s*var\(--dude-leading-400,\s*22px\);/);
+  assert.match(requestTitleRule, /font-weight:\s*400;/);
+  assert.match(
+    cssBundle,
+    /\.dude-request-title\{font-size:var\(--dude-text-400,16px\);line-height:var\(--dude-leading-400,22px\);font-weight:400\}/,
+    'compiled app.css emits .dude-request-title with 16px/22px/400',
+  );
+
+  const proseRule = cssRule(styles, 'dude-prose');
+  assert.match(proseRule, /font-size:\s*var\(--dude-text-300,\s*14px\);/);
+  assert.match(proseRule, /white-space:\s*pre-wrap;/);
+  assert.match(proseRule, /overflow-wrap:\s*anywhere;/);
+  const requestBodyRule = cssRule(styles, 'dude-request-body');
+  assert.match(requestBodyRule, /max-width:\s*72ch;/);
+  assert.match(requestBodyRule, /padding-bottom:\s*12px;/);
+  assert.match(requestBodyRule, /border-bottom:\s*1px solid var\(--dude-border-muted\);/);
+  assert.match(requestBodyRule, /line-height:\s*1\.55;/);
+  assert.match(requestBodyRule, /color:\s*var\(--dude-fg-default\);/);
+  assert.match(cssBundle, /\.dude-prose\{[^{}]*white-space:pre-wrap;overflow-wrap:anywhere;font-size:var\(--dude-text-300,14px\)[^{}]*\}/);
+  assert.match(cssBundle, /\.dude-request-body\{[^{}]*max-width:72ch;[^{}]*line-height:1\.55[;}]/);
+  assert.ok(
+    cssBundle.indexOf('.dude-prose{') < cssBundle.indexOf('.dude-request-body{'),
+    'compiled .dude-request-body follows .dude-prose so 1.55 line-height overrides .dude-prose',
+  );
+
+  const titleRule = cssRule(styles, 'dude-title');
+  assert.match(titleRule, /font-size:\s*var\(--dude-text-500,\s*20px\);/);
+  assert.match(titleRule, /line-height:\s*var\(--dude-leading-500,\s*28px\);/);
+  assert.match(titleRule, /font-weight:\s*var\(--dude-font-weight-semibold,\s*600\);/);
+  assert.match(
+    cssBundle,
+    /\.dude-title\{[^{}]*font-size:var\(--dude-text-500,20px\);line-height:var\(--dude-leading-500,28px\);font-weight:var\(--dude-font-weight-semibold,600\)[^{}]*\}/,
+    'compiled app.css keeps global .dude-title at 20px/28px/semibold',
+  );
+  assert.ok(
+    cssBundle.indexOf('.dude-title{') < cssBundle.indexOf('.dude-request-title{'),
+    'compiled .dude-request-title follows .dude-title so it overrides size and weight',
+  );
+
+  assert.match(cssRule(styles, 'dude-mail-line'), /font-weight:\s*400;/);
+  assert.match(cssRule(styles, 'dude-mail-bold'), /font-weight:\s*var\(--dude-font-weight-semibold,\s*600\);/);
 });
 
 test('narrow-panel button wrapping stays unlayered and dialog tab traps exclude Base UI disabled buttons', () => {

@@ -3,6 +3,7 @@ import {
   AlertTriangle, ArrowLeft, ArrowUpRight, CheckCircle2, Circle, FileText, GripHorizontal, GripVertical,
   Highlighter, Info, MessageSquare, Minus, MousePointer2, PanelBottom, PanelLeft, Redo2, Save, Square, Undo2, X,
 } from 'lucide-react';
+import { resolveRequestDisplay } from '../lib/request-display.mjs';
 import { Badge } from './components/ui/badge.jsx';
 import { Button } from './components/ui/button.jsx';
 import {
@@ -589,6 +590,7 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
   const targets = state?.targets || [];
   const targetItems = [{ value: null, label: 'Choose an option' },
     ...targets.map(target => ({ value: target.selector, label: target.label || target.selector }))];
+  const requestDisplay = resolveRequestDisplay(entry.record.request, data?.needs?.limits?.titleChars ?? 60);
 
   return <TooltipProvider>
     <section ref={section} className={cn('dude-review', !active && 'hidden')}
@@ -606,7 +608,7 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
         </Button>
         <div className="dude-review-identity" tabIndex={0} role="group" aria-label="Review request identity, scrollable">
           <span className="dude-eyebrow">Reviewing · {scopeTitle || scopeLabel(entry.record.request.scope)}</span>
-          <h1 className="dude-review-prompt">{entry.record.request.prompt}</h1>
+          <h1 className="dude-review-prompt">{requestDisplay.title}</h1>
         </div>
         <Badge className="shrink-0" variant={state?.stale ? 'warning' : 'info'}>
           {state?.stale ? 'Stale source' : savedEvidence || state?.status === 'sealed' ? 'Sealed evidence' : state?.ready ? 'Review' : 'Loading mock'}
@@ -629,11 +631,15 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
             aria-label="Source">
             <div className="dude-source-details">
               <div className="flex items-center justify-between gap-2 min-w-0">
-                <span className="font-semibold">Request scope</span>
+                <span className="font-semibold">{requestDisplay.body !== null ? 'Request description' : 'Request scope'}</span>
                 <PopoverClose render={<Button variant="subtle" size="icon-xs" aria-label="Close source" title="Close source" />}>
                   <X aria-hidden="true" />
                 </PopoverClose>
               </div>
+              {requestDisplay.body !== null && <>
+                <p className="dude-prose">{requestDisplay.body}</p>
+                <span className="font-semibold">Request scope</span>
+              </>}
               <ScopeIdentity scope={entry.record.request.scope} title={scopeTitle} browsingLabel={browsingLabel} />
               <span className="dude-code">Request: {entry.record.request.requestRef} · Revision: {entry.record.request.revision}</span>
               <span className="font-semibold">Reviewed source</span>

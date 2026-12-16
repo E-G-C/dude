@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "submissionId": "fc4feefc-149d-4597-b588-8cf13de044d3",
+  "scope": {
+    "kind": "feature",
+    "ideaPath": ".dude/ideas/114-canvas-inbox-request-titles.md",
+    "specPath": ".dude/specs/114-canvas-inbox-request-titles/spec.md"
+  },
+  "preview": {
+    "artifact": {
+      "path": ".dude/specs/114-canvas-inbox-request-titles/design/inbox-request-titles.html",
+      "revision": "sha256:751f10077a157bd8d681b3e7b0ecdfefd4682f843e1cdd75d2c8d7f97a0c7980"
+    },
+    "assets": []
+  },
+  "requestRef": "114-inbox-request-titles-preview-r1",
+  "requestRevision": "sha256:751f10077a157bd8d681b3e7b0ecdfefd4682f843e1cdd75d2c8d7f97a0c7980",
+  "state": {
+    "annotations": [],
+    "notes": "",
+    "tool": "select",
+    "selectedId": null,
+    "caret": null,
+    "view": null,
+    "palette": null
+  }
+}
