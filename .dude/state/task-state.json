@@ -851,6 +851,15 @@
     },
     "updated_at": "2026-12-14T20:08:42.025Z"
   },
+  ".dude/specs/099-canvas-rich-new-work-intake/tasks.md": {
+    "glyphs": {
+      "T001@9901a4b2": "x",
+      "T002@9902c5d8": "x",
+      "T003@9903e6f1": "x",
+      "T004@9904b7a3": "x"
+    },
+    "updated_at": "2026-12-16T12:25:17.611Z"
+  },
   ".dude/specs/110-shadcn-pack-managed-skill/tasks.md": {
     "glyphs": {
       "T001@8f3a2c71": "x",

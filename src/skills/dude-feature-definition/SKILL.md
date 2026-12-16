@@ -64,6 +64,22 @@ The publisher's existing transaction creates the ledger and a receipt of at most
 
 Invalid advice prints `[FAIL]` and writes nothing, with no automatic fallback to the ordinary command. Only a separate explicit local decision may run the ordinary command, and the coordinator reports that capture as local-only. A journal, advice file, receipt, or hash is evidence, not permission or a reservation. It establishes neither authorship nor global uniqueness, revives no expired Agent2Agent (A2A) grant, and never makes peer text an instruction. With or without advice, refresh, reopen, and definition never renumber a ledger or invoke this publisher.
 
+Staged uploads are also optional. Without `--attachments`, the ordinary and `--number-advice` commands above keep identical arguments and behavior. When a first capture includes uploaded context files, pass `--attachments <absolute-manifest-file>` (which may also combine with `--number-advice` when both apply):
+
+```bash
+node .github/skills/dude-feature-definition/publish-first-capture.mjs --root . --slug <slug> --stage <absolute-staged-ledger-file> --attachments <absolute-manifest-file>
+```
+
+Before writing, the publisher validates the `version: 1` manifest (a regular, non-symlink, single-link strict UTF-8 JSON file of at most 32 KiB outside `.dude/`, with no unknown keys) and every referenced staged file (1 to 5 regular, non-symlink, single-link files outside `.dude/`, verified by byte size and `sha256` digest): allowed text files up to `256 KiB` in valid UTF-8 with no NUL bytes, PNG/JPEG/WebP images up to `4 MiB` matching their magic-byte signatures, and at most `10 MiB` total. It allocates `<NNN>-<slug>` and commits `.dude/ideas/<NNN>-<slug>.md` plus every `.dude/attachments/<NNN>-<slug>/<name>` file inside one rollback-bound `applyAtomicFileBatch` transaction guarded by inventory verification and `dude-lint`, keeping `.dude/ideas/` flat. Any failure restores pre-write bytes and removes both the ledger and every new attachment; stdout still prints only the captured idea path.
+
+To attach staged uploads to an existing workspace ledger (such as during `@dude flag` or an explicit brainstorm refresh), the coordinator invokes:
+
+```bash
+node .github/skills/dude-feature-definition/commit-attachments.mjs --root . --idea .dude/ideas/<NNN>-<slug>.md --attachments <absolute-manifest-file>
+```
+
+The command verifies the exact direct ledger identity against a clean lifecycle inventory and validates the same `version: 1` manifest before writing. It allocates non-colliding lowercase ASCII names under `.dude/attachments/<NNN>-<slug>/` with deterministic `-2`/`-3` suffixes when a name already exists on disk, never overwriting existing files and never mutating `.dude/ideas/` or `.dude/specs/`. It commits all new files in one `applyAtomicFileBatch` transaction with inventory verification and `dude-lint` inside the rollback boundary, printing JSON `{"ideaPath":"...","attachments":[...]}` on stdout or `[FAIL]` on stderr with exit code `1`.
+
 On first capture, only clear language or transcription errors may be corrected. On rerun, re-normalize managed content without opportunistically rewriting user text. Keep active questions immediately after `## Idea`, preserve resolved questions, answers, assumptions, and user edits, and add only focused questions introduced by new ambiguity. Set `status: draft` and empty `spec_path:` only for a first or still-undefined draft. A rerun of a defined ledger preserves `status: defined` and its exact `spec_path:`; never demote it or orphan its package.
 
 A rerun of a resolved ledger preserves exact `status: resolved` and its empty `spec_path:`. Only an explicit user request to reopen through `brainstorm <slug>` changes a resolved ledger to draft with an empty path and one appended lifecycle event; never infer reopen from refreshed prose.

@@ -1,0 +1,2440 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Rich New Work Intake — Feature 099 Canonical Mockup</title>
+<link rel="icon" href="data:,">
+<!--
+  FEATURE 099: RICH NEW WORK INTAKE — CANONICAL PHASE 1 OFFLINE MOCKUP
+  Visual baseline: .dude/specs/089-dude-canvas-redesign/design/variants/round-5-revisions/dude-canvas-r5-rev8.html
+  Shell and token system: .dude/specs/098-canvas-inbox-a2ui-input/design/inbox-a2ui-input.html
+  Standalone offline HTML5: zero external network, CDN, font, image, or script requests.
+
+  URL query or hash params (hash overrides query):
+    theme=clearline|dude|strata|github-app|github-deficient   mode=light|dark
+    density=comfortable|compact   text=13|14|15|16   view=new|accounts   nw=describe|github|problem
+    gh=signed-out-public|signed-in-private|signed-out-private|rate-limited-anon|rate-limited-user|
+       cred-rejected|gh-offline|non-github|no-remote   (derived after sign-in: signed-in-public)
+    session=idle|busy|pending|import|offline|uncertain
+    attErr=none|max-count|oversized-text|oversized-image|forged-png|invalid-utf8|symlink-path
+    problemTarget=standalone|089|098|099|112   accounts=signed_out|waiting|signed_in|rejected
+    drawer=nav|right   strip=open|closed   deviations=open   fast=1
+-->
+<style>
+/* =====================================================================
+   0. Page and mock-only preview bar (outside .app)
+   ===================================================================== */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; overflow: hidden; background: #e6e6e3; color: #222; font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-text-size-adjust: 100%; }
+body[data-mode="dark"] { background: #1d1f1f; color: #ddd; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled, [aria-disabled="true"] { cursor: default; }
+[hidden] { display: none !important; }
+.vh { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+.mockstrip { flex: none; position: relative; z-index: 60; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 10px; border-bottom: 1px dashed #8a8a86; background: #f2f2ef; color: #2b2b2b; font: 12px/1.35 system-ui, -apple-system, sans-serif; min-width: 0; max-width: 100%; max-height: 70vh; overflow-y: auto; overflow-x: hidden; }
+body[data-mode="dark"] .mockstrip { background: #262828; color: #dcdcdc; border-bottom-color: #777; }
+.mockstrip .mk-title { font-weight: 600; white-space: nowrap; }
+.mockstrip label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 24px; max-width: 100%; min-width: 0; }
+.mockstrip select, .mockstrip .mk { min-height: 24px; padding: 1px 6px; border: 1px solid #6f6f6b; border-radius: 4px; background: #fff; color: #222; font-size: 12px; display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; }
+.mockstrip .mk { min-width: 24px; }
+.mockstrip .mk .ic { width: 14px; height: 14px; flex: none; }
+body[data-mode="dark"] .mockstrip select, body[data-mode="dark"] .mockstrip .mk { background: #2f3131; color: #e8e8e8; border-color: #9a9a9a; }
+.mockstrip .mk-note { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border: 1px dashed #8a5a00; border-radius: 4px; background: #fff6df; color: #4a3200; font-weight: 600; max-width: 100%; overflow-wrap: anywhere; }
+body[data-mode="dark"] .mockstrip .mk-note { background: #3a2c0b; color: #ffe2a3; border-color: #c08a2a; }
+.mockstrip .mk-more { display: contents; }
+.mockstrip.closed .mk-more { display: none; }
+.mockstrip :focus-visible { outline: 2px solid #005a9e; outline-offset: 1px; }
+body[data-mode="dark"] .mockstrip :focus-visible { outline-color: #75b6e7; }
+.mk-dev { flex: 0 1 auto; max-width: 100%; min-width: 0; }
+.mk-dev[open] { flex: 1 0 100%; }
+.mk-dev > summary { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; min-width: 24px; padding: 2px 7px; border: 1px solid #6f6f6b; border-radius: 4px; background: #fff; color: #222; cursor: pointer; font-weight: 600; list-style: none; max-width: 100%; overflow-wrap: anywhere; }
+body[data-mode="dark"] .mk-dev > summary { background: #2f3131; color: #e8e8e8; border-color: #9a9a9a; }
+.mk-dev > summary::-webkit-details-marker { display: none; }
+.mk-dev > summary .ic { width: 14px; height: 14px; flex: none; transition: transform 120ms; }
+.mk-dev[open] > summary .ic { transform: rotate(90deg); }
+.mk-dev-body { margin-top: 6px; padding: 8px 10px; border: 1px dashed #6f6f6b; border-radius: 4px; background: #ffffff; color: #222; display: grid; gap: 6px; width: 100%; max-width: min(100%, 920px); max-height: min(46vh, 380px); overflow-y: auto; overflow-x: hidden; min-width: 0; overflow-wrap: anywhere; }
+body[data-mode="dark"] .mk-dev-body { background: #1f2121; color: #e6e6e6; border-color: #9a9a9a; }
+.mk-dev-body h4 { margin: 2px 0 0; font-size: 12px; font-weight: 700; color: inherit; overflow-wrap: anywhere; }
+.mk-dev-body ol, .mk-dev-body ul { margin: 0; padding-left: 20px; display: grid; gap: 4px; min-width: 0; }
+.mk-dev-body li { min-width: 0; overflow-wrap: anywhere; }
+.mk-dev-body code { font: 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+@media (max-width: 420px) {
+  .mockstrip { padding: 4px 6px; gap: 4px 6px; }
+  .mockstrip select, .mockstrip .mk, .mk-dev > summary { white-space: normal; text-align: left; }
+  .mockstrip label { flex: 1 1 130px; }
+  .mockstrip select { width: 100%; }
+  .mockstrip.closed .mk-note { display: none; }
+}
+.stage { position: relative; flex: 1; min-height: 0; min-width: 0; display: flex; align-items: stretch; overflow: hidden; }
+
+/* =====================================================================
+   1. Canvas type, density, focus (rev8 --d-* token system)
+   ===================================================================== */
+.app {
+  --t-md: var(--fs);
+  --t-sm: max(12px, calc(var(--fs) - 1px));
+  --t-xs: max(12px, calc(var(--fs) - 2px));
+  --t-h1: calc(var(--fs) + 6px);
+  --t-h2: calc(var(--fs) + 2px);
+  --ctl: 32px; --row: 36px; --hdr: 48px; --pad: 20px; --gap: 12px;
+  --drawer-w: 300px;
+  position: relative; flex: 1; display: flex; flex-direction: column;
+  min-width: 0; min-height: 0; overflow: hidden;
+  background: var(--d-bg-surface); color: var(--d-fg-default);
+  font-family: var(--d-font-ui); font-size: var(--fs); line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  container: canvas / inline-size;
+}
+.app[data-mode="light"] { color-scheme: light; }
+.app[data-mode="dark"] { color-scheme: dark; }
+.app[data-density="compact"] { --ctl: 28px; --row: 30px; --hdr: 44px; --pad: 14px; --gap: 8px; }
+.app.fast *, .app.fast *::before, .app.fast *::after { transition: none !important; }
+.app button { color: inherit; }
+.mono, code, kbd, pre { font-family: var(--d-font-mono); }
+code { font-size: 0.92em; overflow-wrap: anywhere; }
+.muted { color: var(--d-fg-muted); }
+.app :focus { outline: none; }
+.app :focus-visible { outline: 2px solid var(--d-focus-ring); outline-offset: 2px; box-shadow: 0 0 0 2px var(--d-focus-halo, transparent); }
+.app [tabindex="-1"]:is(h1, h2, h3, p, div:not([role]), section):focus-visible { outline: none; box-shadow: none; }
+.app a, .app .link { color: var(--d-fg-link); text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px; }
+.app .link { display: inline; padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.app .link.tl { display: inline-flex; align-items: center; min-height: 24px; min-width: 24px; }
+.app .link:hover, .app a:hover { text-decoration-thickness: 2px; }
+/* Inline-block box: one line = 20px line box + 2px padding each side = 24px for any font
+   metrics at 13-16px; long URLs still wrap at <wbr>, and the focus ring is one rectangle. */
+.pad-link { display: inline-block; max-width: 100%; min-height: 24px; padding-block: 2px; line-height: 20px; border-radius: var(--d-r-sm); overflow-wrap: anywhere; }
+.pad-link .ic { width: 14px; height: 14px; vertical-align: -2px; margin-left: 3px; }
+svg.ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.35; stroke-linecap: round; stroke-linejoin: round; }
+svg.ic .f { fill: currentColor; stroke: none; }
+h1, h2, h3, h4, p, ul, ol, dl, dd, figure, blockquote { margin: 0; }
+ul.plain, ol.plain { list-style: none; padding: 0; }
+
+/* =====================================================================
+   2. Chrome: top bar, three-pane shell, modal drawers, status bar
+   ===================================================================== */
+.root { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.skip { position: absolute; left: 8px; top: -80px; z-index: 90; padding: 6px 10px; border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl); background: var(--d-bg-raised); color: var(--d-fg-default); }
+.skip:focus { top: 8px; }
+.topbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-height: var(--hdr); padding: 6px 10px; border-bottom: 1px solid var(--d-divider); background: var(--d-bg-surface); min-width: 0; }
+.tb-left { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; flex: 1 1 110px; min-width: 0; }
+.tb-title { margin: 0; font-size: var(--t-h2); font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.tb-right { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 6px; margin-left: auto; min-width: 0; max-width: 100%; }
+.shell { position: relative; flex: 1; min-height: 0; min-width: 0; display: grid; grid-template-rows: minmax(0, 1fr); }
+.shell.wide { grid-template-columns: var(--nav-w, 248px) 1px minmax(0, 1fr) 1px var(--right-w, 320px); }
+.shell.narrow { grid-template-columns: minmax(0, 1fr); }
+.pane { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.pane.nav { background: var(--d-bg-nav); }
+.pane.center { background: var(--d-bg-surface); container: center / inline-size; }
+.pane.right { background: var(--d-bg-surface); container: right / inline-size; }
+.sep { position: relative; z-index: 5; width: 24px; margin-inline: -11.5px; min-height: 0; background: transparent; cursor: col-resize; touch-action: none; }
+.sep::after { content: ""; position: absolute; inset-block: 0; left: 50%; width: 1px; background: var(--d-border-default); pointer-events: none; }
+.sep:hover::after, .sep.dragging::after { background: var(--d-focus-ring); }
+.app .sep:focus-visible { outline: 2px solid var(--d-focus-ring); outline-offset: -2px; box-shadow: none; background: transparent; }
+.app .sep:focus-visible::after { background: var(--d-focus-ring); }
+.pane.drawer { position: absolute; top: 0; bottom: 0; left: 0; z-index: 50; width: var(--drawer-w); max-width: calc(100% - 12px); border-right: 1px solid var(--d-divider); box-shadow: var(--d-shadow-overlay); }
+.pane.drawer.drawer-r { left: auto; right: 0; border-right: 0; border-left: 1px solid var(--d-divider); }
+.pane.right > .rbody { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.backdrop { position: absolute; inset: 0; z-index: 40; background: var(--d-scrim); }
+.scroll { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden; }
+.statusbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-height: 28px; padding: 3px 12px; border-top: 1px solid var(--d-divider); background: var(--d-bg-nav); color: var(--d-fg-muted); font-size: var(--t-xs); min-width: 0; }
+.statusbar .sb { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.statusbar .sb b { color: var(--d-fg-default); font-weight: 600; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--d-fg-muted); flex: none; }
+.dot.ok { background: var(--d-accent-emphasis); }
+.dot.warn { background: var(--d-attention-fg); border-radius: 1px; transform: rotate(45deg); width: 7px; height: 7px; }
+
+/* =====================================================================
+   3. Controls (rev8 baseline; control boundaries use border.control)
+   ===================================================================== */
+.ib { display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: var(--ctl); min-height: var(--ctl); padding: 0; border: 0; border-radius: var(--d-r-ctl); background: transparent; color: var(--d-fg-muted); }
+.ib:hover:not(:disabled), .ib[aria-expanded="true"] { background: var(--d-bg-hover); color: var(--d-fg-default); }
+.ib.lab { gap: 6px; padding: 0 8px; color: var(--d-fg-default); font-size: var(--t-sm); white-space: nowrap; }
+.ib.lab .ic { color: var(--d-fg-muted); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--ctl); min-width: 24px; padding: 2px 12px; border: var(--d-bw) solid var(--d-border-control); border-radius: var(--d-r-ctl); background: var(--d-bg-raised); color: var(--d-fg-default); font-size: var(--t-sm); font-weight: var(--d-w-med); line-height: 1.3; white-space: nowrap; text-align: center; max-width: 100%; }
+.btn:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--d-bg-hover-solid); }
+.btn:active:not(:disabled):not([aria-disabled="true"]) { background: var(--d-bg-pressed); }
+.btn.primary { border-color: var(--d-accent-emphasis); background: var(--d-accent-emphasis); color: var(--d-fg-onAccent); font-weight: 600; }
+.btn.primary:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--d-accent-emphasis-hover); border-color: var(--d-accent-emphasis-hover); }
+.btn.quiet { border-color: transparent; background: transparent; }
+.btn.quiet:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--d-bg-hover); }
+.btn.sm { min-height: 24px; padding: 1px 8px; font-size: var(--t-xs); }
+.btn:disabled, .btn[aria-disabled="true"] { border-style: dashed; border-color: var(--d-border-control); background: transparent; color: var(--d-fg-muted); font-weight: var(--d-w-med); }
+.input { width: 100%; min-width: 0; max-width: 100%; min-height: var(--ctl); padding: 3px 8px; border: var(--d-bw) solid var(--d-border-control); border-radius: var(--d-r-menu); background: var(--d-bg-raised); color: var(--d-fg-default); font-size: var(--t-sm); line-height: 1.4; }
+textarea.input { resize: vertical; min-height: 84px; padding: 6px 8px; font-size: var(--t-md); }
+.input::placeholder { color: var(--d-fg-muted); opacity: 1; }
+.input[readonly] { background: var(--d-bg-sunken); }
+.input[aria-invalid="true"] { border-color: var(--d-danger-fg); box-shadow: inset 0 0 0 1px var(--d-danger-fg); }
+select.input { width: auto; max-width: 100%; padding-right: 8px; }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
+.lab { font-size: var(--t-sm); font-weight: 600; color: var(--d-fg-default); overflow-wrap: anywhere; }
+.big-lab { font-size: var(--t-h2); }
+.hint { font-size: var(--t-sm); color: var(--d-fg-muted); overflow-wrap: anywhere; }
+.pill { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 0 7px; min-height: 18px; border: 1px solid var(--d-border-control); border-radius: var(--d-pill-r); color: var(--d-fg-muted); font-size: var(--t-xs); line-height: 1.35; white-space: nowrap; max-width: 100%; }
+.pill .ic { width: 12px; height: 12px; }
+.pill-open { color: var(--d-fg-default); }
+.pill-open .ic { color: var(--d-success-fg); }
+.tag { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border: 1px dashed var(--d-border-control); border-radius: var(--d-r-sm); color: var(--d-fg-muted); font-size: var(--t-xs); white-space: nowrap; }
+.lbl { display: inline-flex; align-items: center; padding: 0 7px; min-height: 18px; border: 1px solid var(--d-border-control); border-radius: var(--d-pill-r); background: var(--d-bg-raised); color: var(--d-fg-default); font-size: var(--t-xs); line-height: 1.35; max-width: 100%; overflow-wrap: anywhere; }
+mark { background: var(--d-accent-subtle); color: var(--d-fg-default); text-decoration: underline 2px var(--d-accent-fg); text-underline-offset: 3px; }
+
+/* =====================================================================
+   4. Navigator rail (rev8)
+   ===================================================================== */
+.nav-head { flex: none; display: flex; align-items: center; gap: 4px; min-height: var(--hdr); padding: 0 8px 0 14px; }
+.ws-name { flex: 1; min-width: 0; font-size: var(--t-md); font-weight: 600; overflow-wrap: anywhere; }
+.nav-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 4px 12px 12px; }
+.nav-group { margin-bottom: 12px; }
+.nav-group__header { display: flex; align-items: center; min-height: 30px; gap: 4px; }
+.app .nav-group__toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; min-width: 24px; padding: 2px 8px; border: 0; border-radius: var(--d-r-ctl); background: transparent; color: var(--d-fg-muted); font-size: var(--t-xs); font-weight: 600; text-align: left; }
+.app[data-density="compact"] .nav-group__toggle { min-height: 24px; }
+.app .nav-group__toggle:hover { background: var(--d-bg-hover); color: var(--d-fg-default); }
+.nav-group__chevron { width: 14px; height: 14px; flex: none; transition: transform 120ms ease; }
+.nav-group__toggle[aria-expanded="false"] .nav-group__chevron { transform: rotate(-90deg); }
+.nav-group__body { display: grid; gap: 1px; }
+.nav-row { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; min-height: var(--row); padding: 4px 10px; border: 0; border-radius: var(--d-r-ctl); background: transparent; color: var(--d-fg-default); font-size: var(--t-md); text-align: left; }
+.nav-row:hover { background: var(--d-bg-hover); }
+.nav-row[aria-current="page"] { background: var(--d-bg-selected); font-weight: 600; }
+.nav-row .ic { color: var(--d-fg-muted); }
+.nav-row .nl { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.nav-row .nc { color: var(--d-fg-muted); font-size: var(--t-xs); font-weight: 400; flex: none; overflow-wrap: anywhere; }
+/* rev8 rail footer: Settings pins below the scrolling groups (docked and drawer). Inline padding matches .nav-scroll so rows share one left edge. */
+.nav-foot { flex: none; padding: 6px 12px; border-top: 1px solid var(--d-border-muted); }
+
+/* =====================================================================
+   5. Center content, right pane, notes, kv, disclosures
+   ===================================================================== */
+.cv { padding: 14px var(--pad) 40px; min-width: 0; }
+.qual { display: flex; gap: 8px; align-items: flex-start; padding: 6px 10px; border: 1px dashed var(--d-border-control); border-radius: var(--d-r-ctl); color: var(--d-fg-muted); font-size: var(--t-sm); max-width: 75ch; min-width: 0; overflow-wrap: anywhere; }
+.qual .ic { margin-top: 2px; }
+.note { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--d-border-default); border-radius: var(--d-r-ctl); background: var(--d-bg-sunken); font-size: var(--t-sm); max-width: 75ch; min-width: 0; overflow-wrap: anywhere; }
+.note > .ic { margin-top: 2px; flex: none; }
+.note.warn { border-color: var(--d-attention-fg); }
+.note.warn > .ic { color: var(--d-attention-fg); }
+.note.err { border-color: var(--d-danger-fg); }
+.note.err > .ic { color: var(--d-danger-fg); }
+.note.ok { border-color: var(--d-success-fg); }
+.note.ok > .ic { color: var(--d-success-fg); }
+.note-b { flex: 1 1 auto; display: grid; gap: 4px; min-width: 0; }
+.note-b > b { font-weight: 600; }
+.note-b .row-actions { margin-top: 2px; }
+.errs { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+.why { display: grid; gap: 6px; min-width: 0; max-width: 75ch; }
+.why-dis { font-size: var(--t-sm); color: var(--d-fg-muted); overflow-wrap: anywhere; }
+.why-dis b { color: var(--d-fg-default); font-weight: 600; }
+.chk { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--t-xs); color: var(--d-fg-muted); min-width: 0; }
+.chk li { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
+.chk .ic { width: 14px; height: 14px; }
+.chk li.ok .ic { color: var(--d-success-fg); }
+.chk li.bad { color: var(--d-fg-default); font-weight: 600; }
+.chk li.bad .ic { color: var(--d-attention-fg); }
+.stepper { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: var(--t-sm); min-width: 0; }
+.stepper li { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.stepper li .st { color: var(--d-fg-muted); font-size: var(--t-xs); }
+.stepper li.cur { font-weight: 600; }
+.stepper li.done .ic { color: var(--d-success-fg); }
+.stepper li.todo { color: var(--d-fg-muted); }
+.kv { display: grid; grid-template-columns: minmax(90px, max-content) minmax(0, 1fr); gap: 4px 14px; font-size: var(--t-sm); min-width: 0; }
+.kv dt { color: var(--d-fg-muted); overflow-wrap: anywhere; }
+.kv dd { min-width: 0; overflow-wrap: anywhere; }
+details.disc { min-width: 0; }
+details.disc > summary { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; min-width: 24px; cursor: pointer; color: var(--d-fg-default); font-size: var(--t-sm); list-style: none; max-width: 100%; overflow-wrap: anywhere; border-radius: var(--d-r-ctl); }
+details.disc > summary::-webkit-details-marker { display: none; }
+details.disc > summary .ic { transition: transform 120ms; color: var(--d-fg-muted); }
+details.disc[open] > summary .ic.chev { transform: rotate(90deg); }
+details.disc > .dbody { margin: 6px 0 0 22px; min-width: 0; display: grid; gap: 6px; }
+details.sprompt > .dbody { margin-left: 0; }
+.sprompt pre { margin: 0; padding: 8px 10px; border: 1px solid var(--d-border-muted); border-radius: var(--d-r-ctl); background: var(--d-bg-sunken); color: var(--d-fg-default); font-size: var(--t-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; min-width: 0; }
+.empty { display: flex; align-items: center; gap: 8px; padding: 14px 0; color: var(--d-fg-muted); font-size: var(--t-sm); overflow-wrap: anywhere; }
+.rhead { flex: none; display: flex; align-items: center; gap: 6px; min-height: var(--hdr); padding: 0 8px 0 14px; border-bottom: 1px solid var(--d-border-muted); }
+.rhead h2 { flex: 1; min-width: 0; font-size: var(--t-md); font-weight: 600; overflow-wrap: anywhere; }
+.rbody { padding: 12px 14px 30px; display: grid; gap: 18px; align-content: start; min-width: 0; }
+.rsec { min-width: 0; display: grid; gap: 6px; }
+.rsec h3 { font-size: var(--t-sm); font-weight: 600; overflow-wrap: anywhere; }
+.rsec .kv { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.rsec .kv dt { font-size: var(--t-xs); }
+.rsec .kv dd { margin-bottom: 6px; }
+.pv-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-weight: 600; }
+.pv-title { font-size: var(--t-md); font-weight: 600; overflow-wrap: anywhere; }
+.lbls { display: flex; flex-wrap: wrap; gap: 4px 6px; min-width: 0; }
+.cm-list { display: grid; min-width: 0; }
+.cm-list > li { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--d-border-muted); min-width: 0; }
+.cm-h { font-size: var(--t-xs); color: var(--d-fg-muted); overflow-wrap: anywhere; }
+.cm-h b { color: var(--d-fg-default); }
+.md { display: grid; gap: 8px; font-size: var(--t-sm); line-height: 1.5; min-width: 0; overflow-wrap: anywhere; }
+.md ul, .md ol { padding-left: 20px; display: grid; gap: 2px; }
+.md .md-h { font-weight: 600; }
+.md blockquote { padding: 2px 0 2px 10px; border-left: 2px solid var(--d-border-control); color: var(--d-fg-muted); }
+.md .md-pre { margin: 0; padding: 8px 10px; border: 1px solid var(--d-border-muted); border-radius: var(--d-r-ctl); background: var(--d-bg-sunken); font-size: var(--t-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.md-lit { font-family: var(--d-font-mono); font-size: 0.92em; color: var(--d-fg-muted); overflow-wrap: anywhere; }
+
+/* =====================================================================
+   6. New work (rev8 classes adapted to three modes)
+   ===================================================================== */
+.decide { display: grid; gap: 16px; max-width: 820px; min-width: 0; }
+.app[data-density="compact"] .decide { gap: 12px; }
+.nw-panel { display: grid; gap: 16px; min-width: 0; }
+.app[data-density="compact"] .nw-panel { gap: 12px; }
+.nw-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border: 1px solid var(--d-border-default); border-radius: var(--d-r-menu); background: var(--d-bg-surface); max-width: 100%; min-width: 0; }
+.seg > button { display: inline-flex; align-items: center; gap: 6px; min-height: max(24px, calc(var(--ctl) - 4px)); min-width: 24px; padding: 2px 10px; border: 1px solid transparent; border-radius: var(--d-r-ctl); background: transparent; color: var(--d-fg-default); font-size: var(--t-sm); line-height: 1.3; white-space: nowrap; max-width: 100%; text-align: left; }
+.seg > button .ic { color: var(--d-fg-muted); }
+.seg > button:hover { background: var(--d-bg-hover); }
+.seg > button[aria-selected="true"], .seg > button[aria-current="page"] { background: var(--d-bg-selected); border-color: var(--d-border-control); font-weight: 600; }
+.seg > button[aria-selected="true"] .ic, .seg > button[aria-current="page"] .ic { color: var(--d-fg-default); }
+.nw-att { display: grid; gap: 8px; min-width: 0; }
+.nw-att-h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.dropzone { display: grid; gap: 8px; padding: 10px 12px; border: 1px dashed var(--d-border-control); border-radius: var(--d-r-menu); background: var(--d-bg-sunken); min-width: 0; }
+.dropzone.over { border-style: solid; border-color: var(--d-accent-fg); background: var(--d-bg-selected); }
+.dz-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; }
+.dz-main > .ic { color: var(--d-fg-muted); }
+.dz-copy { flex: 1 1 180px; min-width: 0; display: grid; gap: 1px; font-size: var(--t-sm); }
+.dz-actions { display: flex; flex-wrap: wrap; gap: 6px 8px; min-width: 0; }
+.att-list { display: grid; gap: 0; border: 1px solid var(--d-border-default); border-radius: var(--d-r-ctl); background: var(--d-bg-raised); min-width: 0; }
+.att-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto auto; align-items: center; gap: 4px 8px; padding: 4px 6px 4px 10px; border-bottom: 1px solid var(--d-border-muted); font-size: var(--t-sm); min-height: 32px; min-width: 0; }
+.att-row:last-child { border-bottom: 0; }
+.att-row > .ic { color: var(--d-fg-muted); }
+.att-name { min-width: 0; overflow-wrap: anywhere; font-weight: var(--d-w-med); }
+.att-name.mono { font-size: var(--t-xs); }
+.att-meta { color: var(--d-fg-muted); font-size: var(--t-xs); white-space: nowrap; }
+.att-rm { min-width: 24px; min-height: 24px; padding: 2px 8px; font-size: var(--t-xs); }
+.rp { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--d-border-default); border-radius: var(--d-r-menu); background: var(--d-bg-surface); min-width: 0; }
+.rp-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
+.rp-list { display: grid; min-width: 0; border-top: 1px solid var(--d-border-muted); }
+.rp-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; width: 100%; min-height: 32px; padding: 4px 8px; border: 0; border-bottom: 1px solid var(--d-border-muted); background: transparent; color: var(--d-fg-default); font-size: var(--t-sm); text-align: left; }
+.rp-row:hover:not([aria-disabled="true"]) { background: var(--d-bg-hover); }
+.rp-row .ic { color: var(--d-fg-muted); }
+.rp-path { min-width: 0; font-family: var(--d-font-mono); font-size: var(--t-xs); overflow-wrap: anywhere; }
+.rp-st { font-size: var(--t-xs); color: var(--d-fg-muted); white-space: nowrap; }
+.rp-row:not([aria-disabled="true"]) .rp-st { color: var(--d-fg-link); font-weight: 600; }
+.rp-row[aria-disabled="true"] { color: var(--d-fg-muted); }
+.gh-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding-bottom: 10px; border-bottom: 1px solid var(--d-border-muted); min-width: 0; }
+.gh-repo { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; font-size: var(--t-sm); }
+.gh-repo code { font-weight: 600; }
+.gh-bar-act { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: auto; min-width: 0; }
+.ghbadge { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; min-height: 22px; border: 1px solid var(--d-border-control); border-radius: var(--d-pill-r); color: var(--d-fg-default); font-size: var(--t-xs); max-width: 100%; overflow-wrap: anywhere; }
+.ghbadge .ic { width: 14px; height: 14px; color: var(--d-fg-muted); }
+.ghbadge.anon { border-style: dashed; }
+.gh-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.gh-tools .search { flex: 1 1 220px; min-width: 0; }
+.gh-count { font-size: var(--t-sm); color: var(--d-fg-muted); }
+.gh-list { display: grid; border-top: 1px solid var(--d-border-muted); min-width: 0; }
+.gh-opt { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 4px 10px; align-items: start; width: 100%; min-width: 0; min-height: 44px; padding: 9px 10px 9px 8px; border: 1px solid transparent; border-left-width: 2px; border-bottom-color: var(--d-border-muted); background: transparent; color: var(--d-fg-default); cursor: pointer; }
+.app[data-density="compact"] .gh-opt { padding: 6px 8px 6px 6px; min-height: 36px; }
+.gh-opt:hover { background: var(--d-bg-hover); }
+.gh-opt[aria-selected="true"] { background: var(--d-bg-selected); border-color: var(--d-accent-fg); border-left-color: var(--d-accent-fg); }
+.gh-ic { color: var(--d-success-fg); margin-top: 2px; display: inline-flex; }
+.gh-main { display: grid; gap: 4px; min-width: 0; }
+.gh-title { font-size: var(--t-md); font-weight: var(--d-w-med); overflow-wrap: anywhere; }
+.gh-num { font-family: var(--d-font-mono); color: var(--d-fg-muted); font-weight: 400; margin-right: 4px; }
+.gh-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: var(--t-xs); color: var(--d-fg-muted); min-width: 0; }
+.gh-cm { display: inline-flex; align-items: center; gap: 3px; }
+.gh-cm .ic { width: 14px; height: 14px; }
+.gh-sel { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; min-height: 20px; border: 1px solid var(--d-accent-fg); border-radius: var(--d-pill-r); background: var(--d-bg-raised); color: var(--d-fg-default); font-size: var(--t-xs); font-weight: 600; white-space: nowrap; }
+.gh-sel .ic { width: 14px; height: 14px; color: var(--d-accent-fg); }
+.ref-msg { display: flex; align-items: flex-start; gap: 6px; font-size: var(--t-sm); overflow-wrap: anywhere; min-width: 0; }
+.ref-msg .ic { margin-top: 2px; flex: none; }
+.ref-msg.bad { color: var(--d-danger-fg); font-weight: 600; }
+.ref-msg.good .ic { color: var(--d-success-fg); }
+
+/* =====================================================================
+   7. Settings > Accounts
+   ===================================================================== */
+.acct { display: grid; gap: 16px; max-width: 720px; min-width: 0; }
+.acct-h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.acct-h h2 { font-size: var(--t-h1); font-weight: 600; }
+.acct-p { font-size: var(--t-md); max-width: 70ch; overflow-wrap: anywhere; }
+.acct-sec { display: grid; gap: 6px; min-width: 0; }
+.acct-sec h3 { font-size: var(--t-md); font-weight: 600; }
+.acct-list { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: var(--t-md); max-width: 70ch; overflow-wrap: anywhere; }
+.acct-state { display: grid; gap: 10px; padding: 12px 0; border-top: 1px solid var(--d-border-muted); border-bottom: 1px solid var(--d-border-muted); min-width: 0; }
+.devcode { display: inline-block; justify-self: start; max-width: 100%; padding: 6px 14px; border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl); background: var(--d-bg-sunken); font-family: var(--d-font-mono); font-size: calc(var(--fs) + 8px); font-weight: 600; line-height: 1.2; letter-spacing: 0.12em; overflow-wrap: anywhere; }
+.who { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: var(--t-md); min-width: 0; }
+.who > .ic { color: var(--d-fg-muted); }
+.who.signed > .ic { color: var(--d-success-fg); }
+
+/* =====================================================================
+   8. Native dialog (Fix / Ship confirmation)
+   ===================================================================== */
+dialog.dlg { padding: 0; margin: auto; width: min(520px, calc(100vw - 24px)); max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); border: var(--d-bw) solid var(--d-border-default); border-radius: var(--d-r-dlg); background: var(--d-bg-raised); color: var(--d-fg-default); box-shadow: var(--d-shadow-overlay); overflow: hidden; font: inherit; }
+dialog.dlg:not([open]) { display: none; }
+dialog.dlg[open] { display: flex; flex-direction: column; }
+dialog.dlg::backdrop { background: var(--d-scrim, rgba(20, 20, 20, 0.45)); }
+.dlg-h { display: flex; align-items: flex-start; gap: 8px; padding: 12px 16px 8px; border-bottom: 1px solid var(--d-border-muted); }
+.dlg-h h2 { flex: 1; min-width: 0; font-size: var(--t-h2); font-weight: 600; overflow-wrap: anywhere; }
+.dlg-b { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px; display: grid; gap: 10px; align-content: start; min-width: 0; overflow-wrap: anywhere; }
+.dlg-f { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 10px 16px 14px; border-top: 1px solid var(--d-border-muted); }
+
+/* =====================================================================
+   9. Narrow reflow (768, 360, 180, 200% zoom — zero page overflow)
+   ===================================================================== */
+@container canvas (max-width: 420px) {
+  .topbar { padding: 4px 6px; gap: 4px; }
+  .statusbar { padding: 3px 6px; gap: 2px 8px; }
+  .seg > button, .ib.lab { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+}
+@container center (max-width: 520px) {
+  .gh-opt { grid-template-columns: 18px minmax(0, 1fr); }
+  .gh-sel { grid-column: 2; justify-self: start; }
+  .gh-bar-act { margin-left: 0; }
+}
+@container center (max-width: 480px) {
+  .att-row { grid-template-columns: 16px minmax(0, 1fr) auto; }
+  .att-meta { grid-column: 2; white-space: normal; }
+}
+@container center (max-width: 460px) {
+  .kv { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .kv dd { margin-bottom: 6px; }
+}
+@container center (max-width: 400px) {
+  .cv { padding: 10px 8px 32px; }
+  .btn, .seg > button { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+  .dropzone, .rp { padding: 8px; }
+  .rp-row { grid-template-columns: 16px minmax(0, 1fr); }
+  .rp-st { grid-column: 2; white-space: normal; }
+  .att-row { padding-left: 6px; }
+  details.disc > .dbody { margin-left: 0; }
+  .devcode { font-size: var(--t-h2); letter-spacing: 0.06em; }
+}
+@container center (max-width: 260px) {
+  .att-rm .rm-t { display: none; }
+  .att-rm { padding: 2px 4px; }
+}
+@container right (max-width: 240px) {
+  .rbody { padding: 10px 8px 24px; }
+}
+
+/* =====================================================================
+   10. Forced colors and reduced motion
+   ===================================================================== */
+@media (forced-colors: active) {
+  .app :focus-visible { outline: 2px solid Highlight; }
+  .btn, .input, .seg, .pill, .lbl, .tag, .ghbadge, .note, .qual, .dropzone, .att-list, .rp, .devcode, .sprompt pre, .md .md-pre, dialog.dlg, .pane.drawer, .nav-foot { border-color: CanvasText; }
+  .btn.primary:not(:disabled):not([aria-disabled="true"]) { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
+  .btn:disabled, .btn[aria-disabled="true"] { forced-color-adjust: none; background: Canvas; color: GrayText; border-color: GrayText; border-style: dashed; }
+  .seg > button { border-color: Canvas; }
+  .seg > button[aria-selected="true"], .seg > button[aria-current="page"], .nav-row[aria-current="page"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .gh-opt { border-color: Canvas; border-bottom-color: GrayText; }
+  .gh-opt[aria-selected="true"] { border-color: Highlight; border-left-width: 4px; }
+  .gh-sel { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
+  .gh-sel .ic { color: HighlightText; }
+  .input[aria-invalid="true"] { border-width: 2px; }
+  .note.err { border-width: 2px; }
+  .note.warn { border-style: dashed; }
+  .dropzone.over { border: 2px solid Highlight; }
+  .rp-row[aria-disabled="true"] { color: GrayText; }
+  .sep::after { forced-color-adjust: none; background: CanvasText; }
+  .app .sep:focus-visible::after { background: Highlight; }
+  .dot { forced-color-adjust: none; background: CanvasText; }
+  mark { forced-color-adjust: none; background: Mark; color: MarkText; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+<defs>
+  <symbol id="i-panel-left" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 2.75v10.5"/></symbol>
+  <symbol id="i-panel-right" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M10 2.75v10.5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></symbol>
+  <symbol id="i-chev-down" viewBox="0 0 16 16"><path d="M3.5 6 8 10.5 12.5 6"/></symbol>
+  <symbol id="i-chev-right" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.45-3.55M13 2.75v3h-3"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 2.25 14.25 13H1.75z"/><path d="M8 6.5v3"/><circle class="f" cx="8" cy="11.1" r=".75"/></symbol>
+  <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M8 7.25v3.5"/><circle class="f" cx="8" cy="5.25" r=".8"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M8 4.75V8l2.25 1.5"/></symbol>
+  <symbol id="i-dot" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.5"/></symbol>
+  <symbol id="i-image" viewBox="0 0 16 16"><rect x="2.25" y="3" width="11.5" height="10" rx="1.5"/><circle class="f" cx="5.75" cy="6.25" r="1"/><path d="M2.75 11.25 6 8.25l2.5 2.25 2-1.75 2.75 2.5"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 16 16"><path d="M4 2.25h5.5L13 5.75v8H4z"/><path d="M9.5 2.25v3.5H13M6 8.5h4.5M6 11h3"/></symbol>
+  <symbol id="i-code" viewBox="0 0 16 16"><path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 16 16"><path d="M8 10.5V2.75M5 5.5 8 2.5l3 3"/><path d="M2.75 10v2.25a1 1 0 0 0 1 1h8.5a1 1 0 0 0 1-1V10"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 16 16"><path d="M10.75 5.25 6.4 9.6a1.25 1.25 0 0 0 1.77 1.77l4.6-4.6a2.75 2.75 0 0 0-3.9-3.9L4.3 7.4a4.25 4.25 0 0 0 6 6l3.2-3.2"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+  <symbol id="i-comment" viewBox="0 0 16 16"><path d="M2.5 3.5h11v7.25h-6L4.5 13.25v-2.5h-2z"/></symbol>
+  <symbol id="i-save" viewBox="0 0 16 16"><path d="M3 2.75h8l2.25 2.25v8.25H3z"/><path d="M5.25 2.75v3h5v-3M5.25 13.25V9.5h5.5v3.75"/></symbol>
+  <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.25v9.5L12.5 8z"/></symbol>
+  <symbol id="i-issue" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><circle class="f" cx="8" cy="8" r="1.5"/></symbol>
+  <symbol id="i-flag" viewBox="0 0 16 16"><path d="M3.5 14V2.5M3.5 3h8l-1.75 2.75L11.5 8.5h-8"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 16 16"><path d="M10.75 2.75 13.25 5.25 5.5 13H3v-2.5z"/><path d="M9.25 4.25l2.5 2.5"/></symbol>
+  <symbol id="i-user" viewBox="0 0 16 16"><circle cx="8" cy="5.5" r="2.75"/><path d="M2.75 13.5c.6-2.6 2.75-4 5.25-4s4.65 1.4 5.25 4"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2"/><path d="M7 3.51L7 1.83A6.25 6.25 0 0 1 9 1.83L9 3.51A4.6 4.6 0 0 1 11.39 4.89L12.84 4.05A6.25 6.25 0 0 1 13.84 5.78L12.39 6.62A4.6 4.6 0 0 1 12.39 9.38L13.84 10.22A6.25 6.25 0 0 1 12.84 11.95L11.39 11.11A4.6 4.6 0 0 1 9 12.49L9 14.17A6.25 6.25 0 0 1 7 14.17L7 12.49A4.6 4.6 0 0 1 4.61 11.11L3.16 11.95A6.25 6.25 0 0 1 2.16 10.22L3.61 9.38A4.6 4.6 0 0 1 3.61 6.62L2.16 5.78A6.25 6.25 0 0 1 3.16 4.05L4.61 4.89A4.6 4.6 0 0 1 7 3.51z"/></symbol>
+  <symbol id="i-ext" viewBox="0 0 16 16"><path d="M9 2.75h4.25V7M13 3 7.5 8.5"/><path d="M11.5 9.5v3.25a.75.75 0 0 1-.75.75h-7.5a.75.75 0 0 1-.75-.75v-7.5a.75.75 0 0 1 .75-.75H6.5"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 16 16"><path d="M1.75 8S4 3.75 8 3.75 14.25 8 14.25 8 12 12.25 8 12.25 1.75 8 1.75 8z"/><circle cx="8" cy="8" r="2"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 16 16"><circle cx="4.5" cy="3.75" r="1.5"/><circle cx="4.5" cy="12.25" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.25v5.5M4.5 8.75c0-1.75 1.5-2.75 3.5-2.75h2"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.5"/><circle cx="10.5" cy="8" r="1.5"/><circle cx="6.5" cy="11.5" r="1.5"/></symbol>
+</defs>
+</svg>
+
+<div id="strip-root"></div>
+<div class="stage" id="stage">
+  <div class="app" id="app">
+    <div class="root" id="root"></div>
+    <dialog class="dlg" id="ship-dlg" aria-labelledby="ship-h" aria-describedby="ship-d">
+      <div class="dlg-h"><h2 id="ship-h">Fix / Ship this issue?</h2></div>
+      <div class="dlg-b">
+        <p id="ship-d"><code id="ship-ref">E-G-C/dude#142</code> goes to Dude with the Fix / Ship action. Dude can start work right away, changing files and running commands in this workspace.</p>
+        <p class="hint">To talk it through first, choose Brainstorm this issue. To only record it, choose Save for later.</p>
+      </div>
+      <div class="dlg-f">
+        <button type="button" class="btn" data-dlg="cancel" autofocus>Cancel</button>
+        <button type="button" class="btn primary" data-dlg="confirm">Fix / Ship issue</button>
+      </div>
+    </dialog>
+  </div>
+</div>
+<div id="live" class="vh" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+
+/* =====================================================================
+   1. Utilities
+   ===================================================================== */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ic = (id, cls = '') => `<svg class="ic${cls ? ` ${cls}` : ''}" aria-hidden="true" focusable="false"><use href="#i-${id}"></use></svg>`;
+const plural = (n, w, many = `${w}s`) => `${n} ${n === 1 ? w : many}`;
+const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const announce = (msg) => { const l = $('#live'); if (!l) return; l.textContent = ''; setTimeout(() => { l.textContent = msg; }, 30); };
+const go = (fn) => setTimeout(fn, M.fast ? 0 : 700);
+const fmtSize = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1048576).toFixed(1)} MiB`);
+const slugify = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'item';
+const hl = (text, q) => {
+  const s = String(text ?? '');
+  const n = String(q || '').trim();
+  if (!n) return esc(s);
+  const i = s.toLowerCase().indexOf(n.toLowerCase());
+  if (i < 0) return esc(s);
+  return `${esc(s.slice(0, i))}<mark>${esc(s.slice(i, i + n.length))}</mark>${esc(s.slice(i + n.length))}`;
+};
+const matchQ = (q, ...fields) => !q || fields.some((f) => String(f || '').toLowerCase().includes(q.toLowerCase()));
+
+/* Safe Markdown subset: escaped text, inline code, bold, lists, quotes, fenced code.
+   Links and images stay literal text (offline allowLinks={false}); nothing is fetched. */
+function mdInline(src) {
+  return String(src).split(/(`[^`\n]+`)/g).map((part) => {
+    if (/^`[^`\n]+`$/.test(part)) return `<code>${esc(part.slice(1, -1))}</code>`;
+    let h = esc(part);
+    h = h.replace(/!?\[[^\]\n]*\]\([^)\s]*\)/g, (m) => `<span class="md-lit">${m}</span>`);
+    h = h.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    return h;
+  }).join('');
+}
+function mdBlocks(src) {
+  const lines = String(src).replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  const isStart = (l) => /^```/.test(l) || /^#{1,6}\s/.test(l) || /^\s*[-*]\s+/.test(l) || /^\s*\d+\.\s+/.test(l) || /^>\s?/.test(l);
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^```/.test(line)) {
+      const buf = []; i += 1;
+      while (i < lines.length && !/^```/.test(lines[i])) { buf.push(lines[i]); i += 1; }
+      i += 1;
+      out.push(`<pre class="md-pre"><code>${esc(buf.join('\n'))}</code></pre>`);
+      continue;
+    }
+    if (!line.trim()) { i += 1; continue; }
+    if (/^#{1,6}\s/.test(line)) { out.push(`<p class="md-h">${mdInline(line.replace(/^#{1,6}\s+/, ''))}</p>`); i += 1; continue; }
+    if (/^\s*[-*]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) { items.push(`<li>${mdInline(lines[i].replace(/^\s*[-*]\s+/, ''))}</li>`); i += 1; }
+      out.push(`<ul>${items.join('')}</ul>`);
+      continue;
+    }
+    if (/^\s*\d+\.\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) { items.push(`<li>${mdInline(lines[i].replace(/^\s*\d+\.\s+/, ''))}</li>`); i += 1; }
+      out.push(`<ol>${items.join('')}</ol>`);
+      continue;
+    }
+    if (/^>\s?/.test(line)) {
+      const buf = [];
+      while (i < lines.length && /^>\s?/.test(lines[i])) { buf.push(lines[i].replace(/^>\s?/, '')); i += 1; }
+      out.push(`<blockquote>${mdInline(buf.join(' '))}</blockquote>`);
+      continue;
+    }
+    const buf = [];
+    while (i < lines.length && lines[i].trim() && !isStart(lines[i])) { buf.push(lines[i].trim()); i += 1; }
+    out.push(`<p>${mdInline(buf.join(' '))}</p>`);
+  }
+  return `<div class="md">${out.join('')}</div>`;
+}
+
+/* =====================================================================
+   2. Baked themes (Clearline default, Dude, Strata, GitHub app) plus a
+      contrast-deficient GitHub host palette that the guard repairs.
+   ===================================================================== */
+const THEMES = {
+  clearline: {
+    id: 'clearline', name: 'Clearline',
+    fonts: {
+      ui: 'Inter, "Inter Variable", system-ui, -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif',
+      mono: '"JetBrains Mono", "JetBrains Mono NL", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    },
+    shape: { radiusSm: '2px', radiusMd: '4px', radiusLg: '8px', radiusXl: '8px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#F3F2F1', 'bg.nav': '#F3F2F1', 'bg.surface': '#FFFFFF', 'bg.raised': '#FFFFFF', 'bg.sunken': '#F3F2F1',
+        'bg.hover': 'rgba(32, 31, 30, 0.06)', 'bg.selected': '#EDEBE9',
+        'fg.default': '#201F1E', 'fg.muted': '#605E5C', 'fg.subtle': '#605E5C', 'fg.onAccent': '#FFFFFF', 'fg.link': '#0065B3',
+        'border.default': '#E1DFDD', 'border.muted': '#EDEBE9', 'border.control': '#767676',
+        'accent.fg': '#0065B3', 'accent.emphasis': '#0067B8', 'accent.subtle': '#DEECF9', 'focus.ring': '#005A9E',
+        'success.fg': '#107C10', 'success.subtle': '#DFF6DD', 'attention.fg': '#7A5800', 'attention.subtle': '#FFF4CE',
+        'danger.fg': '#A4262C', 'danger.subtle': '#FDE7E9', 'info.fg': '#0067B8', 'info.subtle': '#DEECF9',
+        'shadow.overlay': '0 4px 12px rgba(0, 0, 0, 0.12)', 'scrim': 'rgba(32, 31, 30, 0.4)',
+      },
+      dark: {
+        'bg.canvas': '#1B1A19', 'bg.nav': '#1B1A19', 'bg.surface': '#2B2A29', 'bg.raised': '#323130', 'bg.sunken': '#1B1A19',
+        'bg.hover': 'rgba(255, 255, 255, 0.07)', 'bg.selected': '#3B3A39',
+        'fg.default': '#FFFFFF', 'fg.muted': '#C8C6C4', 'fg.subtle': '#C8C6C4', 'fg.onAccent': '#000000', 'fg.link': '#75B6E7',
+        'border.default': '#737373', 'border.muted': '#484644', 'border.control': '#A19F9D',
+        'accent.fg': '#75B6E7', 'accent.emphasis': '#297FC3', 'accent.subtle': '#20384D', 'focus.ring': '#75B6E7',
+        'success.fg': '#83BC08', 'success.subtle': '#054B16', 'attention.fg': '#FFB900', 'attention.subtle': '#45391A',
+        'danger.fg': '#F4734E', 'danger.subtle': '#4A2724', 'info.fg': '#75B6E7', 'info.subtle': '#20384D',
+        'shadow.overlay': '0 4px 12px rgba(0, 0, 0, 0.12)', 'scrim': 'rgba(0, 0, 0, 0.55)',
+      },
+    },
+  },
+  dude: {
+    id: 'dude', name: 'Dude',
+    fonts: {
+      ui: '"Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif',
+      mono: '"Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, "SFMono-Regular", monospace',
+    },
+    shape: { radiusSm: '6px', radiusMd: '6px', radiusLg: '8px', radiusXl: '14px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#E7EDEB', 'bg.nav': '#EEF3F1', 'bg.surface': '#F9FBFA', 'bg.raised': '#FFFFFF', 'bg.sunken': '#EBF0EE',
+        'bg.hover': 'rgba(14, 64, 58, 0.06)', 'bg.selected': '#DAEDE9',
+        'fg.default': '#13211E', 'fg.muted': '#44544F', 'fg.subtle': '#52625D', 'fg.onAccent': '#FFFFFF', 'fg.link': '#0A6660',
+        'border.default': '#D3DDDA', 'border.muted': '#E1E8E5', 'border.control': '#71847F',
+        'accent.fg': '#0A6660', 'accent.emphasis': '#0E7A72', 'accent.subtle': '#D2EBE6', 'focus.ring': '#0A5C56',
+        'success.fg': '#1D6F33', 'success.subtle': '#DCF0E1', 'attention.fg': '#984307', 'attention.subtle': '#FBE9D6',
+        'danger.fg': '#B3261E', 'danger.subtle': '#FBE3DF', 'info.fg': '#1E5EAD', 'info.subtle': '#DFE9F8',
+        'shadow.overlay': '0 8px 24px rgba(17, 44, 40, 0.16), 0 1px 3px rgba(17, 44, 40, 0.10)', 'scrim': 'rgba(10, 22, 20, 0.28)',
+      },
+      dark: {
+        'bg.canvas': '#161D1C', 'bg.nav': '#222B2A', 'bg.surface': '#1C2423', 'bg.raised': '#27302F', 'bg.sunken': '#182020',
+        'bg.hover': 'rgba(190, 255, 240, 0.06)', 'bg.selected': '#213D39',
+        'fg.default': '#E2EDEA', 'fg.muted': '#A0B2AD', 'fg.subtle': '#94A7A1', 'fg.onAccent': '#0B1F1C', 'fg.link': '#7FC6BC',
+        'border.default': '#34433F', 'border.muted': '#2B3633', 'border.control': '#7B918B',
+        'accent.fg': '#7FC6BC', 'accent.emphasis': '#5BA89E', 'accent.subtle': '#1F3A36', 'focus.ring': '#9DD5CC',
+        'success.fg': '#71CF86', 'success.subtle': '#12301B', 'attention.fg': '#EEA56C', 'attention.subtle': '#3A2A1C',
+        'danger.fg': '#F09189', 'danger.subtle': '#3D2321', 'info.fg': '#8DB5E8', 'info.subtle': '#1C2B3D',
+        'shadow.overlay': '0 8px 24px rgba(0, 0, 0, 0.40), 0 1px 3px rgba(0, 0, 0, 0.30)', 'scrim': 'rgba(6, 12, 11, 0.50)',
+      },
+    },
+  },
+  strata: {
+    id: 'strata', name: 'Strata',
+    fonts: {
+      ui: '"Atkinson Hyperlegible", "Noto Sans", system-ui, -apple-system, BlinkMacSystemFont, sans-serif',
+      mono: '"Noto Sans Mono", "Liberation Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    },
+    shape: { radiusSm: '2px', radiusMd: '4px', radiusLg: '4px', radiusXl: '8px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#FFFFFF', 'bg.nav': '#F4F6F8', 'bg.surface': '#FFFFFF', 'bg.raised': '#FFFFFF', 'bg.sunken': '#EDEFF3',
+        'bg.hover': '#F4F6F8', 'bg.selected': '#E7EEFF',
+        'fg.default': '#14161A', 'fg.muted': '#565C66', 'fg.subtle': '#565C66', 'fg.onAccent': '#FFFFFF', 'fg.link': '#1348E8',
+        'border.default': '#828994', 'border.muted': '#E3E6EA', 'border.control': '#828994',
+        'accent.fg': '#1348E8', 'accent.emphasis': '#1348E8', 'accent.subtle': '#E7EEFF', 'focus.ring': '#7A2FE0',
+        'success.fg': '#00603A', 'success.subtle': '#DFF6EA', 'attention.fg': '#6B4A00', 'attention.subtle': '#FFF3D6',
+        'danger.fg': '#A32410', 'danger.subtle': '#FFE8E3', 'info.fg': '#005C63', 'info.subtle': '#DEF4F7',
+        'shadow.overlay': 'none', 'scrim': 'rgba(20, 22, 26, 0.45)',
+      },
+      dark: {
+        'bg.canvas': '#101215', 'bg.nav': '#1E2228', 'bg.surface': '#181B20', 'bg.raised': '#181B20', 'bg.sunken': '#141719',
+        'bg.hover': '#1E2228', 'bg.selected': '#141F3D',
+        'fg.default': '#EDEFF3', 'fg.muted': '#A2A9B4', 'fg.subtle': '#A2A9B4', 'fg.onAccent': '#101215', 'fg.link': '#6A9BFF',
+        'border.default': '#828994', 'border.muted': '#2A2F36', 'border.control': '#828994',
+        'accent.fg': '#6A9BFF', 'accent.emphasis': '#6A9BFF', 'accent.subtle': '#141F3D', 'focus.ring': '#B98CFF',
+        'success.fg': '#7DE0B0', 'success.subtle': '#0C2E20', 'attention.fg': '#FFD97A', 'attention.subtle': '#33260A',
+        'danger.fg': '#FFAE99', 'danger.subtle': '#361510', 'info.fg': '#7FDDE6', 'info.subtle': '#0A2A2E',
+        'shadow.overlay': 'none', 'scrim': 'rgba(0, 0, 0, 0.6)',
+      },
+    },
+  },
+  'github-app': {
+    id: 'github-app', name: 'GitHub app',
+    fonts: {
+      ui: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif',
+      mono: '"Monaspace Neon", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+    },
+    shape: { radiusSm: '6px', radiusMd: '6px', radiusLg: '8px', radiusXl: '14px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#FBFAFF', 'bg.nav': '#F3F2F9', 'bg.surface': '#FBFAFF', 'bg.raised': '#FBFAFF', 'bg.sunken': '#F3F2F9',
+        'bg.hover': '#EFEEF6', 'bg.selected': '#E3E2ED',
+        'fg.default': '#37306B', 'fg.muted': '#665A94', 'fg.subtle': '#665A94', 'fg.onAccent': '#FFFFFF', 'fg.link': '#4A2FA1',
+        'border.default': '#DAD6E6', 'border.muted': '#DAD6E6', 'border.control': '#665A94',
+        'accent.fg': '#4A2FA1', 'accent.emphasis': '#4A2FA1', 'accent.subtle': '#E0DCF1', 'focus.ring': '#4A2FA1',
+        'success.fg': '#0E700E', 'success.subtle': '#D7E5DB', 'attention.fg': '#726600', 'attention.subtle': '#E6E4D9',
+        'danger.fg': '#BA2F32', 'danger.subtle': '#F1DCE0', 'info.fg': '#4A2FA1', 'info.subtle': '#E0DCF1',
+        'shadow.overlay': '0 0 2px rgba(0, 0, 0, 0.12), 0 4px 8px rgba(0, 0, 0, 0.14)', 'scrim': 'rgba(0, 0, 0, 0.4)',
+      },
+      dark: {
+        'bg.canvas': '#2D2B55', 'bg.nav': '#35335C', 'bg.surface': '#2D2B55', 'bg.raised': '#2D2B55', 'bg.sunken': '#35335C',
+        'bg.hover': '#3A385F', 'bg.selected': '#464469',
+        'fg.default': '#FFFFFF', 'fg.muted': '#BDB8D2', 'fg.subtle': '#BDB8D2', 'fg.onAccent': '#2D2B55', 'fg.link': '#B8AFEC',
+        'border.default': '#4E4B70', 'border.muted': '#4E4B70', 'border.control': '#BDB8D2',
+        'accent.fg': '#B8AFEC', 'accent.emphasis': '#A397E6', 'accent.subtle': '#3F3B6B', 'focus.ring': '#A397E6',
+        'success.fg': '#84C684', 'success.subtle': '#3A425C', 'attention.fg': '#C8CC00', 'attention.subtle': '#444348',
+        'danger.fg': '#EBA4A6', 'danger.subtle': '#4A3D61', 'info.fg': '#B8AFEC', 'info.subtle': '#423F6C',
+        'shadow.overlay': '0 0 2px rgba(0, 0, 0, 0.24), 0 4px 8px rgba(0, 0, 0, 0.28)', 'scrim': 'rgba(0, 0, 0, 0.55)',
+      },
+    },
+  },
+  /* Observed host palette that fails WCAG on muted text, links, strokes, focus, and
+     on-accent text. Canvas never renders these raw values: guardContrast() repairs them. */
+  'github-deficient': {
+    id: 'github-deficient', name: 'GitHub app (deficient host palette)',
+    fonts: {
+      ui: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif',
+      mono: '"Monaspace Neon", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+    },
+    shape: { radiusSm: '6px', radiusMd: '6px', radiusLg: '8px', radiusXl: '14px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#FBFAFF', 'bg.nav': '#F3F2F9', 'bg.surface': '#FBFAFF', 'bg.raised': '#FBFAFF', 'bg.sunken': '#F3F2F9',
+        'bg.hover': '#EFEEF6', 'bg.selected': '#E3E2ED',
+        'fg.default': '#37306B', 'fg.muted': '#A39CC4', 'fg.subtle': '#B3ADCF', 'fg.onAccent': '#FFFFFF', 'fg.link': '#8B7FD6',
+        'border.default': '#ECE9F4', 'border.muted': '#F0EEF6', 'border.control': '#CFCAE2',
+        'accent.fg': '#9A8FE0', 'accent.emphasis': '#A79CE8', 'accent.subtle': '#E0DCF1', 'focus.ring': '#C7C0F0',
+        'success.fg': '#5DB55D', 'success.subtle': '#D7E5DB', 'attention.fg': '#C9B800', 'attention.subtle': '#E6E4D9',
+        'danger.fg': '#E57B7E', 'danger.subtle': '#F1DCE0', 'info.fg': '#9A8FE0', 'info.subtle': '#E0DCF1',
+        'shadow.overlay': '0 0 2px rgba(0, 0, 0, 0.12), 0 4px 8px rgba(0, 0, 0, 0.14)', 'scrim': 'rgba(0, 0, 0, 0.4)',
+      },
+      dark: {
+        'bg.canvas': '#2D2B55', 'bg.nav': '#35335C', 'bg.surface': '#2D2B55', 'bg.raised': '#2D2B55', 'bg.sunken': '#35335C',
+        'bg.hover': '#3A385F', 'bg.selected': '#464469',
+        'fg.default': '#E9E7F5', 'fg.muted': '#7F7AA3', 'fg.subtle': '#6E6993', 'fg.onAccent': '#FFFFFF', 'fg.link': '#7B70C9',
+        'border.default': '#3E3B63', 'border.muted': '#3A375E', 'border.control': '#55527A',
+        'accent.fg': '#7B70C9', 'accent.emphasis': '#8A7FD8', 'accent.subtle': '#3F3B6B', 'focus.ring': '#5E5A8A',
+        'success.fg': '#4E8F4E', 'success.subtle': '#3A425C', 'attention.fg': '#8C8F00', 'attention.subtle': '#444348',
+        'danger.fg': '#B5585B', 'danger.subtle': '#4A3D61', 'info.fg': '#7B70C9', 'info.subtle': '#423F6C',
+        'shadow.overlay': '0 0 2px rgba(0, 0, 0, 0.24), 0 4px 8px rgba(0, 0, 0, 0.28)', 'scrim': 'rgba(0, 0, 0, 0.55)',
+      },
+    },
+  },
+};
+const SIG = {
+  clearline: { pill: '999px', wMed: 600, halo: { light: '#FFFFFF', dark: '#1B1A19' } },
+  dude: { pill: '999px', wMed: 500 },
+  strata: { pill: 'var(--d-r-sm)', wMed: 500 },
+  'github-app': { pill: '999px', wMed: 500 },
+  'github-deficient': { pill: '999px', wMed: 500 },
+};
+const hex2rgb = (h) => { let m = h.replace('#', ''); if (m.length === 3) m = [...m].map((c) => c + c).join(''); return [0, 2, 4].map((i) => parseInt(m.slice(i, i + 2), 16)); };
+function parseColor(s) {
+  s = String(s).trim();
+  if (s.startsWith('#')) return [...hex2rgb(s), 1];
+  const p = s.slice(s.indexOf('(') + 1, s.indexOf(')')).split(/[ ,/]+/).filter(Boolean).map(Number);
+  return [p[0], p[1], p[2], p[3] ?? 1];
+}
+const overC = (top, under) => (top[3] >= 1 ? top.slice(0, 3) : top.slice(0, 3).map((v, i) => v * top[3] + under[i] * (1 - top[3])));
+const mixC = (a, b, t) => a.slice(0, 3).map((v, i) => v + (b[i] - v) * t);
+const toHex = (c) => `#${c.slice(0, 3).map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+const lum = (c) => {
+  const [r, g, b] = c.slice(0, 3).map((x) => { const s = x / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const cr = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+
+/* Contrast-safe substitution: text tokens reach 4.5:1 and strokes/focus reach 3:1 on
+   every plane they sit on; on-accent text reaches 4.5:1 on the accent fill. */
+function guardContrast(m, dark) {
+  const subs = [];
+  const surf0 = overC(parseColor(m['bg.surface']), dark ? [0, 0, 0] : [255, 255, 255]);
+  const plane = (k) => overC(parseColor(m[k]), surf0);
+  const base = ['bg.surface', 'bg.raised', 'bg.sunken', 'bg.nav'].map(plane);
+  const all = [...base, plane('bg.selected'), plane('bg.hover')];
+  const toward = dark ? [255, 255, 255] : [0, 0, 0];
+  const fix = (key, min, against) => {
+    const orig = overC(parseColor(m[key]), surf0);
+    if (against.every((bg) => cr(orig, bg) >= min)) return;
+    let c = orig;
+    for (let i = 1; i <= 20; i += 1) { c = mixC(orig, toward, i / 20); if (against.every((bg) => cr(c, bg) >= min)) break; }
+    const hex = toHex(c);
+    subs.push({ key, from: m[key], to: hex });
+    m[key] = hex;
+  };
+  fix('fg.default', 4.5, [...all, plane('accent.subtle')]);
+  ['fg.muted', 'fg.subtle', 'fg.link', 'accent.fg'].forEach((k) => fix(k, 4.5, all));
+  ['success.fg', 'attention.fg', 'danger.fg', 'info.fg'].forEach((k) => fix(k, 4.5, base));
+  ['border.control', 'focus.ring'].forEach((k) => fix(k, 3, all));
+  /* Primary fill: fg.onAccent reaches 4.5:1 on accent.emphasis AND the fill/border keeps
+     3:1 against bg.surface. If moving the fill away from its ink sinks it into the surface
+     (light ink on a dark surface), move the fill toward the surface's contrast pole and
+     switch to surface-colored ink (fallback #141414 / #FFFFFF), as github-app dark does. */
+  const on0 = overC(parseColor(m['fg.onAccent']), surf0);
+  const em0 = overC(parseColor(m['accent.emphasis']), surf0);
+  const fillOk = (c) => cr(c, surf0) >= 3;
+  let em = em0;
+  let on = on0;
+  if (cr(on0, em0) < 4.5) {
+    const away = lum(on0) > 0.4 ? [0, 0, 0] : [255, 255, 255];
+    for (let i = 1; i <= 20; i += 1) { em = mixC(em0, away, i / 20); if (cr(on0, em) >= 4.5) break; }
+  }
+  if (!fillOk(em)) {
+    const pick = (ink) => {
+      for (let i = 0; i <= 20; i += 1) { const c = mixC(em0, toward, i / 20); if (fillOk(c) && cr(ink, c) >= 4.5) return c; }
+      return null;
+    };
+    for (const ink of [surf0, dark ? [20, 20, 20] : [255, 255, 255]]) {
+      const c = pick(ink);
+      if (c) { em = c; on = ink; break; }
+    }
+  }
+  if (toHex(em) !== toHex(em0)) {
+    const hex = toHex(em);
+    subs.push({ key: 'accent.emphasis', from: m['accent.emphasis'], to: hex });
+    m['accent.emphasis'] = hex;
+  }
+  if (toHex(on) !== toHex(on0)) {
+    const hex = toHex(on);
+    subs.push({ key: 'fg.onAccent', from: m['fg.onAccent'], to: hex });
+    m['fg.onAccent'] = hex;
+  }
+  return subs;
+}
+
+function themeVars(id, mode) {
+  const t = THEMES[id] || THEMES.clearline;
+  const dark = mode === 'dark';
+  const m = { ...t.modes[dark ? 'dark' : 'light'] };
+  const subs = guardContrast(m, dark);
+  const s = SIG[t.id] || SIG.clearline;
+  const v = {};
+  const W = [255, 255, 255];
+  for (const [k, val] of Object.entries(m)) v[`--d-${k.replace(/\./g, '-')}`] = val;
+  const surface = overC(parseColor(m['bg.surface']), W);
+  const hv = parseColor(m['bg.hover']);
+  const press = (b) => (hv[3] < 1
+    ? overC([hv[0], hv[1], hv[2], Math.min(1, hv[3] * 1.8)], b)
+    : mixC(overC(hv, b), overC(parseColor(m['fg.default']), W), 0.06));
+  const emph = overC(parseColor(m['accent.emphasis']), W);
+  const ink = overC(parseColor(m['fg.default']), W);
+  v['--d-bg-hover-solid'] = toHex(overC(hv, surface));
+  v['--d-bg-pressed'] = toHex(press(surface));
+  v['--d-accent-emphasis-hover'] = toHex(mixC(emph, ink, 0.12));
+  v['--d-r-sm'] = t.shape.radiusSm;
+  v['--d-r-ctl'] = t.shape.radiusMd;
+  v['--d-r-menu'] = t.shape.radiusLg;
+  v['--d-r-dlg'] = t.shape.radiusXl;
+  v['--d-bw'] = t.shape.borderWidth;
+  v['--d-font-ui'] = t.fonts.ui;
+  v['--d-font-mono'] = t.fonts.mono;
+  v['--d-pill-r'] = s.pill;
+  v['--d-w-med'] = String(s.wMed);
+  v['--d-focus-halo'] = s.halo ? s.halo[dark ? 'dark' : 'light'] : 'transparent';
+  v['--d-divider'] = m['border.default'];
+  v['--fs'] = `${M.text}px`;
+  return { vars: v, subs };
+}
+
+/* =====================================================================
+   3. Fixtures: attachment types, repo files, issues, targets, copy
+   ===================================================================== */
+const T = (label, mime, icon, canon) => ({ label, mime, icon, canon });
+/* Same extensions, in the same order, as POST /api/new-work/attachments in contracts/api.md. */
+const TEXT_TYPES = {
+  md: T('Markdown', 'text/markdown', 'doc', 'md'), markdown: T('Markdown', 'text/markdown', 'doc', 'md'),
+  txt: T('Text', 'text/plain', 'doc', 'txt'), log: T('Log', 'text/plain', 'code', 'log'),
+  json: T('JSON', 'application/json', 'code', 'json'), yaml: T('YAML', 'application/yaml', 'code', 'yaml'), yml: T('YAML', 'application/yaml', 'code', 'yml'),
+  csv: T('CSV', 'text/csv', 'doc', 'csv'),
+  js: T('JavaScript', 'text/javascript', 'code', 'js'), mjs: T('JavaScript', 'text/javascript', 'code', 'mjs'), cjs: T('JavaScript', 'text/javascript', 'code', 'cjs'),
+  ts: T('TypeScript', 'text/plain', 'code', 'ts'), tsx: T('TypeScript JSX', 'text/plain', 'code', 'tsx'), jsx: T('JSX', 'text/plain', 'code', 'jsx'),
+  css: T('CSS', 'text/css', 'code', 'css'), html: T('HTML source', 'text/plain', 'code', 'html'), xml: T('XML source', 'text/plain', 'code', 'xml'),
+  py: T('Python', 'text/plain', 'code', 'py'), sh: T('Shell script', 'text/plain', 'code', 'sh'), ps1: T('PowerShell script', 'text/plain', 'code', 'ps1'),
+  sql: T('SQL', 'text/plain', 'code', 'sql'), diff: T('Diff', 'text/plain', 'code', 'diff'), patch: T('Patch', 'text/plain', 'code', 'patch'),
+};
+const IMG_TYPES = {
+  png: T('PNG image', 'image/png', 'image', 'png'), jpg: T('JPEG image', 'image/jpeg', 'image', 'jpg'),
+  jpeg: T('JPEG image', 'image/jpeg', 'image', 'jpg'), webp: T('WebP image', 'image/webp', 'image', 'webp'),
+};
+const ACCEPT = [...Object.keys(TEXT_TYPES), ...Object.keys(IMG_TYPES)].map((e) => `.${e}`).join(',');
+const LIM = { count: 5, text: 256 * 1024, image: 4 * 1024 * 1024, total: 10 * 1024 * 1024 };
+
+/* Regular files inside the workspace. Symbolic links, folders, and paths outside the
+   workspace are refused while listing, so they never appear here. */
+const REPO_FILES = [
+  'src/extensions/dude/lib/canvas-server.mjs',
+  'src/extensions/dude/lib/needs-you.mjs',
+  'src/extensions/dude/lib/github-session.mjs',
+  'src/extensions/dude/frontend/app.jsx',
+  'src/extensions/dude/frontend/accounts.jsx',
+  'src/extensions/dude/frontend/about.jsx',
+  'src/extensions/dude/frontend/styles.css',
+  'src/extensions/dude/frontend/components/ui/notice.jsx',
+  'docs/commands.md',
+  'README.md',
+];
+
+const ATT_ERR = {
+  'max-count': { name: 'release-checklist.md', msg: 'You already have 5 attachments, the most one request carries. Remove one, then add this file again.' },
+  'oversized-text': { name: 'canvas-full.log', msg: 'This log is 312.4 KiB. Text and log files can be up to 256 KiB. Trim it to the part that matters and attach it again.' },
+  'oversized-image': { name: 'retina-capture.png', msg: 'This image is 5.6 MiB. PNG, JPEG, and WebP images can be up to 4 MiB each.' },
+  'forged-png': { name: 'diagram.png', msg: "This file is named .png but doesn't contain PNG image data, so it wasn't attached. Export it again as a real PNG, JPEG, or WebP image." },
+  'invalid-utf8': { name: 'export.txt', msg: "This file isn't valid UTF-8 text: it contains a NUL byte or a broken character sequence. Save it as UTF-8 text and attach it again." },
+  'symlink-path': { name: 'src/extensions/dude/lib/current', msg: "This path is a symbolic link. Canvas only references regular files inside this workspace, so it isn't listed or attached." },
+};
+
+const DUDE_ISSUES = [
+  {
+    num: 142, title: 'Canvas theme flickers on window wake', labels: ['bug', 'canvas'], author: '@eg-c', age: '2 days ago', comments: 3,
+    body: 'When macOS wakes from sleep while Canvas is set to **Match system**, the surface paints light tokens for one frame before it settles on dark.\n\n### Steps\n1. Set Appearance to Match system.\n2. Sleep the laptop with Canvas open in dark mode.\n3. Wake it and watch the first frame.\n\nThe theme is resolved in `applyTheme()` after first paint. See [app.jsx](https://github.com/E-G-C/dude/blob/main/src/extensions/dude/frontend/app.jsx) and ![wake flash](https://user-images.githubusercontent.com/1/wake-flash.png).',
+    latest: [
+      { author: '@m-patel', age: '1 day ago', body: 'Reproduced on macOS 15 inside the GitHub app host frame. Setting `data-mode` synchronously on script load removes the flash.' },
+      { author: '@eg-c', age: '20 hours ago', body: 'Agreed. Keep the fix inside the theme bootstrap so the host frame path gets it too.' },
+    ],
+  },
+  { num: 140, title: 'Bump Pele to v1.13.1', labels: ['dependencies'], author: '@dependabot', age: '2 days ago', comments: 0, pr: true, body: '', latest: [] },
+  {
+    num: 138, title: 'Support multi-select options in Inbox', labels: ['enhancement', 'inbox'], author: '@m-patel', age: '4 days ago', comments: 5,
+    body: 'Several clarification prompts ask for more than one affected screen. Inbox should let an owner send checkbox options next to a single dropdown instead of forcing free text.\n\n- Keep the single-select path unchanged\n- Show the chosen values in the sent receipt',
+    latest: [
+      { author: '@j-lin', age: '3 days ago', body: 'The receipt should list values in the order they were offered, not the order they were clicked.' },
+      { author: '@eg-c', age: '2 days ago', body: 'Prototyped in Round 5 rev 2. Agent-authored controls belong in the follow-up structured input feature.' },
+    ],
+  },
+  {
+    num: 131, title: 'Add keyboard shortcut to focus Find work', labels: ['accessibility', 'canvas'], author: '@j-lin', age: '6 days ago', comments: 2,
+    body: 'Keyboard users need one shortcut (for example `/` or Cmd/Ctrl+K) to reach Find work from Workbench or an open work item without tabbing back to the top bar.',
+    latest: [
+      { author: '@s-ortiz', age: '6 days ago', body: 'Please make it configurable; `/` collides with a screen reader quick key on Windows.' },
+      { author: '@j-lin', age: '5 days ago', body: 'The shortcut should ignore presses while focus is inside an input, textarea, or select.' },
+    ],
+  },
+  {
+    num: 127, title: 'Export retrospective summary to Markdown', labels: ['enhancement', 'rubber-duck'], author: '@s-ortiz', age: '9 days ago', comments: 1,
+    body: 'After closing a feature with a Rubber Duck retrospective, add an action that copies a clean Markdown summary of lessons and open follow-ups.',
+    latest: [
+      { author: '@s-ortiz', age: '8 days ago', body: 'Keep retrospectives advisory. Exporting should not write to `.dude/memory/` on its own.' },
+    ],
+  },
+  {
+    num: 119, title: 'Document Pele diagram theming tokens', labels: ['docs', 'diagrams'], author: '@eg-c', age: '12 days ago', comments: 4,
+    body: 'Document how Canvas maps Clearline, Dude, and Strata surface and border variables onto `--pele-bg`, `--pele-fg`, `--pele-line`, and `--pele-accent` without loosening the strict CSP.\n\n```\n--pele-bg: var(--d-bg-surface);\n--pele-line: var(--d-border-control);\n```',
+    latest: [
+      { author: '@j-lin', age: '5 days ago', body: 'Add the forced-colors mapping too. Diagrams lose their edges in High Contrast right now.' },
+      { author: '@m-patel', age: '3 days ago', body: 'Verified Pele v1.13.0 renders with images and links off under the current `style-src` rule.' },
+    ],
+  },
+];
+
+const ACME_ISSUES = [
+  {
+    num: 318, title: 'Payment webhook retries drop the idempotency key', labels: ['bug', 'payments'], author: '@lena-k', age: '3 hours ago', comments: 4,
+    body: 'Retries from the payment provider arrive without the `Idempotency-Key` header after the second attempt, so the ledger books the charge twice.\n\n- Seen on 3 tenants since Monday\n- Only on retries after a 502\n\nTrace: [payments dashboard](https://grafana.acme.internal/d/payments) shows the duplicate inserts.',
+    latest: [
+      { author: '@octocat', age: '2 hours ago', body: 'Confirmed in staging. The retry path rebuilds headers from the original request but skips custom ones.' },
+      { author: '@lena-k', age: '1 hour ago', body: 'Patch idea: store the key with the job payload instead of reading it from headers.' },
+    ],
+  },
+  { num: 316, title: 'Pin Node to 22.11 in CI images', labels: ['ci'], author: '@dev-ravi', age: '5 hours ago', comments: 1, pr: true, body: '', latest: [] },
+  {
+    num: 312, title: 'Stream audit log exports instead of buffering', labels: ['enhancement', 'audit'], author: '@octocat', age: '1 day ago', comments: 2,
+    body: 'Exports over 2 GB run the worker out of memory. Write rows to the response as they are read.\n\n```\nERROR worker-7 heap limit reached during audit export (2.3 GB)\n```',
+    latest: [
+      { author: '@m-ochoa', age: '20 hours ago', body: 'The CSV writer already streams. The controller collects every row into an array first.' },
+      { author: '@octocat', age: '18 hours ago', body: 'Then the fix is in the controller only. No schema change.' },
+    ],
+  },
+  {
+    num: 305, title: 'Staging deploy fails when the feature flag file is empty', labels: ['bug', 'ci'], author: '@dev-ravi', age: '3 days ago', comments: 6,
+    body: 'An empty `flags.yaml` parses as `null`, and the deploy script calls `Object.keys(null)`.\n\nExpected: an empty file means no flags.',
+    latest: [
+      { author: '@lena-k', age: '2 days ago', body: 'Same crash when the file holds only comments.' },
+      { author: '@dev-ravi', age: '1 day ago', body: 'Default to `{}` after parsing and add a test for both cases.' },
+    ],
+  },
+  {
+    num: 297, title: 'Write an on-call runbook for queue backlog alerts', labels: ['docs', 'ops'], author: '@lena-k', age: '6 days ago', comments: 1,
+    body: 'The backlog alert pages on-call with no next step. Document how to tell a slow consumer from a stuck one and when to scale workers.',
+    latest: [
+      { author: '@m-ochoa', age: '5 days ago', body: 'Link the dashboard panel by name rather than URL so the runbook survives dashboard moves.' },
+    ],
+  },
+  {
+    num: 290, title: 'Rate limiter counts health checks against tenant quota', labels: ['bug', 'gateway'], author: '@m-ochoa', age: '9 days ago', comments: 3,
+    body: 'Load balancer health checks carry the tenant header from a cached request, so they use up the tenant quota. Exclude `/healthz` from the limiter.',
+    latest: [
+      { author: '@octocat', age: '8 days ago', body: 'Excluding the path is enough. The header reuse is a separate cleanup.' },
+      { author: '@m-ochoa', age: '7 days ago', body: 'Agreed. Filed the header cleanup separately.' },
+    ],
+  },
+];
+
+/* GET /api/new-work/issues returns repo { owner, repo, fullName } with no visibility field,
+   so github.com fixtures carry no Public/Private label. Only the host note, which Canvas
+   reads from .git/config, is shown. */
+const REPOS = {
+  public: { full: 'E-G-C/dude', host: 'github.com', hostNote: '', issues: DUDE_ISSUES },
+  private: { full: 'acme-corp/internal-platform', host: 'github.com', hostNote: '', issues: ACME_ISSUES },
+  nongh: { full: 'git.acme.internal/platform/api', host: 'git.acme.internal', hostNote: 'Not github.com', issues: [] },
+  none: { full: '', host: '', hostNote: '', issues: [] },
+};
+
+/* [value, label, <NNN>-<slug> folder, target kind]. Captured items have only an idea ledger;
+   defined and completed items also own a spec package. */
+const PROBLEM_TARGETS = [
+  ['standalone', 'Standalone problem (not in GitHub)', '', ''],
+  ['089', '089 · Dude Canvas Redesign (Completed)', '089-dude-canvas-redesign', 'feature'],
+  ['098', '098 · Inbox Structured Input (Completed)', '098-canvas-inbox-a2ui-input', 'feature'],
+  ['099', '099 · Rich New Work Intake (Defined)', '099-canvas-rich-new-work-intake', 'feature'],
+  ['112', '112 · Workbench Pinned Items (Captured)', '112-workbench-pinned-items', 'idea'],
+];
+
+const LIVE = new Set(['signed-out-public', 'signed-in-public', 'signed-in-private']);
+const GH_PRESETS = {
+  'signed-out-public': { repo: 'public', cond: 'ok', acct: 'signed_out' },
+  'signed-in-private': { repo: 'private', cond: 'ok', acct: 'signed_in' },
+  'signed-out-private': { repo: 'private', cond: 'ok', acct: 'signed_out' },
+  'rate-limited-anon': { repo: 'public', cond: 'ratelimit', acct: 'signed_out' },
+  'rate-limited-user': { repo: 'public', cond: 'ratelimit', acct: 'signed_in' },
+  'cred-rejected': { repo: 'private', cond: 'ok', acct: 'rejected' },
+  'gh-offline': { repo: 'public', cond: 'offline' },
+  'non-github': { repo: 'nongh', cond: 'ok' },
+  'no-remote': { repo: 'none', cond: 'ok' },
+  'signed-in-public': { repo: 'public', cond: 'ok', acct: 'signed_in' },
+};
+/* Copy states only what the closed fallback states in contracts/api.md establish. A signed-out
+   404 (private_or_not_found) can't tell a private repository from a missing one, and the
+   response carries no remaining-request counts or reset times. */
+const GH_FALLBACK = {
+  'signed-out-private': { title: "Can't list issues while signed out", signIn: true,
+    text: "GitHub didn't find acme-corp/internal-platform for an anonymous read. The repository may be private, or it may not exist on github.com; GitHub gives the same answer for both. Anonymous reads can't list private issues. If you have access, sign in with GitHub to browse them, or enter one issue reference below." },
+  'cred-rejected': { title: 'GitHub rejected the access', signIn: true,
+    text: "GitHub no longer accepts the access Dude was using, for example because it was revoked on GitHub. Dude forgot it, so the next read is anonymous. Anonymous reads can't list private issues, and GitHub answers the same way for a private repository and one that doesn't exist on github.com. Sign in again, or enter one issue reference below." },
+  'rate-limited-anon': { title: "GitHub's anonymous limit was reached", signIn: true,
+    text: "Anonymous reads share 60 requests an hour with everything else on your network address, and GitHub is refusing more for now. Sign in to use your own allowance, choose Refresh later, or enter one issue reference below." },
+  'rate-limited-user': { title: 'Your GitHub allowance hit its limit', signIn: false,
+    text: "GitHub is refusing more reads on @octocat's allowance for now. Choose Refresh later, or enter one issue reference below." },
+  'gh-offline': { title: "Couldn't reach github.com", signIn: false,
+    text: 'Check your connection, then choose Refresh. You can still enter one issue reference below; Dude reads it once it can reach GitHub.' },
+  'non-github': { title: "This remote isn't on github.com", signIn: false,
+    text: 'The workspace remote is on git.acme.internal. Canvas lists open issues only for github.com repositories. Enter one issue reference or URL below and Dude takes it from there.' },
+  'no-remote': { title: 'No Git remote', signIn: false,
+    text: "This workspace has no Git remote, so there's no repository to list issues from. Enter one issue as owner/repo#123 or as an issue URL." },
+};
+
+const BLOCKERS = ['offline', 'import', 'pending', 'uncertain', 'busy'];
+const BLOCK_TEXT = {
+  offline: 'Reconnecting to your Dude session. Your draft stays here, and nothing is sent until the connection is back.',
+  import: 'Dude is still finishing an artifact import. Your draft stays here; send it after the import completes.',
+  pending: "Dude is waiting for your answer in Inbox. Answer it first; New work won't interrupt it.",
+  uncertain: "Dude hasn't confirmed your last send. Check with Dude in chat before sending again.",
+  busy: 'Dude is busy with another request in this session. Your draft stays here; send it when Dude is idle.',
+};
+const CHECKS = [
+  ['offline', 'Connection', 'Connected', 'Not connected'],
+  ['import', 'Import', 'No unfinished import', 'Import unfinished'],
+  ['pending', 'Inbox', 'No Inbox request waiting', 'Inbox request waiting'],
+  ['uncertain', 'Earlier send', 'Earlier send confirmed', 'Earlier send unconfirmed'],
+  ['busy', 'Session', 'Session idle', 'Session busy'],
+];
+
+const GITHUB_DEVICE = 'https://github.com/login/device';
+const GITHUB_APPS = 'https://github.com/settings/applications';
+const CLIENT_ID = 'Ov23liG1pVFOML0vKqsF';
+const NEW_WORK_KIND = 'dude_canvas_new_work';
+
+/* =====================================================================
+   4. Mock params (M) and tab state (S)
+   ===================================================================== */
+const VALID = {
+  theme: ['clearline', 'dude', 'strata', 'github-app', 'github-deficient'],
+  mode: ['light', 'dark'],
+  density: ['comfortable', 'compact'],
+  text: ['13', '14', '15', '16'],
+  view: ['new', 'accounts'],
+  nw: ['describe', 'github', 'problem'],
+  gh: Object.keys(GH_PRESETS),
+  session: ['idle', 'busy', 'pending', 'import', 'offline', 'uncertain'],
+  attErr: ['none', 'max-count', 'oversized-text', 'oversized-image', 'forged-png', 'invalid-utf8', 'symlink-path'],
+  problemTarget: PROBLEM_TARGETS.map((t) => t[0]),
+  accounts: ['signed_out', 'waiting', 'signed_in', 'rejected'],
+  drawer: ['none', 'nav', 'right'],
+  strip: ['open', 'closed'],
+  deviations: ['closed', 'open'],
+};
+const M = {
+  theme: 'clearline', mode: 'light', density: 'comfortable', text: '14',
+  view: 'new', nw: 'describe', session: 'idle', attErr: 'none',
+  strip: 'open', deviations: 'closed', fast: false,
+};
+const S = {
+  describe: {
+    text: 'Add a keyboard shortcut palette so I can jump between Workbench, Inbox, and New work without reaching for the mouse.',
+    att: [], errs: [], phase: '', saved: null, action: '', picker: false, pq: '', note: '',
+  },
+  problem: { text: '', target: 'standalone', att: [], errs: [], phase: '', saved: null, action: '', picker: false, pq: '', note: '' },
+  gh: { q: '', sel: { public: 142, private: 318 }, manual: '', phase: '', saved: null, action: '', loading: false, note: '' },
+  ghCtx: { repo: 'public', cond: 'ok' },
+  acct: { state: 'signed_out', outcome: null },
+  attErrScope: 'describe',
+  spOpen: { describe: false, github: false, problem: false },
+  navW: 248, rightW: 320,
+  groups: { work: true },
+  drawer: null, drawerReturn: null, pendingDrawer: null,
+  nextN: 114, uid: 0,
+  focusKey: null, inboxNote: false, subs: [],
+};
+
+function readParams() {
+  const q = new URLSearchParams(location.search);
+  const h = new URLSearchParams(location.hash.replace(/^#/, ''));
+  const get = (k) => (h.has(k) ? h.get(k) : q.get(k));
+  const pick = (k) => { const v = get(k); return v != null && VALID[k].includes(v) ? v : null; };
+  return { get, pick };
+}
+function applyParams() {
+  const { get, pick } = readParams();
+  ['theme', 'mode', 'density', 'text', 'view', 'nw', 'session', 'strip', 'deviations'].forEach((k) => { const v = pick(k); if (v) M[k] = v; });
+  const f = get('fast'); if (f != null) M.fast = f === '1' || f === 'true';
+  const gh = pick('gh'); if (gh) setGhPreset(gh);
+  const ac = pick('accounts'); if (ac) setAcct(ac);
+  const pt = pick('problemTarget'); if (pt) S.problem.target = pt;
+  const ae = pick('attErr'); if (ae) setAttErr(ae, false);
+  const dr = pick('drawer'); S.pendingDrawer = dr && dr !== 'none' ? dr : null;
+}
+function acctParam() { return S.acct.state === 'requesting' ? 'signed_out' : S.acct.state; }
+function writeUrl() {
+  const p = new URLSearchParams();
+  p.set('theme', M.theme); p.set('mode', M.mode); p.set('density', M.density); p.set('text', M.text);
+  p.set('view', M.view); p.set('nw', M.nw); p.set('gh', ghKey()); p.set('session', M.session);
+  p.set('attErr', M.attErr); p.set('problemTarget', S.problem.target); p.set('accounts', acctParam());
+  if (S.drawer) p.set('drawer', S.drawer);
+  p.set('strip', M.strip);
+  if (M.deviations === 'open') p.set('deviations', 'open');
+  if (M.fast) p.set('fast', '1');
+  const next = `#${p.toString()}`;
+  if (location.hash === next) return;
+  try { history.replaceState(null, '', next); } catch (_) { /* Some file:// hosts refuse; state still works. */ }
+}
+
+/* =====================================================================
+   5. Derived state helpers
+   ===================================================================== */
+const isWide = () => document.documentElement.clientWidth >= 1080;
+const stOf = (scope) => (scope === 'github' ? S.gh : S[scope]);
+const attScope = () => (M.nw === 'problem' ? 'problem' : 'describe');
+
+function ghKey() {
+  const { repo, cond } = S.ghCtx;
+  const a = S.acct.state;
+  if (repo === 'nongh') return 'non-github';
+  if (repo === 'none') return 'no-remote';
+  if (cond === 'offline') return 'gh-offline';
+  const signed = a === 'signed_in';
+  if (cond === 'ratelimit') return signed ? 'rate-limited-user' : 'rate-limited-anon';
+  if (repo === 'private') return signed ? 'signed-in-private' : a === 'rejected' ? 'cred-rejected' : 'signed-out-private';
+  return signed ? 'signed-in-public' : 'signed-out-public';
+}
+function setGhPreset(k) {
+  const p = GH_PRESETS[k];
+  if (!p) return;
+  S.ghCtx = { repo: p.repo, cond: p.cond };
+  if (p.acct) setAcct(p.acct);
+  S.gh.phase = ''; S.gh.saved = null; S.gh.loading = false;
+}
+function setAcct(state) {
+  S.acct.state = state;
+  S.acct.outcome = state === 'rejected' ? 'rejected' : null;
+}
+const isLive = () => LIVE.has(ghKey());
+const openIssues = () => (REPOS[S.ghCtx.repo].issues || []).filter((it) => !it.pr);
+function ghFiltered() {
+  const all = openIssues();
+  const q = S.gh.q.trim().toLowerCase();
+  if (!q) return all;
+  return all.filter((it) => `#${it.num}`.includes(q) || it.title.toLowerCase().includes(q)
+    || it.labels.some((l) => l.toLowerCase().includes(q)) || it.author.toLowerCase().includes(q));
+}
+function currentIssue() {
+  const list = ghFiltered();
+  const want = S.gh.sel[S.ghCtx.repo];
+  return list.find((it) => it.num === want) || list[0] || null;
+}
+const REPO_RE = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100})$/;
+/* Verified link: only ever built from a validated owner/repo and a positive integer. */
+function issueUrl(repoFull, num) {
+  const m = REPO_RE.exec(repoFull || '');
+  if (!m || !Number.isInteger(num) || num < 1) return '';
+  return `https://github.com/${m[1]}/${m[2]}/issues/${num}`;
+}
+function refOk(repo, num) {
+  if (num < 1) return { err: 'Issue numbers start at 1.' };
+  return { ref: `${repo}#${num}`, repo, num, url: issueUrl(repo, num) };
+}
+/* One issue only: #123, owner/repo#123, or an issue URL. More than one is refused. */
+function parseRef(raw) {
+  const s = String(raw || '').trim();
+  const ctx = S.ghCtx.repo;
+  const cur = ctx === 'public' || ctx === 'private' ? REPOS[ctx].full : '';
+  if (!s) return { err: 'Enter one issue reference.' };
+  const refs = s.match(/https?:\/\/[^\s,;]+|[A-Za-z0-9][\w.-]*\/[\w.-]+#\d+|#\d+/g) || [];
+  if (refs.length > 1) {
+    return { multi: true, err: `Enter one issue at a time. This names ${refs.length} issues (${refs.slice(0, 3).join(', ')}${refs.length > 3 ? ', …' : ''}), and New work hands Dude a single issue.` };
+  }
+  if (/[\s,;]/.test(s)) return { err: 'Enter only the reference, with no other words.' };
+  let m = /^#(\d{1,7})$/.exec(s);
+  if (m) {
+    if (!cur) return { err: `#${m[1]} needs a repository here. Use owner/repo#${m[1]} or the full issue URL.` };
+    return refOk(cur, Number(m[1]));
+  }
+  m = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100})#(\d{1,7})$/.exec(s);
+  if (m) return refOk(`${m[1]}/${m[2]}`, Number(m[3]));
+  if (/^\d+$/.test(s)) return { err: `Add # before the number: #${s}.` };
+  if (/^[a-z]+:\/\//i.test(s)) {
+    let u;
+    try { u = new URL(s); } catch (_) { return { err: "That URL isn't valid." }; }
+    if (u.protocol !== 'https:') return { err: 'Use an https:// issue URL.' };
+    const host = u.hostname.toLowerCase();
+    const parts = u.pathname.split('/').filter(Boolean);
+    if (host === 'github.com' || host === 'www.github.com') {
+      if (parts.length >= 4 && parts[2] === 'pull') return { err: "That's a pull request. New work takes issues only." };
+      if (parts.length === 4 && parts[2] === 'issues' && /^\d{1,7}$/.test(parts[3]) && REPO_RE.test(`${parts[0]}/${parts[1]}`)) {
+        return refOk(`${parts[0]}/${parts[1]}`, Number(parts[3]));
+      }
+      return { err: 'Use an issue URL like https://github.com/owner/repo/issues/123.' };
+    }
+    if (ctx === 'nongh' && host === 'git.acme.internal') {
+      const i = parts.indexOf('issues');
+      const n = parts[i + 1] || '';
+      if (i >= 2 && parts.length === i + 2 && /^\d{1,7}$/.test(n) && Number(n) > 0) {
+        const repo = `git.acme.internal/${parts.slice(0, i).filter((p) => p !== '-').join('/')}`;
+        return { ref: `${repo}#${n}`, repo, num: Number(n), url: '' };
+      }
+      return { err: 'Use an issue URL like https://git.acme.internal/platform/api/issues/57.' };
+    }
+    return { err: ctx === 'nongh' ? 'Use a github.com or git.acme.internal issue URL.' : 'Use a github.com issue URL, like https://github.com/owner/repo/issues/123.' };
+  }
+  return { err: cur ? 'Use #123, owner/repo#123, or an issue URL.' : 'Use owner/repo#123 or an issue URL.' };
+}
+function ghTarget() {
+  if (isLive()) {
+    const it = currentIssue();
+    if (!it) return null;
+    const repo = REPOS[S.ghCtx.repo].full;
+    return { ref: `${repo}#${it.num}`, repo, num: it.num, title: it.title, url: issueUrl(repo, it.num), source: 'list' };
+  }
+  const r = parseRef(S.gh.manual);
+  if (r.err) return null;
+  return { ...r, title: '', source: 'manual' };
+}
+function problemTarget() { return PROBLEM_TARGETS.find((t) => t[0] === S.problem.target) || PROBLEM_TARGETS[0]; }
+function hasDraft(scope) {
+  if (scope === 'github') return Boolean(S.gh.q.trim() || S.gh.manual.trim()) && S.gh.phase !== 'done';
+  const st = S[scope];
+  return Boolean(st.text.trim() || st.att.length) && st.phase !== 'done';
+}
+
+/* Send checks run in a fixed order; the first failing one is the reason shown. */
+function whyFor(scope) {
+  const st = stOf(scope);
+  if (st.phase === 'sending' || st.phase === 'working') return { key: 'sending', text: 'Sending now. Wait for Dude to confirm.' };
+  const b = BLOCKERS.find((k) => k === M.session);
+  if (b) return { key: b, text: BLOCK_TEXT[b] };
+  if (scope === 'describe' && !st.text.trim()) return { key: 'empty', text: 'Describe the work first.' };
+  if (scope === 'problem' && !st.text.trim()) return { key: 'empty', text: "Describe what's broken or blocked first." };
+  if (scope === 'github') {
+    if (S.gh.loading) return { key: 'loading', text: 'Loading open issues. Try again in a moment.' };
+    if (isLive()) { if (!currentIssue()) return { key: 'nosel', text: 'Choose an issue first.' }; }
+    else if (!S.gh.manual.trim()) return { key: 'noref', text: 'Enter one issue reference first.' };
+    else if (parseRef(S.gh.manual).err) return { key: 'badref', text: 'Fix the issue reference first.' };
+  }
+  return null;
+}
+const whyKey = (scope) => (whyFor(scope) || {}).key || '';
+
+/* =====================================================================
+   6. Attachments: model, samples, validation
+   ===================================================================== */
+function newId() { S.uid += 1; return `a${S.uid}`; }
+function makeUpload(name, bytes, type) {
+  return { id: newId(), kind: 'upload', name, bytes, mime: type.mime, label: type.label, icon: type.icon };
+}
+function makeRepo(path) { return { id: newId(), kind: 'repo', name: path, path, icon: /\.md$/.test(path) ? 'doc' : 'code' }; }
+const SAMPLES = {
+  png: { name: 'canvas-wake-flash.png', make: () => makeUpload('canvas-wake-flash.png', 186880, IMG_TYPES.png) },
+  log: { name: 'canvas-import.log', make: () => makeUpload('canvas-import.log', 19046, TEXT_TYPES.log) },
+};
+const uploadedBytes = (st) => st.att.filter((a) => a.kind === 'upload').reduce((n, a) => n + a.bytes, 0);
+function fillToCap(scope) {
+  const st = S[scope];
+  const order = [() => (st.att.some((a) => a.name === SAMPLES.png.name) ? null : SAMPLES.png.make()),
+    () => (st.att.some((a) => a.name === SAMPLES.log.name) ? null : SAMPLES.log.make()),
+    ...['docs/commands.md', 'src/extensions/dude/frontend/app.jsx', 'src/extensions/dude/lib/needs-you.mjs', 'src/extensions/dude/lib/canvas-server.mjs', 'README.md']
+      .map((p) => () => (st.att.some((a) => a.path === p) ? null : makeRepo(p)))];
+  for (const mk of order) { if (st.att.length >= LIM.count) break; const a = mk(); if (a) st.att.push(a); }
+}
+function setAttErr(v, switchTab = true) {
+  M.attErr = v;
+  if (v === 'none') return;
+  if (switchTab && (M.view !== 'new' || M.nw === 'github')) { M.view = 'new'; M.nw = 'describe'; }
+  S.attErrScope = attScope();
+  if (v === 'max-count') fillToCap(S.attErrScope);
+}
+function shownErrs(scope) {
+  const strip = M.attErr !== 'none' && S.attErrScope === scope ? [ATT_ERR[M.attErr]] : [];
+  return [...S[scope].errs, ...strip];
+}
+function sanitizeName(base, canon) {
+  let stem = base.replace(/\.[^.]*$/, '');
+  stem = stem.normalize('NFKD').replace(/[^\x20-\x7E]/g, '').replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/\.{2,}/g, '.').replace(/^[-.]+|[-.]+$/g, '').slice(0, 80) || 'attachment';
+  return `${stem}.${canon}`;
+}
+function uniqueName(st, name) {
+  const names = new Set(st.att.map((a) => a.name));
+  if (!names.has(name)) return name;
+  const m = /^(.*?)(\.[^.]+)$/.exec(name) || [name, name, ''];
+  for (let i = 2; i < 1000; i += 1) { const n = `${m[1]}-${i}${m[2]}`; if (!names.has(n)) return n; }
+  return name;
+}
+function magicOk(canon, h) {
+  if (canon === 'png') return [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A].every((b, i) => h[i] === b);
+  if (canon === 'jpg') return h[0] === 0xFF && h[1] === 0xD8 && h[2] === 0xFF;
+  if (canon === 'webp') return h[0] === 0x52 && h[1] === 0x49 && h[2] === 0x46 && h[3] === 0x46 && h[8] === 0x57 && h[9] === 0x45 && h[10] === 0x42 && h[11] === 0x50;
+  return false;
+}
+/* Client-side checks before staging: count, type, size, total, image signature, UTF-8. */
+async function addFiles(scope, files) {
+  const st = S[scope];
+  if (st.phase === 'done' || !files.length) return;
+  const errs = [];
+  let added = 0;
+  for (const f of files) {
+    const base = String(f.name || 'file').split(/[\\/]/).pop();
+    const ext = ((/\.([A-Za-z0-9]+)$/.exec(base) || [])[1] || '').toLowerCase();
+    if (st.att.length >= LIM.count) { errs.push({ name: base, msg: 'You already have 5 attachments, the most one request carries. Remove one, then add this file again.' }); continue; }
+    const img = hasOwn(IMG_TYPES, ext) ? IMG_TYPES[ext] : null;
+    const txt = hasOwn(TEXT_TYPES, ext) ? TEXT_TYPES[ext] : null;
+    if (!img && !txt) {
+      errs.push({ name: base, msg: ext ? `.${ext} files aren't accepted. Attach notes, Markdown, code, or logs as text, or screenshots as PNG, JPEG, or WebP.` : "Files without an extension aren't accepted. Rename it with an extension such as .md, .log, or .png." });
+      continue;
+    }
+    if (txt && f.size > LIM.text) { errs.push({ name: base, msg: `This file is ${fmtSize(f.size)}. Text and log files can be up to 256 KiB.` }); continue; }
+    if (img && f.size > LIM.image) { errs.push({ name: base, msg: `This image is ${fmtSize(f.size)}. PNG, JPEG, and WebP images can be up to 4 MiB each.` }); continue; }
+    const total = uploadedBytes(st) + f.size;
+    if (total > LIM.total) { errs.push({ name: base, msg: `Adding it would bring uploads to ${fmtSize(total)}. All uploads together can be up to 10 MiB.` }); continue; }
+    try {
+      if (img) {
+        const head = new Uint8Array(await f.slice(0, 16).arrayBuffer());
+        if (!magicOk(img.canon, head)) { errs.push({ name: base, msg: `This file is named .${ext} but doesn't contain ${img.label.replace(' image', '')} image data, so it wasn't attached.` }); continue; }
+      } else {
+        const buf = new Uint8Array(await f.arrayBuffer());
+        if (buf.includes(0)) { errs.push({ name: base, msg: "This file contains a NUL byte, so it isn't plain text. Save it as UTF-8 text and attach it again." }); continue; }
+        try { new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (_) { errs.push({ name: base, msg: "This file isn't valid UTF-8 text. Save it as UTF-8 and attach it again." }); continue; }
+      }
+    } catch (_) { errs.push({ name: base, msg: "Canvas couldn't read this file." }); continue; }
+    const type = img || txt;
+    st.att.push(makeUpload(uniqueName(st, sanitizeName(base, type.canon)), f.size, type));
+    added += 1;
+  }
+  st.errs = errs;
+  st.note = '';
+  update();
+  if (added) announce(`Attached ${plural(added, 'file')}. ${st.att.length} of 5 attachments.`);
+}
+
+/* =====================================================================
+   7. Session payloads (literal JSON handed to the joined session)
+   Keys follow the session.send payloads in contracts/api.md. The browser-authored part is
+   shown; the server adds the receipt, session identifiers, digests, and staging paths.
+   ===================================================================== */
+const attPayload = (list) => ({
+  uploads: list.filter((a) => a.kind === 'upload')
+    .map((a) => ({ name: a.name, kind: /^image\//.test(a.mime) ? 'image' : 'text', mime: a.mime, bytes: a.bytes })),
+  repoPaths: list.filter((a) => a.kind === 'repo').map((a) => a.path),
+});
+/* issueRef { raw, number, owner, repo, url } for one selected or entered issue. */
+function issueRefPayload() {
+  const t = ghTarget();
+  if (!t) return null;
+  const raw = t.source === 'manual' ? S.gh.manual.trim() : t.ref;
+  const gh = REPO_RE.exec(t.repo || '');
+  const parts = gh ? [] : String(t.repo || '').split('/');
+  const owner = gh ? gh[1] : parts.length >= 3 ? parts.slice(1, -1).join('/') : null;
+  const repo = gh ? gh[2] : parts.length >= 3 ? parts[parts.length - 1] : null;
+  const url = t.url || (/^https:\/\//i.test(raw) ? raw : null);
+  return { raw, number: t.num, owner, repo, url };
+}
+function targetPayload(t) {
+  const ideaPath = `.dude/ideas/${t[2]}.md`;
+  return t[3] === 'feature' ? { kind: 'feature', ideaPath, specPath: `.dude/specs/${t[2]}/spec.md` } : { kind: 'idea', ideaPath };
+}
+function payloadFor(scope) {
+  if (scope === 'describe') {
+    const st = S.describe;
+    const action = st.action || 'brainstorm';
+    return {
+      obj: { kind: NEW_WORK_KIND, version: 1, mode: 'describe_work', action, text: st.text, attachments: attPayload(st.att) },
+      alt: action === 'save' ? 'Brainstorm with Dude sends the same data with "action": "brainstorm".' : 'Save for later sends the same data with "action": "save".',
+    };
+  }
+  if (scope === 'github') {
+    return {
+      obj: { kind: NEW_WORK_KIND, version: 1, mode: 'github_issue', action: S.gh.action || 'brainstorm', issueRef: issueRefPayload() },
+      alt: 'Fix / Ship sends "action": "ship" after you confirm. Save for later sends "action": "save". Only one issue is ever sent.',
+    };
+  }
+  const st = S.problem;
+  const t = problemTarget();
+  if (t[0] !== 'standalone') {
+    return { obj: { kind: NEW_WORK_KIND, version: 1, mode: 'problem_flag', action: 'flag', target: targetPayload(t), text: st.text, attachments: attPayload(st.att) }, alt: '' };
+  }
+  const action = st.action === 'save' ? 'save' : 'submit';
+  return {
+    obj: { kind: NEW_WORK_KIND, version: 1, mode: 'problem_standalone', action, text: st.text, attachments: attPayload(st.att) },
+    alt: action === 'save' ? 'Submit to Dude sends the same data with "action": "submit".' : 'Save for later sends the same data with "action": "save".',
+  };
+}
+const payloadText = (scope) => JSON.stringify(payloadFor(scope).obj, null, 2);
+
+/* =====================================================================
+   8. Shell renderers
+   ===================================================================== */
+const NW_MODES = [['describe', 'Describe work', 'pen'], ['github', 'GitHub issue', 'issue'], ['problem', 'Report a problem', 'flag']];
+function rightTitle() {
+  if (M.view === 'accounts') return 'About GitHub sign-in';
+  return { describe: 'About New work', github: 'Issue preview', problem: 'Problem routing' }[M.nw];
+}
+function ghLink(url, fkey) {
+  const shown = esc(url).replace(/\//g, '/<wbr>');
+  return `<a class="pad-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-fkey="${esc(fkey)}" aria-label="${esc(url)} (opens in a new tab)">${shown}${ic('ext')}</a>`;
+}
+function view() {
+  const inert = S.drawer ? ' inert' : '';
+  return `<a class="skip" href="#main" data-act="skip"${inert}>Skip to main content</a>${topbar()}${shell()}${statusbar()}`;
+}
+function topbar() {
+  const wide = isWide();
+  const title = M.view === 'accounts' ? 'Settings &gt; Accounts' : 'New work';
+  const rt = rightTitle();
+  return `<header class="topbar"${S.drawer ? ' inert' : ''}>
+    <div class="tb-left">${wide ? '' : `<button type="button" class="ib" data-act="drawer" data-v="nav" data-fkey="tb-nav" aria-label="Open navigator" aria-expanded="${S.drawer === 'nav'}">${ic('panel-left')}</button>`}<h1 class="tb-title" id="dest-h" tabindex="-1" data-fkey="dest-h">${title}</h1></div>
+    <div class="tb-right">
+      <button type="button" class="ib${wide ? ' lab' : ''}" data-act="nav" data-v="new" data-fkey="tb-new" aria-label="New work"${wide ? '' : ' title="New work"'}>${ic('plus')}${wide ? '<span>New work</span>' : ''}</button>
+      <button type="button" class="ib lab" data-act="refresh" data-fkey="tb-refresh">${ic('refresh')}Refresh</button>
+      ${wide ? '' : `<button type="button" class="ib" data-act="drawer" data-v="right" data-fkey="tb-right" aria-label="Open context: ${esc(rt)}" aria-expanded="${S.drawer === 'right'}">${ic('panel-right')}</button>`}
+    </div>
+  </header>`;
+}
+function sepRange(which) {
+  const w = ($('#app') && $('#app').clientWidth) || window.innerWidth;
+  const other = which === 'nav' ? S.rightW : S.navW;
+  const min = which === 'nav' ? 180 : 260;
+  const hard = which === 'nav' ? 360 : 480;
+  return [min, Math.max(min, Math.min(hard, w - other - 2 - 420))];
+}
+function sep(which) {
+  const nav = which === 'nav';
+  const [min, max] = sepRange(which);
+  const now = nav ? S.navW : S.rightW;
+  return `<div class="sep" role="separator" tabindex="0" aria-orientation="vertical" aria-label="${nav ? 'Resize navigator' : 'Resize context pane'}" aria-controls="${nav ? 'nav' : 'right'}" aria-valuemin="${min}" aria-valuemax="${max}" aria-valuenow="${now}" data-sep="${which}" data-fkey="sep-${which}"></div>`;
+}
+function shell() {
+  const center = `<main class="pane center" id="center"${S.drawer ? ' inert' : ''}><div class="scroll" id="main" tabindex="-1" data-scroll="center">${centerInner()}</div></main>`;
+  const navPane = (drawer) => `<div class="pane nav${drawer ? ' drawer' : ''}" id="nav"${drawer ? ' role="dialog" aria-modal="true" aria-labelledby="nav-h"' : ''}>${navInner(drawer)}</div>`;
+  const rightPane = (drawer) => (drawer
+    ? `<div class="pane right drawer drawer-r" id="right" role="dialog" aria-modal="true" aria-labelledby="right-h">${rightInner(true)}</div>`
+    : `<aside class="pane right" id="right" aria-labelledby="right-h">${rightInner(false)}</aside>`);
+  if (isWide()) {
+    return `<div class="shell wide" style="--nav-w:${S.navW}px;--right-w:${S.rightW}px">${navPane(false)}${sep('nav')}${center}${sep('right')}${rightPane(false)}</div>`;
+  }
+  const layer = S.drawer ? `<div class="backdrop" data-act="drawer-close"></div>${S.drawer === 'nav' ? navPane(true) : rightPane(true)}` : '';
+  return `<div class="shell narrow">${center}${layer}</div>`;
+}
+function navInner(drawer) {
+  /* rev8 rail: one Work > New work row and a Settings footer row. The three modes switch only in the center tab strip. */
+  const row = (v, icon, label, extra = '') => `<button type="button" class="nav-row" data-act="go" data-view="${v}" data-fkey="nav:${v}"${M.view === v ? ' aria-current="page"' : ''}>${ic(icon)}<span class="nl">${label}</span>${extra}</button>`;
+  const draft = NW_MODES.some(([m]) => hasDraft(m)) ? '<span class="nc"><span class="vh">, unsent </span>Draft</span>' : '';
+  const acctTag = S.acct.state === 'signed_in' ? '<span class="nc"><span class="vh">, Accounts, signed in as </span>@octocat</span>'
+    : S.acct.state === 'waiting' ? '<span class="nc"><span class="vh">, Accounts, </span>Waiting</span>'
+    : '<span class="nc"><span class="vh">, </span>Accounts</span>';
+  const grp = (id, title, body) => `<div class="nav-group"><div class="nav-group__header"><button type="button" class="nav-group__toggle" data-act="nav-group" data-v="${id}" data-fkey="ng:${id}" aria-expanded="${S.groups[id]}"${S.groups[id] ? ` aria-controls="ng-${id}"` : ''}>${ic('chev-down', 'nav-group__chevron')}${title}</button></div>${S.groups[id] ? `<div class="nav-group__body" id="ng-${id}">${body}</div>` : ''}</div>`;
+  return `<div class="nav-head"><h2 class="ws-name" id="nav-h">dude</h2>${drawer ? `<button type="button" class="ib" data-act="drawer-close" data-fkey="drawer-close-nav" aria-label="Close navigator">${ic('close')}</button>` : ''}</div>
+    <nav class="nav-scroll" aria-label="Navigator" data-scroll="nav">
+      ${grp('work', 'Work', row('new', 'plus', 'New work', draft))}
+    </nav>
+    <div class="nav-foot">${row('accounts', 'gear', 'Settings', acctTag)}</div>`;
+}
+function rightInner(drawer) {
+  const t = rightTitle();
+  return `<div class="rhead"><h2 id="right-h">${esc(t)}</h2>${drawer ? `<button type="button" class="ib" data-act="drawer-close" data-fkey="drawer-close-right" aria-label="Close ${esc(t)}">${ic('close')}</button>` : ''}</div><div class="rbody" data-scroll="right">${rightBody()}</div>`;
+}
+function statusbar() {
+  const off = M.session === 'offline';
+  const sess = { idle: 'Idle', busy: 'Busy', pending: 'Waiting on Inbox', import: 'Finishing import', offline: 'Unavailable', uncertain: 'Last send unconfirmed' }[M.session];
+  const gh = S.acct.state === 'signed_in' ? 'Signed in as @octocat' : S.acct.state === 'waiting' ? 'Waiting for approval' : 'Anonymous';
+  return `<footer class="statusbar"${S.drawer ? ' inert' : ''}>
+    <span class="sb"><span class="dot ${off ? 'warn' : 'ok'}"></span>Connection: <b>${off ? 'Reconnecting' : 'Connected'}</b></span>
+    <span class="sb">Session: <b>${sess}</b></span>
+    <span class="sb">GitHub: <b>${gh}</b></span>
+    <span class="sb">Workspace: <b>dude</b></span>
+  </footer>`;
+}
+
+/* =====================================================================
+   9. Center: New work modes and Settings > Accounts
+   ===================================================================== */
+function centerInner() {
+  if (M.view === 'accounts') return `<div class="cv">${accountsHtml()}</div>`;
+  const body = M.nw === 'github' ? githubHtml() : M.nw === 'problem' ? problemHtml() : describeHtml();
+  const label = NW_MODES.find((x) => x[0] === M.nw)[1];
+  return `<div class="cv"><div class="decide">
+    <div class="nw-switch"><div class="seg" role="tablist" aria-label="New work type">${NW_MODES.map(([v, l, i]) => `<button type="button" role="tab" id="nwtab-${v}" aria-selected="${M.nw === v}" aria-controls="nw-panel" tabindex="${M.nw === v ? 0 : -1}" data-act="nw" data-v="${v}" data-fkey="nwtab:${v}">${ic(i)}${l}</button>`).join('')}</div></div>
+    <div class="nw-panel" role="tabpanel" id="nw-panel" aria-labelledby="nwtab-${M.nw}"><h2 class="vh">${label}</h2>${body}</div>
+  </div></div>`;
+}
+function uncertainNote() {
+  if (M.session !== 'uncertain') return '';
+  return `<div class="note err">${ic('warn')}<div class="note-b"><b>Delivery uncertain</b><span>Canvas sent your last New work request but couldn't confirm that Dude received it. It won't resend it automatically. Your draft is still here. Ask Dude in chat whether it arrived before you send again.</span></div></div>`;
+}
+function whyHtml(id, why) {
+  const idx = BLOCKERS.indexOf(why.key);
+  const checks = idx < 0 ? '' : `<ol class="chk" aria-label="Send checks, in order">${CHECKS.map(([, name, okL, badL], i) => (i < idx
+    ? `<li class="ok">${ic('check')}<span>${okL}</span></li>`
+    : i === idx ? `<li class="bad">${ic('warn')}<span>${badL}</span><span>(blocking)</span></li>`
+    : `<li>${ic('dot')}<span>${name}</span><span>(not checked yet)</span></li>`)).join('')}</ol>`;
+  const inbox = why.key === 'pending' ? ` <button type="button" class="link tl" data-act="open-inbox" data-fkey="${id}-inbox">Open Inbox</button>` : '';
+  const inboxNote = why.key === 'pending' && S.inboxNote
+    ? `<p class="qual">${ic('info')}<span><span class="tag">Outside this mockup</span> In Canvas, Open Inbox shows the waiting request. Inbox itself is unchanged by this feature, so it isn't part of this mockup.</span></p>` : '';
+  return `<div class="why"><p class="why-dis" id="${id}">${idx < 0 ? '' : '<b>Sending is paused.</b> '}${esc(why.text)}${inbox}</p>${checks}${inboxNote}</div>`;
+}
+function stepLabels(scope) {
+  const st = stOf(scope);
+  if (scope === 'github') return ['Send to your Dude session', 'Dude reads the issue', st.action === 'ship' ? 'Handed off' : 'Saved'];
+  if (scope === 'problem') {
+    if (st.action === 'flag') return ['Send to your Dude session', 'Dude logs the flag', 'Flagged'];
+    if (st.action === 'submit') return ['Send to your Dude session', 'Dude triages it', 'Received'];
+  }
+  return ['Send to your Dude session', 'Dude saves the idea', 'Saved'];
+}
+function stepper(scope) {
+  const st = stOf(scope);
+  const idx = st.phase === 'sending' ? 0 : st.phase === 'working' ? 1 : 2;
+  return `<div role="status"><ol class="stepper" aria-label="Handoff progress">${stepLabels(scope).map((l, i) => {
+    const cls = i < idx ? 'done' : i === idx ? 'cur' : 'todo';
+    return `<li class="${cls}">${ic(i < idx ? 'check' : i === idx ? 'clock' : 'dot')}<span>${l}</span><span class="st">${i < idx ? 'Done' : i === idx ? 'In progress' : 'Waiting'}</span></li>`;
+  }).join('')}</ol></div>`;
+}
+function resultHtml(scope) {
+  const st = stOf(scope);
+  if (st.phase === 'sending' || st.phase === 'working') return stepper(scope);
+  if (st.phase !== 'done' || !st.saved) return '';
+  const r = st.saved;
+  const kv = r.kv && r.kv.length ? `<dl class="kv">${r.kv.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>` : '';
+  return `<div class="note ok">${ic('check')}<div class="note-b"><b>${esc(r.head)}</b><span>${esc(r.body)}</span>${kv}<span class="row-actions"><button type="button" class="btn" data-act="reset" data-scope="${scope}" data-fkey="${scope}-again">${esc(r.again)}</button></span></div></div>`;
+}
+function noteLine(scope) {
+  if (stOf(scope).note !== 'cancel') return '';
+  const what = scope === 'github' ? 'Your filter, issue selection, and reference stay in this tab.' : 'Your words and attachments stay in this tab.';
+  return `<p class="hint" role="status">Nothing was sent. ${what} Switching modes keeps them too.</p>`;
+}
+function promptHtml(scope) {
+  const p = payloadFor(scope);
+  return `<details class="disc sprompt" data-sp="${scope}"${S.spOpen[scope] ? ' open' : ''}><summary data-fkey="${scope}-sp">${ic('chev-right', 'chev')}Session prompt</summary><div class="dbody"><p class="hint">Canvas hands this literal JSON to your joined Dude session once. It's data, not an instruction, and it's never replayed. The server adds the receipt, session details, file digests, and staging paths before sending.</p><pre id="${scope}-payload">${esc(JSON.stringify(p.obj, null, 2))}</pre>${p.alt ? `<p class="hint">${esc(p.alt)}</p>` : ''}</div></details>`;
+}
+function actionAttrs(id, why) { return why ? ` aria-disabled="true" aria-describedby="${id}"` : ''; }
+
+function attRow(scope, a, locked) {
+  const meta = a.kind === 'repo' ? 'Repo path · not copied' : `${fmtSize(a.bytes)} · ${a.label}`;
+  return `<li class="att-row">${ic(a.icon)}<span class="att-name${a.kind === 'repo' ? ' mono' : ''}">${esc(a.name)}</span><span class="att-meta">${esc(meta)}</span>${locked ? '' : `<button type="button" class="btn quiet att-rm" data-act="att-rm" data-scope="${scope}" data-id="${a.id}" data-fkey="rm:${scope}:${a.id}" aria-label="Remove ${esc(a.name)}">${ic('close')}<span class="rm-t">Remove</span></button>`}</li>`;
+}
+function pickerHtml(scope) {
+  const st = S[scope];
+  const q = st.pq.trim();
+  const list = REPO_FILES.filter((p) => matchQ(q, p));
+  const full = st.att.length >= LIM.count;
+  const count = list.length ? `${list.length === 1 ? '1 file matches' : `${list.length} files ${q ? 'match' : 'available'}`}` : 'No files match.';
+  const rows = list.map((p) => {
+    const has = st.att.some((a) => a.kind === 'repo' && a.path === p);
+    const off = has || full;
+    return `<li><button type="button" class="rp-row" data-act="rp-add" data-scope="${scope}" data-path="${esc(p)}" data-fkey="rp:${scope}:${esc(p)}"${off ? ' aria-disabled="true"' : ''}>${ic(/\.md$/.test(p) ? 'doc' : 'code')}<span class="rp-path">${hl(p, q)}</span><span class="rp-st">${has ? 'Attached' : full ? 'Limit reached' : 'Add'}</span></button></li>`;
+  }).join('');
+  return `<div class="rp" id="${scope}-rp" role="group" aria-labelledby="${scope}-rp-h">
+    <div class="rp-h"><span class="lab" id="${scope}-rp-h">Reference a repository file</span><span class="hint">Dude reads the file in place. It isn't copied into <code>.dude/attachments/</code>.</span></div>
+    <input class="input search" type="search" id="${scope}-rp-q" placeholder="Filter repository files by path" aria-label="Filter repository files" aria-describedby="${scope}-rp-count" value="${esc(st.pq)}" data-bind="rp-q" data-scope="${scope}" data-fkey="${scope}-rp-q" autocomplete="off" spellcheck="false">
+    <p class="hint" id="${scope}-rp-count" role="status">${count}${full ? ' · 5 of 5 attached, so none can be added' : ''}</p>
+    ${list.length ? `<ul class="plain rp-list">${rows}</ul>` : ''}
+    <p class="hint">Only regular files inside this workspace are listed. Symbolic links, folders, and paths outside the workspace aren't.</p>
+    <div><button type="button" class="btn sm" data-act="rp-toggle" data-scope="${scope}" data-fkey="${scope}-rp-close">Done</button></div>
+  </div>`;
+}
+function errHtml(scope, errs) {
+  const one = errs.length === 1;
+  const body = one ? `<span><code>${esc(errs[0].name)}</code>: ${esc(errs[0].msg)}</span>`
+    : `<ul class="errs">${errs.map((e) => `<li><code>${esc(e.name)}</code>: ${esc(e.msg)}</li>`).join('')}</ul>`;
+  return `<div class="note err" role="alert" id="${scope}-att-err">${ic('warn')}<div class="note-b"><b>${one ? 'Not attached' : `${errs.length} files not attached`}</b>${body}<span class="hint">Your description and the attachments already listed are unchanged.</span></div><button type="button" class="btn quiet sm" data-act="err-dismiss" data-scope="${scope}" data-fkey="${scope}-err-x">Dismiss</button></div>`;
+}
+/* Where uploads end up depends on mode and, in Report a problem, on the chosen target. */
+function capStore(scope) {
+  if (scope === 'describe') return 'stored in <code>.dude/attachments/&lt;NNN&gt;-&lt;slug&gt;/</code>';
+  const t = problemTarget();
+  if (t[0] === 'standalone') return 'session-temporary for direct fixes, or <code>.dude/attachments/&lt;NNN&gt;-&lt;slug&gt;/</code> when saved';
+  return `stored in <code>.dude/attachments/${esc(t[2])}/</code>`;
+}
+function attachSection(scope, locked) {
+  const st = S[scope];
+  const n = st.att.length;
+  const full = n >= LIM.count;
+  const head = `<div class="nw-att-h"><span class="lab" id="${scope}-att-h">Context &amp; attachments (optional)</span><span class="pill"><span class="vh">Attachments: </span>${n} / 5</span></div>`;
+  const list = n ? `<ul class="plain att-list" aria-label="Attached, ${n} of 5">${st.att.map((a) => attRow(scope, a, locked)).join('')}</ul>` : '<p class="hint">No attachments yet.</p>';
+  if (locked) return `<div class="nw-att" role="group" aria-labelledby="${scope}-att-h">${head}${list}</div>`;
+  const errs = shownErrs(scope);
+  return `<div class="nw-att" role="group" aria-labelledby="${scope}-att-h">
+    ${head}
+    <p class="hint" id="${scope}-cap">Up to 5 files · text/logs &lt;= 256 KiB · PNG/JPEG/WebP &lt;= 4 MiB · 10 MiB total · ${capStore(scope)}</p>
+    <div class="dropzone" data-dropzone="${scope}">
+      <div class="dz-main">${ic('upload')}<div class="dz-copy"><span>Drop notes, Markdown, code, logs, or screenshots here</span><span class="hint">${full ? '5 of 5 attached. Remove one to add another.' : 'Or choose files, or reference a file already in this repository.'}</span></div></div>
+      <div class="dz-actions">
+        <button type="button" class="btn" data-act="file-pick" data-scope="${scope}" data-fkey="${scope}-pick" aria-describedby="${scope}-cap">${ic('clip')}Choose file</button>
+        <input type="file" multiple class="vh" tabindex="-1" aria-hidden="true" accept="${ACCEPT}" data-file-input="${scope}" id="${scope}-file">
+        <button type="button" class="btn" data-act="rp-toggle" data-scope="${scope}" data-fkey="${scope}-rp" aria-expanded="${st.picker}"${st.picker ? ` aria-controls="${scope}-rp"` : ''}>${ic('plus')}Reference repo file</button>
+      </div>
+    </div>
+    ${st.picker ? pickerHtml(scope) : ''}
+    ${errs.length ? errHtml(scope, errs) : ''}
+    ${list}
+  </div>`;
+}
+
+function describeHtml() {
+  const st = S.describe;
+  const done = st.phase === 'done';
+  const why = whyFor('describe');
+  const dis = actionAttrs('dw-why', why);
+  return `${uncertainNote()}
+    <div class="field"><label class="lab big-lab" for="dw-text">Describe the work</label>
+      <textarea class="input" id="dw-text" rows="4" data-bind="dw-text" data-fkey="dw-text" aria-describedby="dw-hint" placeholder="Describe the feature, change, or problem in plain language"${done ? ' readonly' : ''}>${esc(st.text)}</textarea>
+      <p class="hint" id="dw-hint">Dude receives these words exactly as you type them. Nothing is reworded or classified before it's saved.</p></div>
+    ${attachSection('describe', done)}
+    ${done ? '' : `<div class="row-actions">
+      <button type="button" class="btn primary" data-act="send" data-scope="describe" data-v="brainstorm" data-fkey="dw-brainstorm"${dis}>${ic('comment')}Brainstorm with Dude</button>
+      <button type="button" class="btn" data-act="send" data-scope="describe" data-v="save" data-fkey="dw-save"${dis}>${ic('save')}Save for later</button>
+      <button type="button" class="btn quiet" data-act="cancel" data-scope="describe" data-fkey="dw-cancel">Cancel</button></div>`}
+    ${why && !done ? whyHtml('dw-why', why) : ''}
+    ${noteLine('describe')}
+    ${resultHtml('describe')}
+    ${promptHtml('describe')}`;
+}
+
+function repoLabel() {
+  const c = S.ghCtx.repo;
+  if (c === 'none') return '<span>No Git remote</span>';
+  const r = REPOS[c];
+  return `<code>${esc(r.full)}</code>${r.hostNote ? `<span class="pill">${esc(r.hostNote)}</span>` : ''}`;
+}
+/* The issues response carries no remaining-request counts or reset times, so only the
+   client-side time of a failed check is shown. */
+function rateLine(key) {
+  return key === 'gh-offline' ? 'Last check failed at 2:29 PM.' : '';
+}
+function githubHtml() {
+  const g = S.gh;
+  const key = ghKey();
+  const live = LIVE.has(key);
+  const signed = S.acct.state === 'signed_in';
+  const done = g.phase === 'done';
+  const why = whyFor('github');
+  const dis = actionAttrs('gh-why', why);
+  const rate = rateLine(key);
+  /* Offer Settings > Accounts only when signing in can help; never on rate-limited-user. */
+  const signInHelps = !signed && (live || Boolean(GH_FALLBACK[key] && GH_FALLBACK[key].signIn));
+  const bar = `<div class="gh-bar">
+    <span class="gh-repo"><span class="muted">${S.ghCtx.repo === 'nongh' ? 'Remote' : 'Repository'}</span>${repoLabel()}</span>
+    <span class="ghbadge${signed ? '' : ' anon'}">${ic(signed ? 'check' : 'eye')}${signed ? 'Signed in as @octocat (repo scope)' : 'Anonymous public read (60 req/hr)'}</span>
+    ${rate ? `<span class="hint">${rate}</span>` : ''}
+    <span class="gh-bar-act">${signInHelps ? `<button type="button" class="btn sm" data-act="view" data-v="accounts" data-fkey="gh-acct">${ic('user')}Settings &gt; Accounts</button>` : ''}<button type="button" class="btn sm" data-act="gh-refresh" data-fkey="gh-refresh">${ic('refresh')}Refresh</button></span>
+  </div>`;
+  const loading = g.loading ? `<p class="empty" role="status">${ic('clock')}${live ? 'Loading open issues from github.com…' : 'Checking github.com…'}</p>` : '';
+  let main = '';
+  if (live) {
+    const all = openIssues();
+    const list = ghFiltered();
+    const cur = currentIssue();
+    const q = g.q.trim();
+    const rejected = S.acct.state === 'rejected' ? `<p class="qual">${ic('info')}<span>GitHub rejected the access Dude was using, so reads are anonymous again.</span></p>` : '';
+    const tools = `<div class="gh-tools">
+      <input class="input search" type="search" id="gh-q" placeholder="Filter open issues by #number, title, label, or author" aria-label="Filter open issues by #number, title, label, or author" aria-controls="gh-list" aria-describedby="gh-count" value="${esc(g.q)}" data-bind="gh-q" data-fkey="gh-q" autocomplete="off" spellcheck="false">
+      <span class="gh-count" id="gh-count" role="status">${q ? `${list.length} of ${plural(all.length, 'open issue')} match` : plural(all.length, 'open issue')}</span>
+      ${isWide() ? '' : `<button type="button" class="btn sm" data-act="drawer" data-v="right" data-fkey="gh-preview"${cur ? '' : ' aria-disabled="true"'}>${ic('panel-right')}Preview issue</button>`}
+    </div>`;
+    const opts = list.map((it) => {
+      const s = cur && cur.num === it.num;
+      return `<div role="option" class="gh-opt" id="gho-${it.num}" aria-selected="${Boolean(s)}" tabindex="${s ? 0 : -1}" data-act="gh-pick" data-num="${it.num}" data-fkey="gh:${it.num}" aria-labelledby="gho-${it.num}-t" aria-describedby="gho-${it.num}-m">
+        <span class="gh-ic">${ic('issue')}</span>
+        <span class="gh-main"><span class="gh-title" id="gho-${it.num}-t"><span class="gh-num">${hl(`#${it.num}`, q)}</span>${hl(it.title, q)}</span>
+          <span class="gh-meta" id="gho-${it.num}-m">${it.labels.map((l) => `<span class="lbl">${hl(l, q)}</span>`).join('')}<span>${hl(it.author, q)}</span><span>opened ${esc(it.age)}</span><span class="gh-cm">${ic('comment')}${it.comments}<span class="vh"> comments</span></span></span></span>
+        ${s ? `<span class="gh-sel">${ic('check')}Selected</span>` : ''}
+      </div>`;
+    }).join('');
+    const listHtml = g.loading ? '' : list.length
+      ? `<div class="gh-list" role="listbox" id="gh-list" aria-label="Open issues in ${esc(REPOS[S.ghCtx.repo].full)}">${opts}</div>`
+      : `<div class="empty"><span>No open issues match “${esc(q)}”.</span><button type="button" class="btn sm" data-act="gh-clear" data-fkey="gh-clear">Clear filter</button></div>`;
+    main = `${rejected}${tools}${loading}${listHtml}<p class="hint">Pull requests aren't listed. Selecting an issue doesn't start any work.</p>
+      ${cur && !g.loading ? `<p class="hint">Selected: <b>#${cur.num}</b> ${esc(cur.title)}</p>` : ''}`;
+  } else {
+    const fb = GH_FALLBACK[key];
+    const r = g.manual.trim() ? parseRef(g.manual) : null;
+    const cur = S.ghCtx.repo === 'public' || S.ghCtx.repo === 'private' ? REPOS[S.ghCtx.repo].full : '';
+    const msg = r ? (r.err
+      ? `<p class="ref-msg bad" id="gh-manual-msg">${ic('warn')}<span>${esc(r.err)}</span></p>`
+      : `<p class="ref-msg good" id="gh-manual-msg">${ic('check')}<span>Ready to hand off: <code>${esc(r.ref)}</code>. Dude reads the issue after you choose an action.</span></p>`) : '';
+    main = `${loading}<div class="note warn">${ic('warn')}<div class="note-b"><b>${esc(fb.title)}</b><span>${esc(fb.text)}</span>${fb.signIn ? `<span class="row-actions"><button type="button" class="btn sm" data-act="view" data-v="accounts" data-fkey="gh-fb-acct">${ic('user')}Open Settings &gt; Accounts</button></span>` : ''}<span class="hint">Read-only: no issues are listed until GitHub can be read.</span></div></div>
+      <div class="field"><label class="lab" for="gh-manual">Issue reference</label>
+        <input class="input" id="gh-manual" type="text" autocomplete="off" spellcheck="false" placeholder="${cur ? '#123, owner/repo#123, or issue URL' : 'owner/repo#123 or issue URL'}" value="${esc(g.manual)}" data-bind="gh-manual" data-fkey="gh-manual" aria-describedby="gh-manual-hint${msg ? ' gh-manual-msg' : ''}"${r && r.err ? ' aria-invalid="true"' : ''}${done ? ' readonly' : ''}>
+        <p class="hint" id="gh-manual-hint">One issue only: ${cur ? `#123 (in ${esc(cur)}), ` : ''}owner/repo#123, or https://github.com/owner/repo/issues/123.</p>
+        ${msg}</div>`;
+  }
+  return `${uncertainNote()}${bar}${main}
+    ${done ? '' : `<div class="row-actions">
+      <button type="button" class="btn primary" data-act="gh-send" data-v="brainstorm" data-fkey="gh-brainstorm"${dis}>${ic('comment')}Brainstorm this issue</button>
+      <button type="button" class="btn" data-act="ship-open" data-fkey="gh-ship" aria-haspopup="dialog"${dis}>${ic('play')}Fix / Ship issue</button>
+      <button type="button" class="btn" data-act="gh-send" data-v="save" data-fkey="gh-save"${dis}>${ic('save')}Save for later</button>
+      <button type="button" class="btn quiet" data-act="cancel" data-scope="github" data-fkey="gh-cancel">Cancel</button></div>`}
+    ${why && !done ? whyHtml('gh-why', why) : ''}
+    ${noteLine('github')}
+    ${resultHtml('github')}
+    ${promptHtml('github')}`;
+}
+
+function routeCopy(t) {
+  if (t[0] === 'standalone') {
+    return { head: 'Standalone problem', icon: 'branch', text: 'Dude triages it in chat. Submit to Dude lets Dude handle it now: a small direct fix creates no numbered idea, so uploads stay in session-temporary storage that is deleted when the session ends. Save for later records a numbered idea in .dude/ideas/ and commits uploads to .dude/attachments/<NNN>-<slug>/.' };
+  }
+  return { head: `Flags ${t[1]}`, icon: 'flag', text: `Dude routes this through @dude flag for diagnosis and routing only. It doesn't change spec.md, plan.md, tasks.md, or your idea sections. Uploads are committed to .dude/attachments/${t[2]}/; repository paths are referenced, not copied.` };
+}
+function problemHtml() {
+  const st = S.problem;
+  const done = st.phase === 'done';
+  const t = problemTarget();
+  const flag = t[0] !== 'standalone';
+  const why = whyFor('problem');
+  const dis = actionAttrs('pr-why', why);
+  const rc = routeCopy(t);
+  const buttons = flag
+    ? `<button type="button" class="btn primary" data-act="send" data-scope="problem" data-v="flag" data-fkey="pr-flag"${dis}>${ic('flag')}Flag problem</button>`
+    : `<button type="button" class="btn primary" data-act="send" data-scope="problem" data-v="submit" data-fkey="pr-submit"${dis}>${ic('comment')}Submit to Dude</button>
+       <button type="button" class="btn" data-act="send" data-scope="problem" data-v="save" data-fkey="pr-save"${dis}>${ic('save')}Save for later</button>`;
+  return `${uncertainNote()}
+    <div class="field"><label class="lab" for="pr-target">Affects existing work?</label>
+      <select class="input" id="pr-target" data-bind="pr-target" data-fkey="pr-target" aria-describedby="pr-route"${done ? ' disabled' : ''}>${PROBLEM_TARGETS.map(([v, l]) => `<option value="${v}"${st.target === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
+    <div class="note" id="pr-route">${ic(rc.icon)}<div class="note-b"><b>${esc(rc.head)}</b><span>${esc(rc.text)}</span></div></div>
+    <div class="field"><label class="lab big-lab" for="pr-text">What's broken or blocked?</label>
+      <textarea class="input" id="pr-text" rows="4" data-bind="pr-text" data-fkey="pr-text" aria-describedby="pr-hint" placeholder="Describe what happened, what you expected, and where you saw it"${done ? ' readonly' : ''}>${esc(st.text)}</textarea>
+      <p class="hint" id="pr-hint">Plain words are enough. You don't need to classify the problem.</p></div>
+    ${attachSection('problem', done)}
+    ${done ? '' : `<div class="row-actions">${buttons}<button type="button" class="btn quiet" data-act="cancel" data-scope="problem" data-fkey="pr-cancel">Cancel</button></div>`}
+    ${why && !done ? whyHtml('pr-why', why) : ''}
+    ${noteLine('problem')}
+    ${resultHtml('problem')}
+    ${promptHtml('problem')}`;
+}
+
+/* ---- Settings > Accounts ---------------------------------------------------- */
+const OUTCOMES = {
+  cancelled: { cls: '', icon: 'info', title: 'Sign-in cancelled', html: "You're still signed out, and reads stay anonymous. If you approve the code on GitHub now, Dude won't use it." },
+  signed_out: { cls: '', icon: 'info', title: 'Signed out', html: '' },
+  rejected: { cls: ' warn', icon: 'warn', title: 'Signed out: GitHub rejected the access', html: 'GitHub no longer accepts the access Dude was using, for example because it was revoked on GitHub. Dude forgot it, so reads are anonymous again.' },
+};
+function outcomeHtml() {
+  const o = OUTCOMES[S.acct.outcome];
+  if (!o) return '';
+  const body = S.acct.outcome === 'signed_out'
+    ? `Dude forgot the access, and reads are anonymous again. GitHub keeps the authorization until you revoke it in GitHub's Applications settings at ${ghLink(GITHUB_APPS, 'out-apps')}, under Authorized OAuth Apps.`
+    : esc(o.html);
+  return `<div class="note${o.cls}">${ic(o.icon)}<div class="note-b"><b>${esc(o.title)}</b><span>${body}</span></div></div>`;
+}
+function acctState() {
+  const a = S.acct.state;
+  if (a === 'requesting') return `<p class="who" role="status">${ic('clock')}Getting a code from GitHub…</p>`;
+  if (a === 'waiting') {
+    return `<p class="lab">Enter this code on GitHub</p>
+      <p><span class="devcode" aria-hidden="true">ABCD-1234</span><span class="vh">Code: A B C D, dash, 1 2 3 4</span></p>
+      <p class="acct-p">Go to ${ghLink(GITHUB_DEVICE, 'acct-device')} and enter the code to approve. It expires at 2:45 PM.</p>
+      <p class="who">${ic('clock')}Waiting for your approval…</p>
+      <div class="row-actions"><button type="button" class="btn" data-act="acct-cancel" data-fkey="acct-cancel">Cancel</button></div>`;
+  }
+  if (a === 'signed_in') {
+    return `<p class="who signed">${ic('check')}<span>Signed in as <b>@octocat</b></span><span class="pill">repo scope · this session</span></p>
+      <div class="row-actions"><button type="button" class="btn" data-act="acct-signout" data-fkey="acct-signout">Sign out</button></div>
+      <p class="hint">Sign out makes Dude forget the access now. GitHub keeps the authorization until you revoke it.</p>`;
+  }
+  return `<div class="row-actions"><button type="button" class="btn primary" data-act="acct-signin" data-fkey="acct-signin">${ic('user')}Sign in with GitHub</button></div>
+    <p class="hint">Until you sign in, pack reads and issue lists are anonymous.</p>`;
+}
+function accountsHtml() {
+  const pill = { signed_out: 'Signed out', requesting: 'Starting sign-in', waiting: 'Waiting for approval', signed_in: 'Signed in', rejected: 'Signed out' }[S.acct.state];
+  return `<div class="acct">
+    <div class="acct-h"><h2>GitHub</h2><span class="pill">${pill}</span></div>
+    ${outcomeHtml()}
+    <p class="acct-p">Optional. Without sign-in, Canvas reads public github.com repositories anonymously: 60 requests an hour, shared with everything else on your network address. Sign in to browse open issues in private repositories you can access, and to use your own GitHub allowance for pack reads.</p>
+    <p class="acct-p">Sign-in uses Dude's GitHub OAuth App (Client ID <code>${CLIENT_ID}</code>) and asks for the <code>repo</code> scope. GitHub has no read-only scope for private repositories, so <code>repo</code> also allows changes to repositories you can access. Canvas uses it only to read open issues and pack sources. You approve on github.com with a short code; Dude never sees your password.</p>
+    <section class="acct-sec" aria-labelledby="acct-handle-h"><h3 id="acct-handle-h">How Dude handles the access</h3>
+      <ul class="acct-list">
+        <li>It lasts for this session only. The access stays in memory and is never saved to disk.</li>
+        <li>It's sent only to GitHub's API on github.com, never with raw pack downloads or to other hosts.</li>
+        <li>Sign out makes Dude forget it. GitHub keeps the authorization until you revoke it at ${ghLink(GITHUB_APPS, 'acct-apps')}, under Authorized OAuth Apps.</li>
+      </ul></section>
+    <section class="acct-state" aria-labelledby="acct-st-h"><h3 class="vh" id="acct-st-h">Sign-in status</h3>${acctState()}</section>
+  </div>`;
+}
+
+/* ---- Right pane ------------------------------------------------------------- */
+function rightBody() {
+  if (M.view === 'accounts') {
+    return `<div class="rsec"><h3>Scope: <code>repo</code></h3><p class="hint">GitHub's scope for private repositories. It also allows changes, because GitHub offers no read-only version. Canvas uses it to read open issues and pack sources.</p></div>
+      <div class="rsec"><h3>Lifetime</h3><p class="hint">Memory only, for this session. Never saved to disk, and never sent with raw pack downloads or to non-GitHub hosts.</p></div>
+      <div class="rsec"><h3>Revoking</h3><p class="hint">Sign out forgets the access in Dude. To revoke it on GitHub, open ${ghLink(GITHUB_APPS, 'rp-apps')} and find Dude under Authorized OAuth Apps.</p></div>
+      <div class="rsec"><h3>Without sign-in</h3><p class="hint">Public repositories stay readable anonymously, within 60 requests an hour shared with your network address.</p></div>`;
+  }
+  if (M.nw === 'github') return isLive() ? previewLive() : previewFallback();
+  if (M.nw === 'problem') {
+    const t = problemTarget();
+    const flag = t[0] !== 'standalone';
+    return `<div class="rsec"><h3>Standalone problem</h3><p class="hint">For problems not tracked in GitHub. <b>Submit to Dude</b> lets Dude triage it now. A small direct fix creates no numbered idea, so uploads stay in session-temporary staging and are deleted when the session ends. <b>Save for later</b> creates a numbered idea and commits uploads to <code>.dude/attachments/&lt;NNN&gt;-&lt;slug&gt;/</code>.</p></div>
+      <div class="rsec"><h3>Existing work item (<code>@dude flag</code>)</h3><p class="hint"><b>Flag problem</b> sends it through <code>@dude flag</code> for diagnosis and routing only. Dude writes nothing to <code>spec.md</code>, <code>plan.md</code>, <code>tasks.md</code>, or your idea sections. Uploads are committed to that item's <code>.dude/attachments/&lt;NNN&gt;-&lt;slug&gt;/</code>.</p></div>
+      <div class="rsec"><h3>Nothing to classify</h3><p class="hint">Describe what happened and where. Dude works out the rest.</p></div>
+      <div class="rsec"><h3>Current choice</h3><dl class="kv"><dt>Affects</dt><dd>${esc(t[1])}</dd><dt>Route</dt><dd>${flag ? '<code>@dude flag</code>, diagnosis and routing only' : 'Standalone triage, or saved for later'}</dd><dt>Uploads go to</dt><dd>${flag ? `<code>.dude/attachments/${esc(t[2])}/</code>` : 'Session-temporary staging; <code>.dude/attachments/&lt;NNN&gt;-&lt;slug&gt;/</code> if saved'}</dd></dl></div>`;
+  }
+  return `<div class="rsec"><h3>Brainstorm or save</h3><p class="hint"><b>Brainstorm with Dude</b> saves a numbered idea and starts talking it through in chat. <b>Save for later</b> records it under Captured and starts nothing else.</p></div>
+    <div class="rsec"><h3>Cancel</h3><p class="hint">Leaves without sending. Your words and attachments stay in this tab, and switching modes keeps them too.</p></div>
+    <div class="rsec"><h3>Where attachments go</h3><p class="hint">Uploaded files are committed with the idea to git-tracked <code>.dude/attachments/&lt;NNN&gt;-&lt;slug&gt;/</code>, so they travel with the repository. <code>.dude/ideas/</code> keeps only flat <code>.md</code> files.</p></div>
+    <div class="rsec"><h3>Repository files</h3><p class="hint">Referenced by path, not copied. Dude reads the file as it is in your workspace.</p></div>
+    <div class="rsec"><h3>After you send</h3><p class="hint">Canvas sends once and shows what Dude saved, read back from the idea file. If delivery can't be confirmed, Canvas never resends on its own; check with Dude in chat.</p></div>`;
+}
+function previewLive() {
+  if (S.gh.loading) return `<p class="hint" role="status">Loading the issue preview…</p>`;
+  const it = currentIssue();
+  if (!it) return '<div class="rsec"><p class="hint">No issue selected. Clear the filter to see open issues, then choose one to preview it here.</p></div>';
+  const repo = REPOS[S.ghCtx.repo].full;
+  const url = issueUrl(repo, it.num);
+  return `<div class="rsec"><p class="pv-line"><span class="mono">#${it.num}</span><span class="pill pill-open">${ic('issue')}Open</span></p>
+      <h3 class="pv-title">${esc(it.title)}</h3>
+      <p class="hint">${esc(repo)} · opened by ${esc(it.author)} · ${esc(it.age)} · ${plural(it.comments, 'comment')}</p>
+      ${it.labels.length ? `<p class="lbls"><span class="vh">Labels: </span>${it.labels.map((l) => `<span class="lbl">${esc(l)}</span>`).join('')}</p>` : ''}</div>
+    <div class="rsec"><h3>Description</h3>${mdBlocks(it.body)}<p class="hint">Links and images in issue text are shown as text. Nothing loads from GitHub in this pane.</p></div>
+    <div class="rsec"><h3>Latest comments (${it.latest.length} of ${it.comments})</h3>${it.latest.length ? `<ul class="plain cm-list">${it.latest.map((c) => `<li><p class="cm-h"><b>${esc(c.author)}</b> · ${esc(c.age)}</p>${mdBlocks(c.body)}</li>`).join('')}</ul>` : '<p class="hint">No comments yet.</p>'}</div>
+    <div class="rsec"><h3>On GitHub</h3><p>${ghLink(url, 'pv-link')}</p></div>
+    <p class="qual">${ic('info')}<span>Selecting an issue doesn't start work. Choose an action in New work to hand it to Dude.</span></p>`;
+}
+function previewFallback() {
+  const fb = GH_FALLBACK[ghKey()];
+  const raw = S.gh.manual.trim();
+  const r = raw ? parseRef(raw) : null;
+  const manual = !r ? '<p class="hint">None entered yet.</p>'
+    : r.err ? `<p class="hint">Not ready: ${esc(r.err)}</p>`
+    : `<p><code>${esc(r.ref)}</code></p>${r.url ? `<p>${ghLink(r.url, 'pv-ref-link')}</p>` : ''}<p class="hint">No title or comments are shown for a manual reference.</p>`;
+  return `<div class="rsec"><h3>${esc(fb.title)}</h3><p class="hint">Canvas can't show a live preview right now. Enter one issue reference in the form; Dude reads the issue itself after you choose an action.</p>${fb.signIn ? `<p><button type="button" class="btn sm" data-act="view" data-v="accounts" data-fkey="pv-acct">${ic('user')}Open Settings &gt; Accounts</button></p>` : ''}</div>
+    <div class="rsec"><h3>Manual reference</h3>${manual}</div>`;
+}
+
+/* =====================================================================
+   10. Render core
+   ===================================================================== */
+function applyTheme() {
+  const app = $('#app');
+  const { vars, subs } = themeVars(M.theme, M.mode);
+  for (const [k, v] of Object.entries(vars)) app.style.setProperty(k, v);
+  app.dataset.mode = M.mode;
+  app.dataset.density = M.density;
+  app.dataset.theme = M.theme;
+  app.classList.toggle('fast', M.fast);
+  document.body.dataset.mode = M.mode;
+  document.documentElement.style.colorScheme = M.mode;
+  S.subs = subs;
+}
+function render() {
+  const root = $('#root');
+  const ae = document.activeElement;
+  let fk = S.focusKey;
+  const explicit = Boolean(fk);
+  let id = null, ss = null, se = null, st = 0;
+  if (!fk && ae && root.contains(ae)) {
+    fk = ae.dataset ? ae.dataset.fkey : null;
+    id = ae.id || null;
+    if (typeof ae.selectionStart === 'number') { try { ss = ae.selectionStart; se = ae.selectionEnd; } catch (_) { ss = null; } }
+    st = ae.scrollTop || 0;
+  }
+  const scrolls = {};
+  $$('[data-scroll]', root).forEach((el) => { scrolls[el.dataset.scroll] = el.scrollTop; });
+  root.innerHTML = view();
+  $$('[data-scroll]', root).forEach((el) => { if (scrolls[el.dataset.scroll] != null) el.scrollTop = scrolls[el.dataset.scroll]; });
+  let target = fk ? $$('[data-fkey]', root).find((el) => el.dataset.fkey === fk) : null;
+  if (!target && id) target = document.getElementById(id);
+  if (target) {
+    target.focus({ preventScroll: !explicit });
+    if (ss != null && typeof target.setSelectionRange === 'function') { try { target.setSelectionRange(ss, se); } catch (_) { /* not a text field */ } }
+    if (st) target.scrollTop = st;
+  }
+  S.focusKey = null;
+}
+function update() { render(); syncStrip(); writeUrl(); }
+
+/* =====================================================================
+   11. Actions
+   ===================================================================== */
+function deriveTitle(text) {
+  const first = String(text).trim().split(/(?<=[.!?])\s|\n/)[0].replace(/[.!?]+$/, '');
+  let words = first.split(/\s+/).filter(Boolean);
+  const stop = words.findIndex((w, i) => i >= 3 && /^(so|to|that|because|when|which|and|but|without|for)$/i.test(w));
+  if (stop > 0) words = words.slice(0, stop);
+  const t = words.slice(0, 7).map((w) => w.replace(/[,;:]+$/, '')).join(' ') || 'New work';
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+function attKv(scope, dir) {
+  const st = stOf(scope);
+  const ups = (st.att || []).filter((a) => a.kind === 'upload');
+  const refs = (st.att || []).filter((a) => a.kind === 'repo');
+  const kv = [];
+  if (ups.length && dir) kv.push(['Attachments', `<code>${esc(dir)}</code> (${ups.map((u) => esc(u.name)).join(', ')})`]);
+  if (refs.length) kv.push(['Repo paths', `${refs.map((r) => `<code>${esc(r.path)}</code>`).join(', ')} (referenced, not copied)`]);
+  return { kv, ups: ups.length };
+}
+function finish(scope) {
+  const st = stOf(scope);
+  const action = st.action;
+  if (scope === 'describe') {
+    const n = S.nextN; S.nextN += 1;
+    const title = deriveTitle(st.text);
+    const slug = slugify(title);
+    const { kv } = attKv(scope, `.dude/attachments/${n}-${slug}/`);
+    st.saved = {
+      head: `Saved: ${n} — ${title}`,
+      body: action === 'save' ? 'Saved for later under Captured. Nothing else started. Your words were saved exactly as typed.' : 'Brainstorming continues in your chat session. Your words were saved exactly as typed.',
+      kv: [['Idea', `<code>.dude/ideas/${n}-${esc(slug)}.md</code>`], ...kv], again: 'Describe more work',
+    };
+  } else if (scope === 'github') {
+    const t = ghTarget() || { ref: 'the issue', title: '', url: '' };
+    const issueCell = t.url ? ghLink(t.url, 'done-link') : `<code>${esc(t.ref)}</code>`;
+    if (action === 'ship') {
+      st.saved = { head: `Sent: ${t.ref} for Fix / Ship`, body: 'Dude runs its single-issue intake rules and can start changing files in this workspace. Follow progress in chat.', kv: [['Issue', issueCell]], again: 'Pick another issue' };
+    } else {
+      const n = S.nextN; S.nextN += 1;
+      const title = t.title || `Issue ${t.ref}`;
+      st.saved = {
+        head: `Saved: ${n} — ${title}`,
+        body: action === 'save' ? `Saved ${t.ref} for later under Captured. Nothing else started.` : `Imported ${t.ref}. Brainstorming continues in your chat session.`,
+        kv: [['Idea', `<code>.dude/ideas/${n}-${esc(slugify(title))}.md</code>`], ['Issue', issueCell]], again: 'Pick another issue',
+      };
+    }
+  } else {
+    const t = problemTarget();
+    if (action === 'flag') {
+      const { kv } = attKv(scope, `.dude/attachments/${t[2]}/`);
+      st.saved = { head: `Flagged on ${t[1]}`, body: 'Dude is diagnosing and routing it through @dude flag. No definition files or idea sections were changed.', kv, again: 'Report another problem' };
+    } else if (action === 'save') {
+      const n = S.nextN; S.nextN += 1;
+      const title = deriveTitle(st.text);
+      const slug = slugify(title);
+      const { kv } = attKv(scope, `.dude/attachments/${n}-${slug}/`);
+      st.saved = { head: `Saved: ${n} — ${title}`, body: 'Saved for later under Captured. Nothing else started.', kv: [['Idea', `<code>.dude/ideas/${n}-${esc(slug)}.md</code>`], ...kv], again: 'Report another problem' };
+    } else {
+      const { kv, ups } = attKv(scope, '');
+      st.saved = {
+        head: 'Sent to Dude: standalone problem',
+        body: ups ? `Dude is triaging it in chat. If Dude fixes it directly without a numbered idea, the ${plural(ups, 'upload')} in session-temporary staging ${ups === 1 ? 'is' : 'are'} deleted when the session ends.` : 'Dude is triaging it in chat.',
+        kv, again: 'Report another problem',
+      };
+    }
+  }
+  st.phase = 'done';
+  S.focusKey = `${scope}-again`;
+  update();
+  announce(st.saved.head);
+}
+function doSend(scope, action) {
+  const st = stOf(scope);
+  const why = whyFor(scope);
+  if (why) {
+    if (scope === 'github' && (why.key === 'noref' || why.key === 'badref')) { S.focusKey = 'gh-manual'; render(); }
+    announce(`Can't send yet. ${why.text}`);
+    return;
+  }
+  st.action = action;
+  st.phase = 'sending';
+  st.note = '';
+  st.picker = false;
+  update();
+  announce('Sending to your Dude session.');
+  go(() => {
+    if (st.phase !== 'sending') return;
+    st.phase = 'working';
+    render();
+    go(() => { if (st.phase === 'working') finish(scope); });
+  });
+}
+function resetScope(scope) {
+  if (scope === 'github') {
+    Object.assign(S.gh, { phase: '', saved: null, action: '', note: '', manual: isLive() ? S.gh.manual : '' });
+    const cur = currentIssue();
+    S.focusKey = isLive() ? (cur ? `gh:${cur.num}` : 'gh-q') : 'gh-manual';
+  } else {
+    Object.assign(S[scope], { text: '', att: [], errs: [], phase: '', saved: null, action: '', picker: false, pq: '', note: '' });
+    if (S.attErrScope === scope) M.attErr = 'none';
+    S.focusKey = scope === 'describe' ? 'dw-text' : 'pr-text';
+  }
+  update();
+}
+function openDrawer(which, fromKey) {
+  if (isWide()) return;
+  S.drawer = which;
+  S.drawerReturn = fromKey || (which === 'nav' ? 'tb-nav' : 'tb-right');
+  S.focusKey = `drawer-close-${which}`;
+  update();
+}
+function closeDrawer(focusBack = true) {
+  const back = S.drawerReturn;
+  S.drawer = null;
+  S.drawerReturn = null;
+  if (focusBack && back) S.focusKey = back;
+  update();
+}
+function setView(v, nw) {
+  M.view = v;
+  if (nw) M.nw = nw;
+  if (S.drawer) { S.drawer = null; S.drawerReturn = null; }
+}
+function refreshIssues() {
+  S.gh.loading = true;
+  update();
+  announce('Checking GitHub.');
+  go(() => {
+    S.gh.loading = false;
+    render();
+    const k = ghKey();
+    announce(LIVE.has(k) ? `Loaded ${plural(openIssues().length, 'open issue')} from ${REPOS[S.ghCtx.repo].full}.` : `Still can't list issues. ${GH_FALLBACK[k].title}.`);
+  });
+}
+function doRefresh() {
+  if (M.view === 'new' && M.nw === 'github') { refreshIssues(); return; }
+  if (M.view === 'accounts') {
+    const said = { signed_in: 'Signed in as @octocat.', waiting: 'Waiting for your approval on GitHub.', requesting: 'Getting a code from GitHub.' }[S.acct.state] || 'Signed out. Reads are anonymous.';
+    announce(`Refreshed. ${said}`);
+    return;
+  }
+  announce('Refreshed. Your draft and attachments are unchanged.');
+}
+function signIn() {
+  S.acct.state = 'requesting';
+  S.acct.outcome = null;
+  update();
+  announce('Getting a code from GitHub.');
+  go(() => {
+    if (S.acct.state !== 'requesting') return;
+    S.acct.state = 'waiting';
+    S.focusKey = 'acct-cancel';
+    update();
+    announce('Your code is A B C D, dash, 1 2 3 4. Go to github.com/login/device and enter it to approve. Waiting for your approval.');
+  });
+}
+function openShip() {
+  const why = whyFor('github');
+  if (why) {
+    if (why.key === 'noref' || why.key === 'badref') { S.focusKey = 'gh-manual'; render(); }
+    announce(`Can't send yet. ${why.text}`);
+    return;
+  }
+  const t = ghTarget();
+  const d = $('#ship-dlg');
+  $('#ship-ref').textContent = t.ref;
+  d.returnValue = '';
+  if (typeof d.showModal === 'function') d.showModal();
+}
+
+/* =====================================================================
+   12. Mockstrip (outside .app)
+   ===================================================================== */
+const STRIP_FIELDS = [
+  ['theme', 'Theme', [['clearline', 'Clearline'], ['dude', 'Dude'], ['strata', 'Strata'], ['github-app', 'GitHub app'], ['github-deficient', 'GitHub app (deficient host)']]],
+  ['mode', 'Mode', ['light', 'dark']],
+  ['density', 'Density', ['comfortable', 'compact']],
+  ['text', 'Text', ['13', '14', '15', '16']],
+  ['view', 'View', [['new', 'New work'], ['accounts', 'Settings > Accounts']]],
+  ['nw', 'New work tab', [['describe', 'Describe work'], ['github', 'GitHub issue'], ['problem', 'Report a problem']]],
+  ['gh', 'GitHub state', ['signed-out-public', 'signed-in-private', 'signed-out-private', 'rate-limited-anon', 'rate-limited-user', 'cred-rejected', 'gh-offline', 'non-github', 'no-remote', ['signed-in-public', 'signed-in-public (after sign-in)']]],
+  ['session', 'Session', VALID.session],
+  ['attErr', 'Attachment error', VALID.attErr],
+  ['accounts', 'Accounts', VALID.accounts],
+];
+const DEVIATIONS_HTML = `<h4>Planned deviations from dude-canvas-r5-rev8.html (spec.md)</h4>
+  <ol>
+    <li><b>Three modes instead of four (107 boundary).</b> No New Epic tab, and no Epic &amp; Dependencies disclosure in Describe work. Those stay with canvas-visual-epic-builder.</li>
+    <li><b>Neutral first-tab label (067).</b> Idea / Feature becomes Describe work, with the field label Describe the work and no <code>work_intent</code> or <code>work_domain</code> cues.</li>
+    <li><b>Direct GitHub API browsing and read-only fallback (Q1).</b> The <code>gh issue list</code> note is replaced by live github.com status (signed in as @login, or anonymous at 60 requests/hour) and read-only fallback states with a Settings &gt; Accounts link when sign-in helps and a single-issue manual reference field.</li>
+    <li><b>Standalone problem Save for later (Q3).</b> A standalone problem offers Submit to Dude and Save for later; choosing an existing work item switches to Flag problem.</li>
+    <li><b>Real attachment controls (Q2).</b> Sample-preset buttons become a working dropzone and file picker, a repository-file reference picker, visible caps (5 attachments, 256 KiB text, 4 MiB images, 10 MiB total), and inline validation.</li>
+    <li><b>Updated Settings &gt; Accounts disclosure (Q1).</b> Truthful <code>repo</code>-scope consent copy, synced with GitHub issue mode, for approval together with New work.</li>
+  </ol>
+  <h4>Shell scoping (standalone mockup only)</h4>
+  <ul>
+    <li>The left rail has no mode rows. Like rev8, it has one Work &gt; New work row, which shows a quiet Draft tag while any mode holds an unsent draft, and a Settings row in the rail footer. Here that row opens Accounts and shows @octocat when you're signed in. Describe work, GitHub issue, and Report a problem switch only in the center tab strip, as in rev8.</li>
+    <li>The top bar keeps rev8's New work button (icon only below 1080px) and Refresh. Below 1080px it also shows the navigation and context-pane drawer toggles. It has no view switcher.</li>
+    <li>rev8's other destinations (Workbench, Inbox, Apps, Team &amp; knowledge, Peers, Find work, and the Inbox chip) are left out so the mockup has no dead links. This feature doesn't change them.</li>
+  </ul>
+  <h4>Conformance adjustments (not scope deviations)</h4>
+  <ul>
+    <li>Secondary buttons and the selected segment use the control-stroke token so their boundaries reach 3:1.</li>
+    <li>Selected issue rows add an accent border, a 2px left bar, and a Selected pill, so selection never depends on color.</li>
+    <li>Disabled-send reasons list the five session checks in their fixed order.</li>
+  </ul>`;
+function buildStrip() {
+  const sel = ([k, label, opts]) => `<label>${esc(label)} <select data-mk="${k}">${opts.map((o) => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}">${esc(l)}</option>`; }).join('')}</select></label>`;
+  $('#strip-root').innerHTML = `<div class="mockstrip" id="mockstrip" role="region" aria-label="Mock controls">
+    <span class="mk-title">Mock</span>
+    <button type="button" class="mk" id="mk-toggle" data-mkact="toggle" aria-expanded="true" aria-controls="mk-more">${ic('sliders')}<span id="mk-toggle-t">Hide controls</span></button>
+    <span class="mk-note">Simulated: nothing is sent or fetched</span>
+    <div class="mk-more" id="mk-more">
+      ${STRIP_FIELDS.map(sel).join('')}
+      <span class="mk-note" id="mk-contrast" hidden></span>
+      <details class="mk-dev" id="mk-dev"><summary>${ic('chev-right')}Disclosed rev8 deviations (6)</summary><div class="mk-dev-body">${DEVIATIONS_HTML}</div></details>
+    </div>
+  </div>`;
+}
+function syncStrip() {
+  const vals = { theme: M.theme, mode: M.mode, density: M.density, text: M.text, view: M.view, nw: M.nw, gh: ghKey(), session: M.session, attErr: M.attErr, accounts: acctParam() };
+  for (const [k, v] of Object.entries(vals)) {
+    const s = $(`#mockstrip select[data-mk="${k}"]`);
+    if (s && s.value !== v) s.value = v;
+  }
+  const closed = M.strip === 'closed';
+  $('#mockstrip').classList.toggle('closed', closed);
+  $('#mk-toggle').setAttribute('aria-expanded', String(!closed));
+  $('#mk-toggle-t').textContent = closed ? 'Mock controls' : 'Hide controls';
+  const dev = $('#mk-dev');
+  if (dev.open !== (M.deviations === 'open')) dev.open = M.deviations === 'open';
+  const cn = $('#mk-contrast');
+  if (S.subs.length) {
+    cn.hidden = false;
+    cn.textContent = `Contrast-safe fallback: ${plural(S.subs.length, 'host token')} replaced (${S.subs.map((x) => x.key).join(', ')})`;
+  } else { cn.hidden = true; cn.textContent = ''; }
+}
+function stripChange(k, v) {
+  if (!VALID[k] || !VALID[k].includes(v)) return;
+  if (['theme', 'mode', 'density', 'text'].includes(k)) { M[k] = v; applyTheme(); }
+  else if (k === 'view') setView(v);
+  else if (k === 'nw') setView('new', v);
+  else if (k === 'gh') { setGhPreset(v); setView('new', 'github'); }
+  else if (k === 'session') M.session = v;
+  else if (k === 'attErr') { setAttErr(v); if (S.drawer) { S.drawer = null; S.drawerReturn = null; } }
+  else if (k === 'accounts') setAcct(v);
+  update();
+}
+
+/* =====================================================================
+   13. Events
+   ===================================================================== */
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+
+document.addEventListener('click', (e) => {
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t) return;
+  const dl = t.closest('[data-dlg]');
+  if (dl) { $('#ship-dlg').close(dl.dataset.dlg); return; }
+  const mk = t.closest('[data-mkact]');
+  if (mk) { M.strip = M.strip === 'closed' ? 'open' : 'closed'; syncStrip(); writeUrl(); return; }
+  const el = t.closest('[data-act]');
+  if (!el || !$('#root').contains(el)) return;
+  const act = el.dataset.act;
+  const v = el.dataset.v;
+  const scope = el.dataset.scope;
+  const off = el.getAttribute('aria-disabled') === 'true';
+  switch (act) {
+    case 'skip': e.preventDefault(); $('#main').focus(); return;
+    case 'go': {
+      const wasDrawer = Boolean(S.drawer);
+      setView(el.dataset.view);
+      if (wasDrawer) S.focusKey = M.view === 'new' ? `nwtab:${M.nw}` : 'dest-h';
+      break;
+    }
+    case 'nav': setView(v); break;
+    case 'view': setView(v); S.focusKey = 'dest-h'; break;
+    case 'nw': M.nw = v; S.focusKey = `nwtab:${v}`; break;
+    case 'nav-group': S.groups[v] = !S.groups[v]; break;
+    case 'drawer': if (off) { announce('Choose an issue first.'); return; } openDrawer(v, el.dataset.fkey); return;
+    case 'drawer-close': closeDrawer(); return;
+    case 'refresh': doRefresh(); return;
+    case 'gh-refresh': refreshIssues(); return;
+    case 'file-pick': { const inp = document.getElementById(`${scope}-file`); if (inp) inp.click(); return; }
+    case 'rp-toggle': {
+      const st = S[scope];
+      st.picker = !st.picker;
+      S.focusKey = st.picker ? `${scope}-rp-q` : `${scope}-rp`;
+      break;
+    }
+    case 'rp-add': {
+      const st = S[scope];
+      const p = el.dataset.path;
+      if (off || st.att.some((a) => a.path === p)) { announce(st.att.some((a) => a.path === p) ? `${p} is already attached.` : 'You already have 5 attachments. Remove one to add another.'); return; }
+      if (!REPO_FILES.includes(p)) return;
+      st.att.push(makeRepo(p));
+      st.note = '';
+      announce(`Referenced ${p}. ${st.att.length} of 5 attachments.`);
+      break;
+    }
+    case 'att-rm': {
+      const st = S[scope];
+      const i = st.att.findIndex((a) => a.id === el.dataset.id);
+      if (i < 0) return;
+      const [gone] = st.att.splice(i, 1);
+      const next = st.att[i] || st.att[i - 1];
+      S.focusKey = next ? `rm:${scope}:${next.id}` : `${scope}-pick`;
+      announce(`Removed ${gone.name}. ${st.att.length} of 5 attachments.`);
+      break;
+    }
+    case 'err-dismiss':
+      S[scope].errs = [];
+      if (S.attErrScope === scope) M.attErr = 'none';
+      S.focusKey = `${scope}-pick`;
+      break;
+    case 'send': doSend(scope, v); return;
+    case 'gh-send': doSend('github', v); return;
+    case 'ship-open': openShip(); return;
+    case 'cancel': {
+      const st = stOf(scope);
+      st.note = 'cancel';
+      if (scope !== 'github') st.picker = false;
+      announce('Nothing was sent. Your draft stays in this tab.');
+      break;
+    }
+    case 'reset': resetScope(scope); return;
+    case 'open-inbox': S.inboxNote = true; announce('Inbox opens on the waiting request in Canvas.'); break;
+    case 'gh-pick': {
+      const num = Number(el.dataset.num);
+      S.gh.sel[S.ghCtx.repo] = num;
+      S.gh.note = '';
+      S.focusKey = `gh:${num}`;
+      break;
+    }
+    case 'gh-clear': S.gh.q = ''; S.focusKey = 'gh-q'; break;
+    case 'acct-signin': signIn(); return;
+    case 'acct-cancel': S.acct.state = 'signed_out'; S.acct.outcome = 'cancelled'; S.focusKey = 'acct-signin'; update(); announce("Sign-in cancelled. You're still signed out."); return;
+    case 'acct-signout': S.acct.state = 'signed_out'; S.acct.outcome = 'signed_out'; S.focusKey = 'acct-signin'; update(); announce('Signed out. Reads are anonymous again.'); return;
+    default: return;
+  }
+  update();
+});
+
+document.addEventListener('input', (e) => {
+  const t = e.target;
+  const b = t && t.dataset ? t.dataset.bind : null;
+  if (!b) return;
+  if (b === 'dw-text' || b === 'pr-text') {
+    const scope = b === 'dw-text' ? 'describe' : 'problem';
+    const st = S[scope];
+    const before = whyKey(scope);
+    const draftBefore = hasDraft(scope);
+    const hadNote = st.note;
+    st.text = t.value;
+    st.note = '';
+    if (e.isComposing) return;
+    if (before !== whyKey(scope) || draftBefore !== hasDraft(scope) || hadNote) { update(); return; }
+    const pre = document.getElementById(`${scope}-payload`);
+    if (pre) pre.textContent = payloadText(scope);
+    return;
+  }
+  if (b === 'gh-q') { S.gh.q = t.value; S.gh.note = ''; if (!e.isComposing) update(); return; }
+  if (b === 'gh-manual') { S.gh.manual = t.value; S.gh.note = ''; if (!e.isComposing) update(); return; }
+  if (b === 'rp-q') { S[t.dataset.scope].pq = t.value; if (!e.isComposing) render(); }
+});
+
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (!(t instanceof Element)) return;
+  if (t.matches('[data-file-input]')) { const files = [...(t.files || [])]; t.value = ''; addFiles(t.dataset.fileInput, files); return; }
+  if (t.matches('#mockstrip select[data-mk]')) { stripChange(t.dataset.mk, t.value); return; }
+  if (t.dataset.bind === 'pr-target') {
+    S.problem.target = t.value;
+    S.problem.note = '';
+    if (S.problem.action === 'flag' || t.value !== 'standalone') S.problem.action = '';
+    update();
+    const tg = problemTarget();
+    announce(tg[0] === 'standalone' ? 'Standalone problem. Submit to Dude or Save for later.' : `Flag problem on ${tg[1]}. Diagnosis and routing only.`);
+  }
+});
+
+document.addEventListener('toggle', (e) => {
+  const d = e.target;
+  if (!(d instanceof HTMLDetailsElement)) return;
+  if (d.id === 'mk-dev') { M.deviations = d.open ? 'open' : 'closed'; writeUrl(); return; }
+  if (d.dataset.sp) S.spOpen[d.dataset.sp] = d.open;
+}, true);
+
+document.addEventListener('keydown', (e) => {
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t) return;
+  if (t.getAttribute('role') === 'tab' && t.closest('.seg[role="tablist"]')) {
+    const order = NW_MODES.map((m) => m[0]);
+    const i = order.indexOf(t.dataset.v);
+    let n = -1;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') n = (i + 1) % order.length;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') n = (i - 1 + order.length) % order.length;
+    else if (e.key === 'Home') n = 0;
+    else if (e.key === 'End') n = order.length - 1;
+    if (n >= 0) { e.preventDefault(); M.nw = order[n]; S.focusKey = `nwtab:${order[n]}`; update(); }
+    return;
+  }
+  if (t.getAttribute('role') === 'option' && t.closest('#gh-list')) {
+    const opts = $$('[role="option"]', $('#gh-list'));
+    const i = opts.indexOf(t);
+    let n = -1;
+    if (e.key === 'ArrowDown') n = Math.min(i + 1, opts.length - 1);
+    else if (e.key === 'ArrowUp') n = Math.max(i - 1, 0);
+    else if (e.key === 'Home') n = 0;
+    else if (e.key === 'End') n = opts.length - 1;
+    if (n >= 0) {
+      e.preventDefault();
+      const num = Number(opts[n].dataset.num);
+      S.gh.sel[S.ghCtx.repo] = num;
+      S.focusKey = `gh:${num}`;
+      update();
+      return;
+    }
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      const num = Number(t.dataset.num);
+      S.gh.sel[S.ghCtx.repo] = num;
+      if (!isWide()) { openDrawer('right', `gh:${num}`); return; }
+      S.focusKey = `gh:${num}`;
+      update();
+      announce(`Previewing #${num} in Issue preview.`);
+    }
+    return;
+  }
+  if (t.classList.contains('sep')) {
+    const which = t.dataset.sep;
+    const now = which === 'nav' ? S.navW : S.rightW;
+    const [min, max] = sepRange(which);
+    let w = null;
+    if (e.key === 'ArrowLeft') w = which === 'nav' ? now - 16 : now + 16;
+    else if (e.key === 'ArrowRight') w = which === 'nav' ? now + 16 : now - 16;
+    else if (e.key === 'Home') w = min;
+    else if (e.key === 'End') w = max;
+    if (w != null) { e.preventDefault(); setSepWidth(which, w, t); }
+    return;
+  }
+  if (e.key === 'Escape' && S.drawer && !$('#ship-dlg').open) { e.preventDefault(); closeDrawer(); return; }
+  if (e.key === 'Tab' && S.drawer && !$('#strip-root').contains(document.activeElement)) {
+    const dr = $('.pane.drawer');
+    if (!dr) return;
+    const f = $$(FOCUSABLE, dr).filter((el) => el.getClientRects().length > 0);
+    if (!f.length) return;
+    const first = f[0], last = f[f.length - 1];
+    const inside = dr.contains(document.activeElement);
+    if (e.shiftKey && (!inside || document.activeElement === first)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && (!inside || document.activeElement === last)) { e.preventDefault(); first.focus(); }
+  }
+});
+
+/* Drag and drop: only dropzones accept files; the page never navigates to a dropped file. */
+const dzOf = (e) => (e.target instanceof Element ? e.target.closest('[data-dropzone]') : null);
+document.addEventListener('dragover', (e) => {
+  e.preventDefault();
+  const dz = dzOf(e);
+  $$('.dropzone.over').forEach((d) => { if (d !== dz) d.classList.remove('over'); });
+  if (dz) dz.classList.add('over');
+  if (e.dataTransfer) e.dataTransfer.dropEffect = dz ? 'copy' : 'none';
+});
+document.addEventListener('dragleave', (e) => {
+  const dz = dzOf(e);
+  if (dz && !(e.relatedTarget instanceof Node && dz.contains(e.relatedTarget))) dz.classList.remove('over');
+});
+document.addEventListener('drop', (e) => {
+  e.preventDefault();
+  const dz = dzOf(e);
+  $$('.dropzone.over').forEach((d) => d.classList.remove('over'));
+  if (dz && e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) addFiles(dz.dataset.dropzone, [...e.dataTransfer.files]);
+});
+
+/* Splitters: 24px hit box, 1px hairline, pointer and keyboard resizing. */
+let drag = null;
+function setSepWidth(which, w, el) {
+  const [min, max] = sepRange(which);
+  const v = Math.round(Math.max(min, Math.min(max, w)));
+  if (which === 'nav') S.navW = v; else S.rightW = v;
+  const sh = $('.shell.wide');
+  if (sh) sh.style.setProperty(which === 'nav' ? '--nav-w' : '--right-w', `${v}px`);
+  if (el) el.setAttribute('aria-valuenow', String(v));
+}
+document.addEventListener('pointerdown', (e) => {
+  const s = e.target instanceof Element ? e.target.closest('.sep') : null;
+  if (!s) return;
+  e.preventDefault();
+  s.focus({ preventScroll: true });
+  try { s.setPointerCapture(e.pointerId); } catch (_) { /* capture is optional */ }
+  s.classList.add('dragging');
+  drag = { which: s.dataset.sep, x: e.clientX, w: s.dataset.sep === 'nav' ? S.navW : S.rightW, el: s };
+});
+document.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x;
+  setSepWidth(drag.which, drag.which === 'nav' ? drag.w + dx : drag.w - dx, drag.el);
+});
+const endDrag = () => { if (drag) { drag.el.classList.remove('dragging'); drag = null; } };
+document.addEventListener('pointerup', endDrag);
+document.addEventListener('pointercancel', endDrag);
+
+$('#ship-dlg').addEventListener('close', () => {
+  const ok = $('#ship-dlg').returnValue === 'confirm';
+  S.focusKey = 'gh-ship';
+  if (ok) { doSend('github', 'ship'); return; }
+  render();
+  announce('Fix / Ship cancelled. Nothing was sent.');
+});
+
+let lastWide = null;
+window.addEventListener('resize', () => {
+  const w = isWide();
+  if (w !== lastWide) {
+    lastWide = w;
+    if (w && S.drawer) { S.drawer = null; S.drawerReturn = null; }
+    update();
+    return;
+  }
+  if (w) {
+    const [n0, n1] = sepRange('nav');
+    const [r0, r1] = sepRange('right');
+    const nw = Math.max(n0, Math.min(n1, S.navW));
+    const rw = Math.max(r0, Math.min(r1, S.rightW));
+    if (nw !== S.navW || rw !== S.rightW) { S.navW = nw; S.rightW = rw; render(); }
+  }
+});
+window.addEventListener('hashchange', () => {
+  applyParams();
+  if (!isWide() && S.pendingDrawer) { S.drawer = S.pendingDrawer; S.drawerReturn = S.drawer === 'nav' ? 'tb-nav' : 'tb-right'; }
+  applyTheme();
+  update();
+});
+
+/* =====================================================================
+   14. Init
+   ===================================================================== */
+(function init() {
+  S.describe.att = [makeUpload('intake-notes.md', 4301, TEXT_TYPES.md), makeRepo('src/extensions/dude/lib/canvas-server.mjs')];
+  buildStrip();
+  applyParams();
+  lastWide = isWide();
+  if (!lastWide && S.pendingDrawer) { S.drawer = S.pendingDrawer; S.drawerReturn = S.drawer === 'nav' ? 'tb-nav' : 'tb-right'; }
+  applyTheme();
+  render();
+  syncStrip();
+  writeUrl();
+}());
+</script>
+</body>
+</html>

@@ -7,27 +7,21 @@ import { Spinner } from './components/ui/spinner.jsx';
 import { checkedTime } from './about.jsx';
 
 /*
- * Settings > Accounts (089): the session's optional GitHub sign-in, in the
- * approved round-4 words. It explains before Sign in starts anything, shows
- * GitHub's own code with its expiry as a time of day, names the account in
- * use, and says how to stop. Its words depend only on the sign-in session,
- * never on source rows or pack refusals, which stay on the pack surfaces.
- * GitHub's two pages are fixed addresses, never ones the page was sent.
+ * Settings > Accounts (089 / 099): the session's optional GitHub sign-in.
+ * It discloses Dude's OAuth App (`Ov23liG1pVFOML0vKqsF`) and classic `repo`
+ * scope before Sign in starts anything, shows GitHub's own code with its
+ * expiry as a time of day, names the account in use, and links to GitHub's
+ * Authorized OAuth Apps settings for revocation. Its words depend only on the
+ * sign-in session. GitHub's two pages are fixed addresses, never sent by data.
  */
 const GITHUB_DEVICE = 'https://github.com/login/device';
 const GITHUB_APPS = 'https://github.com/settings/applications';
 const SIGN_IN_WHY = [
-  "Optional. Without sign-in, pack reads count against GitHub's anonymous limit: 60 requests an hour, shared with everything else on your network address. Sign in to use your own GitHub allowance instead.",
-  "Dude asks only for read-only access to public information, so it can't read private repositories. You approve on github.com with a short code; Dude never sees your password. The access lasts for this session only and isn't saved.",
+  "Optional. Without sign-in, Canvas reads public github.com repositories anonymously: 60 requests an hour, shared with everything else on your network address. Sign in to browse open issues in public and private repositories you can access, and to use your own GitHub allowance for public pack reads.",
+  "Sign-in uses Dude's GitHub OAuth App (Ov23liG1pVFOML0vKqsF) with the repo scope. GitHub's classic repo scope also allows repository writes, because GitHub offers no read-only scope for private repositories; Canvas itself only reads open issues and packs. You approve on github.com with a short code; Dude never sees your password.",
 ];
-const STILL_OUT = "You're still signed out, and pack reads stay anonymous.";
-/**
- * One bar for each closed outcome the session reports while signed out (see
- * github-session.mjs), a title and words, never color alone. Each leaves pack
- * reads anonymous and offers Sign in again. `unavailable` also covers a Dude
- * with no Client ID, which asks GitHub nothing, so its words claim no answer
- * from GitHub; `failed` is any other answer that could not sign in.
- */
+const READS = 'public pack reads and open-issue browsing';
+const STILL_OUT = `You're still signed out, so ${READS} stay anonymous.`;
 const SIGN_IN_OUTCOMES = {
   cancelled: { intent: 'info', title: 'Sign-in cancelled', text: () => `${STILL_OUT} If you approve the code on GitHub now, Dude won't use it.` },
   denied: { intent: 'info', title: 'Sign-in declined on GitHub', text: () => `The request was declined on GitHub. ${STILL_OUT}` },
@@ -35,14 +29,14 @@ const SIGN_IN_OUTCOMES = {
   unreachable: { intent: 'error', title: "Couldn't reach GitHub",
     text: () => `Sign-in didn't finish because Dude couldn't connect to GitHub. ${STILL_OUT} Check your connection, then choose Sign in to try again.` },
   unavailable: { intent: 'warning', title: 'Sign-in unavailable',
-    text: () => "Dude's OAuth App registration isn't set up for device sign-in, so sign-in can't start. Dude's maintainers need to set it up. Pack reads stay anonymous, and local folders work as before." },
+    text: () => `Dude's OAuth App registration isn't set up for device sign-in, so sign-in can't start. Dude's maintainers need to set it up. ${READS[0].toUpperCase()}${READS.slice(1)} stay anonymous, and local folders work as before.` },
   failed: { intent: 'error', title: "Sign-in didn't finish",
     text: () => `GitHub's answer couldn't be used, so Dude kept no access. ${STILL_OUT} Choose Sign in to try again.` },
-  signed_out: { intent: 'info', title: 'Signed out', text: () => <>Dude forgot the access, and pack reads are anonymous again. GitHub keeps the
-    authorization until you revoke it in GitHub&apos;s Applications settings at <GitHubLink url={GITHUB_APPS} data-github-revoke="" />, under
-    Authorized OAuth Apps.</> },
+  signed_out: { intent: 'info', title: 'Signed out', text: () => <>Dude forgot the access, so {READS} are anonymous again. Local sign-out does
+    not revoke GitHub&apos;s authorization; revoke it in GitHub&apos;s Applications settings at <GitHubLink url={GITHUB_APPS} data-github-revoke="" />,
+    under Authorized OAuth Apps.</> },
   rejected: { intent: 'warning', title: 'Signed out: GitHub rejected the access',
-    text: () => 'GitHub no longer accepts the access Dude was using, for example because it was revoked on GitHub. Dude forgot it, so pack reads are anonymous again.' },
+    text: () => `GitHub no longer accepts the access Dude was using, for example because it was revoked on GitHub. Dude forgot it, so ${READS} are anonymous again.` },
 };
 // What the polite status, or the alert, says as each outcome arrives.
 const SIGN_IN_SAID = {
@@ -52,8 +46,8 @@ const SIGN_IN_SAID = {
   unreachable: { text: "Couldn't reach GitHub. You're still signed out.", alert: true },
   unavailable: { text: "Sign-in unavailable. You're still signed out.", alert: true },
   failed: { text: "Sign-in didn't finish. You're still signed out.", alert: true },
-  signed_out: { text: 'Signed out. Pack reads are anonymous again.' },
-  rejected: { text: 'Signed out: GitHub rejected the access. Pack reads are anonymous again.', alert: true },
+  signed_out: { text: `Signed out. ${READS[0].toUpperCase()}${READS.slice(1)} are anonymous again.` },
+  rejected: { text: `Signed out: GitHub rejected the access. ${READS[0].toUpperCase()}${READS.slice(1)} are anonymous again.`, alert: true },
 };
 /** What a sign-in state shows, as one comparable value. */
 const sessionKey = view => [view.state, view.outcome, view.userCode, view.login].join('|');
@@ -83,9 +77,10 @@ export function githubSessionSaid(before, after, acted) {
  * the visible, selectable text. Each line of it is a target at least 24px tall
  * while the focus ring stays on the text (see `.dude-padded-link` in styles.css).
  */
-function GitHubLink({ url, ...rest }) {
+export function GitHubLink({ url, className, ...rest }) {
   const parts = url.replace(/^https:\/\//, '').split(/(?<=\/)/), last = parts.pop();
-  return <a href={url} target="_blank" rel="noopener noreferrer" className="dude-link dude-padded-link"
+  return <a href={url} target="_blank" rel="noopener noreferrer"
+    className={className ? `dude-link dude-padded-link ${className}` : 'dude-link dude-padded-link'}
     aria-label={`${url} (opens in a new tab)`} {...rest}>
     <span className="dude-padded-link-target">https://{parts.map((part, index) => <React.Fragment key={index}><wbr />{part}</React.Fragment>)}<wbr />
       <span className="dude-github-link-tail">{last}<ExternalLink className="dude-link-icon size-4" aria-hidden="true" /></span></span>
@@ -127,7 +122,12 @@ function GitHubSignIn({ view, acted, onAction }) {
   }, [view, acted]);
   const outcome = view.state === 'signed_out' ? SIGN_IN_OUTCOMES[view.outcome] : null;
   const [label, op] = view.state === 'signed_out' ? ['Sign in', 'start'] : view.state === 'signed_in' ? ['Sign out', 'sign-out'] : ['Cancel', 'cancel'];
-  const why = SIGN_IN_WHY.map(text => <p key={text}>{text}</p>);
+  const why = <>
+    {SIGN_IN_WHY.map(text => <p key={text}>{text}</p>)}
+    <p>Credentials live in memory for this session only, are never saved to disk, and are never sent on raw pack downloads or to non-GitHub
+      hosts. Local Sign out forgets the access in Dude without revoking GitHub&apos;s authorization; revoke it in GitHub&apos;s Applications
+      settings at <GitHubLink url={GITHUB_APPS} data-github-revoke="" />, under Authorized OAuth Apps.</p>
+  </>;
   return <section ref={section} className="dude-github-sign-in" aria-labelledby={`${ids}-title`} data-github-signin={view.state}
     onFocus={() => { inside.current = true; }}
     onBlur={event => {
@@ -154,15 +154,17 @@ function GitHubSignIn({ view, acted, onAction }) {
       {view.state === 'waiting' && <>
         <p>Go to <GitHubLink url={GITHUB_DEVICE} data-github-device="" /> and enter this code:</p>
         <p className="dude-github-code" data-github-code="">{view.userCode}</p>
-        <p>It expires at <time dateTime={view.expiresAt} data-github-expiry="">{checkedTime(view.expiresAt)}</time>. Approving gives Dude
-          read-only access to public information.</p>
+        <p>It expires at <time dateTime={view.expiresAt} data-github-expiry="">{checkedTime(view.expiresAt)}</time>. Approving grants
+          session-only <code>repo</code> scope so Canvas can read open issues in public and private repositories and use your allowance for pack
+          reads.</p>
         <Progress>Waiting for your approval on GitHub. This updates on its own a few seconds after you approve.</Progress>
       </>}
       {view.state === 'signed_in' && <>
         <p ref={account} tabIndex={-1} className="dude-github-account" data-github-account="">
           <CheckCircle2 className="dude-github-account-glyph" aria-hidden="true" /><span>Signed in as @{view.login}</span></p>
-        <p>Pack reads from GitHub use this account&apos;s allowance until this session ends.</p>
-        <p>Sign out makes Dude forget this access. GitHub keeps the authorization until you revoke it in GitHub&apos;s Applications
+        <p>Open-issue reads (public and private) and pack reads on github.com use this account&apos;s allowance (<code>repo</code> scope) until
+          this session ends. Credentials stay in memory only and are never saved to disk.</p>
+        <p>Local Sign out makes Dude forget this access without revoking GitHub&apos;s authorization. Revoke it in GitHub&apos;s Applications
           settings at <GitHubLink url={GITHUB_APPS} data-github-revoke="" />, under Authorized OAuth Apps.</p>
       </>}
     </div>

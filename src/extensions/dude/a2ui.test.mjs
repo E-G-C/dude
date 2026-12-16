@@ -398,70 +398,40 @@ test('implements all 13 standard A2UI v1.0 client-side functions cleanly', () =>
   assert.equal(evaluateA2uiChecks(surface, { email: 'ok@example.com' }).valid, true);
 });
 
-test('static safe-regex checker rejects catastrophic backtracking and oversized patterns/inputs before compiling', () => {
-  const unsafe = [
-    '(a+)+',
-    '(.*a){20}',
-    '([a-z]+)*',
-    '(a|aa)+',
-    '((a|a))+',
-    '(?:(a|aa))+',
-    '(((a|a)?))+',
-    '(a?)+',
-    '((a+))+',
+test('NFA-backed isSafeRegexPattern accepts linear patterns and rejects unsupported syntax or over-budget patterns', () => {
+  const rejected = [
+    '',
     '(\\u{1,128})+',
     '(\\p{1,128})+',
     '(\\P{1,128})+',
     '(\\x+x)+',
     '(\\u123)+',
-    'a+'.repeat(25) + 'b',
-    '\\w+[a-z]+'.repeat(8) + '!',
-    '(a)+'.repeat(25) + 'b',
-    '(a+)(a+)',
-    'a+\\x61+',
-    'a+b?a+',
-    'a+b*a+',
-    'a+(?:)a+',
-    '(a|)'.repeat(38) + 'b',
-    '(a|.)'.repeat(31) + 'b',
-    '(a|.|\\w)'.repeat(19) + 'b',
-    '(a|b)?'.repeat(5),
-    '.*b.*b.*b.*b.*b.*c',
-    '.*(?:b).*',
-    '.*(?:b.*)',
-    'a+aa+aa+aa+aa+aa+b',
-    'a+(?:aa+)',
-    '\\w+a\\w+a\\w+a\\w+a\\w+a\\w+!',
-    'a+(b?a+)',
-    'a+(?:(?:)a+)',
-    'b+((?:){1}a*)b+',
-    'b+((?:b?){1}a*)b+',
-    'a+(b?a+)(b?a+)(b?a+)(b?a+)(b?a+)c',
-    'a+(b*a+)',
-    'a+(?:b|a+)',
-    '([^](a+)+])',
-    'a+x'.repeat(7),
     '(?=a)',
     '(?!a)',
     '(?<=a)',
     '(?<!a)',
     '((?=a))+',
-    '.*.*a',
-    '\\w+\\w+',
     '(a+)\\1+',
+    '(?<a>x)(?<a>y)',
     'a{65}',
     'a{200}',
     'a{2,1}',
     '{2}',
     '^{2}',
-    '()+b',
+    'a++',
     '[z-a]',
     '[',
+    '(((((((((a)))))))))',
+    '(?:a{64}){10}',
+    '(' + '()'.repeat(35) + 'a){64}',
     'a'.repeat(A2UI_LIMITS.maxRegexPatternLength + 1),
   ];
+  assert.equal(isSafeRegexPattern(/** @type {any} */ (null)), false);
+  assert.equal(isSafeRegexPattern(/** @type {any} */ (123)), false);
+
   const regexStart = performance.now();
-  for (const pattern of unsafe) {
-    assert.equal(isSafeRegexPattern(pattern), false, `expected unsafe regex rejected: ${pattern.slice(0, 40)}`);
+  for (const pattern of rejected) {
+    assert.equal(isSafeRegexPattern(pattern), false, `expected unsupported/over-budget regex rejected: ${pattern.slice(0, 40)}`);
     assert.equal(
       resolveDynamic({ call: 'regex', args: { value: 'a'.repeat(30) + '!', pattern } }, {}),
       false,
@@ -472,6 +442,7 @@ test('static safe-regex checker rejects catastrophic backtracking and oversized 
   assert.ok(regexElapsed < 1000, `unsafe regex rejections must complete without hanging (< 1000ms, got ${regexElapsed.toFixed(2)}ms)`);
 
   const safe = [
+    '^[a-z0-9]+(-[a-z0-9]+)*$',
     '^[a-z0-9][a-z0-9._-]*$',
     '^[a-z0-9][a-z0-9-]*$',
     '^[a-f0-9]{64}$',
@@ -488,10 +459,19 @@ test('static safe-regex checker rejects catastrophic backtracking and oversized 
     '\\bfoo\\b',
     '^$',
     '[^a-z]+',
+    '[a-z._-]+@[a-z.-]+\\.[a-z]{2,}$',
   ];
   for (const pattern of safe) {
-    assert.equal(isSafeRegexPattern(pattern), true, `expected safe regex accepted: ${pattern}`);
+    assert.equal(isSafeRegexPattern(pattern), true, `expected safe linear regex accepted: ${pattern}`);
   }
+  assert.equal(
+    resolveDynamic({ call: 'regex', args: { value: 'canvas-rich-new-work', pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } }, {}),
+    true,
+  );
+  assert.equal(
+    resolveDynamic({ call: 'regex', args: { value: 'bad--slug', pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } }, {}),
+    false,
+  );
 
   // Oversized input rejected even for safe pattern.
   assert.equal(
@@ -499,29 +479,33 @@ test('static safe-regex checker rejects catastrophic backtracking and oversized 
     false,
   );
 
-  // Surface admission rejects literal unsafe regex inside checks (including nested boolean combinators).
-  assert.throws(
-    () => parseA2uiSurface({
-      version: '1.0',
-      surfaceId: 's-redos',
-      components: [
-        { id: 'root', component: 'Column', children: ['tf'] },
-        {
-          id: 'tf',
-          component: 'TextField',
-          label: 'Tag',
-          value: { path: '/tag' },
-          checks: [{ call: 'regex', args: { pattern: '(a+)+' }, message: 'Bad' }],
-        },
-      ],
-    }),
-    (err) => err instanceof A2uiError && err.code === 'unsafe_regex',
-  );
+  // Surface admission rejects unsupported syntax and over-budget patterns inside checks with unsafe_regex.
+  for (const badPattern of ['(?=a)', '(a+)\\1+', 'a{65}', '(?:a{64}){10}']) {
+    assert.throws(
+      () => parseA2uiSurface({
+        version: '1.0',
+        surfaceId: 's-unsafe-regex',
+        components: [
+          { id: 'root', component: 'Column', children: ['tf'] },
+          {
+            id: 'tf',
+            component: 'TextField',
+            label: 'Tag',
+            value: { path: '/tag' },
+            checks: [{ call: 'regex', args: { pattern: badPattern }, message: 'Bad' }],
+          },
+        ],
+      }),
+      (err) => err instanceof A2uiError && err.code === 'unsafe_regex',
+      `expected unsafe_regex for ${badPattern}`,
+    );
+  }
 });
 
 test('compileLinearRegex matches RegExp.test parity across form regexes and executes adversarial inputs in linear time', () => {
   /** @type {Array<[string, string[]]>} */
   const parityCases = [
+    ['^[a-z0-9]+(-[a-z0-9]+)*$', ['', 'a', 'a-1-b', 'canvas-rich-new-work', '-a', 'a-', 'a--b', 'A1', 'abc_1']],
     ['^[a-z0-9][a-z0-9-]*$', ['', 'a', 'a-1-b', '-a', 'A1', 'abc_1', '0-9']],
     ['^[A-Z]{2,4}-\\d{1,6}$', ['AB-1', 'ABCD-123456', 'A-1', 'ABCDE-1', 'AB-1234567', 'ab-1', 'AB-']],
     ['^\\d+(?:\\.\\d+)?$', ['0', '42', '3.14159', '.5', '5.', '1.2.3', '', 'a1']],
