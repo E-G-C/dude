@@ -61,6 +61,9 @@ test('classifyPath: pack tier', () => {
   assert.equal(classifyPath('.github/skills/dude-pack-hugo-docsy-docsy-expert/SKILL.md'), TIER.PACK);
   assert.equal(classifyPath('.github/instructions/dude-pack-hugo-project.instructions.md'), TIER.PACK);
   assert.equal(classifyPath('.github/prompts/dude-pack-hugo-create-site.prompt.md'), TIER.PACK);
+  assert.equal(classifyPath('.github/apps/dude-pack-writing-prose-polisher'), TIER.PACK);
+  assert.equal(classifyPath('.github/apps/dude-pack-writing-prose-polisher/app.json'), TIER.PACK);
+  assert.equal(classifyPath('.github/apps/dude-pack-writing-prose-polisher/assets/app.mjs'), TIER.PACK);
 });
 
 test('classifyPath: local tier', () => {
@@ -68,6 +71,8 @@ test('classifyPath: local tier', () => {
   assert.equal(classifyPath('.github/skills/dude-local-foo/SKILL.md'), TIER.LOCAL);
   assert.equal(classifyPath('.github/instructions/dude-local-foo.instructions.md'), TIER.LOCAL);
   assert.equal(classifyPath('.github/prompts/dude-local-foo.prompt.md'), TIER.LOCAL);
+  assert.equal(classifyPath('.github/apps/dude-local-notes'), TIER.LOCAL);
+  assert.equal(classifyPath('.github/apps/dude-local-notes/index.html'), TIER.LOCAL);
 });
 
 test('classifyPath: project-owned and non-bundle', () => {
@@ -75,9 +80,13 @@ test('classifyPath: project-owned and non-bundle', () => {
   assert.equal(classifyPath('.github/skills/project/SKILL.md'), TIER.PROJECT);
   // Project instruction files (not the bundle instructions) are project-owned.
   assert.equal(classifyPath('.github/instructions/docsy-content.instructions.md'), TIER.PROJECT);
-  // Unreserved agent/skill names are project-owned.
+  // Unreserved agent/skill/app names are project-owned.
   assert.equal(classifyPath('.github/agents/custom.agent.md'), TIER.PROJECT);
   assert.equal(classifyPath('.github/skills/custom/SKILL.md'), TIER.PROJECT);
+  assert.equal(classifyPath('.github/apps/custom/index.html'), TIER.PROJECT);
+  assert.equal(classifyPath('.github/apps'), TIER.PROJECT);
+  // Reserved core prefix under .github/apps/ classifies as core.
+  assert.equal(classifyPath('.github/apps/dude-core-app/index.html'), TIER.CORE);
   // Anything outside the bundle namespaces.
   assert.equal(classifyPath('README.md'), TIER.PROJECT);
   assert.equal(classifyPath('docs/upgrading.md'), TIER.PROJECT);
@@ -103,6 +112,10 @@ test('belongsToPack matches the literal pack prefix', () => {
   assert.equal(belongsToPack('.github/instructions/dude-pack-hugo-project.instructions.md', 'hugo'), true);
   assert.equal(belongsToPack('.github/prompts/dude-pack-hugo-create-site.prompt.md', 'hugo'), true);
   assert.equal(belongsToPack('.github/prompts/create-site.prompt.md', 'hugo'), false);
+  assert.equal(belongsToPack('.github/apps/dude-pack-writing-prose-polisher', 'writing'), true);
+  assert.equal(belongsToPack('.github/apps/dude-pack-writing-prose-polisher/app.json', 'writing'), true);
+  assert.equal(belongsToPack('.github/apps/dude-pack-writing-prose-polisher', 'design'), false);
+  assert.equal(belongsToPack('.github/apps/custom/index.html', 'writing'), false);
   assert.equal(belongsToPack('.github/agents/dude-pack-beads-workflow.agent.md', 'release'), false);
   assert.equal(belongsToPack('.github/skills/dude-lint/SKILL.md', 'beads'), false);
 });
@@ -129,6 +142,9 @@ test('enumerateCorePaths returns only core files, sorted', () => {
     touch('.github/skills/dude-local-foo/SKILL.md');
     touch('.github/skills/dude-pack-beads-workflow/SKILL.md');
     touch('.github/skills/project/SKILL.md');
+    touch('.github/apps/dude-pack-writing-prose-polisher/app.json');
+    touch('.github/apps/dude-pack-writing-prose-polisher/index.html');
+    touch('.github/apps/dude-local-notes/index.html');
     touch('README.md');
 
     const core = enumerateCorePaths(root);

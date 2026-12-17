@@ -43,7 +43,7 @@ const findImport = (feed, id) => feed?.importRequests?.find(item => item.importR
 export function packActionReason(data, operation) {
   if (feedDown(data)) return 'The current workspace must be available to change packs. Nothing is sent.';
   if (!data.connected) return 'Canvas is reconnecting to the workspace. Nothing changes until the connection is current.';
-  if (operation === 'refresh' && data.packs?.sources?.state === 'unavailable') {
+  if ((operation === 'refresh' || operation === 'add-app') && data.packs?.sources?.state === 'unavailable') {
     return 'The saved source list is unreadable, so Refresh cannot choose a source. Remove does not need it.';
   }
   return null;
@@ -58,7 +58,11 @@ function captureUnreconciled(data) {
 
 function lifecycleUnreconciled(data) {
   const live = item => item.phase === 'sending' || item.phase === 'uncertain';
-  return Boolean(data.needs?.lifecycleActions?.some(live) || data.needs?.newWorkSubmissions?.some(live));
+  return Boolean(
+    data.needs?.lifecycleActions?.some(live)
+    || data.needs?.packAppActions?.some(live)
+    || data.needs?.newWorkSubmissions?.some(live),
+  );
 }
 
 const importBindingMatches = (record, feed) => Boolean(record?.importReceipt
@@ -193,7 +197,7 @@ const EMPTY_CATALOG = (() => {
 })();
 const initial = {
   projection: null, freshness: null, index: null, needs: null,
-  packs: null, packsLoading: false, discovering: false, importAttempt: null,
+  packs: null, packApps: null, packsLoading: false, discovering: false, importAttempt: null,
   rootKey: null, loading: true, selecting: false, connected: false,
   issues: {}, attempts: {}, authorityChanged: false,
   // 072: this session's update state as the server last answered it, and the
@@ -439,6 +443,7 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
             ...(full ? {
               orientation: json('/api/refresh', { body: selected === undefined ? {} : { target: selected }, signal: owner.signal }),
               index: json('/api/work-index', { signal: owner.signal }),
+              packApps: json('/api/pack-apps', { signal: owner.signal }),
             } : refreshProjection ? {
               projection: needsRequest.then(
                 () => (owner.signal.aborted || pending.epoch !== epoch ? null : json('/api/projection', { signal: owner.signal })),
@@ -463,7 +468,7 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
             const resetWs = () => {
               workspaceReset = true;
               delete next.issues.projection;
-              next.projection = null; next.attempts = {}; next.packs = null; next.importAttempt = null; next.catalog = EMPTY_CATALOG;
+              next.projection = null; next.attempts = {}; next.packs = null; next.packApps = null; next.importAttempt = null; next.catalog = EMPTY_CATALOG;
             };
             for (const [key, result] of entries) {
               if (key === 'packs') continue;
@@ -477,6 +482,8 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
                   next.projection = value.projection;
                   next.freshness = value.freshness;
                 }
+              } else if (key === 'packApps') {
+                next.packApps = value;
               } else if (key === 'index') {
                 const rootChanged = previous.index && (previous.index.workspaceId !== value.workspaceId
                   || (previous.index.rootIdentity && value.rootIdentity && previous.index.rootIdentity !== value.rootIdentity));
@@ -705,7 +712,7 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     const owner = lifetime.current, link = linkSig(owner, signal);
     try { return { ok: true, value: await json('/api/packs/action', { body, signal: link.signal }) }; }
     catch (error) { return { ok: false, code: error.code || 'connection_lost' }; }
-    finally { link.off(); if (body.op === 'apply' && lifetime.current === owner) queue(); }
+    finally { link.off(); if (body.op === 'apply' && lifetime.current === owner) queue(true); }
   };
 
   const requestImport = source => {
@@ -714,7 +721,7 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     const attempt = { attemptId: ++importSequence.current, source,
       authority: authorityKey(before.needs), rootKey: before.rootKey, importReceipt: null, phase: 'preparing' };
     const reason = locks.current.has('capture') ? IMPORT_MESSAGES.capture_unreconciled
-      : locks.current.has('lifecycle') ? IMPORT_MESSAGES.lifecycle_unreconciled
+      : locks.current.has('lifecycle') || locks.current.has('pack-app') ? IMPORT_MESSAGES.lifecycle_unreconciled
       : importActionReason(before);
     update({ importAttempt: reason ? { ...attempt, phase: 'unavailable', message: reason } : attempt });
     if (reason) return attempt;
@@ -876,6 +883,26 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     } finally { locks.current.delete('lifecycle'); queue(true); }
   };
 
+  const invokePackApp = async (payload = {}) => {
+    const out = (status, httpStatus, body = null, code = null, reason = null) => ({ status, httpStatus,
+      receiptId: str(body?.receiptId),
+      pack: body?.pack ?? payload.pack ?? null, appId: body?.appId ?? payload.appId ?? null,
+      appRevision: body?.appRevision ?? payload.appRevision ?? null,
+      routes: Array.isArray(body?.routes) ? body.routes : [],
+      mode: body?.mode ?? payload.mode ?? null,
+      promptSummary: str(body?.promptSummary), applied: false,
+      reason: reason ?? LIFECYCLE_REASONS[status], code: code ?? str(body?.reason) });
+    const owner = lifetime.current;
+    if (!owner || owner.signal.aborted) return out('unavailable', null);
+    if (locks.current.has('pack-app')) return out('busy', null);
+    locks.current.add('pack-app');
+    work.current.epoch += 1;
+    try {
+      const r = await nwFetch('/api/pack-apps/invoke', postJson(payload));
+      return classifyPost(r.status, r.body, (st, hs, b, err, msg) => out(st, hs, b, err === 'uncertain' || err === 'connection_lost' ? null : err, msg));
+    } finally { locks.current.delete('pack-app'); queue(true); }
+  };
+
   const nwFetch = async (url, init = {}, extra = null, key404 = null) => {
     const owner = lifetime.current;
     if (!owner || owner.signal.aborted) return { ok: false, status: 503, body: { error: 'intake_unavailable' } };
@@ -981,6 +1008,6 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     // Reload packs is the existing full workspace refresh plus the one explicit catalog discovery.
     reloadPacks: () => { if (!packsWanted.current) return Promise.resolve(null); queue(true, false); return discover(); }, addSource, removeSource,
     rereadUpdates, updateAction, githubAction, respond, capture, packAction, requestImport, openReview, readHistory, readAbout,
-    readCatalog, lifecycleAction, readNewWorkIssues, readNewWorkFiles, attachmentContentUrl,
+    readCatalog, lifecycleAction, invokePackApp, readNewWorkIssues, readNewWorkFiles, attachmentContentUrl,
     uploadNewWorkAttachment, replaceNewWorkAttachment, removeNewWorkAttachment, submitNewWork };
 }

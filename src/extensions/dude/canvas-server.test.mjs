@@ -28,6 +28,8 @@ import { readInstallationRecord } from './lib/about.mjs';
 import { createBundleUpgrade } from './lib/bundle-upgrade.mjs';
 import { createGitHubSession } from './lib/github-session.mjs';
 import { createNeedsYou, NEEDS_YOU_LIMITS } from './lib/needs-you.mjs';
+import { PACK_APP_LIMITS } from '../../skills/dude-engine/lib/pack-app.mjs';
+import { buildPackAppHtmlCsp } from './lib/pack-apps.mjs';
 import { createIntakeStagingStore } from './lib/new-work-intake.mjs';
 import { nodeChildLaunch, readPacks, runPackAction, STOP_CONFIRM_MS, unresolvedSourceKey } from './lib/packs.mjs';
 import { readProjectArtifacts } from './lib/project-artifacts.mjs';
@@ -12301,7 +12303,7 @@ test('072 Canvas update: a touched file that changed after the preview makes OK 
     assert.deepEqual(workTree(root), edited, 'nothing was written');
     assert.equal((await call(canvas.instance.url, { path: '/assets/app.css' })).status, 200, 'the old Canvas serves its stylesheet again');
     assert.equal((await call(canvas.instance.url, { path: '/assets/app.js' })).status, 200, 'the old Canvas serves its interface again');
-    assert.equal((await call(canvas.instance.url)).headers.get('content-security-policy'), `frame-src ${new URL(canvas.instance.url).origin}/review-source/`);
+    assert.equal((await call(canvas.instance.url)).headers.get('content-security-policy'), `frame-src ${new URL(canvas.instance.url).origin}/review-source/ ${new URL(canvas.instance.url).origin}/pack-app/`);
     await untilEmpty(scratch, 'the refused result\'s root');
 
     // Prepare again: the edit is now a known dirty path, and two simultaneous OKs apply once.
@@ -15850,6 +15852,639 @@ test('098 T001 HTTP /api/needs-you and /api/needs-you/respond pass through A2UI 
     provider.dispose();
     await closeInstance(instanceId);
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/*
+ * 103 T004: Headless Canvas pack mini-app routes (`GET /api/pack-apps`,
+ * `GET /pack-app/<pack>/<app-id>/<asset>`, `GET /pack-app-bridge/bridge.mjs`,
+ * `POST /api/pack-apps/invoke`), parent `frame-src` CSP, `Origin: null` scoping,
+ * and update write-gate enforcement.
+ */
+test('103 T004 headless pack mini-app discovery, offline sandbox assets, bridge helper, bounded invoke, and write-gate guards', async () => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'dude-canvas-103-t004-'));
+  const outside = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'dude-canvas-103-t004-out-'));
+  const writeFile = (/** @type {string} */ rel, /** @type {string | Buffer} */ content) => {
+    const abs = path.join(root, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content);
+  };
+  fs.writeFileSync(path.join(outside, 'host-secret.txt'), 'TOP_SECRET_HOST_FILE\n');
+
+  const writeInstalledPackApp = (
+    /** @type {string} */ pack,
+    /** @type {string} */ appId,
+    /** @type {Record<string, unknown>} */ manifestOverrides = {},
+    /** @type {Record<string, string | Buffer>} */ extraFiles = {},
+  ) => {
+    const dirName = `dude-pack-${pack}-${appId}`;
+    const appRel = `.github/apps/${dirName}`;
+    const manifest = {
+      schemaVersion: 1,
+      id: appId,
+      pack,
+      name: 'Prose Polisher',
+      category: 'Writing',
+      icon: 'pen',
+      description: 'Drop Markdown or text files to tighten prose.',
+      keywords: ['writing', 'markdown'],
+      accepts: 'Drag & drop .md or .txt files',
+      entry: 'index.html',
+      routes: [
+        { kind: 'skill', name: `dude-pack-${pack}-style` },
+        { kind: 'skill', name: `dude-pack-${pack}-avoid-ai-tropes` },
+      ],
+      capabilities: {
+        invokeRoutes: true,
+        output: ['copy', 'diff', 'download'],
+        fileDrop: {
+          extensions: ['.md', '.txt'],
+          mimeTypes: ['text/markdown', 'text/plain'],
+          maxBytes: 262_144,
+          maxFiles: 2,
+        },
+      },
+      modes: [
+        { id: 'full', label: 'Full pass', description: 'Apply style and trope cleanup.' },
+        { id: 'plain', label: 'Plain language', description: 'Tighten phrasing only.' },
+      ],
+      ...manifestOverrides,
+    };
+    writeFile(`${appRel}/app.json`, `${JSON.stringify(manifest, null, 2)}\n`);
+    writeFile(`${appRel}/index.html`, '<!doctype html><html><head><link rel="stylesheet" href="./styles.css"></head><body><script type="module" src="./app.mjs"></script></body></html>\n');
+    writeFile(`${appRel}/app.mjs`, 'export const ready = true;\n');
+    writeFile(`${appRel}/styles.css`, 'body { margin: 0; }\n');
+    for (const [rel, body] of Object.entries(extraFiles)) {
+      writeFile(`${appRel}/${rel}`, body);
+    }
+    const routes = /** @type {Array<{kind: string, name: string}>} */ (manifest.routes);
+    for (const route of routes) {
+      if (route.kind === 'skill') {
+        writeFile(`.github/skills/${route.name}/SKILL.md`, `---\nname: ${route.name}\ndescription: Fixture skill.\n---\n# ${route.name}\n`);
+      } else {
+        writeFile(`.github/agents/${route.name}.agent.md`, `---\nname: ${route.name}\ndescription: Fixture agent.\n---\n# ${route.name}\n`);
+      }
+    }
+    return {
+      appRel,
+      manifest,
+      files: [
+        appRel,
+        ...routes
+          .filter((r) => r.name.startsWith(`dude-pack-${pack}-`))
+          .map((r) => (r.kind === 'skill' ? `.github/skills/${r.name}` : `.github/agents/${r.name}.agent.md`)),
+      ].sort(),
+    };
+  };
+
+  /** @type {Array<{ prompt: string, mode: string }>} */
+  const sends = [];
+  let queueItems = /** @type {any[]} */ ([]);
+  let sendMode = /** @type {'ok' | 'fail'} */ ('ok');
+  let msgSeq = 0;
+
+  const provider = createNeedsYou({ root });
+  const session = {
+    sessionId: 'session-103-t004',
+    rpc: { queue: { pendingItems: async () => ({ items: queueItems, steeringMessages: [], inFlightSteeringCount: 0 }) } },
+    send: async (/** @type {{ prompt: string, mode: string }} */ input) => {
+      sends.push(input);
+      if (sendMode === 'fail') throw new Error(`SDK failed with prompt: ${input.prompt}`);
+      const messageId = `pa-http-msg-${++msgSeq}`;
+      provider.onEvent(/** @type {any} */ ({
+        id: `pa-http-user-${msgSeq}`,
+        type: 'user.message',
+        data: { content: input.prompt, messageId, delivery: 'idle' },
+      }));
+      return messageId;
+    },
+  };
+  provider.bindSession(/** @type {any} */ (session));
+
+  const detachedProvider = createNeedsYou({ root });
+  let allowRoot = true;
+  const mismatchProvider = /** @type {any} */ ({
+    matchesRoot: () => allowRoot,
+    subscribe: () => () => {},
+    read: () => ({ coverage: { state: 'current', reason: null, affected: [] }, requests: [] }),
+    requestPackAppAction: async () => { throw new Error('must not run on root mismatch'); },
+  });
+  let gateState = /** @type {'open' | 'applying' | 'closed'} */ ('open');
+  const gatedUpdates = /** @type {any} */ ({
+    get gate() { return gateState; },
+    matchesRoot: () => true,
+    subscribe: () => () => {},
+    read: async () => ({ update: { phase: 'applied', toRef: 'v2.0.0', branch: 'main' }, runningRef: 'v1.0.0' }),
+    release: async () => {},
+  });
+
+  const liveId = `103-t004-live-${randomUUID()}`;
+  const readOnlyId = `103-t004-ro-${randomUUID()}`;
+  const detachedId = `103-t004-det-${randomUUID()}`;
+  const mismatchId = `103-t004-mis-${randomUUID()}`;
+  const gatedId = `103-t004-gate-${randomUUID()}`;
+
+  const postInvoke = (/** @type {string} */ url, /** @type {unknown} */ body) => call(url, {
+    path: '/api/pack-apps/invoke',
+    method: 'POST',
+    headers: { origin: new URL(url).origin, 'content-type': 'application/json' },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+
+  try {
+    const live = await openInstance(liveId, () => {}, Object.freeze({ complete: true }), { root }, provider);
+    const readOnly = await openInstance(readOnlyId, () => {}, Object.freeze({ complete: true }), { root }, null);
+    const detached = await openInstance(detachedId, () => {}, Object.freeze({ complete: true }), { root }, detachedProvider);
+    const mismatch = await openInstance(mismatchId, () => {}, Object.freeze({ complete: true }), { root }, mismatchProvider);
+    const gated = await openInstance(gatedId, () => {}, Object.freeze({ complete: true }), { root }, provider, gatedUpdates);
+    const { host, origin, port } = new URL(live.url);
+
+    // 1. Parent Canvas page CSP extends frame-src to allow /review-source/ and /pack-app/.
+    const pageRes = await call(live.url);
+    assert.equal(pageRes.status, 200);
+    assert.equal(
+      pageRes.headers.get('content-security-policy'),
+      `frame-src ${origin}/review-source/ ${origin}/pack-app/`,
+    );
+
+    // 2. GET /api/pack-apps returns `empty` with zero packs/ directory.
+    assert.equal(fs.existsSync(path.join(root, 'packs')), false);
+    const emptyRes = await call(live.url, { path: '/api/pack-apps' });
+    assert.equal(emptyRes.status, 200);
+    assert.equal(emptyRes.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await emptyRes.json(), {
+      coverage: { state: 'empty', reason: null, message: null },
+      profileRevision: 'absent',
+      items: [],
+      invalid: [],
+      available: [],
+      catalogCoverage: { state: 'empty', reason: null, message: null },
+    });
+
+    // Install one valid app (plus an unrecorded residue dir) -> `current` on live reread.
+    const writingApp = writeInstalledPackApp('writing', 'prose-polisher');
+    writeFile('.github/apps/dude-pack-orphan-ghost/app.json', '{"broken":true}');
+    writeFile('.dude/metadata/profile.md', serializeProfileDocument({
+      installed: {
+        writing: { files: writingApp.files, source: { type: 'local', location: 'packs' } },
+      },
+    }));
+
+    const currentRes = await call(live.url, { path: '/api/pack-apps' });
+    assert.equal(currentRes.status, 200);
+    const currentBody = await currentRes.json();
+    assert.equal(currentBody.coverage.state, 'current');
+    assert.equal(currentBody.items.length, 1);
+    assert.equal(currentBody.invalid.length, 0);
+    const discoveredApp = currentBody.items[0];
+    assert.equal(discoveredApp.pack, 'writing');
+    assert.equal(discoveredApp.id, 'prose-polisher');
+    assert.equal(discoveredApp.framePath, '/pack-app/writing/prose-polisher/index.html');
+    assert.match(discoveredApp.revision, /^sha256:[a-f0-9]{64}$/);
+
+    // Add a second recorded pack whose app has a broken app.json -> `partial` coverage.
+    writeFile('.github/apps/dude-pack-broken-bad-app/app.json', '{not valid json');
+    writeFile('.dude/metadata/profile.md', serializeProfileDocument({
+      installed: {
+        writing: { files: writingApp.files, source: { type: 'local', location: 'packs' } },
+        broken: { files: ['.github/apps/dude-pack-broken-bad-app'], source: { type: 'local', location: 'packs' } },
+      },
+    }));
+    const partialRes = await call(live.url, { path: '/api/pack-apps' });
+    assert.equal(partialRes.status, 200);
+    const partialBody = await partialRes.json();
+    assert.equal(partialBody.coverage.state, 'partial');
+    assert.equal(partialBody.items.length, 1);
+    assert.equal(partialBody.invalid.length, 1);
+    assert.equal(partialBody.invalid[0].key, 'broken/bad-app');
+
+    // Restore clean single-pack profile.
+    writeFile('.dude/metadata/profile.md', serializeProfileDocument({
+      installed: {
+        writing: { files: writingApp.files, source: { type: 'local', location: 'packs' } },
+      },
+    }));
+
+    // Origin: null and foreign origins are refused on GET /api/pack-apps; bad methods/query/body refused.
+    for (const badHeaders of [
+      { host, origin: 'null' },
+      { host, origin: 'https://evil.example' },
+      { host, 'sec-fetch-site': 'cross-site' },
+    ]) {
+      assert.equal(await rawStatus(live.server, { path: '/api/pack-apps', headers: badHeaders }), 403, JSON.stringify(badHeaders));
+    }
+    assert.deepEqual(
+      await rawJson(live.server, { path: '/api/pack-apps?x=1', headers: { host, origin } }),
+      { status: 404, body: { error: 'Not found.' } },
+    );
+    assert.deepEqual(
+      await rawJson(live.server, { path: '/api/pack-apps', method: 'POST', headers: { host, origin } }),
+      { status: 404, body: { error: 'Not found.' } },
+    );
+    assert.deepEqual(
+      await rawJson(live.server, { path: '/api/pack-apps', headers: { host, origin, 'content-length': '2' }, body: '{}' }),
+      { status: 400, body: { error: 'invalid_input' } },
+    );
+
+    // 3. GET /pack-app/<pack>/<app-id>/<asset>: HTML CSP, static JS/CSS MIME, Origin: null allowed, unsafe reads refused.
+    const htmlRes = await call(live.url, { path: '/pack-app/writing/prose-polisher/index.html' });
+    assert.equal(htmlRes.status, 200);
+    assert.equal(htmlRes.headers.get('content-type'), 'text/html; charset=utf-8');
+    assert.equal(htmlRes.headers.get('cache-control'), 'no-store');
+    assert.equal(htmlRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(htmlRes.headers.get('access-control-allow-origin'), '*');
+    assert.equal(
+      htmlRes.headers.get('content-security-policy'),
+      buildPackAppHtmlCsp(origin, 'writing', 'prose-polisher'),
+    );
+    assert.doesNotMatch(String(htmlRes.headers.get('content-security-policy')), /allow-same-origin/);
+
+    for (const [assetPath, expectedMime, expectedText] of [
+      ['/pack-app/writing/prose-polisher/app.mjs', 'text/javascript; charset=utf-8', 'export const ready = true;\n'],
+      ['/pack-app/writing/prose-polisher/styles.css', 'text/css; charset=utf-8', 'body { margin: 0; }\n'],
+    ]) {
+      const nullRes = await call(live.url, {
+        path: assetPath,
+        headers: { origin: 'null', 'sec-fetch-site': 'cross-site' },
+      });
+      assert.equal(nullRes.status, 200, assetPath);
+      assert.equal(nullRes.headers.get('content-type'), expectedMime);
+      assert.equal(nullRes.headers.get('cache-control'), 'no-store');
+      assert.equal(nullRes.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(nullRes.headers.get('access-control-allow-origin'), '*');
+      assert.equal(nullRes.headers.get('content-security-policy'), null);
+      assert.equal(await nullRes.text(), expectedText);
+    }
+
+    // Foreign Origin refused on /pack-app/*.
+    assert.equal(
+      await rawStatus(live.server, { path: '/pack-app/writing/prose-polisher/app.mjs', headers: { host, origin: 'https://evil.example' } }),
+      403,
+    );
+
+    // Raw app.json, traversal (raw & encoded, including cross-route traversal), symlink, disallowed ext, and missing app refused.
+    for (const headers of [{ host, origin }, { host, origin: 'null' }]) {
+      const rawManifestRes = await rawJson(live.server, { path: '/pack-app/writing/prose-polisher/app.json', headers });
+      assert.equal(rawManifestRes.status, 403);
+      assert.equal(rawManifestRes.body.error, 'forbidden_asset');
+
+      const disallowedExt = await rawJson(live.server, { path: '/pack-app/writing/prose-polisher/run.sh', headers });
+      assert.equal(disallowedExt.status, 415);
+      assert.equal(disallowedExt.body.error, 'unsupported_file_type');
+
+      const missingApp = await rawJson(live.server, { path: '/pack-app/writing/removed-app/index.html', headers });
+      assert.equal(missingApp.status, 404);
+      assert.equal(missingApp.body.error, 'not_found');
+    }
+    // Encoded and raw dot-segment traversal must NEVER read host files or normalize into /api/projection.
+    const encodedTraversalSame = await rawJson(live.server, {
+      path: '/pack-app/writing/prose-polisher/%2e%2e/secret.txt',
+      headers: { host, origin },
+    });
+    assert.equal(encodedTraversalSame.status, 400);
+    assert.equal(encodedTraversalSame.body.error, 'invalid_input');
+    const encodedTraversalNull = await rawJson(live.server, {
+      path: '/pack-app/writing/prose-polisher/%2e%2e/%2e%2e/%2e%2e/api/projection',
+      headers: { host, origin: 'null' },
+    });
+    assert.equal(encodedTraversalNull.status, 403);
+    const crossRouteNull = await rawJson(live.server, {
+      path: '/pack-app/writing/prose-polisher/../../../api/projection',
+      headers: { host, origin: 'null' },
+    });
+    assert.equal(crossRouteNull.status, 403);
+    const crossRouteSame = await rawJson(live.server, {
+      path: '/pack-app/writing/prose-polisher/../../../api/projection',
+      headers: { host, origin },
+    });
+    assert.equal(crossRouteSame.status, 400);
+    assert.equal(crossRouteSame.body.error, 'invalid_input');
+
+    // Symlink inside app dir refused cleanly (403 unsafe_path) on POSIX.
+    if (process.platform !== 'win32') {
+      const linkPath = path.join(root, '.github/apps/dude-pack-writing-prose-polisher/leak.txt');
+      fs.symlinkSync(path.join(outside, 'host-secret.txt'), linkPath);
+      const linkRes = await rawJson(live.server, {
+        path: '/pack-app/writing/prose-polisher/leak.txt',
+        headers: { host, origin: 'null' },
+      });
+      assert.equal(linkRes.status, 403);
+      assert.equal(linkRes.body.error, 'unsafe_path');
+      assert.equal(JSON.stringify(linkRes.body).includes('TOP_SECRET_HOST_FILE'), false);
+      fs.unlinkSync(linkPath);
+    }
+
+    // 4. GET /pack-app-bridge/bridge.mjs: allowed for Origin: null & same-origin, refused for foreign/query/POST.
+    const expectedBridge = fs.readFileSync(fileURLToPath(new URL('./lib/pack-app-bridge.mjs', import.meta.url)), 'utf8');
+    const bridgeRes = await call(live.url, {
+      path: '/pack-app-bridge/bridge.mjs',
+      headers: { origin: 'null', 'sec-fetch-site': 'cross-site' },
+    });
+    assert.equal(bridgeRes.status, 200);
+    assert.equal(bridgeRes.headers.get('content-type'), 'text/javascript; charset=utf-8');
+    assert.equal(bridgeRes.headers.get('cache-control'), 'no-store');
+    assert.equal(bridgeRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(bridgeRes.headers.get('access-control-allow-origin'), '*');
+    assert.equal(await bridgeRes.text(), expectedBridge);
+
+    assert.equal(
+      await rawStatus(live.server, { path: '/pack-app-bridge/bridge.mjs', headers: { host, origin: 'https://evil.example' } }),
+      403,
+    );
+    assert.equal(
+      await rawStatus(live.server, { path: '/pack-app-bridge/bridge.mjs?v=1', headers: { host, origin } }),
+      404,
+    );
+    assert.equal(
+      await rawStatus(live.server, { path: '/pack-app-bridge/bridge.mjs', method: 'POST', headers: { host, origin } }),
+      404,
+    );
+
+    // 5. POST /api/pack-apps/invoke: valid 202 with applied: false and fenced prompt.
+    provider.onEvent(/** @type {any} */ ({ id: 'idle-http-pa-1', type: 'session.idle', data: { aborted: false } }));
+    const validInvokeBody = {
+      pack: 'writing',
+      appId: 'prose-polisher',
+      appRevision: discoveredApp.revision,
+      mode: 'full',
+      input: 'Tighten intro.',
+      files: [{ name: 'notes.md', mimeType: 'text/markdown', content: '# Notes\n\nSimple prose.\n' }],
+    };
+    const okInvoke = await postInvoke(live.url, validInvokeBody);
+    assert.equal(okInvoke.status, 202);
+    assert.equal(okInvoke.headers.get('cache-control'), 'no-store');
+    const okPayload = await okInvoke.json();
+    assert.equal(okPayload.status, 'sent');
+    assert.match(okPayload.receiptId, /^[a-f0-9-]{36}$/);
+    assert.equal(okPayload.pack, 'writing');
+    assert.equal(okPayload.appId, 'prose-polisher');
+    assert.equal(okPayload.applied, false);
+    assert.equal(okPayload.reason, null);
+    const sentPrompt = sends.at(-1)?.prompt ?? '';
+    const sentJson = JSON.parse(/** @type {string} */ (sentPrompt.split('\n').at(-1)));
+    assert.equal(sentJson.kind, 'dude_canvas_pack_app_action');
+    assert.equal(sentJson.files[0].name, 'notes.md');
+
+    // 6. POST /api/pack-apps/invoke HTTP guards: Origin: null 403, missing/foreign Origin 403, bad content-type 415, oversize 413, bad path/method 404.
+    for (const [label, headers] of /** @type {Array<[string, Record<string, string>]>} */ ([
+      ['opaque origin', { host, origin: 'null', 'content-type': 'application/json', 'content-length': '2' }],
+      ['missing origin', { host, 'content-type': 'application/json', 'content-length': '2' }],
+      ['foreign origin', { host, origin: 'https://evil.example', 'content-type': 'application/json', 'content-length': '2' }],
+      ['cross-site', { host, origin, 'sec-fetch-site': 'cross-site', 'content-type': 'application/json', 'content-length': '2' }],
+      ['foreign host', { host: `localhost:${port}`, origin, 'content-type': 'application/json', 'content-length': '2' }],
+    ])) {
+      const res = await rawJson(live.server, { path: '/api/pack-apps/invoke', method: 'POST', headers, body: '{}' });
+      assert.equal(res.status, 403, label);
+    }
+    const badCt = await rawJson(live.server, {
+      path: '/api/pack-apps/invoke',
+      method: 'POST',
+      headers: { host, origin, 'content-type': 'text/plain', 'content-length': '2' },
+      body: '{}',
+    });
+    assert.deepEqual(badCt, { status: 415, body: { error: 'JSON action required.' } });
+
+    const overHttpCap = await postInvoke(live.url, JSON.stringify({
+      pack: 'writing',
+      appId: 'prose-polisher',
+      appRevision: discoveredApp.revision,
+      files: [{ name: 'big.md', mimeType: 'text/markdown', content: 'x'.repeat(PACK_APP_LIMITS.maxInvokeBodyBytes + 32) }],
+    }));
+    assert.deepEqual([overHttpCap.status, await overHttpCap.json()], [413, { error: 'invalid_input' }]);
+
+    const badJson = await postInvoke(live.url, '{not-json');
+    assert.deepEqual([badJson.status, await badJson.json()], [400, { error: 'invalid_input' }]);
+
+    assert.equal(await rawStatus(live.server, { path: '/api/pack-apps/invoke?x=1', method: 'POST', headers: { host, origin, 'content-type': 'application/json' } }), 404);
+    assert.equal(await rawStatus(live.server, { path: '/api/pack-apps/invoke', method: 'GET', headers: { host, origin } }), 404);
+
+    // 7. Typed PackAppsRuntimeError refusals over HTTP: .docx, binary NUL, external path, stale revision, foreign route, file > 256 KiB.
+    provider.onEvent(/** @type {any} */ ({ id: 'idle-http-pa-2', type: 'session.idle', data: { aborted: false } }));
+    const sendsBeforeRefusals = sends.length;
+    const refusalCases = [
+      ['.docx', { ...validInvokeBody, files: [{ name: 'bad.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', content: 'PK' }] }, 415, 'unsupported_file_type'],
+      ['binary NUL', { ...validInvokeBody, files: [{ name: 'bin.txt', mimeType: 'text/plain', content: 'abc\u0000def' }] }, 415, 'binary_content_rejected'],
+      ['external path', { ...validInvokeBody, savePath: '/tmp/overwrite.md' }, 400, 'external_path_rejected'],
+      ['file path in file obj', { ...validInvokeBody, files: [{ name: 'a.md', mimeType: 'text/markdown', content: 'hi', path: '/etc/passwd' }] }, 400, 'external_path_rejected'],
+      ['stale revision', { ...validInvokeBody, appRevision: `sha256:${'f'.repeat(64)}` }, 409, 'app_changed'],
+      ['foreign route', { ...validInvokeBody, route: { kind: 'skill', name: 'dude-pack-coding-style' } }, 403, 'foreign_route'],
+      ['file > 256 KiB', { ...validInvokeBody, files: [{ name: 'big.md', mimeType: 'text/markdown', content: 'a'.repeat(PACK_APP_LIMITS.maxDropFileBytes + 16) }] }, 413, 'file_too_large'],
+    ];
+    for (const [label, body, expectedStatus, expectedCode] of refusalCases) {
+      const res = await postInvoke(live.url, body);
+      assert.equal(res.status, expectedStatus, String(label));
+      const payload = await res.json();
+      assert.equal(payload.error, expectedCode, String(label));
+    }
+    assert.equal(sends.length, sendsBeforeRefusals, 'refused invocations never contact session');
+
+    // 8. Session state & provider availability guards over HTTP.
+    queueItems = [{ text: 'queued' }];
+    const busyRes = await postInvoke(live.url, validInvokeBody);
+    assert.equal(busyRes.status, 409);
+    assert.equal((await busyRes.json()).status, 'busy');
+    queueItems = [];
+
+    const roRes = await postInvoke(readOnly.url, validInvokeBody);
+    assert.equal(roRes.status, 503);
+    assert.equal((await roRes.json()).status, 'unavailable');
+
+    const detRes = await postInvoke(detached.url, validInvokeBody);
+    assert.equal(detRes.status, 503);
+    assert.equal((await detRes.json()).status, 'unavailable');
+
+    allowRoot = false;
+    const misRes = await postInvoke(mismatch.url, validInvokeBody);
+    assert.deepEqual([misRes.status, await misRes.json()], [409, { error: 'identity_mismatch' }]);
+    allowRoot = true;
+
+    // 9. Update write gate blocks /api/pack-apps/invoke (409), /pack-app/* (404), and /pack-app-bridge/bridge.mjs (404).
+    const gatedHost = new URL(gated.url).host;
+    for (const [state, expectedErr] of /** @type {const} */ ([['applying', 'update_in_progress'], ['closed', 'new_session_required']])) {
+      gateState = state;
+      const invokeBlocked = await postInvoke(gated.url, validInvokeBody);
+      assert.deepEqual([invokeBlocked.status, await invokeBlocked.json()], [409, { error: expectedErr }], state);
+
+      const assetBlockedSame = await call(gated.url, { path: '/pack-app/writing/prose-polisher/index.html' });
+      assert.equal(assetBlockedSame.status, 404, `same-origin asset blocked in ${state}`);
+      assert.equal(
+        await rawStatus(gated.server, { path: '/pack-app/writing/prose-polisher/app.mjs', headers: { host: gatedHost, origin: 'null' } }),
+        404,
+        `null-origin asset blocked in ${state}`,
+      );
+      assert.equal(
+        await rawStatus(gated.server, { path: '/pack-app-bridge/bridge.mjs', headers: { host: gatedHost, origin: 'null' } }),
+        404,
+        `null-origin bridge blocked in ${state}`,
+      );
+    }
+    gateState = 'open';
+
+    // 10. Uncertain send returns 502 with applied: false, never replays, and blocks next invoke with 409.
+    provider.onEvent(/** @type {any} */ ({ id: 'idle-http-pa-fail', type: 'session.idle', data: { aborted: false } }));
+    sendMode = 'fail';
+    const sendsBeforeFail = sends.length;
+    const failRes = await postInvoke(live.url, validInvokeBody);
+    assert.equal(failRes.status, 502);
+    const failBody = await failRes.json();
+    assert.equal(failBody.status, 'uncertain');
+    assert.equal(failBody.applied, false);
+    assert.equal(failBody.reason, 'pack_app_send_uncertain');
+    assert.equal(sends.length, sendsBeforeFail + 1);
+
+    sendMode = 'ok';
+    provider.onEvent(/** @type {any} */ ({ id: 'idle-http-pa-after-fail', type: 'session.idle', data: { aborted: false } }));
+    const blockedAfterFail = await postInvoke(live.url, validInvokeBody);
+    assert.equal(blockedAfterFail.status, 409);
+    const blockedBody = await blockedAfterFail.json();
+    assert.equal(blockedBody.status, 'blocked_by_pending');
+    assert.equal(blockedBody.reason, 'pack_app_unreconciled');
+    assert.equal(sends.length, sendsBeforeFail + 1);
+  } finally {
+    provider.dispose();
+    detachedProvider.dispose();
+    await closeInstance(liveId);
+    await closeInstance(readOnlyId);
+    await closeInstance(detachedId);
+    await closeInstance(mismatchId);
+    await closeInstance(gatedId);
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test('104 T001 GET /api/pack-apps local available discovery and POST /api/packs/action optional includeApps + non-overwriting add-app/remove-app lifecycle', async () => {
+  const fixture = packEngineFixture();
+  const realWritingSrc = fileURLToPath(new URL('../../../packs/writing', import.meta.url));
+  fs.cpSync(realWritingSrc, path.join(fixture.root, 'packs', 'writing'), { recursive: true });
+  const httpFx = await packHttpFixture(fixture);
+  const action = (/** @type {unknown} */ body) => httpFx.post(body, '/api/packs/action');
+  try {
+    // 1. Closed input validation: reject invalid ops, non-boolean includeApps, and includeApps outside install preview.
+    const invalidBodies = [
+      { op: 'preview', operation: 'unknown-op', name: 'writing' },
+      { op: 'preview', operation: 'install', name: 'writing', includeApps: 'false' },
+      { op: 'preview', operation: 'install', name: 'writing', includeApps: null },
+      { op: 'preview', operation: 'refresh', name: 'writing', includeApps: false },
+      { op: 'preview', operation: 'remove', name: 'writing', includeApps: false },
+      { op: 'preview', operation: 'add-app', name: 'writing', includeApps: true },
+      { op: 'preview', operation: 'remove-app', name: 'writing', includeApps: false },
+      { op: 'preview', operation: 'add-app', name: 'writing', source: `src_${'a'.repeat(32)}` },
+      { op: 'preview', operation: 'remove-app', name: 'writing', source: `src_${'a'.repeat(32)}` },
+      { op: 'apply', token: randomUUID(), includeApps: false },
+      { op: 'cancel', token: randomUUID(), includeApps: false },
+    ];
+    for (const bad of invalidBodies) {
+      const res = await action(bad);
+      assert.deepEqual([res.status, await res.json()], [400, { error: 'invalid_input' }], JSON.stringify(bad));
+    }
+
+    // 2. Before install: GET /api/pack-apps surfaces writing/prose-polisher in `available` (packInstalled: false, NO framePath)
+    // and keeps asset serving + invoke strictly 404.
+    const beforeApps = await (await call(httpFx.instance.url, { path: '/api/pack-apps' })).json();
+    assert.equal(beforeApps.coverage.state, 'empty');
+    assert.deepEqual(beforeApps.items, []);
+    assert.equal(beforeApps.catalogCoverage.state, 'current');
+    assert.equal(beforeApps.available.length, 1);
+    assert.equal(beforeApps.available[0].key, 'writing/prose-polisher');
+    assert.equal(beforeApps.available[0].packInstalled, false);
+    assert.equal(beforeApps.available[0].hasNonAppFiles, true);
+    assert.equal(beforeApps.available[0].status, 'available');
+    assert.equal('framePath' in beforeApps.available[0], false);
+    assert.equal((await call(httpFx.instance.url, { path: '/pack-app/writing/prose-polisher/index.html' })).status, 404);
+    const invokeUninstalled = await httpFx.post(
+      { pack: 'writing', appId: 'prose-polisher', appRevision: beforeApps.available[0].revision },
+      '/api/pack-apps/invoke',
+    );
+    assert.equal(invokeUninstalled.status, 404);
+
+    // 3. Preview install with includeApps: true includes App + availableApps; preview with includeApps: false omits App
+    // and binds single-use token to exclude_apps: true.
+    const prevWithApp = await (await action({ op: 'preview', operation: 'install', name: 'writing', includeApps: true })).json();
+    assert.ok(prevWithApp.token);
+    assert.equal(prevWithApp.preview.includeApps, true);
+    assert.deepEqual(prevWithApp.preview.availableApps, [{ dirName: 'dude-pack-writing-prose-polisher', name: 'Prose Polisher' }]);
+    assert.ok(prevWithApp.preview.files.includes('.github/apps/dude-pack-writing-prose-polisher'));
+
+    const prevNoApp = await (await action({ op: 'preview', operation: 'install', name: 'writing', includeApps: false })).json();
+    assert.ok(prevNoApp.token);
+    assert.equal(prevNoApp.preview.includeApps, false);
+    assert.equal(prevNoApp.preview.files.some((/** @type {string} */ f) => f.startsWith('.github/apps/')), false);
+
+    const appliedNoApp = await (await action({ op: 'apply', token: prevNoApp.token })).json();
+    assert.equal(appliedNoApp.ok, true, JSON.stringify(appliedNoApp));
+    assert.equal(fs.existsSync(path.join(fixture.root, '.github', 'apps')), false);
+    assert.equal(cmdStatus({ root: fixture.root }).result.installed.writing.exclude_apps, true);
+
+    // Available list now shows packInstalled: true; asset serve stays 404.
+    const afterSkillsOnly = await (await call(httpFx.instance.url, { path: '/api/pack-apps' })).json();
+    assert.deepEqual(afterSkillsOnly.items, []);
+    assert.equal(afterSkillsOnly.available.length, 1);
+    assert.equal(afterSkillsOnly.available[0].packInstalled, true);
+    assert.equal((await call(httpFx.instance.url, { path: '/pack-app/writing/prose-polisher/index.html' })).status, 404);
+
+    // 4. Plain refresh preserves exclude_apps: true and never projects the app.
+    const prevRefresh = await (await action({ op: 'preview', operation: 'refresh', name: 'writing' })).json();
+    assert.ok(prevRefresh.token);
+    assert.equal(prevRefresh.preview.files.some((/** @type {string} */ f) => f.startsWith('.github/apps/')), false);
+    const appliedRefresh = await (await action({ op: 'apply', token: prevRefresh.token })).json();
+    assert.equal(appliedRefresh.ok, true, JSON.stringify(appliedRefresh));
+    assert.equal(fs.existsSync(path.join(fixture.root, '.github', 'apps')), false);
+    assert.equal(cmdStatus({ root: fixture.root }).result.installed.writing.exclude_apps, true);
+
+    // 5. Customize installed writing skill, then run explicit add-app: customized skill stays byte-for-byte untouched!
+    const skillAbs = path.join(fixture.root, '.github', 'skills', 'dude-pack-writing-style', 'SKILL.md');
+    const customSkillBytes = '---\nname: dude-pack-writing-style\ndescription: "Custom local wording"\n---\n# Custom Writing Style\n';
+    fs.writeFileSync(skillAbs, customSkillBytes);
+
+    const prevAddApp = await (await action({ op: 'preview', operation: 'add-app', name: 'writing' })).json();
+    assert.ok(prevAddApp.token);
+    assert.deepEqual(prevAddApp.preview.files, ['.github/apps/dude-pack-writing-prose-polisher']);
+    const appliedAddApp = await (await action({ op: 'apply', token: prevAddApp.token })).json();
+    assert.equal(appliedAddApp.ok, true, JSON.stringify(appliedAddApp));
+    assert.equal(fs.readFileSync(skillAbs, 'utf8'), customSkillBytes, 'add-app must leave customized skill untouched');
+    assert.equal('exclude_apps' in cmdStatus({ root: fixture.root }).result.installed.writing, false);
+
+    // GET /api/pack-apps now serves Prose Polisher as installed and accepts mode invocations.
+    const afterAddApp = await (await call(httpFx.instance.url, { path: '/api/pack-apps' })).json();
+    assert.equal(afterAddApp.coverage.state, 'current');
+    assert.equal(afterAddApp.items.length, 1);
+    assert.deepEqual(afterAddApp.available, []);
+    const installedApp = afterAddApp.items[0];
+    assert.equal((await call(httpFx.instance.url, { path: installedApp.framePath })).status, 200);
+    const invokeInstalled = await httpFx.post(
+      {
+        pack: 'writing',
+        appId: 'prose-polisher',
+        appRevision: installedApp.revision,
+        mode: 'plain',
+        route: { kind: 'skill', name: 'dude-pack-writing-style' },
+        files: [{ name: 'draft.md', mimeType: 'text/markdown', content: '# Hello\n' }],
+      },
+      '/api/pack-apps/invoke',
+    );
+    assert.equal(invokeInstalled.status, 202);
+    assert.equal((await invokeInstalled.json()).status, 'sent');
+
+    // 6. Explicit remove-app deletes ONLY .github/apps/dude-pack-writing-prose-polisher, sets exclude_apps: true,
+    // leaves customized skill byte-for-byte untouched, and returns Prose Polisher to `available` (404 on serve/invoke).
+    const prevRemoveApp = await (await action({ op: 'preview', operation: 'remove-app', name: 'writing' })).json();
+    assert.ok(prevRemoveApp.token);
+    assert.deepEqual(prevRemoveApp.preview.files, ['.github/apps/dude-pack-writing-prose-polisher']);
+    const appliedRemoveApp = await (await action({ op: 'apply', token: prevRemoveApp.token })).json();
+    assert.equal(appliedRemoveApp.ok, true, JSON.stringify(appliedRemoveApp));
+    assert.equal(fs.readFileSync(skillAbs, 'utf8'), customSkillBytes, 'remove-app must leave customized skill untouched');
+    assert.equal(fs.existsSync(path.join(fixture.root, '.github', 'apps', 'dude-pack-writing-prose-polisher')), false);
+    assert.equal(cmdStatus({ root: fixture.root }).result.installed.writing.exclude_apps, true);
+
+    const afterRemoveApp = await (await call(httpFx.instance.url, { path: '/api/pack-apps' })).json();
+    assert.deepEqual(afterRemoveApp.items, []);
+    assert.equal(afterRemoveApp.available.length, 1);
+    assert.equal(afterRemoveApp.available[0].packInstalled, true);
+    assert.equal((await call(httpFx.instance.url, { path: installedApp.framePath })).status, 404);
+  } finally {
+    await httpFx.close();
+    fixture.cleanup();
   }
 });
 

@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "prose-polisher",
+  "pack": "writing",
+  "name": "Prose Polisher",
+  "category": "Writing",
+  "icon": "pen",
+  "description": "Drop Markdown or text files to tighten prose and remove AI writing tells.",
+  "keywords": [
+    "writing",
+    "edit",
+    "markdown",
+    "tropes",
+    "rewrite",
+    "polish",
+    "plain-language"
+  ],
+  "accepts": "Drag & drop .md, .markdown, or .txt files",
+  "entry": "index.html",
+  "routes": [
+    {
+      "kind": "skill",
+      "name": "dude-pack-writing-style"
+    },
+    {
+      "kind": "skill",
+      "name": "dude-pack-writing-avoid-ai-tropes"
+    }
+  ],
+  "capabilities": {
+    "invokeRoutes": true,
+    "output": [
+      "copy",
+      "diff",
+      "download"
+    ],
+    "fileDrop": {
+      "extensions": [
+        ".md",
+        ".markdown",
+        ".txt"
+      ],
+      "mimeTypes": [
+        "text/markdown",
+        "text/plain"
+      ],
+      "maxBytes": 262144,
+      "maxFiles": 1
+    }
+  },
+  "modes": [
+    {
+      "id": "full",
+      "label": "Full pass (plain language + remove AI tropes)",
+      "description": "Applies dude-pack-writing-style and dude-pack-writing-avoid-ai-tropes together."
+    },
+    {
+      "id": "plain",
+      "label": "Plain language only",
+      "description": "Targets dude-pack-writing-style for active verbs and direct structure."
+    },
+    {
+      "id": "tropes",
+      "label": "Remove AI tropes only",
+      "description": "Targets dude-pack-writing-avoid-ai-tropes to cut contrast formulas and filler."
+    }
+  ]
+}

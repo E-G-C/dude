@@ -21,10 +21,12 @@
  *           .github/skills/dude-pack-<pack>-<slug>/**
  *           .github/instructions/dude-pack-<pack>-<slug>.instructions.md
  *           .github/prompts/dude-pack-<pack>-<slug>.prompt.md
+ *           .github/apps/dude-pack-<pack>-<slug>/**
  *
  *   local   project-owned customizations; never touched by upgrade
  *           .github/agents/dude-local-<slug>.agent.md
  *           .github/skills/dude-local-<slug>/**
+ *           .github/apps/dude-local-<slug>/**
  *
  *   project anything else under the repo (incl. the `project` skill, project
  *           instruction files, docs, product source); never touched by upgrade
@@ -91,6 +93,10 @@ export function classifyPath(relPath) {
     return classifyName(skill[1]);
   }
 
+  // Mini-apps are directories under .github/apps/ (classify by the directory).
+  const app = /^\.github\/apps\/([^/]+)(?:\/.*)?$/.exec(p);
+  if (app) return classifyName(app[1]);
+
   return TIER.PROJECT;
 }
 
@@ -155,6 +161,8 @@ export function belongsToPack(relPath, packName) {
   if (instruction) return instruction[1].startsWith(prefix);
   const prompt = /^\.github\/prompts\/([^/]+)\.prompt\.md$/.exec(p);
   if (prompt) return prompt[1].startsWith(prefix);
+  const app = /^\.github\/apps\/([^/]+)(?:\/.*)?$/.exec(p);
+  if (app) return app[1].startsWith(prefix);
   return false;
 }
 

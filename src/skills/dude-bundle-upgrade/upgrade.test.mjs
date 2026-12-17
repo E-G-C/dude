@@ -3625,3 +3625,186 @@ test('development base release records accept only one exact stable payload', ()
     /exactly source_repo and base_release/,
   );
 });
+
+test('103 T002 core upgrade preserves installed pack mini-apps and --all refreshes them cleanly', async () => {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-up-apps-'));
+  ownedRoots.push(sandbox);
+  const upstream = path.join(sandbox, 'up');
+  const source = pathToFileURL(upstream).href;
+
+  /**
+   * Write a fixture `studio` pack with a skill and configurable mini-apps.
+   * @param {string} targetRoot
+   * @param {string} version
+   * @param {Array<{ id: string, title: string }>} apps
+   */
+  const writeStudioPack = (targetRoot, version, apps) => {
+    const dir = `${DEFAULT_PACKS_PATH}/studio`;
+    fs.rmSync(path.join(targetRoot, ...dir.split('/')), { recursive: true, force: true });
+    const appNames = apps.map((app) => `dude-pack-studio-${app.id}`).sort();
+    write(
+      targetRoot,
+      `${dir}/pack.md`,
+      [
+        '---',
+        'name: studio',
+        'description: "Fixture studio pack with mini-apps."',
+        'provides:',
+        '  apps:',
+        ...appNames.map((name) => `    - ${name}`),
+        '---',
+        '',
+        `# studio (${version})`,
+        '',
+      ].join('\n'),
+    );
+    write(
+      targetRoot,
+      `${dir}/skills/dude-pack-studio-style/SKILL.md`,
+      `---\nname: "dude-pack-studio-style"\ndescription: "Use when checking studio style."\n---\n\n# Style (${version})\n`,
+    );
+    for (const app of apps) {
+      const appDir = `${dir}/apps/dude-pack-studio-${app.id}`;
+      write(
+        targetRoot,
+        `${appDir}/app.json`,
+        `${JSON.stringify({
+          schemaVersion: 1,
+          id: app.id,
+          pack: 'studio',
+          name: app.title,
+          category: 'Writing',
+          icon: 'pen',
+          description: `${app.title} (${version}).`,
+          keywords: ['studio', app.id],
+          accepts: '.md, .txt',
+          entry: 'index.html',
+          routes: [
+            { kind: 'skill', name: 'dude-pack-studio-style' },
+            { kind: 'agent', name: 'dude' },
+          ],
+          capabilities: {
+            invokeRoutes: true,
+            output: ['copy', 'diff'],
+            fileDrop: {
+              extensions: ['.md', '.txt'],
+              mimeTypes: ['text/markdown', 'text/plain'],
+            },
+          },
+        }, null, 2)}\n`,
+      );
+      write(targetRoot, `${appDir}/index.html`, `<!doctype html><title>${app.title} ${version}</title>\n`);
+    }
+  };
+
+  // Build v8.0.0 upstream with older core marker + studio v8 (polisher + legacy).
+  buildRelease({ repoRoot: REPO_ROOT, outDir: upstream, ref: '' });
+  const targetDude = read(upstream, '.github/agents/dude.agent.md');
+  write(upstream, '.github/agents/dude.agent.md', Buffer.concat([targetDude, Buffer.from('\n<!-- v8 fixture -->\n')]));
+  writeStudioPack(upstream, 'v8', [
+    { id: 'polisher', title: 'Prose Polisher' },
+    { id: 'legacy', title: 'Legacy Tool' },
+  ]);
+  initRepository(upstream);
+  const v8 = commitAll(upstream, 'release v8');
+  git(upstream, 'tag', 'v8.0.0');
+
+  // Build consumer template on v8.0.0 with studio installed + a local app.
+  const template = path.join(sandbox, 'template');
+  fs.cpSync(upstream, template, {
+    recursive: true,
+    filter: (from) => !['.git', DEFAULT_PACKS_PATH].includes(path.relative(upstream, from).split(path.sep)[0]),
+  });
+  writeManifest(template, source, 'latest', 'v8.0.0');
+  write(template, LOG, '# Upgrade Log\n');
+  write(template, '.github/apps/dude-local-mine/index.html', '<!doctype html><title>Local</title>\n');
+  const added = await cmdAdd({ root: template, name: 'studio', source, ref: 'v8.0.0', force: false });
+  assert.equal(added.ok, true, added.error);
+  initRepository(template);
+  commitAll(template, 'consumer on v8.0.0');
+  const initialLint = spawnSync(process.execPath, [path.join(template, ...LINT.split('/')), template], { encoding: 'utf8' });
+  assert.equal(initialLint.status, 0, initialLint.stdout);
+
+  // Publish v9.0.0 with updated core + studio v9 (polisher updated, legacy removed, checker added).
+  write(upstream, '.github/agents/dude.agent.md', targetDude);
+  writeStudioPack(upstream, 'v9', [
+    { id: 'polisher', title: 'Prose Polisher' },
+    { id: 'checker', title: 'Style Checker' },
+  ]);
+  const v9 = commitAll(upstream, 'release v9');
+  git(upstream, 'tag', '-a', 'v9.0.0', '-m', 'Release v9.0.0');
+  assert.notEqual(v8, v9);
+
+  const cloneConsumer = (/** @type {string} */ label) => {
+    const dir = path.join(sandbox, label);
+    const root = path.join(dir, 'workspace');
+    const tmp = path.join(dir, 'tmp');
+    fs.mkdirSync(tmp, { recursive: true });
+    fs.cpSync(template, root, { recursive: true });
+    return { root, tmp };
+  };
+
+  // 1. Core-only upgrade preserves installed pack mini-apps byte-for-byte.
+  const coreOnly = cloneConsumer('core-only');
+  const polisherRel = '.github/apps/dude-pack-studio-polisher/index.html';
+  const legacyRel = '.github/apps/dude-pack-studio-legacy/index.html';
+  const localRel = '.github/apps/dude-local-mine/index.html';
+  const polisherBefore = read(coreOnly.root, polisherRel);
+  const legacyBefore = read(coreOnly.root, legacyRel);
+  const localBefore = read(coreOnly.root, localRel);
+
+  const corePlan = upgradeJson(coreOnly, 'plan');
+  assert.equal(corePlan.code, 10, corePlan.stderr);
+  assert.deepEqual(corePlan.json.packs.not_selected, ['studio']);
+  assert.equal(
+    corePlan.json.changes.some((/** @type {{ path: string }} */ c) => c.path.startsWith('.github/apps/')),
+    false,
+    'core-only plan must not touch .github/apps/',
+  );
+  const coreApplied = upgradeJson(coreOnly, 'apply', '--plan', corePlan.json.id, '--confirm', 'confirm-upgrade');
+  assert.equal(coreApplied.code, 0, JSON.stringify(coreApplied.json));
+  assert.equal(coreApplied.json.outcome, 'applied');
+  assert.deepEqual(read(coreOnly.root, polisherRel), polisherBefore);
+  assert.deepEqual(read(coreOnly.root, legacyRel), legacyBefore);
+  assert.deepEqual(read(coreOnly.root, localRel), localBefore);
+  const coreLint = spawnSync(process.execPath, [path.join(coreOnly.root, ...LINT.split('/')), coreOnly.root], { encoding: 'utf8' });
+  assert.equal(coreLint.status, 0, coreLint.stdout);
+
+  // 2. Full upgrade (--all) refreshes installed pack mini-apps (replace, add, remove) cleanly.
+  const withAll = cloneConsumer('with-all');
+  const allPlan = upgradeJson(withAll, 'plan', '--all');
+  assert.equal(allPlan.code, 10, allPlan.stderr);
+  assert.deepEqual(allPlan.json.packs.affected, ['studio']);
+  const appChanges = allPlan.json.changes
+    .filter((/** @type {{ path: string }} */ c) => c.path.startsWith('.github/apps/'))
+    .map((/** @type {{ path: string, op: string }} */ c) => `${c.op}:${c.path}`);
+  assert.deepEqual(appChanges, [
+    'add:.github/apps/dude-pack-studio-checker/app.json',
+    'add:.github/apps/dude-pack-studio-checker/index.html',
+    'remove:.github/apps/dude-pack-studio-legacy/app.json',
+    'remove:.github/apps/dude-pack-studio-legacy/index.html',
+    'replace:.github/apps/dude-pack-studio-polisher/app.json',
+    'replace:.github/apps/dude-pack-studio-polisher/index.html',
+  ]);
+
+  const allApplied = upgradeJson(withAll, 'apply', '--plan', allPlan.json.id, '--confirm', 'confirm-upgrade');
+  assert.equal(allApplied.code, 0, JSON.stringify(allApplied.json));
+  assert.equal(allApplied.json.outcome, 'applied');
+  assert.equal(
+    read(withAll.root, polisherRel).toString('utf8'),
+    '<!doctype html><title>Prose Polisher v9</title>\n',
+  );
+  assert.equal(
+    read(withAll.root, '.github/apps/dude-pack-studio-checker/index.html').toString('utf8'),
+    '<!doctype html><title>Style Checker v9</title>\n',
+  );
+  assert.equal(exists(withAll.root, '.github/apps/dude-pack-studio-legacy'), false);
+  assert.deepEqual(read(withAll.root, localRel), localBefore, 'local app stays untouched');
+  assert.deepEqual(readProfile(withAll.root).installed.studio.files, [
+    '.github/apps/dude-pack-studio-checker',
+    '.github/apps/dude-pack-studio-polisher',
+    '.github/skills/dude-pack-studio-style',
+  ]);
+  const allLint = spawnSync(process.execPath, [path.join(withAll.root, ...LINT.split('/')), withAll.root], { encoding: 'utf8' });
+  assert.equal(allLint.status, 0, allLint.stdout);
+});

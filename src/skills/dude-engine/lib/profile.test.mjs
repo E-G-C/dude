@@ -13,6 +13,7 @@ import {
   parseProfilePayload,
   resolveProfileArtifact,
   serializeProfileDocument,
+  validateCanonicalArtifactPath,
   validateProfile,
 } from './profile.mjs';
 
@@ -475,4 +476,139 @@ test('096 T013 a marked source keeps the installed entry shape and its file owne
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('103 T001 canonical profiles accept .github/apps/dude-pack-<pack>-<slug> while predecessor validation stays unchanged', () => {
+  const APP = '.github/apps/dude-pack-demo-prose-polisher';
+  const profile = {
+    installed: {
+      demo: {
+        files: [AGENT, APP, SKILL],
+        source: { type: 'local', location: '/catalog/packs' },
+      },
+    },
+  };
+
+  // Rootless canonical validation & round-trip serialization accept apps.
+  validateCanonicalArtifactPath(APP, 'demo');
+  const serialized = serializeProfileDocument(profile);
+  const parsed = parseProfileDocument(serialized);
+  assert.deepEqual(parsed, profile);
+
+  // Rootless canonical validation refuses foreign, nested, traversal, and empty-slug app paths.
+  for (const bad of [
+    '.github/apps/dude-pack-other-app',
+    '.github/apps/dude-pack-demo-',
+    '.github/apps/dude-pack-demo-app/index.html',
+    '.github/apps/../dude-pack-demo-app',
+    '.github/apps/custom',
+  ]) {
+    assert.throws(() => validateCanonicalArtifactPath(bad, 'demo'), /unsafe|outside|owned/);
+  }
+
+  // resolveProfileArtifact accepts regular/missing app dirs and refuses symlinked app dirs.
+  const root = makeRoot();
+  try {
+    assert.equal(
+      resolveProfileArtifact(root, APP, 'demo'),
+      path.join(root, '.github', 'apps', 'dude-pack-demo-prose-polisher'),
+    );
+    const parsedWithRoot = parseProfileDocument(serialized, { root });
+    assert.deepEqual(parsedWithRoot, profile);
+
+    fs.mkdirSync(path.join(root, '.github', 'apps'), { recursive: true });
+    fs.symlinkSync(
+      path.join(root, 'outside'),
+      path.join(root, '.github', 'apps', 'dude-pack-demo-prose-polisher'),
+    );
+    assert.throws(() => resolveProfileArtifact(root, APP, 'demo'), /symbolic link/);
+    assert.throws(() => parseProfileDocument(serialized, { root }), /symbolic link/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+
+  // Legacy predecessor profiles still refuse `apps` because PREDECESSOR_KINDS is unchanged.
+  const predecessorWithApp = {
+    enabled_packs: ['demo'],
+    installed: {
+      demo: predecessorEntry('demo', { type: 'library', location: '/catalog/packs', ref: '' }, [AGENT, APP]),
+    },
+  };
+  assert.throws(
+    () => parseProfileDocument(document(predecessorWithApp)),
+    /malformed predecessor artifact/,
+  );
+});
+
+test('104 T001 canonical exclude_apps round-trips only when literal true and refuses contradictory app paths', () => {
+  const APP = '.github/apps/dude-pack-demo-prose-polisher';
+  const baseProfile = {
+    installed: {
+      demo: {
+        files: [AGENT, SKILL],
+        source: { type: 'local', location: '/catalog/packs' },
+      },
+    },
+  };
+  const excludedProfile = {
+    installed: {
+      demo: {
+        files: [AGENT, SKILL],
+        source: { type: 'local', location: '/catalog/packs' },
+        exclude_apps: /** @type {const} */ (true),
+      },
+    },
+  };
+
+  // Omitted exclude_apps keeps serialized profile byte-identical without mentioning exclude_apps.
+  const baseSerialized = serializeProfileDocument(baseProfile);
+  assert.doesNotMatch(baseSerialized, /exclude_apps/);
+  assert.deepEqual(parseProfileDocument(baseSerialized), baseProfile);
+
+  // Literal true exclude_apps round-trips canonically.
+  const excludedSerialized = serializeProfileDocument(excludedProfile);
+  assert.match(excludedSerialized, /"exclude_apps": true/);
+  assert.deepEqual(parseProfileDocument(excludedSerialized), excludedProfile);
+
+  // Non-true values for exclude_apps are rejected on both parse and serialize.
+  for (const bad of [false, 'true', 1, 0, null, {}, [], undefined]) {
+    const candidate = {
+      installed: {
+        demo: {
+          files: [AGENT, SKILL],
+          source: { type: 'local', location: '/catalog/packs' },
+          exclude_apps: bad,
+        },
+      },
+    };
+    assert.throws(
+      () => validateProfile(candidate),
+      /exclude_apps must be true, or absent when pack apps are included/,
+      `validateProfile(${JSON.stringify(bad)})`,
+    );
+    assert.throws(
+      () => serializeProfileDocument(/** @type {any} */ (candidate)),
+      /exclude_apps must be true, or absent when pack apps are included/,
+      `serializeProfileDocument(${JSON.stringify(bad)})`,
+    );
+  }
+
+  // Contradictory entry setting exclude_apps: true while recording .github/apps/* is refused.
+  const contradictory = {
+    installed: {
+      demo: {
+        files: [AGENT, APP, SKILL],
+        source: { type: 'local', location: '/catalog/packs' },
+        exclude_apps: /** @type {const} */ (true),
+      },
+    },
+  };
+  assert.throws(
+    () => validateProfile(contradictory),
+    /cannot set exclude_apps while recording \.github\/apps\/ files/,
+  );
+  assert.throws(
+    () => serializeProfileDocument(contradictory),
+    /cannot set exclude_apps while recording \.github\/apps\/ files/,
+  );
 });

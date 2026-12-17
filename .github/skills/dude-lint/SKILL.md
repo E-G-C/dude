@@ -114,6 +114,7 @@ node --test .github/skills/dude-engine/lib/ownership.test.mjs
    - Ownership is derived from the namespace convention by the shared classifier in `dude-engine`. Three reserved tiers are never warned: **core** (`dude.agent.md`, `dude-<slug>.agent.md`, `dude-<slug>/` skills), **pack** (`dude-pack-<pack>-<slug>`), and **local** (`dude-local-<slug>`).
    - Warn when an agent file under `.github/agents/` falls outside all three tiers (an unreserved, project-owned agent). The recommendation is to rename to `.github/agents/dude-local-<slug>.agent.md`.
    - Warn when a top-level skill directory under `.github/skills/` falls outside all three tiers and is not the reserved `.github/skills/project/` skill. The recommendation is to rename to `.github/skills/dude-local-<slug>/`.
+   - Warn when a direct entry under `.github/apps/` falls outside all three tiers (an unreserved, project-owned app). The recommendation is to rename to `.github/apps/dude-local-<slug>/`.
    - Exempt `.github/skills/project/`, which is the reserved project knowledge skill.
 
 8. **Roster orphans**
@@ -139,6 +140,11 @@ node --test .github/skills/dude-engine/lib/ownership.test.mjs
      source class belongs in canonical source, never in its Copilot output.
     - Do not compare an installed profile's `model:` literal with configuration:
      the host may rewrite that one value.
+
+12. **Pack mini-apps** (`.github/apps/`)
+    - Checked when `.github/apps/` exists; a symlinked or non-directory `.github/apps` root fails.
+    - For every pack-tier directory `.github/apps/dude-pack-<pack>-<app-id>/`, resolve its owning `<pack>` from `.dude/metadata/profile.md` when recorded, or from `app.json` `pack` verified against the `dude-pack-<pack>-` prefix.
+    - Fail on a symlinked or non-directory pack app entry, invalid or oversized `app.json`, namespace or id mismatch, symlinks or disallowed files inside the app directory, missing declared `entry`, foreign-pack or local routes, or any declared route whose installed `.github/skills/<name>/SKILL.md` or `.github/agents/<name>.agent.md` target is missing or unsafe.
 
 ## Output
 

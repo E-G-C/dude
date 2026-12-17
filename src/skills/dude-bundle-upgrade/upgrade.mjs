@@ -101,7 +101,7 @@ const COMPOSE_CLI = fileURLToPath(new URL('../dude-compose/compose.mjs', import.
 const LINT_DEADLINE_MS = 120_000;
 const LINT_OUTPUT_BYTES = 16 * MIB;
 const LOCAL_GIT_DEADLINE_MS = 30_000;
-const PACK_LOCATIONS = Object.freeze(['.github/agents', '.github/skills', '.github/instructions', '.github/prompts']);
+const PACK_LOCATIONS = Object.freeze(['.github/agents', '.github/skills', '.github/instructions', '.github/prompts', '.github/apps']);
 const MANIFEST = WORKSPACE_PATHS.BUNDLE_MANIFEST;
 // Every manifest field; `packs_path`, the project's catalog folder, is optional.
 const MANIFEST_FIELDS = Object.freeze(['source_repo', 'source_ref', 'installed_ref', PACKS_PATH_FIELD]);

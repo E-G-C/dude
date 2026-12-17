@@ -15,8 +15,9 @@ Installed pack artifacts use the reserved `dude-pack-<name>-*` namespace, which
 the engine treats as a distinct ownership tier and **preserves across
 `@dude upgrade`**. The composer records every install in
 `.dude/metadata/profile.md` so removal is exact. The namespace applies to every
-category: agents, skill directories, `.instructions.md` files, and `.prompt.md`
-files. New packs must use that namespace.
+category: agents, skill directories, `.instructions.md` files, `.prompt.md`
+files, and mini-app directories under `.github/apps/dude-pack-<pack>-<app-id>/`.
+New packs must use that namespace.
 
 A pack `agents/<stem>.agent.md` source is projected, not copied. It installs one
 Copilot profile at `.github/agents/<stem>.agent.md`. The destination stem must
@@ -42,44 +43,60 @@ node .github/skills/dude-compose/compose.mjs list            # catalog (local or
 node .github/skills/dude-compose/compose.mjs list --use-case ui --json  # exact discovery matches
 node .github/skills/dude-compose/compose.mjs status          # installed packs
 node .github/skills/dude-compose/compose.mjs add <name>      # install (local or fetched)
+node .github/skills/dude-compose/compose.mjs add <name> --no-apps  # install non-app artifacts only
 node .github/skills/dude-compose/compose.mjs add <name> --dry-run  # read-only add preview
 node .github/skills/dude-compose/compose.mjs remove <name>   # uninstall
 node .github/skills/dude-compose/compose.mjs remove <name> --dry-run  # read-only remove preview
 node .github/skills/dude-compose/compose.mjs refresh <name>  # re-project an installed pack from current source
 node .github/skills/dude-compose/compose.mjs refresh <name> --dry-run  # read-only refresh preview
+node .github/skills/dude-compose/compose.mjs add-app <name>  # install only mini-app(s) for an installed pack
+node .github/skills/dude-compose/compose.mjs add-app <name> --dry-run  # read-only app-only add preview
+node .github/skills/dude-compose/compose.mjs remove-app <name>  # remove only mini-app(s) from an installed pack
+node .github/skills/dude-compose/compose.mjs remove-app <name> --dry-run  # read-only app-only remove preview
 node .github/skills/dude-compose/compose.mjs verify          # temp-install + lint every pack
 ```
 
 Flags: `--root <dir>` (bundle root, default cwd), `--packs-path <path>` (the
-catalog folder for `list`, `add`, `refresh`, and `verify`, relative to a
-repository root, for this invocation only; default the bundle manifest's
+catalog folder for `list`, `add`, `refresh`, `add-app`, and `verify`, relative
+to a repository root, for this invocation only; default the bundle manifest's
 `packs_path`, else `packs`), `--library <dir>` (local catalog directory, in
 place of `<root>/<catalog folder>`), `--source <location>` / `--ref <ref>` (for
-`list`, `add`, and `refresh`: a custom location, a local folder or repository
-URL holding one pack or a folder of packs, read as given; an explicit
-`--source` is exclusive, see Catalog Resolution), `--no-fetch` (never fetch —
-require the pack locally), `--json` (machine output), `--use-case <id>` (exact
-discovery filter for `list` only), `--dry-run` (read-only preview for `add`,
-`remove`, and `refresh`), `--force` (overwrite existing destinations on add).
+`list`, `add`, `refresh`, and `add-app`: a custom location, a local folder or
+repository URL holding one pack or a folder of packs, read as given; an
+explicit `--source` is exclusive, see Catalog Resolution), `--no-fetch` (never
+fetch — require the pack locally), `--no-apps` (for `add` and `add --dry-run`
+only: install non-app artifacts only and record `exclude_apps: true`; refuses
+packs that ship only mini-apps before writing), `--json` (machine output),
+`--use-case <id>` (exact discovery filter for `list` only), `--dry-run`
+(read-only preview for `add`, `remove`, `refresh`, `add-app`, and
+`remove-app`), `--force` (overwrite existing destinations on add).
 Exit codes: `0` ok, `1` usage, `2` operation error.
 
 `add <name> --dry-run` runs the add's own source resolution, staging, namespace,
 and destination checks, then removes its staging and writes nothing. It returns
-`{ items, files, source, conflicts, tools }`: each item it would add as
-`{ kind, name }`, where `kind` is `Agent`, `Skill`, `Prompt`, or `Instructions`;
+`{ items, files, source, conflicts, tools }` (plus `availableApps` and
+`includeApps` when the pack declares mini-apps): each item it would add as
+`{ kind, name }`, where `kind` is `Agent`, `Skill`, `Prompt`, `Instructions`,
+or `App`;
 the files and the source identity the add would record (a remote includes
 `resolved_commit`); the destinations that conflict; and each `requires.tools`
 entry in `pack.md` as `{ name, found }`, found when it is on `PATH` (with
 `PATHEXT` on Windows). The preview reports conflicts and missing tools rather
 than refusing; `add` itself does not check tools. `remove <name> --dry-run`
 returns `{ files }`, the pack's recorded files after the path checks `remove`
-makes, and deletes nothing.
+makes, and deletes nothing. `add-app <name> --dry-run` returns
+`{ items, files, source, conflicts }` for the pack's uninstalled mini-app(s)
+after verifying every declared pack-owned route exists live on disk, and
+`remove-app <name> --dry-run` returns `{ files }` for its recorded
+`.github/apps/` paths.
 
 The command is selected before projection dependencies are loaded. `add` and
 `refresh` (each including `--dry-run`), and `verify` load the model configuration and renderer from the
 installed engine, using the absolute path
 `.github/skills/dude-engine/config/agent-models.json`. `remove`, `list`, and
-`status` do not load that configuration or the renderer.
+`status` do not load that configuration or the renderer. `add-app` and
+`remove-app` (including `--dry-run`) also do not load that configuration or the
+renderer.
 
 ## Discovery metadata
 
@@ -183,13 +200,33 @@ refresh records it as the pack's custom location.
 
 Refresh reports `{ refreshed, replaced, added, removed, files }`; the human line
 summarizes the replaced, added, and removed counts. It never takes `--force` and
-never hand-edits the profile.
+never hand-edits the profile. When an installed pack records
+`exclude_apps: true`, plain `refresh` keeps mini-apps excluded automatically.
+
+## App-Only Transactions (`add-app` / `remove-app`)
+
+Use `add-app <name>` or `remove-app <name>` to install or remove mini-app(s)
+for an already-installed pack without touching or overwriting its skills,
+agents, instructions, or prompts:
+
+- `add-app <name> [--dry-run]`: requires `<name>` to be installed, resolves its
+  recorded custom source or the catalog, validates `provides.apps` and
+  `app.json`, verifies every declared pack-owned route already exists live as a
+  regular non-symlink file, copies only `.github/apps/dude-pack-<name>-*`,
+  preserves `source`, clears `exclude_apps`, and rolls back on failure.
+- `remove-app <name> [--dry-run]`: requires `<name>` to have recorded
+  `.github/apps/dude-pack-<name>-*` path(s) and at least one non-app file
+  (refusing app-only packs before writing), deletes only those app directories,
+  records `exclude_apps: true`, and rolls back on failure.
 
 ## Profile Authority And Customization
 
 The `installed` map is the one pack authority. Its keys are opt-in membership,
-and each entry contains only its sorted exact safe `files` list and source
-identity. A direct local source records `{ type, location }`; it does not claim
+and each entry contains its sorted exact safe `files` list, source identity,
+and optional literal `exclude_apps: true` when mini-apps were excluded on
+install or removed with `remove-app` (omitted when mini-apps are included;
+contradictory records setting `exclude_apps: true` alongside `.github/apps/`
+paths are refused). A direct local source records `{ type, location }`; it does not claim
 a Git commit. A remote source records its configured repository, its requested
 ref (including `latest`), and the concrete commit fetched for that operation,
 never the temporary folder it was read from. A pack added or refreshed with
@@ -321,8 +358,8 @@ then removing it and checking for leftovers. It never fetches, and a missing
 catalog fails rather than passing over zero packs. Use it before publishing a
 pack or in CI. Exit code `2` if any pack lints with a failure or leaves
 artifacts behind. The throwaway copy and the leftover sweep cover every install
-location: `.github/agents`, `.github/skills`, `.github/instructions`, and
-`.github/prompts`.
+location: `.github/agents`, `.github/skills`, `.github/instructions`,
+`.github/prompts`, and `.github/apps`.
 
 Expected sibling-pack **warnings** (not failures) when a pack references another
 pack not installed alongside it: `hugo` -> docsy and `fluent-ui` ->
@@ -347,5 +384,9 @@ web. Warnings are fine; only failures block.
 - Pack names must not be hyphen-prefixes of one another (e.g. `hugo` /
   `hugo-docsy`); the composer rejects such collisions because `remove` matches
   on the `dude-pack-<name>-` prefix.
+- A pack that ships mini-apps under `apps/dude-pack-<pack>-<app-id>/` must
+  declare the matching directory names in `pack.md` `provides.apps` and include
+  a valid `app.json` whose pack-owned routes exist in that pack's `skills/` or
+  `agents/`. `--force` does not overwrite an existing `.github/apps/` target.
 - The `installed` map and each pack's exact safe `files` list are removal
    authority. Do not hand-edit the profile.

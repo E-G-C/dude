@@ -346,6 +346,10 @@ test('isReleaseFile keeps current core files and excludes dropped, pack, local, 
   assert.equal(isReleaseFile('.github/agents-sdk/dude.agent.json'), false);
   assert.equal(isReleaseFile('.github/config/agent-models.json'), false);
   assert.equal(isReleaseFile('.github/agents/dude-pack-beads-workflow.agent.md'), false);
+  assert.equal(isReleaseFile('.github/apps/dude-pack-writing-prose-polisher/app.json'), false);
+  assert.equal(isReleaseFile('.github/apps/dude-pack-writing-prose-polisher/index.html'), false);
+  assert.equal(isReleaseFile('.github/apps/dude-local-tool/index.html'), false);
+  assert.equal(isReleaseFile('.github/apps/custom-tool/index.html'), false);
   assert.equal(isReleaseFile('.github/agents/dude-local-foo.agent.md'), false);
   assert.equal(isReleaseFile('.github/skills/project/SKILL.md'), false);
   assert.equal(isReleaseFile('.dude/metadata/bundle-manifest.md'), false);

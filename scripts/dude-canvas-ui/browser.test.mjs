@@ -3687,7 +3687,7 @@ test('T012 anchoring regression: nested-scroll Open comment clips then recovers 
         )));
         assert.equal(
           productAppSha256,
-          '03d3708fd7f7b123fac9512e1e8062fc8c62590f273219e37b1eda128d689d5d',
+          '23843029e1e2a9b9e7b9845904e0594514311d39c6963ae61b354f4ff5bce215',
           'the exact-source regression executes the current published product UI',
         );
         const exactHarnessOptions = {
@@ -10110,7 +10110,7 @@ test('T010 review regression: live sandbox iframe self-navigation never reaches 
             signal: AbortSignal.timeout(DEADLINE_MS),
           });
           assert.equal(parentResponse.status, 200);
-          assert.equal(parentCsp, `frame-src ${harness.origin}/review-source/`);
+          assert.equal(parentCsp, `frame-src ${harness.origin}/review-source/ ${harness.origin}/pack-app/`);
           assert.equal(childResponse.status, 200);
           assert.match(childCsp, /^sandbox allow-scripts;/);
           assert.doesNotMatch(childCsp, /allow-same-origin/);
@@ -13947,7 +13947,7 @@ test('074 About: Settings then About shows the recorded development install in a
       labels: [...document.querySelectorAll('[id^="dude-tab-"]')].map(node => node.querySelector('.dude-nav-label')?.textContent.trim() || node.textContent.trim()),
     })`);
     assert.equal(rail.selected, 'dude-tab-overview', 'Canvas opens Workbench');
-    assert.deepEqual(rail.labels, ['Workbench', 'Inbox', 'New work', 'Specialists', 'Skills', 'Packs', 'Memory', 'Settings'], '089 rail destinations');
+    assert.deepEqual(rail.labels, ['Workbench', 'Inbox', 'New work', 'Apps', 'Specialists', 'Skills', 'Packs', 'Memory', 'Settings'], '089 + 104 rail destinations');
     assert.equal(canvas.aboutReads().length, 0, 'ordinary views never read About');
 
     // Opening Packs from the rail opens Settings > Packs with the existing initial view.
@@ -27357,7 +27357,7 @@ test('089 Redesign: three-pane GHCapp shell, collapsible rail, <1080px single mo
     // A border Griffel drops computes as 0px none, so these prove each pane edge actually paints.
     assert.deepEqual(docked.railEdge, ['1px', 'solid'], 'docked left rail paints a 1px solid right border');
     assert.deepEqual(docked.paneEdge, ['1px', 'solid'], '#dude-context-pane paints a 1px solid left border');
-    assert.deepEqual(docked.groups.map(g => g.text), ['Work', 'Team & knowledge'], 'rail has collapsible Work and Team & knowledge groups');
+    assert.deepEqual(docked.groups.map(g => g.text), ['Work', 'Apps', 'Team & knowledge'], 'rail has collapsible Work, Apps, and Team & knowledge groups');
     assert.equal(docked.groups.every(g => g.expanded === 'true'), true);
 
     // Toggle rail groups collapsed and expanded.
@@ -35591,6 +35591,2209 @@ test('114 T004: AttachmentEditor and New work image rows multi-theme (9 themes +
     await closeBd();
     fs.rmSync(uploadDir, { recursive: true, force: true });
     fixture.cleanup();
+  }
+});
+
+test('104 T002 Pack Apps launcher: rail, 2-state catalog, topic search, single-click Available install, optional checkbox, Settings card actions, and sandboxed bridge', {
+  timeout: 300_000,
+  concurrency: false,
+}, async context => {
+  if (!t010BrowserReady(context)) return;
+
+  // 1. Zero-apps / zero-catalog empty state.
+  await runAboutCase(context, 't104-empty', { packs: { library: false }, upstream: null }, async canvas => {
+    const { page } = canvas;
+    await navigate(page, null, 1440, 'light', canvas.origin);
+    await until(() => evaluate(page, `document.body.innerText.includes('Connected')`), 'connected empty workspace');
+    const railApps = await evaluate(page, `({
+      groups: [...document.querySelectorAll('nav[aria-label="Canvas"] button[aria-expanded]')].map(b => b.textContent.trim()),
+      appRows: document.querySelectorAll('[data-app-nav]').length,
+      hasTrigger: Boolean(document.querySelector('#dude-tab-apps')),
+    })`);
+    assert.deepEqual(railApps.groups, ['Work', 'Apps', 'Team & knowledge']);
+    assert.equal(railApps.appRows, 0, 'zero child rows when no apps are installed');
+    assert.equal(railApps.hasTrigger, true, 'compact All apps trigger exists');
+
+    await clickRailTab(page, 'apps');
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-apps')?.innerText.includes('No pack apps available')`), 'empty Apps state');
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-apps button')].find(b => b.textContent.trim() === 'Open Packs')`);
+    await until(() => evaluate(page, `document.querySelector('[data-settings-section="packs"]')?.getAttribute('aria-selected') === 'true'`), 'Open Packs CTA opens Settings > Packs');
+    assert.deepEqual(canvas.runtimeErrors, [], 'zero runtime errors in empty state');
+  });
+
+  // 2. Real writing-pack Prose Polisher full T002 smoke journey (using openAboutCanvas directly because the bridge invokes the session).
+  const writingSrc = path.join(ROOT, 'packs', 'writing');
+  const canvas = await openAboutCanvas(context, 't104-writing', {
+    packs: { library: false },
+    upstream: null,
+    prepare: workspace => {
+      t083Engine(workspace);
+      fs.cpSync(writingSrc, path.join(workspace.root, 'packs', 'writing'), { recursive: true });
+    },
+  });
+  try {
+    const { page, workspace } = canvas;
+    await navigate(page, null, 1440, 'light', canvas.origin);
+    await until(() => evaluate(page, `document.body.innerText.includes('Connected')`), 'connected writing workspace');
+    await clickRailTab(page, 'apps');
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-apps')?.innerText.includes('No pack apps installed yet')`), 'default Installed empty with Available count');
+
+    const toolbar = await evaluate(page, `(() => {
+      const panel = document.querySelector('#dude-panel-apps');
+      const statusBtns = [...panel.querySelectorAll('[role="group"][aria-label="Filter by installation status"] button')].map(b => ({
+        text: b.innerText.replace(/\\s+/g, ' ').trim(),
+        pressed: b.getAttribute('aria-pressed'),
+      }));
+      return { statusBtns, hasAll: statusBtns.some(b => /^All\\b/.test(b.text)), chipRows: panel.querySelectorAll('[data-category-chip], [aria-label*="category" i]').length };
+    })()`);
+    assert.deepEqual(toolbar.statusBtns, [
+      { text: 'Installed 0', pressed: 'true' },
+      { text: 'Available 1', pressed: 'false' },
+    ], 'strictly 2-option Installed | Available switch defaulting to Installed');
+    assert.equal(toolbar.hasAll, false, 'zero All option');
+    assert.equal(toolbar.chipRows, 0, 'zero toolbar category/tag filter chips');
+
+    // Switch to Available, verify badge, Topics in inspector, topic search & layered Escape.
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-apps button')].find(b => b.textContent.trim() === 'Show available apps')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-tile="writing/prose-polisher"]'))`), 'Prose Polisher tile in Available');
+    const availState = await evaluate(page, `(() => {
+      const tile = document.querySelector('[data-app-tile="writing/prose-polisher"]');
+      const aside = document.querySelector('#dude-context-pane');
+      return {
+        badge: tile?.querySelector('[data-app-badge]')?.getAttribute('data-app-badge'),
+        badgeText: tile?.querySelector('[data-app-badge]')?.textContent?.trim(),
+        inspectorText: aside?.innerText ?? '',
+        actionsState: aside?.querySelector('[data-inspector-actions]')?.getAttribute('data-inspector-actions'),
+      };
+    })()`);
+    assert.equal(availState.badge, 'available');
+    assert.equal(availState.badgeText, 'Available');
+    assert.equal(availState.actionsState, 'available-pack-uninstalled');
+    assert.ok(availState.inspectorText.includes('Topics') && availState.inspectorText.includes('tropes'), 'inspector displays searchable Topics');
+    assert.ok(availState.inspectorText.includes('writing (not installed)'), 'inspector shows pack not installed');
+
+    // Regression (Finding 2): View pack on an uninstalled Available app opens Settings > Packs with Available tab AND Available panel synced.
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-context-pane button')].find(b => b.textContent.trim() === 'View pack')`);
+    await until(() => evaluate(page, `document.querySelector('[data-settings-section="packs"]')?.getAttribute('aria-selected') === 'true'
+      && document.querySelector('#dude-panel-settings [data-pack-empty]')?.innerText.includes('Catalog not read yet')`), 'View pack deep-links to synced Available panel');
+    const deepLinkState = await evaluate(page, `({
+      availableSelected: document.querySelector('[data-pack-context="available"]')?.getAttribute('aria-selected'),
+      installedSelected: document.querySelector('[data-pack-context="installed"]')?.getAttribute('aria-selected'),
+      panelText: document.querySelector('#dude-panel-settings')?.innerText ?? '',
+    })`);
+    assert.equal(deepLinkState.availableSelected, 'true', 'Available tab is aria-selected');
+    assert.equal(deepLinkState.installedSelected, 'false', 'Installed tab is not aria-selected');
+    assert.equal(deepLinkState.panelText.includes('No installed packs'), false, 'Available panel never falsely renders Installed empty state');
+    await clickRailTab(page, 'apps');
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-tile="writing/prose-polisher"]'))`), 'returned to Apps Available');
+
+    await evaluate(page, `document.querySelector('[data-apps-search]').focus()`);
+    await page.send('Input.insertText', { text: 'tropes' });
+    await until(() => evaluate(page, `document.querySelector('[data-apps-search]').value === 'tropes'`), 'topic query typed');
+    assert.equal(await evaluate(page, `Boolean(document.querySelector('[data-app-tile="writing/prose-polisher"]'))`), true, 'topic keyword matches tile');
+    await key(page, 'Escape');
+    await until(() => evaluate(page, `document.querySelector('[data-apps-search]').value === ''`), 'layered Escape clears search query');
+
+    // Regression (Finding 4a): Escape clearing non-matching query while focus is on Clear search moves focus to [data-apps-search] (not document.body).
+    await evaluate(page, `document.querySelector('[data-apps-search]').focus()`);
+    await page.send('Input.insertText', { text: 'zzz' });
+    await until(() => evaluate(page, `Boolean([...document.querySelectorAll('#dude-panel-apps button')].find(b => b.textContent.trim() === 'Clear search'))`), 'non-matching query shows Clear search');
+    await evaluate(page, `[...document.querySelectorAll('#dude-panel-apps button')].find(b => b.textContent.trim() === 'Clear search').focus()`);
+    assert.equal(await evaluate(page, `document.activeElement?.textContent?.trim()`), 'Clear search', 'focus moved to Clear search button');
+    await key(page, 'Escape');
+    await until(() => evaluate(page, `document.querySelector('[data-apps-search]')?.value === ''`), 'Escape cleared non-matching query');
+    assert.equal(await evaluate(page, `Boolean(document.activeElement?.hasAttribute('data-apps-search'))`), true, 'focus lands on Apps search input (not document.body)');
+
+    // Regression (Finding 4b): While already on Apps (open === null), Find work picking an uninstalled Available app switches to Available and focuses its tile.
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-apps [role="group"][aria-label="Filter by installation status"] button')][0]`);
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-apps [role="group"][aria-label="Filter by installation status"] button')?.getAttribute('aria-pressed') === 'true'`), 'switched to Installed tab while on Apps');
+    await clickSettingsControl(page, `document.querySelector('header [aria-haspopup="dialog"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[role="combobox"][aria-label*="Find work"]'))`), 'Find work open from Apps');
+    await evaluate(page, `document.querySelector('[role="combobox"][aria-label*="Find work"]').focus()`);
+    await page.send('Input.insertText', { text: 'Prose Polisher' });
+    await until(() => evaluate(page, `document.querySelector('.dude-finder-list')?.innerText.includes('Prose Polisher')`), 'Find work lists uninstalled Available app');
+    await key(page, 'Enter');
+    await until(() => evaluate(page, `document.activeElement?.getAttribute('data-app-tile') === 'writing/prose-polisher'`), 'Find work switches to Available and focuses tile');
+    assert.equal(
+      await evaluate(page, `[...document.querySelectorAll('#dude-panel-apps [role="group"][aria-label="Filter by installation status"] button')][1]?.getAttribute('aria-pressed')`),
+      'true',
+      'Available filter active after Find work pick',
+    );
+
+    // Single-click Available tile -> opens Install writing with optional checkbox; backdrop detail>=2 ignored; Escape returns focus to tile.
+    await clickSettingsControl(page, `document.querySelector('[data-app-tile="writing/prose-polisher"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'`), 'Install writing preview ready');
+    const installPreview = await evaluate(page, `(() => {
+      const dlg = document.querySelector('[data-pack-action-dialog]');
+      const chk = dlg.querySelector('[data-pack-action-include-apps]');
+      const inDl = Boolean(chk?.closest('dl.dude-pack-metadata'));
+      const dts = [...dlg.querySelectorAll('dl.dude-pack-metadata dt')].map(n => n.textContent.trim());
+      return {
+        op: dlg.getAttribute('data-pack-action'),
+        title: dlg.querySelector('h2')?.textContent?.trim(),
+        checked: chk?.getAttribute('aria-checked'),
+        inDl,
+        dts,
+        body: dlg.querySelector('[data-pack-action-body]')?.innerText ?? '',
+      };
+    })()`);
+    assert.equal(installPreview.op, 'install');
+    assert.equal(installPreview.title, 'Install writing');
+    assert.equal(installPreview.checked, 'true');
+    assert.equal(installPreview.inDl, false, 'optional checkbox stays outside dl.dude-pack-metadata');
+    assert.ok(installPreview.body.includes('Include pack mini-app: Prose Polisher'));
+
+    // Backdrop detail >= 2 guard keeps dialog open.
+    await evaluate(page, `(() => {
+      const dlg = document.querySelector('[data-pack-action-dialog]');
+      dlg.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 2, clientY: 2 }));
+      dlg.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2, clientX: 2, clientY: 2 }));
+    })()`);
+    assert.equal(await evaluate(page, `Boolean(document.querySelector('[data-pack-action-dialog]')?.open)`), true, 'backdrop click with detail>=2 never dismisses dialog');
+
+    // Escape closes dialog and returns focus to Available tile.
+    await key(page, 'Escape');
+    await until(() => evaluate(page, `!document.querySelector('[data-pack-action-dialog]')?.open`), 'Escape closes dialog');
+    await until(() => evaluate(page, `document.activeElement?.getAttribute('data-app-tile') === 'writing/prose-polisher'`), 'focus returns to Available tile');
+
+    // Reopen, uncheck optional checkbox -> live re-preview excludes app, focus returns to checkbox, install skills-only!
+    await clickSettingsControl(page, `document.querySelector('[data-app-tile="writing/prose-polisher"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'`), 'Install writing reopened');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-include-apps]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'
+      && document.querySelector('[data-pack-action-include-apps]')?.getAttribute('aria-checked') === 'false'`), 'unchecked re-preview settled');
+    assert.equal(await evaluate(page, `document.activeElement?.hasAttribute('data-pack-action-include-apps')`), true, 'focus stays on checkbox after re-preview');
+    assert.equal(await evaluate(page, `document.querySelector('[data-pack-action-body]').innerText.includes('dude-pack-writing-prose-polisher')`), false, 'app excluded from preview items');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'success'`), 'skills-only install succeeded');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+    await until(() => evaluate(page, `document.querySelector('#dude-context-pane')?.innerText.includes('installed · app not installed')`), 'inspector updated to pack installed · app not installed');
+    assert.equal(fs.existsSync(path.join(workspace.root, '.github', 'apps', 'dude-pack-writing-prose-polisher')), false, 'zero app directory projected');
+
+    // Customize an installed skill file to prove add-app and remove-app never overwrite it!
+    const customSkill = path.join(workspace.root, '.github', 'skills', 'dude-pack-writing-style', 'SKILL.md');
+    const customBytes = `${fs.readFileSync(customSkill, 'utf8')}\n<!-- custom user note -->\n`;
+    fs.writeFileSync(customSkill, customBytes, 'utf8');
+
+    // Single-click Available tile (now packInstalled: true) -> opens explicit non-overwriting Install app (add-app), zero checkbox!
+    await clickSettingsControl(page, `document.querySelector('[data-app-tile="writing/prose-polisher"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'`), 'add-app preview ready');
+    const addAppDlg = await evaluate(page, `(() => {
+      const dlg = document.querySelector('[data-pack-action-dialog]');
+      return {
+        op: dlg.getAttribute('data-pack-action'),
+        title: dlg.querySelector('h2')?.textContent?.trim(),
+        checkboxes: dlg.querySelectorAll('[role="checkbox"], input').length,
+        body: dlg.querySelector('[data-pack-action-body]')?.innerText ?? '',
+      };
+    })()`);
+    assert.equal(addAppDlg.op, 'add-app');
+    assert.equal(addAppDlg.title, 'Install app for writing');
+    assert.equal(addAppDlg.checkboxes, 0, 'zero checkbox on add-app');
+    assert.ok(addAppDlg.body.includes('0 files overwritten'), 'add-app states 0 files overwritten');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'success'`), 'add-app succeeded');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+
+    // Automatically switched to Installed with rail row live and customized skill untouched!
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-nav="writing/prose-polisher"]'))
+      && document.querySelector('[data-app-tile="writing/prose-polisher"]')?.getAttribute('data-app-status') === 'installed'`), 'live switch to Installed and rail updated');
+    assert.equal(fs.readFileSync(customSkill, 'utf8'), customBytes, 'customized writing skill stayed byte-for-byte untouched');
+
+    // Single-click Installed tile stays selection-only; Open app mounts sandboxed iframe and receives real bridge init + invoke.
+    await clickSettingsControl(page, `document.querySelector('[data-app-tile="writing/prose-polisher"]')`);
+    assert.equal(await evaluate(page, `Boolean(document.querySelector('[data-app-frame="writing/prose-polisher"]'))`), false, 'single-click on Installed tile is selection-only');
+
+    // Verify Find work discovers the installed app.
+    await clickSettingsControl(page, `document.querySelector('header [aria-haspopup="dialog"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[role="combobox"][aria-label*="Find work"]'))`), 'Find work open');
+    await evaluate(page, `document.querySelector('[role="combobox"][aria-label*="Find work"]').focus()`);
+    await page.send('Input.insertText', { text: 'Prose Polisher' });
+    await until(() => evaluate(page, `document.querySelector('.dude-finder-list')?.innerText.includes('Prose Polisher')`), 'Find work lists Prose Polisher');
+    await key(page, 'Enter');
+    await until(() => evaluate(page, `(() => {
+      const frame = document.querySelector('[data-app-frame="writing/prose-polisher"]');
+      return Boolean(frame && frame.getAttribute('sandbox') === 'allow-scripts'
+        && frame.getAttribute('src') === '/pack-app/writing/prose-polisher/index.html');
+    })()`), 'sandboxed Prose Polisher iframe mounted via Find work');
+
+    // Verify live bridge init & invoke inside the opaque sandbox="allow-scripts" OOPIF iframe!
+    const appTarget = await until(async () => {
+      const { targetInfos } = await page.send('Target.getTargets');
+      return targetInfos.find(info => info.type === 'iframe' && info.url.includes('/pack-app/writing/prose-polisher/index.html')) ?? null;
+    }, 'sandboxed Prose Polisher iframe target');
+    const { sessionId: appSession } = await page.send('Target.attachToTarget', { targetId: appTarget.targetId, flatten: true });
+    await page.send('Runtime.enable', {}, appSession);
+    const evalFrame = async expr => {
+      const r = await page.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, appSession);
+      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? 'frame eval error');
+      return r.result?.value;
+    };
+    await until(() => evalFrame(`Boolean(document.documentElement.style.getPropertyValue('--dude-bg-surface').trim())`), 'bridge init synced --dude-* tokens into sandboxed iframe');
+    assert.equal(await evalFrame(`document.getElementById('theme-indicator')?.textContent?.trim()`), 'Clearline light');
+    await evalFrame(`document.querySelector('[data-sample="release"]').click()`);
+    await until(() => evalFrame(`document.getElementById('loaded-file-name')?.textContent?.trim() === 'release-notes-draft.md'`), 'sample draft loaded in Prose Polisher');
+    await evalFrame(`document.getElementById('invoke-btn').click()`);
+    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('Sent to Dude')`), 'bridge invoke returned truthful sent receipt');
+    const invokeState = await evalFrame(`document.getElementById('handoff-status')?.innerText ?? ''`);
+    assert.ok(invokeState.includes('false'), 'bridge receipt reports applied: false');
+    assert.equal(canvas.requests.some(r => r.url.endsWith('/pack-app-bridge/bridge.mjs')), true, 'runtime dynamic bridge module fetched');
+    assert.equal(canvas.requests.some(r => r.url.endsWith('/api/pack-apps/invoke')), true, 'bridge brokered POST /api/pack-apps/invoke');
+    assert.equal(canvas.sends.length, 1, 'exactly one coordinator-owned prompt delivered to session');
+    assert.ok(canvas.sends[0].prompt.includes('dude-pack-writing-style') && canvas.sends[0].prompt.includes('dude-pack-writing-avoid-ai-tropes'), 'prompt routes only through verified writing-pack skills');
+
+    // Check Settings > Packs card actions (Open app + Remove app) via View pack.
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-context-pane button')].find(b => b.textContent.trim() === 'View pack')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-pack-open-app="writing/prose-polisher"]'))
+      && Boolean(document.querySelector('[data-pack-operation="remove-app"]'))`), 'Settings > Packs shows Open app and Remove app');
+
+    // Click Open app from Settings > Packs -> returns to open Prose Polisher, then test compact <1080px single aria-modal handoff + app-only removal!
+    await clickSettingsControl(page, `document.querySelector('[data-pack-open-app="writing/prose-polisher"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-frame="writing/prose-polisher"]'))`), 'Open app from Settings > Packs launches app');
+    await navigate(page, null, 768, 'light', canvas.origin);
+    await until(() => evaluate(page, `document.body.innerText.includes('Connected')`), 'reconnected at 768px');
+    await clickSettingsControl(page, `document.querySelector('[aria-label="Open navigation"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-nav="writing/prose-polisher"]'))`), 'rail drawer lists installed app');
+    await clickSettingsControl(page, `document.querySelector('[data-app-nav="writing/prose-polisher"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-frame="writing/prose-polisher"]'))`), 'app opened from compact nav drawer');
+    await clickSettingsControl(page, `document.querySelector('[aria-label="Context pane"]')`);
+    await until(() => evaluate(page, `document.querySelectorAll('[aria-modal="true"]').length === 1`), 'compact right drawer open');
+    await clickSettingsControl(page, `[...document.querySelectorAll('[role="dialog"][aria-label="Context pane"] button')].find(b => b.textContent.trim() === 'Remove app')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'`), 'remove-app preview ready');
+    assert.equal(await evaluate(page, `document.querySelectorAll('[aria-modal="true"]').length`), 1, 'compact right drawer closed before PackActionDialog opened (single aria-modal)');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'success'`), 'remove-app succeeded');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-app-removed="app-only"]')?.innerText.includes('Prose Polisher was removed from the writing pack')`), 'distinct app-only removal notice shown while app was open');
+    assert.equal(fs.readFileSync(customSkill, 'utf8'), customBytes, 'customized writing skill still byte-for-byte untouched after remove-app');
+
+    // Regression (Finding 1): Clicking Install app on [data-app-removed="app-only"] waits for /api/pack-apps refresh, reloads real framePath (NOT about:blank), clears banner, and initializes bridge cleanly.
+    const beforeReinstallTargets = new Set(
+      (await page.send('Target.getTargets')).targetInfos.filter(info => info.type === 'iframe').map(info => info.targetId),
+    );
+    await clickSettingsControl(page, `[...document.querySelectorAll('[data-app-removed="app-only"] button')].find(b => b.textContent.trim() === 'Install app')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'`), 'reinstall add-app preview ready');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'success'`), 'reinstall add-app succeeded');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+    await until(() => evaluate(page, `!document.querySelector('[data-app-removed]')
+      && document.querySelector('[data-app-frame="writing/prose-polisher"]')?.getAttribute('src') === '/pack-app/writing/prose-polisher/index.html'`), 'removal banner cleared and iframe reloaded with real framePath');
+    const reinstalledTarget = await until(async () => {
+      const { targetInfos } = await page.send('Target.getTargets');
+      return targetInfos.find(info => info.type === 'iframe' && !beforeReinstallTargets.has(info.targetId)
+        && info.url.includes('/pack-app/writing/prose-polisher/index.html')) ?? null;
+    }, 'freshly remounted Prose Polisher iframe target (not about:blank)');
+    const { sessionId: reinstalledSession } = await page.send('Target.attachToTarget', { targetId: reinstalledTarget.targetId, flatten: true });
+    await page.send('Runtime.enable', {}, reinstalledSession);
+    const evalReinstalled = async expr => {
+      const r = await page.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, reinstalledSession);
+      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? 'reinstalled frame eval error');
+      return r.result?.value;
+    };
+    assert.ok((await evalReinstalled(`location.href`)).endsWith('/pack-app/writing/prose-polisher/index.html'), 'reinstalled iframe loaded real pack-app document, not about:blank');
+    await until(() => evalReinstalled(`Boolean(document.documentElement.style.getPropertyValue('--dude-bg-surface').trim())`), 'bridge init synced tokens into reinstalled iframe');
+    assert.equal(await evalReinstalled(`document.getElementById('theme-indicator')?.textContent?.trim()`), 'Clearline light');
+    assert.equal(fs.readFileSync(customSkill, 'utf8'), customBytes, 'customized writing skill still untouched after reinstall');
+    assert.deepEqual(canvas.runtimeErrors, [], 'zero runtime errors across full 104 T002 journey');
+  } finally {
+    await canvas.close();
+  }
+
+  // 3. Regression (Finding 3): When all recorded installed apps are invalid (coverage.state === 'unavailable', reason === 'all_apps_invalid'),
+  // withheld invalid diagnostics remain visible and "No pack apps available" is NOT rendered.
+  await runAboutCase(context, 't104-all-invalid', {
+    packs: { library: false },
+    upstream: null,
+    prepare: workspace => {
+      const profilePath = path.join(workspace.root, '.dude', 'metadata', 'profile.md');
+      fs.mkdirSync(path.dirname(profilePath), { recursive: true });
+      fs.writeFileSync(profilePath, '# Install Profile\n\n```json\n'
+        + JSON.stringify({
+          installed: {
+            writing: {
+              files: ['.github/apps/dude-pack-writing-prose-polisher'],
+              source: { type: 'local', location: 'packs' },
+            },
+          },
+        }) + '\n```\n', 'utf8');
+      const appManifest = path.join(workspace.root, '.github', 'apps', 'dude-pack-writing-prose-polisher', 'app.json');
+      fs.mkdirSync(path.dirname(appManifest), { recursive: true });
+      fs.writeFileSync(appManifest, '{not valid json', 'utf8');
+    },
+  }, async canvas => {
+    const { page } = canvas;
+    await navigate(page, null, 1440, 'light', canvas.origin);
+    await until(() => evaluate(page, `document.body.innerText.includes('Connected')`), 'connected all-invalid workspace');
+    const apiSnap = await evaluate(page, `fetch('/api/pack-apps', { cache: 'no-store' }).then(r => r.json())`);
+    assert.equal(apiSnap.coverage?.state, 'unavailable', 'API reports unavailable coverage');
+    assert.equal(apiSnap.coverage?.reason, 'all_apps_invalid', 'API reports all_apps_invalid reason');
+
+    await clickRailTab(page, 'apps');
+    await until(() => evaluate(page, `(() => {
+      const text = document.querySelector('#dude-panel-apps')?.innerText ?? '';
+      return text.includes('Pack apps unavailable') && text.includes('writing/prose-polisher');
+    })()`), 'unavailability banner and withheld invalid diagnostic rendered');
+    const invalidText = await evaluate(page, `document.querySelector('#dude-panel-apps')?.innerText ?? ''`);
+    assert.ok(invalidText.includes('invalid_json'), 'withheld diagnostic reason is shown');
+    assert.equal(invalidText.includes('No pack apps available'), false, 'false empty state is never rendered when pack apps are unavailable');
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-apps button')].find(b => b.textContent.trim() === 'Open Packs')`);
+    await until(() => evaluate(page, `document.querySelector('[data-settings-section="packs"]')?.getAttribute('aria-selected') === 'true'`), 'Open Packs action on unavailability notice navigates to Settings > Packs');
+    assert.deepEqual(canvas.runtimeErrors, [], 'zero runtime errors in all-invalid state');
+  });
+});
+
+test('104 T003 Pack Apps full acceptance: 20+ apps/topics 2D keyboard & responsive, Prose Polisher sandbox lifecycle, 9-theme WCAG AA & forced-colors, plain refresh exclude_apps, and Round 7 parity', {
+  timeout: 300_000,
+  concurrency: false,
+}, async context => {
+  if (!t010BrowserReady(context)) return;
+
+  const savedPref = fs.existsSync(PREFERENCE_FILE) ? fs.readFileSync(PREFERENCE_FILE) : null;
+  const shotDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-104-t003-parity-'));
+  const restoreEnv = () => {
+    fs.rmSync(shotDir, { recursive: true, force: true });
+    if (savedPref === null) fs.rmSync(PREFERENCE_FILE, { recursive: true, force: true });
+    else { fs.mkdirSync(path.dirname(PREFERENCE_FILE), { recursive: true }); fs.writeFileSync(PREFERENCE_FILE, savedPref); }
+  };
+  context.after(restoreEnv);
+
+  const MOCKUP_PATH = path.join(ROOT, '.dude', 'specs', '104-canvas-pack-apps-launcher', 'design', 'pack-apps-launcher.html');
+  const APPROVED_R7_SHA256 = '1caed1b56923e3e6f6ae825f1fe1bc7df3ffb81742af4b41c66a7d56502feb37';
+
+  // Helper to seed 20 disposable single-pack mini-apps spanning diverse topics (12 Installed + 8 Available).
+  const seed20Apps = workspace => {
+    fs.rmSync(path.join(workspace.root, 'packs'), { recursive: true, force: true });
+    fs.rmSync(path.join(workspace.root, '.github', 'apps'), { recursive: true, force: true });
+    const specs = [
+      { pack: 'speech', id: 'studio', name: 'Speech Studio', category: 'Speech', icon: 'code', keywords: ['speech', 'voice', 'transcript', 'dictation'], state: 'installed' },
+      { pack: 'drawing', id: 'canvas', name: 'Drawing Pad', category: 'Drawing', icon: 'palette', keywords: ['drawing', 'sketch', 'vector', 'diagram'], state: 'installed' },
+      { pack: 'writing', id: 'helper', name: 'Writing Desk', category: 'Writing', icon: 'pen', keywords: ['writing', 'prose', 'markdown', 'draft'], state: 'installed' },
+      { pack: 'audio', id: 'cutter', name: 'Audio Cutter', category: 'Audio', icon: 'wrench', keywords: ['audio', 'podcast', 'waveform', 'clip'], state: 'installed' },
+      { pack: 'diagrams', id: 'mapper', name: 'Diagram Mapper', category: 'Diagrams', icon: 'link', keywords: ['diagrams', 'mermaid', 'flowchart', 'architecture'], state: 'installed' },
+      { pack: 'a11y', id: 'checker', name: 'Contrast Checker', category: 'Accessibility', icon: 'eye', keywords: ['accessibility', 'wcag', 'contrast', 'aria'], state: 'installed' },
+      { pack: 'testing', id: 'matrix', name: 'Test Matrix', category: 'Testing', icon: 'tag', keywords: ['testing', 'coverage', 'assertions', 'qa'], state: 'installed' },
+      { pack: 'security', id: 'audit', name: 'Policy Auditor', category: 'Security', icon: 'sparkles', keywords: ['security', 'csp', 'sandbox', 'headers'], state: 'installed' },
+      { pack: 'data', id: 'tidy', name: 'CSV Tidier', category: 'Data', icon: 'file', keywords: ['data', 'csv', 'tables', 'normalize'], state: 'installed' },
+      { pack: 'docs', id: 'index', name: 'Doc Indexer', category: 'Documentation', icon: 'book', keywords: ['docs', 'reference', 'toc', 'markdown'], state: 'installed' },
+      { pack: 'release', id: 'notes', name: 'Release Notes', category: 'Release', icon: 'pack', keywords: ['release', 'changelog', 'semver', 'tag'], state: 'installed' },
+      { pack: 'glossary', id: 'terms', name: 'Term Glossary', category: 'Terminology', icon: 'book', keywords: ['glossary', 'terms', 'acronyms', 'writing'], state: 'installed' },
+      // 8 Available (4 pack-installed with exclude_apps: true, 4 pack-uninstalled)
+      { pack: 'voiceover', id: 'script', name: 'Voiceover Script', category: 'Speech', icon: 'code', keywords: ['speech', 'narration', 'cue', 'audio'], state: 'avail-pack-inst' },
+      { pack: 'sketchbook', id: 'wire', name: 'Wireframe Sketch', category: 'Drawing', icon: 'palette', keywords: ['drawing', 'wireframe', 'layout', 'mockup'], state: 'avail-pack-inst' },
+      { pack: 'copyedit', id: 'lint', name: 'Copy Lint', category: 'Writing', icon: 'pen', keywords: ['writing', 'style', 'grammar', 'tone'], state: 'avail-pack-inst' },
+      { pack: 'soundboard', id: 'mix', name: 'Sound Mixer', category: 'Audio', icon: 'wrench', keywords: ['audio', 'mixing', 'levels', 'sound'], state: 'avail-pack-inst' },
+      { pack: 'translate', id: 'po', name: 'Locale Checker', category: 'Localization', icon: 'tag', keywords: ['i18n', 'translation', 'strings', 'locale'], state: 'avail-uninst' },
+      { pack: 'slides', id: 'deck', name: 'Slide Outline', category: 'Presentations', icon: 'file', keywords: ['slides', 'outline', 'talk', 'deck'], state: 'avail-uninst' },
+      { pack: 'metrics', id: 'budget', name: 'Bundle Budget', category: 'Performance', icon: 'eye', keywords: ['metrics', 'gzip', 'budget', 'perf'], state: 'avail-uninst' },
+      { pack: 'checklists', id: 'gate', name: 'Gate Checklist', category: 'Operations', icon: 'pack', keywords: ['checklist', 'readiness', 'ops', 'release'], state: 'avail-uninst' },
+    ];
+    /** @type {Record<string, any>} */
+    const installedMap = {};
+    for (const item of specs) {
+      const skillName = `dude-pack-${item.pack}-helper`;
+      const appDirName = `dude-pack-${item.pack}-${item.id}`;
+      const manifest = {
+        schemaVersion: 1,
+        id: item.id,
+        pack: item.pack,
+        name: item.name,
+        category: item.category,
+        icon: item.icon,
+        description: `${item.name} disposable single-pack mini-app for ${item.category.toLowerCase()} workflows.`,
+        keywords: item.keywords,
+        accepts: 'Drop plain UTF-8 .md or .txt files',
+        entry: 'index.html',
+        routes: [{ kind: 'skill', name: skillName }],
+        capabilities: {
+          invokeRoutes: true,
+          output: ['copy', 'download'],
+          fileDrop: { extensions: ['.md', '.txt'], mimeTypes: ['text/markdown', 'text/plain'], maxBytes: 262144, maxFiles: 1 },
+        },
+        modes: [{ id: 'default', label: 'Default pass', description: `Runs ${skillName}.` }],
+      };
+      const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${item.name}</title></head><body><main><h1>${item.name}</h1></main></body></html>`;
+      const skillMd = `---\nname: ${skillName}\ndescription: "Disposable skill for ${item.pack}"\n---\n# ${item.name} Skill\n`;
+      const packMd = [
+        '---',
+        `name: ${item.pack}`,
+        `description: ${JSON.stringify(`Disposable ${item.pack} pack`)}`,
+        `use-cases: [${item.pack}]`,
+        'provides:',
+        '  agents: []',
+        '  skills:',
+        `    - ${skillName}`,
+        '  apps:',
+        `    - ${appDirName}`,
+        '---',
+        '',
+        `# ${item.pack}`,
+        '',
+      ].join('\n');
+
+      const packRoot = path.join(workspace.root, 'packs', item.pack);
+      fs.mkdirSync(path.join(packRoot, 'skills', skillName), { recursive: true });
+      fs.mkdirSync(path.join(packRoot, 'apps', appDirName), { recursive: true });
+      fs.writeFileSync(path.join(packRoot, 'pack.md'), packMd, 'utf8');
+      fs.writeFileSync(path.join(packRoot, 'skills', skillName, 'SKILL.md'), skillMd, 'utf8');
+      fs.writeFileSync(path.join(packRoot, 'apps', appDirName, 'app.json'), JSON.stringify(manifest, null, 2), 'utf8');
+      fs.writeFileSync(path.join(packRoot, 'apps', appDirName, 'index.html'), html, 'utf8');
+
+      if (item.state === 'installed' || item.state === 'avail-pack-inst') {
+        const instSkillDir = path.join(workspace.root, '.github', 'skills', skillName);
+        fs.mkdirSync(instSkillDir, { recursive: true });
+        fs.writeFileSync(path.join(instSkillDir, 'SKILL.md'), skillMd, 'utf8');
+        if (item.state === 'installed') {
+          const instAppDir = path.join(workspace.root, '.github', 'apps', appDirName);
+          fs.mkdirSync(instAppDir, { recursive: true });
+          fs.writeFileSync(path.join(instAppDir, 'app.json'), JSON.stringify(manifest, null, 2), 'utf8');
+          fs.writeFileSync(path.join(instAppDir, 'index.html'), html, 'utf8');
+          installedMap[item.pack] = {
+            files: [`.github/apps/${appDirName}`, `.github/skills/${skillName}`].sort(),
+            source: { type: 'local', location: 'packs' },
+          };
+        } else {
+          installedMap[item.pack] = {
+            files: [`.github/skills/${skillName}`],
+            source: { type: 'local', location: 'packs' },
+            exclude_apps: true,
+          };
+        }
+      }
+    }
+    workspace.write('.dude/metadata/profile.md', `# Install Profile\n\n\`\`\`json\n${JSON.stringify({ installed: installedMap }, null, 2)}\n\`\`\`\n`);
+  };
+
+  // =========================================================================
+  // 1. 20+ apps/topics toolbar, live topic search, responsive 5-viewport reflow,
+  //    and true multi-row 2D roving-tabindex navigation (FR-003, FR-004, SC-002, VSC-003).
+  // =========================================================================
+  await runAboutCase(context, 't104-t003-20apps', {
+    packs: { library: false },
+    upstream: null,
+    prepare: workspace => {
+      t083Engine(workspace);
+      seed20Apps(workspace);
+    },
+  }, async canvas => {
+    const { page } = canvas;
+    await navigate(page, null, 1440, 'light', canvas.origin, 900);
+    await until(() => evaluate(page, `document.body.innerText.includes('Connected')`), 'connected 20-app workspace');
+    await clickRailTab(page, 'apps');
+    await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-apps [data-app-tile]').length === 12`), '12 installed tiles rendered');
+
+    const initAudit = await evaluate(page, `(() => {
+      const panel = document.querySelector('#dude-panel-apps');
+      const statusGroups = panel.querySelectorAll('[role="group"]');
+      const statusBtns = [...panel.querySelectorAll('[role="group"][aria-label="Filter by installation status"] button')].map(b => ({
+        text: b.innerText.replace(/\\s+/g, ' ').trim(),
+        pressed: b.getAttribute('aria-pressed'),
+      }));
+      return {
+        railRows: document.querySelectorAll('[data-app-nav]').length,
+        statusGroupCount: statusGroups.length,
+        statusBtns,
+        hasAll: statusBtns.some(b => /^All\\b/.test(b.text)),
+        chipCount: panel.querySelectorAll('[data-category-chip], [aria-label*="category" i], [aria-label*="topic" i]').length,
+      };
+    })()`);
+    assert.equal(initAudit.railRows, 12, 'left rail lists strictly the 12 installed apps (zero available apps)');
+    assert.equal(initAudit.statusGroupCount, 1, 'exactly one toolbar button group (status switch)');
+    assert.deepEqual(initAudit.statusBtns, [
+      { text: 'Installed 12', pressed: 'true' },
+      { text: 'Available 8', pressed: 'false' },
+    ], 'strictly 2 status buttons defaulting to Installed');
+    assert.equal(initAudit.hasAll, false, 'zero All status button');
+    assert.equal(initAudit.chipCount, 0, 'zero toolbar category/tag filter chips with 20 apps/topics');
+
+    // Responsive 5-viewport reflow check with 20+ apps/topics (zero horizontal overflow & >= 24x24px hit targets).
+    const gridViewports = [
+      ['1440x900', 1440, 900, 1],
+      ['768x900', 768, 900, 1],
+      ['420x800', 420, 800, 1],
+      ['360x900', 360, 900, 1],
+      ['200pct-720x450', 720, 450, 2],
+    ];
+    for (const [label, width, height, dpr] of gridViewports) {
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dpr, mobile: false });
+      await settleBrowserWork(page);
+      const geom = await evaluate(page, `(() => {
+        const panel = document.querySelector('#dude-panel-apps');
+        const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+        const smallTargets = [];
+        for (const el of panel.querySelectorAll('button, input:not([type="hidden"])')) {
+          if (!el.getClientRects().length || el.closest('[hidden], [aria-hidden="true"]')) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width < 24 || r.height < 24) {
+            smallTargets.push({ text: el.textContent.trim().slice(0, 32), w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 });
+          }
+        }
+        return { overflow, smallTargets, tiles: panel.querySelectorAll('[data-app-tile]').length };
+      })()`);
+      assert.ok(geom.overflow <= 0, `20-app grid ${label}: zero horizontal overflow (got ${geom.overflow})`);
+      assert.deepEqual(geom.smallTargets, [], `20-app grid ${label}: every interactive control >= 24x24px`);
+      assert.equal(geom.tiles, 12, `20-app grid ${label}: all 12 installed tiles rendered`);
+    }
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await settleBrowserWork(page);
+
+    // Live topic search across Installed & Available matching speech, drawing, writing, audio cleanly.
+    const checkTopicSearch = async (queryText, expectedInstalledKey, expectedAvailableKey) => {
+      await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-apps [role="group"][aria-label="Filter by installation status"] button')][0]`);
+      await evaluate(page, `(() => { const s = document.querySelector('[data-apps-search]'); s.focus(); s.select(); })()`);
+      await key(page, 'Backspace', 'Backspace');
+      await until(() => evaluate(page, `document.querySelector('[data-apps-search]').value === ''`), 'cleared search');
+      await page.send('Input.insertText', { text: queryText });
+      await until(() => evaluate(page, `document.querySelector('[data-apps-search]').value === ${JSON.stringify(queryText)}`), `typed ${queryText}`);
+      const instMatches = await evaluate(page, `[...document.querySelectorAll('#dude-panel-apps [data-app-tile]')].map(n => n.getAttribute('data-app-tile'))`);
+      assert.ok(instMatches.includes(expectedInstalledKey), `Installed topic search '${queryText}' includes ${expectedInstalledKey} (got ${instMatches.join(',')})`);
+      const inspTopics = await evaluate(page, `document.querySelector('#dude-context-pane')?.innerText ?? ''`);
+      assert.ok(inspTopics.includes('Topics'), `AppsInspector displays Topics row for '${queryText}'`);
+
+      await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-apps [role="group"][aria-label="Filter by installation status"] button')][1]`);
+      await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-apps [data-app-tile]').length > 0`), `Available matches for ${queryText}`);
+      const availMatches = await evaluate(page, `[...document.querySelectorAll('#dude-panel-apps [data-app-tile]')].map(n => n.getAttribute('data-app-tile'))`);
+      assert.ok(availMatches.includes(expectedAvailableKey), `Available topic search '${queryText}' includes ${expectedAvailableKey} (got ${availMatches.join(',')})`);
+      await key(page, 'Escape');
+      await until(() => evaluate(page, `document.querySelector('[data-apps-search]').value === ''`), 'Escape cleared topic search');
+    };
+    await checkTopicSearch('speech', 'speech/studio', 'voiceover/script');
+    await checkTopicSearch('drawing', 'drawing/canvas', 'sketchbook/wire');
+    await checkTopicSearch('writing', 'writing/helper', 'copyedit/lint');
+    await checkTopicSearch('audio', 'audio/cutter', 'soundboard/mix');
+
+    // True multi-row 2D roving-tabindex keyboard navigation on Installed (12 tiles) & Available (8 tiles).
+    const verify2DNav = async statusIdx => {
+      await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-apps [role="group"][aria-label="Filter by installation status"] button')][${statusIdx}]`);
+      await settleBrowserWork(page);
+      const gridMeta = await evaluate(page, `(() => {
+        const tiles = [...document.querySelectorAll('#dude-panel-apps [data-app-tile]')];
+        const keys = tiles.map(t => t.getAttribute('data-app-tile'));
+        const names = tiles.map(t => t.querySelector('.font-semibold')?.textContent?.trim() ?? '');
+        const top0 = Math.round(tiles[0].getBoundingClientRect().top);
+        let cols = 0;
+        for (const t of tiles) { if (Math.abs(Math.round(t.getBoundingClientRect().top) - top0) <= 4) cols += 1; else break; }
+        tiles[0].focus();
+        return { keys, names, cols };
+      })()`);
+      assert.ok(gridMeta.cols >= 2 && gridMeta.keys.length > gridMeta.cols,
+        `status ${statusIdx}: multi-row 2D grid has cols=${gridMeta.cols}, tiles=${gridMeta.keys.length}`);
+      const readRoving = () => evaluate(page, `(() => {
+        const tiles = [...document.querySelectorAll('#dude-panel-apps [data-app-tile]')];
+        const tab0 = tiles.filter(t => t.tabIndex === 0).map(t => t.getAttribute('data-app-tile'));
+        const sel = tiles.filter(t => t.getAttribute('aria-selected') === 'true').map(t => t.getAttribute('data-app-tile'));
+        const active = document.activeElement?.getAttribute('data-app-tile') ?? null;
+        const inspHeading = document.querySelector('#dude-context-pane h2')?.textContent?.trim() ?? '';
+        const modalOpen = Boolean(document.querySelector('[data-pack-action-dialog]')?.open);
+        return { tab0, sel, active, inspHeading, modalOpen };
+      })()`);
+
+      const expectAt = async idx => {
+        const k = gridMeta.keys[idx];
+        const state = await readRoving();
+        assert.deepEqual(state.tab0, [k], `tabIndex=0 only on ${k}`);
+        assert.deepEqual(state.sel, [k], `aria-selected=true only on ${k}`);
+        assert.equal(state.active, k, `DOM focus on ${k}`);
+        assert.equal(state.inspHeading, gridMeta.names[idx], `AppsInspector updated to ${gridMeta.names[idx]}`);
+        assert.equal(state.modalOpen, false, `arrow/Home/End navigation never opens a modal on ${k}`);
+      };
+
+      // Focus first tile explicitly with Home first so initial state is index 0.
+      await key(page, 'Home', 'Home');
+      await expectAt(0);
+      await key(page, 'ArrowRight', 'ArrowRight');
+      await expectAt(1);
+      await key(page, 'ArrowDown', 'ArrowDown');
+      await expectAt(Math.min(gridMeta.keys.length - 1, 1 + gridMeta.cols));
+      await key(page, 'ArrowLeft', 'ArrowLeft');
+      await expectAt(Math.min(gridMeta.keys.length - 1, 1 + gridMeta.cols) - 1);
+      await key(page, 'ArrowUp', 'ArrowUp');
+      await expectAt(0);
+      await key(page, 'End', 'End');
+      await expectAt(gridMeta.keys.length - 1);
+      await key(page, 'Home', 'Home');
+      await expectAt(0);
+      return gridMeta;
+    };
+
+    // 2D nav on Installed + Enter / Space launch & Escape close.
+    const instMeta = await verify2DNav(0);
+    await key(page, 'Enter', 'Enter');
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-frame="${instMeta.keys[0]}"]'))`), 'Enter launches focused Installed tile');
+    await key(page, 'Escape', 'Escape');
+    await until(() => evaluate(page, `!document.querySelector('[data-app-frame]')`), 'Escape closes open app back to grid');
+    await evaluate(page, `document.querySelector('[data-app-tile="${instMeta.keys[0]}"]').focus()`);
+    await key(page, ' ', 'Space');
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-frame="${instMeta.keys[0]}"]'))`), 'Space launches focused Installed tile');
+    await key(page, 'Escape', 'Escape');
+    await until(() => evaluate(page, `!document.querySelector('[data-app-frame]')`), 'Escape closes open app after Space launch');
+
+    // 2D nav on Available (zero modals during arrows/Home/End) + Enter/Space open install dialog & Escape returns focus to tile.
+    const availMeta = await verify2DNav(1);
+    await key(page, 'Enter', 'Enter');
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'`), 'Enter opens install dialog on Available tile');
+    assert.equal(await evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action')`), 'install', 'Available tile with pack uninstalled (checklists) opens install');
+    await key(page, 'Escape', 'Escape');
+    await until(() => evaluate(page, `!document.querySelector('[data-pack-action-dialog]')?.open`), 'Escape closes Available install dialog');
+    await until(() => evaluate(page, `document.activeElement?.getAttribute('data-app-tile') === ${JSON.stringify(availMeta.keys[0])}`), 'focus returns to Available tile after Enter -> Escape');
+    await settleBrowserWork(page);
+
+    // Move to last Available tile (voiceover: pack installed with exclude_apps: true) and activate via Space.
+    await key(page, 'End', 'End');
+    await until(() => evaluate(page, `document.activeElement?.getAttribute('data-app-tile') === ${JSON.stringify(availMeta.keys.at(-1))}`), 'End moved focus to last Available tile');
+    await key(page, ' ', 'Space');
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'`), 'Space opens add-app dialog on pack-installed Available tile');
+    assert.equal(await evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action')`), 'add-app', 'Available tile with pack installed (voiceover) opens add-app');
+    await key(page, 'Escape', 'Escape');
+    await until(() => evaluate(page, `!document.querySelector('[data-pack-action-dialog]')?.open`), 'Escape closes Space-opened dialog');
+    await until(() => evaluate(page, `document.activeElement?.getAttribute('data-app-tile') === ${JSON.stringify(availMeta.keys.at(-1))}`), 'focus returns to last Available tile after Space -> Escape');
+
+    // Accidental double-click on Available tile neither double-opens nor dismisses dialog.
+    await evaluate(page, `(() => {
+      const tile = document.querySelector('[data-app-tile="${availMeta.keys[0]}"]');
+      tile.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      tile.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+      tile.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }));
+    })()`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'`), 'double-click on Available tile opens single dialog');
+    assert.equal(await evaluate(page, `document.querySelectorAll('[data-pack-action-dialog][open]').length`), 1, 'exactly one dialog open');
+    await key(page, 'Escape', 'Escape');
+    await until(() => evaluate(page, `!document.querySelector('[data-pack-action-dialog]')?.open`), 'closed dialog after double-click guard check');
+  });
+
+  // =========================================================================
+  // 2. US4 / FR-016..020 / SC-007: Non-app pack zero checkbox, App item label,
+  //    skills-only writing install, plain compose refresh preserving exclude_apps: true,
+  //    and Remove dialog zero-checkbox guard.
+  // =========================================================================
+  const writingSrc = path.join(ROOT, 'packs', 'writing');
+  await runAboutCase(context, 't104-t003-refresh', {
+    packs: { library: false },
+    upstream: null,
+    prepare: workspace => {
+      t083Engine(workspace);
+      fs.rmSync(path.join(workspace.root, 'packs'), { recursive: true, force: true });
+      fs.cpSync(writingSrc, path.join(workspace.root, 'packs', 'writing'), { recursive: true });
+      t083Pack(path.join(workspace.root, 'packs'), 'plainpack');
+      workspace.write('.dude/metadata/profile.md', '# Install Profile\n\n```json\n{"installed":{}}\n```\n');
+    },
+  }, async canvas => {
+    const { page, workspace } = canvas;
+    await navigate(page, null, 1440, 'light', canvas.origin, 900);
+    await until(() => evaluate(page, `document.body.innerText.includes('Connected')`), 'connected US4 refresh workspace');
+
+    await clickRailTab(page, 'settings');
+    await clickSettingsControl(page, `document.querySelector('[data-settings-section="packs"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-pack-context="available"]'))`), 'Settings > Packs loaded');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-context="available"]')`);
+    await clickSettingsControl(page, `document.querySelector('[data-pack-reload]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-pack-row*="plainpack"]')) && Boolean(document.querySelector('[data-pack-row*="writing"]'))`), 'local packs catalog loaded');
+
+    // Non-app pack Install dialog renders ZERO mini-app checkbox.
+    await clickSettingsControl(page, `document.querySelector('[data-pack-row*="plainpack"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-pack-operation="install"]'))`), 'plainpack details opened');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-operation="install"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'`), 'plainpack install preview ready');
+    assert.equal(await evaluate(page, `document.querySelectorAll('[data-pack-action-dialog] [data-pack-action-include-apps], [data-pack-action-dialog] [role="checkbox"]').length`), 0, 'non-app pack Install dialog renders zero mini-app checkbox');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'success'`), 'plainpack installed');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+    await until(() => evaluate(page, `!document.querySelector('[data-pack-action-dialog]')?.open`), 'plainpack dialog closed');
+
+    // Install writing skills-only (first verify App item summary label, then uncheck optional mini-app checkbox).
+    await clickSettingsControl(page, `document.querySelector('[data-pack-row*="writing"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-pack-operation="install"]'))`), 'writing details opened');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-operation="install"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'`), 'writing install preview ready');
+    const writingPreviewText = await evaluate(page, `document.querySelector('[data-pack-action-body]')?.innerText ?? ''`);
+    assert.ok(writingPreviewText.includes('App') && writingPreviewText.includes('dude-pack-writing-prose-polisher'), 'Settings > Packs Install preview labels mini-app artifact as App');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-include-apps]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'
+      && document.querySelector('[data-pack-action-include-apps]')?.getAttribute('aria-checked') === 'false'`), 'writing skills-only re-preview ready');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'success'`), 'writing skills-only installed');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+    await until(() => evaluate(page, `!document.querySelector('[data-pack-action-dialog]')?.open`), 'writing install dialog closed');
+
+    // Switch to Installed tab in Settings > Packs: verify Remove on plainpack has zero checkbox, and plain Refresh on skills-only writing has zero checkbox & preserves exclude_apps: true!
+    await clickSettingsControl(page, `document.querySelector('[data-pack-context="installed"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-pack-row*="writing"]')) && Boolean(document.querySelector('[data-pack-row*="plainpack"]'))`), 'both packs listed in Installed');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-row*="plainpack"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-pack-operation="remove"]'))`), 'plainpack Installed details opened');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-operation="remove"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'`), 'plainpack remove preview ready');
+    assert.equal(await evaluate(page, `document.querySelectorAll('[data-pack-action-dialog] [data-pack-action-include-apps], [data-pack-action-dialog] [role="checkbox"]').length`), 0, 'Remove dialog on non-app pack renders zero checkbox');
+    await key(page, 'Escape', 'Escape');
+    await until(() => evaluate(page, `!document.querySelector('[data-pack-action-dialog]')?.open`), 'plainpack remove dialog closed');
+
+    await clickSettingsControl(page, `document.querySelector('[data-pack-row*="writing"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-pack-operation="refresh"]')) && Boolean(document.querySelector('[data-pack-operation="add-app"]'))`), 'skills-only writing shows Refresh pack and Install app');
+    // Check Remove on writing has zero checkbox.
+    await clickSettingsControl(page, `document.querySelector('[data-pack-operation="remove"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'`), 'writing remove preview ready');
+    assert.equal(await evaluate(page, `document.querySelectorAll('[data-pack-action-dialog] [data-pack-action-include-apps], [data-pack-action-dialog] [role="checkbox"]').length`), 0, 'Remove dialog on app pack renders zero checkbox');
+    await key(page, 'Escape', 'Escape');
+    await until(() => evaluate(page, `!document.querySelector('[data-pack-action-dialog]')?.open`), 'writing remove dialog closed');
+
+    // Run plain Refresh pack on skills-only writing -> zero checkbox + preserves exclude_apps: true!
+    await clickSettingsControl(page, `document.querySelector('[data-pack-operation="refresh"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'`), 'writing refresh preview ready');
+    assert.equal(await evaluate(page, `document.querySelectorAll('[data-pack-action-dialog] [data-pack-action-include-apps], [data-pack-action-dialog] [role="checkbox"]').length`), 0, 'Refresh dialog renders zero mini-app checkbox');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'success'`), 'writing plain refresh succeeded');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+    await until(() => evaluate(page, `!document.querySelector('[data-pack-action-dialog]')?.open`), 'writing refresh dialog closed');
+
+    const profileAfterRefresh = fs.readFileSync(path.join(workspace.root, '.dude', 'metadata', 'profile.md'), 'utf8');
+    assert.ok(profileAfterRefresh.includes('"exclude_apps": true'), 'plain compose refresh preserves canonical exclude_apps: true in profile.md');
+    assert.equal(fs.existsSync(path.join(workspace.root, '.github', 'apps', 'dude-pack-writing-prose-polisher')), false, 'plain refresh does not project excluded mini-app');
+
+    await clickRailTab(page, 'apps');
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-apps')?.innerText.includes('No pack apps installed yet')`), 'Apps still empty on Installed after plain refresh');
+    assert.equal(await evaluate(page, `document.querySelectorAll('[data-app-nav]').length`), 0, 'zero left-rail app rows after plain refresh');
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-apps button')].find(b => b.textContent.trim() === 'Show available apps')`);
+    await until(() => evaluate(page, `document.querySelector('#dude-context-pane')?.innerText.includes('installed · app not installed')`), 'Prose Polisher stays Available (installed · app not installed) after plain refresh');
+  });
+
+  // =========================================================================
+  // 3. Real writing-pack Prose Polisher full interactive sandbox lifecycle,
+  //    9-theme WCAG AA & forced-colors, 5 viewports, file drops/rejections,
+  //    pass modes, session guards, Before/After diff + copy/download,
+  //    stale revision & full-pack removal, and Round 7 Design Close parity.
+  // =========================================================================
+  const canvas = await openAboutCanvas(context, 't104-t003-prose', {
+    packs: { library: false },
+    upstream: null,
+    prepare: workspace => {
+      t083Engine(workspace);
+      fs.rmSync(path.join(workspace.root, 'packs'), { recursive: true, force: true });
+      fs.cpSync(writingSrc, path.join(workspace.root, 'packs', 'writing'), { recursive: true });
+      workspace.write('.dude/metadata/profile.md', '# Install Profile\n\n```json\n{"installed":{}}\n```\n');
+      const addRes = spawnSync(process.execPath, [
+        path.join(ROOT, '.github', 'skills', 'dude-compose', 'compose.mjs'),
+        'add', 'writing', '--root', workspace.root, '--library', path.join(workspace.root, 'packs'), '--no-fetch',
+      ], { encoding: 'utf8', windowsHide: true });
+      assert.equal(addRes.status, 0, addRes.stderr || addRes.stdout);
+    },
+  });
+  /** @type {any} */
+  let shippedParity = null;
+  try {
+    const { page, workspace, provider, session } = canvas;
+    await navigate(page, null, 1440, 'light', canvas.origin, 900);
+    await until(() => evaluate(page, `document.body.innerText.includes('Connected')`), 'connected Prose Polisher workspace');
+    await clickRailTab(page, 'apps');
+    await until(() => evaluate(page, `document.querySelector('[data-app-tile="writing/prose-polisher"]')?.getAttribute('data-app-status') === 'installed'`), 'Prose Polisher tile visible in Installed');
+
+    // Capture shipped Apps Installed screenshot & Round 7 parity snapshot before opening Prose Polisher!
+    await settleAboutAnimations(page);
+    const installedShot = await page.send('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(path.join(shotDir, 'shipped-apps-installed-1440.png'), Buffer.from(installedShot.data, 'base64'));
+    const shippedGridParity = await evaluate(page, `(() => {${T085_KIT}
+      const panel = document.querySelector('#dude-panel-apps');
+      const aside = document.querySelector('#dude-context-pane');
+      const tile = panel.querySelector('[data-app-tile="writing/prose-polisher"]');
+      const badge = tile.querySelector('[data-app-badge]');
+      const ico = tile.querySelector('.dude-app-ico');
+      const root = document.querySelector('[data-dude-canvas-root]');
+      const tCs = getComputedStyle(tile), bCs = getComputedStyle(badge), iCs = getComputedStyle(ico);
+      const rCs = getComputedStyle(root);
+      const statusBtns = [...panel.querySelectorAll('[role="group"][aria-label="Filter by installation status"] button')].map(b => b.innerText.replace(/\\s+/g, ' ').trim().split(' ')[0]);
+      const dts = [...aside.querySelectorAll('dl.dude-kv dt')].map(n => n.textContent.trim());
+      const smallTargets = [...panel.querySelectorAll('button, input'), ...aside.querySelectorAll('button')].filter(el => {
+        if (!el.getClientRects().length) return false;
+        const r = el.getBoundingClientRect();
+        return r.width < 24 || r.height < 24;
+      }).length;
+      const out = {
+        railGroups: [...document.querySelectorAll('nav[aria-label="Canvas"] button[aria-expanded]')].map(b => b.textContent.trim()),
+        railApps: [...document.querySelectorAll('[data-app-nav]')].map(b => b.textContent.trim()),
+        hasAllAppsTrigger: Boolean(document.querySelector('#dude-tab-apps[aria-label*="all apps" i]')),
+        searchPlaceholder: panel.querySelector('[data-apps-search]')?.getAttribute('placeholder'),
+        statusLabels: statusBtns,
+        chipCount: panel.querySelectorAll('[data-category-chip], [aria-label*="category" i]').length,
+        gridRole: panel.querySelector('.dude-app-grid')?.getAttribute('role'),
+        tileRole: tile.getAttribute('role'),
+        tileBorderWidth: tCs.borderTopWidth,
+        tileShadow: tCs.boxShadow,
+        tileBgImg: tCs.backgroundImage,
+        icoSize: [Math.round(ico.getBoundingClientRect().width), Math.round(ico.getBoundingClientRect().height)],
+        icoBorderWidth: iCs.borderTopWidth,
+        badgeText: badge.textContent.trim(),
+        badgeHasSvg: Boolean(badge.querySelector('svg')),
+        badgeBorderStyle: bCs.borderTopStyle,
+        badgeBorderWidth: bCs.borderTopWidth,
+        inspectorKeys: dts,
+        inspectorActions: [...aside.querySelectorAll('[data-inspector-actions] button')].map(b => b.textContent.trim()),
+        surfaceHex: kit.hex(kit.rgba(rCs.getPropertyValue('--dude-bg-surface').trim())),
+        fgHex: kit.hex(kit.rgba(rCs.getPropertyValue('--dude-fg-default').trim())),
+        accentHex: kit.hex(kit.rgba(rCs.getPropertyValue('--dude-accent-emphasis').trim())),
+        smallTargets,
+      };
+      kit.done();
+      return out;
+    })()`);
+
+    // Launch Prose Polisher and attach CDP session to the OOPIF sandbox="allow-scripts" iframe!
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-context-pane button')].find(b => b.textContent.trim() === 'Open app')`);
+    await until(() => evaluate(page, `document.querySelector('[data-app-frame="writing/prose-polisher"]')?.getAttribute('sandbox') === 'allow-scripts'`), 'Prose Polisher sandboxed iframe mounted');
+
+    const attachProseFrame = async excludeIds => {
+      const target = await until(async () => {
+        const { targetInfos } = await page.send('Target.getTargets');
+        return targetInfos.find(info => info.type === 'iframe' && !excludeIds.has(info.targetId)
+          && info.url.includes('/pack-app/writing/prose-polisher/index.html')) ?? null;
+      }, 'OOPIF Prose Polisher iframe target');
+      const { sessionId } = await page.send('Target.attachToTarget', { targetId: target.targetId, flatten: true });
+      await page.send('Runtime.enable', {}, sessionId);
+      await page.send('Network.enable', {}, sessionId);
+      const evalInFrame = async expr => {
+        const r = await page.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, sessionId);
+        if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? 'frame eval error');
+        return r.result?.value;
+      };
+      return { targetId: target.targetId, sessionId, evalInFrame };
+    };
+
+    const frameConsoleErrors = [];
+    const frameForeignRequests = [];
+    page.on('Runtime.consoleAPICalled', event => {
+      if (event.type === 'error') frameConsoleErrors.push(event.args?.map(a => a.value ?? a.description).join(' ') ?? 'console.error');
+    });
+    page.on('Runtime.exceptionThrown', event => {
+      frameConsoleErrors.push(event.exceptionDetails?.exception?.description ?? event.exceptionDetails?.text ?? 'exception');
+    });
+    page.on('Network.requestWillBeSent', event => {
+      const u = event.request?.url ?? '';
+      if (u && !u.startsWith(canvas.origin) && !/^(?:data|about|blob):/.test(u)) frameForeignRequests.push(u);
+    });
+
+    const prose = await attachProseFrame(new Set());
+    const evalFrame = prose.evalInFrame;
+    await until(() => evalFrame(`Boolean(document.documentElement.style.getPropertyValue('--dude-bg-surface').trim())`), 'bridge init synced tokens into Prose Polisher');
+
+    // --- Verify zero .docx claims, .md/.markdown/.txt file drops & .docx/binary/>256KiB rejections preserving loaded draft ---
+    const staticCheck = await evalFrame(`({
+      acceptAttr: document.getElementById('file-input')?.getAttribute('accept'),
+      hasDocxClaim: /\\.docx/i.test(document.body.innerText),
+      originIsNull: window.origin === 'null',
+      resources: performance.getEntriesByType('resource').map(e => e.name),
+    })`);
+    assert.equal(staticCheck.acceptAttr, '.md,.markdown,.txt', 'file input accepts strictly .md, .markdown, .txt');
+    assert.equal(staticCheck.hasDocxClaim, false, 'zero .docx acceptance claim inside Prose Polisher');
+    assert.equal(staticCheck.originIsNull, true, 'Prose Polisher runs inside opaque sandbox origin ("null")');
+    assert.deepEqual(
+      staticCheck.resources.filter(u => !u.startsWith(canvas.origin) && !/^(?:data|about|blob):/.test(u)),
+      [],
+      'zero external resource requests made during OOPIF Prose Polisher load',
+    );
+
+    const dropFile = (name, bytesExpr, mime = 'text/plain') => evalFrame(`(async () => {
+      const dz = document.getElementById('dropzone');
+      const data = ${bytesExpr};
+      const file = new File([data], ${JSON.stringify(name)}, { type: ${JSON.stringify(mime)} });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      const ev = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt });
+      dz.dispatchEvent(ev);
+      await new Promise(r => setTimeout(r, 40));
+      return {
+        loadedName: document.getElementById('loaded-file-name')?.textContent?.trim() ?? '',
+        errorHidden: document.getElementById('file-error')?.hidden ?? true,
+        errorText: document.getElementById('file-error')?.innerText ?? '',
+      };
+    })()`);
+
+    const mdRes = await dropFile('notes.markdown', `'# Markdown draft\\n\\nPlain text line.'`, 'text/markdown');
+    assert.equal(mdRes.loadedName, 'notes.markdown', '.markdown file accepted');
+    assert.equal(mdRes.errorHidden, true);
+
+    const txtRes = await dropFile('memo.txt', `'Team update draft.'`, 'text/plain');
+    assert.equal(txtRes.loadedName, 'memo.txt', '.txt file accepted');
+    assert.equal(txtRes.errorHidden, true);
+
+    const mdShort = await dropFile('draft.md', `'# Short draft\\n\\nSecond line.'`, 'text/markdown');
+    assert.equal(mdShort.loadedName, 'draft.md', '.md file accepted');
+    assert.equal(mdShort.errorHidden, true);
+
+    // Load local sample draft release-notes-draft.md.
+    await evalFrame(`document.querySelector('[data-sample="release"]').click()`);
+    await until(() => evalFrame(`document.getElementById('loaded-file-name')?.textContent?.trim() === 'release-notes-draft.md'`), 'local sample draft loaded');
+
+    // Reject .docx, binary NUL bytes, and >256 KiB while preserving release-notes-draft.md!
+    const docxRej = await dropFile('report.docx', `'PK\\x03\\x04fake'`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    assert.equal(docxRej.errorHidden, false, '.docx rejected with visible alert');
+    assert.ok(docxRej.errorText.includes('Unsupported file type'), '.docx rejection names unsupported file type');
+    assert.equal(docxRej.loadedName, 'release-notes-draft.md', '.docx rejection preserves loaded draft');
+
+    const nulRej = await dropFile('binary.txt', `new Uint8Array([65, 0, 66, 67])`, 'text/plain');
+    assert.equal(nulRej.errorHidden, false, 'binary NUL file rejected with visible alert');
+    assert.ok(nulRej.errorText.includes('NUL or binary control bytes'), 'binary rejection names NUL/binary control bytes');
+    assert.equal(nulRej.loadedName, 'release-notes-draft.md', 'binary NUL rejection preserves loaded draft');
+
+    const bigRej = await dropFile('oversized.md', `'a'.repeat(262145)`, 'text/markdown');
+    assert.equal(bigRej.errorHidden, false, '>256 KiB file rejected with visible alert');
+    assert.ok(bigRej.errorText.includes('256 KiB'), 'oversized rejection names 256 KiB limit');
+    assert.equal(bigRej.loadedName, 'release-notes-draft.md', 'oversized rejection preserves loaded draft');
+
+    // --- Enter focus note + revised text for Before/After diff and verify non-color markers ---
+    const revisedProse = [
+      '# Dude Canvas v0.9',
+      '',
+      'Dude Canvas v0.9 adds structured agent workflows.',
+      'We upgraded Node.js to 24 and set Clearline light as the default theme.',
+    ].join('\n');
+    await evalFrame(`(() => {
+      window.__t003Alive = 'kept-alive';
+      const note = document.getElementById('focus-note');
+      note.value = 'Keep version numbers verbatim.';
+      note.dispatchEvent(new Event('input', { bubbles: true }));
+      const rev = document.getElementById('revised-input');
+      rev.value = ${JSON.stringify(revisedProse)};
+      rev.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await until(() => evalFrame(`!document.getElementById('prose-diff').hidden`), 'Before/After diff rendered');
+    const diffCheck = await evalFrame(`(() => {
+      const markers = [...document.querySelectorAll('#prose-diff .diff-marker')].map(n => n.textContent.trim());
+      const sr = [...document.querySelectorAll('#prose-diff .sr-only')].map(n => n.textContent.trim());
+      return {
+        hasDel: markers.includes('-'),
+        hasAdd: markers.includes('+'),
+        hasEq: markers.includes('='),
+        hasSrDel: sr.some(t => t.includes('Removed')),
+        hasSrAdd: sr.some(t => t.includes('Added')),
+        hasSrEq: sr.some(t => t.includes('Unchanged')),
+        downloadLabel: document.getElementById('download-btn')?.textContent?.trim(),
+      };
+    })()`);
+    assert.deepEqual(diffCheck, {
+      hasDel: true,
+      hasAdd: true,
+      hasEq: true,
+      hasSrDel: true,
+      hasSrAdd: true,
+      hasSrEq: true,
+      downloadLabel: 'Download as release-notes-draft-polished.md',
+    }, 'Before/After diff renders non-color -/+=/sr-only markers and derives non-destructive filename');
+
+    // Capture shipped open Prose Polisher screenshot & parity snapshot (Clearline Light 1440x900).
+    await settleAboutAnimations(page);
+    const proseShot = await page.send('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(path.join(shotDir, 'shipped-prose-polisher-1440.png'), Buffer.from(proseShot.data, 'base64'));
+    const shippedProseParity = await evalFrame(`(() => {
+      const dz = document.getElementById('dropzone');
+      const modes = [...document.querySelectorAll('input[name="pass-mode"]')].map(i => i.value);
+      const smallTargets = [...document.querySelectorAll('button, textarea, input[type="radio"]')].filter(el => {
+        if (!el.getClientRects().length || el.closest('[hidden]')) return false;
+        const r = el.getBoundingClientRect();
+        // Radio sits inside label.opt which is >= 40px tall; check buttons & textareas directly.
+        if (el.tagName === 'INPUT' && el.type === 'radio') {
+          const lr = el.closest('label')?.getBoundingClientRect();
+          return !lr || lr.width < 24 || lr.height < 24;
+        }
+        return r.width < 24 || r.height < 24;
+      }).length;
+      return {
+        hasHostBar: Boolean(document.querySelector('.host-bar')),
+        hasDropzone: Boolean(dz),
+        dropzoneBorderStyle: getComputedStyle(dz).borderTopStyle,
+        dropzoneBorderWidth: getComputedStyle(dz).borderTopWidth,
+        modes,
+        hasInvokeBtn: Boolean(document.getElementById('invoke-btn')),
+        hasDiff: !document.getElementById('prose-diff').hidden,
+        hasCopyBtn: Boolean(document.getElementById('copy-btn')),
+        hasDownloadBtn: Boolean(document.getElementById('download-btn')),
+        smallTargets,
+      };
+    })()`);
+    shippedParity = { grid: shippedGridParity, prose: shippedProseParity };
+
+    // --- VSC-002 / VSC-004 / VSC-005: Live theme sync across all 9 themes WITHOUT reload or draft loss, WCAG 2.2 AA contrast, and zero gradients/blur/shadows/emoji ---
+    const themeMatrix = [
+      { label: 'clearline-light', followAppTheme: false, theme: 'clearline', mode: 'light', host: null, bg: '#ffffff', fg: '#201f1e', indicator: 'Clearline light' },
+      { label: 'clearline-dark', followAppTheme: false, theme: 'clearline', mode: 'dark', host: null, bg: '#2b2a29', fg: '#ffffff', indicator: 'Clearline dark' },
+      { label: 'dude-light', followAppTheme: false, theme: 'dude', mode: 'light', host: null, bg: '#f9fbfa', fg: '#13211e', indicator: 'Dude light' },
+      { label: 'dude-dark', followAppTheme: false, theme: 'dude', mode: 'dark', host: null, bg: '#1c2423', fg: '#e2edea', indicator: 'Dude dark' },
+      { label: 'strata-light', followAppTheme: false, theme: 'strata', mode: 'light', host: null, bg: '#ffffff', fg: '#14161a', indicator: 'Strata light' },
+      { label: 'strata-dark', followAppTheme: false, theme: 'strata', mode: 'dark', host: null, bg: '#181b20', fg: '#edeff3', indicator: 'Strata dark' },
+      { label: 'github-app-light', followAppTheme: true, theme: 'clearline', mode: 'light', host: 'app-light', bg: '#fbfaff', fg: '#37306b', indicator: 'Host light' },
+      { label: 'github-app-dark', followAppTheme: true, theme: 'clearline', mode: 'dark', host: 'app-dark', bg: '#2d2b55', fg: '#ffffff', indicator: 'Host dark' },
+      { label: 'github-app-deficient', followAppTheme: true, theme: 'clearline', mode: 'dark', host: 'deficient', bg: '#34325a', fg: null, indicator: 'Host dark' },
+    ];
+    for (const entry of themeMatrix) {
+      await setAppThemeHost(page, entry.host ?? 'none');
+      storeAppThemeChoice({ followAppTheme: entry.followAppTheme, theme: entry.theme, mode: entry.mode });
+      await evaluate(page, `window.dispatchEvent(new Event('focus'))`);
+      await until(async () => {
+        const cur = await evaluate(page, `(() => {${T085_KIT}
+          const root = document.querySelector('[data-dude-canvas-root]');
+          const bg = kit.hex(kit.surface(root));
+          const fg = kit.hex(kit.over(kit.token('dude-fg-default'), kit.surface(root)));
+          kit.done();
+          return { bg, fg };
+        })()`);
+        return cur.bg === entry.bg && (entry.fg === null || cur.fg === entry.fg);
+      }, `host theme switched to ${entry.label}`);
+      await until(() => evalFrame(`document.getElementById('theme-indicator')?.textContent?.trim() === ${JSON.stringify(entry.indicator)}`),
+        `Prose Polisher synced theme indicator to ${entry.indicator}`);
+      await settleAboutAnimations(page);
+
+      // Verify NO iframe reload and NO draft/note loss on live theme switch!
+      const preserved = await evalFrame(`({
+        alive: window.__t003Alive,
+        file: document.getElementById('loaded-file-name')?.textContent?.trim(),
+        note: document.getElementById('focus-note')?.value,
+      })`);
+      assert.deepEqual(preserved, {
+        alive: 'kept-alive',
+        file: 'release-notes-draft.md',
+        note: 'Keep version numbers verbatim.',
+      }, `${entry.label}: live theme sync preserves iframe instance, loaded draft, and focus note`);
+
+      // Host WCAG 2.2 AA text sweep + anti-vibe audit.
+      const hostText = await t085TextSweep(page);
+      assert.deepEqual(hostText.failures, [], `${entry.label}: host visible text meets WCAG 2.2 AA (${hostText.count} runs, min ${hostText.min})`);
+      const hostVisual = await evaluate(page, `(() => {${T085_KIT}
+        const panel = document.querySelector('#dude-panel-apps');
+        const aside = document.querySelector('#dude-context-pane');
+        const frame = panel.querySelector('.dude-app-frame');
+        const root = document.querySelector('[data-dude-canvas-root]');
+        const frameBorder = kit.over(kit.rgba(getComputedStyle(frame).borderTopColor), kit.surface(frame.parentElement));
+        const focusRing = kit.over(kit.token('dude-focus-ring'), kit.surface(root));
+        const gradients = [], blurs = [], shadows = [];
+        for (const el of [...panel.querySelectorAll('*'), ...aside.querySelectorAll('*')]) {
+          if (!el.getClientRects().length) continue;
+          const cs = getComputedStyle(el);
+          if (/gradient\\(/i.test(cs.backgroundImage || '')) gradients.push(el.className || el.tagName);
+          if (cs.backdropFilter && cs.backdropFilter !== 'none') blurs.push(el.className || el.tagName);
+          if (cs.boxShadow && cs.boxShadow !== 'none') shadows.push({ cls: el.className || el.tagName, sh: cs.boxShadow });
+        }
+        const emoji = /[\\u{1F300}-\\u{1FAFF}\\u{2600}-\\u{27BF}\\u2728]/u.test((panel.innerText || '') + (aside.innerText || ''));
+        const ratios = {
+          frameBorder: Math.round(kit.ratio(frameBorder, kit.surface(frame.parentElement)) * 100) / 100,
+          focusRing: Math.round(kit.ratio(focusRing, kit.surface(root)) * 100) / 100,
+        };
+        kit.done();
+        return { ratios, gradients, blurs, shadows, emoji };
+      })()`);
+      assert.ok(hostVisual.ratios.frameBorder >= 3.0, `${entry.label}: host frame border >= 3.0 (${hostVisual.ratios.frameBorder})`);
+      assert.ok(hostVisual.ratios.focusRing >= 3.0, `${entry.label}: host focus ring >= 3.0 (${hostVisual.ratios.focusRing})`);
+      assert.deepEqual(hostVisual.gradients, [], `${entry.label}: host zero gradients`);
+      assert.deepEqual(hostVisual.blurs, [], `${entry.label}: host zero backdrop-filter`);
+      assert.deepEqual(hostVisual.shadows, [], `${entry.label}: host zero decorative shadows`);
+      assert.equal(hostVisual.emoji, false, `${entry.label}: host zero emoji/sparkles`);
+
+      // OOPIF Prose Polisher iframe WCAG 2.2 AA text + border + control + focus ring + anti-vibe audit!
+      const frameAudit = await evalFrame(`(() => {
+        const probe = document.body.appendChild(document.createElement('i'));
+        probe.hidden = true;
+        const paint = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const rgba = value => {
+          probe.style.color = '';
+          probe.style.color = value;
+          const text = getComputedStyle(probe).color;
+          let m = /^rgba?\\(\\s*([\\d.]+)[\\s,]+([\\d.]+)[\\s,]+([\\d.]+)(?:\\s*[,/]\\s*([\\d.]+))?\\s*\\)$/.exec(text);
+          if (m) return [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]];
+          paint.clearRect(0, 0, 1, 1); paint.fillStyle = '#000'; paint.fillStyle = text; paint.fillRect(0, 0, 1, 1);
+          const d = paint.getImageData(0, 0, 1, 1).data;
+          return [d[0], d[1], d[2], d[3] / 255];
+        };
+        const over = (top, under) => top.slice(0, 3).map((v, i) => v * top[3] + under[i] * (1 - top[3]));
+        const surface = node => {
+          const layers = [];
+          for (let n = node; n && n.nodeType === 1; n = n.parentElement) {
+            const c = rgba(getComputedStyle(n).backgroundColor);
+            if (c[3] > 0) { layers.push(c); if (c[3] >= 1) break; }
+          }
+          return layers.reverse().reduce((u, l) => over(l, u), [255, 255, 255]);
+        };
+        const lum = c => { const ch = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+          return 0.2126 * ch(c[0]) + 0.7152 * ch(c[1]) + 0.0722 * ch(c[2]); };
+        const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+
+        const textFailures = [];
+        const walker = document.createTreeWalker(document.querySelector('main.workspace'), NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const el = node.parentElement;
+          if (!node.textContent.trim() || !el || el.closest('[hidden], [aria-hidden="true"], .sr-only, svg, [aria-disabled="true"], :disabled')) continue;
+          const cs = getComputedStyle(el);
+          if (cs.visibility !== 'visible' || Number(cs.opacity) === 0) continue;
+          const bg = surface(el), fg = over(rgba(cs.color), bg);
+          const sz = parseFloat(cs.fontSize), wt = Number(cs.fontWeight);
+          const min = sz >= 24 || (sz >= 18.66 && wt >= 700) ? 3 : 4.5;
+          const m = ratio(fg, bg);
+          if (m < min) textFailures.push({ text: node.textContent.trim().slice(0, 40), ratio: Math.round(m * 100) / 100, min });
+        }
+
+        const dz = document.getElementById('dropzone');
+        const note = document.getElementById('focus-note');
+        const btn = document.getElementById('invoke-btn');
+        const wsSurf = surface(document.querySelector('main.workspace'));
+        const rootCs = getComputedStyle(document.documentElement);
+        const dzBorder = over(rgba(getComputedStyle(dz).borderTopColor), wsSurf);
+        const noteBorder = over(rgba(getComputedStyle(note).borderTopColor), wsSurf);
+        const btnFill = surface(btn);
+        const btnText = over(rgba(getComputedStyle(btn).color), btnFill);
+        const focusRing = over(rgba(rootCs.getPropertyValue('--dude-focus-ring').trim()), wsSurf);
+
+        const gradients = [], blurs = [], shadows = [];
+        for (const el of document.querySelectorAll('main.workspace, main.workspace *')) {
+          if (!el.getClientRects().length) continue;
+          const cs = getComputedStyle(el);
+          if (/gradient\\(/i.test(cs.backgroundImage || '')) gradients.push(el.className || el.tagName);
+          if (cs.backdropFilter && cs.backdropFilter !== 'none') blurs.push(el.className || el.tagName);
+          if (cs.boxShadow && cs.boxShadow !== 'none') shadows.push({ cls: el.className || el.tagName, sh: cs.boxShadow });
+        }
+        const emoji = /[\\u{1F300}-\\u{1FAFF}\\u{2600}-\\u{27BF}\\u2728]/u.test(document.body.innerText || '');
+        probe.remove();
+        return {
+          textFailures,
+          ratios: {
+            dzBorder: Math.round(ratio(dzBorder, wsSurf) * 100) / 100,
+            noteBorder: Math.round(ratio(noteBorder, wsSurf) * 100) / 100,
+            btnFill: Math.round(ratio(btnFill, wsSurf) * 100) / 100,
+            btnText: Math.round(ratio(btnText, btnFill) * 100) / 100,
+            focusRing: Math.round(ratio(focusRing, wsSurf) * 100) / 100,
+          },
+          gradients,
+          blurs,
+          shadows,
+          emoji,
+        };
+      })()`);
+      assert.deepEqual(frameAudit.textFailures, [], `${entry.label}: Prose Polisher text meets WCAG 2.2 AA`);
+      assert.ok(frameAudit.ratios.dzBorder >= 3.0, `${entry.label}: Prose Polisher dropzone border >= 3.0 (${frameAudit.ratios.dzBorder})`);
+      assert.ok(frameAudit.ratios.noteBorder >= 3.0, `${entry.label}: Prose Polisher input border >= 3.0 (${frameAudit.ratios.noteBorder})`);
+      assert.ok(frameAudit.ratios.btnFill >= 3.0, `${entry.label}: Prose Polisher primary CTA fill >= 3.0 (${frameAudit.ratios.btnFill})`);
+      assert.ok(frameAudit.ratios.btnText >= 4.5, `${entry.label}: Prose Polisher primary CTA text >= 4.5 (${frameAudit.ratios.btnText})`);
+      assert.ok(frameAudit.ratios.focusRing >= 3.0, `${entry.label}: Prose Polisher focus ring >= 3.0 (${frameAudit.ratios.focusRing})`);
+      assert.deepEqual(frameAudit.gradients, [], `${entry.label}: Prose Polisher zero gradients`);
+      assert.deepEqual(frameAudit.blurs, [], `${entry.label}: Prose Polisher zero backdrop-filter`);
+      assert.deepEqual(frameAudit.shadows, [], `${entry.label}: Prose Polisher zero decorative shadows`);
+      assert.equal(frameAudit.emoji, false, `${entry.label}: Prose Polisher zero emoji/sparkles`);
+    }
+
+    // Restore Clearline Light cleanly.
+    await setAppThemeHost(page, 'none');
+    storeAppThemeChoice({ followAppTheme: false, theme: 'clearline', mode: 'light' });
+    await evaluate(page, `window.dispatchEvent(new Event('focus'))`);
+    await until(async () => (await t085Background(page)) === '#ffffff', 'restored Clearline light');
+    await until(() => evalFrame(`document.getElementById('theme-indicator')?.textContent?.trim() === 'Clearline light'`), 'Prose Polisher restored Clearline light');
+
+    // --- VSC-003 & FR-014: 5-viewport responsive reflow + >=24x24px hit targets + Before/After diff stacking below 680px ---
+    const proseViewports = [
+      ['1440x900', 1440, 900, 1],
+      ['768x900', 768, 900, 1],
+      ['420x800', 420, 800, 1],
+      ['360x900', 360, 900, 1],
+      ['200pct-720x450', 720, 450, 2],
+    ];
+    for (const [vpLabel, width, height, dpr] of proseViewports) {
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dpr, mobile: false });
+      await settleBrowserWork(page);
+      const hostOverflow = await evaluate(page, `document.documentElement.scrollWidth - document.documentElement.clientWidth`);
+      assert.ok(hostOverflow <= 0, `Prose Polisher host ${vpLabel}: zero horizontal overflow (got ${hostOverflow})`);
+      const frameGeom = await evalFrame(`(() => {
+        const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+        const cols = [...document.querySelectorAll('#prose-diff .prose-col')].map(c => c.getBoundingClientRect());
+        const smallTargets = [];
+        for (const el of document.querySelectorAll('button, textarea, label.opt')) {
+          if (!el.getClientRects().length || el.closest('[hidden]')) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width < 24 || r.height < 24) {
+            smallTargets.push({ text: el.textContent.trim().slice(0, 28), w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 });
+          }
+        }
+        return {
+          frameWidth: window.innerWidth,
+          overflow,
+          stacked: cols.length === 2 ? cols[1].top >= cols[0].bottom - 1 : false,
+          sideBySide: cols.length === 2 ? cols[1].left > cols[0].left + 10 && Math.abs(cols[1].top - cols[0].top) <= 2 : false,
+          smallTargets,
+        };
+      })()`);
+      assert.ok(frameGeom.overflow <= 0, `Prose Polisher iframe ${vpLabel}: zero horizontal overflow (got ${frameGeom.overflow})`);
+      assert.deepEqual(frameGeom.smallTargets, [], `Prose Polisher iframe ${vpLabel}: all interactive hit targets >= 24x24px`);
+      if (frameGeom.frameWidth <= 680) {
+        assert.equal(frameGeom.stacked, true, `Prose Polisher ${vpLabel} (iframe ${frameGeom.frameWidth}px <= 680px): Before/After diff stacks vertically`);
+      } else {
+        assert.equal(frameGeom.sideBySide, true, `Prose Polisher ${vpLabel} (iframe ${frameGeom.frameWidth}px > 680px): Before/After diff renders side-by-side`);
+      }
+    }
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await settleBrowserWork(page);
+
+    // --- VSC-002: forced-colors: active emulation on BOTH host and OOPIF iframe ---
+    await page.send('Emulation.setEmulatedMedia', {
+      media: '',
+      features: [{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'forced-colors', value: 'active' }],
+    });
+    await page.send('Emulation.setEmulatedMedia', {
+      media: '',
+      features: [{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'forced-colors', value: 'active' }],
+    }, prose.sessionId);
+    await settleBrowserWork(page);
+    const forcedHost = await evaluate(page, `({
+      matches: window.matchMedia('(forced-colors: active)').matches,
+      frameBorder: getComputedStyle(document.querySelector('.dude-app-frame')).borderTopWidth,
+    })`);
+    const forcedFrame = await evalFrame(`({
+      matches: window.matchMedia('(forced-colors: active)').matches,
+      dzBorderWidth: getComputedStyle(document.getElementById('dropzone')).borderTopWidth,
+      btnBorderWidth: getComputedStyle(document.getElementById('invoke-btn')).borderTopWidth,
+      colBorderWidth: getComputedStyle(document.querySelector('#prose-diff .prose-col')).borderTopWidth,
+    })`);
+    assert.equal(forcedHost.matches, true, 'host forced-colors active');
+    assert.equal(forcedHost.frameBorder, '1px', 'host frame retains 1px border under forced-colors');
+    assert.equal(forcedFrame.matches, true, 'Prose Polisher iframe forced-colors active');
+    assert.equal(forcedFrame.dzBorderWidth, '1px', 'Prose Polisher dropzone retains 1px border under forced-colors');
+    assert.equal(forcedFrame.btnBorderWidth, '1px', 'Prose Polisher primary button retains 1px border under forced-colors');
+    assert.equal(forcedFrame.colBorderWidth, '1px', 'Prose Polisher diff column retains 1px border under forced-colors');
+    await page.send('Emulation.setEmulatedMedia', {
+      media: '',
+      features: [{ name: 'prefers-color-scheme', value: 'light' }, { name: 'forced-colors', value: 'none' }],
+    });
+    await page.send('Emulation.setEmulatedMedia', {
+      media: '',
+      features: [{ name: 'prefers-color-scheme', value: 'light' }, { name: 'forced-colors', value: 'none' }],
+    }, prose.sessionId);
+    await settleBrowserWork(page);
+
+    // --- FR-011 / FR-014 / SC-004: Host-mediated Copy revised text (success + clipboard-denied fallback) & Download as new file ---
+    await evaluate(page, `(() => {
+      window.__t003Copied = null;
+      window.__t003ClipFail = false;
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async text => {
+            if (window.__t003ClipFail) throw new DOMException('Denied', 'NotAllowedError');
+            window.__t003Copied = text;
+          },
+        },
+      });
+      window.__t003Downloads = [];
+      document.addEventListener('click', e => {
+        const a = e.target?.closest?.('a[download]');
+        if (a) {
+          window.__t003Downloads.push({ filename: a.download, href: a.href });
+          e.preventDefault();
+        }
+      }, true);
+    })()`);
+
+    await evalFrame(`document.getElementById('copy-btn').click()`);
+    await until(() => evalFrame(`document.getElementById('output-status')?.innerText?.includes('Copied')`), 'host-mediated Copy succeeded');
+    assert.equal(await evaluate(page, `window.__t003Copied`), revisedProse, 'host clipboard received exact revised prose');
+
+    // Clipboard denied fallback notice.
+    await evaluate(page, `window.__t003ClipFail = true`);
+    await evalFrame(`document.getElementById('copy-btn').click()`);
+    await until(() => evalFrame(`document.getElementById('output-status')?.innerText?.includes('Copy failed')`), 'clipboard-denied fallback notice rendered in Prose Polisher');
+    assert.equal(await evaluate(page, `document.querySelector('#dude-panel-apps')?.innerText?.includes('Clipboard unavailable')`), true, 'host displays Clipboard unavailable warning notice');
+
+    // Download as new file (non-destructive release-notes-draft-polished.md).
+    await evalFrame(`document.getElementById('download-btn').click()`);
+    await until(() => evalFrame(`document.getElementById('output-status')?.innerText?.includes('Download started')`), 'host-mediated Download started');
+    const downloads = await evaluate(page, `window.__t003Downloads`);
+    assert.equal(downloads.length, 1, 'exactly one host download triggered');
+    assert.equal(downloads[0].filename, 'release-notes-draft-polished.md', 'non-destructive derived filename used');
+    assert.equal(fs.existsSync(path.join(workspace.root, 'release-notes-draft-polished.md')), false, 'download never writes directly to workspace filesystem');
+
+    // --- FR-010 / FR-013 / FR-014 / SC-004: Pass modes full, plain, tropes + truthful sent (applied: false) + session guards (busy, blocked_by_pending, unavailable, uncertain zero replay) ---
+    // Wire realistic SDK user.message reconciliation on session.send so sent -> busy -> session.idle -> settled works end-to-end.
+    const defaultSend = async input => {
+      canvas.sends.push(input);
+      const msgId = `msg-104-${canvas.sends.length}`;
+      provider.onEvent({ id: randomUUID(), type: 'user.message', data: { content: input.prompt, messageId: msgId, delivery: 'idle' } });
+      return msgId;
+    };
+    session.send = defaultSend;
+
+    // 1) full pass -> sent (applied: false, both writing routes).
+    await evalFrame(`document.getElementById('invoke-btn').click()`);
+    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('Sent to Dude')`), 'full pass sent');
+    assert.equal(canvas.sends.length, 1);
+    assert.ok(canvas.sends[0].prompt.includes('dude-pack-writing-style') && canvas.sends[0].prompt.includes('dude-pack-writing-avoid-ai-tropes'), 'full pass routes through both writing skills');
+    assert.equal(await evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('false')`), true, 'full pass reports applied: false');
+
+    // 2) busy guard (immediately after reconciled send, before session.idle restores idle boundary!).
+    await evalFrame(`document.getElementById('invoke-btn').click()`);
+    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('Dude session is busy')`), 'busy guard surfaced');
+    assert.equal(canvas.sends.length, 1, 'busy guard sent nothing');
+    assert.equal(await evalFrame(`document.getElementById('loaded-file-name')?.textContent?.trim()`), 'release-notes-draft.md', 'busy guard preserves draft');
+
+    // 3) plain pass -> sent (dude-pack-writing-style ONLY).
+    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+    await evalFrame(`(() => { const r = document.querySelector('input[name="pass-mode"][value="plain"]'); r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); document.getElementById('invoke-btn').click(); })()`);
+    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('Plain language only')`), 'plain pass sent');
+    assert.equal(canvas.sends.length, 2);
+    assert.ok(canvas.sends[1].prompt.includes('dude-pack-writing-style'), 'plain pass routes to dude-pack-writing-style');
+    assert.equal(canvas.sends[1].prompt.includes('dude-pack-writing-avoid-ai-tropes'), false, 'plain pass omits avoid-ai-tropes route');
+
+    // 4) tropes pass -> sent (dude-pack-writing-avoid-ai-tropes ONLY).
+    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+    await evalFrame(`(() => { const r = document.querySelector('input[name="pass-mode"][value="tropes"]'); r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); document.getElementById('invoke-btn').click(); })()`);
+    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('Remove AI tropes only')`), 'tropes pass sent');
+    assert.equal(canvas.sends.length, 3);
+    assert.ok(canvas.sends[2].prompt.includes('dude-pack-writing-avoid-ai-tropes'), 'tropes pass routes to dude-pack-writing-avoid-ai-tropes');
+    assert.equal(canvas.sends[2].prompt.includes('dude-pack-writing-style'), false, 'tropes pass omits writing-style route');
+
+    // 5) blocked_by_pending guard (pending Inbox request).
+    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+    await canvas.ask({
+      owner: 'dude',
+      requestRef: randomUUID(),
+      revision: randomUUID(),
+      class: 'fact',
+      scope: { kind: 'session' },
+      source: { kind: 'session', revision: randomUUID() },
+      prompt: 'Pending Inbox request blocking Prose Polisher',
+      whyHuman: 'Test blocked_by_pending guard.',
+      unblocks: 'Continue testing.',
+      blocking: true,
+      fields: { input: { kind: 'text' } },
+    });
+    await evalFrame(`document.getElementById('invoke-btn').click()`);
+    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('Waiting on a pending Inbox request')`), 'blocked_by_pending guard surfaced');
+    assert.equal(canvas.sends.length, 3, 'blocked_by_pending sent nothing');
+    // Clear pending waiter via session abort + idle.
+    provider.onEvent({ id: randomUUID(), type: 'abort', data: {} });
+    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+
+    // 6) unavailable guard (RPC queue probe unavailable).
+    const origPendingItems = session.rpc.queue.pendingItems;
+    session.rpc.queue.pendingItems = async () => { throw new Error('simulated rpc offline'); };
+    await evalFrame(`document.getElementById('invoke-btn').click()`);
+    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('No live Dude session')`), 'unavailable guard surfaced');
+    assert.equal(canvas.sends.length, 3, 'unavailable guard sent nothing');
+    session.rpc.queue.pendingItems = origPendingItems;
+
+    // 7) uncertain guard with ZERO automatic replay!
+    let uncertainCalls = 0;
+    session.send = async () => {
+      uncertainCalls += 1;
+      throw new Error('simulated transport drop');
+    };
+    await evalFrame(`document.getElementById('invoke-btn').click()`);
+    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('Delivery could not be confirmed')`), 'uncertain guard surfaced');
+    assert.equal(await evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('Nothing will be resent.')`), true, 'uncertain notice states Nothing will be resent');
+    assert.equal(await evalFrame(`document.getElementById('loaded-file-name')?.textContent?.trim()`), 'release-notes-draft.md', 'uncertain guard preserves loaded draft');
+    await new Promise(r => setTimeout(r, 150));
+    assert.equal(uncertainCalls, 1, 'zero automatic replay after uncertain send');
+    // Unreconciled uncertain send also surfaces in shared session blocker checks without replaying.
+    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+    await evalFrame(`document.getElementById('invoke-btn').click()`);
+    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('Waiting on a pending Inbox request') && document.getElementById('handoff-status')?.innerText?.includes('Nothing was sent.')`), 'unreconciled uncertain send blocks subsequent sends via shared session blocker');
+    assert.equal(uncertainCalls, 1, 'blocked retry still performs zero replay');
+    session.send = defaultSend;
+
+    // --- FR-012: Stale revision app_changed + Reload app ---
+    const installedAppJson = path.join(workspace.root, '.github', 'apps', 'dude-pack-writing-prose-polisher', 'app.json');
+    const parsedManifest = JSON.parse(fs.readFileSync(installedAppJson, 'utf8'));
+    parsedManifest.description = `${parsedManifest.description} (rev 2)`;
+    fs.writeFileSync(installedAppJson, JSON.stringify(parsedManifest, null, 2), 'utf8');
+    await clickSettingsControl(page, `document.querySelector('header button[aria-label="Refresh"]')`);
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-apps')?.innerText?.includes('Pack refreshed while Prose Polisher was open')`), 'stale revision notice rendered');
+
+    // Invoking while drifted refuses with app_changed before sending!
+    await evalFrame(`document.getElementById('invoke-btn').click()`);
+    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('The writing pack was refreshed while Prose Polisher was open')`), 'stale invoke refused with app_changed');
+
+    // Click Reload app -> fresh iframe mounts and banner clears!
+    const oldFrameIds = new Set([prose.targetId]);
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-apps button')].find(b => b.textContent.trim() === 'Reload app')`);
+    await until(() => evaluate(page, `!document.querySelector('#dude-panel-apps')?.innerText?.includes('Pack refreshed while Prose Polisher was open')`), 'Reload app clears drift banner');
+    const reloadedProse = await attachProseFrame(oldFrameIds);
+    await until(() => reloadedProse.evalInFrame(`Boolean(document.documentElement.style.getPropertyValue('--dude-bg-surface').trim())`), 'reloaded Prose Polisher iframe initialized bridge');
+
+    // --- FR-012: Full-pack removal notice vs app-only removal notice ---
+    const rmPack = spawnSync(process.execPath, [
+      path.join(ROOT, '.github', 'skills', 'dude-compose', 'compose.mjs'),
+      'remove', 'writing', '--root', workspace.root,
+    ], { encoding: 'utf8', windowsHide: true });
+    assert.equal(rmPack.status, 0, rmPack.stderr || rmPack.stdout);
+    await clickSettingsControl(page, `document.querySelector('header button[aria-label="Refresh"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-removed]'))`), 'removal notice rendered');
+    const packRemovedKind = await evaluate(page, `document.querySelector('[data-app-removed]')?.getAttribute('data-app-removed')`);
+    assert.equal(packRemovedKind, 'pack', 'full-pack removal renders [data-app-removed="pack"], not app-only');
+    const packRemovedBanner = await evaluate(page, `(() => {
+      const el = document.querySelector('[data-app-removed="pack"]');
+      return {
+        text: el?.innerText ?? '',
+        buttons: [...(el?.querySelectorAll('button') ?? [])].map(b => b.textContent.trim()),
+      };
+    })()`);
+    assert.ok(packRemovedBanner.text.includes('The writing pack was removed while Prose Polisher was open'), 'full-pack removal notice uses exact pack-removal title');
+    assert.ok(packRemovedBanner.text.includes('Invocations are stopped because the owning pack is no longer installed.'), 'full-pack removal notice states owning pack is no longer installed');
+    assert.deepEqual(packRemovedBanner.buttons, ['Back to Apps'], 'full-pack removal notice omits Install app (unlike app-only removal)');
+
+    assert.deepEqual(frameForeignRequests, [], 'zero external network requests across host and OOPIF Prose Polisher');
+    assert.deepEqual(canvas.foreign(), [], 'Canvas recorded zero foreign network requests');
+    assert.deepEqual(frameConsoleErrors, [], 'zero console errors or exceptions inside OOPIF Prose Polisher');
+    assert.deepEqual(canvas.runtimeErrors, [], 'zero runtime errors in Canvas host');
+
+    // =========================================================================
+    // 3. Round 7 Design Close structural & visual parity against approved preview_path (VSC-001).
+    // =========================================================================
+    const mockupBytes = fs.readFileSync(MOCKUP_PATH);
+    assert.equal(approvedLfDesignSha256(mockupBytes), APPROVED_R7_SHA256, 'approved Round 7 canonical mockup matches spec.md SHA-256');
+    const mockupBaseUrl = pathToFileURL(MOCKUP_PATH).href;
+
+    await page.send('Page.navigate', { url: `${mockupBaseUrl}?scenario=installed` });
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-grid="1"] .app-tile'))`), 'Round 7 mockup (installed) loaded');
+    await settleBrowserWork(page);
+    const mockGridShot = await page.send('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(path.join(shotDir, 'mockup-apps-installed-1440.png'), Buffer.from(mockGridShot.data, 'base64'));
+    const mockGridParity = await evaluate(page, `(() => {${T085_KIT}
+      const grid = document.querySelector('[data-app-grid="1"]');
+      const tile = grid.querySelector('.app-tile');
+      const badge = tile.querySelector('.app-badge');
+      const ico = tile.querySelector('.app-ico');
+      const appRoot = document.querySelector('.app');
+      const tCs = getComputedStyle(tile), bCs = getComputedStyle(badge), iCs = getComputedStyle(ico), aCs = getComputedStyle(appRoot);
+      const statusBtns = [...document.querySelectorAll('[data-apps-status-filter] button')].map(b => b.querySelector('span')?.textContent?.trim() ?? b.textContent.trim());
+      const dts = [...document.querySelectorAll('#right dl.kv dt')].map(n => n.textContent.trim());
+      const out = {
+        railGroups: [...document.querySelectorAll('nav[aria-label="Canvas"] button[aria-expanded]')].map(b => b.textContent.trim()),
+        railApps: [...document.querySelectorAll('nav[aria-label="Canvas"] [data-act="app-open"]')].map(b => b.textContent.trim()),
+        hasAllAppsTrigger: Boolean(document.querySelector('#dude-tab-apps[aria-label*="all apps" i]')),
+        searchPlaceholder: document.querySelector('input[aria-label="Search pack apps"]')?.getAttribute('placeholder'),
+        statusLabels: statusBtns,
+        chipCount: document.querySelectorAll('[data-category-chip], [aria-label*="category" i]').length,
+        gridRole: grid.getAttribute('role'),
+        tileRole: tile.getAttribute('role'),
+        tileBorderWidth: tCs.borderTopWidth,
+        tileShadow: tCs.boxShadow,
+        tileBgImg: tCs.backgroundImage,
+        icoSize: [Math.round(ico.getBoundingClientRect().width), Math.round(ico.getBoundingClientRect().height)],
+        icoBorderWidth: iCs.borderTopWidth,
+        badgeText: badge.textContent.trim(),
+        badgeHasSvg: Boolean(badge.querySelector('svg')),
+        badgeBorderStyle: bCs.borderTopStyle,
+        badgeBorderWidth: bCs.borderTopWidth,
+        inspectorKeys: dts,
+        inspectorActions: [...document.querySelectorAll('#right [data-inspector-actions] button')].map(b => b.textContent.trim()),
+        surfaceHex: kit.hex(kit.rgba(aCs.getPropertyValue('--d-bg-surface').trim())),
+        fgHex: kit.hex(kit.rgba(aCs.getPropertyValue('--d-fg-default').trim())),
+        accentHex: kit.hex(kit.rgba(aCs.getPropertyValue('--d-accent-emphasis').trim())),
+        smallTargets: [...document.querySelectorAll('.app main button, .app main input, #right button')].filter(el => {
+          if (!el.getClientRects().length) return false;
+          const r = el.getBoundingClientRect();
+          return r.width < 24 || r.height < 24;
+        }).length,
+      };
+      kit.done();
+      return out;
+    })()`);
+
+    await page.send('Page.navigate', { url: `${mockupBaseUrl}?scenario=prose-diff` });
+    await until(() => evaluate(page, `Boolean(document.querySelector('.prose-diff'))`), 'Round 7 mockup (prose-diff) loaded');
+    await settleBrowserWork(page);
+    const mockProseShot = await page.send('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(path.join(shotDir, 'mockup-prose-polisher-1440.png'), Buffer.from(mockProseShot.data, 'base64'));
+    const mockProseParity = await evaluate(page, `(() => {
+      const dz = document.querySelector('.dropzone');
+      const modes = [...document.querySelectorAll('input[type="radio"][data-mode], input[name="prose-mode"], [data-act="mode-set"]')].map(n => n.getAttribute('data-v') || n.value).filter(Boolean);
+      return {
+        hasHostBar: Boolean(document.querySelector('.app-host-bar')),
+        hasDropzone: Boolean(dz),
+        dropzoneBorderStyle: getComputedStyle(dz).borderTopStyle,
+        dropzoneBorderWidth: getComputedStyle(dz).borderTopWidth,
+        hasDiff: Boolean(document.querySelector('.prose-diff')),
+        hasCopyBtn: [...document.querySelectorAll('.app-host-frame button')].some(b => /Copy revised text/i.test(b.textContent)),
+        hasDownloadBtn: [...document.querySelectorAll('.app-host-frame button')].some(b => /Download/i.test(b.textContent)),
+        modesCount: modes.length || document.querySelectorAll('.app-host-frame .opt').length,
+      };
+    })()`);
+
+    // Assert exact structural, token, badge, toolbar, Topics, and >=24x24px parity between approved Round 7 mockup and shipped Canvas!
+    assert.deepEqual(shippedParity.grid, mockGridParity, 'shipped Apps launcher DOM structure, flat 1px tokens, badges, toolbar, Topics row, and >=24x24px geometry match approved Round 7 mockup');
+    assert.equal(shippedParity.prose.hasHostBar, mockProseParity.hasHostBar, 'Prose Polisher host bar matches Round 7 mockup');
+    assert.equal(shippedParity.prose.hasDropzone, mockProseParity.hasDropzone, 'Prose Polisher dropzone matches Round 7 mockup');
+    assert.equal(shippedParity.prose.dropzoneBorderStyle, mockProseParity.dropzoneBorderStyle, 'Prose Polisher dropzone dashed border matches Round 7 mockup');
+    assert.equal(shippedParity.prose.dropzoneBorderWidth, mockProseParity.dropzoneBorderWidth, 'Prose Polisher dropzone 1px border width matches Round 7 mockup');
+    assert.equal(shippedParity.prose.modes.length, mockProseParity.modesCount, 'Prose Polisher 3 pass modes match Round 7 mockup');
+    assert.equal(shippedParity.prose.hasDiff, mockProseParity.hasDiff, 'Prose Polisher Before/After diff matches Round 7 mockup');
+    assert.equal(shippedParity.prose.hasCopyBtn, mockProseParity.hasCopyBtn, 'Prose Polisher Copy button matches Round 7 mockup');
+    assert.equal(shippedParity.prose.hasDownloadBtn, mockProseParity.hasDownloadBtn, 'Prose Polisher Download button matches Round 7 mockup');
+    assert.equal(shippedParity.prose.smallTargets, 0, 'shipped Prose Polisher has zero <24x24px targets');
+
+    for (const file of [
+      'shipped-apps-installed-1440.png',
+      'shipped-prose-polisher-1440.png',
+      'mockup-apps-installed-1440.png',
+      'mockup-prose-polisher-1440.png',
+    ]) {
+      const png = fs.readFileSync(path.join(shotDir, file));
+      assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', `${file} is a valid PNG screenshot`);
+      assert.ok(png.length > 5_000, `${file} is non-blank (${png.length} bytes)`);
+    }
+  } finally {
+    await canvas.close();
+    restoreEnv();
+  }
+});
+
+test('105 T001 Pack Mini-Apps combined acceptance: real writing pack opt-out, non-overwriting add-app/remove-app, OOPIF sandbox routing, diff/copy/download, clean remove, lint, and 404 refusal', {
+  timeout: 300_000,
+  concurrency: false,
+}, async context => {
+  if (!t010BrowserReady(context)) return;
+
+  const [{ createNeedsYou }, { openInstance, closeInstance }, { createBundleUpgrade }] = await Promise.all([
+    import('../../src/extensions/dude/lib/needs-you.mjs'),
+    import('../../src/extensions/dude/lib/canvas-server.mjs'),
+    import('../../src/extensions/dude/lib/bundle-upgrade.mjs'),
+  ]);
+
+  const savedPref = fs.existsSync(PREFERENCE_FILE) ? fs.readFileSync(PREFERENCE_FILE) : null;
+  let prefRestored = false;
+  const restorePref = () => {
+    if (prefRestored) return;
+    prefRestored = true;
+    if (savedPref === null) fs.rmSync(PREFERENCE_FILE, { recursive: true, force: true });
+    else {
+      fs.mkdirSync(path.dirname(PREFERENCE_FILE), { recursive: true });
+      fs.writeFileSync(PREFERENCE_FILE, savedPref);
+    }
+  };
+  fs.rmSync(PREFERENCE_FILE, { recursive: true, force: true });
+
+  // Build an authentic zero-pack core workspace via build-release.mjs inside a short realpath-resolved temp root.
+  const tempRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dude-105-e2e-')));
+  const workspaceRoot = path.join(tempRoot, 'ws');
+  const sampleDraftPath = path.join(tempRoot, 'sample-draft.md');
+  const composeScript = path.join(workspaceRoot, '.github', 'skills', 'dude-compose', 'compose.mjs');
+  const lintScript = path.join(workspaceRoot, '.github', 'skills', 'dude-lint', 'lint.mjs');
+  const profilePath = path.join(workspaceRoot, '.dude', 'metadata', 'profile.md');
+  const styleSkillPath = path.join(workspaceRoot, '.github', 'skills', 'dude-pack-writing-style', 'SKILL.md');
+  const tropesSkillPath = path.join(workspaceRoot, '.github', 'skills', 'dude-pack-writing-avoid-ai-tropes', 'SKILL.md');
+  const appDirPath = path.join(workspaceRoot, '.github', 'apps', 'dude-pack-writing-prose-polisher');
+
+  /** @param {string} scriptPath @param {string[]} args @param {string} [cwd] */
+  const runNode = (scriptPath, args, cwd = workspaceRoot) => spawnSync(
+    process.execPath,
+    [scriptPath, ...args],
+    { cwd, encoding: 'utf8', windowsHide: true },
+  );
+
+  /** @param {string} text */
+  const parseProfileJson = text => {
+    const match = /```json\r?\n([\s\S]*?)\r?\n```/.exec(text);
+    assert.ok(match, 'profile.md contains a fenced JSON block');
+    return JSON.parse(match[1]);
+  };
+
+  /** @param {string} rootDir @returns {Array<[string, string]>} */
+  const snapshotWorkspaceTree = rootDir => {
+    /** @type {Array<[string, string]>} */
+    const entries = [];
+    /** @param {string} current */
+    const walkDir = current => {
+      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+        const abs = path.join(current, entry.name);
+        const rel = path.relative(rootDir, abs).split(path.sep).join('/');
+        if (entry.isDirectory()) {
+          entries.push([`${rel}/`, 'dir']);
+          walkDir(abs);
+        } else if (entry.isFile()) {
+          entries.push([rel, sha256(fs.readFileSync(abs))]);
+        } else {
+          entries.push([rel, 'other']);
+        }
+      }
+    };
+    walkDir(rootDir);
+    entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    return entries;
+  };
+
+  const FORBIDDEN_PATH_KEYS = new Set([
+    'path',
+    'filePath',
+    'fullPath',
+    'savePath',
+    'targetPath',
+    'webkitRelativePath',
+    'overwritePath',
+    'outputPath',
+    'writePath',
+  ]);
+  /** @param {unknown} node @param {string} where */
+  const assertNoForbiddenPathKeys = (node, where = 'payload') => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      node.forEach((item, idx) => assertNoForbiddenPathKeys(item, `${where}[${idx}]`));
+      return;
+    }
+    for (const [k, v] of Object.entries(/** @type {Record<string, unknown>} */ (node))) {
+      assert.equal(FORBIDDEN_PATH_KEYS.has(k), false, `${where} must not contain filesystem path key '${k}'`);
+      assertNoForbiddenPathKeys(v, `${where}.${k}`);
+    }
+  };
+
+  const instanceId = `t105-e2e-${randomUUID()}`;
+  const logs = [];
+  const sends = [];
+  const runtimeErrors = [];
+  const consoleErrors = [];
+  const foreignRequests = [];
+  let releaseTracking = null;
+  let provider = null;
+  let instance = null;
+  let driver = null;
+  /** @type {Promise<void> | null} */
+  let closePromise = null;
+
+  const close = () => {
+    if (closePromise) return closePromise;
+    context?.signal?.removeEventListener('abort', onAbort);
+    closePromise = (async () => {
+      try {
+        if (driver) await cleanupBrowserDriver(driver);
+      } finally {
+        try {
+          if (instance) await closeInstance(instanceId);
+        } finally {
+          try {
+            provider?.dispose();
+          } finally {
+            try {
+              if (releaseTracking) await releaseTracking();
+            } finally {
+              restorePref();
+              // Clean up temporary root strictly after browser, Canvas server, and provider have closed.
+              fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+            }
+          }
+        }
+      }
+    })();
+    return closePromise;
+  };
+  const onAbort = () => {
+    driver?.page?.rejectPending(cdpClosedError('CDP aborted'));
+    close().catch(() => {});
+  };
+  context?.signal?.addEventListener('abort', onAbort, { once: true });
+  context?.after?.(close);
+
+  try {
+    // Workspace Setup: genuine zero-pack core + real shipped packs/writing + external sample-draft.md.
+    const buildRes = runNode(path.join(ROOT, 'scripts', 'build-release.mjs'), ['--out', workspaceRoot], ROOT);
+    assert.equal(buildRes.status, 0, `build-release.mjs failed: ${buildRes.stderr || buildRes.stdout}`);
+    assert.equal(fs.existsSync(composeScript), true, 'disposable core workspace ships dude-compose/compose.mjs');
+    assert.equal(fs.existsSync(lintScript), true, 'disposable core workspace ships dude-lint/lint.mjs');
+    assert.deepEqual(parseProfileJson(fs.readFileSync(profilePath, 'utf8')).installed, {}, 'fresh core workspace starts with zero installed packs');
+
+    fs.cpSync(path.join(ROOT, 'packs', 'writing'), path.join(workspaceRoot, 'packs', 'writing'), { recursive: true });
+
+    const sampleDraftText = [
+      '# Release Notes Draft',
+      '',
+      "In today's fast-paced developer ecosystem, we are excited to unveil Dude Pack Mini-Apps -- a game-changing, pivotal leap forward.",
+      "It isn't just an add-on; it's a new way to collaborate with Dude.",
+      'We upgraded the workspace verification suite to Node.js 24.',
+    ].join('\n');
+    fs.writeFileSync(sampleDraftPath, sampleDraftText, 'utf8');
+    const sampleDraftBytes = fs.readFileSync(sampleDraftPath);
+    const sampleDraftSha256 = sha256(sampleDraftBytes);
+
+    releaseTracking = emptyTrackedBoardFixture({ root: workspaceRoot });
+    provider = createNeedsYou({ root: workspaceRoot });
+    const session = {
+      sessionId: `t105-session-${randomUUID()}`,
+      send: async input => {
+        sends.push(input);
+        const msgId = `msg-105-${sends.length}`;
+        provider.onEvent({
+          id: randomUUID(),
+          type: 'user.message',
+          data: { content: input.prompt, messageId: msgId, delivery: 'idle' },
+        });
+        return msgId;
+      },
+      rpc: {
+        queue: {
+          pendingItems: async () => ({ items: [], steeringMessages: [], inFlightSteeringCount: 0 }),
+        },
+      },
+    };
+    provider.bindSession(/** @type {any} */ (session));
+    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+
+    instance = await openInstance(
+      instanceId,
+      message => { logs.push(String(message)); },
+      null,
+      { root: workspaceRoot },
+      provider,
+      createBundleUpgrade({ root: workspaceRoot }),
+      null,
+    );
+    if (context?.signal?.aborted) throw context.signal.reason ?? new Error('Test aborted');
+    driver = await startBrowser(null, { signal: context?.signal });
+    if (context?.signal?.aborted) throw context.signal.reason ?? new Error('Test aborted');
+
+    const { page } = driver;
+    const origin = new URL(instance.url).origin;
+    page.on('Runtime.exceptionThrown', event => {
+      runtimeErrors.push(event.exceptionDetails?.exception?.description ?? event.exceptionDetails?.text ?? 'exception');
+    });
+    page.on('Runtime.consoleAPICalled', event => {
+      if (event.type === 'error') {
+        consoleErrors.push(event.args?.map(a => a.value ?? a.description).join(' ') ?? 'console.error');
+      }
+    });
+    page.on('Network.requestWillBeSent', event => {
+      const url = event.request?.url ?? '';
+      if (url && !url.startsWith(origin) && !/^(?:data|about|blob):/.test(url)) {
+        foreignRequests.push(url);
+      }
+    });
+
+    // =========================================================================
+    // Stage 1: Clean baseline discovery
+    // =========================================================================
+    await navigate(page, null, 1440, 'light', origin, 900);
+    await until(() => evaluate(page, `document.body.innerText.includes('Connected')`), 'Canvas connected to disposable core workspace');
+
+    const baselineRail = await evaluate(page, `({
+      groups: [...document.querySelectorAll('nav[aria-label="Canvas"] button[aria-expanded]')].map(b => b.textContent.trim()),
+      appRows: document.querySelectorAll('[data-app-nav]').length,
+      hasAppsTab: Boolean(document.querySelector('#dude-tab-apps')),
+    })`);
+    assert.ok(baselineRail.groups.includes('Apps'), 'left rail renders Apps group');
+    assert.equal(baselineRail.appRows, 0, 'Stage 1: left-rail Apps starts with 0 child rows');
+    assert.equal(baselineRail.hasAppsTab, true, 'Stage 1: #dude-tab-apps trigger exists');
+
+    await clickRailTab(page, 'apps');
+    await until(() => evaluate(page, `Boolean([...document.querySelectorAll('#dude-panel-apps button')].find(b => b.textContent.trim() === 'Show available apps'))`), 'Stage 1: Installed empty state with Show available apps');
+
+    const stage1Tabs = await evaluate(page, `[...document.querySelectorAll('#dude-panel-apps [role="group"][aria-label="Filter by installation status"] button')].map(b => ({
+      text: b.innerText.replace(/\\s+/g, ' ').trim(),
+      pressed: b.getAttribute('aria-pressed'),
+    }))`);
+    assert.deepEqual(stage1Tabs, [
+      { text: 'Installed 0', pressed: 'true' },
+      { text: 'Available 1', pressed: 'false' },
+    ], 'Stage 1: Installed tab selected by default with Available 1');
+
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-apps button')].find(b => b.textContent.trim() === 'Show available apps')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-tile="writing/prose-polisher"]'))`), 'Stage 1: Prose Polisher listed under Available');
+
+    const stage1Available = await evaluate(page, `(() => {
+      const tile = document.querySelector('[data-app-tile="writing/prose-polisher"]');
+      const aside = document.querySelector('#dude-context-pane');
+      return {
+        status: tile?.getAttribute('data-app-status'),
+        badgeText: tile?.querySelector('[data-app-badge]')?.textContent?.trim(),
+        tileText: tile?.innerText ?? '',
+        inspectorText: aside?.innerText ?? '',
+      };
+    })()`);
+    assert.equal(stage1Available.status, 'available');
+    assert.equal(stage1Available.badgeText, 'Available');
+    assert.ok(stage1Available.tileText.includes('Prose Polisher'), 'Stage 1: Available tile shows Prose Polisher');
+    assert.ok(stage1Available.inspectorText.includes('writing (not installed)'), 'Stage 1: AppsInspector shows writing (not installed)');
+
+    // =========================================================================
+    // Stage 2: Opt-out install, skill customization, explicit add-app, live discovery
+    // =========================================================================
+    const optOutAdd = runNode(composeScript, ['add', 'writing', '--no-apps', '--root', workspaceRoot, '--no-fetch']);
+    assert.equal(optOutAdd.status, 0, `compose add writing --no-apps failed: ${optOutAdd.stderr || optOutAdd.stdout}`);
+    assert.equal(fs.existsSync(styleSkillPath), true, 'Stage 2: dude-pack-writing-style skill installed');
+    assert.equal(fs.existsSync(tropesSkillPath), true, 'Stage 2: dude-pack-writing-avoid-ai-tropes skill installed');
+    assert.equal(fs.existsSync(appDirPath), false, 'Stage 2: opt-out install creates no projected mini-app directory');
+    assert.equal(fs.existsSync(path.join(workspaceRoot, '.github', 'apps')), false, 'Stage 2: .github/apps directory does not exist after --no-apps');
+    const profileAfterOptOut = fs.readFileSync(profilePath, 'utf8');
+    assert.ok(profileAfterOptOut.includes('"exclude_apps": true'), 'Stage 2: profile.md records exclude_apps: true');
+    assert.equal(parseProfileJson(profileAfterOptOut).installed.writing.exclude_apps, true);
+
+    await clickSettingsControl(page, `document.querySelector('header button[aria-label="Refresh"]')`);
+    await until(() => evaluate(page, `(() => {
+      const aside = document.querySelector('#dude-context-pane');
+      return Boolean(aside?.innerText.includes('writing (installed · app not installed)')
+        && [...aside.querySelectorAll('button')].some(b => b.textContent.trim() === 'Install app'));
+    })()`), 'Stage 2: live Refresh updates Prose Polisher to installed · app not installed with Install app');
+    assert.equal(await evaluate(page, `document.querySelectorAll('[data-app-nav]').length`), 0, 'Stage 2: left-rail Apps still has 0 rows after opt-out install');
+
+    // Customize installed skill with sentinel comment and capture exact bytes & SHA-256.
+    const customSkillText = `${fs.readFileSync(styleSkillPath, 'utf8')}\n<!-- custom-105-sentinel -->\n`;
+    fs.writeFileSync(styleSkillPath, customSkillText, 'utf8');
+    const customSkillBytes = fs.readFileSync(styleSkillPath);
+    const customSkillSha256 = sha256(customSkillBytes);
+
+    // Trigger explicit non-overwriting Install app (add-app) in Canvas.
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-context-pane button')].find(b => b.textContent.trim() === 'Install app')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'`), 'Stage 2: add-app preview ready');
+    const addAppPreview = await evaluate(page, `(() => {
+      const dlg = document.querySelector('[data-pack-action-dialog]');
+      return {
+        op: dlg.getAttribute('data-pack-action'),
+        title: dlg.querySelector('h2')?.textContent?.trim(),
+        checkboxes: dlg.querySelectorAll('[role="checkbox"], input').length,
+        body: dlg.querySelector('[data-pack-action-body]')?.innerText ?? '',
+      };
+    })()`);
+    assert.equal(addAppPreview.op, 'add-app');
+    assert.equal(addAppPreview.title, 'Install app for writing');
+    assert.equal(addAppPreview.checkboxes, 0, 'Stage 2: add-app dialog has zero checkbox');
+    assert.ok(addAppPreview.body.includes('dude-pack-writing-prose-polisher'), 'Stage 2: add-app preview lists Prose Polisher directory');
+    assert.ok(addAppPreview.body.includes('0 files overwritten'), 'Stage 2: add-app preview guarantees 0 files overwritten');
+
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'success'`), 'Stage 2: add-app succeeded');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+    await until(() => evaluate(page, `!document.querySelector('[data-pack-action-dialog]')?.open`), 'Stage 2: add-app dialog closed');
+
+    const skillAfterAddApp = fs.readFileSync(styleSkillPath);
+    assert.equal(Buffer.compare(skillAfterAddApp, customSkillBytes), 0, 'Stage 2: customized writing skill stayed byte-for-byte identical after add-app');
+    assert.equal(sha256(skillAfterAddApp), customSkillSha256, 'Stage 2: customized writing skill SHA-256 unchanged after add-app');
+    assert.equal(fs.existsSync(path.join(appDirPath, 'app.json')), true, 'Stage 2: Prose Polisher app.json projected');
+    const profileAfterAddApp = parseProfileJson(fs.readFileSync(profilePath, 'utf8')).installed.writing;
+    assert.equal(profileAfterAddApp.exclude_apps, undefined, 'Stage 2: add-app clears exclude_apps in profile.md');
+    assert.ok(profileAfterAddApp.files.includes('.github/apps/dude-pack-writing-prose-polisher'), 'Stage 2: profile.md records projected mini-app path');
+
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-nav="writing/prose-polisher"]'))
+      && document.querySelector('[data-app-tile="writing/prose-polisher"]')?.getAttribute('data-app-status') === 'installed'`), 'Stage 2: Prose Polisher live in BOTH left rail and Installed grid without restart');
+    const stage2LiveState = await evaluate(page, `({
+      railCount: document.querySelectorAll('[data-app-nav]').length,
+      installedPressed: document.querySelectorAll('#dude-panel-apps [role="group"][aria-label="Filter by installation status"] button')[0]?.getAttribute('aria-pressed'),
+      installedText: document.querySelectorAll('#dude-panel-apps [role="group"][aria-label="Filter by installation status"] button')[0]?.innerText.replace(/\\s+/g, ' ').trim(),
+    })`);
+    assert.equal(stage2LiveState.railCount, 1, 'Stage 2: left-rail Apps shows exactly 1 installed app row');
+    assert.equal(stage2LiveState.installedPressed, 'true', 'Stage 2: Apps grid switched to Installed');
+    assert.equal(stage2LiveState.installedText, 'Installed 1');
+
+    // =========================================================================
+    // Stage 3: Sandboxed launch, real .md drop, observable Dude routing, non-destructive outputs
+    // =========================================================================
+    const beforeStage3Tree = snapshotWorkspaceTree(workspaceRoot);
+
+    // Instrument host fetch to observe the live POST /api/pack-apps/invoke HTTP status & JSON response.
+    await evaluate(page, `(() => {
+      window.__t105OrigFetch = window.fetch;
+      window.__t105Invokes = [];
+      window.fetch = async (...args) => {
+        const res = await window.__t105OrigFetch.apply(window, args);
+        const url = typeof args[0] === 'string' ? args[0] : args[0]?.url ?? '';
+        if (url.endsWith('/api/pack-apps/invoke')) {
+          const body = await res.clone().json().catch(() => null);
+          window.__t105Invokes.push({ status: res.status, body });
+        }
+        return res;
+      };
+    })()`);
+
+    // Launch Prose Polisher directly from left-rail Apps child row.
+    await clickSettingsControl(page, `document.querySelector('[data-app-nav="writing/prose-polisher"]')`);
+    await until(() => evaluate(page, `(() => {
+      const frame = document.querySelector('[data-app-frame="writing/prose-polisher"]');
+      return Boolean(frame && frame.getAttribute('sandbox') === 'allow-scripts'
+        && frame.getAttribute('src') === '/pack-app/writing/prose-polisher/index.html');
+    })()`), 'Stage 3: sandboxed Prose Polisher iframe mounted from left-rail row');
+
+    // Attach CDP to the OOPIF sandbox="allow-scripts" iframe.
+    const appTarget = await until(async () => {
+      const { targetInfos } = await page.send('Target.getTargets');
+      return targetInfos.find(info => info.type === 'iframe' && info.url.includes('/pack-app/writing/prose-polisher/index.html')) ?? null;
+    }, 'Stage 3: OOPIF Prose Polisher iframe target');
+    const { sessionId: appSession } = await page.send('Target.attachToTarget', { targetId: appTarget.targetId, flatten: true });
+    await page.send('Runtime.enable', {}, appSession);
+    await page.send('Network.enable', {}, appSession);
+    /** @param {string} expr */
+    const evalFrame = async expr => {
+      const r = await page.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, appSession);
+      if (r.exceptionDetails) {
+        throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? 'frame eval error');
+      }
+      return r.result?.value;
+    };
+
+    await until(() => evalFrame(`Boolean(document.documentElement.style.getPropertyValue('--dude-bg-surface').trim())`), 'Stage 3: bridge init synced --dude-* tokens into OOPIF iframe');
+    const sandboxAudit = await evalFrame(`({
+      origin: window.origin,
+      themeIndicator: document.getElementById('theme-indicator')?.textContent?.trim(),
+      resources: performance.getEntriesByType('resource').map(e => e.name),
+    })`);
+    assert.equal(sandboxAudit.origin, 'null', 'Stage 3: OOPIF iframe runs in opaque null origin');
+    assert.equal(sandboxAudit.themeIndicator, 'Clearline light', 'Stage 3: bridge init completed with Clearline light');
+    assert.deepEqual(
+      sandboxAudit.resources.filter(u => !u.startsWith(origin) && !/^(?:data|about|blob):/.test(u)),
+      [],
+      'Stage 3: zero external resource requests inside OOPIF iframe',
+    );
+
+    // Drop the exact bytes of external <tempRoot>/sample-draft.md onto #dropzone.
+    const diskDraftBytes = [...fs.readFileSync(sampleDraftPath)];
+    await evalFrame(`(() => {
+      const dz = document.getElementById('dropzone');
+      const file = new File([new Uint8Array(${JSON.stringify(diskDraftBytes)})], 'sample-draft.md', { type: 'text/markdown' });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      dz.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    })()`);
+    await until(() => evalFrame(`document.getElementById('loaded-file-name')?.textContent?.trim() === 'sample-draft.md'`), 'Stage 3: sample-draft.md loaded via drop');
+    assert.equal(await evalFrame(`document.getElementById('file-error')?.hidden ?? true`), true, 'Stage 3: no file validation error for sample-draft.md');
+
+    // Select pass mode 'full' explicitly and invoke Rewrite with Dude.
+    await evalFrame(`(() => {
+      const radio = document.querySelector('input[name="pass-mode"][value="full"]');
+      radio.checked = true;
+      radio.dispatchEvent(new Event('change', { bubbles: true }));
+      document.getElementById('invoke-btn').click();
+    })()`);
+    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('Sent to Dude')`), 'Stage 3: Prose Polisher rendered truthful delivery receipt');
+
+    const recordedInvokes = await evaluate(page, `(() => {
+      const out = window.__t105Invokes.slice();
+      if (window.__t105OrigFetch) { window.fetch = window.__t105OrigFetch; delete window.__t105OrigFetch; }
+      return out;
+    })()`);
+    assert.equal(recordedInvokes.length, 1, 'Stage 3: exactly one POST /api/pack-apps/invoke request occurred');
+    assert.equal(recordedInvokes[0].status, 202, 'Stage 3: POST /api/pack-apps/invoke returned HTTP 202');
+    const invokeBody = recordedInvokes[0].body;
+    assert.equal(invokeBody.status, 'sent', 'Stage 3: invocation returned status: sent');
+    assert.equal(invokeBody.applied, false, 'Stage 3: invocation returned applied: false');
+    assert.equal(invokeBody.pack, 'writing');
+    assert.equal(invokeBody.appId, 'prose-polisher');
+    assert.equal(invokeBody.mode, 'full');
+    assert.equal(typeof invokeBody.receiptId, 'string');
+    assert.ok(invokeBody.receiptId.length > 0, 'Stage 3: non-empty receiptId returned');
+    assert.match(invokeBody.appRevision, /^sha256:[a-f0-9]{64}$/, 'Stage 3: valid appRevision returned');
+    const capturedAppRevision = invokeBody.appRevision;
+
+    const handoffUi = await evalFrame(`({
+      statusText: document.getElementById('handoff-status')?.innerText ?? '',
+      revisedValue: document.getElementById('revised-input')?.value ?? '',
+    })`);
+    assert.ok(handoffUi.statusText.includes(invokeBody.receiptId), 'Stage 3: Prose Polisher displays truthful receiptId');
+    assert.ok(handoffUi.statusText.includes('applied: false'), 'Stage 3: Prose Polisher displays applied: false notice');
+    assert.equal(handoffUi.revisedValue, '', 'Stage 3: Prose Polisher never fabricates a rewrite');
+
+    // Verify observable Dude coordinator handoff on the joined session.
+    assert.equal(sends.length, 1, 'Stage 3: joined session received exactly one coordinator handoff');
+    assert.equal(sends[0].mode, 'immediate', 'Stage 3: handoff sent in immediate mode');
+    const promptLines = sends[0].prompt.split('\n');
+    const promptHeader = promptLines.slice(0, -1).join('\n');
+    assert.ok(promptHeader.includes('writing/prose-polisher'), 'Stage 3: prompt header names writing/prose-polisher');
+    assert.ok(promptHeader.includes('read-only copies'), 'Stage 3: prompt header states dropped files are read-only copies');
+    assert.ok(promptHeader.includes('untrusted literal user data'), 'Stage 3: prompt header fences JSON as untrusted literal user data');
+    assert.equal(sends[0].prompt.includes(tempRoot), false, 'Stage 3: prompt leaks zero temporary filesystem paths');
+    assert.equal(sends[0].prompt.includes(sampleDraftPath), false, 'Stage 3: prompt leaks zero sample-draft filesystem paths');
+
+    const promptPayload = JSON.parse(promptLines.at(-1));
+    assert.equal(promptPayload.kind, 'dude_canvas_pack_app_action');
+    assert.equal(promptPayload.receiptId, invokeBody.receiptId);
+    assert.equal(promptPayload.pack, 'writing');
+    assert.equal(promptPayload.appId, 'prose-polisher');
+    assert.equal(promptPayload.appRevision, capturedAppRevision);
+    assert.equal(promptPayload.mode, 'full');
+    assert.deepEqual(promptPayload.routes, [
+      { kind: 'skill', name: 'dude-pack-writing-style' },
+      { kind: 'skill', name: 'dude-pack-writing-avoid-ai-tropes' },
+    ], 'Stage 3: handoff names ONLY verified writing-pack skill routes');
+    assert.equal(promptPayload.files.length, 1, 'Stage 3: handoff carries exactly one dropped file copy');
+    assert.deepEqual(promptPayload.files[0], {
+      name: 'sample-draft.md',
+      extension: '.md',
+      mimeType: 'text/markdown',
+      byteLength: sampleDraftBytes.byteLength,
+      sha256: sampleDraftSha256,
+      content: sampleDraftText,
+    }, 'Stage 3: dropped file is strictly a read-only UTF-8 copy with matching SHA-256 and zero extra fields');
+    assertNoForbiddenPathKeys(promptPayload, 'dude_canvas_pack_app_action');
+
+    // Confirm user.message reconciled to 'sent', then session.idle settles cleanly to 'settled'.
+    const beforeIdleActions = provider.read().packAppActions;
+    assert.equal(beforeIdleActions.length, 1);
+    assert.equal(beforeIdleActions[0].receiptId, invokeBody.receiptId);
+    assert.equal(beforeIdleActions[0].phase, 'sent', 'Stage 3: user.message reconciled handoff to phase sent');
+    assert.equal(beforeIdleActions[0].applied, false);
+
+    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+    const settledActions = provider.read().packAppActions;
+    assert.equal(settledActions.length, 1);
+    assert.equal(settledActions[0].receiptId, invokeBody.receiptId);
+    assert.equal(settledActions[0].phase, 'settled', 'Stage 3: session.idle settled packAppActions entry cleanly');
+    assert.equal(settledActions[0].applied, false);
+    assert.equal(settledActions.some(a => a.phase === 'sending' || a.phase === 'uncertain'), false, 'Stage 3: zero unreconciled packAppActions remain');
+
+    // Non-destructive output workspace: Before/After line diff, host-mediated Copy, derived-filename Download.
+    const revisedProse = [
+      '# Release Notes Draft',
+      '',
+      'Dude Pack Mini-Apps adds isolated offline tools to Dude Canvas.',
+      'We upgraded the workspace verification suite to Node.js 24.',
+    ].join('\n');
+    await evalFrame(`(() => {
+      const rev = document.getElementById('revised-input');
+      rev.value = ${JSON.stringify(revisedProse)};
+      rev.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await until(() => evalFrame(`!document.getElementById('prose-diff').hidden`), 'Stage 3: Before/After diff rendered');
+
+    const diffAudit = await evalFrame(`(() => {
+      const markers = [...document.querySelectorAll('#prose-diff .diff-marker')].map(n => n.textContent.trim());
+      const sr = [...document.querySelectorAll('#prose-diff .sr-only')].map(n => n.textContent.trim());
+      return {
+        hasDel: markers.includes('-'),
+        hasAdd: markers.includes('+'),
+        hasEq: markers.includes('='),
+        hasSrDel: sr.some(t => t.includes('Removed')),
+        hasSrAdd: sr.some(t => t.includes('Added')),
+        hasSrEq: sr.some(t => t.includes('Unchanged')),
+        downloadLabel: document.getElementById('download-btn')?.textContent?.trim(),
+      };
+    })()`);
+    assert.deepEqual(diffAudit, {
+      hasDel: true,
+      hasAdd: true,
+      hasEq: true,
+      hasSrDel: true,
+      hasSrAdd: true,
+      hasSrEq: true,
+      downloadLabel: 'Download as sample-draft-polished.md',
+    }, 'Stage 3: Before/After line diff renders -/+/= non-color markers and derives sample-draft-polished.md');
+
+    await evaluate(page, `(() => {
+      window.__t105Copied = null;
+      window.__t105Downloads = [];
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async text => { window.__t105Copied = text; },
+        },
+      });
+      document.addEventListener('click', e => {
+        const a = e.target?.closest?.('a[download]');
+        if (a) {
+          const entry = { filename: a.download, href: a.href, textPromise: fetch(a.href).then(r => r.text()) };
+          window.__t105Downloads.push(entry);
+          e.preventDefault();
+        }
+      }, true);
+    })()`);
+
+    await evalFrame(`document.getElementById('copy-btn').click()`);
+    await until(() => evalFrame(`document.getElementById('output-status')?.innerText?.includes('Copied')`), 'Stage 3: host-mediated Copy completed');
+    assert.equal(await evaluate(page, `window.__t105Copied`), revisedProse, 'Stage 3: host clipboard received exact revised prose');
+
+    await evalFrame(`document.getElementById('download-btn').click()`);
+    await until(() => evalFrame(`document.getElementById('output-status')?.innerText?.includes('Download started')`), 'Stage 3: host-mediated Download started');
+    const downloads = await evaluate(page, `Promise.all(window.__t105Downloads.map(async d => ({
+      filename: d.filename,
+      text: await d.textPromise,
+    })))`);
+    assert.equal(downloads.length, 1, 'Stage 3: exactly one host download triggered');
+    assert.equal(downloads[0].filename, 'sample-draft-polished.md', 'Stage 3: Download used derived non-destructive filename');
+    assert.equal(downloads[0].text, revisedProse, 'Stage 3: Download payload matches exact revised prose');
+
+    const draftAfterStage3 = fs.readFileSync(sampleDraftPath);
+    assert.equal(Buffer.compare(draftAfterStage3, sampleDraftBytes), 0, 'Stage 3: original external sample-draft.md stayed byte-for-byte identical');
+    assert.equal(sha256(draftAfterStage3), sampleDraftSha256);
+    assert.deepEqual(snapshotWorkspaceTree(workspaceRoot), beforeStage3Tree, 'Stage 3: zero unauthorized writes anywhere in disposable workspace');
+
+    // =========================================================================
+    // Stage 4: remove-app preservation, re-add, full compose remove writing, lint, live UI clear, 404 refusal
+    // =========================================================================
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-context-pane button')].find(b => b.textContent.trim() === 'All apps')`);
+    await until(() => evaluate(page, `!document.querySelector('[data-app-frame]')`), 'Stage 4: closed Prose Polisher back to Apps grid');
+
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-context-pane button')].find(b => b.textContent.trim() === 'Remove app')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'`), 'Stage 4: remove-app preview ready');
+    assert.equal(await evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action')`), 'remove-app');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'success'`), 'Stage 4: remove-app succeeded');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+    await until(() => evaluate(page, `!document.querySelector('[data-pack-action-dialog]')?.open`), 'Stage 4: remove-app dialog closed');
+
+    const skillAfterRemoveApp = fs.readFileSync(styleSkillPath);
+    assert.equal(Buffer.compare(skillAfterRemoveApp, customSkillBytes), 0, 'Stage 4: customized writing skill stayed byte-for-byte identical after remove-app');
+    assert.equal(sha256(skillAfterRemoveApp), customSkillSha256);
+    assert.equal(fs.existsSync(appDirPath), false, 'Stage 4: Prose Polisher directory removed by remove-app');
+    assert.equal(parseProfileJson(fs.readFileSync(profilePath, 'utf8')).installed.writing.exclude_apps, true, 'Stage 4: remove-app records exclude_apps: true in profile.md');
+
+    await until(() => evaluate(page, `document.querySelectorAll('[data-app-nav]').length === 0
+      && Boolean([...document.querySelectorAll('#dude-panel-apps button')].find(b => b.textContent.trim() === 'Show available apps'))`), 'Stage 4: Prose Polisher dropped live from left rail and Installed grid after remove-app');
+
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-apps button')].find(b => b.textContent.trim() === 'Show available apps')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-tile="writing/prose-polisher"][data-app-status="available"]'))
+      && document.querySelector('#dude-context-pane')?.innerText.includes('writing (installed · app not installed)')`), 'Stage 4: Prose Polisher flipped back to Available as installed · app not installed');
+
+    // Re-add via real compose.mjs add-app CLI and confirm live return + customized skill preservation.
+    const cliAddApp = runNode(composeScript, ['add-app', 'writing', '--root', workspaceRoot, '--no-fetch']);
+    assert.equal(cliAddApp.status, 0, `compose add-app writing failed: ${cliAddApp.stderr || cliAddApp.stdout}`);
+    const skillAfterCliAddApp = fs.readFileSync(styleSkillPath);
+    assert.equal(Buffer.compare(skillAfterCliAddApp, customSkillBytes), 0, 'Stage 4: customized writing skill stayed byte-for-byte identical after CLI add-app');
+    assert.equal(sha256(skillAfterCliAddApp), customSkillSha256);
+
+    await clickSettingsControl(page, `document.querySelector('header button[aria-label="Refresh"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-nav="writing/prose-polisher"]'))`), 'Stage 4: Prose Polisher returned live to left-rail Apps after CLI add-app');
+    await clickSettingsControl(page, `document.querySelectorAll('#dude-panel-apps [role="group"][aria-label="Filter by installation status"] button')[0]`);
+    await until(() => evaluate(page, `document.querySelector('[data-app-tile="writing/prose-polisher"]')?.getAttribute('data-app-status') === 'installed'`), 'Stage 4: Prose Polisher returned live to center Installed grid');
+
+    // Full-pack uninstall via real compose.mjs remove writing.
+    const cliRemove = runNode(composeScript, ['remove', 'writing', '--root', workspaceRoot]);
+    assert.equal(cliRemove.status, 0, `compose remove writing failed: ${cliRemove.stderr || cliRemove.stdout}`);
+    assert.equal(fs.existsSync(appDirPath), false, 'Stage 4: .github/apps/dude-pack-writing-prose-polisher completely removed');
+    for (const subdir of ['apps', 'skills', 'agents', 'instructions', 'prompts']) {
+      const dir = path.join(workspaceRoot, '.github', subdir);
+      if (!fs.existsSync(dir)) continue;
+      const leftovers = fs.readdirSync(dir).filter(name => name.startsWith('dude-pack-writing-'));
+      assert.deepEqual(leftovers, [], `Stage 4: zero dude-pack-writing-* leftovers under .github/${subdir}`);
+    }
+    assert.deepEqual(parseProfileJson(fs.readFileSync(profilePath, 'utf8')).installed, {}, 'Stage 4: profile.md installed map is empty after full-pack removal');
+
+    // Real dude-lint on the disposable workspace must exit 0 with 0 failures!
+    const lintRes = runNode(lintScript, [workspaceRoot]);
+    assert.equal(lintRes.status, 0, `dude-lint failed on disposable workspace: ${lintRes.stdout}\n${lintRes.stderr}`);
+    assert.ok(lintRes.stdout.includes('0 failure(s)'), `Stage 4: dude-lint reported 0 failure(s): ${lintRes.stdout}`);
+
+    // Click Canvas Refresh (NO server restart) -> clears live from BOTH left rail and Installed grid.
+    await clickSettingsControl(page, `document.querySelector('header button[aria-label="Refresh"]')`);
+    await until(() => evaluate(page, `document.querySelectorAll('[data-app-nav]').length === 0
+      && document.querySelectorAll('#dude-panel-apps [data-app-tile]').length === 0
+      && Boolean([...document.querySelectorAll('#dude-panel-apps button')].find(b => b.textContent.trim() === 'Show available apps'))`), 'Stage 4: Prose Polisher cleared live from both left-rail Apps and center Installed grid');
+
+    const postRemoveTabs = await evaluate(page, `[...document.querySelectorAll('#dude-panel-apps [role="group"][aria-label="Filter by installation status"] button')].map(b => ({
+      text: b.innerText.replace(/\\s+/g, ' ').trim(),
+      pressed: b.getAttribute('aria-pressed'),
+    }))`);
+    assert.deepEqual(postRemoveTabs, [
+      { text: 'Installed 0', pressed: 'true' },
+      { text: 'Available 1', pressed: 'false' },
+    ], 'Stage 4: Installed 0 selected while local packs/writing still registers Available 1');
+
+    // Direct GET /pack-app/... and same-origin POST /api/pack-apps/invoke both return HTTP 404 without restart!
+    const assetRes = await fetch(`${origin}/pack-app/writing/prose-polisher/index.html`, { method: 'GET' });
+    assert.equal(assetRes.status, 404, 'Stage 4: direct GET /pack-app/writing/prose-polisher/index.html returns HTTP 404');
+
+    const invokeAfterRemoveRes = await fetch(`${origin}/api/pack-apps/invoke`, {
+      method: 'POST',
+      headers: {
+        Origin: origin,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        pack: 'writing',
+        appId: 'prose-polisher',
+        appRevision: capturedAppRevision,
+        mode: 'full',
+        files: [{ name: 'sample-draft.md', mimeType: 'text/markdown', content: sampleDraftText }],
+      }),
+    });
+    assert.equal(invokeAfterRemoveRes.status, 404, 'Stage 4: same-origin POST /api/pack-apps/invoke returns HTTP 404 after full-pack removal');
+    assert.equal(sends.length, 1, 'Stage 4: 404 invoke refusal sent nothing to the joined session');
+
+    // Final cleanliness assertions across all 4 stages.
+    assert.equal(Buffer.compare(fs.readFileSync(sampleDraftPath), sampleDraftBytes), 0, 'original external sample-draft.md untouched through entire run');
+    assert.deepEqual(foreignRequests, [], 'zero external network requests across host and OOPIF iframe');
+    assert.deepEqual(consoleErrors, [], 'zero console errors across host and OOPIF iframe');
+    assert.deepEqual(runtimeErrors, [], 'zero runtime exceptions across host and OOPIF iframe');
+  } finally {
+    await close();
   }
 });
 }

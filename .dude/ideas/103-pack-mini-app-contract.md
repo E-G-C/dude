@@ -1,8 +1,8 @@
 ---
 title: Pack Mini-App Contract and Routing
 slug: pack-mini-app-contract
-status: draft
-spec_path:
+status: defined
+spec_path: .dude/specs/103-pack-mini-app-contract/spec.md
 work_intent: create
 work_domain: code
 ---
@@ -49,34 +49,14 @@ For definition; no answer is needed to capture this idea.
 No user-supplied assumptions recorded.
 
 <!-- dude:managed:start -->
-## Brainstorm Notes
+## Definition Summary
 
-Split from `.dude/ideas/089-dude-canvas-redesign.md` (runtime/contract half of `Features to split out from 089`, item 2). `103` defines the headless pack and runtime contract (manifest, sandboxing, lifecycle transactions, and Dude routing) with no UI source changes; `104` (`canvas-pack-apps-launcher`) owns the Canvas launcher UI and its design-approval gate; `105` (`pack-mini-apps`) owns the combined end-to-end check across both.
+Defined lean headless package at `.dude/specs/103-pack-mini-app-contract/` (`spec.md`, `plan.md`, `tasks.md`) under explicit Ship.
 
-### Selected Mockup Baseline And Feature Boundary
-
-- **Selected contract reference shape for `103`:** In Question 5 (2026-12-15T17:38:26Z), the user selected `.dude/specs/089-dude-canvas-redesign/design/variants/round-5-revisions/dude-canvas-r5-rev8.html` (SHA-256 `371c3857958fdbccdc543b9c53d1695023f082ff606eee17c5f7abbeb5574354`, source `.dude/specs/089-dude-canvas-redesign/design/source/src/r5-apps.js`, and screenshots `.dude/specs/089-dude-canvas-redesign/design/screenshots/rev4/r5v4-apps-launcher-1440.png`, `rev4/r5v4-apps-prose-polisher-1440.png`, and `rev5/r5v5-nav-sections-apps-1440.png`) as the target Apps and Prose Polisher shape inside `089`'s approved shell. `103`'s contract will align with those fields and routed flows while enforcing one owning pack per mini-app under the standalone-pack guardrail.
-- **Approved `089` Phase 1 workspace shell:** `.dude/specs/089-dude-canvas-redesign/design/dude-canvas-redesign.html` (SHA-256 `09f5f27899548c92a5d4d5778d13df1aca621181f49fa27c8406398ff4a2798c`; `.dude/specs/089-dude-canvas-redesign/spec.md`, `design_status: approved`) defines the three-pane workspace, flat Clearline/Dude/Strata/GitHub-app themes, and direct session-action model that `104` and installed mini-apps will live inside. Phase 1 excluded `r5-apps.js` and removed the Apps launcher and Prose Polisher prototype when that work split into `103`, `104`, and `105`.
-- **Where formal UI mockup approval belongs (`dude-pack-design-workflow`):** `103` is the headless contract feature (`work_domain: code`, no UI source changes). `.dude/ideas/104-canvas-pack-apps-launcher.md` (`canvas-pack-apps-launcher`) is the Canvas UI feature that owns the launcher UI, the Prose Polisher screen, and the mandatory UI mockup approval gate (`design_status: approved` with an exact `preview_path` inside `.dude/specs/104-canvas-pack-apps-launcher/spec.md`). This brainstorm reply settles `103`'s contract baseline; it does not set `design_status: approved` on `104`. Formal UI approval happens after `104` is defined with its own scoped `.dude/specs/104-canvas-pack-apps-launcher/design/` artifact (aligned to `r5-rev8`'s Apps and Prose Polisher design) and approved there.
-
-### Contract Shape From `r5-rev8` And Current Packs
-
-- **Current `pack.md` baseline:** Today's pack manifests (such as `packs/writing/pack.md`) declare `name`, `description`, `use-cases`, and `provides` (`agents`, `skills`), and project `agents`, `skills`, `instructions`, and `prompts` into `.github/`. Keep `103`'s manifest extension minimal and additive so packs without mini-apps stay unchanged.
-- **Per-app metadata illustrated in `r5-apps.js`:** `id`, `name` (label), `cat` (category), `icon`, single owning `pack`, `desc` (short description), `keywords` (search aliases), `accepts` (human-readable accepted inputs), and `routes` (declared Dude skills or agents owned by that pack).
-- **Single-pack ownership correction:** The prototype's `token-studio` example listed `pack: 'clearline & strata'` and routed across both packs, which breaks the standalone-pack guardrail. `103`'s contract requires one owning pack per mini-app, routing only through skills or agents owned by that pack or core.
-- **Routed flow illustrated by Prose Polisher:** File drop or file picker input (`.md`, `.txt`, `.docx` in `r5-apps.js`), structured option selection (`full`, `plain`, `tropes`), Dude execution routed through declared pack skills (`dude-pack-writing-style`, `dude-pack-writing-avoid-ai-tropes`), and structured before/after diff plus change-summary output.
-
-### Core Pack Guardrails To Preserve
-
-- **Core standalone independence:** Dude and Canvas run identically when zero pack mini-apps are installed; core never depends at runtime on an optional pack.
-- **Pack isolation:** Standalone packs cannot name, route to, validate through, or ambiently activate another pack.
-- **Transactional lifecycle:** Authoritative mini-app source lives under `packs/<name>/`; `compose` install, refresh, and remove record every projected file in the profile's exact safe `files` list and restore prior bytes on caught failure.
-- **Mandatory UI mockup approval:** Any feature that changes UI requires explicit mockup approval (`exploring -> proposed -> approved`) in its owning design spec before UI source is written. Keeping `103` headless leaves that gate with `104` unless Open Question 6 changes the boundary.
-
-### Related References
-
-- Sibling split records: `.dude/ideas/104-canvas-pack-apps-launcher.md` and `.dude/ideas/105-pack-mini-apps.md`.
-- Related pack transaction and metadata records: `.dude/ideas/031-transactional-pack-refresh.md`, `.dude/ideas/041-pack-discovery-metadata.md`, and `.dude/ideas/083-one-step-pack-actions.md`.
+- **Scope boundary**: Strictly headless pack and runtime contract (zero Canvas frontend UI changes; `104-canvas-pack-apps-launcher` owns the launcher interface, Prose Polisher UI, and mandatory UI mockup approval gate; `105-pack-mini-apps` owns the combined end-to-end check).
+- **Pack & lifecycle contract**: Authoritative mini-apps live in `packs/<pack>/apps/dude-pack-<pack>-<app-id>/` (`app.json` v1 aligned to `r5-apps.js` with strict single-pack ownership + entry HTML + static assets) with optional additive `provides.apps` in `pack.md`, projected transactionally by `compose` into `.github/apps/dude-pack-<pack>-<app-id>`, recorded in `.dude/metadata/profile.md`, preserved across `@dude upgrade`, and validated by `dude-lint` and `compose verify`.
+- **Canvas runtime contract**: Profile-authoritative live discovery (`GET /api/pack-apps`, zero runtime `packs/` reads), offline opaque-origin sandboxed asset serving (`GET /pack-app/<pack>/<app-id>/<asset>` with strict CSP and no path traversal or symlinks), closed typed `postMessage` bridge (`GET /pack-app-bridge/bridge.mjs`), server-side plain-text file-drop validation (256 KiB cap, max 4 files, read-only copies, no external paths, non-destructive output), and coordinator-owned joined-session routing (`POST /api/pack-apps/invoke` reusing `needs-you.mjs` idle/waiter/uncertain-delivery guards).
+- **Tasks**: 5 sequential/phased canonical units (`T001@103a01f1` through `T005@103e05b5`).
 <!-- dude:managed:end -->
 
 ## Coordinator Log
@@ -84,3 +64,15 @@ Split from `.dude/ideas/089-dude-canvas-redesign.md` (runtime/contract half of `
 - 2026-12-11T13:50:23Z - brainstorm: Captured first draft split out from .dude/ideas/089-dude-canvas-redesign.md per user confirmation.
 - 2026-12-15T17:22:48Z - brainstorm: Recorded Canvas brainstorm note on approved mockup alignment and refreshed managed Brainstorm Notes with verified 089 approved-mock vs r5-rev8 prototype contract boundaries.
 - 2026-12-15T17:38:26Z - brainstorm: Recorded Canvas Inbox response selecting dude-canvas-r5-rev8.html as 103's contract reference shape and noting 104 as the UI feature owning formal design-workflow mockup approval.
+- 2026-12-16T00:29:09Z - define: Defined lean headless package at .dude/specs/103-pack-mini-app-contract/ (spec.md, plan.md, tasks.md) under explicit Ship.
+- 2026-12-16T00:41:43Z - work: Claimed T001@103a01f1 for the user-authorized autonomous Work invocation; implementation has not started.
+- 2026-12-16T01:06:34Z - close: Settled T001@103a01f1 [x] after independent Tester (52/52 tests, build-dev, dude-lint 0 failures) and Code Reviewer acceptance.
+- 2026-12-16T01:07:00Z - work: Claimed T002@103b02e2 for the user-authorized autonomous Work invocation; implementation has not started.
+- 2026-12-16T01:29:08Z - close: Settled T002@103b02e2 [x] after independent Tester (554 pass / 0 fail / 2 Windows-only skips, compose verify 20/20 [OK], build-dev, dude-lint 0 failures) and Code Reviewer acceptance.
+- 2026-12-16T01:29:26Z - work: Claimed T003@103c03d3 for the user-authorized autonomous Work invocation; implementation has not started.
+- 2026-12-16T01:50:27Z - close: Settled T003@103c03d3 [x] after independent Tester (19/19 tests, build-dev, dude-lint 0 failures) and Code Reviewer acceptance.
+- 2026-12-16T01:50:58Z - work: Claimed T004@103d04c4 for the user-authorized autonomous Work invocation; implementation has not started.
+- 2026-12-16T02:34:02Z - close: Settled T004@103d04c4 [x] after independent Tester (567 pass / 0 fail / 13 macOS platform skips, browser.test.mjs syntax OK, build-dev, dude-lint 0 failures) and Code Reviewer acceptance.
+- 2026-12-16T02:34:21Z - work: Claimed T005@103e05b5 for the user-authorized autonomous Work invocation; implementation has not started.
+- 2026-12-16T03:07:48Z - close: Settled T005@103e05b5 [x] after independent Tester (1,242 pass / 0 fail / 15 macOS platform skips across 15 suites, compose verify 20/20 [OK], build-dev, dude-lint 0 failures) and Code Reviewer acceptance.
+- 2026-12-16T03:07:48Z - close: Completed feature 103-pack-mini-app-contract (5/5 tasks [x], no ready task) under explicit Ship; recorded advisory Rubber Duck retrospective in .dude/specs/103-pack-mini-app-contract/retrospective.md.

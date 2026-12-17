@@ -860,6 +860,30 @@
     },
     "updated_at": "2026-12-16T12:25:17.611Z"
   },
+  ".dude/specs/103-pack-mini-app-contract/tasks.md": {
+    "glyphs": {
+      "T001@103a01f1": "x",
+      "T002@103b02e2": "x",
+      "T003@103c03d3": "x",
+      "T004@103d04c4": "x",
+      "T005@103e05b5": "x"
+    },
+    "updated_at": "2026-12-16T03:07:27.000Z"
+  },
+  ".dude/specs/104-canvas-pack-apps-launcher/tasks.md": {
+    "glyphs": {
+      "T001@1041a8c2": "x",
+      "T002@1042b9d4": "x",
+      "T003@1043c7e6": "x"
+    },
+    "updated_at": "2026-12-17T00:21:11.000Z"
+  },
+  ".dude/specs/105-pack-mini-apps/tasks.md": {
+    "glyphs": {
+      "T001@1051e2e1": "x"
+    },
+    "updated_at": "2026-12-17T01:26:31.000Z"
+  },
   ".dude/specs/110-shadcn-pack-managed-skill/tasks.md": {
     "glyphs": {
       "T001@8f3a2c71": "x",
@@ -899,5 +923,14 @@
       "T002@6f1b8d42": "x"
     },
     "updated_at": "2026-12-16T20:15:32.005Z"
+  },
+  ".dude/specs/115-pack-mini-app-authoring-docs/tasks.md": {
+    "glyphs": {
+      "T001@115a1c01": "x",
+      "T002@115b2d02": "x",
+      "T003@115c3e03": "x",
+      "T004@115d4f04": "x"
+    },
+    "updated_at": "2026-12-17T03:44:40.000Z"
   }
 }

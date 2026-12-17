@@ -24,6 +24,7 @@ It is maintained by `dude-compose`. Do not hand-edit the `installed` map.
         ".github/agents/dude-pack-authoring-pack-smith.agent.md",
         ".github/agents/dude-pack-authoring-prompt-smith.agent.md",
         ".github/agents/dude-pack-authoring-skill-smith.agent.md",
+        ".github/skills/dude-pack-authoring-app-conventions",
         ".github/skills/dude-pack-authoring-instruction-conventions",
         ".github/skills/dude-pack-authoring-pack-conventions",
         ".github/skills/dude-pack-authoring-prompt-conventions"

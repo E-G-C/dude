@@ -39,7 +39,7 @@ const EXPECTED_REVIEW_STATIC = Object.freeze([
 const PACKAGE_SECTION_START = '----- BEGIN BUNDLED PACKAGE LICENSE -----';
 const PACKAGE_SECTION_END = '----- END BUNDLED PACKAGE LICENSE -----';
 const SCOPED_DEPENDENCY_SKIP = 'requires installed scoped dependencies; run `npm ci --prefix scripts/dude-canvas-ui` (intentionally outside recursive tests)';
-const APP_GZIP_BUDGET_BYTES = 368_640;
+const APP_GZIP_BUDGET_BYTES = 378_880;
 const LEGACY_FRAMEWORK_PATTERN = /@fluentui|@griffel|\btabster\b|\bkeyborg\b/i;
 
 /** @param {string} relative */
@@ -745,10 +745,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 127_717, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 131_476, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    'cc54f2f96e7a2eb9dc036142249ed9c3322f91feaef1f25d3e8023246211f18f',
+    'ce0baff4f77d6b15d4c477155f1ce3a86866f88a02203a2899f75c02fcc902f3',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);
@@ -768,10 +768,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_143_157, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_170_361, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    '03d3708fd7f7b123fac9512e1e8062fc8c62590f273219e37b1eda128d689d5d',
+    '23843029e1e2a9b9e7b9845904e0594514311d39c6963ae61b354f4ff5bce215',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');
@@ -983,8 +983,8 @@ test('shipped runtime combined gzip -9 -n budget and complete legal notice are a
   assertPortableGzipStream(cssGzip.stdout, repeatedCssGzip.stdout, css, 'system gzip -9 -n app.css');
   assertCombinedGzipBudget(appGzip.stdout.length, cssGzip.stdout.length, 'system gzip -9 -n');
   const combinedGzipBytes = appGzip.stdout.length + cssGzip.stdout.length;
-  // Feature 099 invests 111's reclaimed Fluent headroom into the 3-mode New Work intake UI
-  // while keeping the hard 358,400 B combined gzip ceiling strictly enforced.
+  // Combining 099 (Rich New Work Intake), 114 (Attachment Image Annotation + Inbox titles),
+  // and 104 (Pack Apps Launcher) keeps the recalibrated 370 KiB combined gzip ceiling strictly enforced.
   assert.ok(
     APP_GZIP_BUDGET_BYTES - combinedGzipBytes >= 0,
     `expected non-negative headroom inside ${APP_GZIP_BUDGET_BYTES}-byte combined gzip budget; got ${APP_GZIP_BUDGET_BYTES - combinedGzipBytes} bytes`,
@@ -1042,8 +1042,8 @@ function t011Sources() {
 
 function assertT011WorkspaceContract() {
   const { app, hook, needs, review, styles, theme, workbench, featureView, teamCatalog } = t011Sources();
-  assert.match(app, /const VIEWS = \['overview', 'context', 'needs', 'new', 'specialists', 'skills', 'memory', 'settings'\]/);
-  assert.match(app, /const TITLES = \{ overview: 'Workbench', context: 'Work item', needs: 'Inbox', new: 'New work', specialists: 'Specialists',\s*skills: 'Skills', packs: 'Packs', memory: 'Memory', settings: 'Settings' \}/);
+  assert.match(app, /const VIEWS = \['overview', 'context', 'needs', 'new', 'apps', 'specialists', 'skills', 'memory', 'settings'\]/);
+  assert.match(app, /const TITLES = \{ overview: 'Workbench', context: 'Work item', needs: 'Inbox', new: 'New work', apps: 'Apps', specialists: 'Specialists',\s*skills: 'Skills', packs: 'Packs', memory: 'Memory', settings: 'Settings' \}/);
   assert.equal((app.match(/<FindWork\b/g) ?? []).length, 1);
   assert.equal((app.match(/data-dude-canvas-root=""/g) ?? []).length, 1);
   assert.match(app, /<TabsList[\s\S]*?activateOnFocus=\{false\}/);
@@ -1077,6 +1077,7 @@ function assertT011WorkspaceContract() {
       '/api/needs-you/capture-receipt',
       '/api/needs-you/respond',
       '/api/needs-you/review/open',
+      '/api/pack-apps',
       '/api/packs',
       '/api/packs/action',
       // Phase B: the one explicit catalog discovery and the one fixed source-write route.
@@ -1093,6 +1094,7 @@ function assertT011WorkspaceContract() {
   assert.match(hook, /`\/api\/needs-you\/review\/history\?\$\{query\}`/);
   assert.match(hook, /`\/api\/catalog\/\$\{kind\}`/);
   assert.match(hook, /nwFetch\('\/api\/actions\/lifecycle'/);
+  assert.match(hook, /nwFetch\('\/api\/pack-apps\/invoke'/);
   assert.match(hook, /`\/api\/new-work\/issues\$\{/);
   assert.match(hook, /`\/api\/new-work\/files\$\{/);
   assert.match(hook, /nwFetch\('\/api\/new-work\/attachments'/);
@@ -1403,7 +1405,7 @@ test('074 About reads through the shared helper, bound to the hook lifetime and 
     'either the hook lifetime or the caller exit aborts the read');
   assert.match(reader, /return json\('\/api\/about', \{ signal: link\.signal \}\)\.finally\(link\.off\);/);
   assert.match(reader, /\}, \[\]\);/, 'a stable reader cannot rerun an entry read');
-  assert.match(hook, /respond, capture, packAction, requestImport, openReview, readHistory, readAbout,\s*readCatalog, lifecycleAction, readNewWorkIssues, readNewWorkFiles, attachmentContentUrl,\s*uploadNewWorkAttachment, replaceNewWorkAttachment, removeNewWorkAttachment, submitNewWork \};/);
+  assert.match(hook, /respond, capture, packAction, requestImport, openReview, readHistory, readAbout,\s*readCatalog, lifecycleAction, invokePackApp, readNewWorkIssues, readNewWorkFiles, attachmentContentUrl,\s*uploadNewWorkAttachment, replaceNewWorkAttachment, removeNewWorkAttachment, submitNewWork \};/);
   // 072 replaces the footer's "About · Read only" with the recorded installed version, and the
   // channel row's label with "Update channel"; the rest of About's copy is unchanged. The footer's
   // version is a template literal, so its fixed parts are what the published bundle keeps.

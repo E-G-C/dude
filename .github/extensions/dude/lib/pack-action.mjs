@@ -34,11 +34,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   cmdAdd,
+  cmdAddApp,
   cmdPreviewAdd,
+  cmdPreviewAddApp,
   cmdPreviewRefresh,
   cmdPreviewRemove,
+  cmdPreviewRemoveApp,
   cmdRefresh,
   cmdRemove,
+  cmdRemoveApp,
 } from '../../../skills/dude-compose/compose.mjs';
 import { CATALOG_GIT_HOME_ENV, awaitStart } from './catalog-reader.mjs';
 
@@ -51,10 +55,10 @@ export const PACK_ACTION_REQUEST_ENV = 'DUDE_CANVAS_PACK_ACTION';
  * `custom` reads `source` as a custom location, as given, with `folder` the
  * folder within it; a pack added or refreshed that way is recorded custom.
  * `trackedRef` is the ref the record tracks when `ref` pins the read to a
- * previewed commit.
- * @typedef {{ op: 'preview' | 'apply', operation: 'install' | 'remove' | 'refresh', name: string,
+ * previewed commit. Optional `includeApps` is accepted strictly on `install`.
+ * @typedef {{ op: 'preview' | 'apply', operation: 'install' | 'remove' | 'refresh' | 'add-app' | 'remove-app', name: string,
  *   source: string | null, ref: string | null, custom: boolean, folder: string | null, trackedRef: string | null,
- *   fetch: boolean }} PackActionRequest
+ *   fetch: boolean, includeApps?: boolean }} PackActionRequest
  */
 
 /**
@@ -66,9 +70,13 @@ function parseRequest(text) {
   const value = text === undefined ? null : JSON.parse(text);
   const keys = ['op', 'operation', 'name', 'source', 'ref', 'custom', 'folder', 'trackedRef', 'fetch'];
   const nullOrText = (/** @type {unknown} */ field) => field === null || typeof field === 'string';
+  const hasIncludeApps = Boolean(value && typeof value === 'object' && !Array.isArray(value) && Object.hasOwn(value, 'includeApps'));
+  const expectedKeyCount = keys.length + (hasIncludeApps ? 1 : 0);
   if (!value || typeof value !== 'object' || Array.isArray(value)
-    || Object.keys(value).length !== keys.length || !keys.every(key => Object.hasOwn(value, key))
-    || (value.op !== 'preview' && value.op !== 'apply') || !['install', 'remove', 'refresh'].includes(value.operation)
+    || Object.keys(value).length !== expectedKeyCount || !keys.every(key => Object.hasOwn(value, key))
+    || (value.op !== 'preview' && value.op !== 'apply')
+    || !['install', 'remove', 'refresh', 'add-app', 'remove-app'].includes(value.operation)
+    || (hasIncludeApps && (value.operation !== 'install' || typeof value.includeApps !== 'boolean'))
     || typeof value.name !== 'string' || !nullOrText(value.source) || !nullOrText(value.ref) || !nullOrText(value.folder)
     || !nullOrText(value.trackedRef) || typeof value.custom !== 'boolean' || typeof value.fetch !== 'boolean'
     // A custom read names its location, and only a custom location has a folder within it.
@@ -120,6 +128,9 @@ async function handle(root) {
     if (request.operation === 'remove') {
       return request.op === 'preview' ? cmdPreviewRemove({ root, name }) : cmdRemove({ root, name });
     }
+    if (request.operation === 'remove-app') {
+      return request.op === 'preview' ? cmdPreviewRemoveApp({ root, name }) : cmdRemoveApp({ root, name });
+    }
     const args = {
       root, name, fetch: request.fetch,
       ...(request.source === null ? {} : { source: request.source }),
@@ -127,10 +138,13 @@ async function handle(root) {
       ...(request.custom ? { custom: true } : {}),
       ...(request.folder === null ? {} : { packsPath: request.folder }),
       ...(request.trackedRef === null ? {} : { trackedRef: request.trackedRef }),
+      ...(request.operation === 'install' && typeof request.includeApps === 'boolean' ? { includeApps: request.includeApps } : {}),
       ...(access ? { access } : {}),
     };
     if (request.op === 'preview') {
-      return request.operation === 'install' ? await cmdPreviewAdd(args) : await cmdPreviewRefresh(args);
+      if (request.operation === 'install') return await cmdPreviewAdd(args);
+      if (request.operation === 'add-app') return await cmdPreviewAddApp(args);
+      return await cmdPreviewRefresh(args);
     }
     // Compose acquired the source and removed its copy before it asks, so the
     // access ends here, before a write can be allowed. A release message the
@@ -139,9 +153,9 @@ async function handle(root) {
       access?.release();
       return askParent();
     };
-    return request.operation === 'install'
-      ? await cmdAdd({ ...args, force: false, beforeWrite })
-      : await cmdRefresh({ ...args, beforeWrite });
+    if (request.operation === 'install') return await cmdAdd({ ...args, force: false, beforeWrite });
+    if (request.operation === 'add-app') return await cmdAddApp({ ...args, beforeWrite });
+    return await cmdRefresh({ ...args, beforeWrite });
   } catch (error) {
     // No mutation is claimed: the parent judges that by whether it let this child write.
     return { ok: false, code: 2, error: error instanceof Error ? error.message : String(error),

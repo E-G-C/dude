@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import {
   addProvide,
   listProvide,
+  parsePackApps,
   parsePackManifestMetadata,
   parseRequiredTools,
   USE_CASE_ID_RE,
@@ -323,4 +324,63 @@ test('parseRequiredTools reads requires.tools as an inline or block list, and on
   }
   assert.deepEqual(required.get('rust'), ['cargo']);
   assert.deepEqual(required.get('beads'), ['bd']);
+});
+
+test('addProvide, listProvide, and parsePackApps support optional provides.apps', () => {
+  // Absent provides / absent apps / missing frontmatter default to [].
+  for (const omitted of [BLOCK, INLINE, NO_PROVIDES, 'no frontmatter here']) {
+    assert.deepEqual(parsePackApps(omitted), []);
+  }
+
+  // addProvide + listProvide + parsePackApps round-trip in block form (sorted + idempotent).
+  const withFirst = addProvide(BLOCK, 'apps', 'dude-pack-hugo-site-preview');
+  const withTwo = addProvide(withFirst, 'apps', 'dude-pack-hugo-asset-check');
+  assert.equal(addProvide(withTwo, 'apps', 'dude-pack-hugo-site-preview'), withTwo);
+  const expectedBlock = ['dude-pack-hugo-asset-check', 'dude-pack-hugo-site-preview'];
+  assert.deepEqual(listProvide(withTwo, 'apps'), expectedBlock);
+  assert.deepEqual(parsePackApps(withTwo), expectedBlock);
+  assert.deepEqual(listProvide(withTwo, 'skills'), ['dude-pack-hugo-site-builder']);
+
+  // Inline list form (empty, populated, quoted) + preserves inline style on addProvide.
+  const inlineApps = manifest('name: writing\nprovides:\n  apps: []');
+  assert.deepEqual(parsePackApps(inlineApps), []);
+  const inlineAdded = addProvide(inlineApps, 'apps', 'dude-pack-writing-prose-polisher');
+  assert.match(inlineAdded, /apps: \[dude-pack-writing-prose-polisher\]/);
+  assert.deepEqual(listProvide(inlineAdded, 'apps'), ['dude-pack-writing-prose-polisher']);
+  assert.deepEqual(parsePackApps(inlineAdded), ['dude-pack-writing-prose-polisher']);
+
+  assert.deepEqual(
+    parsePackApps(manifest('provides:\n  apps: ["dude-pack-writing-a", \'dude-pack-writing-b\']\n  skills: []')),
+    ['dude-pack-writing-a', 'dude-pack-writing-b'],
+  );
+  assert.deepEqual(
+    parsePackApps(manifest('provides:\n  apps:\n    - dude-pack-writing-a\n    - "dude-pack-writing-b"\n  skills:\n    - dude-pack-writing-style')),
+    ['dude-pack-writing-a', 'dude-pack-writing-b'],
+  );
+
+  // Scoped strictly under `provides:`: top-level or `requires:` `apps:` is ignored.
+  assert.deepEqual(
+    parsePackApps(manifest('apps: [ignored]\nrequires:\n  apps: [also-ignored]\nprovides:\n  skills: [dude-pack-x-s]')),
+    [],
+  );
+
+  // Malformed declarations fail loudly.
+  assert.throws(() => parsePackApps(manifest('provides:\n  apps: dude-pack-x-a')), /provides\.apps must be a list/);
+  assert.throws(() => parsePackApps(manifest('provides:\n  apps: [dude-pack-x-a, ]')), /empty item/);
+  assert.throws(() => parsePackApps(manifest('provides:\n  apps:\n    -')), /empty item/);
+  assert.throws(() => parsePackApps(manifest('provides:\n  apps: [dude-pack-x-a, "dude-pack-x-a"]')), /duplicate value/);
+  assert.throws(() => parsePackApps(manifest('provides:\n  apps: [a]\n  apps: [b]')), /must not be repeated/);
+  assert.throws(() => parsePackApps(manifest('provides:\n  apps:\n    nested: true')), /provides\.apps must be a list/);
+  assert.throws(() => addProvide(BLOCK, /** @type {any} */ ('widgets'), 'x'), /unsupported provides kind/);
+  assert.throws(() => listProvide(BLOCK, /** @type {any} */ ('widgets')), /unsupported provides kind/);
+
+  // Catalog packs parse cleanly: `writing` declares Prose Polisher; remaining packs declare [].
+  const catalogDir = path.join(REPOSITORY_ROOT, 'packs');
+  for (const entry of fs.readdirSync(catalogDir, { withFileTypes: true })) {
+    const manifestPath = path.join(catalogDir, entry.name, 'pack.md');
+    if (entry.isDirectory() && fs.existsSync(manifestPath)) {
+      const expected = entry.name === 'writing' ? ['dude-pack-writing-prose-polisher'] : [];
+      assert.deepEqual(parsePackApps(fs.readFileSync(manifestPath, 'utf8')), expected, entry.name);
+    }
+  }
 });
