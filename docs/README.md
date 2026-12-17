@@ -21,6 +21,7 @@ Read only what you need:
 - [Bundle upgrading](upgrading.md) — ownership, preservation, preview/apply, and rollback.
 - [Repository development workflow](commands.md#repository-development-workflow) for core, pack, project-local, and docs-only changes.
 - [Pack catalog](../packs/README.md) — the 17 optional expansions, including tracked work, domain specialists, visual systems, release tooling, and writing support.
+- [Authoring pack mini-apps](pack-mini-apps.md) — directory layout, `app.json` v1 contract, offline sandbox bridge, and verification for Canvas mini-apps.
 - [Starting from a PRD draft](prd-drafts.md) — turn a longer markdown PRD into Dude files.
 - [Agent coordination roadmap (proposed)](agent-coordination-roadmap.md) — planning input for collision-safe feature capture and later agent communication, not a feature definition.
 - [Definition and execution reference](reference.md) — deeper ownership, task, and quality rules.
