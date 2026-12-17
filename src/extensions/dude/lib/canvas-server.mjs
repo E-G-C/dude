@@ -25,6 +25,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PACK_APP_LIMITS } from '../../../skills/dude-engine/lib/pack-app.mjs';
 import { PACK_NAME_RE } from '../../../skills/dude-engine/lib/profile.mjs';
 import { resolveMutationPath } from '../../../skills/dude-engine/lib/workspace-paths.mjs';
 import {
@@ -35,6 +36,11 @@ import {
   refreshNowProjection,
 } from './projection.mjs';
 import { NEEDS_YOU_LIMITS, NeedsYouError } from './needs-you.mjs';
+import {
+  PackAppsRuntimeError,
+  readPackAppAsset,
+  readPackApps,
+} from './pack-apps.mjs';
 import { REVIEW_LIMITS, ReviewError } from './review.mjs';
 import { addPackSource, packActionRevision, readPacks, removePackSource, runPackAction } from './packs.mjs';
 import { CREDENTIAL_REJECTED } from './github-session.mjs';
@@ -53,7 +59,8 @@ import {
 } from './canvas-preferences.mjs';
 import { UpdateError } from './bundle-upgrade.mjs';
 
-const UI_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui');
+const LIB_ROOT = path.dirname(fileURLToPath(import.meta.url));
+const UI_ROOT = path.join(LIB_ROOT, '..', 'ui');
 
 /** Closed allowlist of served assets: request path -> `ui/`-relative file. */
 export const ASSET_ROUTES = Object.freeze({
@@ -487,9 +494,10 @@ const TOKEN_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
 
 /**
  * The closed bodies of the pack action route. Only an install names a saved
- * source, by its key; no body names a path, repository, ref, flag or root.
+ * source, by its key, or optional boolean `includeApps`; no body names a path,
+ * repository, ref, flag or root.
  * @param {unknown} value
- * @returns {{ op: 'preview', operation: 'install' | 'remove' | 'refresh', name: string, source: string | null }
+ * @returns {{ op: 'preview', operation: import('./packs.mjs').PackOperation, name: string, source: string | null, includeApps: boolean | null }
  *   | { op: 'apply' | 'cancel', token: string }}
  */
 function parseActionBody(value) {
@@ -500,14 +508,28 @@ function parseActionBody(value) {
     if (Object.keys(body).length !== 2 || typeof body.token !== 'string' || !TOKEN_RE.test(body.token)) throw invalid();
     return { op: body.op, token: body.token };
   }
-  const operation = body.operation === 'install' || body.operation === 'remove' || body.operation === 'refresh' ? body.operation : null;
-  const allowed = operation === 'install' ? ['op', 'operation', 'name', 'source'] : ['op', 'operation', 'name'];
+  const operation = body.operation === 'install'
+    || body.operation === 'remove'
+    || body.operation === 'refresh'
+    || body.operation === 'add-app'
+    || body.operation === 'remove-app'
+    ? body.operation : null;
+  const allowed = operation === 'install'
+    ? ['op', 'operation', 'name', 'source', 'includeApps']
+    : ['op', 'operation', 'name'];
   if (body.op !== 'preview' || !operation || Object.keys(body).some(key => !allowed.includes(key))
     || typeof body.name !== 'string' || !PACK_NAME_RE.test(body.name)
-    || (Object.hasOwn(body, 'source') && (typeof body.source !== 'string' || !/^src_[0-9a-f]{32}$/.test(body.source)))) {
+    || (Object.hasOwn(body, 'source') && (typeof body.source !== 'string' || !/^src_[0-9a-f]{32}$/.test(body.source)))
+    || (Object.hasOwn(body, 'includeApps') && typeof body.includeApps !== 'boolean')) {
     throw invalid();
   }
-  return { op: 'preview', operation, name: body.name, source: typeof body.source === 'string' ? body.source : null };
+  return {
+    op: 'preview',
+    operation,
+    name: body.name,
+    source: typeof body.source === 'string' ? body.source : null,
+    includeApps: typeof body.includeApps === 'boolean' ? body.includeApps : null,
+  };
 }
 
 /**
@@ -629,14 +651,53 @@ const LIFECYCLE_ACTION_UNAVAILABLE = Object.freeze({
 });
 
 /**
+ * Headless pack mini-app discovery, offline sandbox static serving, typed
+ * postMessage bridge helper, and bounded joined-session invocation routes (103).
+ */
+const PACK_APPS_ROUTE = '/api/pack-apps';
+const PACK_APPS_INVOKE_ROUTE = '/api/pack-apps/invoke';
+const PACK_APP_ASSET_PREFIX = '/pack-app/';
+const PACK_APP_BRIDGE_PREFIX = '/pack-app-bridge/';
+const PACK_APP_BRIDGE_ROUTE = '/pack-app-bridge/bridge.mjs';
+const PACK_APP_SANDBOX_URL_RE = /^\/pack-app\/[a-z][a-z0-9-]*[a-z0-9]\/[a-z][a-z0-9]*(?:-[a-z0-9]+)*\/[^?#]+$/;
+const PACK_APP_ACTION_STATUS = Object.freeze({
+  sent: 202,
+  blocked_by_pending: 409,
+  busy: 409,
+  unavailable: 503,
+  uncertain: 502,
+});
+const PACK_APP_ACTION_UNAVAILABLE = Object.freeze({
+  status: 'unavailable',
+  receiptId: null,
+  pack: null,
+  appId: null,
+  appRevision: null,
+  routes: [],
+  mode: null,
+  promptSummary: null,
+  applied: false,
+  reason: 'provider_unavailable',
+});
+
+/** @param {string} rawUrl */
+function hasDotPathSegment(rawUrl) {
+  return rawUrl.includes('/./') || rawUrl.includes('/../')
+    || rawUrl.endsWith('/.') || rawUrl.endsWith('/..')
+    || rawUrl.includes('//') || rawUrl.includes('\\')
+    || /%(?:2e|2f|5c)/i.test(rawUrl);
+}
+
+/**
  * The workspace-changing actions an old Canvas stops at the update write gate:
- * every Needs You response, capture and Review write, lifecycle actions,
- * imports, saved sources and pack actions.
+ * every Needs You response, capture and Review write, lifecycle actions, pack
+ * mini-app invocations, imports, saved sources and pack actions.
  */
 const GATED_ROUTES = Object.freeze([
   '/api/needs-you/respond', '/api/needs-you/capture-receipt', '/api/needs-you/capture',
   '/api/needs-you/review/open', '/api/needs-you/review/save', '/api/needs-you/review/seal',
   LIFECYCLE_ACTION_ROUTE,
+  PACK_APPS_INVOKE_ROUTE,
   ...Object.keys(PROVIDER_REQUEST_ROUTES), SOURCES_ROUTE, ACTION_ROUTE,
 ]);
 
@@ -815,7 +876,7 @@ function inertPage(state, read) {
  * A preview's single-use token and what it binds: the operation and pack, the
  * workspace revision (root, profile and saved sources), and the source key,
  * resolved identity and child kind of the preview.
- * @typedef {{ token: string, operation: 'install' | 'remove' | 'refresh', name: string, revision: string,
+ * @typedef {{ token: string, operation: import('./packs.mjs').PackOperation, name: string, revision: string,
  *   binding: import('./packs.mjs').PackBinding }} PackToken
  */
 /**
@@ -1084,11 +1145,21 @@ async function handlePackAction(instance, res, body) {
   try {
     if (body.op === 'preview') {
       const revision = packActionRevision(root);
-      // An install or a refresh reads its source; a removal reads none.
-      const access = body.operation === 'remove' ? NO_GITHUB : githubAccess(instance);
-      const { outcome, binding } = await runPackAction(root, untilSignedOut(access, instance.signal, disconnected.signal),
-        { op: 'preview', operation: body.operation, name: body.name, source: body.source },
-        { github: access.github, forgotten: access.forgotten });
+      // An install, refresh, or add-app reads its source; a removal reads none.
+      const noSourcePreview = body.operation === 'remove' || body.operation === 'remove-app';
+      const access = noSourcePreview ? NO_GITHUB : githubAccess(instance);
+      const { outcome, binding } = await runPackAction(
+        root,
+        untilSignedOut(access, instance.signal, disconnected.signal),
+        {
+          op: 'preview',
+          operation: body.operation,
+          name: body.name,
+          source: body.source,
+          ...(body.includeApps !== null ? { includeApps: body.includeApps } : {}),
+        },
+        { github: access.github, forgotten: access.forgotten },
+      );
       if (!outcome.ok) reportRefusal(instance, access.github, outcome.reason);
       // A cancelled preview's result is discarded.
       if (res.destroyed || disconnected.signal.aborted) return;
@@ -1122,12 +1193,13 @@ async function handlePackAction(instance, res, body) {
     }
     const stop = new AbortController();
     // The apply reads its source again, with this session's access as it is now.
-    const access = bound.operation === 'remove' ? NO_GITHUB : githubAccess(instance);
+    const noSourceApply = bound.operation === 'remove' || bound.operation === 'remove-app';
+    const access = noSourceApply ? NO_GITHUB : githubAccess(instance);
     const signal = untilSignedOut(access, instance.signal, disconnected.signal, stop.signal);
     /** @type {PackApply} */
-    const apply = { token: bound.token, went: bound.operation === 'remove', changed: false, refused: null,
+    const apply = { token: bound.token, went: noSourceApply, changed: false, refused: null,
       cancel: () => stop.abort(), promise: null };
-    // A removal may write from its start; an install or a refresh only once its write gate says go.
+    // A removal may write from its start; an install, refresh, or add-app only once its write gate says go.
     let release = apply.went ? holdCommit() : null;
     try {
       const running = runPackAction(root, signal, { op: 'apply', operation: bound.operation, name: bound.name, binding: bound.binding }, {
@@ -1278,7 +1350,8 @@ async function handleGitHubSession(instance, req, res) {
  * @param {import('node:http').ServerResponse} res
  */
 async function handleRequest(instance, req, res) {
-  const { pathname } = new URL(req.url ?? '/', instance.url);
+  const rawUrl = req.url ?? '/';
+  const { pathname } = new URL(rawUrl, instance.url);
 
   // The update write gate: from an admitted update apply, this Canvas serves
   // none of its interface assets, which the update may be replacing, and admits
@@ -1288,7 +1361,13 @@ async function handleRequest(instance, req, res) {
   // once its body is read, and at its last check before it writes.
   const refusal = gateRefusal(instance);
   if (refusal) {
-    if (Object.hasOwn(ASSET_ROUTES, pathname) || Object.hasOwn(REVIEW_ASSET_ROUTES, pathname)) {
+    if (Object.hasOwn(ASSET_ROUTES, pathname)
+      || Object.hasOwn(REVIEW_ASSET_ROUTES, pathname)
+      || pathname === PACK_APP_BRIDGE_ROUTE
+      || pathname.startsWith(PACK_APP_BRIDGE_PREFIX)
+      || pathname.startsWith(PACK_APP_ASSET_PREFIX)
+      || rawUrl.startsWith(PACK_APP_ASSET_PREFIX)
+      || rawUrl.startsWith(PACK_APP_BRIDGE_PREFIX)) {
       if (req.method !== 'GET' || pathname !== '/') {
         sendJson(res, 404, { error: 'Not found.' });
         return;
@@ -1303,6 +1382,99 @@ async function handleRequest(instance, req, res) {
       sendJson(res, 409, { error: refusal });
       return;
     }
+  }
+
+  // Prevent raw traversal under `/pack-app/` or `/pack-app-bridge/` from
+  // normalizing into another Canvas route before reaching pack-app validation.
+  if (rawUrl.startsWith(PACK_APP_ASSET_PREFIX) && rawUrl !== pathname) {
+    if (hasDotPathSegment(rawUrl)) sendJson(res, 400, { error: 'invalid_input' });
+    else sendJson(res, 404, { error: 'Not found.' });
+    return;
+  }
+  if (rawUrl.startsWith(PACK_APP_BRIDGE_PREFIX) && rawUrl !== PACK_APP_BRIDGE_ROUTE) {
+    sendJson(res, 404, { error: 'Not found.' });
+    return;
+  }
+
+  if (pathname === PACK_APP_BRIDGE_ROUTE || pathname.startsWith(PACK_APP_BRIDGE_PREFIX)) {
+    if (req.method !== 'GET' || rawUrl !== PACK_APP_BRIDGE_ROUTE) {
+      sendJson(res, 404, { error: 'Not found.' });
+      return;
+    }
+    if (Number(req.headers['content-length'] ?? 0) !== 0 || req.headers['transfer-encoding']) {
+      sendJson(res, 400, { error: 'invalid_input' });
+      return;
+    }
+    const file = resolveMutationPath(LIB_ROOT, 'pack-app-bridge.mjs');
+    const bytes = await readFile(file);
+    if (res.destroyed) return;
+    res.writeHead(200, {
+      'Cache-Control': 'no-store',
+      'Content-Type': 'text/javascript; charset=utf-8',
+      'X-Content-Type-Options': 'nosniff',
+      'Access-Control-Allow-Origin': '*',
+    });
+    res.end(bytes);
+    return;
+  }
+
+  if (pathname.startsWith(PACK_APP_ASSET_PREFIX)) {
+    if (req.method !== 'GET' || rawUrl !== pathname) {
+      sendJson(res, 404, { error: 'Not found.' });
+      return;
+    }
+    if (Number(req.headers['content-length'] ?? 0) !== 0 || req.headers['transfer-encoding']) {
+      sendJson(res, 400, { error: 'invalid_input' });
+      return;
+    }
+    const match = /^\/pack-app\/([^/]+)\/([^/]+)\/(.+)$/.exec(pathname);
+    if (!match) {
+      sendJson(res, 404, { error: 'Not found.' });
+      return;
+    }
+    const root = instance.readInput?.root;
+    if (!root || instance.signal.aborted) {
+      sendJson(res, 503, { error: 'pack_apps_unavailable' });
+      return;
+    }
+    if (instance.needsYou && !instance.needsYou.matchesRoot(root)) {
+      sendJson(res, 409, { error: 'identity_mismatch' });
+      return;
+    }
+    const disconnected = new AbortController();
+    const onClose = () => disconnected.abort();
+    res.once('close', onClose);
+    try {
+      const file = readPackAppAsset(
+        root,
+        match[1],
+        match[2],
+        match[3],
+        new URL(instance.url).origin,
+        AbortSignal.any([instance.signal, disconnected.signal]),
+      );
+      if (res.destroyed) return;
+      if (instance.signal.aborted) {
+        sendJson(res, 503, { error: 'pack_apps_unavailable' });
+        return;
+      }
+      if (instance.readInput?.root !== root
+        || (instance.needsYou && !instance.needsYou.matchesRoot(root))) {
+        sendJson(res, 409, { error: 'identity_mismatch' });
+        return;
+      }
+      res.writeHead(200, {
+        'Cache-Control': 'no-store',
+        'Content-Type': file.mime,
+        'X-Content-Type-Options': 'nosniff',
+        'Access-Control-Allow-Origin': '*',
+        ...(file.csp ? { 'Content-Security-Policy': file.csp } : {}),
+      });
+      res.end(file.bytes);
+    } finally {
+      res.off('close', onClose);
+    }
+    return;
   }
 
   if (pathname === UPDATES_ROUTE || pathname === UPDATES_ACTION_ROUTE) {
@@ -1403,9 +1575,10 @@ async function handleRequest(instance, req, res) {
     : instance.needsYou && req.url === pathname && Object.hasOwn(REVIEW_ASSET_ROUTES, pathname) ? REVIEW_ASSET_ROUTES : null;
   if (req.method === 'GET' && assets) {
     const file = resolveMutationPath(UI_ROOT, assets[pathname]);
+    const origin = new URL(instance.url).origin;
     res.writeHead(200, { 'Cache-Control': 'no-store', 'Content-Type': ASSET_MIME_TYPES[pathname],
-      // The parent's policy also bounds an opaque review frame's self-navigation.
-      'Content-Security-Policy': `frame-src ${new URL(instance.url).origin}/review-source/`,
+      // The parent's policy also bounds opaque review and pack mini-app frames' self-navigation.
+      'Content-Security-Policy': `frame-src ${origin}/review-source/ ${origin}/pack-app/`,
       ...(pathname.startsWith('/review/') ? { 'Access-Control-Allow-Origin': '*', 'X-Content-Type-Options': 'nosniff' } : {}) });
     res.end(pathname === '/' ? bootstrapPage(await readFile(file, 'utf8'), await readCanvasPreferences())
       : await readFile(file));
@@ -1437,6 +1610,82 @@ async function handleRequest(instance, req, res) {
 
   if (Object.hasOwn(CATALOG_ROUTES, pathname)) {
     await handleCatalog(instance, req, res, /** @type {keyof typeof CATALOG_ROUTES} */ (pathname));
+    return;
+  }
+
+  if (pathname === PACK_APPS_ROUTE) {
+    if (req.method !== 'GET' || rawUrl !== pathname) {
+      sendJson(res, 404, { error: 'Not found.' });
+      return;
+    }
+    if (Number(req.headers['content-length'] ?? 0) !== 0 || req.headers['transfer-encoding']) {
+      sendJson(res, 400, { error: 'invalid_input' });
+      return;
+    }
+    const root = instance.readInput?.root;
+    if (!root || instance.signal.aborted) {
+      sendJson(res, 503, { error: 'pack_apps_unavailable' });
+      return;
+    }
+    if (instance.needsYou && !instance.needsYou.matchesRoot(root)) {
+      sendJson(res, 409, { error: 'identity_mismatch' });
+      return;
+    }
+    const disconnected = new AbortController();
+    const onClose = () => disconnected.abort();
+    res.once('close', onClose);
+    try {
+      const result = readPackApps(root, AbortSignal.any([instance.signal, disconnected.signal]));
+      if (res.destroyed) return;
+      if (instance.signal.aborted) {
+        sendJson(res, 503, { error: 'pack_apps_unavailable' });
+        return;
+      }
+      if (instance.readInput?.root !== root
+        || (instance.needsYou && !instance.needsYou.matchesRoot(root))) {
+        sendJson(res, 409, { error: 'identity_mismatch' });
+        return;
+      }
+      sendJson(res, 200, result);
+    } catch {
+      if (!res.destroyed && !disconnected.signal.aborted) {
+        sendJson(res, 503, { error: 'pack_apps_unavailable' });
+      }
+    } finally {
+      res.off('close', onClose);
+    }
+    return;
+  }
+
+  if (pathname === PACK_APPS_INVOKE_ROUTE) {
+    if (req.method !== 'POST' || rawUrl !== pathname) {
+      sendJson(res, 404, { error: 'Not found.' });
+      return;
+    }
+    if (req.headers.origin !== new URL(instance.url).origin) {
+      sendJson(res, 403, { error: 'Same-origin action required.' });
+      return;
+    }
+    if (req.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
+      sendJson(res, 415, { error: 'JSON action required.' });
+      return;
+    }
+    const body = await readJsonBody(req, PACK_APP_LIMITS.maxInvokeBodyBytes);
+    requireOpenWriteGate(instance);
+    const provider = instance.needsYou;
+    const root = instance.readInput?.root;
+    if (!provider || !root || instance.signal.aborted) {
+      sendJson(res, 503, PACK_APP_ACTION_UNAVAILABLE);
+      return;
+    }
+    if (!provider.matchesRoot(root)) throw new NeedsYouError('identity_mismatch');
+    const release = holdCommit();
+    try {
+      const result = await provider.requestPackAppAction(body, { signal: instance.signal });
+      if (!res.destroyed) {
+        sendJson(res, /** @type {Record<string, number>} */ (PACK_APP_ACTION_STATUS)[result.status] ?? 503, result);
+      }
+    } finally { release(); }
     return;
   }
 
@@ -1859,11 +2108,18 @@ async function startInstance(instanceId, log, projection, readInput, signal, nee
 
   instance.server.on('request', (req, res) => {
     // Opaque sandbox documents may read ONLY exact review resources/static
-    // modules. The null-Origin exception never reaches JSON or mutation routes.
-    const sandboxRead = instance.needsYou && req.method === 'GET'
+    // modules, installed pack mini-app static assets, or the read-only pack-app
+    // bridge helper. The null-Origin exception never reaches `/api/*` or POST.
+    const rawUrl = req.url ?? '';
+    const isReviewSandboxRead = Boolean(instance.needsYou)
+      && (Object.hasOwn(REVIEW_ASSET_ROUTES, rawUrl)
+        || /^\/review-source\/[a-f0-9-]{36}\/[^?#]+$/.test(rawUrl));
+    const isPackAppSandboxRead = !hasDotPathSegment(rawUrl)
+      && (rawUrl === PACK_APP_BRIDGE_ROUTE
+        || (Boolean(instance.readInput) && PACK_APP_SANDBOX_URL_RE.test(rawUrl)));
+    const sandboxRead = req.method === 'GET'
       && (!req.headers.origin || req.headers.origin === 'null')
-      && (Object.hasOwn(REVIEW_ASSET_ROUTES, req.url ?? '')
-        || /^\/review-source\/[a-f0-9-]{36}\/[^?#]+$/.test(req.url ?? ''));
+      && (isReviewSandboxRead || isPackAppSandboxRead);
     if ((!isTrustedRequest(req) && !sandboxRead) || !instance.url || req.headers.host !== new URL(instance.url).host) {
       sendJson(res, 403, { error: 'Cross-origin requests are not allowed.' });
       return;
@@ -1875,11 +2131,16 @@ async function startInstance(instanceId, log, projection, readInput, signal, nee
       const sourcesRoute = req.url?.startsWith(SOURCES_ROUTE) ?? false;
       const actionRoute = req.url?.startsWith(ACTION_ROUTE) ?? false;
       const lifecycleActionRoute = req.url?.startsWith(LIFECYCLE_ACTION_ROUTE) ?? false;
-      const providerRequest = sourcesRoute || actionRoute || lifecycleActionRoute
+      const packAppInvokeRoute = req.url?.startsWith(PACK_APPS_INVOKE_ROUTE) ?? false;
+      const packAppAssetRoute = req.url?.startsWith(PACK_APP_ASSET_PREFIX) ?? false;
+      const providerRequest = sourcesRoute || actionRoute || lifecycleActionRoute || packAppInvokeRoute
         || Object.keys(PROVIDER_REQUEST_ROUTES).some((route) => req.url?.startsWith(route));
       if (res.headersSent) res.end();
       // The update write gate's refusal, asked again after a gated action was admitted.
       else if (error instanceof UpdateError) sendJson(res, error.status, { error: error.code });
+      else if (error instanceof PackAppsRuntimeError && (packAppAssetRoute || packAppInvokeRoute)) {
+        sendJson(res, error.status, { error: error.code, message: error.message });
+      }
       else if (error instanceof ReviewError && (req.url?.startsWith('/api/needs-you/review/')
         || req.url?.startsWith('/api/needs-you/respond') || req.url?.startsWith('/review-source/'))) {
         sendJson(res, error.status, { error: error.code, message: error.message });
@@ -1892,6 +2153,10 @@ async function startInstance(instanceId, log, projection, readInput, signal, nee
         sendJson(res, 503, { error: 'sources_unavailable' });
       } else if (lifecycleActionRoute) {
         sendJson(res, 503, LIFECYCLE_ACTION_UNAVAILABLE);
+      } else if (packAppInvokeRoute) {
+        sendJson(res, 503, PACK_APP_ACTION_UNAVAILABLE);
+      } else if (packAppAssetRoute) {
+        sendJson(res, 503, { error: 'pack_apps_unavailable' });
       } else if ((req.url?.startsWith('/api/needs-you') || providerRequest) && !(error instanceof SyntaxError)) {
         sendJson(res, 503, { error: 'provider_unavailable' });
       } else sendJson(res, 400, { error: 'Request failed.' });

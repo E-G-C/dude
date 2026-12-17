@@ -1888,7 +1888,7 @@ export async function removePackSource(root, signal, { key, sourcesRevision }, {
 
 /* ------------------------------------------------------------------- pack actions */
 
-/** @typedef {'install' | 'remove' | 'refresh'} PackOperation */
+/** @typedef {'install' | 'remove' | 'refresh' | 'add-app' | 'remove-app'} PackOperation */
 /**
  * Compose's own answer, without its exit code. A failure says whether anything
  * changed: `none`, `restored` or `uncertain`; one GitHub refused also names its
@@ -1898,11 +1898,12 @@ export async function removePackSource(root, signal, { key, sourcesRevision }, {
  */
 /**
  * What a preview binds for its one apply: the saved source it read (null for the
- * default catalog or a removal), or for a custom pack's refresh the key its
- * recorded location has as a saved source, saved or not, since it is third-party
- * either way; the source identity Compose resolved (null for a removal); and
- * what its child reads, which decides how Cancel stops it.
- * @typedef {{ sourceKey: string | null, identity: any, purpose: ReaderPurpose }} PackBinding
+ * default catalog or a removal), or for a custom pack's refresh/add-app the key
+ * its recorded location has as a saved source, saved or not, since it is
+ * third-party either way; the source identity Compose resolved (null for a
+ * removal); what its child reads, which decides how Cancel stops it; and, on an
+ * install preview, the effective optional `includeApps` choice (null otherwise).
+ * @typedef {{ sourceKey: string | null, identity: any, purpose: ReaderPurpose, includeApps?: boolean }} PackBinding
  */
 
 const ACTION_UNSTARTED = 'The pack action could not start. Nothing changed.';
@@ -1961,7 +1962,7 @@ export function packActionRevision(root) {
  * on; one its gate allowed finishes.
  * @param {string} root
  * @param {AbortSignal} signal
- * @param {{ op: 'preview', operation: PackOperation, name: string, source: string | null }
+ * @param {{ op: 'preview', operation: PackOperation, name: string, source: string | null, includeApps?: boolean | null }
  *   | { op: 'apply', operation: PackOperation, name: string, binding: PackBinding }} request
  * @param {{ gate?: () => boolean, github?: GitHubAccess | null, forgotten?: AbortSignal | null }} [hooks]
  * @returns {Promise<{ outcome: PackOutcome, binding: PackBinding | null }>}
@@ -1970,10 +1971,21 @@ export async function runPackAction(root, signal, request, { gate, github = null
   root = path.resolve(root);
   const access = checkAccess(github, forgotten);
   const { operation, name } = request;
+  const isRemove = operation === 'remove' || operation === 'remove-app';
   if (request.op === 'apply') {
     const { binding } = request;
-    const outcome = await runActionChild(root, signal, { op: 'apply', operation, name, ...pinnedTo(root, operation, binding.identity) },
-      binding.purpose, operation === 'remove', gate, recordedPurpose(root, binding.identity) === 'github' ? access : null);
+    const includeAppsField = operation === 'install' && typeof binding.includeApps === 'boolean'
+      ? { includeApps: binding.includeApps }
+      : {};
+    const outcome = await runActionChild(
+      root,
+      signal,
+      { op: 'apply', operation, name, ...pinnedTo(root, operation, binding.identity), ...includeAppsField },
+      binding.purpose,
+      isRemove,
+      gate,
+      !isRemove && recordedPurpose(root, binding.identity) === 'github' ? access : null,
+    );
     return { outcome, binding: null };
   }
   /** @type {string | null} */
@@ -1984,7 +1996,10 @@ export async function runPackAction(root, signal, request, { gate, github = null
   let read = { source: null, ref: null, custom: false, folder: null };
   /** What the child reads the pack from, which alone decides whether it is given GitHub access. @type {ReaderPurpose} */
   let reads = 'local';
-  if (operation !== 'remove') {
+  const effectiveIncludeApps = operation === 'install' && typeof request.includeApps === 'boolean'
+    ? request.includeApps
+    : null;
+  if (!isRemove) {
     const configuration = readConfiguration(root);
     purpose = defaultPurpose(configuration.builtins);
     const fallback = defaultPackSource(configuration.builtins, name);
@@ -1998,7 +2013,7 @@ export async function runPackAction(root, signal, request, { gate, github = null
       read = source.type === 'remote'
         ? { source: source.repository, ref: source.ref, custom: true, folder: source.folder ?? null }
         : { source: source.location, ref: null, custom: true, folder: null };
-    } else if (operation === 'refresh') {
+    } else if (operation === 'refresh' || operation === 'add-app') {
       const status = cmdStatus({ root });
       const recorded = status.ok && Object.hasOwn(status.result.installed, name) ? status.result.installed[name].source : null;
       if (recorded?.custom === true) {
@@ -2007,30 +2022,55 @@ export async function runPackAction(root, signal, request, { gate, github = null
       }
     }
   }
-  const outcome = await runActionChild(root, signal, { op: 'preview', operation, name, ...read, trackedRef: null, fetch: true },
-    purpose, false, undefined, reads === 'github' ? access : null);
-  return { outcome, binding: outcome.ok ? { sourceKey, identity: outcome.result?.source ?? null, purpose } : null };
+  const outcome = await runActionChild(
+    root,
+    signal,
+    {
+      op: 'preview',
+      operation,
+      name,
+      ...read,
+      trackedRef: null,
+      fetch: true,
+      ...(effectiveIncludeApps !== null ? { includeApps: effectiveIncludeApps } : {}),
+    },
+    purpose,
+    false,
+    undefined,
+    reads === 'github' ? access : null,
+  );
+  return {
+    outcome,
+    binding: outcome.ok
+      ? {
+        sourceKey,
+        identity: outcome.result?.source ?? null,
+        purpose,
+        ...(effectiveIncludeApps !== null ? { includeApps: effectiveIncludeApps } : {}),
+      }
+      : null,
+  };
 }
 
 /**
  * Compose's source arguments for an apply, pinned to what its preview resolved,
  * so that the apply can never fall back to another catalog. A pack marked custom
  * stays custom at its full location: an install reads that location as given,
- * and a refresh reads the location its record names; a repository is read at the
- * previewed commit, while its record keeps tracking the ref it was read at. An
- * unmarked one is a repository at the previewed commit, a folder read in place,
- * or the workspace library alone.
+ * and a refresh or add-app reads the location its record names; a repository is
+ * read at the previewed commit, while its record keeps tracking the ref it was
+ * read at. An unmarked one is a repository at the previewed commit, a folder
+ * read in place, or the workspace library alone.
  * @param {string} root
  * @param {PackOperation} operation
  * @param {any} resolved Compose's source identity, or null for a removal
- * @returns {Omit<import('./pack-action.mjs').PackActionRequest, 'op' | 'operation' | 'name'>}
+ * @returns {Omit<import('./pack-action.mjs').PackActionRequest, 'op' | 'operation' | 'name' | 'includeApps'>}
  */
 function pinnedTo(root, operation, resolved) {
   const pinned = { source: null, ref: null, custom: false, folder: null, trackedRef: null, fetch: false };
   if (!resolved) return pinned;
   if (resolved.custom === true) {
     const commit = resolved.type === 'remote' ? { ref: resolved.resolved_commit, trackedRef: resolved.requested_ref } : {};
-    return operation === 'refresh' ? { ...pinned, ...commit, fetch: true }
+    return operation === 'refresh' || operation === 'add-app' ? { ...pinned, ...commit, fetch: true }
       : { ...pinned, ...commit, source: resolved.type === 'remote' ? resolved.repository : resolved.location, custom: true,
         folder: resolved.type === 'remote' ? resolved.folder ?? null : null, fetch: true };
   }

@@ -15,7 +15,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { classifyPath, TIER } from '../dude-engine/lib/ownership.mjs';
+import { belongsToPack, classifyPath, TIER } from '../dude-engine/lib/ownership.mjs';
+import { PACK_APP_LIMITS, validatePackAppDirectory } from '../dude-engine/lib/pack-app.mjs';
 import {
   CANONICAL_IDEA_KEYS,
   IDEA_CLASSIFICATION_KEYS,
@@ -32,7 +33,7 @@ import {
   BOARD_START as TASK_BOARD_START,
   CANONICAL_NOTICE as TASK_CANONICAL_NOTICE,
 } from '../dude-engine/lib/tasks.mjs';
-import { parseProfileDocument } from '../dude-engine/lib/profile.mjs';
+import { PACK_NAME_RE, parseProfileDocument } from '../dude-engine/lib/profile.mjs';
 import { PACK_SOURCES_PATH, parsePackSourcesDocument } from '../dude-engine/lib/pack-sources.mjs';
 import { PACKS_PATH_FIELD, manifestPacksPathProblem } from '../dude-engine/lib/pack-catalog.mjs';
 import { WORKSPACE_PATHS } from '../dude-engine/lib/workspace-paths.mjs';
@@ -767,6 +768,8 @@ for (const file of walkMatch(path.join(ROOT, ...WORKSPACE_PATHS.SPECS_DIR.split(
 }
 
 // --- Check 2a: current install profile --------------------------------------
+/** @type {import('../dude-engine/lib/profile.mjs').Profile | null} */
+let parsedProfile = null;
 const profilePath = path.join(ROOT, ...WORKSPACE_PATHS.PROFILE.split('/'));
 const profileIssue = unsafeRegularFileDetail(WORKSPACE_PATHS.PROFILE);
 if (profileIssue) {
@@ -777,7 +780,7 @@ if (profileIssue) {
   }
 } else {
   try {
-    parseProfileDocument(read(profilePath), { root: ROOT });
+    parsedProfile = parseProfileDocument(read(profilePath), { root: ROOT });
   } catch (error) {
     fail(
       `${WORKSPACE_PATHS.PROFILE}  invalid current profile `
@@ -932,6 +935,149 @@ for (const dir of listDirs(path.join(ROOT, '.github/skills'))) {
     warn(
       `.github/skills/${bn}/  unreserved project-owned skill (rename to .github/skills/dude-local-<slug>/ to avoid future upstream collisions)`,
     );
+  }
+}
+
+// --- Check 3d: pack mini-apps (.github/apps/) -------------------------------
+/**
+ * Extract the owning `pack` name from an unrecorded pack app's `app.json`
+ * without following symlinks or exceeding the manifest byte cap.
+ * @param {string} appDirAbs
+ * @param {string} appDirRel
+ * @returns {{ pack: string } | { error: string }}
+ */
+function inferPackAppOwner(appDirAbs, appDirRel) {
+  const manifestAbs = path.join(appDirAbs, 'app.json');
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+  let fd;
+  try {
+    fd = fs.openSync(manifestAbs, flags);
+  } catch (error) {
+    const code = /** @type {NodeJS.ErrnoException} */ (error)?.code;
+    if (code === 'ENOENT') return { error: `${appDirRel}  missing app.json` };
+    if (code === 'ELOOP' || code === 'EMLINK') return { error: `${appDirRel}/app.json  must not be a symbolic link` };
+    return {
+      error: `${appDirRel}/app.json  cannot be opened (${error instanceof Error ? error.message : String(error)})`,
+    };
+  }
+  let bytes;
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) return { error: `${appDirRel}/app.json  must be a regular file` };
+    if (stat.size > PACK_APP_LIMITS.maxManifestBytes) {
+      return { error: `${appDirRel}/app.json  exceeds maximum size of ${PACK_APP_LIMITS.maxManifestBytes} bytes` };
+    }
+    bytes = fs.readFileSync(fd);
+    if (bytes.byteLength > PACK_APP_LIMITS.maxManifestBytes) {
+      return { error: `${appDirRel}/app.json  exceeds maximum size of ${PACK_APP_LIMITS.maxManifestBytes} bytes` };
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return { error: `${appDirRel}/app.json  must be valid UTF-8` };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    return {
+      error: `${appDirRel}/app.json  malformed JSON (${error instanceof Error ? error.message : String(error)})`,
+    };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || typeof parsed.pack !== 'string') {
+    return { error: `${appDirRel}/app.json  missing or invalid single owning 'pack' field` };
+  }
+  if (!PACK_NAME_RE.test(parsed.pack)) {
+    return { error: `${appDirRel}/app.json  invalid single owning pack name '${parsed.pack}'` };
+  }
+  if (!belongsToPack(appDirRel, parsed.pack)) {
+    return {
+      error: `${appDirRel}  namespace mismatch: directory does not match app.json pack '${parsed.pack}' (expected prefix 'dude-pack-${parsed.pack}-')`,
+    };
+  }
+  return { pack: parsed.pack };
+}
+
+/** @type {Map<string, string>} */
+const appOwnersFromProfile = new Map();
+if (parsedProfile) {
+  for (const [packName, entry] of Object.entries(parsedProfile.installed)) {
+    for (const relPath of entry.files) {
+      if (relPath.startsWith('.github/apps/')) appOwnersFromProfile.set(relPath, packName);
+    }
+  }
+}
+
+const githubDirStat = lstatOrNull(path.join(ROOT, '.github'));
+const appsRootAbs = path.join(ROOT, '.github', 'apps');
+const appsRootStat = githubDirStat?.isDirectory() && !githubDirStat.isSymbolicLink()
+  ? lstatOrNull(appsRootAbs)
+  : null;
+if (appsRootStat) {
+  if (appsRootStat.isSymbolicLink()) {
+    fail('.github/apps  must not be a symbolic link');
+  } else if (!appsRootStat.isDirectory()) {
+    fail('.github/apps  must be a directory');
+  } else {
+    const appEntries = fs.readdirSync(appsRootAbs, { withFileTypes: true })
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const entry of appEntries) {
+      const entryName = entry.name;
+      const entryRel = `.github/apps/${entryName}`;
+      const entryAbs = path.join(appsRootAbs, entryName);
+      const tier = classifyPath(entryRel);
+      const stat = lstatOrNull(entryAbs);
+      if (!stat) continue;
+
+      if (tier === TIER.PROJECT) {
+        warn(
+          `${entryRel}  unreserved project-owned app entry (rename to .github/apps/dude-local-<slug>/ to avoid future upstream collisions)`,
+        );
+        continue;
+      }
+      if (tier !== TIER.PACK) continue;
+
+      if (stat.isSymbolicLink()) {
+        fail(`${entryRel}  pack app directory must not be a symbolic link`);
+        continue;
+      }
+      if (!stat.isDirectory()) {
+        fail(`${entryRel}  pack app entry must be a regular directory`);
+        continue;
+      }
+
+      let owningPack = appOwnersFromProfile.get(entryRel) ?? null;
+      if (!owningPack) {
+        const inferred = inferPackAppOwner(entryAbs, entryRel);
+        if ('error' in inferred) {
+          fail(inferred.error);
+          continue;
+        }
+        owningPack = inferred.pack;
+      }
+
+      let validated;
+      try {
+        validated = validatePackAppDirectory(entryAbs, owningPack, entryName);
+      } catch (error) {
+        fail(`${entryRel}  ${error instanceof Error ? error.message : String(error)}`);
+        continue;
+      }
+
+      for (const route of validated.manifest.routes) {
+        const targetRel = route.kind === 'skill'
+          ? `.github/skills/${route.name}/SKILL.md`
+          : `.github/agents/${route.name}.agent.md`;
+        const targetIssue = unsafeRegularFileDetail(targetRel);
+        if (targetIssue) {
+          fail(`${entryRel}  declared ${route.kind} route '${route.name}' target '${targetRel}' ${targetIssue}`);
+        }
+      }
+    }
   }
 }
 

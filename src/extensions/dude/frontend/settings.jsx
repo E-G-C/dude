@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, CircleDot, Info, Palette, Puzzle, RefreshCw, User, X } from 'lucide-react';
 import { Button } from './components/ui/button.jsx';
+import { Checkbox } from './components/ui/checkbox.jsx';
 import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet, FieldTitle } from './components/ui/field.jsx';
 import { Notice } from './components/ui/notice.jsx';
 import { RadioGroup, RadioGroupItem } from './components/ui/radio-group.jsx';
@@ -31,7 +32,7 @@ const SECTIONS = [['appearance', 'Appearance', Palette],
 const CONTEXTS = [['installed', 'Installed'], ['available', 'Available']];
 // The Packs views: the two lists, the import view beside them, then Sources.
 const SUBS = [...CONTEXTS, ['import', 'Add/import'], ['sources', 'Sources']];
-const OPERATIONS = { install: 'Install', remove: 'Remove', refresh: 'Refresh pack' };
+const OPERATIONS = { install: 'Install', remove: 'Remove', refresh: 'Refresh pack', 'add-app': 'Install app', 'remove-app': 'Remove app' };
 const TYPES = { pack: 'Pack', agent: 'Agent', skill: 'Skill' };
 const PROJECT_NOTE = 'Read only. Project agents and skills are project files, not packs: Canvas offers no install, refresh, or remove for them here.';
 // Details (080): the section's fixed wording.
@@ -42,10 +43,12 @@ const DETAILS_GITHUB_NOTE = 'Member READMEs are not read from GitHub before inst
 // filtered to that source with nothing listed, it says where the packs Local library also has are listed.
 const upstreamNote = upstream => `Reload packs also reads Bundle upstream (${sourcePlace(upstream)}) and adds the packs that Local library does not have.`;
 const LOCAL_WINS = 'Packs that Local library also has are listed from Local library.';
-// 083: the pack action dialog's words, as the approved mock gives them.
-const VERBS = { install: 'Install', remove: 'Remove', refresh: 'Refresh' };
-const DOING = { install: 'Installing...', remove: 'Removing...', refresh: 'Refreshing...' };
-const DONE = { install: 'Installed', remove: 'Removed', refresh: 'Refreshed' };
+// 083 / 104: the pack action dialog's words, as the approved mock gives them.
+const VERBS = { install: 'Install', remove: 'Remove', refresh: 'Refresh', 'add-app': 'Install app', 'remove-app': 'Remove app' };
+const DOING = { install: 'Installing...', remove: 'Removing...', refresh: 'Refreshing...', 'add-app': 'Installing app...', 'remove-app': 'Removing app...' };
+const DONE = { install: 'Installed', remove: 'Removed', refresh: 'Refreshed', 'add-app': 'Installed app for', 'remove-app': 'Removed app from' };
+const ADD_APP_SAFE = 'Adds only the mini-app directory below. Existing skills, agents, instructions, and prompts are untouched (0 files overwritten).';
+const REMOVE_APP_SAFE = 'Removes only the mini-app directory below. Existing skills, agents, instructions, and prompts stay installed and untouched.';
 // FR-019: exactly one of these follows "<Verb> failed", which states the failure in words.
 const FAILURES = { none: 'Nothing changed', restored: 'Failed; your files were restored',
   uncertain: 'Failed; restoration unconfirmed. Check Installed.' };
@@ -59,7 +62,7 @@ const OVERWRITE = "Refresh replaces the files below with the source's copies. Ke
 const ACTION_FOCUS = { loading: 'cancel', ready: 'cancel', blocked: 'cancel', applying: 'body', cancelling: 'body',
   success: 'primary', failed: 'cancel', cancelled: 'cancel', changed: 'primary' };
 // An installed file names its item the way Compose's preview does: `.github/<kind>/<entry>`, less the kind's suffix.
-const ITEM_KINDS = { agents: ['Agent', '.agent.md'], skills: ['Skill', ''], prompts: ['Prompt', '.prompt.md'],
+const ITEM_KINDS = { agents: ['Agent', '.agent.md'], skills: ['Skill', ''], apps: ['App', ''], prompts: ['Prompt', '.prompt.md'],
   instructions: ['Instructions', '.instructions.md'] };
 const isCurrent = coverage => ['current', 'empty'].includes(coverage?.state);
 // A catalog the last discovery read, even in part: a partial read lists what its readable sources found.
@@ -298,7 +301,7 @@ function ProjectBody({ row, coverage, onRead }) {
 
 function trapTab(event, dialog) {
   if (event.key !== 'Tab') return;
-  const stops = [...dialog.querySelectorAll('button:not(:disabled):not([tabindex="-1"]), summary, a[href], [tabindex="0"]:not(:disabled):not([aria-disabled="true"])')]
+  const stops = [...dialog.querySelectorAll('button:not(:disabled):not([tabindex="-1"]):not([data-disabled]), summary, a[href], [tabindex="0"]:not(:disabled):not([aria-disabled="true"]):not([data-disabled])')]
     .filter(node => !node.disabled && node.getAttribute('aria-disabled') !== 'true' && node.getClientRects().length);
   if (!stops.length) { event.preventDefault(); return; }
   const first = stops[0], last = stops.at(-1);
@@ -396,52 +399,64 @@ function resolvedSource(action, preview) {
   return (preview.source.type === 'remote' ? action.resolves.upstream : action.resolves.fallback) ?? null;
 }
 
-/** What a ready or blocked preview shows (FR-004 to FR-006, FR-009); a preview Compose could not make shows only the source. */
-function PreviewBody({ action, step }) {
-  const { preview } = step;
+/** What a ready or blocked preview shows (FR-004 to FR-006, FR-009, 104 FR-020); a preview Compose could not make shows only the source. */
+function PreviewBody({ action, step, onIncludeApps, checkboxRef, checkboxId }) {
+  const { preview } = step, op = action.operation;
   const third = step.thirdParty && preview ? <ThirdPartyBar source={preview.source} /> : null;
-  // 089: GitHub refused this preview's read under its rate limit, for the allowance the read used.
   const rate = step.rate ? <ActionBar intent="warning" title={GITHUB_RATE_TITLE}
     lines={[rateLimitText(step.rate.login, "this preview's read")]} data-pack-action-rate="" /> : null;
-  if (action.operation === 'remove') {
-    return preview ? <FileGroup heading={`Deletes ${plural(preview.files.length, 'recorded file')}`} files={preview.files} />
-      : <p className="dude-prose">No recorded files to delete.</p>;
+  if (op === 'remove' || op === 'remove-app') {
+    const appOnly = op === 'remove-app';
+    return preview ? <>
+      {appOnly && <ActionBar intent="info" title="Skills and agents stay installed" lines={[REMOVE_APP_SAFE]} data-pack-action-safe="" />}
+      <FileGroup heading={`Deletes ${plural(preview.files.length, appOnly ? 'recorded app' : 'recorded file')}`} files={preview.files} />
+    </> : <p className="dude-prose">{appOnly ? 'No recorded app files to delete.' : 'No recorded files to delete.'}</p>;
   }
-  // 084: the ready view names the source the preview read, with the full commit for Bundle upstream beside a local
-  // library (FR-021), and Source changes compares that source with the recorded one (FR-027).
   const resolved = resolvedSource(action, preview);
   const label = resolved ? sourceLabel(resolved) : action.label;
   const commit = besideLibrary(resolved) ? preview.source.resolved_commit : null;
   const changes = !resolved ? action.changes : resolved.key === action.resolves.recordedKey ? null
     : `${recordedText(action.resolves.recorded)} -> ${resolved.name} (${resolved.repository ?? resolved.location})`;
   const commitFact = commit && <><dt>Commit</dt><dd><code className="dude-code">{commit}</code></dd></>;
-  if (action.operation === 'install') {
-    const tools = preview?.tools ?? [];
+  if (op === 'install' || op === 'add-app') {
+    const addApp = op === 'add-app', tools = preview?.tools ?? [], apps = preview?.availableApps ?? [];
+    const showApps = !addApp && apps.length > 0
+      && (step.includeApps === false || (preview?.files ?? []).some(f => !f.startsWith('.github/apps/')));
+    const checked = step.includeApps !== false;
     return <>
-      {rate}
-      {third}
+      {rate}{third}
+      {addApp && <ActionBar intent="info" title="Skills and agents stay untouched" lines={[ADD_APP_SAFE]} data-pack-action-safe="" />}
+      {showApps && <div data-pack-action-apps-toggle="">
+        <label className="dude-pack-action-apps" data-checked={checked ? '' : undefined}>
+          <Checkbox ref={checkboxRef} id={checkboxId} checked={checked} data-pack-action-include-apps=""
+            aria-describedby={`${checkboxId}-hint`} onCheckedChange={next => onIncludeApps(Boolean(next))} />
+          <span className="grid gap-0.5 min-w-0 flex-1">
+            <span className="font-semibold break-words">{`Include pack ${apps.length === 1 ? 'mini-app' : 'mini-apps'}: ${apps.map(a => a.name).join(', ')}`}</span>
+            <span id={`${checkboxId}-hint`} className="dude-eyebrow">Uncheck to install only this pack&apos;s skills, agents, instructions, and prompts.</span>
+          </span>
+        </label>
+      </div>}
       {preview && <div className="flex flex-col gap-1 min-w-0">
-        <h3 className="dude-pack-metadata-heading">{`Adds ${plural(preview.items.length, 'item')}`}</h3>
+        <h3 className="dude-pack-metadata-heading">{`Adds ${plural(preview.items.length, addApp ? 'app' : 'item')}`}</h3>
         <ItemList items={preview.items} />
       </div>}
       <dl className="dude-pack-metadata">
-        {preview && <><dt>Required tools</dt><dd>{tools.length
+        {!addApp && preview && <><dt>Required tools</dt><dd>{tools.length
           ? tools.map(tool => `${tool.name}: ${tool.found ? 'found' : 'missing'}`).join(', ') : 'None'}</dd></>}
         <dt>Source</dt><dd>{label}</dd>
         {commitFact}
       </dl>
       {preview && <>
-        <span className="dude-eyebrow">{NEW_SESSION}</span>
-        <details className="dude-pack-files">
-          <summary>{`Show files (${preview.files.length})`}</summary>
+        {!addApp && <span className="dude-eyebrow">{NEW_SESSION}</span>}
+        <details open={addApp || undefined} className="dude-pack-files">
+          <summary>{`${addApp ? 'Files' : 'Show files'} (${preview.files.length})`}</summary>
           <FileList files={preview.files} />
         </details>
       </>}
     </>;
   }
   return <>
-    {rate}
-    {third}
+    {rate}{third}
     <dl className="dude-pack-metadata">
       <dt>Source</dt><dd>{label}</dd>
       {commitFact}
@@ -474,21 +489,21 @@ function ResultBody({ action, step }) {
     </>;
   }
   const result = step.result ?? {};
-  if (operation === 'install') {
-    // The files Compose actually installed, which a folder changed since the preview may have changed (FR-018).
+  if (operation === 'install' || operation === 'add-app') {
+    const addApp = operation === 'add-app';
     const items = Array.isArray(result.files) ? result.files.map(fileItem) : step.preview?.items ?? [];
     return <>
-      <ActionBar intent="success" title={`Installed ${name}`} lines={[NEW_SESSION]} />
+      <ActionBar intent="success" title={`${DONE[operation]} ${name}`} lines={[addApp ? ADD_APP_SAFE : NEW_SESSION]} />
       <div className="flex flex-col gap-1 min-w-0">
-        <h3 className="dude-pack-metadata-heading">{`Added ${plural(items.length, 'item')}`}</h3>
+        <h3 className="dude-pack-metadata-heading">{`Added ${plural(items.length, addApp ? 'app' : 'item')}`}</h3>
         <ItemList items={items} />
       </div>
     </>;
   }
-  if (operation === 'remove') {
-    const files = result.files ?? step.preview?.files ?? [];
-    return <ActionBar intent="success" title={`Removed ${name}`}
-      lines={[`Deleted ${plural(files.length, 'recorded file')}.`, REMOVE_RETURN]} />;
+  if (operation === 'remove' || operation === 'remove-app') {
+    const appOnly = operation === 'remove-app', files = result.files ?? step.preview?.files ?? [];
+    return <ActionBar intent="success" title={`${DONE[operation]} ${name}`}
+      lines={[`Deleted ${plural(files.length, appOnly ? 'recorded app' : 'recorded file')}.`, appOnly ? REMOVE_APP_SAFE : REMOVE_RETURN]} />;
   }
   const replaced = result.replaced ?? [], added = result.added ?? [], removed = result.removed ?? [];
   const summary = listWords([`replaced ${plural(replaced.length, 'file')}`,
@@ -497,26 +512,22 @@ function ResultBody({ action, step }) {
     lines={[`${summary[0].toUpperCase()}${summary.slice(1)}.`, NEW_SESSION]} />;
 }
 
+const actionTitle = action => !action ? '' : action.operation === 'add-app' ? `Install app for ${action.name}`
+  : action.operation === 'remove-app' ? `Remove app from ${action.name}` : `${VERBS[action.operation]} ${action.name}`;
+
 /**
- * The pack action dialog (FR-001 to FR-020): Install, Remove, or Refresh pack in
- * one native modal over the pack's details. It is the 080 reader's surface,
- * header, and body, with the Remove source dialog's footer, so the title and
- * buttons stay in place and only the body scrolls. Compose previews the change,
- * one click on the verb applies that preview, and Compose's own result shows in
- * place. No request, receipt, Needs you, or chat message is involved.
- *
- * `action` is what the details' button asked for, or null when closed. Escape
- * is Cancel, Close, or Done where the state offers one, and does nothing while
- * Removing or Cancelling. `onClose()` and `onShow(key)` belong to Settings,
- * which owns the details the focus returns to.
+ * The pack action dialog (083 FR-001 to FR-020; 104 FR-020): Install, Remove,
+ * Refresh, Install app, or Remove app in one shared native modal reused by both
+ * Settings > Packs and Apps.
  */
-function PackActionDialog({ action, shown, data, showKey, showReason, onClose, onShow }) {
+export function PackActionDialog({ action, shown, data, showKey = null, showReason = '', onClose, onShow = null, onApplied = null }) {
   const ids = useId();
-  const dialog = useRef(null), body = useRef(null), cancelButton = useRef(null), primaryButton = useRef(null);
-  const [step, setStep] = useState({ id: null, phase: 'loading' });
+  const dialog = useRef(null), body = useRef(null), cancelButton = useRef(null), primaryButton = useRef(null), checkboxRef = useRef(null);
+  const backdropPressed = useRef(false);
+  const [step, setStep] = useState({ id: null, phase: 'loading', includeApps: undefined });
   // The live run: its preview's abort, and the token its one apply and Cancel use.
   const run = useRef(null), focusNext = useRef(null);
-  const current = action && step.id === action.id ? step : { id: action?.id ?? null, phase: 'loading' };
+  const current = action && step.id === action.id ? step : { id: action?.id ?? null, phase: 'loading', includeApps: undefined };
   const { phase } = current;
 
   // Each change names where focus goes, or keeps it where it is while that control still works.
@@ -525,35 +536,45 @@ function PackActionDialog({ action, shown, data, showKey, showReason, onClose, o
     setStep(previous => ({ ...(previous.id === change.id ? previous : {}), ...change }));
   };
   // Loading shows at once with Cancel, and nothing changes while Compose checks (FR-002). Preview again starts here too.
-  const preview = () => {
+  const preview = (includeApps = undefined, settleFocus = null) => {
     run.current?.controller.abort();
     const live = { controller: new AbortController(), token: null };
     run.current = live;
     const { id, operation, name, source } = action;
-    go({ id, phase: 'loading', preview: null, thirdParty: false, reason: null, rate: null, result: null, failure: null, message: null }, 'cancel');
-    void data.packAction({ op: 'preview', operation, name, ...(source ? { source } : {}) }, live.controller.signal).then(answer => {
+    const includeOpt = operation === 'install' && typeof includeApps === 'boolean' ? { includeApps } : {};
+    go({
+      id, phase: 'loading', preview: null, thirdParty: false, reason: null, rate: null, result: null, failure: null, message: null,
+      includeApps: operation === 'install' ? includeApps : undefined,
+    }, settleFocus === 'checkbox' ? 'body' : 'cancel');
+    void data.packAction({ op: 'preview', operation, name, ...(source ? { source } : {}), ...includeOpt }, live.controller.signal).then(answer => {
       if (run.current !== live || live.controller.signal.aborted) return;
-      if (!answer.ok) { go({ id, phase: 'blocked', reason: routeProblem(answer.code, false) }); return; }
+      if (!answer.ok) { go({ id, phase: 'blocked', reason: routeProblem(answer.code, false) }, settleFocus); return; }
       const value = answer.value;
       live.token = value.token;
       // 089: a rate limit is worded for the allowance the server's read used.
       const rate = value.reason === 'rate_limited' ? { login: value.githubLogin ?? null } : null;
-      go(value.token ? { id, phase: 'ready', preview: value.preview, thirdParty: value.thirdParty }
-        : { id, phase: 'blocked', preview: value.preview, thirdParty: value.thirdParty, rate,
-          reason: rate ? rateLimitReason(rate.login) : blockedReason(name, value) });
+      const effectiveInclude = operation === 'install'
+        ? (typeof includeApps === 'boolean' ? includeApps : value.preview?.includeApps)
+        : undefined;
+      go(value.token ? { id, phase: 'ready', preview: value.preview, thirdParty: value.thirdParty, includeApps: effectiveInclude }
+        : { id, phase: 'blocked', preview: value.preview, thirdParty: value.thirdParty, rate, includeApps: effectiveInclude,
+          reason: rate ? rateLimitReason(rate.login) : blockedReason(name, value) }, settleFocus);
     });
   };
   // One click on the verb is the only confirmation (FR-011), and it applies this preview once (FR-012).
   const apply = () => {
     const live = run.current;
     if (phase !== 'ready' || !live?.token) return;
-    const { id } = action;
+    const { id, operation, name } = action;
+    const chosenIncludeApps = current.includeApps;
     go({ id, phase: 'applying' }, 'body');
     void data.packAction({ op: 'apply', token: live.token }).then(answer => {
       if (run.current !== live) return;
       const outcome = answer.ok ? answer.value : null;
-      if (outcome?.ok) go({ id, phase: 'success', result: outcome.result }, 'primary');
-      else if (outcome) {
+      if (outcome?.ok) {
+        go({ id, phase: 'success', result: outcome.result }, 'primary');
+        onApplied?.(operation, name, outcome.result, chosenIncludeApps);
+      } else if (outcome) {
         go({ id, phase: 'failed', failure: FAILURES[outcome.mutation] ? outcome.mutation : 'uncertain',
           message: outcome.error, rate: outcome.reason === 'rate_limited' ? { login: outcome.githubLogin ?? null } : null }, 'cancel');
       } else if (answer.code === 'changed') go({ id, phase: 'changed' }, 'primary');
@@ -565,10 +586,10 @@ function PackActionDialog({ action, shown, data, showKey, showReason, onClose, o
       }
     });
   };
-  // Cancel while Install or Refresh applies (FR-017). The apply answers either way: cancelled, or, once
-  // writing has started, its real result. Remove offers no Cancel.
+  // Cancel while Install, Refresh, or Install app applies (FR-017). Remove and Remove app offer no Cancel once deleting.
+  const noCancelApplying = action?.operation === 'remove' || action?.operation === 'remove-app';
   const cancelApply = () => {
-    if (phase !== 'applying' || action.operation === 'remove' || !run.current?.token) return;
+    if (phase !== 'applying' || noCancelApplying || !run.current?.token) return;
     go({ id: action.id, phase: 'cancelling' }, 'body');
     void data.packAction({ op: 'cancel', token: run.current.token });
   };
@@ -578,6 +599,10 @@ function PackActionDialog({ action, shown, data, showKey, showReason, onClose, o
     onClose();
   };
   const escape = () => { if (phase === 'applying') cancelApply(); else dismiss(); };
+  const outsideDialog = event => {
+    const box = dialog.current?.getBoundingClientRect();
+    return Boolean(box && (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom));
+  };
 
   useLayoutEffect(() => {
     const node = dialog.current;
@@ -593,21 +618,21 @@ function PackActionDialog({ action, shown, data, showKey, showReason, onClose, o
     const target = focusNext.current;
     focusNext.current = null;
     if (!target || !dialog.current?.open) return;
-    const usable = node => Boolean(node?.isConnected && !node.disabled && node.getClientRects().length);
+    const usable = node => Boolean(node?.isConnected && !node.disabled && node.getAttribute('aria-disabled') !== 'true' && node.getClientRects().length);
     if (target === 'keep' && dialog.current.contains(document.activeElement) && usable(document.activeElement)) return;
-    const node = { cancel: cancelButton, primary: primaryButton, body }[target === 'keep' ? ACTION_FOCUS[phase] : target]?.current;
+    const node = { cancel: cancelButton, primary: primaryButton, body, checkbox: checkboxRef }[target === 'keep' ? ACTION_FOCUS[phase] : target]?.current;
     (usable(node) ? node : body.current)?.focus({ preventScroll: true });
   }, [step]);
 
   const op = action?.operation;
   const verb = op ? VERBS[op] : '';
-  const title = action ? `${verb} ${action.name}` : '';
+  const title = actionTitle(action);
   const running = phase === 'applying' || phase === 'cancelling';
   const cancelText = { loading: 'Cancel', ready: 'Cancel', changed: 'Cancel', applying: 'Cancel', blocked: 'Close',
     failed: 'Close', cancelled: 'Close' }[phase];
-  const cancelShown = Boolean(cancelText) && !(phase === 'applying' && op === 'remove');
+  const cancelShown = Boolean(cancelText) && !(phase === 'applying' && noCancelApplying);
   const primaryText = { ready: verb, blocked: verb, changed: 'Preview again', success: 'Done' }[phase];
-  const showShown = phase === 'success' && op === 'install';
+  const showShown = Boolean(onShow) && phase === 'success' && op === 'install';
   // The reason for a disabled button sits beside it (FR-008), tied to it for assistive technology.
   const reason = phase === 'blocked' ? current.reason : showShown && !showKey ? showReason : '';
   const status = phase === 'loading' ? action?.checking : phase === 'applying' ? DOING[op] : phase === 'cancelling' ? CANCELLING : null;
@@ -619,8 +644,15 @@ function PackActionDialog({ action, shown, data, showKey, showReason, onClose, o
   }[phase];
 
   return <dialog ref={dialog} className="dude-pack-dialog dude-pack-action-dialog" aria-labelledby={`${ids}-title`}
+    aria-modal={action && shown ? true : undefined}
     data-pack-action-dialog="" data-pack-action={action ? op : undefined} data-pack-action-phase={action ? phase : undefined}
     onCancel={event => { event.preventDefault(); escape(); }}
+    onPointerDown={event => { backdropPressed.current = event.target === dialog.current && outsideDialog(event); }}
+    onClick={event => {
+      const started = backdropPressed.current;
+      backdropPressed.current = false;
+      if (started && !running && event.detail < 2 && event.target === dialog.current && outsideDialog(event)) dismiss();
+    }}
     onKeyDown={event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); escape(); }
       else trapTab(event, dialog.current);
@@ -636,7 +668,9 @@ function PackActionDialog({ action, shown, data, showKey, showReason, onClose, o
       <div ref={body} className="dude-pack-detail-body dude-pack-action-body" tabIndex={0} role="region"
         aria-labelledby={`${ids}-title`} data-pack-action-body="">
         {status ? <div className="dude-pack-action-status"><Spinner size="xs" aria-hidden="true" /><span>{status}</span></div>
-          : phase === 'ready' || phase === 'blocked' ? <PreviewBody action={action} step={current} />
+          : phase === 'ready' || phase === 'blocked' ? <PreviewBody action={action} step={current}
+            checkboxRef={checkboxRef} checkboxId={`${ids}-include-apps`}
+            onIncludeApps={next => preview(next, 'checkbox')} />
             : <ResultBody action={action} step={current} />}
       </div>
       {(cancelShown || primaryText) && <footer className="dude-pack-detail-footer dude-source-dialog-footer dude-pack-action-footer">
@@ -647,7 +681,7 @@ function PackActionDialog({ action, shown, data, showKey, showReason, onClose, o
           data-pack-action-show="" onClick={() => { if (showKey) onShow(showKey); }}>Show in Installed</Button>}
         {primaryText && <Button ref={primaryButton} variant="default" disabled={phase === 'blocked'}
           aria-describedby={phase === 'blocked' ? `${ids}-reason` : undefined} data-pack-action-primary=""
-          onClick={() => (phase === 'changed' ? preview() : phase === 'success' ? dismiss() : apply())}>{primaryText}</Button>}
+          onClick={() => (phase === 'changed' ? preview(current.includeApps) : phase === 'success' ? dismiss() : apply())}>{primaryText}</Button>}
       </footer>}
       <p className="dude-visually-hidden" role="status" aria-live="polite" aria-atomic="true">{live}</p>
     </>}
@@ -857,7 +891,7 @@ function AppearancePanel({ id, labelledBy, shown, onPreview, previewShown, previ
  * filters, page, and selection.
  */
 export function Settings({ data, active, section, onSection, sub, onSub, onPermission, onAboutRead, updates, onPreview,
-  previewShown, previewAsDialog = false, heading: shellHeading }) {
+  previewShown, previewAsDialog = false, heading: shellHeading, onOpenApp = null, targetPack = null }) {
   const { packs, packsLoading: loading, issues: { packs: issue } } = data;
   const id = useId();
   const packsShown = active && section === 'packs';
@@ -865,7 +899,7 @@ export function Settings({ data, active, section, onSection, sub, onSub, onPermi
   // The open list or Sources owns the one shared details pane and, for a list,
   // the pack action dialog. Add/import owns neither.
   const listShown = packsShown && sub !== 'import';
-  const [view, setView] = useState(() => ({ ...INITIAL_VIEW, snapshot: packs }));
+  const [view, setView] = useState(() => ({ ...INITIAL_VIEW, context: sub === 'available' ? 'available' : 'installed', snapshot: packs }));
   // The open pack action: what a details button asked for, until its dialog closes.
   const [action, setAction] = useState(null);
   // Sources keeps its own selection beside the list view, so a trip to Sources
@@ -900,12 +934,14 @@ export function Settings({ data, active, section, onSection, sub, onSub, onPermi
   // selection can still ask whether its row survives. `shown` says whether the
   // list may be listed as the current authority.
   const lists = useMemo(() => ({ installed: listRows(packs, 'installed'), available: listRows(packs, 'available') }), [packs]);
-  const { rows, shown } = lists[view.context];
+  const syncedView = (sub === 'installed' || sub === 'available') && sub !== view.context
+    ? { ...INITIAL_VIEW, context: sub, snapshot: packs } : view;
+  const { rows, shown } = lists[syncedView.context];
   // 089: GitHub's refusals in the last Reload read in the approved words, with the allowance that read used.
   const githubLogin = packs?.discovery?.githubLogin ?? null;
   const sourceItems = useMemo(() => withRefusals(packs?.sources?.items, githubLogin), [packs, githubLogin]);
   const sourcesByKey = useMemo(() => new Map((sourceItems ?? []).map(item => [item.key, item])), [sourceItems]);
-  const options = useMemo(() => sourceOptions(packs, rows, view.context), [packs, rows, view.context]);
+  const options = useMemo(() => sourceOptions(packs, rows, syncedView.context), [packs, rows, syncedView.context]);
   // A source that is no longer an option (removed, or a group no row carries) filters nothing.
   const knownSource = value => options.some(([option]) => option === value) ? value : '';
   // A replacement (including a pending reload) keeps this browser's filters,
@@ -913,11 +949,11 @@ export function Settings({ data, active, section, onSection, sub, onSub, onPermi
   // and the filters still list it (FR-090). With no selection, or a removed one,
   // the existing reset applies, still keeping the context. Do it before
   // committing detail, so no removed row or old-snapshot row owns a pane.
-  let current = view;
-  if (view.snapshot !== packs) {
-    const kept = view.selected !== null
-      && rows.some(row => row.key === view.selected && matchesFilters(row, { tag: view.tag, source: knownSource(view.source) }));
-    current = kept ? { ...view, snapshot: packs } : { ...INITIAL_VIEW, context: view.context, snapshot: packs };
+  let current = syncedView;
+  if (syncedView.snapshot !== packs) {
+    const kept = syncedView.selected !== null
+      && rows.some(row => row.key === syncedView.selected && matchesFilters(row, { tag: syncedView.tag, source: knownSource(syncedView.source) }));
+    current = kept ? { ...syncedView, snapshot: packs } : { ...INITIAL_VIEW, context: syncedView.context, snapshot: packs };
   }
   const filters = { tag: current.tag, source: knownSource(current.source) };
   const installedCurrent = isCurrent(packs?.coverage.installed);
@@ -988,33 +1024,44 @@ export function Settings({ data, active, section, onSection, sub, onSub, onPermi
   const viewLabel = value => value === 'import' ? 'Add/import' : value === 'sources' ? 'Sources'
     : `${CONTEXTS.find(([context]) => context === value)[1]} ${totals[value] ?? '?'}`;
   // Only a pack row owns operations, and each is keyed by the pack's name.
-  const actions = selected?.pack ? selected.pack.installed ? ['refresh', 'remove'] : ['install'] : [];
+  // 104: installed pack cards also offer Open app + Remove app (when app installed & non-app files exist)
+  // or Install app (when pack is installed and has a locally available uninstalled app).
+  const installedPackApps = selected?.pack?.installed
+    ? (data.packApps?.items ?? []).filter(item => item.pack === selected.name) : [];
+  const availablePackApps = selected?.pack?.installed
+    ? (data.packApps?.available ?? []).filter(item => item.pack === selected.name && item.packInstalled) : [];
+  const hasNonAppFiles = Boolean(selected?.pack?.files?.some(file => !file.startsWith('.github/apps/')));
+  const actions = selected?.pack
+    ? selected.pack.installed
+      ? [
+        ...(installedPackApps.length > 0 && hasNonAppFiles ? ['remove-app'] : []),
+        ...(installedPackApps.length === 0 && availablePackApps.length > 0 ? ['add-app'] : []),
+        'refresh', 'remove',
+      ]
+      : ['install']
+    : [];
   const actionReasons = Object.fromEntries(actions.map(operation => [operation, packActionReason(data, operation)]));
   const actionWhy = [...new Set(Object.values(actionReasons).filter(Boolean))].join(' ');
-  // A pack action reads what the action itself reads: an install, its row's source (naming it only when the
-  // project added it); a refresh, the source its record matches, added or built in, else the default catalog
-  // (084 FR-025; the server matches only added sources, and Compose's default resolution reads the built-ins);
-  // a removal, only the installed record. `changes` says when the refresh's source is not the recorded one, as
-  // the server matched them by type and repository or folder, never by a ref. Without a source the project
-  // added, `resolves` lets the ready view name the source the preview actually read (084 FR-026, FR-027).
-  // 096: a pack marked custom refreshes from its recorded location alone, so one that matches no source keeps
-  // its own Source label and never names the default catalog.
   const openAction = (operation, trigger) => {
     const pack = selected.pack;
-    const custom = operation === 'refresh' && pack.source?.custom === true && !sourcesByKey.has(pack.sourceKey);
-    const key = operation === 'install' ? pack.sourceKey : operation === 'remove' || custom ? null
+    const isRemoval = operation === 'remove' || operation === 'remove-app';
+    const isRefreshLike = operation === 'refresh' || operation === 'add-app';
+    const custom = isRefreshLike && pack.source?.custom === true && !sourcesByKey.has(pack.sourceKey);
+    const key = operation === 'install' ? pack.sourceKey : isRemoval || custom ? null
       : sourcesByKey.has(pack.sourceKey) ? pack.sourceKey : packs?.sources?.defaultKey ?? null;
     const source = key ? sourcesByKey.get(key) ?? null : null;
     const added = source?.scope === 'project';
     setAction({
       id: ++actionSequence.current, operation, name: selected.name, trigger,
       source: operation === 'install' && added ? key : null,
-      checking: operation === 'remove' ? 'Checking installed files...' : `Checking ${source?.name ?? (custom ? selected.label : 'the default catalog')}...`,
+      checking: operation === 'remove-app' ? 'Checking installed app files...'
+        : operation === 'remove' ? 'Checking installed files...'
+        : `Checking ${source?.name ?? (custom ? selected.label : 'the default catalog')}...`,
       label: source ? sourceLabel(source) : operation === 'install' || custom ? selected.label : 'Default catalog',
       changes: operation === 'refresh' && !custom && key !== pack.sourceKey
         ? `${recordedText(pack.source)} -> ${source ? `${source.name} (${source.repository ?? source.location})` : 'the default catalog'}`
         : null,
-      resolves: operation === 'remove' || added || custom ? null : {
+      resolves: isRemoval || added || custom ? null : {
         upstream: sourceRows.find(item => item.builtin === 'bundle-upstream') ?? null,
         fallback: sourcesByKey.get(packs?.sources?.defaultKey) ?? null,
         recordedKey: pack.sourceKey ?? null, recorded: pack.source ?? null,
@@ -1205,6 +1252,26 @@ export function Settings({ data, active, section, onSection, sub, onSub, onPermi
     setView({ ...INITIAL_VIEW, context: 'installed', selected: key, page: Math.floor(at / PAGE_SIZE) + 1, snapshot: packs });
     onSub('installed');
   };
+  // Deep-link from Apps > View pack: select the target pack row when present in the loaded snapshot.
+  const appliedPackTarget = useRef(null);
+  useEffect(() => {
+    if (!targetPack || appliedPackTarget.current === targetPack.seq || !packsShown) return;
+    const installedMatch = lists.installed.rows.find(row => row.pack && row.name === targetPack.name);
+    if (installedMatch) {
+      appliedPackTarget.current = targetPack.seq;
+      showInstalled(installedMatch.key);
+      return;
+    }
+    const availableMatch = lists.available.rows.find(row => row.pack && row.name === targetPack.name);
+    if (availableMatch) {
+      appliedPackTarget.current = targetPack.seq;
+      const at = lists.available.rows.indexOf(availableMatch);
+      reveal.current = availableMatch.key;
+      setView({ ...INITIAL_VIEW, context: 'available', selected: availableMatch.key, page: Math.floor(at / PAGE_SIZE) + 1, snapshot: packs });
+      onSub('available');
+    }
+  }, [targetPack, packsShown, lists, packs]);
+
   // Show packs in Available: the same local view change as choosing that Source
   // in Available's filter by hand, with the Use case and page reset and nothing
   // selected. No read and no request. Focus lands on the Available tab, or on
@@ -1559,8 +1626,13 @@ export function Settings({ data, active, section, onSection, sub, onSub, onPermi
             : selected.pack.description || 'No description declared.'}</p>
           <div className="flex flex-col gap-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2 pt-2" data-pack-actions="">
+              {installedPackApps.map((app, index) => <Button key={app.key} variant="default"
+                data-pack-open-app={app.key}
+                onClick={() => onOpenApp?.(app.key)}>
+                {installedPackApps.length === 1 ? 'Open app' : `Open ${app.name}`}
+              </Button>)}
               {actions.map(operation => <Button key={operation} data-pack-operation={operation} aria-haspopup="dialog"
-                variant={operation === 'install' ? 'default' : 'secondary'}
+                variant={operation === 'install' || operation === 'add-app' ? 'default' : 'secondary'}
                 disabled={Boolean(actionReasons[operation])} aria-describedby={actionWhy ? `${id}-action-reason` : undefined}
                 onClick={event => openAction(operation, event.currentTarget)}>{OPERATIONS[operation]}</Button>)}
             </div>

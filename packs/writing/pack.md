@@ -7,6 +7,8 @@ provides:
   skills:
     - dude-pack-writing-avoid-ai-tropes
     - dude-pack-writing-style
+  apps:
+    - dude-pack-writing-prose-polisher
 ---
 
 # Writing Pack
@@ -28,6 +30,10 @@ agent and skill descriptions, UI copy, and email.
   action-oriented replies.
   Triggers on requests like "improve the writing style", "make this more
   professional", "tighten this document", or "make this easier to follow".
+- `dude-pack-writing-prose-polisher` — a Canvas mini-app (Prose Polisher) for
+  plain UTF-8 Markdown and text files (`.md`, `.markdown`, `.txt`). Runs full,
+  plain-language, or AI-trope passes through the two skills above and provides a
+  non-destructive Before/After diff, copy, and download workspace.
 
 ## When installed
 

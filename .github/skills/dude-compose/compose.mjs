@@ -104,7 +104,13 @@ import {
   resolveProfileArtifact,
   serializeProfileDocument,
 } from '../dude-engine/lib/profile.mjs';
-import { parsePackManifestMetadata, parseRequiredTools, USE_CASE_ID_RE } from '../dude-engine/lib/pack-manifest.mjs';
+import {
+  parsePackApps,
+  parsePackManifestMetadata,
+  parseRequiredTools,
+  USE_CASE_ID_RE,
+} from '../dude-engine/lib/pack-manifest.mjs';
+import { validatePackAppDirectory } from '../dude-engine/lib/pack-app.mjs';
 import { normalizePacksPath, readProjectPacksPath, resolvePackCatalog } from '../dude-engine/lib/pack-catalog.mjs';
 import { normalizePath } from '../dude-engine/lib/text.mjs';
 import {
@@ -112,7 +118,7 @@ import {
   resolveMutationPath,
 } from '../dude-engine/lib/workspace-paths.mjs';
 
-const COPY_DIRS = ['agents', 'skills', 'instructions', 'prompts'];
+const COPY_DIRS = ['agents', 'skills', 'instructions', 'prompts', 'apps'];
 const AGENT_SOURCE_SUFFIX = '.agent.md';
 
 /**
@@ -125,6 +131,7 @@ const PACK_INSTALL_LOCATIONS = Object.freeze([
   '.github/skills',
   '.github/instructions',
   '.github/prompts',
+  '.github/apps',
 ]);
 
 /**
@@ -137,13 +144,14 @@ const PREVIEW_KINDS = Object.freeze({
   skills: ['Skill', ''],
   prompts: ['Prompt', '.prompt.md'],
   instructions: ['Instructions', '.instructions.md'],
+  apps: ['App', ''],
 });
 
 /** @typedef {{ kind: string, srcAbs: string, destRel: string, name: string }} PackArtifact */
 /** @typedef {{ artifact: PackArtifact, destRel: string, stagedAbs: string }} StagedArtifact */
 /** A pack's recorded install source: built-in (unmarked) or custom (`custom: true`). @typedef {import('../dude-engine/lib/profile.mjs').ProfileSource} SourceIdentity */
 /** One pack at a custom location, or a folder of direct pack folders. @typedef {'pack' | 'catalog'} Layout */
-/** @typedef {{ files: string[], source: SourceIdentity }} ProfileEntry */
+/** @typedef {{ files: string[], source: SourceIdentity, exclude_apps?: true }} ProfileEntry */
 /** @typedef {{ installed: Record<string, ProfileEntry> }} Profile */
 /** Explicit GitHub API access a caller may pass; the command line never does. @typedef {import('../dude-engine/lib/github-content.mjs').GitHubAccess} GitHubAccess */
 /** Why GitHub refused a remote read, when a caller acts on it. @typedef {'rate_limited' | 'credential_rejected'} RefusalReason */
@@ -449,9 +457,12 @@ function packArtifacts(packDir) {
       throw new Error(`pack artifact category must be a regular directory: ${subAbs}`);
     }
     for (const entry of fs.readdirSync(subAbs, { withFileTypes: true })) {
-      // skills/ entries are directories; everything else is a flat file.
-      if (sub === 'skills') {
-        if (!entry.isDirectory()) throw new Error(`pack skill must be a regular directory: ${path.join(subAbs, entry.name)}`);
+      // skills/ and apps/ entries are regular non-symlink directories; everything else is a flat file.
+      if (sub === 'skills' || sub === 'apps') {
+        const label = sub === 'skills' ? 'skill' : 'app';
+        if (entry.isSymbolicLink() || !entry.isDirectory()) {
+          throw new Error(`pack ${label} must be a regular directory: ${path.join(subAbs, entry.name)}`);
+        }
       } else if (!entry.isFile()) {
         throw new Error(`pack ${sub} artifact must be a regular file: ${path.join(subAbs, entry.name)}`);
       }
@@ -1061,6 +1072,7 @@ function artifactInNamespace(artifact, packName) {
   if (artifact.kind === 'agents' && !artifact.name.endsWith(AGENT_SOURCE_SUFFIX)) return false;
   if (artifact.kind === 'instructions' && !artifact.name.endsWith('.instructions.md')) return false;
   if (artifact.kind === 'prompts' && !artifact.name.endsWith('.prompt.md')) return false;
+  if (artifact.kind === 'apps' && artifact.name.length <= `dude-pack-${packName}-`.length) return false;
   return belongsToPack(artifact.destRel, packName);
 }
 
@@ -1084,8 +1096,8 @@ function artifactInNamespace(artifact, packName) {
  * `packsPath` is the catalog folder the caller already selected, and
  * `explicitPath`, `custom` and `trackedRef` are as `resolveSelectedPackDir`
  * reads them.
- * @param {{ root: string, library?: string, packsPath: string, explicitPath?: string, name: string, projection: any, stagePrefix: string, fetch?: boolean, source?: string, ref?: string, custom?: boolean, trackedRef?: string, access?: GitHubAccess | null, validateDiscoveryMetadata?: boolean }} args
- * @returns {Promise<{ origin: string, sourceIdentity: SourceIdentity, staged: StagedArtifact[], stageRoot: string, manifest: string } | { error: string, reason?: RefusalReason }>}
+ * @param {{ root: string, library?: string, packsPath: string, explicitPath?: string, name: string, projection: any, stagePrefix: string, fetch?: boolean, source?: string, ref?: string, custom?: boolean, trackedRef?: string, access?: GitHubAccess | null, validateDiscoveryMetadata?: boolean, includeApps?: boolean, appsOnly?: boolean }} args
+ * @returns {Promise<{ origin: string, sourceIdentity: SourceIdentity, staged: StagedArtifact[], stageRoot: string, manifest: string, availableApps: { dirName: string, name: string }[], appManifests: Map<string, import('../dude-engine/lib/pack-app.mjs').PackAppManifest> } | { error: string, reason?: RefusalReason }>}
  */
 async function stagePackFromSource({
   root,
@@ -1102,6 +1114,8 @@ async function stagePackFromSource({
   trackedRef,
   access,
   validateDiscoveryMetadata = true,
+  includeApps = true,
+  appsOnly = false,
 }) {
   const resolved = await resolveSelectedPackDir({
     root, library, packsPath, explicitPath, name, fetch, source, ref, custom, trackedRef, access,
@@ -1112,7 +1126,14 @@ async function stagePackFromSource({
   /** @type {Awaited<ReturnType<typeof stagePackFromSource>>} */
   let staged;
   try {
-    staged = stageResolvedPack(resolved, { name, projection, stagePrefix, validateDiscoveryMetadata });
+    staged = stageResolvedPack(resolved, {
+      name,
+      projection,
+      stagePrefix,
+      validateDiscoveryMetadata,
+      includeApps,
+      appsOnly,
+    });
   } catch (error) {
     staged = { error: error instanceof Error ? error.message : String(error) };
   }
@@ -1125,10 +1146,13 @@ async function stagePackFromSource({
 /**
  * The synchronous part of staging, over a resolved pack directory.
  * @param {{ packDir: string, origin: string, sourceIdentity: SourceIdentity }} resolved
- * @param {{ name: string, projection: any, stagePrefix: string, validateDiscoveryMetadata: boolean }} options
- * @returns {{ origin: string, sourceIdentity: SourceIdentity, staged: StagedArtifact[], stageRoot: string, manifest: string } | { error: string }}
+ * @param {{ name: string, projection: any, stagePrefix: string, validateDiscoveryMetadata: boolean, includeApps?: boolean, appsOnly?: boolean }} options
+ * @returns {{ origin: string, sourceIdentity: SourceIdentity, staged: StagedArtifact[], stageRoot: string, manifest: string, availableApps: { dirName: string, name: string }[], appManifests: Map<string, import('../dude-engine/lib/pack-app.mjs').PackAppManifest> } | { error: string }}
  */
-function stageResolvedPack({ packDir, origin, sourceIdentity }, { name, projection, stagePrefix, validateDiscoveryMetadata }) {
+function stageResolvedPack(
+  { packDir, origin, sourceIdentity },
+  { name, projection, stagePrefix, validateDiscoveryMetadata, includeApps = true, appsOnly = false },
+) {
   let manifest;
   let manifestName;
   if (validateDiscoveryMetadata) {
@@ -1148,14 +1172,20 @@ function stageResolvedPack({ packDir, origin, sourceIdentity }, { name, projecti
     return { error: `pack.md name "${manifestName}" does not match directory "${name}"` };
   }
 
+  let declaredApps;
+  try {
+    declaredApps = parsePackApps(manifest);
+  } catch (error) {
+    return {
+      error: `pack "${name}" has invalid provides.apps: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+
   let artifacts;
   try {
     artifacts = packArtifacts(packDir);
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
-  }
-  if (artifacts.length === 0) {
-    return { error: `pack "${name}" ships no installable artifacts` };
   }
   for (const artifact of artifacts) {
     if (!artifactInNamespace(artifact, name)) {
@@ -1163,19 +1193,101 @@ function stageResolvedPack({ packDir, origin, sourceIdentity }, { name, projecti
     }
   }
 
-  const agentRecords = new Map();
-  try {
-    for (const artifact of artifacts) {
-      if (artifact.kind !== 'agents') continue;
-      const stem = artifact.name.slice(0, -AGENT_SOURCE_SUFFIX.length);
-      agentRecords.set(
-        artifact,
-        projection.parseAgentSource(fs.readFileSync(artifact.srcAbs), { stem, config: projection.config }),
-      );
+  const shippedApps = artifacts
+    .filter((artifact) => artifact.kind === 'apps')
+    .map((artifact) => artifact.name)
+    .sort();
+  if (declaredApps.length > 0 || shippedApps.length > 0) {
+    const declaredSorted = [...declaredApps].sort();
+    const declaredSet = new Set(declaredSorted);
+    const shippedSet = new Set(shippedApps);
+    const missingFromDisk = declaredSorted.filter((appName) => !shippedSet.has(appName));
+    const undeclaredOnDisk = shippedApps.filter((appName) => !declaredSet.has(appName));
+    if (missingFromDisk.length > 0 || undeclaredOnDisk.length > 0) {
+      const parts = [];
+      if (missingFromDisk.length > 0) {
+        parts.push(`declared in pack.md provides.apps but missing from apps/: ${missingFromDisk.join(', ')}`);
+      }
+      if (undeclaredOnDisk.length > 0) {
+        parts.push(`present in apps/ but missing from pack.md provides.apps: ${undeclaredOnDisk.join(', ')}`);
+      }
+      return { error: `pack "${name}" provides.apps mismatch: ${parts.join('; ')}` };
     }
-    projection.validateAgentSet([...agentRecords.values()]);
-  } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) };
+  }
+
+  if (artifacts.length === 0) {
+    return { error: `pack "${name}" ships no installable artifacts` };
+  }
+
+  /** @type {{ dirName: string, name: string }[]} */
+  const availableApps = [];
+  /** @type {Map<string, import('../dude-engine/lib/pack-app.mjs').PackAppManifest>} */
+  const appManifests = new Map();
+  if (shippedApps.length > 0) {
+    const ownSkills = new Set(
+      artifacts.filter((artifact) => artifact.kind === 'skills').map((artifact) => artifact.name),
+    );
+    const ownAgents = new Set(
+      artifacts
+        .filter((artifact) => artifact.kind === 'agents')
+        .map((artifact) => artifact.name.slice(0, -AGENT_SOURCE_SUFFIX.length)),
+    );
+    const ownPrefix = `dude-pack-${name}-`;
+    for (const artifact of artifacts) {
+      if (artifact.kind !== 'apps') continue;
+      let validated;
+      try {
+        validated = validatePackAppDirectory(artifact.srcAbs, name, artifact.name);
+      } catch (error) {
+        return {
+          error: `pack "${name}" app "${artifact.name}" is invalid: ${error instanceof Error ? error.message : String(error)}`,
+        };
+      }
+      for (const route of validated.manifest.routes) {
+        if (!route.name.startsWith(ownPrefix)) continue;
+        const existsInPack = route.kind === 'skill'
+          ? ownSkills.has(route.name)
+          : ownAgents.has(route.name);
+        if (!existsInPack) {
+          return {
+            error: `pack "${name}" app "${artifact.name}" declares pack-owned ${route.kind} route "${route.name}" that is not shipped by pack "${name}"`,
+          };
+        }
+      }
+      availableApps.push({ dirName: artifact.name, name: validated.manifest.name });
+      appManifests.set(artifact.destRel, validated.manifest);
+    }
+    availableApps.sort((a, b) => a.dirName.localeCompare(b.dirName));
+  }
+
+  let artifactsToStage;
+  if (appsOnly) {
+    artifactsToStage = artifacts.filter((artifact) => artifact.kind === 'apps');
+    if (artifactsToStage.length === 0) {
+      return { error: `pack "${name}" declares no mini-app(s)` };
+    }
+  } else {
+    artifactsToStage = includeApps ? artifacts : artifacts.filter((artifact) => artifact.kind !== 'apps');
+    if (!includeApps && artifactsToStage.length === 0) {
+      return { error: `pack "${name}" ships only mini-app(s); excluding apps leaves no installable artifacts` };
+    }
+  }
+
+  const agentRecords = new Map();
+  if (!appsOnly) {
+    try {
+      for (const artifact of artifactsToStage) {
+        if (artifact.kind !== 'agents') continue;
+        const stem = artifact.name.slice(0, -AGENT_SOURCE_SUFFIX.length);
+        agentRecords.set(
+          artifact,
+          projection.parseAgentSource(fs.readFileSync(artifact.srcAbs), { stem, config: projection.config }),
+        );
+      }
+      projection.validateAgentSet([...agentRecords.values()]);
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) };
+    }
   }
 
   // Every pre-stage validation passed; only now create the stage directory so an
@@ -1184,7 +1296,7 @@ function stageResolvedPack({ packDir, origin, sourceIdentity }, { name, projecti
   try {
     /** @type {StagedArtifact[]} */
     const staged = [];
-    for (const artifact of artifacts) {
+    for (const artifact of artifactsToStage) {
       // An `agents` source installs as one rendered Copilot profile; every
       // other kind is copied one-to-one.
       const record = artifact.kind === 'agents' ? agentRecords.get(artifact) : null;
@@ -1207,7 +1319,7 @@ function stageResolvedPack({ packDir, origin, sourceIdentity }, { name, projecti
       if (origin !== 'local') normalizePath(stagedAbs);
       staged.push({ artifact, destRel: output.relPath, stagedAbs });
     }
-    return { origin, sourceIdentity, staged, stageRoot, manifest };
+    return { origin, sourceIdentity, staged, stageRoot, manifest, availableApps, appManifests };
   } catch (error) {
     removePath(stageRoot);
     return { error: error instanceof Error ? error.message : String(error) };
@@ -1223,7 +1335,7 @@ function stageResolvedPack({ packDir, origin, sourceIdentity }, { name, projecti
  * given, and the staged source records that full location, marked custom;
  * `trackedRef` is the ref that record tracks when `ref` pins the read to a
  * previewed commit (see `resolvePackDir`).
- * @param {{ root: string, library?: string, packsPath?: string, name: string, fetch?: boolean, source?: string, ref?: string, custom?: boolean, trackedRef?: string, access?: GitHubAccess | null, validateDiscoveryMetadata?: boolean }} args
+ * @param {{ root: string, library?: string, packsPath?: string, name: string, fetch?: boolean, source?: string, ref?: string, custom?: boolean, trackedRef?: string, access?: GitHubAccess | null, validateDiscoveryMetadata?: boolean, includeApps?: boolean }} args
  * @returns {Promise<{ ok: boolean, code: number, mutation?: 'none', result?: any, error?: string, reason?: RefusalReason }>}
  */
 async function prepareAdd({
@@ -1238,9 +1350,13 @@ async function prepareAdd({
   trackedRef,
   access,
   validateDiscoveryMetadata = true,
+  includeApps = true,
 }) {
   if (!PACK_NAME_RE.test(name)) {
     return { ok: false, code: 1, mutation: 'none', error: `invalid pack name: ${name}` };
+  }
+  if (typeof includeApps !== 'boolean') {
+    return { ok: false, code: 1, mutation: 'none', error: 'includeApps must be a boolean' };
   }
   const selection = selectPacksPath(root, packsPath);
   if ('error' in selection) return { ok: false, code: selection.code, mutation: 'none', error: selection.error };
@@ -1287,6 +1403,7 @@ async function prepareAdd({
     trackedRef,
     access,
     validateDiscoveryMetadata,
+    includeApps,
   });
   if ('error' in stagedResult) {
     return { ok: false, code: 2, mutation: 'none', error: stagedResult.error, ...reasonOf(stagedResult) };
@@ -1298,6 +1415,7 @@ async function prepareAdd({
       ...stagedResult,
       profile,
       authorizedProfileBytes,
+      includeApps,
       files: stagedResult.staged.map((item) => item.destRel).sort(),
     },
   };
@@ -1307,7 +1425,7 @@ async function prepareAdd({
  * Classify a staged add's destinations against other packs' recorded files and
  * what already exists. `cmdAdd` refuses any conflict and `cmdPreviewAdd` reports
  * them. `force` lets an add replace an existing agent or skill, never an
- * instruction or prompt.
+ * instruction, prompt, or app.
  * @param {{ root: string, name: string, profile: Profile, staged: StagedArtifact[], force: boolean }} args
  * @returns {{ targets: { relPath: string, destination: string, stagedAbs: string }[], conflicts: { relPath: string, reason: string }[] }}
  */
@@ -1330,7 +1448,7 @@ function addTargets({ root, name, profile, staged, force }) {
     }
     const destination = resolveProfileArtifact(root, destRel, name);
     if (exists(destination)
-      && (!force || artifact.kind === 'instructions' || artifact.kind === 'prompts')) {
+      && (!force || artifact.kind === 'instructions' || artifact.kind === 'prompts' || artifact.kind === 'apps')) {
       conflicts.push({ relPath: destRel, reason: 'already exists as a core, project, or foreign artifact' });
     }
     targets.push({ relPath: destRel, destination, stagedAbs });
@@ -1344,7 +1462,7 @@ function addTargets({ root, name, profile, staged, force }) {
  * other than `true` writes nothing. Explicit `access` is used only while the pack
  * is acquired, which ends before `beforeWrite` is asked. A `custom` source and
  * `trackedRef` are as `prepareAdd` reads them.
- * @param {{ root: string, library?: string, packsPath?: string, name: string, force: boolean, fetch?: boolean, source?: string, ref?: string, custom?: boolean, trackedRef?: string, access?: GitHubAccess | null, validateDiscoveryMetadata?: boolean, beforeWrite?: () => Promise<boolean> }} args
+ * @param {{ root: string, library?: string, packsPath?: string, name: string, force: boolean, fetch?: boolean, source?: string, ref?: string, custom?: boolean, trackedRef?: string, access?: GitHubAccess | null, validateDiscoveryMetadata?: boolean, includeApps?: boolean, beforeWrite?: () => Promise<boolean> }} args
  * @returns {Promise<{ ok: boolean, code: number, mutation?: 'none' | 'restored' | 'uncertain', result?: any, error?: string, reason?: RefusalReason }>}
  */
 async function cmdAdd({
@@ -1360,17 +1478,18 @@ async function cmdAdd({
   trackedRef,
   access,
   validateDiscoveryMetadata = true,
+  includeApps = true,
   beforeWrite,
 }) {
   /** @type {string | null} */
   let stageRoot = null;
   try {
     const prepared = await prepareAdd({
-      root, library, packsPath, name, fetch, source, ref, custom, trackedRef, access, validateDiscoveryMetadata,
+      root, library, packsPath, name, fetch, source, ref, custom, trackedRef, access, validateDiscoveryMetadata, includeApps,
     });
     if (!prepared.ok || prepared.result.alreadyInstalled) return prepared;
     stageRoot = prepared.result.stageRoot;
-    const { origin, sourceIdentity, staged, profile, authorizedProfileBytes, files } = prepared.result;
+    const { origin, sourceIdentity, staged, profile, authorizedProfileBytes, files, includeApps: effectiveIncludeApps } = prepared.result;
     const backupRoot = path.join(stageRoot, 'backup');
 
     // The optional write gate is the last await, so everything below rechecks
@@ -1395,6 +1514,7 @@ async function cmdAdd({
     nextProfile.installed[name] = {
       files,
       source: sourceIdentity,
+      ...(effectiveIncludeApps ? {} : { exclude_apps: true }),
     };
     const nextProfileBody = serializeProfile(root, nextProfile);
     // Reauthorization proved the profile still has these bytes (or is absent).
@@ -1402,6 +1522,12 @@ async function cmdAdd({
 
     /** @type {{ relPath: string, destination: string, backup: string | null }[]} */
     const applied = [];
+    /** @type {Set<string>} */
+    const createdParents = new Set();
+    for (const target of targets) {
+      const parent = path.dirname(target.destination);
+      if (!exists(parent)) createdParents.add(parent);
+    }
     try {
       // Back up every existing force-overwrite target before the first deletion.
       // A later backup failure therefore leaves every destination untouched.
@@ -1431,6 +1557,13 @@ async function cmdAdd({
           if (target.backup) copyRecursive(target.backup, target.destination);
         } catch (rollbackError) {
           rollbackErrors.push(`${target.relPath}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`);
+        }
+      }
+      for (const parent of createdParents) {
+        try {
+          if (isDir(parent) && fs.readdirSync(parent).length === 0) fs.rmdirSync(parent);
+        } catch {
+          // best effort: empty install root created during rolled-back add
         }
       }
       try {
@@ -1464,20 +1597,44 @@ async function cmdAdd({
  * Preview an add without writing: `cmdAdd`'s own preparation, profile recheck,
  * and destination checks, reported instead of applied. Conflicts and required
  * tools are reported rather than refused, and the stage is always removed.
- * @param {{ root: string, library?: string, packsPath?: string, name: string, force?: boolean, fetch?: boolean, source?: string, ref?: string, custom?: boolean, trackedRef?: string, access?: GitHubAccess | null }} args
+ * @param {{ root: string, library?: string, packsPath?: string, name: string, force?: boolean, fetch?: boolean, source?: string, ref?: string, custom?: boolean, trackedRef?: string, access?: GitHubAccess | null, includeApps?: boolean }} args
  * @returns {Promise<{ ok: boolean, code: number, mutation?: 'none', result?: any, error?: string, reason?: RefusalReason }>}
  */
-async function cmdPreviewAdd({ root, library, packsPath, name, force = false, fetch = true, source, ref, custom, trackedRef, access }) {
+async function cmdPreviewAdd({
+  root,
+  library,
+  packsPath,
+  name,
+  force = false,
+  fetch = true,
+  source,
+  ref,
+  custom,
+  trackedRef,
+  access,
+  includeApps = true,
+}) {
   /** @type {string | null} */
   let stageRoot = null;
   try {
-    const prepared = await prepareAdd({ root, library, packsPath, name, fetch, source, ref, custom, trackedRef, access });
+    const prepared = await prepareAdd({
+      root, library, packsPath, name, fetch, source, ref, custom, trackedRef, access, includeApps,
+    });
     if (!prepared.ok) return prepared;
     if (prepared.result.alreadyInstalled) {
       return { ok: false, code: 2, mutation: 'none', error: `pack "${name}" is already installed` };
     }
     stageRoot = prepared.result.stageRoot;
-    const { sourceIdentity, staged, profile, authorizedProfileBytes, files, manifest } = prepared.result;
+    const {
+      sourceIdentity,
+      staged,
+      profile,
+      authorizedProfileBytes,
+      files,
+      manifest,
+      availableApps,
+      includeApps: effectiveIncludeApps,
+    } = prepared.result;
     const authorityError = reauthorizeAdd(root, name, authorizedProfileBytes);
     if (authorityError) return { ok: false, code: 2, mutation: 'none', error: authorityError };
     const { conflicts } = addTargets({ root, name, profile, staged, force });
@@ -1494,6 +1651,7 @@ async function cmdPreviewAdd({ root, library, packsPath, name, force = false, fe
         source: sourceIdentity,
         conflicts: conflicts.map((conflict) => conflict.relPath),
         tools: parseRequiredTools(manifest).map((tool) => ({ name: tool, found: toolOnPath(tool) })),
+        ...(availableApps.length > 0 ? { availableApps, includeApps: effectiveIncludeApps } : {}),
       },
     };
   } catch (error) {
@@ -1778,6 +1936,8 @@ async function prepareRefresh({ root, library, packsPath, name, fetch = true, so
     return { ok: false, code: 2, mutation: 'none', error: error instanceof Error ? error.message : String(error) };
   }
 
+  const effectiveIncludeApps = entry.exclude_apps !== true;
+
   /** @type {string | null} */
   let stageRoot = null;
   let ready = false;
@@ -1798,6 +1958,7 @@ async function prepareRefresh({ root, library, packsPath, name, fetch = true, so
       custom: read.custom,
       trackedRef,
       access,
+      includeApps: effectiveIncludeApps,
     });
     if ('error' in stagedResult) {
       return { ok: false, code: 2, mutation: 'none', error: unreadable(stagedResult.error), ...reasonOf(stagedResult) };
@@ -1869,6 +2030,7 @@ async function prepareRefresh({ root, library, packsPath, name, fetch = true, so
     nextProfile.installed[name] = {
       files: newFiles,
       source: sourceIdentity,
+      ...(effectiveIncludeApps ? {} : { exclude_apps: true }),
     };
     let nextProfileBody;
     try {
@@ -2010,6 +2172,12 @@ async function cmdRefresh(args) {
     transactionRoot = fs.mkdtempSync(path.join(os.tmpdir(), `dude-compose-refresh-${name}-txn-`));
     /** @type {{ relPath: string, destination: string, stagedAbs: string | null, action: 'replace' | 'add' | 'remove', backup: string | null }[]} */
     const applied = [];
+    /** @type {Set<string>} */
+    const createdParents = new Set();
+    for (const item of [...replacements, ...additions]) {
+      const parent = path.dirname(item.destination);
+      if (!exists(parent)) createdParents.add(parent);
+    }
     try {
       // Phase 1: back up every existing replacement and removal target before
       // mutating any destination.
@@ -2057,6 +2225,13 @@ async function cmdRefresh(args) {
           rollbackErrors.push(`${item.relPath}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`);
         }
       }
+      for (const parent of createdParents) {
+        try {
+          if (isDir(parent) && fs.readdirSync(parent).length === 0) fs.rmdirSync(parent);
+        } catch {
+          // best effort: empty install root created during rolled-back refresh
+        }
+      }
       try {
         fs.writeFileSync(currentProfilePath, authorizedProfileBytes);
         sweepProfileTransactionResidue(currentProfilePath);
@@ -2094,6 +2269,518 @@ async function cmdRefresh(args) {
   } finally {
     if (transactionRoot) removePath(transactionRoot);
     removePath(data.stageRoot);
+  }
+}
+
+/**
+ * Verify a live workspace file exists as a regular non-symlink file with no
+ * symbolic links anywhere in its ancestor chain.
+ * @param {string} root
+ * @param {string} relPath
+ * @returns {boolean}
+ */
+function checkLiveRegularFile(root, relPath) {
+  let abs;
+  try {
+    abs = resolveMutationPath(root, relPath);
+  } catch {
+    return false;
+  }
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+  let fd;
+  try {
+    fd = fs.openSync(abs, flags);
+    return fs.fstatSync(fd).isFile();
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+/**
+ * Verify that every pack-owned route declared by each staged mini-app already
+ * exists live on disk as a regular non-symlink file and is owned in the
+ * installed pack's recorded `files` list.
+ * @param {string} root
+ * @param {string} name
+ * @param {ProfileEntry} entry
+ * @param {StagedArtifact[]} stagedNew
+ * @param {Map<string, import('../dude-engine/lib/pack-app.mjs').PackAppManifest>} appManifests
+ * @returns {string} error message, or '' when all pack-owned routes exist live
+ */
+function verifyLivePackRoutes(root, name, entry, stagedNew, appManifests) {
+  const existingFiles = new Set(entry.files);
+  const ownPrefix = `dude-pack-${name}-`;
+  for (const item of stagedNew) {
+    const manifest = appManifests.get(item.destRel);
+    if (!manifest) {
+      return `pack "${name}" app "${item.artifact.name}" manifest metadata was not staged`;
+    }
+    for (const route of manifest.routes) {
+      if (!route.name.startsWith(ownPrefix)) continue;
+      const ownedRel = route.kind === 'skill'
+        ? `.github/skills/${route.name}`
+        : `.github/agents/${route.name}.agent.md`;
+      const liveRel = route.kind === 'skill'
+        ? `.github/skills/${route.name}/SKILL.md`
+        : `.github/agents/${route.name}.agent.md`;
+      if (!existingFiles.has(ownedRel) || !checkLiveRegularFile(root, liveRel)) {
+        return `pack "${name}" app "${item.artifact.name}" requires live ${route.kind} route "${route.name}" at "${liveRel}", which is not installed`;
+      }
+    }
+  }
+  return '';
+}
+
+/**
+ * Re-establish an add-app operation's authority immediately before it answers
+ * or writes: the profile path is still safe and has the exact authorized bytes,
+ * and every recorded file and new app destination resolves safely without
+ * symbolic links.
+ * @param {string} root
+ * @param {string} name
+ * @param {Buffer} authorizedProfileBytes
+ * @param {ProfileEntry} entry
+ * @param {StagedArtifact[]} stagedNew
+ * @returns {string}
+ */
+function reauthorizeAddApp(root, name, authorizedProfileBytes, entry, stagedNew) {
+  try {
+    resolveMutationPath(root, WORKSPACE_PATHS.PROFILE);
+    if (!profileUnchanged(root, authorizedProfileBytes)) {
+      return `profile changed after authorizing add-app of pack "${name}"; refusing add-app`;
+    }
+    for (const file of entry.files) {
+      resolveProfileArtifact(root, file, name);
+    }
+    for (const item of stagedNew) {
+      resolveProfileArtifact(root, item.destRel, name);
+    }
+    return '';
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/**
+ * Prepare an explicit non-overwriting app-only addition for an already-installed
+ * pack. Stages ONLY `.github/apps/dude-pack-<name>-*` artifacts, verifies every
+ * pack-owned declared route exists live on disk, and leaves every skill, agent,
+ * instruction, and prompt file untouched. Caller owns returned `stageRoot`.
+ * @param {{ root: string, library?: string, packsPath?: string, name: string, fetch?: boolean, source?: string, ref?: string, custom?: boolean, trackedRef?: string, access?: GitHubAccess | null }} args
+ * @returns {Promise<{ ok: boolean, code: number, mutation?: 'none', result?: any, error?: string, reason?: RefusalReason }>}
+ */
+async function prepareAddApp({
+  root,
+  library,
+  packsPath,
+  name,
+  fetch = true,
+  source,
+  ref,
+  custom,
+  trackedRef,
+  access,
+}) {
+  if (!PACK_NAME_RE.test(name)) {
+    return { ok: false, code: 1, mutation: 'none', error: `invalid pack name: ${name}` };
+  }
+  const currentProfilePath = profilePath(root);
+  try {
+    resolveMutationPath(root, WORKSPACE_PATHS.PROFILE);
+  } catch (error) {
+    return { ok: false, code: 2, mutation: 'none', error: error instanceof Error ? error.message : String(error) };
+  }
+  const selection = selectPacksPath(root, packsPath);
+  if ('error' in selection) return { ok: false, code: selection.code, mutation: 'none', error: selection.error };
+
+  const loadedProfile = loadProfile(root);
+  if ('error' in loadedProfile) return { ok: false, code: 2, mutation: 'none', error: loadedProfile.error };
+  const { profile, bytes: authorizedProfileBytes } = loadedProfile;
+  const entry = profile.installed[name];
+  if (!entry || !authorizedProfileBytes) {
+    return { ok: false, code: 2, mutation: 'none', error: `pack "${name}" is not installed` };
+  }
+
+  for (const file of entry.files) {
+    try {
+      resolveProfileArtifact(root, file, name);
+    } catch (error) {
+      return { ok: false, code: 2, mutation: 'none', error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  let read = { source, ref, custom, explicitPath: selection.explicitPath };
+  /** @param {string} detail @returns {string} */
+  let unreadable = (detail) => detail;
+  if (!source && entry.source.custom === true) {
+    const recorded = recordedCustomRead(entry.source, { ref, explicitPath: selection.explicitPath, fetch });
+    unreadable = (detail) => `pack "${name}" app could not be read from its custom source ${recorded.where}: ${detail}`;
+    if (recorded.refusal) return { ok: false, code: 2, mutation: 'none', error: unreadable(recorded.refusal) };
+    read = { source: recorded.source, ref: recorded.ref, custom: true, explicitPath: recorded.explicitPath };
+  }
+
+  const stagedResult = await stagePackFromSource({
+    root,
+    library,
+    packsPath: selection.packsPath,
+    explicitPath: read.explicitPath,
+    name,
+    projection: null,
+    stagePrefix: path.join(os.tmpdir(), `dude-compose-add-app-${name}-`),
+    fetch,
+    source: read.source,
+    ref: read.ref,
+    custom: read.custom,
+    trackedRef,
+    access,
+    appsOnly: true,
+  });
+  if ('error' in stagedResult) {
+    return { ok: false, code: 2, mutation: 'none', error: unreadable(stagedResult.error), ...reasonOf(stagedResult) };
+  }
+
+  const existingFiles = new Set(entry.files);
+  const stagedNew = stagedResult.staged.filter((item) => !existingFiles.has(item.destRel));
+  if (stagedNew.length === 0) {
+    removePath(stagedResult.stageRoot);
+    return { ok: true, code: 0, result: { addedApp: name, files: [], alreadyInstalled: true } };
+  }
+
+  const routeError = verifyLivePackRoutes(root, name, entry, stagedNew, stagedResult.appManifests);
+  if (routeError) {
+    removePath(stagedResult.stageRoot);
+    return { ok: false, code: 2, mutation: 'none', error: routeError };
+  }
+
+  return {
+    ok: true,
+    code: 0,
+    result: {
+      origin: stagedResult.origin,
+      sourceIdentity: stagedResult.sourceIdentity,
+      stageRoot: stagedResult.stageRoot,
+      appManifests: stagedResult.appManifests,
+      stagedNew,
+      addedFiles: stagedNew.map((item) => item.destRel).sort(),
+      profile,
+      entry,
+      currentProfilePath,
+      authorizedProfileBytes,
+    },
+  };
+}
+
+/**
+ * Preview an explicit app-only addition without writing.
+ * @param {{ root: string, library?: string, packsPath?: string, name: string, fetch?: boolean, source?: string, ref?: string, custom?: boolean, trackedRef?: string, access?: GitHubAccess | null }} args
+ * @returns {Promise<{ ok: boolean, code: number, mutation?: 'none', result?: any, error?: string, reason?: RefusalReason }>}
+ */
+async function cmdPreviewAddApp(args) {
+  /** @type {string | null} */
+  let stageRoot = null;
+  try {
+    const prepared = await prepareAddApp(args);
+    if (!prepared.ok) return prepared;
+    if (prepared.result.alreadyInstalled) {
+      return { ok: false, code: 2, mutation: 'none', error: `mini-app(s) for pack "${args.name}" are already installed` };
+    }
+    stageRoot = prepared.result.stageRoot;
+    const {
+      sourceIdentity,
+      stagedNew,
+      addedFiles,
+      profile,
+      entry,
+      authorizedProfileBytes,
+      appManifests,
+    } = prepared.result;
+
+    const authorityError = reauthorizeAddApp(args.root, args.name, authorizedProfileBytes, entry, stagedNew);
+    if (authorityError) return { ok: false, code: 2, mutation: 'none', error: authorityError };
+    const routeError = verifyLivePackRoutes(args.root, args.name, entry, stagedNew, appManifests);
+    if (routeError) return { ok: false, code: 2, mutation: 'none', error: routeError };
+
+    const { conflicts } = addTargets({ root: args.root, name: args.name, profile, staged: stagedNew, force: false });
+    return {
+      ok: true,
+      code: 0,
+      result: {
+        items: stagedNew.map(({ artifact }) => ({ kind: 'App', name: artifact.name })),
+        files: addedFiles,
+        source: sourceIdentity,
+        conflicts: conflicts.map((conflict) => conflict.relPath),
+      },
+    };
+  } catch (error) {
+    return { ok: false, code: 2, mutation: 'none', error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    if (stageRoot) removePath(stageRoot);
+  }
+}
+
+/**
+ * Add an already-installed pack's mini-app(s) as one app-only transaction
+ * without opening, modifying, or overwriting any skill, agent, instruction, or
+ * prompt file. Preserves `entry.source` untouched and clears `exclude_apps`.
+ * @param {{ root: string, library?: string, packsPath?: string, name: string, fetch?: boolean, source?: string, ref?: string, custom?: boolean, trackedRef?: string, access?: GitHubAccess | null, beforeWrite?: () => Promise<boolean> }} args
+ * @returns {Promise<{ ok: boolean, code: number, mutation?: 'none' | 'restored' | 'uncertain', result?: any, error?: string, reason?: RefusalReason }>}
+ */
+async function cmdAddApp(args) {
+  /** @type {string | null} */
+  let stageRoot = null;
+  try {
+    const prepared = await prepareAddApp(args);
+    if (!prepared.ok || prepared.result.alreadyInstalled) return prepared;
+    stageRoot = prepared.result.stageRoot;
+    const {
+      origin,
+      stagedNew,
+      addedFiles,
+      profile,
+      entry,
+      currentProfilePath,
+      authorizedProfileBytes,
+      appManifests,
+    } = prepared.result;
+
+    if (args.beforeWrite && (await args.beforeWrite()) !== true) {
+      return { ok: false, code: 2, mutation: 'none', error: `write not confirmed for add-app of pack "${args.name}"; refusing add-app` };
+    }
+
+    const authorityError = reauthorizeAddApp(args.root, args.name, authorizedProfileBytes, entry, stagedNew);
+    if (authorityError) return { ok: false, code: 2, mutation: 'none', error: authorityError };
+    const routeError = verifyLivePackRoutes(args.root, args.name, entry, stagedNew, appManifests);
+    if (routeError) return { ok: false, code: 2, mutation: 'none', error: routeError };
+
+    const { targets, conflicts } = addTargets({ root: args.root, name: args.name, profile, staged: stagedNew, force: false });
+    if (conflicts.length > 0) {
+      const listed = conflicts.map((conflict) => `${conflict.relPath} (${conflict.reason})`);
+      return { ok: false, code: 2, mutation: 'none', error: `destination ownership conflict:\n  ${listed.join('\n  ')}` };
+    }
+
+    const nextProfile = structuredClone(profile);
+    nextProfile.installed[args.name] = {
+      files: [...new Set([...entry.files, ...addedFiles])].sort(),
+      source: entry.source,
+    };
+    const nextProfileBody = serializeProfile(args.root, nextProfile);
+
+    /** @type {{ relPath: string, destination: string }[]} */
+    const applied = [];
+    /** @type {Set<string>} */
+    const createdParents = new Set();
+    for (const target of targets) {
+      const parent = path.dirname(target.destination);
+      if (!exists(parent)) createdParents.add(parent);
+    }
+    try {
+      for (const target of targets) {
+        applied.push({ relPath: target.relPath, destination: target.destination });
+        copyRecursive(target.stagedAbs, target.destination);
+      }
+      writeProfileDocument(args.root, nextProfileBody);
+    } catch (error) {
+      /** @type {string[]} */
+      const rollbackErrors = [];
+      for (const target of [...applied].reverse()) {
+        try {
+          removePath(target.destination);
+        } catch (rollbackError) {
+          rollbackErrors.push(`${target.relPath}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`);
+        }
+      }
+      for (const parent of createdParents) {
+        try {
+          if (isDir(parent) && fs.readdirSync(parent).length === 0) fs.rmdirSync(parent);
+        } catch {
+          // best effort: empty .github/apps created during rolled-back add-app
+        }
+      }
+      try {
+        fs.writeFileSync(currentProfilePath, authorizedProfileBytes);
+        sweepProfileTransactionResidue(currentProfilePath);
+      } catch (rollbackError) {
+        rollbackErrors.push(`${WORKSPACE_PATHS.PROFILE}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`);
+      }
+      if (rollbackErrors.length > 0) {
+        return {
+          ok: false,
+          code: 2,
+          mutation: 'uncertain',
+          error: `pack add-app failed (${error instanceof Error ? error.message : String(error)}); rollback failed: ${rollbackErrors.join('; ')}`,
+        };
+      }
+      return {
+        ok: false,
+        code: 2,
+        mutation: 'restored',
+        error: `pack add-app failed and was rolled back: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+
+    return { ok: true, code: 0, result: { addedApp: args.name, files: addedFiles, origin } };
+  } catch (error) {
+    return { ok: false, code: 2, mutation: 'none', error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    if (stageRoot) removePath(stageRoot);
+  }
+}
+
+/**
+ * Validate preconditions for an explicit app-only removal of an installed pack.
+ * Refuses uninstalled packs, packs without recorded `.github/apps/` paths, and
+ * app-only packs (zero remaining non-app files) before touching disk.
+ * @param {string} root
+ * @param {string} name
+ * @returns {{ ok: boolean, code: number, mutation?: 'none', result?: any, error?: string }}
+ */
+function prepareRemoveApp(root, name) {
+  const currentProfilePath = profilePath(root);
+  try {
+    resolveMutationPath(root, WORKSPACE_PATHS.PROFILE);
+  } catch (error) {
+    return { ok: false, code: 2, mutation: 'none', error: error instanceof Error ? error.message : String(error) };
+  }
+  if (!PACK_NAME_RE.test(name)) {
+    return { ok: false, code: 1, mutation: 'none', error: `invalid pack name: ${name}` };
+  }
+  /** @type {Buffer | null} */
+  let authorizedProfileBytes = null;
+  /** @type {Profile} */
+  let profile = { installed: {} };
+  try {
+    if (exists(currentProfilePath)) {
+      authorizedProfileBytes = fs.readFileSync(currentProfilePath);
+      profile = parseProfileDocument(authorizedProfileBytes, { root });
+    }
+  } catch (error) {
+    return { ok: false, code: 2, mutation: 'none', error: error instanceof Error ? error.message : String(error) };
+  }
+
+  const entry = profile.installed[name];
+  if (!entry || !authorizedProfileBytes) {
+    return { ok: false, code: 2, mutation: 'none', error: `pack "${name}" is not installed` };
+  }
+
+  const appFiles = entry.files.filter((relPath) => relPath.startsWith('.github/apps/')).sort();
+  const nonAppFiles = entry.files.filter((relPath) => !relPath.startsWith('.github/apps/')).sort();
+  if (appFiles.length === 0) {
+    return { ok: false, code: 2, mutation: 'none', error: `pack "${name}" has no installed mini-app(s)` };
+  }
+  if (nonAppFiles.length === 0) {
+    return { ok: false, code: 2, mutation: 'none', error: `pack "${name}" ships only mini-app(s); use "remove" to uninstall the pack` };
+  }
+
+  /** @type {{ relPath: string, absolutePath: string }[]} */
+  const resolvedTargets = [];
+  for (const t of appFiles) {
+    try {
+      const abs = resolveProfileArtifact(root, t, name);
+      resolvedTargets.push({ relPath: t, absolutePath: abs });
+    } catch (error) {
+      return { ok: false, code: 2, mutation: 'none', error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+  return {
+    ok: true,
+    code: 0,
+    result: { currentProfilePath, authorizedProfileBytes, profile, entry, nonAppFiles, resolvedTargets },
+  };
+}
+
+/**
+ * Preview an explicit app-only removal without deleting anything.
+ * @param {{ root: string, name: string }} args
+ * @returns {{ ok: boolean, code: number, mutation?: 'none', result?: any, error?: string }}
+ */
+function cmdPreviewRemoveApp({ root, name }) {
+  const prepared = prepareRemoveApp(root, name);
+  if (!prepared.ok) return prepared;
+  return { ok: true, code: 0, result: { files: prepared.result.resolvedTargets.map((target) => target.relPath) } };
+}
+
+/**
+ * Remove ONLY `.github/apps/dude-pack-<name>-*` directories from an installed
+ * pack as one transaction, setting `exclude_apps: true` while leaving every
+ * skill, agent, instruction, and prompt file byte-for-byte untouched.
+ * @param {{ root: string, name: string }} args
+ * @returns {{ ok: boolean, code: number, mutation?: 'none' | 'restored' | 'uncertain', result?: any, error?: string }}
+ */
+function cmdRemoveApp({ root, name }) {
+  const prepared = prepareRemoveApp(root, name);
+  if (!prepared.ok) return prepared;
+  const { currentProfilePath, authorizedProfileBytes, profile, entry, nonAppFiles, resolvedTargets } = prepared.result;
+
+  const nextProfile = structuredClone(profile);
+  nextProfile.installed[name] = {
+    files: nonAppFiles,
+    source: entry.source,
+    exclude_apps: true,
+  };
+  let nextProfileBody;
+  try {
+    nextProfileBody = serializeProfile(root, nextProfile);
+  } catch (error) {
+    return { ok: false, code: 2, mutation: 'none', error: error instanceof Error ? error.message : String(error) };
+  }
+
+  try {
+    resolveMutationPath(root, WORKSPACE_PATHS.PROFILE);
+    const currentProfileBytes = exists(currentProfilePath) ? fs.readFileSync(currentProfilePath) : null;
+    if (!currentProfileBytes || !authorizedProfileBytes.equals(currentProfileBytes)) {
+      return { ok: false, code: 2, mutation: 'none', error: `profile changed after authorizing remove-app of pack "${name}"; refusing deletion` };
+    }
+  } catch (error) {
+    return { ok: false, code: 2, mutation: 'none', error: error instanceof Error ? error.message : String(error) };
+  }
+
+  const transactionRoot = fs.mkdtempSync(path.join(os.tmpdir(), `dude-compose-remove-app-${name}-`));
+  /** @type {{ relPath: string, absolutePath: string, backup: string }[]} */
+  const removed = [];
+  try {
+    try {
+      for (const target of resolvedTargets) {
+        if (!exists(target.absolutePath)) continue;
+        const backup = path.join(transactionRoot, ...target.relPath.split('/'));
+        copyRecursive(target.absolutePath, backup);
+        removed.push({ ...target, backup });
+      }
+      for (const target of removed) {
+        removePath(target.absolutePath);
+      }
+      writeProfileDocument(root, nextProfileBody);
+    } catch (error) {
+      /** @type {string[]} */
+      const rollbackErrors = [];
+      for (const target of [...removed].reverse()) {
+        try {
+          removePath(target.absolutePath);
+          copyRecursive(target.backup, target.absolutePath);
+        } catch (rollbackError) {
+          rollbackErrors.push(`${target.relPath}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`);
+        }
+      }
+      try {
+        fs.writeFileSync(currentProfilePath, authorizedProfileBytes);
+        sweepProfileTransactionResidue(currentProfilePath);
+      } catch (rollbackError) {
+        rollbackErrors.push(`${WORKSPACE_PATHS.PROFILE}: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`);
+      }
+      return {
+        ok: false,
+        code: 2,
+        mutation: rollbackErrors.length > 0 ? 'uncertain' : 'restored',
+        error: rollbackErrors.length > 0
+          ? `pack remove-app failed (${error instanceof Error ? error.message : String(error)}); rollback failed: ${rollbackErrors.join('; ')}`
+          : `pack remove-app failed and was rolled back: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+
+    return { ok: true, code: 0, result: { removedApp: name, files: removed.map((target) => target.relPath).sort() } };
+  } finally {
+    removePath(transactionRoot);
   }
 }
 
@@ -2370,47 +3057,50 @@ const HELP = `dude-compose — install / remove optional packs
 Usage:
   node compose.mjs list [--use-case <id>] list catalog packs (local or fetched) + installed
   node compose.mjs status               list installed packs
-  node compose.mjs add <name>           install a pack into .github/
+  node compose.mjs add <name>           install a pack into .github/ (optional --no-apps)
   node compose.mjs remove <name>        uninstall a pack
   node compose.mjs refresh <name>       update an installed pack from its current source
+  node compose.mjs add-app <name>       install only mini-app(s) for an installed pack
+  node compose.mjs remove-app <name>    remove only mini-app(s) from an installed pack
   node compose.mjs verify               temp-install + lint every local catalog pack
 
 Flags:
   --root <dir>        bundle root (default: cwd)
   --packs-path <path> catalog folder relative to a repository root, for list, add,
-                      refresh, and verify; this invocation only
+                      refresh, add-app, and verify; this invocation only
                       (default: the manifest's packs_path, else packs);
                       for a custom --source or a custom pack's recorded
                       location, a folder below that local folder or
                       repository's root
   --library <dir>     local catalog directory, in place of <root>/<catalog folder>
-  --source <loc>      list, add, refresh: a custom source read as given, never
-                      with the catalog folder appended: a folder or repository
+  --source <loc>      list, add, refresh, add-app: a custom source read as given,
+                      never with the catalog folder appended: a folder or repository
                       URL holding one pack or pack folders; a GitHub folder URL
                       https://github.com/<owner>/<repo>/tree/<ref>/<folder>
                       names a folder. Exclusive: skips the local catalog and
-                      never falls back. Without it, refresh reads a custom
-                      pack's recorded location, and any other pack from the
+                      never falls back. Without it, refresh and add-app read a
+                      custom pack's recorded location, and any other pack from the
                       catalog
   --ref <ref>         ref for source resolution (default: a folder URL's or a
                       custom pack's recorded ref, else manifest / main)
   --no-fetch          never fetch; read only a local catalog or folder
+  --no-apps           on add: install non-app pack artifacts only and record exclude_apps
   --json              machine-readable output
-  --dry-run           preview add, remove, or refresh without writing
+  --dry-run           preview add, remove, refresh, add-app, or remove-app without writing
   --force             overwrite existing files on add
   --use-case <id>     exact discovery filter for list
 `;
 
 /** Commands that read a catalog, and so accept `--packs-path`. */
-const CATALOG_COMMANDS = Object.freeze(['list', 'add', 'refresh', 'verify']);
+const CATALOG_COMMANDS = Object.freeze(['list', 'add', 'refresh', 'add-app', 'verify']);
 
 /**
  * @param {string[]} argv
- * @returns {{ cmd?: string, name?: string, root: string, library?: string, packsPath?: string, json: boolean, force: boolean, dryRun: boolean, help: boolean, useCase?: string, useCaseSeen?: boolean, packsPathSeen?: boolean, usageError?: string }}
+ * @returns {{ cmd?: string, name?: string, root: string, library?: string, packsPath?: string, json: boolean, force: boolean, dryRun: boolean, fetch: boolean, includeApps: boolean, noAppsSeen?: boolean, help: boolean, useCase?: string, useCaseSeen?: boolean, packsPathSeen?: boolean, usageError?: string }}
  */
 function parseArgs(argv) {
   /** @type {any} */
-  const out = { root: process.cwd(), json: false, force: false, dryRun: false, fetch: true, help: false };
+  const out = { root: process.cwd(), json: false, force: false, dryRun: false, fetch: true, includeApps: true, help: false };
   /** @type {string[]} */
   const positionals = [];
   for (let i = 0; i < argv.length; i++) {
@@ -2419,6 +3109,7 @@ function parseArgs(argv) {
     else if (a === '--dry-run') out.dryRun = true;
     else if (a === '--force') out.force = true;
     else if (a === '--no-fetch') out.fetch = false;
+    else if (a === '--no-apps') { out.includeApps = false; out.noAppsSeen = true; }
     else if (a === '--help' || a === '-h') out.help = true;
     else if (a === '--root') out.root = argv[++i];
     else if (a === '--library') out.library = argv[++i];
@@ -2467,12 +3158,15 @@ function parseArgs(argv) {
   }
   out.cmd = positionals[0];
   out.name = positionals[1];
-  if (out.dryRun && !['add', 'remove', 'refresh'].includes(out.cmd)) out.help = true;
+  if (out.dryRun && !['add', 'remove', 'refresh', 'add-app', 'remove-app'].includes(out.cmd)) out.help = true;
+  if (out.noAppsSeen && out.cmd !== 'add') {
+    out.usageError ||= '--no-apps is only supported by add';
+  }
   if (out.useCaseSeen && out.cmd !== 'list') {
     out.usageError ||= '--use-case is only supported by list';
   }
   if (out.packsPathSeen && !CATALOG_COMMANDS.includes(out.cmd)) {
-    out.usageError ||= '--packs-path is only supported by list, add, refresh, and verify';
+    out.usageError ||= '--packs-path is only supported by list, add, refresh, add-app, and verify';
   }
   return out;
 }
@@ -2517,6 +3211,15 @@ function report(r, json, useCase) {
     process.stdout.write(
       `[OK] previewed pack "${res.previewed}" (${res.replaced.length} replaced, ${res.added.length} added, ${res.removed.length} removed)\n`
     );
+  } else if (res.addedApp) {
+    const from = res.origin && res.origin !== 'local' ? ` from ${res.origin}` : '';
+    process.stdout.write(
+      res.alreadyInstalled
+        ? `[INFO] mini-app(s) for pack "${res.addedApp}" already installed\n`
+        : `[OK] installed mini-app(s) for pack "${res.addedApp}" (${res.files.length} item(s))${from}\n`
+    );
+  } else if (res.removedApp) {
+    process.stdout.write(`[OK] removed mini-app(s) from pack "${res.removedApp}" (${res.files.length} item(s))\n`);
   } else if (res.added) {
     const from = res.origin && res.origin !== 'local' ? ` from ${res.origin}` : '';
     process.stdout.write(
@@ -2541,10 +3244,16 @@ function report(r, json, useCase) {
       process.stdout.write(`${bad ? '[FAIL]' : '[OK]  '} ${v.name} — ${detail}\n`);
     }
   } else if (res.items) {
-    const missing = res.tools.filter((tool) => !tool.found).map((tool) => tool.name);
-    process.stdout.write(
-      `[OK] add preview: ${res.items.length} item(s), ${res.conflicts.length} conflict(s), ${missing.length ? `missing tools: ${missing.join(', ')}` : 'no missing tools'}\n`
-    );
+    if (Array.isArray(res.tools)) {
+      const missing = res.tools.filter((tool) => !tool.found).map((tool) => tool.name);
+      process.stdout.write(
+        `[OK] add preview: ${res.items.length} item(s), ${res.conflicts.length} conflict(s), ${missing.length ? `missing tools: ${missing.join(', ')}` : 'no missing tools'}\n`
+      );
+    } else {
+      process.stdout.write(
+        `[OK] add-app preview: ${res.items.length} item(s), ${res.conflicts.length} conflict(s)\n`
+      );
+    }
   } else if (res.files) {
     process.stdout.write(`[OK] remove preview: ${res.files.length} recorded file(s)\n`);
   }
@@ -2592,7 +3301,16 @@ async function main() {
         r = { ok: false, code: 1, error: 'add requires a pack name' };
       } else {
         const addArgs = {
-          root, library, packsPath, name: args.name, force: args.force, fetch: args.fetch, source: args.source, ref: args.ref, custom,
+          root,
+          library,
+          packsPath,
+          name: args.name,
+          force: args.force,
+          fetch: args.fetch,
+          source: args.source,
+          ref: args.ref,
+          custom,
+          includeApps: args.includeApps,
         };
         r = args.dryRun ? await cmdPreviewAdd(addArgs) : await cmdAdd(addArgs);
       }
@@ -2602,6 +3320,23 @@ async function main() {
         r = { ok: false, code: 1, error: 'remove requires a pack name' };
       } else {
         r = args.dryRun ? cmdPreviewRemove({ root, name: args.name }) : cmdRemove({ root, name: args.name });
+      }
+      break;
+    case 'add-app':
+      if (!args.name) {
+        r = { ok: false, code: 1, error: 'add-app requires a pack name' };
+      } else {
+        const addAppArgs = {
+          root, library, packsPath, name: args.name, fetch: args.fetch, source: args.source, ref: args.ref, custom,
+        };
+        r = args.dryRun ? await cmdPreviewAddApp(addAppArgs) : await cmdAddApp(addAppArgs);
+      }
+      break;
+    case 'remove-app':
+      if (!args.name) {
+        r = { ok: false, code: 1, error: 'remove-app requires a pack name' };
+      } else {
+        r = args.dryRun ? cmdPreviewRemoveApp({ root, name: args.name }) : cmdRemoveApp({ root, name: args.name });
       }
       break;
     case 'refresh':
@@ -2655,6 +3390,10 @@ export {
   cmdPreviewRemove,
   cmdRefresh,
   cmdPreviewRefresh,
+  cmdAddApp,
+  cmdPreviewAddApp,
+  cmdRemoveApp,
+  cmdPreviewRemoveApp,
   cmdList,
   cmdStatus,
   cmdVerify,

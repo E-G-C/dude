@@ -1,8 +1,8 @@
 ---
 title: Pack Mini-Apps
 slug: pack-mini-apps
-status: draft
-spec_path:
+status: defined
+spec_path: .dude/specs/105-pack-mini-apps/spec.md
 depends-on: pack-mini-app-contract, canvas-pack-apps-launcher
 work_intent: create
 work_domain: code
@@ -38,15 +38,18 @@ For definition; no answer is needed to capture this idea.
 No user-supplied assumptions recorded.
 
 <!-- dude:managed:start -->
-## Brainstorm Notes
+## Definition Notes
 
 ### Feature 094 Shared-Outcome Target (Epic 2)
 
-This draft follows `.dude/specs/094-epic-continuity/spec.md`: it acts as an ordinary target feature declaring its prerequisite slugs in `depends-on:`, without creating a separate Epic record or identity. Completing the two prerequisites satisfies dependencies only; claiming the combined outcome requires this target's own definition, Work verification, and independent review to accept the combined check.
+This defined target follows `.dude/specs/094-epic-continuity/spec.md` as an ordinary feature declaring its prerequisites in `depends-on:`, with no separate Epic record or identity. Completed prerequisite records supply read-only context only; claiming the shared outcome requires this target's own combined acceptance verification and independent review.
 
-- **Shared outcome:** Let users install a pack that ships a mini-app, discover and launch it from Canvas's left-rail `Apps` section or launcher grid, drop a file into the app, and receive a Dude-routed result without manual chat commands.
-- **Candidate combined end-to-end check:** Install a pack declaring Prose Polisher, verify it appears under `Apps` and in the launcher grid, launch it, drop a sample Markdown file, confirm routed execution, and remove the pack cleanly.
-- **Declared prerequisites:** `pack-mini-app-contract` and `canvas-pack-apps-launcher`.
+- **Exact package**: `.dude/specs/105-pack-mini-apps/spec.md` (with `plan.md` and `tasks.md`; lean package, zero UI source changes, zero mockup required).
+- **Declared completed prerequisites (read-only context)**:
+  - `.dude/specs/103-pack-mini-app-contract/spec.md` (`pack-mini-app-contract`)
+  - `.dude/specs/104-canvas-pack-apps-launcher/spec.md` (`canvas-pack-apps-launcher`)
+- **Shared outcome**: Users can install a real pack carrying a mini-app (`writing` / Prose Polisher) — including opting out of the mini-app at install time and explicitly adding or removing it later without overwriting customized skills — discover and launch it from Canvas's left-rail `Apps` section or center `Apps` launcher, drop a real Markdown file into the isolated offline sandbox, receive a Dude-routed coordinator handoff with non-destructive Before/After diff, Copy, and Download outputs without typing chat commands, and remove the pack cleanly with zero leftover files or Canvas restart.
+- **Explicit Ship pre-Work dispositions**: Open Questions 1-3 were resolved conservatively under explicit Ship as Ship-authorized definition-owner actions documented in `.dude/specs/105-pack-mini-apps/spec.md` (`## Assumptions`); user-owned sections in this ledger remain unchanged.
 
 ### Preserved Prototype And Research References
 
@@ -58,3 +61,7 @@ This draft follows `.dude/specs/094-epic-continuity/spec.md`: it acts as an ordi
 ## Coordinator Log
 
 - 2026-12-11T13:50:23Z - brainstorm: Captured first draft split out from .dude/ideas/089-dude-canvas-redesign.md per user confirmation.
+- 2026-12-17T00:28:47Z - define: Defined shared-outcome target package at .dude/specs/105-pack-mini-apps/ (spec.md, plan.md, tasks.md) under explicit Ship.
+- 2026-12-17T00:36:31Z - work: Claimed T001@1051e2e1 for the user-authorized autonomous Work invocation; implementation has not started.
+- 2026-12-17T01:26:54Z - close: Settled T001@1051e2e1 [x] on recovery attempt 2 (caffeinate -di) after independent Tester (105 T001 1/1, full sequential Chromium browser.test.mjs 140/140, build/pack-apps/compose 249/249, compose verify 20/20 [OK], dude-lint 0 failures) and Code Reviewer acceptance.
+- 2026-12-17T01:26:54Z - close: Completed feature 105-pack-mini-apps (1/1 task [x], no ready task; combined real-pack writing/Prose Polisher end-to-end check verified across 103 and 104) under explicit Ship; recorded advisory Rubber Duck retrospective in .dude/specs/105-pack-mini-apps/retrospective.md.

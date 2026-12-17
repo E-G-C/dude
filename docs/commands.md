@@ -92,6 +92,20 @@ stopped: Compose then keeps its folder and says so in the refusal. Canvas
 Settings stops its own read of another host's clone at 55 seconds; see
 [Settings: optional packs](#settings-optional-packs).
 
+Packs that declare Canvas mini-apps include them by default on
+`compose.mjs add <name>`. Pass `--no-apps` on `add` (or `add --dry-run`) to
+install only skills, agents, instructions, and prompts and record
+`exclude_apps: true` in `.dude/metadata/profile.md`. Plain
+`compose.mjs refresh <name>` preserves `exclude_apps: true` automatically
+without projecting excluded mini-apps. For an installed pack, run
+`compose.mjs add-app <name>` (`--dry-run`) to copy only
+`.github/apps/dude-pack-<name>-*` after confirming that declared pack-owned
+routes exist on disk, or `compose.mjs remove-app <name>` (`--dry-run`) to
+delete only those app directories and record `exclude_apps: true`. Both
+app-only transactions leave customized skills, agents, instructions, and
+prompts untouched and roll back on failure. App-only packs refuse `--no-apps`
+and `remove-app` before writing.
+
 ### GitHub Issue Input
 
 One explicit GitHub issue can supply material to an existing request:
@@ -1115,8 +1129,9 @@ Canvas uses a three-pane workspace. At `1080 px` and wider, the left navigation
 rail (`224 px`), the main workspace, and the right context pane sit side by
 side. Below `1080 px`, the navigation rail and the context pane open as single
 modal drawers, one at a time, and Escape returns focus to the button that
-opened them. The left rail has two collapsible groups, `Work` (`Workbench`,
-`Inbox`, `New work`) and `Team & knowledge` (`Specialists`, `Skills`, `Packs`,
+opened them. The left rail has three collapsible groups, `Work` (`Workbench`,
+`Inbox`, `New work`), `Apps` (installed pack mini-apps only, with an `All apps`
+launcher trigger), and `Team & knowledge` (`Specialists`, `Skills`, `Packs`,
 `Memory`), with `Settings` pinned at the bottom. The persistent top bar holds
 `Find work`, `Inbox`, `New work`, `Refresh` (or `Reload packs` in Packs), and
 the context-pane toggle.
@@ -1271,6 +1286,55 @@ later and states that it does not answer the request or grant permission.
 Ordinary `Defer` asks Dude to wait without saving a work item or promising
 restoration after a restart. Source-backed deferral requires the owner's
 acknowledgment and source reread without duplicating the work item.
+
+#### Apps
+
+The collapsible `Apps` rail section lists installed valid mini-apps for
+one-click launch and stays visible with zero child rows when none are installed.
+Opening the `Apps` workspace shows a responsive icon grid with a two-option
+`Installed` | `Available` status switch defaulting to `Installed`, no `All`
+option, and no toolbar category or tag chips. Live search filters by app name,
+owning pack, description, declared routes, and topics (`category` and
+`keywords`). Tiles pair non-color `Installed` and `Available` badges with icons
+and borders. `Find work` also lists discoverable apps, opening an installed app
+or focusing an available tile under `Available`.
+
+Grid tiles support 2D roving-tabindex navigation (`ArrowLeft`, `ArrowRight`,
+`ArrowUp`, `ArrowDown`, `Home`, `End`), updating selection and the right-pane
+inspector without opening dialogs on `Available` tiles. Single-clicking an
+`Available` tile (or pressing `Enter` or `Space`) selects it and opens the
+matching confirmation dialog: `Install app` (`add-app`) when the owning pack is
+already installed, or `Install pack` (`install`) when uninstalled. Cancel or
+`Escape` returns focus to that tile. On `Installed` tiles, single-click selects
+and double-click, `Enter`, or `Space` launches the app. Layered `Escape` closes
+an open app first, then clears an active search query. Completing `Install app`
+or a mini-app-including `Install pack` switches to `Installed` with the new app
+selected.
+
+The right-pane inspector displays the app's badge, owning pack state, read-only
+`Topics`, verified Dude routes, accepted input summary, declared modes and
+outputs, and context actions (`Open app`/`All apps`, `Remove app`,
+`Install app`, `Install pack`, and `View pack`). Below `1080 px`, opening a
+pack-action dialog from the context drawer closes the drawer first so only one
+modal stays active. Uninstalled available apps are never served or invoked.
+
+Installed mini-apps run in an isolated `sandbox="allow-scripts"` offline iframe
+bound to a per-launch typed bridge. Canvas synchronizes live theme tokens across
+Clearline, Dude, Strata, and `Follow GitHub app theme` without reloading the
+iframe or clearing drafts. Invocations route through server-validated
+pack-owned skills or agents, report truthful `sent` (`applied: false`) receipts
+and session guards (`blocked_by_pending`, `busy`, `unavailable`, and `uncertain`
+with zero automatic replay), surface stale-revision `Reload app` notices and
+distinct app-only versus full-pack removal notices, and allow only host-mediated
+`copy` and `download` outputs.
+
+The `writing` pack ships **Prose Polisher**, routed exclusively to
+`dude-pack-writing-style` and `dude-pack-writing-avoid-ai-tropes`. It accepts
+plain UTF-8 `.md`, `.markdown`, and `.txt` files up to 256 KiB (plus local
+sample drafts; `.docx`, binary, and oversized files are rejected without
+clearing the loaded draft), supports `full`, `plain`, and `tropes` pass modes
+with an optional focus note, and renders a Before/After line diff (`-`, `+`,
+`=` markers) with `Copy revised text` and `Download as new file`.
 
 #### Team & knowledge catalogs
 
@@ -1576,10 +1640,13 @@ shows no age or staleness cue for it, so choose Reload packs to read the sources
 again after a long time away. Each install or refresh preview reads its source
 again.
 
-Installed details offer Refresh pack and Remove; Available details offer
-Install. Choose one to open its dialog over the details. Canvas runs Compose,
+Installed details offer Refresh pack and Remove, plus `Open app` and
+`Remove app` when the pack has an installed mini-app alongside non-app files, or
+`Install app` when its mini-app is excluded; Available details offer Install.
+Choose one to open its dialog over the details. Canvas runs Compose,
 Dude's pack installer, itself: the dialog previews the change, one click on
-Install, Remove, or Refresh applies it, and the result shows in the same dialog.
+Install, Install app, Remove app, Remove, or Refresh applies it, and the result
+shows in the same dialog.
 No agent turn, Inbox request, or chat message is involved. The buttons are
 unavailable only while the workspace is unavailable or reconnecting, and Refresh
 also while the saved source list cannot be read.
@@ -1589,16 +1656,27 @@ The dialog opens at once with `Checking <source>...`, or
 checks. Compose builds the preview from the same source, file list, and checks
 the action itself uses:
 
-- Install lists each item the pack adds by name and kind, each required tool as
-  found or missing, the source, and the note that new agents or skills may not
-  be available until you start a new session. Show files lists the file paths.
+- Install lists each item the pack adds by name and kind (`Agent`, `Skill`,
+  `Prompt`, `Instructions`, or `App`), each required tool as found or missing,
+  the source, and the note that new agents or skills may not be available until
+  you start a new session. When a pack declares mini-apps alongside non-app
+  artifacts, Install includes an `Include pack mini-app` checkbox checked by
+  default; unchecking it re-previews live without the app and installs with
+  `exclude_apps: true`. Non-app packs, app-only packs, `Refresh pack`, `Remove`,
+  `Install app`, and `Remove app` render no mini-app checkbox. Show files lists
+  the file paths.
   For a pack read from Bundle upstream in a development checkout, a `Commit`
   fact under the source gives the full commit the preview read.
+- Install app (`add-app`) and Remove app (`remove-app`) preview and mutate only
+  `.github/apps/dude-pack-<name>-*`, confirming that existing skills, agents,
+  instructions, and prompts stay untouched.
 - Remove lists every recorded file it deletes. It reads no source and needs no
   catalog.
 - Refresh shows the source it will use and groups the files as Replaced, Added,
   and Removed. It warns that local edits to those files are overwritten; keep
-  lasting changes in `dude-local-*` files. A pack installed from a source this
+  lasting changes in `dude-local-*` files. Plain Refresh preserves
+  `exclude_apps: true` automatically when a pack was installed without its
+  mini-app or had it removed with `Remove app`. A pack installed from a source this
   project added is recorded as custom and refreshes from its recorded location,
   with its folder and tracked ref, even when Local library has a pack with the
   same name; if that location cannot supply the pack, nothing changes. Every
@@ -2474,7 +2552,7 @@ The coordinator invokes them; they are not a background service.
 | Script | Purpose |
 |---|---|
 | `dude-lint/lint.mjs` | structural hygiene of the bundle (read-only) |
-| `dude-compose/compose.mjs` | `list` / `status` / `add` / `remove` / `refresh` / `verify` optional packs and their installed-map records |
+| `dude-compose/compose.mjs` | `list` / `status` / `add` (`--no-apps`) / `add-app` / `remove-app` / `remove` / `refresh` / `verify` optional packs and their installed-map records |
 | `dude-bundle-upgrade/upgrade.mjs` | refresh core files from the upstream source |
 | `dude-lightweight-execution/board.mjs` | `parse` / `ready` / `next` / `render` / `set` / `apply-states` / `diff` on `tasks.md` |
 | `dude-lightweight-execution/backlog.mjs` | read-only lifecycle views: default groups with stages and dependency and order notes, `kanban`, `flowchart <slug>`, `progress <slug>`, and `ship-plan <slug>`; `--tracked` on default and `progress` only |
@@ -2830,6 +2908,27 @@ deficient-host contrast fallback, responsive reflow (`180x450` through
 keyboard operation, comment caret, root and nested scrolling, clipped-marker
 recovery, native status announcements, contrast, source-aligned image fidelity,
 and sealed history.
+Feature `104` pack mini-app checks (`104 T002` and `104 T003` in
+`browser.test.mjs`, plus `pack-apps.test.mjs`, `pack-app-bridge.test.mjs`,
+`pack-app.test.mjs`, `profile.test.mjs`, and `compose.test.mjs`) cover the
+installed-only collapsible `Apps` rail, the two-option `Installed` | `Available`
+status switch defaulting to `Installed` (zero `All` option and zero toolbar
+chips across 20+ apps and topics), live topic search and inspector `Topics`,
+multi-row 2D roving-tabindex navigation without modal opens on `Available`
+tiles, single-click `Available` install (`add-app`/`install`) with focus return,
+non-overwriting `Install app`/`Remove app` across `Apps` and `Settings > Packs`,
+optional mini-app opt-out on `Install <pack>` preserving `exclude_apps: true`
+across plain `Refresh`, zero checkboxes on `Refresh`/`Remove`/non-app dialogs,
+the real `writing`-pack Prose Polisher OOPIF sandbox lifecycle (`0` external
+requests and `0` console errors, `.md`/`.markdown`/`.txt` drops and
+`.docx`/binary/`>256 KiB` refusals preserving drafts, live 9-theme sync without
+reload, `full`/`plain`/`tropes` passes, session guards with zero replay on
+`uncertain`, stale-revision `Reload app`, distinct app-only versus full-pack
+removal notices, Before/After line diff stacking below `680 px`, host-mediated
+`copy` with clipboard-denied fallback, and non-destructive `download`), WCAG 2.2
+AA contrast, `forced-colors: active`, `1440`/`768`/`420`/`360`/`200%` zoom, and
+Round 7 Design Close structural and visual parity against
+`.dude/specs/104-canvas-pack-apps-launcher/design/pack-apps-launcher.html`.
 WCAG 2.2 AA target checks use 24-by-24 CSS pixels or a demonstrated equivalent
 control path. Review engine handles use equivalent numeric/keyboard controls.
 

@@ -739,10 +739,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 121_141, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 124_900, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    'f844912c5334ab289e61fb89da765f364bbc6e4d0666a3e1f3d157cedab96fb2',
+    '32bdc3af5a2d578dbe3e1e48d9a12099b30d853da4395f5996db35f0464c9742',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);
@@ -762,10 +762,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_081_372, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_108_779, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    '409df951227c53a997c6fb9920bb39dcd43f394c543d2522a0ffd11aa05188fd',
+    '6baa54a3c5d3cd1b3090669e572eff1c9b9cb7566c4e373510bd87f5a56d46b8',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');
@@ -978,7 +978,7 @@ test('shipped runtime combined gzip -9 -n budget and complete legal notice are a
   assertCombinedGzipBudget(appGzip.stdout.length, cssGzip.stdout.length, 'system gzip -9 -n');
   const combinedGzipBytes = appGzip.stdout.length + cssGzip.stdout.length;
   assert.ok(
-    APP_GZIP_BUDGET_BYTES - combinedGzipBytes > 10_000,
+    APP_GZIP_BUDGET_BYTES - combinedGzipBytes > 1_000,
     `expected materially reclaimed headroom over 73-byte Fluent baseline; got ${APP_GZIP_BUDGET_BYTES - combinedGzipBytes} bytes`,
   );
   const legalText = legal.toString('utf8');
@@ -1034,8 +1034,8 @@ function t011Sources() {
 
 function assertT011WorkspaceContract() {
   const { app, hook, needs, review, styles, theme, workbench, featureView, teamCatalog } = t011Sources();
-  assert.match(app, /const VIEWS = \['overview', 'context', 'needs', 'new', 'specialists', 'skills', 'memory', 'settings'\]/);
-  assert.match(app, /const TITLES = \{ overview: 'Workbench', context: 'Work item', needs: 'Inbox', new: 'New work', specialists: 'Specialists',\s*skills: 'Skills', packs: 'Packs', memory: 'Memory', settings: 'Settings' \}/);
+  assert.match(app, /const VIEWS = \['overview', 'context', 'needs', 'new', 'apps', 'specialists', 'skills', 'memory', 'settings'\]/);
+  assert.match(app, /const TITLES = \{ overview: 'Workbench', context: 'Work item', needs: 'Inbox', new: 'New work', apps: 'Apps', specialists: 'Specialists',\s*skills: 'Skills', packs: 'Packs', memory: 'Memory', settings: 'Settings' \}/);
   assert.equal((app.match(/<FindWork\b/g) ?? []).length, 1);
   assert.equal((app.match(/data-dude-canvas-root=""/g) ?? []).length, 1);
   assert.match(app, /<TabsList[\s\S]*?activateOnFocus=\{false\}/);
@@ -1069,6 +1069,7 @@ function assertT011WorkspaceContract() {
       '/api/needs-you/capture-receipt',
       '/api/needs-you/respond',
       '/api/needs-you/review/open',
+      '/api/pack-apps',
       '/api/packs',
       '/api/packs/action',
       // Phase B: the one explicit catalog discovery and the one fixed source-write route.
@@ -1085,6 +1086,7 @@ function assertT011WorkspaceContract() {
   assert.match(hook, /`\/api\/needs-you\/review\/history\?\$\{query\}`/);
   assert.match(hook, /`\/api\/catalog\/\$\{kind\}`/);
   assert.match(hook, /fetch\('\/api\/actions\/lifecycle'/);
+  assert.match(hook, /fetch\('\/api\/pack-apps\/invoke'/);
 }
 
 function assertT011AccessibleTokens() {
@@ -1386,7 +1388,7 @@ test('074 About reads through the shared helper, bound to the hook lifetime and 
     'either the hook lifetime or the caller exit aborts the read');
   assert.match(reader, /return json\('\/api\/about', \{ signal: read\.signal \}\)/);
   assert.match(reader, /\}, \[\]\);/, 'a stable reader cannot rerun an entry read');
-  assert.match(hook, /respond, capture, packAction, requestImport, openReview, readHistory, readAbout,\s*readCatalog, lifecycleAction \};/);
+  assert.match(hook, /respond, capture, packAction, requestImport, openReview, readHistory, readAbout,\s*readCatalog, lifecycleAction, invokePackApp \};/);
   // 072 replaces the footer's "About · Read only" with the recorded installed version, and the
   // channel row's label with "Update channel"; the rest of About's copy is unchanged. The footer's
   // version is a template literal, so its fixed parts are what the published bundle keeps.

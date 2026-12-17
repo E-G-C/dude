@@ -39,6 +39,11 @@ const USE_CASES_BLOCK_ITEM_RE = /^  -(?: +(.*)|[ \t]*)$/;
 const REQUIRES_KEY_RE = /^requires[ \t]*:[ \t]*$/;
 const REQUIRED_TOOLS_KEY_RE = /^[ \t]+tools[ \t]*:(.*)$/;
 const REQUIRED_TOOLS_ITEM_RE = /^[ \t]+-[ \t]+(.+)$/;
+const PROVIDES_KEY_RE = /^provides[ \t]*:[ \t]*$/;
+const PROVIDES_APPS_KEY_RE = /^([ \t]+)apps[ \t]*:(.*)$/;
+const PROVIDES_SIBLING_KEY_RE = /^([ \t]+)[A-Za-z][A-Za-z0-9_-]*[ \t]*:/;
+const PROVIDES_APPS_ITEM_RE = /^([ \t]+)-(?:[ \t]+(.*)|[ \t]*)$/;
+const PROVIDE_KINDS = Object.freeze(['agents', 'skills', 'instructions', 'prompts', 'apps']);
 
 /**
  * Read only a leading, closed, column-zero frontmatter block. This is separate
@@ -190,6 +195,76 @@ export function parseRequiredTools(content) {
   return [];
 }
 
+/**
+ * Parse the optional `provides.apps` list from `pack.md` frontmatter.
+ * Returns `[]` when frontmatter, `provides`, or `provides.apps` is absent so
+ * zero-app packs remain untouched. Accepts inline (`apps: [a, b]` / `apps: []`)
+ * and block (`- a`) list forms, rejecting scalar, malformed, empty, or
+ * duplicate declarations.
+ * @param {string} content
+ * @returns {string[]}
+ */
+export function parsePackApps(content) {
+  const lines = closedFrontmatterLines(content) ?? [];
+  const start = lines.findIndex((line) => PROVIDES_KEY_RE.test(line));
+  if (start === -1) return [];
+
+  let end = lines.length;
+  for (let index = start + 1; index < lines.length; index += 1) {
+    if (TOP_LEVEL_KEY_RE.test(lines[index])) {
+      end = index;
+      break;
+    }
+  }
+
+  /** @type {Array<{ index: number, indent: number, value: string }>} */
+  const declarations = [];
+  for (let index = start + 1; index < end; index += 1) {
+    const match = PROVIDES_APPS_KEY_RE.exec(lines[index]);
+    if (match) declarations.push({ index, indent: match[1].length, value: match[2] });
+  }
+  if (declarations.length === 0) return [];
+  if (declarations.length > 1) throw new Error('pack.md provides.apps must not be repeated');
+
+  const declaration = declarations[0];
+  const value = declaration.value.trim();
+
+  /** @param {string[]} values @returns {string[]} */
+  const validateItems = (values) => {
+    const seen = new Set();
+    for (const item of values) {
+      if (!item) throw new Error('pack.md provides.apps contains an empty item');
+      if (seen.has(item)) {
+        throw new Error(`pack.md provides.apps contains duplicate value ${JSON.stringify(item)}`);
+      }
+      seen.add(item);
+    }
+    return values;
+  };
+
+  if (value) {
+    const inline = /^\[(.*)\]$/.exec(value);
+    if (!inline) throw new Error('pack.md provides.apps must be a list');
+    if (!inline[1].trim()) return [];
+    return validateItems(inline[1].split(',').map(decodeSimpleScalar));
+  }
+
+  /** @type {string[]} */
+  const apps = [];
+  for (let index = declaration.index + 1; index < end; index += 1) {
+    const line = lines[index];
+    if (/^[ \t]*(?:#.*)?$/.test(line)) continue;
+    const sibling = PROVIDES_SIBLING_KEY_RE.exec(line);
+    if (sibling && sibling[1].length <= declaration.indent) break;
+    const item = PROVIDES_APPS_ITEM_RE.exec(line);
+    if (!item || item[1].length < declaration.indent) {
+      throw new Error('pack.md provides.apps must be a list');
+    }
+    apps.push(decodeSimpleScalar(item[2] || ''));
+  }
+  return validateItems(apps);
+}
+
 /** @param {string[]} items @returns {string[]} sorted unique */
 function sortedUnique(items) {
   return [...new Set(items.map((s) => s.trim()).filter(Boolean))].sort();
@@ -198,11 +273,14 @@ function sortedUnique(items) {
 /**
  * Add an artifact id to `provides.<kind>` in pack.md. Idempotent.
  * @param {string} content
- * @param {'agents'|'skills'|'instructions'|'prompts'} kind
+ * @param {'agents'|'skills'|'instructions'|'prompts'|'apps'} kind
  * @param {string} id
  * @returns {string} new content
  */
 export function addProvide(content, kind, id) {
+  if (!PROVIDE_KINDS.includes(kind)) {
+    throw new Error(`unsupported provides kind '${String(kind)}'`);
+  }
   const { end: fmEnd, lines } = frontmatter(content);
 
   // Locate `provides:` (top-level key inside frontmatter).
@@ -274,10 +352,13 @@ export function addProvide(content, kind, id) {
 /**
  * List the ids under `provides.<kind>` (block or inline). For tests/validation.
  * @param {string} content
- * @param {string} kind
+ * @param {'agents'|'skills'|'instructions'|'prompts'|'apps'} kind
  * @returns {string[]}
  */
 export function listProvide(content, kind) {
+  if (!PROVIDE_KINDS.includes(kind)) {
+    throw new Error(`unsupported provides kind '${String(kind)}'`);
+  }
   const { end: fmEnd, lines } = frontmatter(content);
   let provIdx = -1;
   for (let i = 1; i < fmEnd; i++) if (/^provides:\s*$/.test(lines[i])) provIdx = i;

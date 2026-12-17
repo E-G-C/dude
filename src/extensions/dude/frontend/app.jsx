@@ -15,7 +15,7 @@ import { useCanvasTheme } from './theme.js';
 import { currentRequests, matchesRequestScope, NeedsYou, NewIdea, Notice } from './needs-you.jsx';
 import { loadReviewEngine, ReviewHistory, ReviewWorkspace } from './review.jsx';
 import { CATALOG_KINDS, importPermission, requestKey, useCanvasData } from './use-canvas-data.js';
-import { AppearanceLivePreview, Settings } from './settings.jsx';
+import { AppearanceLivePreview, PackActionDialog, Settings } from './settings.jsx';
 import { catalogCoverageText } from './pack-sources.jsx';
 import { githubSessionSaid } from './accounts.jsx';
 import { aboutFooter } from './about.jsx';
@@ -24,13 +24,15 @@ import { DEFAULT_WORKBENCH, rowsFor, Workbench } from './workbench.jsx';
 import { DEFAULT_ITEM_VIEW, FeatureDetails, FeatureView } from './feature-view.jsx';
 import { AUTHORITY, DiagramDefs, LANE, linkIndex, plural, When } from './diagrams.jsx';
 import { CatalogPane, catalogName, readText, TeamCatalog } from './team-catalog.jsx';
+import { AppIcon, AppsInspector, AppsLauncher, matchesAppQuery, normalizePackApps, PackAppHost } from './apps.jsx';
 
 // The shipped view keys stay (overview is Workbench, context the selected work
 // item, needs the Inbox, new the capture), so every existing focus and return
-// rule keeps working; 089 adds the read-only Team & knowledge views.
-const VIEWS = ['overview', 'context', 'needs', 'new', 'specialists', 'skills', 'memory', 'settings'];
-const TITLES = { overview: 'Workbench', context: 'Work item', needs: 'Inbox', new: 'New work', specialists: 'Specialists',
+// rule keeps working; 089 adds the read-only Team & knowledge views; 104 adds Apps.
+const VIEWS = ['overview', 'context', 'needs', 'new', 'apps', 'specialists', 'skills', 'memory', 'settings'];
+const TITLES = { overview: 'Workbench', context: 'Work item', needs: 'Inbox', new: 'New work', apps: 'Apps', specialists: 'Specialists',
   skills: 'Skills', packs: 'Packs', memory: 'Memory', settings: 'Settings' };
+const DEFAULT_APPS_VIEW = Object.freeze({ sel: null, open: null, q: '', st: 'installed' });
 // Views whose own content carries the page heading (Inbox's is for assistive technology only, under the
 // top bar's visible word); the top bar's h1 names every other view.
 const OWN_HEADING = new Set(['context', 'needs']);
@@ -107,7 +109,11 @@ function findResults(query, rows, data) {
   const pick = (items, kind, prefix, label, fields, meta) => (items ?? []).filter(item => has(...fields(item))).slice(0, 3)
     .map(item => ({ kind, key: item.key ?? `pack:${item.name}`, prefix, label: label(item), meta: meta(item) }));
   const { specialists, skills, memory } = data.catalog;
+  const { all: packApps } = normalizePackApps(data.packApps);
   return [...work,
+    ...pick(packApps, 'apps', 'App', item => item.name,
+      item => [item.name, item.pack, item.category, item.description, ...(item.keywords ?? []), ...(item.routes ?? []).map(route => route.name)],
+      item => `${item.status === 'installed' ? 'Installed' : 'Available'} · ${item.pack}`),
     ...pick(specialists?.items, 'specialists', 'Specialist', catalogName,
       item => [item.name, readText(item.declaredName), readText(item.description)], item => item.tier || 'Specialist'),
     ...pick(skills?.items, 'skills', 'Skill', item => item.name,
@@ -148,7 +154,7 @@ function FindWork({ open, onOpenChange, rows, data, selection, onPick, onClear }
         </PopoverClose>
       </div>
       <Input ref={inputRef} type="search" role="combobox" aria-expanded="true" aria-controls={`${id}-list`} aria-autocomplete="list"
-        aria-activedescendant={results.length ? `${id}-${at}` : undefined} aria-label="Find work, specialists, skills, packs, or memory"
+        aria-activedescendant={results.length ? `${id}-${at}` : undefined} aria-label="Find work, apps, specialists, skills, packs, or memory"
         placeholder="Number, title, or catalog name" autoComplete="off" value={query}
         onChange={event => { setQuery(event.target.value); setActive(0); }}
         onKeyDown={event => {
@@ -177,8 +183,8 @@ function FindWork({ open, onOpenChange, rows, data, selection, onPick, onClear }
   </Popover>;
 }
 
-/** The left rail's destinations, in two collapsible sections with Settings pinned last (D1). */
-function Rail({ current, counts, collapsed, onToggle, onNavigate, onClose, drawer, width, onWidth }) {
+/** The left rail's destinations, in collapsible Work, Apps, and Team & knowledge sections with Settings pinned last (D1). */
+function Rail({ current, counts, collapsed, installedApps, openAppKey, onToggle, onNavigate, onOpenApp, onClose, drawer, width, onWidth }) {
   const tab = ([key, label, Icon, count, extra = {}]) => <TabsTrigger key={key} value={key} id={`dude-tab-${key}`}
     aria-current={current === key ? 'page' : undefined}
     aria-controls={`dude-panel-${key === 'packs' ? 'settings' : key}`}
@@ -195,16 +201,17 @@ function Rail({ current, counts, collapsed, onToggle, onNavigate, onClose, drawe
       {items.map(tab)}
     </TabsList>
   </Tabs>;
-  const section = (key, label, items) => {
+  const section = (key, label, items, headExtra = null, body = null) => {
     const open = !collapsed.has(key);
+    const toggle = <Button id={`dude-nav-${key}`} variant="ghost" size="xs"
+      className={cn('dude-nav-toggle justify-start min-h-[26px] min-w-6 px-2 text-muted-foreground font-semibold hover:text-foreground', headExtra && 'flex-1')}
+      aria-expanded={open} aria-controls={`dude-nav-${key}-items`} onClick={() => onToggle(key)}>
+      {label}
+      <ChevronDown data-icon="inline-end" aria-hidden="true" />
+    </Button>;
     return <section className="dude-nav-group" aria-labelledby={`dude-nav-${key}`}>
-      <Button id={`dude-nav-${key}`} variant="ghost" size="xs"
-        className="dude-nav-toggle justify-start min-h-[26px] min-w-6 px-2 text-muted-foreground font-semibold hover:text-foreground"
-        aria-expanded={open} aria-controls={`dude-nav-${key}-items`} onClick={() => onToggle(key)}>
-        {label}
-        <ChevronDown data-icon="inline-end" aria-hidden="true" />
-      </Button>
-      {list(label, items, { id: `dude-nav-${key}-items`, hidden: !open })}
+      {headExtra ? <div className="dude-nav-group-head">{toggle}{headExtra}</div> : toggle}
+      {body ? body(open) : list(label, items, { id: `dude-nav-${key}-items`, hidden: !open })}
     </section>;
   };
   return <div className={cn('dude-rail', drawer && 'dude-rail-in-drawer')} style={width ? { width } : undefined}>
@@ -217,6 +224,24 @@ function Rail({ current, counts, collapsed, onToggle, onNavigate, onClose, drawe
       {section('work', 'Work', [['overview', 'Workbench', LayoutGrid, counts.overview],
         ['needs', 'Inbox', Inbox, counts.needs, { 'aria-label': counts.inboxName }],
         ['new', 'New work', Plus]])}
+      {section('apps', 'Apps', null,
+        <Button id="dude-tab-apps" variant="ghost" size="icon-xs"
+          className={cn('dude-nav-group-act text-muted-foreground hover:text-foreground',
+            current === 'apps' && !openAppKey && 'bg-selected text-foreground')}
+          aria-label="Open all apps" title="All apps" aria-controls="dude-panel-apps"
+          aria-current={current === 'apps' && !openAppKey ? 'page' : undefined}
+          onClick={() => onNavigate('apps')}>
+          <LayoutGrid aria-hidden="true" /><span className="dude-visually-hidden">Apps</span>
+        </Button>,
+        open => <div id="dude-nav-apps-items" className="dude-nav-list" hidden={!open}>
+          {installedApps.map(item => <button key={item.key} type="button" className="dude-nav-row dude-nav-app-row"
+            data-app-nav={item.key} aria-current={current === 'apps' && openAppKey === item.key ? 'page' : undefined}
+            onClick={() => onOpenApp(item.key)}>
+            <AppIcon icon={item.icon} className="size-4 shrink-0" />
+            <span className="dude-nav-label">{item.name}</span>
+            <span className="dude-nav-count">{item.pack}</span>
+          </button>)}
+        </div>)}
       {section('team', 'Team & knowledge', [['specialists', 'Specialists', Users, counts.specialists],
         ['skills', 'Skills', BookOpen, counts.skills], ['packs', 'Packs', Puzzle],
         ['memory', 'Memory', NotebookText, counts.memory]])}
@@ -285,7 +310,7 @@ function ModalDrawer({ label, end = false, wide = false, onDismiss, children }) 
   return <div ref={layer} className="dude-modal-layer" onKeyDownCapture={event => {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onDismiss(); }
     else if (event.key === 'Tab') {
-      const stops = [...panel.current.querySelectorAll('button:not(:disabled):not([tabindex="-1"]), [href], input:not(:disabled), summary, [tabindex="0"]')]
+      const stops = [...panel.current.querySelectorAll('button:not(:disabled):not([tabindex="-1"]):not([aria-disabled="true"]):not([data-disabled]), [href], input:not(:disabled), summary, [tabindex="0"]:not([aria-disabled="true"]):not([data-disabled])')]
         .filter(node => node.getClientRects().length && !node.closest('[inert]'));
       event.preventDefault(); event.stopPropagation();
       if (!stops.length) return;
@@ -304,12 +329,20 @@ function ModalDrawer({ label, end = false, wide = false, onDismiss, children }) 
 function App() {
   // The confirmed appearance and the host's tone live outside Settings'
   // workspace-keyed lifetime; Review receives only the truthful host tone.
-  const { hostTone, density } = useCanvasTheme();
+  const themeState = useCanvasTheme();
+  const { hostTone, density } = themeState;
   const [tab, setTab] = useState('overview'), [selection, setSelection] = useState(null);
   const [selectedRequest, setSelectedRequest] = useState(null), [wb, setWb] = useState(DEFAULT_WORKBENCH);
   const [idea, setIdea] = useState(''), [drafts, setDrafts] = useState({});
   const [review, setReview] = useState(null), [reviewActive, setReviewActive] = useState(false);
   const [reviewed, setReviewed] = useState(null), [history, setHistory] = useState(null), [message, setMessage] = useState('');
+  // 104: Pack Apps launcher state (strictly two-option Installed | Available defaulting to Installed) and shared action dialog.
+  const [appsView, setAppsView] = useState(DEFAULT_APPS_VIEW);
+  const [appReloadSeq, setAppReloadSeq] = useState(0);
+  const [pendingAppReload, setPendingAppReload] = useState(null);
+  const [appAction, setAppAction] = useState(null);
+  const [packTarget, setPackTarget] = useState(null);
+  const appActionSeq = useRef(0), appActionReturn = useRef(null), openedAppSnapshot = useRef(null);
   // 089: each work item's open view, task view, status filter, selected task, and last direct action, kept per exact record.
   const [itemViews, setItemViews] = useState({});
   // 089 shell state: the docked layout from 1080px, the docked rail and context pane, the one modal drawer
@@ -403,6 +436,7 @@ function App() {
       setMessage(''); setReadKeys(new Set()); setMemo({});
       setSettingsReturn(null);
       setSettingsSection('appearance'); setPacksSub('installed');
+      setAppsView(DEFAULT_APPS_VIEW); setPendingAppReload(null); setAppAction(null); setPackTarget(null); openedAppSnapshot.current = null;
       reviewReturn.current = null;
       setFindOpen(false); setReveal(null); setDrawer(null); position.current = null;
       scroll.current = 0; focusNext.current = 'heading';
@@ -489,6 +523,9 @@ function App() {
     const panel = main.current?.querySelector('[role="tabpanel"]:not([hidden])');
     const returnRow = selection || position.current;
     const node = destination === 'search' ? search.current || pageHeading(panel) : destination === 'idea' ? panel?.querySelector('textarea')
+      : destination === 'app-heading' ? panel?.querySelector('[data-app-heading]') || pageHeading(panel)
+      : destination === 'app-tile' && appsView.sel ? panel?.querySelector(`[data-app-tile="${CSS.escape(appsView.sel)}"]`) || pageHeading(panel)
+      : destination === 'app-search' ? panel?.querySelector('[data-apps-search]') || pageHeading(panel)
       : destination === 'row' && returnRow ? panel?.querySelector(`[data-work-path="${CSS.escape(returnRow.ideaPath)}"]`) || pageHeading(panel)
         : destination === 'reveal' && reveal ? panel?.querySelector(`[data-catalog-item="${CSS.escape(reveal)}"]`) || pageHeading(panel)
         : destination === 'request-row' ? panel?.querySelector(`[data-request-key="${CSS.escape(requestRow.current)}"]`) || pageHeading(panel)
@@ -500,7 +537,7 @@ function App() {
       // The status can sit below the first screenful of a short panel.
       if (destination === 'import-status') node.scrollIntoView({ block: 'nearest' });
     }
-  }, [tab, selection, selectedRequest, reviewActive, history, restoreReturnFocus, reveal]);
+  }, [tab, selection, selectedRequest, reviewActive, history, restoreReturnFocus, reveal, appsView]);
   // A drawer dismissed in place returns focus to the control that opened it.
   useLayoutEffect(() => {
     const trigger = drawerReturn.current;
@@ -525,12 +562,78 @@ function App() {
     focusNext.current = focus; setTab(destination);
   }, [cancelHistory]);
   const railNavigate = value => {
-    if (value === 'packs') { navigate('settings'); setSettingsSection('packs'); setPacksSub('installed'); return; }
+    if (value === 'packs') { setPackTarget(null); navigate('settings'); setSettingsSection('packs'); setPacksSub('installed'); return; }
     if (value === 'new') { newIdea(); return; }
+    if (value === 'apps') {
+      openedAppSnapshot.current = null;
+      setPendingAppReload(null);
+      setAppsView(p => ({ ...p, open: null }));
+      navigate('apps');
+      return;
+    }
     setReveal(null);
     if (value === 'settings' && tab === 'settings' && settingsSection === 'packs') setSettingsSection('appearance');
     navigate(value, value === 'overview' && (selection || position.current) ? 'row' : undefined);
   };
+  const openPackApp = key => {
+    const found = latestData.current.packApps?.items?.find(a => a.key === key);
+    if (!found) return;
+    openedAppSnapshot.current = { ...found, status: 'installed', packInstalled: true };
+    setPendingAppReload(null);
+    setAppsView(p => ({ ...p, st: 'installed', sel: key, open: key }));
+    navigate('apps', 'app-heading');
+  };
+  const closePackApp = () => {
+    const prev = appsView.open;
+    openedAppSnapshot.current = null;
+    setPendingAppReload(null);
+    setAppsView(p => ({ ...p, open: null, ...(prev ? { sel: prev } : {}) }));
+    focusNext.current = prev ? 'app-tile' : 'heading';
+  };
+  const viewPackInSettings = (name, installed = true) => {
+    setPackTarget({ name, installed: Boolean(installed), seq: ++appActionSeq.current });
+    navigate('settings'); setSettingsSection('packs'); setPacksSub(installed ? 'installed' : 'available');
+  };
+  const requestPackAppAction = (operation, app, trigger) => {
+    if (appAction || !app) return;
+    const fromDrawer = drawer === 'right';
+    appActionReturn.current = fromDrawer ? { trigger: drawerReturn.current, tileKey: null } : { trigger: trigger ?? document.activeElement, tileKey: app.key };
+    if (fromDrawer) { drawerReturn.current = null; setDrawer(null); }
+    setAppAction({
+      id: ++appActionSeq.current, operation, name: app.pack, appKey: app.key, trigger: trigger ?? document.activeElement,
+      source: null, checking: operation === 'remove-app' ? 'Checking installed app files...' : 'Checking pack source...',
+      label: 'Default catalog', changes: null, resolves: null,
+    });
+  };
+  const closeAppAction = () => {
+    const ret = appActionReturn.current;
+    appActionReturn.current = null;
+    setAppAction(null);
+    requestAnimationFrame(() => {
+      const ok = n => Boolean(n?.isConnected && !n.disabled && n.getAttribute('aria-disabled') !== 'true' && n.getClientRects().length && !n.closest('[inert]'));
+      const tile = ret?.tileKey && main.current?.querySelector(`[data-app-tile="${CSS.escape(ret.tileKey)}"]`);
+      const target = ok(ret?.trigger) ? ret.trigger : ok(tile) ? tile : pageHeading(main.current?.querySelector('#dude-panel-apps'));
+      if (target) { if (target.tagName === 'H1') target.tabIndex = -1; target.focus({ preventScroll: true }); }
+    });
+  };
+  const handleAppActionApplied = (op, name, _res, inc) => {
+    const key = appAction?.appKey ?? null;
+    if (op === 'add-app' || (op === 'install' && inc !== false)) {
+      if (appsView.open && (appsView.open === key || openedAppSnapshot.current?.pack === name)) setPendingAppReload(appsView.open);
+      setAppsView(p => ({ ...p, st: 'installed', ...(key ? { sel: key } : {}) }));
+      if (key && !appsView.open) appActionReturn.current = { trigger: null, tileKey: key };
+    }
+  };
+  useEffect(() => {
+    if (tab !== 'apps' || reviewActive || history || drawer || findOpen || appAction || updateRequest) return undefined;
+    const onKey = e => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (appsView.open) { e.preventDefault(); closePackApp(); }
+      else if (appsView.q) { e.preventDefault(); setAppsView(p => ({ ...p, q: '' })); focusNext.current = 'app-search'; }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [tab, reviewActive, history, drawer, findOpen, appAction, updateRequest, appsView.open, appsView.q]);
   const openWork = context => {
     setSelection({ ideaPath: context.ideaPath, specPath: context.specPath, title: context.title });
     position.current = context;
@@ -559,15 +662,25 @@ function App() {
     return next;
   }), []);
   const memoChange = (path, change) => setMemo(previous => ({ ...previous, [path]: { ...previous[path], ...change } }));
-  // A Find work result opens its destination: a work item, a catalog entry, or Settings > Packs.
+  // A Find work result opens its destination: a work item, a pack app, a catalog entry, or Settings > Packs.
   const pickFound = result => {
     setFindOpen(false);
     if (result.kind === 'work') { openWork(result.row.context); return; }
     if (result.kind === 'packs') { railNavigate('packs'); return; }
+    if (result.kind === 'apps') {
+      if (latestData.current.packApps?.items?.some(a => a.key === result.key)) openPackApp(result.key);
+      else {
+        openedAppSnapshot.current = null;
+        setAppsView(p => ({ ...p, st: 'available', sel: result.key, open: null, q: '' }));
+        navigate('apps', 'app-tile');
+      }
+      return;
+    }
     setReveal(result.key);
     navigate(result.kind, 'reveal');
   };
   const changeFind = open => {
+    if (open) setDrawer(null);
     setFindOpen(open);
     if (!open) return;
     const catalog = latestData.current.catalog;
@@ -738,12 +851,30 @@ function App() {
       ? `${inbox.unread || inbox.open}${inbox.partial ? ' · partial' : ''}` : "Can't confirm"}</span>,
     inboxName: inbox.name, specialists: counted('specialists'), skills: counted('skills'), memory: counted('memory'),
   };
+  const { installed: installedApps, available: availableApps } = normalizePackApps(data.packApps);
+  const visibleApps = (appsView.st === 'available' ? availableApps : installedApps)
+    .filter(item => matchesAppQuery(item, appsView.q));
+  const openedApp = appsView.open
+    ? (installedApps.find(a => a.key === appsView.open) ?? openedAppSnapshot.current)
+    : null;
+  useEffect(() => {
+    if (!pendingAppReload) return;
+    if (appsView.open !== pendingAppReload) { setPendingAppReload(null); return; }
+    const live = installedApps.find(a => a.key === pendingAppReload && a.framePath);
+    if (!live) return;
+    openedAppSnapshot.current = live;
+    setPendingAppReload(null);
+    setAppReloadSeq(s => s + 1);
+  }, [pendingAppReload, appsView.open, data.packApps]);
+  const selectedGridApp = visibleApps.find(a => a.key === appsView.sel) ?? visibleApps[0] ?? null;
+  const inspectorApp = appsView.open ? openedApp : selectedGridApp;
   const railCurrent = reviewActive || history ? 'needs' : tab === 'settings' && settingsSection === 'packs' ? 'packs' : tab;
   // The context pane belongs to the view: provenance and links beside work, the Appearance live preview
-  // beside Settings > Appearance, and nothing beside New work or other Settings sections (FR-001).
+  // beside Settings > Appearance, AppsInspector beside Apps, and nothing beside New work or other Settings sections (FR-001).
   const rightKind = reviewActive || history ? null : tab === 'settings' ? (settingsSection === 'appearance' ? 'preview' : null)
     : tab === 'new' ? null : tab;
-  const rightTitle = { overview: 'Workspace', needs: 'About Inbox', preview: 'Preview' }[rightKind] ?? 'Details';
+  const rightTitle = rightKind === 'apps' ? (inspectorApp?.name ?? 'Apps')
+    : ({ overview: 'Workspace', needs: 'About Inbox', preview: 'Preview' }[rightKind] ?? 'Details');
   const rightDocked = Boolean(docked && rightKind && rightOpen);
   if (drawer === 'right' && (docked || !rightKind)) setDrawer(null);
   if (drawer === 'nav' && docked) setDrawer(null);
@@ -768,6 +899,12 @@ function App() {
     return next;
   });
   const lanes = Object.keys(LANE).map(lane => [lane, rows.filter(row => row.lane === lane).length]).filter(([, count]) => count);
+  const appsCtl = {
+    data, view: appsView, setView: setAppsView, installed: installedApps, available: availableApps,
+    visible: visibleApps, selected: selectedGridApp, inspectorApp, dialogOpen: Boolean(appAction),
+    open: openPackApp, close: closePackApp, openPacks: () => railNavigate('packs'),
+    viewPack: viewPackInSettings, requestAction: requestPackAppAction,
+  };
   const paneBody = rightKind === 'overview' ? <>
     <section className="dude-pane-section"><h3>Lanes and authority</h3>
       {data.loading ? <p>Reading recorded work…</p> : <dl className="dude-font-report">{lanes.map(([lane, count]) => <React.Fragment key={lane}>
@@ -792,6 +929,7 @@ function App() {
     <section className="dude-pane-section"><h3>Receipts</h3><p className="dude-eyebrow">Sent means delivered. Accepted means the owner
       recognized it. Applied appears only when the owner reports the change.</p></section>
   </> : rightKind === 'preview' ? <AppearanceLivePreview onBack={drawer === 'right' ? closeDrawer : null} />
+    : rightKind === 'apps' ? <AppsInspector ctl={appsCtl} />
     : rightKind === 'context' ? (selectedRow ? <FeatureDetails data={data} row={selectedRow} p={orientation} links={links} view={itemView}
       onOpen={openWork} onSelectRequest={record => selectRequest(requestKey(data.needs, record))} />
       : <p className="dude-eyebrow">Details of the selected work item appear here.</p>)
@@ -799,7 +937,8 @@ function App() {
   // Below 1080px the context pane lives in its drawer; the selected record's details move with it.
   const paneContent = <div ref={paneBodyRef} className="dude-pane-body"
     data-drawer-start={drawer === 'right' ? '' : undefined} tabIndex={-1}>{paneBody}</div>;
-  const rail = props => <Rail current={railCurrent} counts={counts} collapsed={collapsed} onToggle={toggleSection} {...props} />;
+  const rail = props => <Rail current={railCurrent} counts={counts} collapsed={collapsed}
+    installedApps={installedApps} openAppKey={appsView.open} onToggle={toggleSection} onOpenApp={openPackApp} {...props} />;
   return <LiveAnnouncerProvider>
     <div data-dude-canvas-root="" data-density={density} className={cn('dude-page dude-app', handoff && 'hidden')}>
       <a className="dude-skip" href="#dude-main">Skip to main content</a>
@@ -869,18 +1008,31 @@ function App() {
             aria-label={TITLES[value]} hidden={reviewActive || Boolean(history) || value !== tab}
             ref={value === 'needs' ? needsPanel : undefined}
             className={cn('dude-detail', value === 'settings' && 'dude-settings-panel',
-              value === 'needs' && 'dude-needs-panel')}>
+              value === 'needs' && 'dude-needs-panel', value === 'apps' && 'dude-apps-panel')}>
             {value === 'settings' ? (settingsActive || settingsReturn) && <Settings key={data.rootKey} data={data}
               active={settingsActive} section={settingsSection} onSection={setSettingsSection}
               sub={packsSub} onSub={setPacksSub} onPermission={openPermission} onAboutRead={setAboutRead}
               updates={{ updates: data.updates, updatesError: data.updatesError, onAction: data.updateAction, onUpdate: openUpdate }}
-              onPreview={openPreview} previewShown={rightDocked} previewAsDialog={!docked} heading={titleRef} />
+              onPreview={openPreview} previewShown={rightDocked} previewAsDialog={!docked} heading={titleRef}
+              onOpenApp={openPackApp} targetPack={packTarget} />
               : reviewActive || history || value !== tab ? null : value === 'overview' ? <Workbench data={data} rows={rows} links={links}
                 selection={selection} wb={wb} onWb={next => {
                   // A new scope, filter, grouping, or view starts the list from its top; folding a group keeps the place.
                   if (['query', 'scope', 'group', 'view'].some(key => next[key] !== wb[key])) { scroll.current = 0; position.current = null; }
                   setWb(next);
                 }} scroll={scroll} position={position} onOpen={openWork} onNew={newIdea} resultsId={resultsId} search={search} />
+              : value === 'apps' ? <>
+                {openedApp ? <PackAppHost key={`${openedApp.key}:${appReloadSeq}`} app={openedApp} data={data} theme={themeState}
+                  onBack={closePackApp} onReload={() => {
+                    const live = installedApps.find(a => a.key === appsView.open);
+                    if (live) openedAppSnapshot.current = live;
+                    setAppReloadSeq(s => s + 1);
+                  }}
+                  onInstallApp={(app, trigger) => requestPackAppAction('add-app', app, trigger)} />
+                  : <AppsLauncher ctl={appsCtl} />}
+                <PackActionDialog action={appAction} shown={tab === 'apps' && !reviewActive && !history}
+                  data={data} onClose={closeAppAction} onApplied={handleAppActionApplied} />
+              </>
               : value === 'context' ? (selectedRow ? <FeatureView key={data.rootKey} data={data} row={selectedRow} links={links} p={orientation}
                 view={itemView} onView={onItemView} onOpen={openWork} onInbox={() => navigate('needs')} onRequest={requestEntry}
                 onReview={reviewEntry} onHistory={openHistory} onHistoryReady={restoreReturnFocus} />

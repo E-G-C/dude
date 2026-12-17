@@ -11,12 +11,16 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   cmdAdd,
+  cmdAddApp,
   cmdList,
   cmdPreviewAdd,
+  cmdPreviewAddApp,
   cmdPreviewRefresh,
   cmdPreviewRemove,
+  cmdPreviewRemoveApp,
   cmdRefresh,
   cmdRemove,
+  cmdRemoveApp,
   cmdStatus,
   cmdVerify,
   listResolvedCatalog,
@@ -4987,7 +4991,7 @@ test('083 T001 source CLI accepts --dry-run for add and remove, and --json print
     // Other commands still answer --dry-run with usage, which names the new scope.
     const usage = runCompose(root, 'status', '--dry-run');
     assert.equal(usage.status, 0);
-    assert.match(usage.stdout, /--dry-run {11}preview add, remove, or refresh without writing/);
+    assert.match(usage.stdout, /--dry-run {11}preview add, remove, refresh, add-app, or remove-app without writing/);
   } finally {
     cleanup(root);
   }
@@ -5365,8 +5369,8 @@ test('096 T003 an invalid or unreadable catalog setting is refused before any ca
       [['list', '--packs-path', '--no-fetch'], '--packs-path requires a path'],
       [['list', '--packs-path', 'packs', '--packs-path', 'packs'], '--packs-path may be specified only once'],
       [['add', 'other', '--packs-path=packs'], '--packs-path requires a separate path'],
-      [['status', '--packs-path', 'packs'], '--packs-path is only supported by list, add, refresh, and verify'],
-      [['remove', 'other', '--packs-path', 'packs'], '--packs-path is only supported by list, add, refresh, and verify'],
+      [['status', '--packs-path', 'packs'], '--packs-path is only supported by list, add, refresh, add-app, and verify'],
+      [['remove', 'other', '--packs-path', 'packs'], '--packs-path is only supported by list, add, refresh, add-app, and verify'],
     ]) {
       const result = runCompose(root, ...args);
       assert.deepEqual([result.status, result.stdout, result.stderr], [1, '', `[FAIL] ${error}\n`], /** @type {string[]} */ (args).join(' '));
@@ -6651,5 +6655,741 @@ test('096 T015 record matching: a custom record matches only its full location a
     assert.equal(matchesRecordedSource(library, { type: 'local', location: realLibrary }), true, 'the unmarked library record still matches');
   } finally {
     cleanup(parent);
+  }
+});
+
+/* ------------------------------------------- 103 T002 pack mini-app contract */
+
+/**
+ * Build a valid `app.json` v1 payload for Compose mini-app fixture packs.
+ * @param {string} pack
+ * @param {string} appId
+ * @param {Record<string, unknown>} [overrides]
+ */
+function fixtureAppManifest(pack, appId, overrides = {}) {
+  return {
+    schemaVersion: 1,
+    id: appId,
+    pack,
+    name: `${pack} ${appId}`,
+    category: 'Writing',
+    icon: 'pen',
+    description: `Mini-app ${appId} owned by ${pack}.`,
+    keywords: ['prose', appId],
+    accepts: '.md, .txt',
+    entry: 'index.html',
+    routes: [
+      { kind: 'skill', name: `dude-pack-${pack}-helper` },
+    ],
+    capabilities: {
+      invokeRoutes: true,
+      output: ['copy', 'diff'],
+      fileDrop: {
+        extensions: ['.md', '.txt'],
+        mimeTypes: ['text/markdown', 'text/plain'],
+        maxBytes: 65_536,
+        maxFiles: 2,
+      },
+    },
+    modes: [
+      { id: 'full', label: 'Full Polish', description: 'Run full prose rewrite.' },
+    ],
+    ...overrides,
+  };
+}
+
+/**
+ * Write one mini-app directory under `<packDir>/apps/dude-pack-<pack>-<appId>/`.
+ * @param {string} packDir
+ * @param {string} pack
+ * @param {string} appId
+ * @param {{ manifest?: Record<string, unknown>, html?: string, assets?: Record<string, string> }} [options]
+ * @returns {string}
+ */
+function writeFixtureApp(packDir, pack, appId, options = {}) {
+  const dirName = `dude-pack-${pack}-${appId}`;
+  const appDir = path.join(packDir, 'apps', dirName);
+  fs.rmSync(appDir, { recursive: true, force: true });
+  fs.mkdirSync(appDir, { recursive: true });
+  const manifest = options.manifest ?? fixtureAppManifest(pack, appId);
+  fs.writeFileSync(path.join(appDir, 'app.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+  if (options.html !== undefined) {
+    if (options.html !== '') fs.writeFileSync(path.join(appDir, 'index.html'), options.html);
+  } else {
+    fs.writeFileSync(path.join(appDir, 'index.html'), `<!doctype html><title>${dirName}</title>\n`);
+  }
+  for (const [relAsset, content] of Object.entries(options.assets ?? {})) {
+    const assetAbs = path.join(appDir, ...relAsset.split('/'));
+    fs.mkdirSync(path.dirname(assetAbs), { recursive: true });
+    fs.writeFileSync(assetAbs, content);
+  }
+  return dirName;
+}
+
+/**
+ * Write a pack's `pack.md` with optional `provides.apps`.
+ * @param {string} packDir
+ * @param {string} name
+ * @param {string[] | string | undefined} providesApps
+ */
+function writePackManifestWithApps(packDir, name, providesApps) {
+  const lines = [
+    '---',
+    `name: ${name}`,
+    `description: ${JSON.stringify(`${name} fixture pack`)}`,
+  ];
+  if (typeof providesApps === 'string') {
+    lines.push('provides:', `  apps: ${providesApps}`);
+  } else if (Array.isArray(providesApps)) {
+    lines.push('provides:', '  apps:');
+    for (const appName of providesApps) lines.push(`    - ${appName}`);
+  }
+  lines.push('---', `# ${name}`, '');
+  fs.writeFileSync(path.join(packDir, 'pack.md'), lines.join('\n'));
+}
+
+test('103 T002 pack mini-apps: add, preview, refresh, and remove manage .github/apps transactionally', async () => {
+  const root = createRoot();
+  const stages = trackStageDirectories();
+  const refreshes = trackRefreshDirectories();
+  try {
+    const packDir = writePack(root, 'demo', [packAgent('demo', 'worker', { name: 'Demo Worker' })], { skill: true });
+    const polisher = writeFixtureApp(packDir, 'demo', 'polisher', {
+      manifest: fixtureAppManifest('demo', 'polisher', {
+        routes: [
+          { kind: 'skill', name: 'dude-pack-demo-helper' },
+          { kind: 'agent', name: 'dude-pack-demo-worker' },
+          { kind: 'agent', name: 'dude' },
+        ],
+      }),
+      html: '<!doctype html><title>Polisher v1</title>\n',
+      assets: { 'assets/app.mjs': 'export const v = 1;\n', 'assets/style.css': 'body { color: #111; }\n' },
+    });
+    writePackManifestWithApps(packDir, 'demo', [polisher]);
+
+    const appRel = `.github/apps/${polisher}`;
+    const appDest = path.join(root, ...appRel.split('/'));
+
+    // add --dry-run (programmatic and CLI) previews the App item without writing anything.
+    const beforePreview = mutationSnapshot(root);
+    const preview = await cmdPreviewAdd({ root, name: 'demo', fetch: false });
+    assert.equal(preview.ok, true, preview.error);
+    assert.ok(preview.result.items.some((/** @type {{ kind: string, name: string }} */ item) => item.kind === 'App' && item.name === polisher));
+    assert.ok(preview.result.files.includes(appRel));
+    assert.deepEqual(preview.result.conflicts, []);
+    assertMutationUnchanged(root, beforePreview);
+
+    const cliPreview = runCompose(root, 'add', 'demo', '--dry-run', '--no-fetch', '--json');
+    assert.equal(cliPreview.status, 0, cliPreview.stderr);
+    assert.deepEqual(JSON.parse(cliPreview.stdout), { ok: true, ...preview.result });
+    assertMutationUnchanged(root, beforePreview);
+
+    // add deploys the mini-app directory and records its exact path in profile.md.
+    const added = await addPack(root, 'demo');
+    assert.equal(added.ok, true, added.error);
+    assert.ok(added.result.files.includes(appRel));
+    assert.equal(fs.readFileSync(path.join(appDest, 'index.html'), 'utf8'), '<!doctype html><title>Polisher v1</title>\n');
+    assert.equal(fs.readFileSync(path.join(appDest, 'assets', 'app.mjs'), 'utf8'), 'export const v = 1;\n');
+    assert.ok(readProfile(root).installed.demo.files.includes(appRel));
+
+    // Seed an unrelated local app and another pack's app to prove isolation.
+    const localAppDir = path.join(root, '.github', 'apps', 'dude-local-notes');
+    fs.mkdirSync(localAppDir, { recursive: true });
+    fs.writeFileSync(path.join(localAppDir, 'index.html'), '<!doctype html><title>Local</title>\n');
+    const otherPackDir = writePack(root, 'other', [], { skill: true });
+    const otherApp = writeFixtureApp(otherPackDir, 'other', 'pad');
+    writePackManifestWithApps(otherPackDir, 'other', [otherApp]);
+    assert.equal((await addPack(root, 'other')).ok, true);
+
+    // Source update: edit polisher (replace) and add checker (add).
+    writeFixtureApp(packDir, 'demo', 'polisher', {
+      html: '<!doctype html><title>Polisher v2</title>\n',
+      assets: { 'assets/app.mjs': 'export const v = 2;\n' },
+    });
+    const checker = writeFixtureApp(packDir, 'demo', 'checker', {
+      html: '<!doctype html><title>Checker v1</title>\n',
+    });
+    const checkerRel = `.github/apps/${checker}`;
+    writePackManifestWithApps(packDir, 'demo', [checker, polisher]);
+
+    const beforeRefreshPreview = mutationSnapshot(root);
+    const refreshPreview = await cmdPreviewRefresh({ root, name: 'demo', fetch: false });
+    assert.equal(refreshPreview.ok, true, refreshPreview.error);
+    assert.ok(refreshPreview.result.replaced.includes(appRel));
+    assert.ok(refreshPreview.result.added.includes(checkerRel));
+    assert.deepEqual(refreshPreview.result.removed, []);
+    assertMutationUnchanged(root, beforeRefreshPreview);
+
+    const refreshed = await refreshPack(root, 'demo', { fetch: false });
+    assert.equal(refreshed.ok, true, refreshed.error);
+    assert.ok(refreshed.result.replaced.includes(appRel));
+    assert.ok(refreshed.result.added.includes(checkerRel));
+    assert.equal(fs.readFileSync(path.join(appDest, 'index.html'), 'utf8'), '<!doctype html><title>Polisher v2</title>\n');
+    assert.equal(exists(path.join(appDest, 'assets', 'style.css')), false, 'removed asset inside replaced app dir is gone');
+    assert.equal(
+      fs.readFileSync(path.join(root, ...checkerRel.split('/'), 'index.html'), 'utf8'),
+      '<!doctype html><title>Checker v1</title>\n',
+    );
+    assert.ok(readProfile(root).installed.demo.files.includes(checkerRel));
+
+    // Drop polisher on a subsequent refresh and confirm removal.
+    fs.rmSync(path.join(packDir, 'apps', polisher), { recursive: true, force: true });
+    writePackManifestWithApps(packDir, 'demo', [checker]);
+    const refreshedDrop = await refreshPack(root, 'demo', { fetch: false });
+    assert.equal(refreshedDrop.ok, true, refreshedDrop.error);
+    assert.deepEqual(refreshedDrop.result.removed, [appRel]);
+    assert.equal(exists(appDest), false);
+    assert.equal(readProfile(root).installed.demo.files.includes(appRel), false);
+
+    // remove --dry-run lists the app path without deleting anything.
+    const beforeRemovePreview = mutationSnapshot(root);
+    const removePreview = cmdPreviewRemove({ root, name: 'demo' });
+    assert.equal(removePreview.ok, true, removePreview.error);
+    assert.ok(removePreview.result.files.includes(checkerRel));
+    assertMutationUnchanged(root, beforeRemovePreview);
+
+    // remove deletes all recorded demo artifacts including .github/apps with zero leftovers.
+    const removed = cmdRemove({ root, name: 'demo' });
+    assert.equal(removed.ok, true, removed.error);
+    assert.ok(removed.result.files.includes(checkerRel));
+    assertNoPackLeftovers(root, 'demo');
+    const appEntries = fs.readdirSync(path.join(root, '.github', 'apps'));
+    assert.deepEqual(appEntries.filter((e) => e.startsWith('dude-pack-demo-')), []);
+    assert.equal(exists(path.join(localAppDir, 'index.html')), true, 'local app preserved');
+    assert.equal(exists(path.join(root, '.github', 'apps', otherApp, 'index.html')), true, 'other pack app preserved');
+
+    assertNoSurvivingStageDirectories(stages.directories);
+    assertNoSurvivingStageDirectories(refreshes.directories);
+  } finally {
+    stages.restore();
+    refreshes.restore();
+    cleanup(root);
+  }
+});
+
+test('103 T002 pack mini-apps: verify validates apps, sweeps .github/apps leftovers, and fails invalid apps', async () => {
+  const root = createRoot();
+  const stages = trackStageDirectories();
+  try {
+    fs.writeFileSync(
+      packagedPath(root, 'SKILL.md'),
+      '---\nname: dude-engine\ndescription: "fixture engine"\n---\n# Engine\n',
+    );
+    fs.writeFileSync(
+      path.join(root, '.github', 'agents', 'dude.agent.md'),
+      '---\nname: dude\ndescription: "Core coordinator"\n---\n# Dude\n',
+    );
+    writeManifestSource(root, 'https://example.invalid/dude', 'main');
+
+    const packDir = writePack(root, 'good', [], { skill: true });
+    const appDirName = writeFixtureApp(packDir, 'good', 'polisher', {
+      manifest: fixtureAppManifest('good', 'polisher', {
+        routes: [
+          { kind: 'skill', name: 'dude-pack-good-helper' },
+          { kind: 'agent', name: 'dude' },
+        ],
+      }),
+    });
+    writePackManifestWithApps(packDir, 'good', [appDirName]);
+    const library = path.join(root, 'packs');
+
+    // Valid pack with mini-app passes verify cleanly.
+    const ok = await cmdVerify({ root, library });
+    assert.equal(ok.ok, true, JSON.stringify(ok));
+    assert.deepEqual(ok.result?.verified, [{ name: 'good', warnings: 1, failures: 0, leftovers: 0 }]);
+
+    // Stale .github/apps/dude-pack-good-* leftover is copied and counted by verify.
+    const staleApp = path.join(root, '.github', 'apps', 'dude-pack-good-stale');
+    fs.mkdirSync(staleApp, { recursive: true });
+    fs.writeFileSync(path.join(staleApp, 'index.html'), '<!doctype html>\n');
+    const withLeftover = await cmdVerify({ root, library });
+    assert.equal(withLeftover.ok, false);
+    assert.equal(withLeftover.result?.verified[0].leftovers, 1);
+    fs.rmSync(staleApp, { recursive: true, force: true });
+
+    // Invalid app (missing entry HTML) fails verify before writing.
+    fs.rmSync(path.join(packDir, 'apps', appDirName, 'index.html'));
+    const invalid = await cmdVerify({ root, library });
+    assert.equal(invalid.ok, false);
+    assert.match(invalid.result?.verified[0].error || '', /missing|does not exist/i);
+    assertNoSurvivingStageDirectories(stages.directories);
+  } finally {
+    stages.restore();
+    cleanup(root);
+  }
+});
+
+test('103 T002 pack mini-apps: rollback restores .github/apps and profile on caught add, refresh, and remove failures', async () => {
+  const addRoot = createRoot();
+  const refreshRoot = createRoot();
+  const removeRoot = createRoot();
+  const originalWriteFileSync = fs.writeFileSync;
+  const failProfileWrite = (file, ...rest) => {
+    if (typeof file === 'string' && path.basename(file).startsWith('profile.md.tmp-')) {
+      throw new Error('injected profile write failure');
+    }
+    return originalWriteFileSync(file, ...rest);
+  };
+  try {
+    // 1. Add rollback (including cleanup of newly created empty .github/apps directory).
+    const addPackDir = writePack(addRoot, 'demo', [], { skill: true });
+    const appName = writeFixtureApp(addPackDir, 'demo', 'polisher');
+    writePackManifestWithApps(addPackDir, 'demo', [appName]);
+    assert.equal(exists(path.join(addRoot, '.github', 'apps')), false);
+    const addBefore = mutationSnapshot(addRoot);
+    fs.writeFileSync = failProfileWrite;
+    const failedAdd = await addPack(addRoot, 'demo');
+    fs.writeFileSync = originalWriteFileSync;
+    assert.equal(failedAdd.ok, false);
+    assert.equal(failedAdd.mutation, 'restored');
+    assert.match(failedAdd.error || '', /rolled back: injected profile write failure/);
+    assertMutationUnchanged(addRoot, addBefore);
+
+    // 2. Refresh rollback restores prior app bytes and deletes newly added app.
+    const refreshPackDir = writePack(refreshRoot, 'demo', [], { skill: true });
+    writeFixtureApp(refreshPackDir, 'demo', 'polisher', { html: '<!doctype html><title>v1</title>\n' });
+    writePackManifestWithApps(refreshPackDir, 'demo', [appName]);
+    assert.equal((await addPack(refreshRoot, 'demo')).ok, true);
+    const refreshBefore = mutationSnapshot(refreshRoot);
+    writeFixtureApp(refreshPackDir, 'demo', 'polisher', { html: '<!doctype html><title>v2</title>\n' });
+    const checker = writeFixtureApp(refreshPackDir, 'demo', 'checker');
+    writePackManifestWithApps(refreshPackDir, 'demo', [checker, appName]);
+    fs.writeFileSync = failProfileWrite;
+    const failedRefresh = await refreshPack(refreshRoot, 'demo', { fetch: false });
+    fs.writeFileSync = originalWriteFileSync;
+    assert.equal(failedRefresh.ok, false);
+    assert.equal(failedRefresh.mutation, 'restored');
+    assert.match(failedRefresh.error || '', /rolled back: injected profile write failure/);
+    assertMutationUnchanged(refreshRoot, refreshBefore);
+
+    // 3. Remove rollback restores deleted mini-app directory and profile.
+    const removePackDir = writePack(removeRoot, 'demo', [], { skill: true });
+    writeFixtureApp(removePackDir, 'demo', 'polisher', { html: '<!doctype html><title>keep</title>\n' });
+    writePackManifestWithApps(removePackDir, 'demo', [appName]);
+    assert.equal((await addPack(removeRoot, 'demo')).ok, true);
+    const removeBefore = mutationSnapshot(removeRoot);
+    fs.writeFileSync = failProfileWrite;
+    const failedRemove = cmdRemove({ root: removeRoot, name: 'demo' });
+    fs.writeFileSync = originalWriteFileSync;
+    assert.equal(failedRemove.ok, false);
+    assert.equal(failedRemove.mutation, 'restored');
+    assert.match(failedRemove.error || '', /rolled back: injected profile write failure/);
+    assertMutationUnchanged(removeRoot, removeBefore);
+  } finally {
+    fs.writeFileSync = originalWriteFileSync;
+    cleanup(addRoot);
+    cleanup(refreshRoot);
+    cleanup(removeRoot);
+  }
+});
+
+test('103 T002 pack mini-apps: rejects provides.apps mismatch, foreign/missing routes, --force overwrite, and leaves zero-app packs unchanged', async () => {
+  const root = createRoot();
+  const stages = trackStageDirectories();
+  try {
+    /** @param {string} label @param {string} pack @param {RegExp} pattern */
+    const assertPreStageRefusal = async (label, pack, pattern) => {
+      const countBefore = stages.directories.length;
+      const before = mutationSnapshot(root);
+      const res = await addPack(root, pack);
+      assert.equal(res.ok, false, label);
+      assert.equal(res.mutation, 'none', label);
+      assert.match(res.error || '', pattern, label);
+      assert.equal(stages.directories.length, countBefore, `${label}: must fail before creating stageRoot`);
+      assertMutationUnchanged(root, before);
+    };
+
+    // 1. apps/ directory present, pack.md omits provides.apps.
+    const missingDecl = writePack(root, 'nodecl', [], { skill: true });
+    writeFixtureApp(missingDecl, 'nodecl', 'polisher');
+    await assertPreStageRefusal('missing provides.apps', 'nodecl', /provides\.apps mismatch.*missing from pack\.md provides\.apps/);
+
+    // 2. pack.md declares app absent from apps/.
+    const missingDir = writePack(root, 'nodir', [], { skill: true });
+    writePackManifestWithApps(missingDir, 'nodir', ['dude-pack-nodir-ghost']);
+    await assertPreStageRefusal('missing apps/ dir', 'nodir', /provides\.apps mismatch.*missing from apps\//);
+
+    // 3. Malformed scalar provides.apps.
+    const badScalar = writePack(root, 'scalar', [], { skill: true });
+    writeFixtureApp(badScalar, 'scalar', 'polisher');
+    writePackManifestWithApps(badScalar, 'scalar', 'dude-pack-scalar-polisher');
+    await assertPreStageRefusal('scalar provides.apps', 'scalar', /invalid provides\.apps.*must be a list/);
+
+    // 4. Foreign-pack route rejected before staging.
+    const foreign = writePack(root, 'foreign', [], { skill: true });
+    const foreignApp = writeFixtureApp(foreign, 'foreign', 'polisher', {
+      manifest: fixtureAppManifest('foreign', 'polisher', {
+        routes: [{ kind: 'skill', name: 'dude-pack-other-helper' }],
+      }),
+    });
+    writePackManifestWithApps(foreign, 'foreign', [foreignApp]);
+    await assertPreStageRefusal('foreign-pack route', 'foreign', /does not belong to owning pack 'foreign'/);
+
+    // 5. Missing pack-owned skill route, missing pack-owned agent route, and wrong route kind.
+    const missSkill = writePack(root, 'mskill', [], { skill: true });
+    const missSkillApp = writeFixtureApp(missSkill, 'mskill', 'polisher', {
+      manifest: fixtureAppManifest('mskill', 'polisher', {
+        routes: [{ kind: 'skill', name: 'dude-pack-mskill-absent' }],
+      }),
+    });
+    writePackManifestWithApps(missSkill, 'mskill', [missSkillApp]);
+    await assertPreStageRefusal('missing pack skill route', 'mskill', /pack-owned skill route "dude-pack-mskill-absent" that is not shipped/);
+
+    const missAgent = writePack(root, 'magent', [packAgent('magent', 'worker', { name: 'Worker' })], { skill: true });
+    const missAgentApp = writeFixtureApp(missAgent, 'magent', 'polisher', {
+      manifest: fixtureAppManifest('magent', 'polisher', {
+        routes: [{ kind: 'agent', name: 'dude-pack-magent-absent' }],
+      }),
+    });
+    writePackManifestWithApps(missAgent, 'magent', [missAgentApp]);
+    await assertPreStageRefusal('missing pack agent route', 'magent', /pack-owned agent route "dude-pack-magent-absent" that is not shipped/);
+
+    const wrongKind = writePack(root, 'wkind', [packAgent('wkind', 'worker', { name: 'Worker' })], { skill: false });
+    const wrongKindApp = writeFixtureApp(wrongKind, 'wkind', 'polisher', {
+      manifest: fixtureAppManifest('wkind', 'polisher', {
+        routes: [{ kind: 'skill', name: 'dude-pack-wkind-worker' }],
+      }),
+    });
+    writePackManifestWithApps(wrongKind, 'wkind', [wrongKindApp]);
+    await assertPreStageRefusal('wrong route kind', 'wkind', /pack-owned skill route "dude-pack-wkind-worker" that is not shipped/);
+
+    // 6. Regular file directly under apps/ and out-of-namespace app directory.
+    const flatFile = writePack(root, 'flatfile', [], { skill: true });
+    fs.mkdirSync(path.join(flatFile, 'apps'), { recursive: true });
+    fs.writeFileSync(path.join(flatFile, 'apps', 'dude-pack-flatfile-app'), 'not a dir\n');
+    await assertPreStageRefusal('regular file under apps/', 'flatfile', /pack app must be a regular directory/);
+
+    const badNs = writePack(root, 'badns', [], { skill: true });
+    fs.mkdirSync(path.join(badNs, 'apps', 'other-app'), { recursive: true });
+    await assertPreStageRefusal('out-of-namespace app dir', 'badns', /outside the approved namespace/);
+
+    // 7. --force refuses overwriting an existing .github/apps destination and writes nothing.
+    const protectedApp = writePack(root, 'guarded', [packAgent('guarded', 'worker', { name: 'Guarded' })], { skill: true });
+    const guardedApp = writeFixtureApp(protectedApp, 'guarded', 'polisher');
+    writePackManifestWithApps(protectedApp, 'guarded', [guardedApp]);
+    const occupiedDir = path.join(root, '.github', 'apps', guardedApp);
+    fs.mkdirSync(occupiedDir, { recursive: true });
+    fs.writeFileSync(path.join(occupiedDir, 'keep.txt'), 'preexisting\n');
+    const forced = await cmdAdd({ root, name: 'guarded', force: true, fetch: false });
+    assert.equal(forced.ok, false);
+    assert.equal(forced.mutation, 'none');
+    assert.match(forced.error || '', /already exists as a core, project, or foreign artifact/);
+    assert.equal(fs.readFileSync(path.join(occupiedDir, 'keep.txt'), 'utf8'), 'preexisting\n');
+    assert.equal(exists(path.join(root, '.github', 'agents', 'dude-pack-guarded-worker.agent.md')), false);
+    fs.rmSync(path.join(root, '.github', 'apps'), { recursive: true, force: true });
+
+    // 8. Zero-app packs remain completely unchanged and never create .github/apps.
+    writePack(root, 'plain', [packAgent('plain', 'worker', { name: 'Plain' })], { skill: true });
+    const plainAdded = await addPack(root, 'plain');
+    assert.equal(plainAdded.ok, true, plainAdded.error);
+    assert.equal(exists(path.join(root, '.github', 'apps')), false);
+    assert.equal((await refreshPack(root, 'plain', { fetch: false })).ok, true);
+    assert.equal(cmdRemove({ root, name: 'plain' }).ok, true);
+    assert.equal(exists(path.join(root, '.github', 'apps')), false);
+    assertNoSurvivingStageDirectories(stages.directories);
+  } finally {
+    stages.restore();
+    cleanup(root);
+  }
+});
+
+test('103 T002 pack mini-apps: symlinks in apps/ or inside an app directory are refused before staging', { skip: process.platform === 'win32' }, async () => {
+  const root = createRoot();
+  const stages = trackStageDirectories();
+  try {
+    const decoy = path.join(root, 'outside.js');
+    fs.writeFileSync(decoy, 'export const leaked = true;\n');
+
+    // Symlinked file inside app directory.
+    const innerLinkPack = writePack(root, 'innerlink', [], { skill: true });
+    const innerApp = writeFixtureApp(innerLinkPack, 'innerlink', 'polisher');
+    writePackManifestWithApps(innerLinkPack, 'innerlink', [innerApp]);
+    fs.symlinkSync(decoy, path.join(innerLinkPack, 'apps', innerApp, 'evil.js'));
+    const countBeforeInner = stages.directories.length;
+    const innerRes = await addPack(root, 'innerlink');
+    assert.equal(innerRes.ok, false);
+    assert.equal(innerRes.mutation, 'none');
+    assert.match(innerRes.error || '', /symbolic link/i);
+    assert.equal(stages.directories.length, countBeforeInner, 'inner symlink must fail before stageRoot creation');
+
+    // Symlinked app directory itself under apps/.
+    const realTargetDir = path.join(root, 'external-app');
+    fs.mkdirSync(realTargetDir, { recursive: true });
+    fs.writeFileSync(path.join(realTargetDir, 'app.json'), JSON.stringify(fixtureAppManifest('dirlink', 'polisher')));
+    fs.writeFileSync(path.join(realTargetDir, 'index.html'), '<!doctype html>\n');
+    const dirLinkPack = writePack(root, 'dirlink', [], { skill: true });
+    fs.mkdirSync(path.join(dirLinkPack, 'apps'), { recursive: true });
+    fs.symlinkSync(realTargetDir, path.join(dirLinkPack, 'apps', 'dude-pack-dirlink-polisher'));
+    writePackManifestWithApps(dirLinkPack, 'dirlink', ['dude-pack-dirlink-polisher']);
+    const countBeforeDir = stages.directories.length;
+    const dirRes = await addPack(root, 'dirlink');
+    assert.equal(dirRes.ok, false);
+    assert.equal(dirRes.mutation, 'none');
+    assert.match(dirRes.error || '', /must be a regular directory/);
+    assert.equal(stages.directories.length, countBeforeDir, 'app dir symlink must fail before stageRoot creation');
+  } finally {
+    stages.restore();
+    cleanup(root);
+  }
+});
+
+test('104 T001 add --no-apps, refresh opt-out preservation, and app-only pack refusal', async () => {
+  const root = createRoot();
+  const stages = trackStageDirectories();
+  try {
+    // 1. Mixed pack with mini-app: preview reports availableApps/includeApps; non-app pack omits them.
+    const mixedDir = writePack(root, 'mixed', [packAgent('mixed', 'worker', { name: 'Mixed Worker' })], {
+      skill: true,
+      instruction: true,
+      prompt: true,
+    });
+    const appDirName = writeFixtureApp(mixedDir, 'mixed', 'polisher');
+    writePackManifestWithApps(mixedDir, 'mixed', [appDirName]);
+    writePack(root, 'plain', [packAgent('plain', 'worker', { name: 'Plain' })], { skill: true });
+
+    const plainPreview = await cmdPreviewAdd({ root, name: 'plain', fetch: false });
+    assert.equal(plainPreview.ok, true, plainPreview.error);
+    assert.equal('availableApps' in plainPreview.result, false);
+    assert.equal('includeApps' in plainPreview.result, false);
+
+    const withAppPreview = await cmdPreviewAdd({ root, name: 'mixed', fetch: false });
+    assert.equal(withAppPreview.ok, true, withAppPreview.error);
+    assert.equal(withAppPreview.result.includeApps, true);
+    assert.deepEqual(withAppPreview.result.availableApps, [{ dirName: appDirName, name: 'mixed polisher' }]);
+    assert.ok(withAppPreview.result.files.includes(`.github/apps/${appDirName}`));
+
+    const noAppPreview = await cmdPreviewAdd({ root, name: 'mixed', fetch: false, includeApps: false });
+    assert.equal(noAppPreview.ok, true, noAppPreview.error);
+    assert.equal(noAppPreview.result.includeApps, false);
+    assert.deepEqual(noAppPreview.result.availableApps, [{ dirName: appDirName, name: 'mixed polisher' }]);
+    assert.equal(noAppPreview.result.files.some((f) => f.startsWith('.github/apps/')), false);
+    assert.equal(noAppPreview.result.items.some((it) => it.kind === 'App'), false);
+
+    // 2. CLI --no-apps refused on unsupported commands with exit 1.
+    for (const cmdArgs of [
+      ['remove', 'mixed', '--no-apps'],
+      ['refresh', 'mixed', '--no-apps'],
+      ['add-app', 'mixed', '--no-apps'],
+      ['remove-app', 'mixed', '--no-apps'],
+      ['list', '--no-apps'],
+      ['status', '--no-apps'],
+      ['verify', '--no-apps'],
+    ]) {
+      const bad = runCompose(root, ...cmdArgs);
+      assert.equal(bad.status, 1, cmdArgs.join(' '));
+      assert.match(bad.stderr, /--no-apps is only supported by add/);
+    }
+
+    // 3. CLI add --no-apps installs only non-app files, creates zero .github/apps, records exclude_apps: true.
+    const cliAdd = runCompose(root, 'add', 'mixed', '--no-apps', '--no-fetch', '--json');
+    assert.equal(cliAdd.status, 0, cliAdd.stderr);
+    const cliAddJson = JSON.parse(cliAdd.stdout);
+    assert.equal(cliAddJson.ok, true);
+    assert.equal(exists(path.join(root, '.github', 'apps')), false);
+    const entryAfterAdd = readProfile(root).installed.mixed;
+    assert.equal(entryAfterAdd.exclude_apps, true);
+    assert.equal(entryAfterAdd.files.some((f) => f.startsWith('.github/apps/')), false);
+
+    // 4. Plain refresh preserves exclude_apps: true and never projects the excluded mini-app.
+    const refreshPreview = await cmdPreviewRefresh({ root, name: 'mixed', fetch: false });
+    assert.equal(refreshPreview.ok, true, refreshPreview.error);
+    assert.deepEqual(Object.keys(refreshPreview.result).sort(), ['added', 'files', 'previewed', 'removed', 'replaced', 'source']);
+    assert.equal(refreshPreview.result.files.some((f) => f.startsWith('.github/apps/')), false);
+
+    const refreshed = await cmdRefresh({ root, name: 'mixed', fetch: false });
+    assert.equal(refreshed.ok, true, refreshed.error);
+    assert.equal(exists(path.join(root, '.github', 'apps')), false);
+    assert.equal(readProfile(root).installed.mixed.exclude_apps, true);
+
+    // 5. App-only pack refuses --no-apps before creating stageRoot.
+    const appOnlyDir = writePack(root, 'apponly', [], { skill: false });
+    const onlyAppName = writeFixtureApp(appOnlyDir, 'apponly', 'solo', {
+      manifest: fixtureAppManifest('apponly', 'solo', {
+        routes: [{ kind: 'agent', name: 'dude' }],
+      }),
+    });
+    writePackManifestWithApps(appOnlyDir, 'apponly', [onlyAppName]);
+    const stagesBefore = stages.directories.length;
+    const before = mutationSnapshot(root);
+    const refused = await cmdAdd({ root, name: 'apponly', force: false, fetch: false, includeApps: false });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.mutation, 'none');
+    assert.match(refused.error || '', /ships only mini-app\(s\); excluding apps leaves no installable artifacts/);
+    assert.equal(stages.directories.length, stagesBefore, 'app-only exclusion must fail before creating stageRoot');
+    assertMutationUnchanged(root, before);
+  } finally {
+    stages.restore();
+    cleanup(root);
+  }
+});
+
+test('104 T001 explicit add-app and remove-app transactions leave customized non-app files untouched, enforce preconditions, and roll back cleanly', async () => {
+  const root = createRoot();
+  const stages = trackStageDirectories();
+  const originalWriteFileSync = fs.writeFileSync;
+  const failProfileWrite = (file, ...rest) => {
+    if (typeof file === 'string' && path.basename(file).startsWith('profile.md.tmp-')) {
+      throw new Error('injected profile write failure');
+    }
+    return originalWriteFileSync(file, ...rest);
+  };
+  try {
+    const demoDir = writePack(root, 'demo', [packAgent('demo', 'worker', { name: 'Demo Worker' })], {
+      skill: true,
+      instruction: true,
+      prompt: true,
+    });
+    const appDirName = writeFixtureApp(demoDir, 'demo', 'polisher');
+    const appRel = `.github/apps/${appDirName}`;
+    writePackManifestWithApps(demoDir, 'demo', [appDirName]);
+    writePack(root, 'noapp', [packAgent('noapp', 'worker', { name: 'NoApp' })], { skill: true });
+
+    // Refuses add-app and remove-app for uninstalled pack.
+    assert.equal((await cmdPreviewAddApp({ root, name: 'demo', fetch: false })).ok, false);
+    assert.equal((await cmdAddApp({ root, name: 'demo', fetch: false })).ok, false);
+    assert.equal(cmdPreviewRemoveApp({ root, name: 'demo' }).ok, false);
+    assert.equal(cmdRemoveApp({ root, name: 'demo' }).ok, false);
+
+    // Install demo skills/agents/instructions/prompts only (--no-apps) and customize EVERY non-app file.
+    assert.equal((await cmdAdd({ root, name: 'demo', force: false, fetch: false, includeApps: false })).ok, true);
+    assert.equal((await cmdAdd({ root, name: 'noapp', force: false, fetch: false })).ok, true);
+    const originalSource = structuredClone(readProfile(root).installed.demo.source);
+
+    const customSkillAbs = path.join(root, '.github', 'skills', 'dude-pack-demo-helper', 'SKILL.md');
+    const customAgentAbs = path.join(root, '.github', 'agents', 'dude-pack-demo-worker.agent.md');
+    const customInstrAbs = path.join(root, '.github', 'instructions', 'dude-pack-demo-guide.instructions.md');
+    const customPromptAbs = path.join(root, '.github', 'prompts', 'dude-pack-demo-ask.prompt.md');
+    const customSkillBytes = '---\nname: dude-pack-demo-helper\ndescription: "User-edited skill"\n---\n# CUSTOM SKILL\n';
+    const customAgentBytes = '<!-- USER CUSTOMIZED AGENT -->\n' + fs.readFileSync(customAgentAbs, 'utf8');
+    const customInstrBytes = '# USER CUSTOMIZED INSTRUCTION\n';
+    const customPromptBytes = '# USER CUSTOMIZED PROMPT\n';
+    fs.writeFileSync(customSkillAbs, customSkillBytes);
+    fs.writeFileSync(customAgentAbs, customAgentBytes);
+    fs.writeFileSync(customInstrAbs, customInstrBytes);
+    fs.writeFileSync(customPromptAbs, customPromptBytes);
+
+    // Pack declaring no apps is refused by add-app and remove-app.
+    assert.match((await cmdAddApp({ root, name: 'noapp', fetch: false })).error || '', /declares no mini-app/);
+    assert.match(cmdRemoveApp({ root, name: 'noapp' }).error || '', /has no installed mini-app/);
+
+    // Missing live pack-owned route refuses add-app before writing.
+    fs.unlinkSync(customSkillAbs);
+    const missingRouteRes = await cmdAddApp({ root, name: 'demo', fetch: false });
+    assert.equal(missingRouteRes.ok, false);
+    assert.equal(missingRouteRes.mutation, 'none');
+    assert.match(missingRouteRes.error || '', /requires live skill route "dude-pack-demo-helper"/);
+    fs.writeFileSync(customSkillAbs, customSkillBytes);
+
+    // Symlinked live pack-owned route refuses add-app before writing (POSIX).
+    if (process.platform !== 'win32') {
+      const outside = path.join(root, 'outside-skill.md');
+      fs.writeFileSync(outside, '# external\n');
+      fs.unlinkSync(customSkillAbs);
+      fs.symlinkSync(outside, customSkillAbs);
+      const symRouteRes = await cmdAddApp({ root, name: 'demo', fetch: false });
+      assert.equal(symRouteRes.ok, false);
+      assert.match(symRouteRes.error || '', /requires live skill route "dude-pack-demo-helper"/);
+      fs.unlinkSync(customSkillAbs);
+      fs.unlinkSync(outside);
+      fs.writeFileSync(customSkillAbs, customSkillBytes);
+    }
+
+    // add-app --dry-run previews ONLY the app path and writes nothing.
+    const beforeAddAppPreview = mutationSnapshot(root);
+    const addAppPreview = await cmdPreviewAddApp({ root, name: 'demo', fetch: false });
+    assert.equal(addAppPreview.ok, true, addAppPreview.error);
+    assert.deepEqual(addAppPreview.result.items, [{ kind: 'App', name: appDirName }]);
+    assert.deepEqual(addAppPreview.result.files, [appRel]);
+    assert.deepEqual(addAppPreview.result.conflicts, []);
+    assertMutationUnchanged(root, beforeAddAppPreview);
+
+    // add-app rollback restores empty created .github/apps and prior profile on failure.
+    const beforeFailedAddApp = mutationSnapshot(root);
+    fs.writeFileSync = failProfileWrite;
+    const failedAddApp = await cmdAddApp({ root, name: 'demo', fetch: false });
+    fs.writeFileSync = originalWriteFileSync;
+    assert.equal(failedAddApp.ok, false);
+    assert.equal(failedAddApp.mutation, 'restored');
+    assertMutationUnchanged(root, beforeFailedAddApp);
+
+    // Real CLI add-app copies ONLY .github/apps/dude-pack-demo-*, leaves every non-app file byte-for-byte identical,
+    // preserves entry.source, and clears exclude_apps.
+    const cliAddApp = runCompose(root, 'add-app', 'demo', '--no-fetch', '--json');
+    assert.equal(cliAddApp.status, 0, cliAddApp.stderr);
+    const cliAddAppJson = JSON.parse(cliAddApp.stdout);
+    assert.equal(cliAddAppJson.ok, true);
+    assert.deepEqual(cliAddAppJson.files, [appRel]);
+    assert.equal(exists(path.join(root, '.github', 'apps', appDirName, 'index.html')), true);
+    assert.equal(fs.readFileSync(customSkillAbs, 'utf8'), customSkillBytes);
+    assert.equal(fs.readFileSync(customAgentAbs, 'utf8'), customAgentBytes);
+    assert.equal(fs.readFileSync(customInstrAbs, 'utf8'), customInstrBytes);
+    assert.equal(fs.readFileSync(customPromptAbs, 'utf8'), customPromptBytes);
+    const profileAfterAddApp = readProfile(root).installed.demo;
+    assert.deepEqual(profileAfterAddApp.source, originalSource);
+    assert.equal('exclude_apps' in profileAfterAddApp, false);
+    assert.ok(profileAfterAddApp.files.includes(appRel));
+
+    // Re-running add-app reports alreadyInstalled; preview refuses as already installed.
+    const alreadyPreview = await cmdPreviewAddApp({ root, name: 'demo', fetch: false });
+    assert.equal(alreadyPreview.ok, false);
+    assert.match(alreadyPreview.error || '', /already installed/);
+    const alreadyApply = await cmdAddApp({ root, name: 'demo', fetch: false });
+    assert.equal(alreadyApply.ok, true);
+    assert.equal(alreadyApply.result.alreadyInstalled, true);
+
+    // remove-app --dry-run previews ONLY the app path and deletes nothing.
+    const beforeRemoveAppPreview = mutationSnapshot(root);
+    const removeAppPreview = cmdPreviewRemoveApp({ root, name: 'demo' });
+    assert.equal(removeAppPreview.ok, true, removeAppPreview.error);
+    assert.deepEqual(removeAppPreview.result, { files: [appRel] });
+    assertMutationUnchanged(root, beforeRemoveAppPreview);
+
+    // remove-app rollback restores deleted app directory and profile on failure.
+    const beforeFailedRemoveApp = mutationSnapshot(root);
+    fs.writeFileSync = failProfileWrite;
+    const failedRemoveApp = cmdRemoveApp({ root, name: 'demo' });
+    fs.writeFileSync = originalWriteFileSync;
+    assert.equal(failedRemoveApp.ok, false);
+    assert.equal(failedRemoveApp.mutation, 'restored');
+    assertMutationUnchanged(root, beforeFailedRemoveApp);
+
+    // Real CLI remove-app deletes ONLY .github/apps/dude-pack-demo-*, sets exclude_apps: true,
+    // preserves entry.source, and leaves every customized non-app file byte-for-byte identical.
+    const cliRemoveApp = runCompose(root, 'remove-app', 'demo', '--json');
+    assert.equal(cliRemoveApp.status, 0, cliRemoveApp.stderr);
+    const cliRemoveAppJson = JSON.parse(cliRemoveApp.stdout);
+    assert.equal(cliRemoveAppJson.ok, true);
+    assert.deepEqual(cliRemoveAppJson.files, [appRel]);
+    assert.equal(exists(path.join(root, '.github', 'apps', appDirName)), false);
+    assert.equal(fs.readFileSync(customSkillAbs, 'utf8'), customSkillBytes);
+    assert.equal(fs.readFileSync(customAgentAbs, 'utf8'), customAgentBytes);
+    assert.equal(fs.readFileSync(customInstrAbs, 'utf8'), customInstrBytes);
+    assert.equal(fs.readFileSync(customPromptAbs, 'utf8'), customPromptBytes);
+    const profileAfterRemoveApp = readProfile(root).installed.demo;
+    assert.deepEqual(profileAfterRemoveApp.source, originalSource);
+    assert.equal(profileAfterRemoveApp.exclude_apps, true);
+    assert.equal(profileAfterRemoveApp.files.includes(appRel), false);
+
+    // App-only pack refuses remove-app before writing.
+    const appOnlyDir = writePack(root, 'solo', [], { skill: false });
+    const soloAppName = writeFixtureApp(appOnlyDir, 'solo', 'only', {
+      manifest: fixtureAppManifest('solo', 'only', {
+        routes: [{ kind: 'agent', name: 'dude' }],
+      }),
+    });
+    writePackManifestWithApps(appOnlyDir, 'solo', [soloAppName]);
+    assert.equal((await cmdAdd({ root, name: 'solo', force: false, fetch: false })).ok, true);
+    const beforeSoloRefusal = mutationSnapshot(root);
+    const soloRefusal = cmdRemoveApp({ root, name: 'solo' });
+    assert.equal(soloRefusal.ok, false);
+    assert.equal(soloRefusal.mutation, 'none');
+    assert.match(soloRefusal.error || '', /ships only mini-app\(s\); use "remove" to uninstall the pack/);
+    assertMutationUnchanged(root, beforeSoloRefusal);
+
+    assertNoSurvivingStageDirectories(stages.directories);
+  } finally {
+    fs.writeFileSync = originalWriteFileSync;
+    stages.restore();
+    cleanup(root);
   }
 });

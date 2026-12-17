@@ -2910,3 +2910,347 @@ test('Agent Smith preserves the T005-approved frontmatter bytes across its body 
   assert.match(body, /Only Dude is user-visible/);
   assert.match(body, /documentation-only future adapter contracts/);
 });
+
+/* ------------------------------------------- 103 T002 pack mini-app linting */
+
+/**
+ * Build a valid `app.json` v1 payload for lint mini-app tests.
+ * @param {string} pack
+ * @param {string} appId
+ * @param {Record<string, unknown>} [overrides]
+ */
+function lintAppManifest(pack, appId, overrides = {}) {
+  return {
+    schemaVersion: 1,
+    id: appId,
+    pack,
+    name: `${pack} ${appId}`,
+    category: 'Writing',
+    icon: 'pen',
+    description: `Fixture mini-app ${appId}.`,
+    keywords: ['prose'],
+    accepts: '.md, .txt',
+    entry: 'index.html',
+    routes: [
+      { kind: 'skill', name: `dude-pack-${pack}-style` },
+    ],
+    capabilities: {
+      invokeRoutes: true,
+      output: ['copy', 'diff'],
+      fileDrop: {
+        extensions: ['.md', '.txt'],
+        mimeTypes: ['text/markdown', 'text/plain'],
+      },
+    },
+    ...overrides,
+  };
+}
+
+/**
+ * Install a valid mini-app and its default skill route into a lint fixture root.
+ * @param {string} root
+ * @param {string} pack
+ * @param {string} appId
+ * @param {{ manifest?: Record<string, unknown>, recordInProfile?: boolean, writeEntry?: boolean, writeSkill?: boolean }} [options]
+ */
+function seedInstalledPackApp(root, pack, appId, options = {}) {
+  const dirName = `dude-pack-${pack}-${appId}`;
+  const appRel = `.github/apps/${dirName}`;
+  const skillName = `dude-pack-${pack}-style`;
+  const manifest = options.manifest ?? lintAppManifest(pack, appId);
+  write(root, `${appRel}/app.json`, `${JSON.stringify(manifest, null, 2)}\n`);
+  if (options.writeEntry !== false) {
+    write(root, `${appRel}/index.html`, `<!doctype html><title>${dirName}</title>\n`);
+  }
+  if (options.writeSkill !== false) {
+    write(
+      root,
+      `.github/skills/${skillName}/SKILL.md`,
+      `---\nname: ${skillName}\ndescription: "Fixture route skill."\n---\n# Style\n`,
+    );
+  }
+  if (options.recordInProfile !== false) {
+    write(
+      root,
+      '.dude/metadata/profile.md',
+      profileDocument({
+        installed: {
+          [pack]: {
+            files: [appRel, `.github/skills/${skillName}`].sort(),
+            source: { type: 'local', location: '/catalog' },
+          },
+        },
+      }),
+    );
+  }
+  return { dirName, appRel, skillName };
+}
+
+test('103 T002 lint accepts valid installed pack mini-apps recorded in profile or inferred from app.json', () => {
+  const recordedRoot = rootWithManifest();
+  const unrecordedRoot = rootWithManifest();
+  try {
+    write(recordedRoot, '.github/agents/dude.agent.md', '---\nname: dude\ndescription: "Coordinator"\n---\n# Dude\n');
+    write(
+      recordedRoot,
+      '.github/agents/dude-pack-demo-worker.agent.md',
+      agentDocument({ name: 'Demo Worker' }),
+    );
+    seedInstalledPackApp(recordedRoot, 'demo', 'polisher', {
+      manifest: lintAppManifest('demo', 'polisher', {
+        routes: [
+          { kind: 'skill', name: 'dude-pack-demo-style' },
+          { kind: 'agent', name: 'dude-pack-demo-worker' },
+          { kind: 'agent', name: 'dude' },
+        ],
+      }),
+    });
+    const recorded = lint(recordedRoot);
+    assert.equal(recorded.code, 0, recorded.output);
+    assert.match(recorded.output, /0 warning\(s\), 0 failure\(s\)/);
+
+    // Unrecorded app with hyphenated pack name resolves owner via app.json.pack + belongsToPack.
+    seedInstalledPackApp(unrecordedRoot, 'fluent-ui', 'studio', { recordInProfile: false });
+    const unrecorded = lint(unrecordedRoot);
+    assert.equal(unrecorded.code, 0, unrecorded.output);
+    assert.match(unrecorded.output, /0 warning\(s\), 0 failure\(s\)/);
+  } finally {
+    fs.rmSync(recordedRoot, { recursive: true, force: true });
+    fs.rmSync(unrecordedRoot, { recursive: true, force: true });
+  }
+});
+
+test('103 T002 lint fails invalid app.json, namespace mismatch, missing entry, foreign routes, and missing installed routes', () => {
+  /** @type {Array<[string, (root: string) => void, RegExp]>} */
+  const cases = [
+    [
+      'malformed app.json',
+      (root) => {
+        seedInstalledPackApp(root, 'demo', 'polisher');
+        write(root, '.github/apps/dude-pack-demo-polisher/app.json', '{not valid json');
+      },
+      /malformed JSON/i,
+    ],
+    [
+      'unknown field in app.json',
+      (root) => {
+        seedInstalledPackApp(root, 'demo', 'polisher', {
+          manifest: { ...lintAppManifest('demo', 'polisher'), extra: true },
+        });
+      },
+      /unknown key 'extra'/,
+    ],
+    [
+      'app.json pack mismatch against profile owner',
+      (root) => {
+        seedInstalledPackApp(root, 'demo', 'polisher', {
+          manifest: lintAppManifest('demo', 'polisher', { pack: 'other' }),
+        });
+      },
+      /does not match owning pack 'demo'/,
+    ],
+    [
+      'unrecorded directory namespace mismatch against app.json pack',
+      (root) => {
+        seedInstalledPackApp(root, 'demo', 'polisher', {
+          recordInProfile: false,
+          manifest: lintAppManifest('demo', 'polisher', { pack: 'other' }),
+        });
+      },
+      /namespace mismatch/,
+    ],
+    [
+      'multi-pack ownership claim',
+      (root) => {
+        seedInstalledPackApp(root, 'demo', 'polisher', {
+          recordInProfile: false,
+          manifest: lintAppManifest('demo', 'polisher', { pack: 'clearline & strata' }),
+        });
+      },
+      /invalid single owning pack name/,
+    ],
+    [
+      'missing entry HTML',
+      (root) => {
+        seedInstalledPackApp(root, 'demo', 'polisher', { writeEntry: false });
+      },
+      /entry 'index\.html' does not exist/,
+    ],
+    [
+      'foreign-pack route even when target skill exists',
+      (root) => {
+        write(
+          root,
+          '.github/skills/dude-pack-other-style/SKILL.md',
+          '---\nname: dude-pack-other-style\ndescription: "Foreign skill"\n---\n# Foreign\n',
+        );
+        seedInstalledPackApp(root, 'demo', 'polisher', {
+          manifest: lintAppManifest('demo', 'polisher', {
+            routes: [{ kind: 'skill', name: 'dude-pack-other-style' }],
+          }),
+        });
+      },
+      /does not belong to owning pack 'demo'/,
+    ],
+    [
+      'project-local route rejected',
+      (root) => {
+        write(
+          root,
+          '.github/skills/dude-local-helper/SKILL.md',
+          '---\nname: dude-local-helper\ndescription: "Local skill"\n---\n# Local\n',
+        );
+        seedInstalledPackApp(root, 'demo', 'polisher', {
+          manifest: lintAppManifest('demo', 'polisher', {
+            routes: [{ kind: 'skill', name: 'dude-local-helper' }],
+          }),
+        });
+      },
+      /project-local namespace/,
+    ],
+    [
+      'missing live installed skill route',
+      (root) => {
+        seedInstalledPackApp(root, 'demo', 'polisher', { writeSkill: false });
+      },
+      /declared skill route 'dude-pack-demo-style' target '\.github\/skills\/dude-pack-demo-style\/SKILL\.md' is missing/,
+    ],
+    [
+      'missing live installed agent route',
+      (root) => {
+        seedInstalledPackApp(root, 'demo', 'polisher', {
+          manifest: lintAppManifest('demo', 'polisher', {
+            routes: [{ kind: 'agent', name: 'dude-pack-demo-missing' }],
+          }),
+        });
+      },
+      /declared agent route 'dude-pack-demo-missing' target '\.github\/agents\/dude-pack-demo-missing\.agent\.md' is missing/,
+    ],
+    [
+      'missing core dude agent route',
+      (root) => {
+        seedInstalledPackApp(root, 'demo', 'polisher', {
+          manifest: lintAppManifest('demo', 'polisher', {
+            routes: [{ kind: 'agent', name: 'dude' }],
+          }),
+        });
+      },
+      /declared agent route 'dude' target '\.github\/agents\/dude\.agent\.md' is missing/,
+    ],
+    [
+      'non-directory pack app entry',
+      (root) => {
+        write(root, '.github/apps/dude-pack-demo-flat', 'not a directory\n');
+      },
+      /\.github\/apps\/dude-pack-demo-flat {2}pack app entry must be a regular directory/,
+    ],
+  ];
+
+  for (const [label, setup, pattern] of cases) {
+    const root = rootWithManifest();
+    try {
+      setup(root);
+      const result = lint(root);
+      assert.equal(result.code, 1, `${label}: expected exit 1\n${result.output}`);
+      assert.match(result.output, pattern, `${label}:\n${result.output}`);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test('103 T002 lint fails symlinks in .github/apps root, pack app directories, app contents, and route targets', { skip: process.platform === 'win32' }, () => {
+  // 1. Symlinked file inside app directory.
+  const inner = rootWithManifest();
+  try {
+    seedInstalledPackApp(inner, 'demo', 'polisher');
+    write(inner, 'outside.js', 'export const x = 1;\n');
+    fs.symlinkSync(
+      path.join(inner, 'outside.js'),
+      path.join(inner, '.github', 'apps', 'dude-pack-demo-polisher', 'link.js'),
+    );
+    const res = lint(inner);
+    assert.equal(res.code, 1, res.output);
+    assert.match(res.output, /symbolic link/i);
+  } finally {
+    fs.rmSync(inner, { recursive: true, force: true });
+  }
+
+  // 2. Symlinked pack app directory.
+  const dirLink = rootWithManifest();
+  try {
+    write(dirLink, 'ext/app.json', JSON.stringify(lintAppManifest('demo', 'polisher')));
+    write(dirLink, 'ext/index.html', '<!doctype html>\n');
+    fs.mkdirSync(path.join(dirLink, '.github', 'apps'), { recursive: true });
+    fs.symlinkSync(
+      path.join(dirLink, 'ext'),
+      path.join(dirLink, '.github', 'apps', 'dude-pack-demo-polisher'),
+    );
+    const res = lint(dirLink);
+    assert.equal(res.code, 1, res.output);
+    assert.match(res.output, /pack app directory must not be a symbolic link/);
+  } finally {
+    fs.rmSync(dirLink, { recursive: true, force: true });
+  }
+
+  // 3. Symlinked .github/apps root.
+  const rootLink = rootWithManifest();
+  try {
+    fs.mkdirSync(path.join(rootLink, 'ext-apps'), { recursive: true });
+    fs.symlinkSync(path.join(rootLink, 'ext-apps'), path.join(rootLink, '.github', 'apps'));
+    const res = lint(rootLink);
+    assert.equal(res.code, 1, res.output);
+    assert.match(res.output, /\.github\/apps {2}must not be a symbolic link/);
+  } finally {
+    fs.rmSync(rootLink, { recursive: true, force: true });
+  }
+
+  // 4. Symlinked app.json in unrecorded pack app.
+  const manifestLink = rootWithManifest();
+  try {
+    seedInstalledPackApp(manifestLink, 'demo', 'polisher', { recordInProfile: false });
+    write(manifestLink, 'ext-app.json', JSON.stringify(lintAppManifest('demo', 'polisher')));
+    const manifestPath = path.join(manifestLink, '.github', 'apps', 'dude-pack-demo-polisher', 'app.json');
+    fs.rmSync(manifestPath);
+    fs.symlinkSync(path.join(manifestLink, 'ext-app.json'), manifestPath);
+    const res = lint(manifestLink);
+    assert.equal(res.code, 1, res.output);
+    assert.match(res.output, /app\.json {2}must not be a symbolic link/);
+  } finally {
+    fs.rmSync(manifestLink, { recursive: true, force: true });
+  }
+
+  // 5. Symlinked route target SKILL.md.
+  const routeLink = rootWithManifest();
+  try {
+    seedInstalledPackApp(routeLink, 'demo', 'polisher');
+    write(routeLink, 'ext-skill.md', '---\nname: dude-pack-demo-style\ndescription: "Linked"\n---\n');
+    const skillPath = path.join(routeLink, '.github', 'skills', 'dude-pack-demo-style', 'SKILL.md');
+    fs.rmSync(skillPath);
+    fs.symlinkSync(path.join(routeLink, 'ext-skill.md'), skillPath);
+    const res = lint(routeLink);
+    assert.equal(res.code, 1, res.output);
+    assert.match(res.output, /declared skill route 'dude-pack-demo-style'.*symbolic link/);
+  } finally {
+    fs.rmSync(routeLink, { recursive: true, force: true });
+  }
+});
+
+test('103 T002 lint warns on unreserved project-tier .github/apps entries and accepts dude-local-* silently', () => {
+  const root = rootWithManifest();
+  try {
+    write(root, '.github/apps/custom-tool/index.html', '<!doctype html>\n');
+    write(root, '.github/apps/dude-local-tool/index.html', '<!doctype html>\n');
+
+    const res = lint(root);
+    assert.equal(res.code, 0, res.output);
+    assert.match(
+      res.output,
+      /\[WARN\] {2}\.github\/apps\/custom-tool {2}unreserved project-owned app entry \(rename to \.github\/apps\/dude-local-<slug>\/ to avoid future upstream collisions\)/,
+    );
+    assert.doesNotMatch(res.output, /dude-local-tool/);
+    assert.match(res.output, /1 warning\(s\), 0 failure\(s\)/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

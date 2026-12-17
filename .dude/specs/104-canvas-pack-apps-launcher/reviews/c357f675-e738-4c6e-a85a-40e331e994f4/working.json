@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "submissionId": "c357f675-e738-4c6e-a85a-40e331e994f4",
+  "scope": {
+    "kind": "feature",
+    "ideaPath": ".dude/ideas/104-canvas-pack-apps-launcher.md",
+    "specPath": ".dude/specs/104-canvas-pack-apps-launcher/spec.md"
+  },
+  "preview": {
+    "artifact": {
+      "path": ".dude/specs/104-canvas-pack-apps-launcher/design/pack-apps-launcher.html",
+      "revision": "sha256:54c785bf3ae344786794b6b4b2fb5b0e15025f369e54f7b4c100dfd1a7f12f92"
+    },
+    "assets": []
+  },
+  "requestRef": "104-pack-apps-launcher-preview-r4",
+  "requestRevision": "sha256:54c785bf3ae344786794b6b4b2fb5b0e15025f369e54f7b4c100dfd1a7f12f92",
+  "state": {
+    "annotations": [],
+    "notes": "",
+    "tool": "select",
+    "selectedId": null,
+    "caret": null,
+    "view": null,
+    "palette": null
+  }
+}

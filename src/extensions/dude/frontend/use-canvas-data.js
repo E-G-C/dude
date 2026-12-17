@@ -54,7 +54,7 @@ export function packActionReason(data, operation) {
   const feed = data.needs;
   if (!feed || data.issues.needs || feed.coverage.state === 'unavailable') return PACK_REASONS.unavailable;
   if (!data.connected) return PACK_REASONS.disconnected;
-  if (operation === 'refresh' && data.packs?.sources?.state === 'unavailable') return PACK_REASONS.config;
+  if ((operation === 'refresh' || operation === 'add-app') && data.packs?.sources?.state === 'unavailable') return PACK_REASONS.config;
   return null;
 }
 
@@ -68,7 +68,10 @@ function captureUnreconciled(data) {
 }
 
 function lifecycleUnreconciled(data) {
-  return Boolean(data.needs?.lifecycleActions?.some(item => ['sending', 'uncertain'].includes(item.phase)));
+  return Boolean(
+    data.needs?.lifecycleActions?.some(item => ['sending', 'uncertain'].includes(item.phase))
+    || data.needs?.packAppActions?.some(item => ['sending', 'uncertain'].includes(item.phase)),
+  );
 }
 
 const importBindingMatches = (record, feed) => Boolean(record?.importReceipt
@@ -222,7 +225,7 @@ const EMPTY_CATALOG = Object.freeze({
 });
 const initial = {
   projection: null, freshness: null, index: null, needs: null,
-  packs: null, packsLoading: false, discovering: false, importAttempt: null,
+  packs: null, packApps: null, packsLoading: false, discovering: false, importAttempt: null,
   rootKey: null, loading: true, selecting: false, connected: false,
   issues: {}, attempts: {}, authorityChanged: false,
   // 072: this session's update state as the server last answered it, and the
@@ -535,6 +538,7 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
             ...(full ? {
               orientation: json('/api/refresh', { body: selected === undefined ? {} : { target: selected }, signal: owner.signal }),
               index: json('/api/work-index', { signal: owner.signal }),
+              packApps: json('/api/pack-apps', { signal: owner.signal }),
             } : refreshProjection ? {
               // 089 (FR-014): zero-disk-I/O projection read after needs-you refreshes live provider state,
               // keeping projection.progress.requests synchronized with live Inbox updates.
@@ -581,6 +585,8 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
                 delete next.issues.projection;
                 next.projection = value.projection;
                 next.freshness = value.freshness;
+              } else if (key === 'packApps') {
+                next.packApps = value;
               } else if (key === 'index') {
                 // Missing coverage is not proof of root replacement. Establish
                 // an inode identity when it first becomes readable; reset local
@@ -593,7 +599,7 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
                   workspaceReset = true;
                   delete next.issues.projection;
                   next.needs = null; next.projection = null; next.attempts = {}; next.authorityChanged = false;
-                  next.packs = null; next.importAttempt = null; next.catalog = EMPTY_CATALOG;
+                  next.packs = null; next.packApps = null; next.importAttempt = null; next.catalog = EMPTY_CATALOG;
                 }
                 if (['current', 'partial'].includes(value.coverage?.inventory?.state)
                   || !previous.index || rootKey !== previous.rootKey) {
@@ -615,7 +621,7 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
                   workspaceReset = true;
                   delete next.issues.projection;
                   next.index = null; next.projection = null; next.rootKey = value.workspaceId; next.attempts = {};
-                  next.packs = null; next.importAttempt = null; next.catalog = EMPTY_CATALOG;
+                  next.packs = null; next.packApps = null; next.importAttempt = null; next.catalog = EMPTY_CATALOG;
                 }
                 next.needs = value;
               }
@@ -855,7 +861,7 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
       return { ok: false, code: error.code || 'connection_lost' };
     } finally {
       owners.forEach(each => each.removeEventListener('abort', abort));
-      if (body.op === 'apply' && lifetime.current === owner) queue();
+      if (body.op === 'apply' && lifetime.current === owner) queue(true);
     }
   }, [queue]);
 
@@ -873,7 +879,7 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     const attempt = { attemptId: ++importSequence.current, source,
       authority: authorityKey(before.needs), rootKey: before.rootKey, importReceipt: null, phase: 'preparing' };
     const reason = locks.current.has('capture') ? IMPORT_MESSAGES.capture_unreconciled
-      : locks.current.has('lifecycle') ? IMPORT_MESSAGES.lifecycle_unreconciled
+      : locks.current.has('lifecycle') || locks.current.has('pack-app') ? IMPORT_MESSAGES.lifecycle_unreconciled
       : importActionReason(before);
     update({ importAttempt: reason ? { ...attempt, phase: 'unavailable', message: reason } : attempt });
     if (reason) return attempt;
@@ -1039,41 +1045,67 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
    * is followed by the ordinary canonical read; only that read may show the
    * action applied.
    */
-  const lifecycleAction = useCallback(async ({ action, target, confirmed, note } = {}) => {
-    const outcome = (status, httpStatus, body = null) => ({ status, httpStatus,
+  const finishSession = useCallback(async (lockKey, runFetch, toOutcome) => {
+    const owner = lifetime.current;
+    work.current.epoch += 1;
+    try {
+      let response;
+      try { response = await runFetch(owner.signal); }
+      catch { return toOutcome('uncertain', null); }
+      let body = null;
+      try { body = await response.json(); } catch { /* An unreadable answer is uncertain, below. */ }
+      if (body && LIFECYCLE_STATUSES.has(body.status)) return toOutcome(body.status, response.status, body);
+      if (body && typeof body.error === 'string' && response.status >= 400 && response.status < 500) {
+        return {
+          ...toOutcome('refused', response.status),
+          reason: (lockKey === 'pack-app' && typeof body.message === 'string' && body.message)
+            || MESSAGES[body.error] || LIFECYCLE_REASONS.refused,
+          code: body.error,
+        };
+      }
+      if (body && typeof body.error === 'string' && response.status === 503) {
+        return { ...toOutcome('unavailable', response.status), code: body.error };
+      }
+      return toOutcome('uncertain', response.status);
+    } finally {
+      locks.current.delete(lockKey);
+      queue(true);
+    }
+  }, [queue]);
+
+  const lifecycleAction = useCallback(({ action, target, confirmed, note } = {}) => {
+    const toOutcome = (status, httpStatus, body = null) => ({ status, httpStatus,
       receiptId: typeof body?.receiptId === 'string' ? body.receiptId : null,
       action: body?.action ?? action ?? null, target: body?.target ?? target ?? null,
       promptSummary: typeof body?.promptSummary === 'string' ? body.promptSummary : null, applied: false,
       reason: LIFECYCLE_REASONS[status], code: typeof body?.reason === 'string' ? body.reason : null });
-    const owner = lifetime.current;
-    if (!owner || owner.signal.aborted) return outcome('unavailable', null);
-    if (locks.current.has('lifecycle')) return outcome('busy', null);
+    if (!lifetime.current || lifetime.current.signal.aborted) return Promise.resolve(toOutcome('unavailable', null));
+    if (locks.current.has('lifecycle')) return Promise.resolve(toOutcome('busy', null));
     locks.current.add('lifecycle'); // Synchronous guard before fetch or React's next render.
-    work.current.epoch += 1;
-    try {
-      let response;
-      try {
-        response = await fetch('/api/actions/lifecycle', {
-          method: 'POST', cache: 'no-store', signal: owner.signal, headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action, target, ...(confirmed === undefined ? {} : { confirmed }),
-            ...(note === undefined ? {} : { note }) }),
-        });
-      } catch { return outcome('uncertain', null); }
-      let body = null;
-      try { body = await response.json(); } catch { /* An unreadable answer is uncertain, below. */ }
-      if (body && LIFECYCLE_STATUSES.has(body.status)) return outcome(body.status, response.status, body);
-      if (body && typeof body.error === 'string' && response.status >= 400 && response.status < 500) {
-        return { ...outcome('refused', response.status), reason: MESSAGES[body.error] || LIFECYCLE_REASONS.refused, code: body.error };
-      }
-      if (body && typeof body.error === 'string' && response.status === 503) {
-        return { ...outcome('unavailable', response.status), code: body.error };
-      }
-      return outcome('uncertain', response.status);
-    } finally {
-      locks.current.delete('lifecycle');
-      queue(true);
-    }
-  }, [queue]);
+    return finishSession('lifecycle', signal => fetch('/api/actions/lifecycle', {
+      method: 'POST', cache: 'no-store', signal, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, target, ...(confirmed === undefined ? {} : { confirmed }),
+        ...(note === undefined ? {} : { note }) }),
+    }), toOutcome);
+  }, [finishSession]);
+
+  const invokePackApp = useCallback((payload = {}) => {
+    const toOutcome = (status, httpStatus, body = null) => ({ status, httpStatus,
+      receiptId: typeof body?.receiptId === 'string' ? body.receiptId : null,
+      pack: body?.pack ?? payload.pack ?? null, appId: body?.appId ?? payload.appId ?? null,
+      appRevision: body?.appRevision ?? payload.appRevision ?? null,
+      routes: Array.isArray(body?.routes) ? body.routes : [],
+      mode: body?.mode ?? payload.mode ?? null,
+      promptSummary: typeof body?.promptSummary === 'string' ? body.promptSummary : null, applied: false,
+      reason: LIFECYCLE_REASONS[status], code: typeof body?.reason === 'string' ? body.reason : null });
+    if (!lifetime.current || lifetime.current.signal.aborted) return Promise.resolve(toOutcome('unavailable', null));
+    if (locks.current.has('pack-app')) return Promise.resolve(toOutcome('busy', null));
+    locks.current.add('pack-app');
+    return finishSession('pack-app', signal => fetch('/api/pack-apps/invoke', {
+      method: 'POST', cache: 'no-store', signal, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }), toOutcome);
+  }, [finishSession]);
 
   return { ...data, packsLoading: data.packsLoading || data.discovering,
     refresh: () => {
@@ -1087,5 +1119,5 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     // Reload packs is the existing full workspace refresh plus the one explicit catalog discovery.
     reloadPacks: () => { if (!packsWanted.current) return Promise.resolve(null); queue(true, false); return discover(); }, addSource, removeSource,
     rereadUpdates, updateAction, githubAction, respond, capture, packAction, requestImport, openReview, readHistory, readAbout,
-    readCatalog, lifecycleAction };
+    readCatalog, lifecycleAction, invokePackApp };
 }

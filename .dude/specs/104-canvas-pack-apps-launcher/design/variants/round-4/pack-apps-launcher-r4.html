@@ -1,0 +1,3530 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Canvas Pack Apps Launcher — Feature 104 Canonical Mockup</title>
+<link rel="icon" href="data:,">
+<!--
+  FEATURE 104: PACK APPS LAUNCHER UI — CANONICAL STANDALONE OFFLINE MOCKUP
+  Visual baseline: Canvas flat 1px Clearline three-pane workspace (089) + 103 single-pack mini-app contract.
+  Standalone offline HTML5: zero external network, CDN, font, image, or script requests.
+
+  URL query or hash params (hash overrides query):
+    ?scenario=installed|empty|partial|prose-ready|prose-diff|prose-guard|packs-optional-app
+    &guard=none|both|pending|uncertain|refreshed|removed
+    &theme=clearline|dude|strata|github-app|github-app-deficient
+    &mode=light|dark &density=comfortable|compact
+    &strip=open|closed &departures=open &fast=1
+-->
+<style>
+/* =====================================================================
+   0. Page and mock-only preview bar (outside .app)
+   ===================================================================== */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex; flex-direction: column; overflow: hidden;
+  background: #e6e6e3; color: #201f1e;
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+body[data-mode="dark"] { background: #1d1f1f; color: #e2e2e0; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled, [aria-disabled="true"] { cursor: default; }
+[hidden] { display: none !important; }
+.vh {
+  position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+
+.mockstrip {
+  flex: none; position: relative; z-index: 60;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
+  padding: 5px 10px; border-bottom: 1px dashed #6f6f6b;
+  background: #f2f2ef; color: #201f1e;
+  font: 12px/1.35 system-ui, -apple-system, sans-serif;
+  min-width: 0; max-width: 100%; max-height: 70vh; overflow-y: auto; overflow-x: hidden;
+}
+body[data-mode="dark"] .mockstrip { background: #262828; color: #e6e6e4; border-bottom-color: #9a9a9a; }
+.mockstrip .mk-title { font-weight: 700; white-space: nowrap; }
+.mockstrip label {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px;
+  min-height: 24px; max-width: 100%; min-width: 0;
+}
+.mockstrip select, .mockstrip .mk {
+  min-height: 24px; min-width: 24px; padding: 2px 7px;
+  border: 1px solid #666662; border-radius: 4px;
+  background: #ffffff; color: #201f1e; font-size: 12px;
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0;
+}
+.mockstrip .mk:disabled, .mockstrip select:disabled {
+  border-style: dashed; background: transparent; color: #5f5f5b;
+}
+.mockstrip .mk .ic { width: 14px; height: 14px; flex: none; }
+.mockstrip .mk[aria-pressed="true"] { background: #fff4ce; border-color: #7a5800; color: #3d2c00; font-weight: 600; }
+body[data-mode="dark"] .mockstrip select,
+body[data-mode="dark"] .mockstrip .mk { background: #2f3131; color: #f0f0ee; border-color: #9e9e9a; }
+body[data-mode="dark"] .mockstrip .mk:disabled,
+body[data-mode="dark"] .mockstrip select:disabled { background: transparent; color: #b5b5b1; }
+body[data-mode="dark"] .mockstrip .mk[aria-pressed="true"] { background: #45391a; color: #ffe7a8; border-color: #ffb900; }
+.mockstrip .mk-note {
+  display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px;
+  border: 1px dashed #7a5800; border-radius: 4px; background: #fff4ce; color: #3d2c00;
+  font-weight: 600; max-width: 100%; overflow-wrap: anywhere;
+}
+body[data-mode="dark"] .mockstrip .mk-note { background: #45391a; color: #ffe7a8; border-color: #ffb900; }
+.mockstrip .mk-more { display: contents; }
+.mockstrip.closed .mk-more { display: none; }
+.mockstrip :focus-visible { outline: 2px solid #005a9e; outline-offset: 1px; }
+body[data-mode="dark"] .mockstrip :focus-visible { outline-color: #75b6e7; }
+
+.mk-dev { flex: 0 1 auto; max-width: 100%; min-width: 0; }
+.mk-dev[open] { flex: 1 0 100%; }
+.mk-dev > summary {
+  display: inline-flex; align-items: center; gap: 4px;
+  min-height: 24px; min-width: 24px; padding: 2px 7px;
+  border: 1px solid #666662; border-radius: 4px;
+  background: #ffffff; color: #201f1e; cursor: pointer; font-weight: 600;
+  list-style: none; max-width: 100%; overflow-wrap: anywhere;
+}
+body[data-mode="dark"] .mk-dev > summary { background: #2f3131; color: #f0f0ee; border-color: #9e9e9a; }
+.mk-dev > summary::-webkit-details-marker { display: none; }
+.mk-dev > summary .ic { width: 14px; height: 14px; flex: none; transition: transform 120ms; }
+.mk-dev[open] > summary .ic { transform: rotate(90deg); }
+.mk-dev-body {
+  margin-top: 6px; padding: 8px 10px; border: 1px dashed #666662; border-radius: 4px;
+  background: #ffffff; color: #201f1e; display: grid; gap: 6px;
+  width: 100%; max-width: min(100%, 920px); max-height: min(46vh, 360px);
+  overflow-y: auto; overflow-x: hidden; min-width: 0; overflow-wrap: anywhere;
+}
+body[data-mode="dark"] .mk-dev-body { background: #1f2121; color: #ebebea; border-color: #9e9e9a; }
+.mk-dev-body h4 { margin: 2px 0 0; font-size: 12px; font-weight: 700; color: inherit; }
+.mk-dev-body ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; min-width: 0; }
+.mk-dev-body li { min-width: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 420px) {
+  .mockstrip { padding: 4px 6px; gap: 4px 6px; }
+  .mockstrip select, .mockstrip .mk, .mk-dev > summary { white-space: normal; text-align: left; }
+  .mockstrip label { flex: 1 1 130px; }
+  .mockstrip select { width: 100%; }
+  .mockstrip.closed .mk-note { display: none; }
+}
+
+.stage {
+  position: relative; flex: 1; min-height: 0; min-width: 0;
+  display: flex; align-items: stretch; overflow: hidden;
+}
+
+/* =====================================================================
+   1. Canvas type, density, focus (exact shipped --d-* hairline tokens)
+   ===================================================================== */
+.app {
+  --t-md: var(--fs);
+  --t-sm: max(12px, calc(var(--fs) - 1px));
+  --t-xs: max(12px, calc(var(--fs) - 2px));
+  --t-h1: calc(var(--fs) + 6px);
+  --t-h2: calc(var(--fs) + 3px);
+  --t-h3: var(--fs);
+  --ctl: 32px; --row: 36px; --hdr: 46px; --pad: 20px; --gap: 12px;
+  position: relative; flex: 1; display: flex; flex-direction: column;
+  min-width: 0; min-height: 0; overflow: hidden;
+  background: var(--d-bg-surface); color: var(--d-fg-default);
+  font-family: var(--d-font-ui); font-size: var(--fs); line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  container: canvas / inline-size;
+}
+.app[data-mode="light"], .tip[data-mode="light"] { color-scheme: light; }
+.app[data-mode="dark"], .tip[data-mode="dark"] { color-scheme: dark; }
+.app[data-density="compact"] { --ctl: 28px; --row: 30px; --hdr: 42px; --pad: 14px; --gap: 8px; }
+.app button { color: inherit; }
+.mono, code, kbd { font-family: var(--d-font-mono); }
+code { font-size: 0.92em; overflow-wrap: anywhere; }
+.muted { color: var(--d-fg-muted); }
+.subtle { color: var(--d-fg-subtle); }
+.app :focus { outline: none; }
+.app :focus-visible { outline: 2px solid var(--d-focus-ring); outline-offset: 2px; }
+.app [tabindex="-1"]:is(h1, h2, h3, p, section):focus-visible { outline: none; }
+.app .note[tabindex="-1"]:focus,
+.app .note[tabindex="-1"]:focus-visible { outline: 2px solid var(--d-focus-ring); outline-offset: 2px; }
+.app a, .app .link {
+  color: var(--d-fg-link); text-decoration: underline;
+  text-underline-offset: 2px; text-decoration-thickness: 1px;
+}
+.app .link { display: inline; padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.app .link.tl { display: inline-flex; align-items: center; min-height: 24px; min-width: 24px; }
+.app .link:hover { text-decoration-thickness: 2px; }
+svg.ic {
+  width: 16px; height: 16px; flex: none; fill: none;
+  stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round;
+}
+svg.ic .f { fill: currentColor; stroke: none; }
+h1, h2, h3, h4, p, ul, ol, dl, dd, figure, pre, blockquote { margin: 0; }
+ul.plain, ol.plain { list-style: none; padding: 0; }
+
+/* =====================================================================
+   2. Chrome: top bar, three-pane flat hairline shell, modal drawers, status bar
+   ===================================================================== */
+.skip {
+  position: absolute; left: 8px; top: -80px; z-index: 90;
+  padding: 6px 10px; border: 1px solid var(--d-border-control);
+  border-radius: var(--d-r-ctl); background: var(--d-bg-raised); color: var(--d-fg-default);
+}
+.skip:focus { top: 8px; }
+.topbar {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
+  min-height: var(--hdr); padding: 6px 10px;
+  border-bottom: 1px solid var(--d-divider); background: var(--d-bg-surface); min-width: 0;
+}
+.tb-left { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; flex: 1 1 110px; min-width: 0; }
+.tb-title { margin: 0; font-size: var(--t-h2); font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.tb-right {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
+  gap: 4px; margin-left: auto; min-width: 0; max-width: 100%;
+}
+.inchip {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: var(--ctl); min-width: 24px; padding: 0 10px;
+  border: var(--d-bw) solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-raised); font-size: var(--t-sm); white-space: nowrap; max-width: 100%;
+}
+.inchip:hover { background: var(--d-bg-hover-solid); }
+.inchip .cnt { font-weight: 600; }
+.inchip .blk { color: var(--d-attention-fg); }
+.inchip[aria-current="page"] { background: var(--d-bg-selected); border-color: var(--d-border-control); }
+.shell { position: relative; flex: 1; min-height: 0; min-width: 0; display: grid; grid-template-rows: minmax(0, 1fr); }
+.pane { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.pane.nav { background: var(--d-bg-nav); }
+.pane.center { background: var(--d-bg-surface); container: center / inline-size; }
+.pane.right { background: var(--d-bg-surface); container: right / inline-size; }
+.sep {
+  position: relative; z-index: 5; width: 24px; margin-inline: -11.5px;
+  min-height: 0; background: transparent; cursor: col-resize; touch-action: none;
+}
+.sep::after {
+  content: ""; position: absolute; inset-block: 0; left: 50%;
+  width: 1px; background: var(--d-border-default); pointer-events: none;
+}
+.sep:hover::after, .sep.dragging::after { background: var(--d-focus-ring); }
+.app .sep:focus-visible { outline: 2px solid var(--d-focus-ring); outline-offset: -2px; background: transparent; }
+.app .sep:focus-visible::after { background: var(--d-focus-ring); }
+.pane.drawer {
+  position: absolute; top: 0; bottom: 0; left: 0; z-index: 50;
+  width: var(--drawer-w); max-width: calc(100% - 12px);
+  border-right: 1px solid var(--d-border-control);
+}
+.pane.drawer.drawer-r {
+  left: auto; right: 0; border-right: 0; border-left: 1px solid var(--d-border-control);
+}
+.pane.right > .rbody { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.drawer-layer { position: absolute; inset: 0; z-index: 40; }
+.backdrop { position: absolute; inset: 0; z-index: 40; background: var(--d-scrim); }
+.scroll { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden; }
+.statusbar {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px;
+  min-height: 28px; padding: 3px 12px;
+  border-top: 1px solid var(--d-divider); background: var(--d-bg-nav);
+  color: var(--d-fg-muted); font-size: var(--t-xs); min-width: 0;
+}
+.statusbar .sb { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.statusbar .sb b { color: var(--d-fg-default); font-weight: 600; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--d-fg-muted); flex: none; }
+.dot.ok { background: var(--d-accent-emphasis); }
+.dot.warn { background: var(--d-attention-fg); }
+
+/* =====================================================================
+   3. Controls (WCAG 2.2 AA >= 3:1 control borders, >= 24x24px hit targets)
+   ===================================================================== */
+.ib {
+  display: inline-flex; flex: none; align-items: center; justify-content: center;
+  min-width: var(--ctl); min-height: var(--ctl); height: var(--ctl); padding: 0;
+  border: 0; border-radius: var(--d-r-ctl); background: transparent; color: var(--d-fg-muted);
+}
+.ib:hover:not(:disabled), .ib[aria-expanded="true"] { background: var(--d-bg-hover); color: var(--d-fg-default); }
+.ib.lab { gap: 6px; padding: 0 8px; color: var(--d-fg-default); font-size: var(--t-sm); white-space: nowrap; }
+.ib.lab .ic { color: var(--d-fg-muted); }
+.ib.sm { min-width: 26px; min-height: 26px; height: 26px; }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: var(--ctl); min-width: 24px; padding: 4px 12px;
+  border: var(--d-bw) solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-raised); color: var(--d-fg-default);
+  font-size: var(--t-sm); font-weight: var(--d-w-med); line-height: 1.3;
+  white-space: nowrap; text-align: center; max-width: 100%;
+}
+.btn:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--d-bg-hover-solid); }
+.btn:active:not(:disabled):not([aria-disabled="true"]) { background: var(--d-bg-pressed); }
+.btn[aria-expanded="true"] { background: var(--d-bg-selected); border-color: var(--d-fg-default); }
+.btn.primary {
+  border-color: var(--d-accent-emphasis); background: var(--d-accent-emphasis);
+  color: var(--d-fg-onAccent); font-weight: 600;
+}
+.btn.primary:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--d-accent-emphasis-hover); border-color: var(--d-accent-emphasis-hover);
+}
+.btn.quiet { border-color: transparent; background: transparent; }
+.btn.quiet:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--d-bg-hover); }
+.btn.quiet[aria-expanded="true"] { background: var(--d-bg-selected); border-color: var(--d-border-control); }
+.btn.full { width: 100%; }
+.btn:disabled, .btn[aria-disabled="true"] {
+  border-style: dashed; border-color: var(--d-border-control);
+  background: transparent; color: var(--d-fg-muted); font-weight: var(--d-w-med);
+}
+
+.input {
+  width: 100%; min-width: 0; max-width: 100%; min-height: var(--ctl);
+  padding: 4px 10px; border: var(--d-bw) solid var(--d-border-control);
+  border-radius: var(--d-r-ctl); background: var(--d-bg-raised);
+  color: var(--d-fg-default); font-size: var(--t-sm); line-height: 1.45;
+}
+textarea.input { resize: vertical; min-height: 60px; padding: 6px 10px; font-size: var(--t-sm); }
+textarea.input.compact-note { min-height: 36px; }
+.input::placeholder { color: var(--d-fg-muted); opacity: 1; }
+.input:disabled { border-style: dashed; background: var(--d-bg-sunken); color: var(--d-fg-muted); }
+
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; min-width: 0; }
+.field-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px; min-width: 0; }
+.lab { font-size: var(--t-sm); font-weight: 600; color: var(--d-fg-default); overflow-wrap: anywhere; }
+.hint { font-size: var(--t-sm); color: var(--d-fg-muted); overflow-wrap: anywhere; }
+.hint-xs { font-size: var(--t-xs); color: var(--d-fg-muted); overflow-wrap: anywhere; }
+.why-dis { font-size: var(--t-xs); color: var(--d-fg-muted); overflow-wrap: anywhere; }
+
+/* Segmented category filter chips (>= 3:1 outer border, >= 24x24px chips, non-color selected cue) */
+.seg {
+  display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px;
+  border: var(--d-bw) solid var(--d-border-control); border-radius: var(--d-r-menu);
+  background: var(--d-bg-raised); max-width: 100%; min-width: 0;
+}
+.seg button {
+  display: inline-flex; align-items: center; gap: 5px;
+  min-height: max(24px, calc(var(--ctl) - 4px)); min-width: 24px;
+  padding: 2px 10px; border: 1px solid transparent; border-radius: var(--d-r-ctl);
+  background: transparent; color: var(--d-fg-muted); font-size: var(--t-sm);
+  white-space: nowrap; max-width: 100%;
+}
+.seg button:hover { background: var(--d-bg-hover); color: var(--d-fg-default); }
+.seg button[aria-pressed="true"] {
+  background: var(--d-bg-selected); border-color: var(--d-border-control);
+  color: var(--d-fg-default); font-weight: 600;
+}
+
+/* Accessible custom-rendered native radio cards (>= 24x24px hit target, >= 3:1 control borders) */
+.radios { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; min-width: 0; }
+.opt {
+  display: flex; align-items: flex-start; gap: 8px;
+  min-height: 36px; padding: 8px 10px;
+  border: var(--d-bw) solid var(--d-border-control); border-radius: var(--d-r-menu);
+  background: var(--d-bg-raised); cursor: pointer; min-width: 0;
+}
+.app[data-density="compact"] .opt { padding: 6px 8px; min-height: 30px; }
+.opt:hover:not(:has(input:disabled)) { background: var(--d-bg-hover-solid); }
+.opt:has(input:checked) {
+  border: 2px solid var(--d-accent-emphasis);
+  padding: 7px 9px;
+  background: var(--d-bg-selected);
+}
+.app[data-density="compact"] .opt:has(input:checked) { padding: 5px 7px; }
+.opt:has(input:disabled) { border-style: dashed; color: var(--d-fg-muted); cursor: default; }
+.opt-body { min-width: 0; flex: 1; padding-top: 2px; overflow-wrap: anywhere; }
+.opt-title { display: block; font-size: var(--t-sm); font-weight: 600; color: var(--d-fg-default); line-height: 1.3; }
+.opt .od { display: block; color: var(--d-fg-muted); font-size: var(--t-xs); margin-top: 3px; line-height: 1.35; }
+
+.radio-hit {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; flex: none;
+}
+.radio-native {
+  position: absolute; inset: 0; width: 24px; height: 24px; margin: 0;
+  opacity: 0; cursor: pointer;
+}
+.radio-ctl {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; border-radius: 50%;
+  border: 1.5px solid var(--d-border-control); background: var(--d-bg-raised);
+  pointer-events: none;
+}
+.radio-dot { width: 8px; height: 8px; border-radius: 50%; background: transparent; }
+.radio-native:checked + .radio-ctl { border-color: var(--d-accent-emphasis); }
+.radio-native:checked + .radio-ctl .radio-dot { background: var(--d-accent-emphasis); }
+.radio-native:focus-visible + .radio-ctl { outline: 2px solid var(--d-focus-ring); outline-offset: 2px; }
+
+.pill {
+  display: inline-flex; align-items: center; flex: none; gap: 4px;
+  padding: 1px 8px; min-height: 20px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-pill-r);
+  background: var(--d-bg-sunken); color: var(--d-fg-default);
+  font-size: var(--t-xs); font-weight: 500; line-height: 1.35; white-space: nowrap;
+}
+.tag {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 0 6px; border: 1px dashed var(--d-border-control);
+  border-radius: var(--d-r-sm); color: var(--d-fg-muted);
+  font-size: var(--t-xs); white-space: nowrap;
+}
+.menu {
+  position: absolute; z-index: 70; min-width: 220px; max-width: calc(100% - 16px);
+  padding: 2px; border: var(--d-bw) solid var(--d-border-control);
+  border-radius: var(--d-r-menu); background: var(--d-bg-raised);
+}
+.tip {
+  position: fixed; z-index: 120; max-width: 300px; padding: 4px 8px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-raised); color: var(--d-fg-default);
+  font: 12px/1.35 var(--d-font-ui); pointer-events: none;
+}
+
+/* =====================================================================
+   4. Navigator rail (Work, collapsible Apps + All apps action, Team & knowledge, Settings)
+   ===================================================================== */
+.nav-head { flex: none; display: flex; align-items: center; gap: 4px; height: var(--hdr); padding: 0 12px; }
+.ws-name { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.nav-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 12px 12px; }
+.nav-group { margin-bottom: 14px; }
+.nav-group__header { display: flex; align-items: center; min-height: 30px; padding: 0 2px 0 0; gap: 4px; }
+.app[data-density="compact"] .nav-group__header { min-height: 26px; }
+.app .nav-group__toggle {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 26px; min-width: 24px;
+  padding: 2px 8px; border: 0; border-radius: var(--d-r-ctl);
+  background: transparent; color: var(--d-fg-muted);
+  font-size: var(--t-xs); font-weight: 600; text-align: left;
+}
+.app[data-density="compact"] .nav-group__toggle { min-height: 24px; }
+.app .nav-group__toggle:hover { background: var(--d-bg-hover); color: var(--d-fg-default); }
+.nav-group__chevron { width: 14px; height: 14px; flex: none; transition: transform 120ms ease; }
+.nav-group__toggle[aria-expanded="false"] .nav-group__chevron { transform: rotate(-90deg); }
+.nav-group__actions { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; }
+.app .nav-group__act {
+  color: var(--d-fg-muted); border: 1px solid transparent;
+}
+.app .nav-group__act:hover { color: var(--d-fg-default); background: var(--d-bg-hover); }
+.app .nav-group__act[aria-current="page"] {
+  color: var(--d-fg-default); background: var(--d-bg-selected); border-color: var(--d-border-control);
+}
+.nav-group__body { display: grid; gap: 1px; }
+.nav-row {
+  display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0;
+  min-height: var(--row); padding: 4px 10px; border: 0;
+  border-radius: var(--d-r-ctl); background: transparent; color: var(--d-fg-default);
+  font-size: var(--t-md); text-align: left;
+}
+.nav-row--app { gap: 8px; padding: 4px 8px 4px 10px; font-size: var(--t-sm); }
+.nav-row:hover { background: var(--d-bg-hover); }
+.nav-row[aria-current="page"] {
+  background: var(--d-bg-selected); font-weight: 600;
+}
+.nav-row .ic { color: var(--d-fg-muted); }
+.nav-row[aria-current="page"] .ic { color: var(--d-fg-default); }
+.nav-row .nl { flex: 1; min-width: 0; overflow-wrap: break-word; }
+.nav-row .nc { color: var(--d-fg-muted); font-size: var(--t-xs); font-weight: 400; white-space: nowrap; flex: none; }
+.nav-foot { flex: none; padding: 6px 12px; border-top: 1px solid var(--d-border-muted); }
+
+/* =====================================================================
+   5. Center content, right pane, notices, kv, lists
+   ===================================================================== */
+.cv { padding: 14px var(--pad) 40px; min-width: 0; }
+.sub {
+  color: var(--d-fg-muted); font-size: var(--t-sm);
+  display: flex; flex-wrap: wrap; gap: 2px 6px; align-items: center; min-width: 0;
+}
+.sub .sep-dot { color: var(--d-fg-muted); user-select: none; }
+.prose { font-size: var(--t-md); color: var(--d-fg-default); max-width: 72ch; line-height: 1.5; overflow-wrap: anywhere; }
+
+.note {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px;
+  align-items: start; padding: 9px 12px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-sunken); color: var(--d-fg-default);
+  font-size: var(--t-sm); max-width: 82ch; min-width: 0; overflow-wrap: anywhere;
+}
+.note > .ic { margin-top: 2px; flex: none; }
+.note-body { display: grid; gap: 4px; min-width: 0; }
+.note-title { font-weight: 600; color: var(--d-fg-default); }
+.note.info { background: var(--d-info-subtle); border-color: var(--d-info-fg); }
+.note.info > .ic { color: var(--d-info-fg); }
+.note.ok { background: var(--d-success-subtle); border-color: var(--d-success-fg); }
+.note.ok > .ic { color: var(--d-success-fg); }
+.note.warn { background: var(--d-attention-subtle); border-color: var(--d-attention-fg); }
+.note.warn > .ic { color: var(--d-attention-fg); }
+.note.err { background: var(--d-danger-subtle); border-color: var(--d-danger-fg); }
+.note.err > .ic { color: var(--d-danger-fg); }
+
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+.kv {
+  display: grid; grid-template-columns: minmax(92px, max-content) minmax(0, 1fr);
+  gap: 5px 14px; font-size: var(--t-sm); min-width: 0;
+}
+.kv dt { color: var(--d-fg-muted); overflow-wrap: anywhere; }
+.kv dd { min-width: 0; overflow-wrap: anywhere; }
+@container center (max-width: 460px) {
+  .kv { grid-template-columns: minmax(0, 1fr); gap: 1px; }
+  .kv dd { margin-bottom: 6px; }
+}
+.ctl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 12px; min-width: 0; }
+.ctl-row .search { flex: 1 1 180px; min-width: 0; max-width: 340px; }
+
+.empty { padding: 18px 0; color: var(--d-fg-muted); overflow-wrap: anywhere; }
+.lrow {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px;
+  align-items: center; width: 100%; min-height: var(--row); padding: 6px 8px;
+  border: 0; border-bottom: 1px solid var(--d-border-muted);
+  background: transparent; text-align: left; font-size: var(--t-sm);
+}
+.lrow:hover { background: var(--d-bg-hover); }
+.lrow .lt { min-width: 0; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.lrow .lm { color: var(--d-fg-muted); font-size: var(--t-xs); white-space: nowrap; }
+mark {
+  background: var(--d-accent-subtle); color: var(--d-fg-default);
+  text-decoration: underline 2px var(--d-accent-fg); text-underline-offset: 3px;
+}
+
+.rhead {
+  flex: none; display: flex; align-items: center; gap: 6px;
+  min-height: var(--hdr); padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--d-border-muted);
+}
+.rhead h2 { flex: 1; min-width: 0; font-size: var(--t-md); font-weight: 600; overflow-wrap: anywhere; }
+.rbody { padding: 14px 14px 30px; display: grid; gap: 16px; align-content: start; min-width: 0; }
+.rsec { min-width: 0; display: grid; gap: 6px; }
+.rsec h3 { font-size: var(--t-sm); font-weight: 600; }
+.rsec .kv { grid-template-columns: minmax(0, 1fr); gap: 1px; }
+.rsec .kv dt { font-size: var(--t-xs); }
+.rsec .kv dd { margin-bottom: 8px; }
+
+/* =====================================================================
+   6. Feature 104: Apps Launcher Grid, Empty State, Host, Prose Polisher
+   ===================================================================== */
+.apps-wrap { display: grid; gap: 12px; min-width: 0; }
+.apps-intro { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+
+.app-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+.app-tile {
+  display: grid; justify-items: center; align-content: start; gap: 7px;
+  min-height: 114px; min-width: 0; padding: 14px 10px 12px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-menu);
+  background: var(--d-bg-raised); color: var(--d-fg-default); text-align: center;
+}
+.app-tile:hover { background: var(--d-bg-hover-solid); }
+.app-tile[aria-selected="true"] {
+  background: var(--d-bg-selected);
+  border: 2px solid var(--d-accent-emphasis);
+  padding: 13px 9px 11px;
+}
+.app-ico {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 48px; height: 48px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-menu);
+  background: var(--d-bg-sunken); color: var(--d-fg-default); flex: none;
+}
+.app-ico .ic { width: 22px; height: 22px; }
+.app-ico.sm { width: 36px; height: 36px; }
+.app-ico.sm .ic { width: 18px; height: 18px; }
+.app-tile[aria-selected="true"] .app-ico {
+  border-color: var(--d-accent-emphasis);
+  background: var(--d-bg-raised);
+}
+.app-name { font-size: var(--t-sm); font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.app-pack { font-size: var(--t-xs); color: var(--d-fg-muted); overflow-wrap: anywhere; }
+.app-sel-cue {
+  display: inline-flex; align-items: center; gap: 3px;
+  font-size: 11px; font-weight: 600; color: var(--d-accent-fg);
+}
+.app-r-hero { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
+.app-r-hero > div { min-width: 0; display: grid; gap: 4px; }
+
+.apps-empty {
+  display: grid; gap: 12px; justify-items: start;
+  max-width: 56ch; padding: 20px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-menu);
+  background: var(--d-bg-sunken); min-width: 0;
+}
+.apps-empty h2 { font-size: var(--t-h2); font-weight: 600; }
+
+/* Open app host + embedded workspace */
+.app-workspace { display: grid; gap: 11px; max-width: 860px; min-width: 0; }
+.app[data-density="compact"] .app-workspace { gap: 9px; }
+.app-open-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px;
+  padding-bottom: 9px; border-bottom: 1px solid var(--d-border-muted); min-width: 0;
+}
+.app-open-head .grow { flex: 1 1 180px; min-width: 0; }
+.app-open-head h2 { font-size: var(--t-h2); font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+
+.app-host-frame {
+  display: grid; gap: 11px; min-width: 0;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-menu);
+  background: var(--d-bg-surface);
+}
+.app[data-density="compact"] .app-host-frame { gap: 9px; padding: 10px 12px 12px; }
+.app-host-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px;
+  padding-bottom: 7px; border-bottom: 1px solid var(--d-border-muted);
+  font-size: var(--t-xs); color: var(--d-fg-muted); min-width: 0;
+}
+.app-host-bar .hb-item { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
+.app-host-bar .ic { width: 14px; height: 14px; }
+
+/* Plain-text file dropzone (zero .docx claim) */
+.dropzone {
+  display: grid; gap: 7px; padding: 9px 11px;
+  border: 1px dashed var(--d-border-control); border-radius: var(--d-r-menu);
+  background: var(--d-bg-sunken); min-width: 0;
+}
+.dropzone.over { border-style: solid; border-color: var(--d-accent-emphasis); background: var(--d-bg-selected); }
+.dz-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; }
+.dz-main > .ic { color: var(--d-fg-muted); width: 18px; height: 18px; }
+.dz-copy { flex: 1 1 180px; min-width: 0; display: grid; gap: 2px; font-size: var(--t-sm); }
+.dz-quick {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  padding-top: 8px; border-top: 1px solid var(--d-border-muted); min-width: 0;
+}
+.dz-quick-lab { font-size: var(--t-xs); color: var(--d-fg-muted); font-weight: 600; margin-right: 2px; }
+.dz-sample {
+  min-height: 26px; padding: 2px 9px; font-size: var(--t-xs);
+  border: 1px solid var(--d-border-control); background: var(--d-bg-raised);
+}
+
+.att-list { display: grid; gap: 6px; min-width: 0; }
+.att-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
+  padding: 6px 10px; border: 1px solid var(--d-border-control);
+  border-radius: var(--d-r-ctl); background: var(--d-bg-raised); min-width: 0;
+}
+.att-name { font-size: var(--t-sm); font-weight: 600; flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+.att-meta { font-size: var(--t-xs); color: var(--d-fg-muted); white-space: nowrap; }
+.att-rm { min-height: 26px; padding: 2px 8px; font-size: var(--t-xs); }
+
+.draft-preview {
+  padding: 8px 11px; border: 1px solid var(--d-border-default); border-left: 3px solid var(--d-border-control);
+  border-radius: var(--d-r-ctl); background: var(--d-bg-sunken);
+  font-size: var(--t-xs); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 112px; overflow-y: auto; min-width: 0;
+}
+
+/* Output workspace & Before/After line diff */
+.prose-res {
+  display: grid; gap: 12px; padding-top: 12px;
+  border-top: 1px solid var(--d-border-default); min-width: 0;
+}
+.prose-res-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 6px 10px; min-width: 0;
+}
+.prose-diff {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px; min-width: 0;
+}
+@container center (max-width: 680px) {
+  .prose-diff { grid-template-columns: minmax(0, 1fr); }
+}
+.prose-col {
+  display: grid; gap: 6px; align-content: start; padding: 10px 12px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-menu);
+  background: var(--d-bg-sunken); min-width: 0;
+}
+.prose-col.after { background: var(--d-bg-raised); }
+.prose-col-h {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px;
+  padding-bottom: 6px; border-bottom: 1px solid var(--d-border-muted);
+}
+.diff-lines { display: grid; gap: 4px; min-width: 0; }
+.diff-line {
+  display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 6px; align-items: start;
+  padding: 4px 6px; border-radius: var(--d-r-sm); border: 1px solid transparent;
+  font-size: var(--t-sm); line-height: 1.45; min-width: 0;
+}
+.diff-line.del {
+  background: var(--d-danger-subtle); border-color: var(--d-danger-fg);
+}
+.diff-line.add {
+  background: var(--d-success-subtle); border-color: var(--d-success-fg);
+}
+.diff-line.eq {
+  background: transparent;
+}
+.diff-line.gap {
+  border-style: dashed; border-color: var(--d-border-muted); color: var(--d-fg-muted);
+}
+.diff-mk {
+  font-family: var(--d-font-mono); font-weight: 700; text-align: center;
+  user-select: none; line-height: 1.45;
+}
+.diff-line.del .diff-mk { color: var(--d-danger-fg); }
+.diff-line.add .diff-mk { color: var(--d-success-fg); }
+.diff-line.eq .diff-mk { color: var(--d-fg-muted); }
+.diff-txt { min-width: 0; overflow-wrap: anywhere; color: var(--d-fg-default); }
+
+.receipt-meta {
+  display: flex; flex-wrap: wrap; gap: 4px 12px;
+  font-size: var(--t-xs); color: var(--d-fg-default); min-width: 0;
+}
+
+/* Inline Packs & companion workspace views (Functional Realism — zero dead controls) */
+.pack-card {
+  display: grid; gap: 8px; padding: 12px 14px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-menu);
+  background: var(--d-bg-raised); min-width: 0;
+}
+.pack-card-h {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px;
+}
+.pack-items { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.tag.tag-excl { border-style: dashed; color: var(--d-fg-muted); }
+
+/* Round 4: PackActionDialog modal & optional mini-app checkbox (flat 1px hairline) */
+.dlg-layer {
+  position: absolute; inset: 0; z-index: 80;
+  display: flex; align-items: center; justify-content: center;
+  padding: 12px;
+}
+.dlg-layer > .backdrop { z-index: 0; }
+.dlg {
+  position: relative; z-index: 1;
+  display: flex; flex-direction: column;
+  width: min(500px, 100%); max-width: 100%; max-height: 100%; min-width: 0;
+  border: var(--d-bw) solid var(--d-border-control);
+  border-radius: var(--d-r-dlg);
+  background: var(--d-bg-surface); color: var(--d-fg-default);
+  overflow: hidden;
+}
+.dlg-head {
+  flex: none; display: flex; align-items: center; gap: 8px;
+  padding: 10px 10px 10px 16px;
+  border-bottom: 1px solid var(--d-border-default);
+  background: var(--d-bg-surface); min-width: 0;
+}
+.dlg-head h2 { flex: 1; min-width: 0; font-size: var(--t-h2); font-weight: 600; overflow-wrap: anywhere; }
+.dlg-body {
+  flex: 1 1 auto; min-height: 0; min-width: 0;
+  overflow-y: auto; overflow-x: hidden;
+  padding: 14px 16px;
+  display: grid; gap: 12px; align-content: start;
+}
+.app .dlg-body:focus-visible { outline-offset: -2px; }
+.dlg-foot {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--d-border-default);
+  background: var(--d-bg-nav); min-width: 0;
+}
+.dlg-meta {
+  display: grid; grid-template-columns: minmax(104px, max-content) minmax(0, 1fr);
+  gap: 5px 14px; font-size: var(--t-sm); min-width: 0;
+}
+.dlg-meta dt { color: var(--d-fg-muted); overflow-wrap: anywhere; }
+.dlg-meta dd { min-width: 0; overflow-wrap: anywhere; }
+.dlg-apps-opt {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 10px 12px;
+  border: var(--d-bw) solid var(--d-border-control);
+  border-radius: var(--d-r-menu);
+  background: var(--d-bg-sunken);
+  cursor: pointer; min-width: 0;
+}
+.app[data-density="compact"] .dlg-apps-opt { padding: 8px 10px; }
+.dlg-apps-opt:hover { background: var(--d-bg-hover-solid); }
+.dlg-apps-opt:has(input:checked) {
+  background: var(--d-bg-selected);
+  border: 2px solid var(--d-accent-emphasis);
+  padding: 9px 11px;
+}
+.app[data-density="compact"] .dlg-apps-opt:has(input:checked) { padding: 7px 9px; }
+.chk-hit {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; flex: none; margin-top: -1px;
+}
+.chk-native {
+  position: absolute; inset: 0; width: 24px; height: 24px; margin: 0;
+  opacity: 0; cursor: pointer;
+}
+.chk-ctl {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px;
+  border: 1.5px solid var(--d-border-control);
+  border-radius: var(--d-r-sm);
+  background: var(--d-bg-raised);
+  color: var(--d-fg-onAccent);
+  pointer-events: none;
+}
+.chk-ctl .ic { width: 13px; height: 13px; stroke-width: 2.2; opacity: 0; }
+.chk-native:checked + .chk-ctl {
+  border-color: var(--d-accent-emphasis);
+  background: var(--d-accent-emphasis);
+}
+.chk-native:checked + .chk-ctl .ic { opacity: 1; }
+.chk-native:focus-visible + .chk-ctl { outline: 2px solid var(--d-focus-ring); outline-offset: 2px; }
+.dlg-apps-copy { display: grid; gap: 3px; min-width: 0; flex: 1; }
+.dlg-apps-lab { font-size: var(--t-sm); font-weight: 600; color: var(--d-fg-default); line-height: 1.35; overflow-wrap: anywhere; }
+.dlg-apps-hint { font-size: var(--t-xs); color: var(--d-fg-muted); line-height: 1.4; overflow-wrap: anywhere; }
+.dlg-sec { display: grid; gap: 6px; min-width: 0; }
+.dlg-h { font-size: var(--t-sm); font-weight: 600; color: var(--d-fg-default); overflow-wrap: anywhere; }
+.dlg-items {
+  list-style: none; margin: 0; padding: 0; min-width: 0;
+  border-top: 1px solid var(--d-border-default);
+}
+.dlg-items > li {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  gap: 4px 10px; padding: 6px 2px;
+  border-bottom: 1px solid var(--d-border-muted);
+  font-size: var(--t-sm); min-width: 0;
+}
+.dlg-item-label { min-width: 0; overflow-wrap: anywhere; }
+.dlg-item-kind { font-weight: 600; color: var(--d-fg-default); }
+.dlg-item-name { font-family: var(--d-font-mono); font-size: 0.92em; overflow-wrap: anywhere; }
+.dlg-files { display: grid; gap: 6px; min-width: 0; }
+.dlg-files > summary {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 26px; min-width: 24px; padding: 2px 4px;
+  font-size: var(--t-sm); font-weight: 600; color: var(--d-fg-default);
+  cursor: pointer; list-style: none; border-radius: var(--d-r-ctl);
+}
+.dlg-files > summary::-webkit-details-marker { display: none; }
+.dlg-files > summary .ic { width: 14px; height: 14px; flex: none; transition: transform 120ms ease; }
+.dlg-files[open] > summary .ic { transform: rotate(90deg); }
+.dlg-file-list {
+  list-style: none; margin: 0; padding: 8px 10px;
+  border: 1px solid var(--d-border-default); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-sunken);
+  display: grid; gap: 4px; font-size: var(--t-xs); min-width: 0;
+}
+.dlg-file-list li { min-width: 0; overflow-wrap: anywhere; }
+.dlg-file-groups { display: grid; gap: 8px; min-width: 0; }
+.dlg-file-group { display: grid; gap: 4px; min-width: 0; }
+.dlg-file-group-h { font-size: var(--t-xs); font-weight: 600; color: var(--d-fg-muted); }
+
+/* =====================================================================
+   7. Narrow viewport & 200% zoom reflow (zero overflow down to 360px)
+   ===================================================================== */
+@container canvas (max-width: 420px) {
+  .dlg-layer { padding: 6px; }
+  .dlg-head { padding: 8px 8px 8px 12px; }
+  .dlg-body { padding: 10px 12px; gap: 10px; }
+  .dlg-foot { padding: 8px 12px; }
+  .dlg-foot .btn { flex: 1 1 100%; white-space: normal; }
+  .dlg-meta { grid-template-columns: minmax(0, 1fr); gap: 1px; }
+  .dlg-meta dd { margin-bottom: 6px; }
+}
+@container canvas (max-width: 380px) {
+  .topbar { padding: 5px 8px; gap: 4px; }
+  .inchip { padding: 0 7px; gap: 4px; }
+  .statusbar { padding: 3px 8px; gap: 2px 8px; }
+}
+@container canvas (max-width: 300px) {
+  .statusbar .sb-read { display: none; }
+}
+@container center (max-width: 420px) {
+  .cv { padding: 10px 10px 28px; }
+  .app-host-frame { padding: 10px 11px 12px; gap: 10px; }
+  .apps-empty { padding: 14px; }
+  .btn, .seg button { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+  .app-grid { grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 8px; }
+  .radios { grid-template-columns: minmax(0, 1fr); }
+  .dropzone { padding: 10px; }
+}
+
+/* =====================================================================
+   8. Forced colors (Windows / macOS High Contrast) & reduced motion
+   ===================================================================== */
+@media (forced-colors: active) {
+  .app :focus-visible { outline: 2px solid Highlight; }
+  .btn, .inchip, .input, .seg, .opt, .note, .pill, .tag,
+  .app-tile, .app-ico, .apps-empty, .app-host-frame, .dropzone, .dz-sample,
+  .att-row, .draft-preview, .prose-col, .diff-line.del, .diff-line.add,
+  .pack-card, .radio-ctl, .dlg, .dlg-head, .dlg-foot, .dlg-apps-opt,
+  .chk-ctl, .dlg-items, .dlg-file-list, .mk-dev > summary, .mk-dev-body {
+    border-color: CanvasText;
+  }
+  .btn.primary:not(:disabled):not([aria-disabled="true"]) {
+    forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight;
+  }
+  .btn:disabled, .btn[aria-disabled="true"] {
+    forced-color-adjust: none; background: Canvas; color: GrayText; border-color: GrayText;
+  }
+  .radio-native:checked + .radio-ctl {
+    forced-color-adjust: none; border-color: Highlight; background: Canvas;
+  }
+  .radio-native:checked + .radio-ctl .radio-dot {
+    forced-color-adjust: none; background: Highlight;
+  }
+  .chk-native:checked + .chk-ctl {
+    forced-color-adjust: none; border-color: Highlight; background: Highlight; color: HighlightText;
+  }
+  .nav-row, .nav-group__toggle, .ib { border-color: transparent; }
+  .app-tile[aria-selected="true"],
+  .seg button[aria-pressed="true"],
+  .opt:has(input:checked),
+  .dlg-apps-opt:has(input:checked),
+  .nav-row[aria-current="page"],
+  .nav-group__act[aria-current="page"] {
+    outline: 2px solid Highlight; outline-offset: -2px;
+  }
+  .sep::after { forced-color-adjust: none; background: CanvasText; }
+  .dot { forced-color-adjust: none; background: CanvasText; }
+  .pane.drawer, .menu, .tip { border: 1px solid CanvasText; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+<defs>
+  <symbol id="i-panel-left" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 2.75v10.5"/></symbol>
+  <symbol id="i-panel-right" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M10 2.75v10.5"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 16 16"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></symbol>
+  <symbol id="i-close" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></symbol>
+  <symbol id="i-chev-down" viewBox="0 0 16 16"><path d="M3.5 6 8 10.5 12.5 6"/></symbol>
+  <symbol id="i-chev-right" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></symbol>
+  <symbol id="i-back" viewBox="0 0 16 16"><path d="M13 8H3.5M7.5 4l-4 4 4 4"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="M10.25 10.25 13.5 13.5"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.45-3.55M13 2.75v3h-3"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2.25 9.25 4 3.25h8l1.75 6v3.5a1 1 0 0 1-1 1h-9.5a1 1 0 0 1-1-1z"/><path d="M2.25 9.25H5.5l.75 1.5h3.5l.75-1.5h3.25"/></symbol>
+  <symbol id="i-workbench" viewBox="0 0 16 16"><path d="M2.5 4.25h11M2.5 8h11M2.5 11.75h7"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 16 16"><rect x="2.25" y="2.25" width="4.75" height="4.75" rx="1"/><rect x="9" y="2.25" width="4.75" height="4.75" rx="1"/><rect x="2.25" y="9" width="4.75" height="4.75" rx="1"/><rect x="9" y="9" width="4.75" height="4.75" rx="1"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 16 16"><path d="M11.4 2.6a1.4 1.4 0 0 1 2 2l-7.2 7.2-3 .8.8-3z"/><path d="M9.8 4.2l2 2"/></symbol>
+  <symbol id="i-tag" viewBox="0 0 16 16"><path d="M2.5 8.2V3.5a1 1 0 0 1 1-1h4.7l5.3 5.3a1 1 0 0 1 0 1.4l-4.3 4.3a1 1 0 0 1-1.4 0z"/><circle class="f" cx="5.75" cy="5.75" r="1"/></symbol>
+  <symbol id="i-book" viewBox="0 0 16 16"><path d="M2.25 3.25h4.25a1.5 1.5 0 0 1 1.5 1.5v8.5a1.25 1.25 0 0 0-1.25-1.25H2.25z"/><path d="M13.75 3.25H9.5a1.5 1.5 0 0 0-1.5 1.5v8.5a1.25 1.25 0 0 1 1.25-1.25h4.5z"/></symbol>
+  <symbol id="i-pack" viewBox="0 0 16 16"><path d="M8 1.8 13.5 4.8v6.4L8 14.2l-5.5-3V4.8z"/><path d="M2.5 4.8 8 7.8l5.5-3M8 7.8v6.4"/></symbol>
+  <symbol id="i-users" viewBox="0 0 16 16"><circle cx="6" cy="5.5" r="2.25"/><path d="M2 13a4 4 0 0 1 8 0"/><circle cx="11.25" cy="6.25" r="1.75"/><path d="M10.5 13a3.25 3.25 0 0 1 3.75-2.7"/></symbol>
+  <symbol id="i-skill" viewBox="0 0 16 16"><path d="M4 2.25h5.5L13 5.75v8H4z"/><path d="M9.5 2.25v3.5H13M6 8.5h4.5M6 11h3"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.25"/><path d="M8 2v1.5M8 12.5V14M2 8h1.5M12.5 8H14M3.75 3.75l1.1 1.1M11.15 11.15l1.1 1.1M12.25 3.75l-1.1 1.1M4.85 11.15l-1.1 1.1"/></symbol>
+  <symbol id="i-play" viewBox="0 0 16 16"><path d="M4.5 3.25 12.5 8l-8 4.75z"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 16 16"><path d="M8 10.5V3M5 5.75 8 2.75l3 3"/><path d="M2.5 11v1.75a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V11"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 16 16"><path d="M10.75 4.75 5.5 10a1.6 1.6 0 1 0 2.25 2.25l5.5-5.5a2.75 2.75 0 0 0-3.9-3.9L3.6 8.6a3.9 3.9 0 0 0 5.5 5.5l4.75-4.75"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8.5" rx="1.25"/><path d="M10.5 5.5V3.25A1.25 1.25 0 0 0 9.25 2h-5.5A1.25 1.25 0 0 0 2.5 3.25v6.5A1.25 1.25 0 0 0 3.75 11H5.5"/></symbol>
+  <symbol id="i-download" viewBox="0 0 16 16"><path d="M8 2.75v7.75M5 7.75 8 10.75l3-3"/><path d="M2.5 11.25v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1.5"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 16 16"><path d="M8 1.75 13 3.75v4c0 3-2.2 5.2-5 6.5-2.8-1.3-5-3.5-5-6.5v-4z"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 2.25 14.25 13H1.75z"/><path d="M8 6.5v3"/><circle class="f" cx="8" cy="11.1" r=".75"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M8 5v3.5"/><circle class="f" cx="8" cy="11" r=".8"/></symbol>
+  <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M8 7.25v3.5"/><circle class="f" cx="8" cy="5.25" r=".8"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M8 4.75V8l2.25 1.5"/></symbol>
+  <symbol id="i-note" viewBox="0 0 16 16"><path d="M3.5 2.25h6.25L12.5 5v8.75h-9z"/><path d="M9.5 2.25V5h3M5.5 8h5M5.5 10.5h3.5"/></symbol>
+</defs>
+</svg>
+
+<div id="strip-root"></div>
+<div class="stage" id="stage"><div class="app" id="app"></div></div>
+<div id="live" class="vh" role="status" aria-live="polite"></div>
+<div id="tip" class="tip" role="tooltip" hidden></div>
+
+<script>
+"use strict";
+
+/* =====================================================================
+   1. Utilities & Constants
+   ===================================================================== */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ic = (id, cls = '') => `<svg class="ic${cls ? ` ${cls}` : ''}" aria-hidden="true" focusable="false"><use href="#i-${id}"></use></svg>`;
+const plural = (n, w, many = `${w}s`) => `${n} ${n === 1 ? w : many}`;
+const UTF8_ENC = new TextEncoder();
+const utf8Bytes = (s) => UTF8_ENC.encode(String(s ?? '')).length;
+const fmtBytes = (n) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KiB`);
+const MOCK_NOW = '2026-12-15T22:28:00Z';
+const TZ = 'America/New_York';
+const fmtDT = (iso) => new Date(iso).toLocaleString('en-US', { timeZone: TZ, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const fmtT = (iso) => new Date(iso).toLocaleTimeString('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
+const announce = (msg) => { const l = $('#live'); if (!l) return; l.textContent = ''; setTimeout(() => { l.textContent = msg; }, 20); };
+const hl = (text, q) => {
+  const s = String(text ?? '');
+  if (!q) return esc(s);
+  const i = s.toLowerCase().indexOf(q.toLowerCase());
+  if (i < 0) return esc(s);
+  return `${esc(s.slice(0, i))}<mark>${esc(s.slice(i, i + q.length))}</mark>${esc(s.slice(i + q.length))}`;
+};
+const matchQ = (q, ...fields) => !q || fields.some((f) => String(f || '').toLowerCase().includes(q.toLowerCase()));
+
+const MAX_FILE_BYTES = 262_144;
+const MAX_NOTE_BYTES = 8_192;
+const BINARY_CONTROL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+
+/* =====================================================================
+   2. Exact Baked Themes + Shipped WCAG 2.2 AA Contrast Enforcement
+   ===================================================================== */
+const THEMES = {
+  clearline: {
+    id: 'clearline', name: 'Clearline',
+    fonts: {
+      ui: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+      mono: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace',
+    },
+    shape: { radiusSm: '2px', radiusMd: '4px', radiusLg: '8px', radiusXl: '8px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#F3F2F1', 'bg.nav': '#F3F2F1', 'bg.surface': '#FFFFFF', 'bg.raised': '#FFFFFF', 'bg.sunken': '#F3F2F1',
+        'bg.hover': 'rgba(32, 31, 30, 0.06)', 'bg.selected': '#EDEBE9',
+        'fg.default': '#201F1E', 'fg.muted': '#605E5C', 'fg.subtle': '#605E5C', 'fg.onAccent': '#FFFFFF', 'fg.link': '#0065B3',
+        'border.default': '#E1DFDD', 'border.muted': '#EDEBE9', 'border.control': '#767676',
+        'accent.fg': '#0065B3', 'accent.emphasis': '#0067B8', 'accent.subtle': '#DEECF9', 'focus.ring': '#005A9E',
+        'success.fg': '#107C10', 'success.subtle': '#DFF6DD', 'attention.fg': '#7A5800', 'attention.subtle': '#FFF4CE',
+        'danger.fg': '#A4262C', 'danger.subtle': '#FDE7E9', 'info.fg': '#0067B8', 'info.subtle': '#DEECF9',
+        scrim: 'rgba(32, 31, 30, 0.4)',
+      },
+      dark: {
+        'bg.canvas': '#1B1A19', 'bg.nav': '#1B1A19', 'bg.surface': '#2B2A29', 'bg.raised': '#323130', 'bg.sunken': '#1B1A19',
+        'bg.hover': 'rgba(255, 255, 255, 0.07)', 'bg.selected': '#3B3A39',
+        'fg.default': '#FFFFFF', 'fg.muted': '#C8C6C4', 'fg.subtle': '#C8C6C4', 'fg.onAccent': '#000000', 'fg.link': '#75B6E7',
+        'border.default': '#737373', 'border.muted': '#484644', 'border.control': '#A19F9D',
+        'accent.fg': '#75B6E7', 'accent.emphasis': '#297FC3', 'accent.subtle': '#20384D', 'focus.ring': '#75B6E7',
+        'success.fg': '#83BC08', 'success.subtle': '#054B16', 'attention.fg': '#FFB900', 'attention.subtle': '#45391A',
+        'danger.fg': '#F4734E', 'danger.subtle': '#4A2724', 'info.fg': '#75B6E7', 'info.subtle': '#20384D',
+        scrim: 'rgba(0, 0, 0, 0.55)',
+      },
+    },
+  },
+  dude: {
+    id: 'dude', name: 'Dude',
+    fonts: {
+      ui: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+      mono: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace',
+    },
+    shape: { radiusSm: '6px', radiusMd: '6px', radiusLg: '8px', radiusXl: '14px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#E7EDEB', 'bg.nav': '#EEF3F1', 'bg.surface': '#F9FBFA', 'bg.raised': '#FFFFFF', 'bg.sunken': '#EBF0EE',
+        'bg.hover': 'rgba(14, 64, 58, 0.06)', 'bg.selected': '#DAEDE9',
+        'fg.default': '#13211E', 'fg.muted': '#44544F', 'fg.subtle': '#52625D', 'fg.onAccent': '#FFFFFF', 'fg.link': '#0A6660',
+        'border.default': '#D3DDDA', 'border.muted': '#E1E8E5', 'border.control': '#71847F',
+        'accent.fg': '#0A6660', 'accent.emphasis': '#0E7A72', 'accent.subtle': '#D2EBE6', 'focus.ring': '#0A5C56',
+        'success.fg': '#1D6F33', 'success.subtle': '#DCF0E1', 'attention.fg': '#984307', 'attention.subtle': '#FBE9D6',
+        'danger.fg': '#B3261E', 'danger.subtle': '#FBE3DF', 'info.fg': '#1E5EAD', 'info.subtle': '#DFE9F8',
+        scrim: 'rgba(10, 22, 20, 0.28)',
+      },
+      dark: {
+        'bg.canvas': '#161D1C', 'bg.nav': '#222B2A', 'bg.surface': '#1C2423', 'bg.raised': '#27302F', 'bg.sunken': '#182020',
+        'bg.hover': 'rgba(190, 255, 240, 0.06)', 'bg.selected': '#213D39',
+        'fg.default': '#E2EDEA', 'fg.muted': '#A0B2AD', 'fg.subtle': '#94A7A1', 'fg.onAccent': '#0B1F1C', 'fg.link': '#7FC6BC',
+        'border.default': '#34433F', 'border.muted': '#2B3633', 'border.control': '#7B918B',
+        'accent.fg': '#7FC6BC', 'accent.emphasis': '#5BA89E', 'accent.subtle': '#1F3A36', 'focus.ring': '#9DD5CC',
+        'success.fg': '#71CF86', 'success.subtle': '#12301B', 'attention.fg': '#EEA56C', 'attention.subtle': '#3A2A1C',
+        'danger.fg': '#F09189', 'danger.subtle': '#3D2321', 'info.fg': '#8DB5E8', 'info.subtle': '#1C2B3D',
+        scrim: 'rgba(6, 12, 11, 0.50)',
+      },
+    },
+  },
+  strata: {
+    id: 'strata', name: 'Strata',
+    fonts: {
+      ui: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+      mono: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace',
+    },
+    shape: { radiusSm: '2px', radiusMd: '4px', radiusLg: '4px', radiusXl: '8px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#FFFFFF', 'bg.nav': '#F4F6F8', 'bg.surface': '#FFFFFF', 'bg.raised': '#FFFFFF', 'bg.sunken': '#EDEFF3',
+        'bg.hover': '#F4F6F8', 'bg.selected': '#E7EEFF',
+        'fg.default': '#14161A', 'fg.muted': '#565C66', 'fg.subtle': '#565C66', 'fg.onAccent': '#FFFFFF', 'fg.link': '#1348E8',
+        'border.default': '#828994', 'border.muted': '#E3E6EA', 'border.control': '#828994',
+        'accent.fg': '#1348E8', 'accent.emphasis': '#1348E8', 'accent.subtle': '#E7EEFF', 'focus.ring': '#7A2FE0',
+        'success.fg': '#00603A', 'success.subtle': '#DFF6EA', 'attention.fg': '#6B4A00', 'attention.subtle': '#FFF3D6',
+        'danger.fg': '#A32410', 'danger.subtle': '#FFE8E3', 'info.fg': '#005C63', 'info.subtle': '#DEF4F7',
+        scrim: 'rgba(20, 22, 26, 0.45)',
+      },
+      dark: {
+        'bg.canvas': '#101215', 'bg.nav': '#1E2228', 'bg.surface': '#181B20', 'bg.raised': '#181B20', 'bg.sunken': '#141719',
+        'bg.hover': '#1E2228', 'bg.selected': '#141F3D',
+        'fg.default': '#EDEFF3', 'fg.muted': '#A2A9B4', 'fg.subtle': '#A2A9B4', 'fg.onAccent': '#101215', 'fg.link': '#6A9BFF',
+        'border.default': '#828994', 'border.muted': '#2A2F36', 'border.control': '#828994',
+        'accent.fg': '#6A9BFF', 'accent.emphasis': '#6A9BFF', 'accent.subtle': '#141F3D', 'focus.ring': '#B98CFF',
+        'success.fg': '#7DE0B0', 'success.subtle': '#0C2E20', 'attention.fg': '#FFD97A', 'attention.subtle': '#33260A',
+        'danger.fg': '#FFAE99', 'danger.subtle': '#361510', 'info.fg': '#7FDDE6', 'info.subtle': '#0A2A2E',
+        scrim: 'rgba(0, 0, 0, 0.6)',
+      },
+    },
+  },
+  'github-app': {
+    id: 'github-app', name: 'GitHub app',
+    fonts: {
+      ui: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif',
+      mono: '"Monaspace Neon", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+    },
+    shape: { radiusSm: '6px', radiusMd: '6px', radiusLg: '8px', radiusXl: '14px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#FBFAFF', 'bg.nav': '#F3F2F9', 'bg.surface': '#FBFAFF', 'bg.raised': '#FBFAFF', 'bg.sunken': '#F3F2F9',
+        'bg.hover': '#EFEEF6', 'bg.selected': '#E3E2ED',
+        'fg.default': '#37306B', 'fg.muted': '#665A94', 'fg.subtle': '#665A94', 'fg.onAccent': '#FFFFFF', 'fg.link': '#4A2FA1',
+        'border.default': '#DAD6E6', 'border.muted': '#DAD6E6', 'border.control': '#665A94',
+        'accent.fg': '#4A2FA1', 'accent.emphasis': '#4A2FA1', 'accent.subtle': '#E0DCF1', 'focus.ring': '#4A2FA1',
+        'success.fg': '#0E700E', 'success.subtle': '#D7E5DB', 'attention.fg': '#726600', 'attention.subtle': '#E6E4D9',
+        'danger.fg': '#BA2F32', 'danger.subtle': '#F1DCE0', 'info.fg': '#4A2FA1', 'info.subtle': '#E0DCF1',
+        scrim: 'rgba(0, 0, 0, 0.4)',
+      },
+      dark: {
+        'bg.canvas': '#2D2B55', 'bg.nav': '#35335C', 'bg.surface': '#2D2B55', 'bg.raised': '#2D2B55', 'bg.sunken': '#35335C',
+        'bg.hover': '#3A385F', 'bg.selected': '#464469',
+        'fg.default': '#FFFFFF', 'fg.muted': '#BDB8D2', 'fg.subtle': '#BDB8D2', 'fg.onAccent': '#2D2B55', 'fg.link': '#B8AFEC',
+        'border.default': '#4E4B70', 'border.muted': '#4E4B70', 'border.control': '#BDB8D2',
+        'accent.fg': '#B8AFEC', 'accent.emphasis': '#A397E6', 'accent.subtle': '#3F3B6B', 'focus.ring': '#A397E6',
+        'success.fg': '#84C684', 'success.subtle': '#3A425C', 'attention.fg': '#C8CC00', 'attention.subtle': '#444348',
+        'danger.fg': '#EBA4A6', 'danger.subtle': '#4A3D61', 'info.fg': '#B8AFEC', 'info.subtle': '#423F6C',
+        scrim: 'rgba(0, 0, 0, 0.55)',
+      },
+    },
+  },
+  'github-app-deficient': {
+    id: 'github-app-deficient', name: 'GitHub app (deficient fallback)',
+    fonts: {
+      ui: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif',
+      mono: '"Monaspace Neon", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+    },
+    shape: { radiusSm: '6px', radiusMd: '6px', radiusLg: '8px', radiusXl: '14px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#ECEAF6', 'bg.nav': '#E4E2F1', 'bg.surface': '#ECEAF6', 'bg.raised': '#ECEAF6', 'bg.sunken': '#E4E2F1',
+        'bg.hover': '#DFDCEF', 'bg.selected': '#D4D0E8',
+        'fg.default': '#8E8AA8', 'fg.muted': '#9A96B4', 'fg.subtle': '#9A96B4', 'fg.onAccent': '#FFFFFF', 'fg.link': '#827AC2',
+        'border.default': '#CBC7DE', 'border.muted': '#D6D2E6', 'border.control': '#9A96B4',
+        'accent.fg': '#827AC2', 'accent.emphasis': '#827AC2', 'accent.subtle': '#DFDCF2', 'focus.ring': '#827AC2',
+        'success.fg': '#107C10', 'success.subtle': '#DFF6DD', 'attention.fg': '#7A5800', 'attention.subtle': '#FFF4CE',
+        'danger.fg': '#A4262C', 'danger.subtle': '#FDE7E9', 'info.fg': '#0067B8', 'info.subtle': '#DEECF9',
+        scrim: 'rgba(0, 0, 0, 0.4)',
+      },
+      dark: {
+        'bg.canvas': '#393760', 'bg.nav': '#34325A', 'bg.surface': '#34325A', 'bg.raised': '#34325A', 'bg.sunken': '#38365F',
+        'bg.hover': '#3A3862', 'bg.selected': '#403E68',
+        'fg.default': '#8F8BAB', 'fg.muted': '#6F6B8F', 'fg.subtle': '#6F6B8F', 'fg.onAccent': '#FFFFFF', 'fg.link': '#5A52A8',
+        'border.default': '#45426A', 'border.muted': '#45426A', 'border.control': '#6F6B8F',
+        'accent.fg': '#5A52A8', 'accent.emphasis': '#5A52A8', 'accent.subtle': '#3E3B6B', 'focus.ring': '#5A52A8',
+        'success.fg': '#83BC08', 'success.subtle': '#054B16', 'attention.fg': '#FFB900', 'attention.subtle': '#45391A',
+        'danger.fg': '#F4734E', 'danger.subtle': '#4A2724', 'info.fg': '#75B6E7', 'info.subtle': '#20384D',
+        scrim: 'rgba(0, 0, 0, 0.55)',
+      },
+    },
+  },
+};
+
+const SIG = {
+  clearline: { pill: '999px', wMed: 600 },
+  dude: { pill: '999px', wMed: 500 },
+  strata: { pill: 'var(--d-r-sm)', wMed: 500 },
+  'github-app': { pill: '999px', wMed: 500 },
+  'github-app-deficient': { pill: '999px', wMed: 500 },
+};
+
+const BLACK = [0, 0, 0];
+const WHITE = [255, 255, 255];
+const chan = (v) => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+const lum = (c) => 0.2126 * chan(c[0]) + 0.7152 * chan(c[1]) + 0.0722 * chan(c[2]);
+const ratio = (a, b) => { const x = lum(a); const y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+const worst = (color, surfaces) => Math.min(...surfaces.map((s) => ratio(color, s)));
+const hex2rgb = (h) => { let m = h.replace('#', ''); if (m.length === 3) m = [...m].map((c) => c + c).join(''); return [0, 2, 4].map((i) => parseInt(m.slice(i, i + 2), 16)); };
+function parseColor(s) {
+  s = String(s).trim();
+  if (s.startsWith('#')) return [...hex2rgb(s), 1];
+  const p = s.slice(s.indexOf('(') + 1, s.indexOf(')')).split(/[ ,/]+/).filter(Boolean).map(Number);
+  return [p[0], p[1], p[2], p[3] ?? 1];
+}
+const overC = (top, under) => (top[3] >= 1 ? top.slice(0, 3) : top.slice(0, 3).map((v, i) => v * top[3] + under[i] * (1 - top[3])));
+const mixC = (a, b, t) => a.slice(0, 3).map((v, i) => v + (b[i] - v) * t);
+const roundC = (c) => c.slice(0, 3).map((v) => Math.round(Math.max(0, Math.min(255, v))));
+const toHex = (c) => `#${roundC(c).map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+
+function replacementFor(color, surfaces, min, toward = null) {
+  const need = min + 0.04;
+  if (worst(color, surfaces) >= need) return null;
+  const extreme = worst(WHITE, surfaces) >= worst(BLACK, surfaces) ? WHITE : BLACK;
+  const targets = toward && worst(toward, surfaces) >= need ? [toward, extreme] : [extreme];
+  for (const target of targets) {
+    for (let step = 1; step <= 100; step += 1) {
+      const cand = roundC(mixC(color, target, step / 100));
+      if (worst(cand, surfaces) >= need) return cand;
+    }
+  }
+  return extreme;
+}
+
+function themeVars(id, mode) {
+  const t = THEMES[id] || THEMES.clearline;
+  const tone = mode === 'dark' ? 'dark' : 'light';
+  const m = t.modes[tone];
+  const s = SIG[t.id] || SIG.clearline;
+  const surface = parseColor(m['bg.surface']).slice(0, 3);
+  const solid = (k) => overC(parseColor(m[k]), surface);
+  const hv = parseColor(m['bg.hover']);
+  const hoverSolid = roundC(overC(hv, surface));
+  const inkRaw = solid('fg.default');
+  const pressedSolid = roundC(hv[3] < 1
+    ? overC([hv[0], hv[1], hv[2], Math.min(1, hv[3] * 1.8)], surface)
+    : mixC(hoverSolid, inkRaw, 0.06));
+  const planes = ['bg.surface', 'bg.nav', 'bg.raised', 'bg.sunken', 'bg.selected', 'bg.canvas'].map(solid);
+  planes.push(hoverSolid, pressedSolid);
+  const statusSurfaces = ['success.subtle', 'attention.subtle', 'danger.subtle', 'info.subtle', 'accent.subtle'].map(solid);
+  const fit = (k, min, on = planes, toward = null) => {
+    const base = solid(k);
+    return toHex(replacementFor(base, on, min, toward) || base);
+  };
+  const fgDefaultHex = fit('fg.default', 4.5, [...planes, ...statusSurfaces]);
+  const fgDefaultRgb = parseColor(fgDefaultHex).slice(0, 3);
+  const emphBase = solid('accent.emphasis');
+  const emphFit = replacementFor(emphBase, [surface, solid('bg.nav'), solid('bg.sunken'), solid('bg.selected'), solid('bg.raised')], 3.0) || emphBase;
+  const emphHover = roundC(mixC(emphFit, fgDefaultRgb, 0.12));
+  const onAccentCandidates = [solid('fg.onAccent'), surface, fgDefaultRgb, WHITE, BLACK];
+  const onAccentRgb = onAccentCandidates.find((c) => worst(c, [emphFit, emphHover]) >= 4.54) || BLACK;
+
+  const v = {};
+  for (const [k, val] of Object.entries(m)) v[`--d-${k.replace(/\./g, '-')}`] = val;
+  v['--d-bg-hover-solid'] = toHex(hoverSolid);
+  v['--d-bg-pressed'] = toHex(pressedSolid);
+  v['--d-fg-default'] = fgDefaultHex;
+  v['--d-fg-muted'] = fit('fg.muted', 4.5, planes, fgDefaultRgb);
+  v['--d-fg-subtle'] = fit('fg.subtle', 4.5, planes, fgDefaultRgb);
+  v['--d-fg-link'] = fit('fg.link', 4.5, [...planes, solid('accent.subtle')]);
+  v['--d-border-control'] = fit('border.control', 3.0, planes, fgDefaultRgb);
+  v['--d-focus-ring'] = fit('focus.ring', 3.0, planes);
+  v['--d-accent-fg'] = fit('accent.fg', 4.5, [...planes, solid('accent.subtle')]);
+  v['--d-accent-emphasis'] = toHex(emphFit);
+  v['--d-accent-emphasis-hover'] = toHex(emphHover);
+  v['--d-fg-onAccent'] = toHex(onAccentRgb);
+  v['--d-success-fg'] = fit('success.fg', 4.5, [...planes, solid('success.subtle')]);
+  v['--d-attention-fg'] = fit('attention.fg', 4.5, [...planes, solid('attention.subtle')]);
+  v['--d-danger-fg'] = fit('danger.fg', 4.5, [...planes, solid('danger.subtle')]);
+  v['--d-info-fg'] = fit('info.fg', 4.5, [...planes, solid('info.subtle')]);
+  v['--d-r-sm'] = t.shape.radiusSm;
+  v['--d-r-ctl'] = t.shape.radiusMd;
+  v['--d-r-menu'] = t.shape.radiusLg;
+  v['--d-r-dlg'] = t.shape.radiusXl;
+  v['--d-bw'] = t.shape.borderWidth;
+  v['--d-font-ui'] = t.fonts.ui;
+  v['--d-font-mono'] = t.fonts.mono;
+  v['--d-pill-r'] = s.pill;
+  v['--d-w-med'] = String(s.wMed);
+  v['--d-divider'] = m['border.default'];
+  v['--fs'] = '14px';
+  return v;
+}
+
+/* =====================================================================
+   3. Single-Pack Mini-App Catalog & Prose Polisher Local Samples
+      Matches Feature 103's app.json v1 schema strictly (zero cross-pack
+      apps, zero .docx claims, zero simulated badges).
+   ===================================================================== */
+const ALL_PACK_APPS = {
+  'writing/prose-polisher': {
+    key: 'writing/prose-polisher',
+    dirName: 'dude-pack-writing-prose-polisher',
+    id: 'prose-polisher',
+    pack: 'writing',
+    name: 'Prose Polisher',
+    category: 'Writing',
+    icon: 'pen',
+    description: 'Drop Markdown or text files to tighten prose and remove AI writing tells.',
+    keywords: ['writing', 'edit', 'markdown', 'tropes', 'rewrite', 'polish', 'plain-language'],
+    accepts: 'Drag & drop .md, .markdown, or .txt files (up to 256 KiB)',
+    routes: [
+      { kind: 'skill', name: 'dude-pack-writing-style' },
+      { kind: 'skill', name: 'dude-pack-writing-avoid-ai-tropes' },
+    ],
+    capabilities: {
+      invokeRoutes: true,
+      output: ['copy', 'diff', 'download'],
+      fileDrop: {
+        extensions: ['.md', '.markdown', '.txt'],
+        mimeTypes: ['text/markdown', 'text/plain'],
+        maxBytes: 262144,
+        maxFiles: 1,
+      },
+    },
+    modes: [
+      {
+        id: 'full',
+        label: 'Full pass (plain language + remove AI tropes)',
+        description: 'Applies dude-pack-writing-style and dude-pack-writing-avoid-ai-tropes together.',
+      },
+      {
+        id: 'plain',
+        label: 'Plain language only',
+        description: 'Targets dude-pack-writing-style for active verbs and direct structure.',
+      },
+      {
+        id: 'tropes',
+        label: 'Remove AI tropes only',
+        description: 'Targets dude-pack-writing-avoid-ai-tropes to cut contrast formulas and filler.',
+      },
+    ],
+    modeRoutes: {
+      full: null,
+      plain: { kind: 'skill', name: 'dude-pack-writing-style' },
+      tropes: { kind: 'skill', name: 'dude-pack-writing-avoid-ai-tropes' },
+    },
+    revision: 'sha256:4a91c8e27f0b3d54a1c6e8f290b4d7a31e5c8f2b4d9a0e6c3f1b8d5a2e7c4f90',
+    refreshedRevision: 'sha256:8f2cd4a91e3b705f2d6a9c8e1b4f3a7d5c0e8b2a6f9d1c4e7a3b5f8d2c6e0a14',
+    actionLabel: 'Rewrite with Dude',
+    samples: [
+      {
+        id: 'release',
+        name: 'release-notes-draft.md',
+        mimeType: 'text/markdown',
+        raw: [
+          '# Dude Canvas v0.9',
+          '',
+          "In today's fast-paced developer ecosystem, we are excited to unveil Dude Canvas v0.9 -- a game-changing, pivotal leap forward that empowers teams to seamlessly leverage structured workflows.",
+          "It isn't just a UI update; it's a new way to collaborate with agents.",
+          'To be clear, chat still has its place.',
+          'We have carefully upgraded Node.js to 24 and added Clearline light as the default theme.',
+          'That makes all the difference.',
+        ].join('\n'),
+        sampleReply: {
+          full: [
+            '# Dude Canvas v0.9',
+            '',
+            'Dude Canvas v0.9 raises the supported runtime to Node.js 24 and sets Clearline light as the default theme.',
+            'Chat remains available alongside direct actions in Canvas.',
+          ].join('\n'),
+          plain: [
+            '# Dude Canvas v0.9',
+            '',
+            'Dude Canvas v0.9 updates the Node.js runtime to 24 and makes Clearline light the default theme.',
+            'Teams can keep using chat alongside Canvas workflows.',
+          ].join('\n'),
+          tropes: [
+            '# Dude Canvas v0.9',
+            '',
+            'Dude Canvas v0.9 upgrades Node.js to 24 and adds Clearline light as the default theme.',
+            'Chat remains available for direct commands.',
+          ].join('\n'),
+        },
+      },
+      {
+        id: 'pr',
+        name: 'pr-summary.md',
+        mimeType: 'text/markdown',
+        raw: [
+          '# Inbox request layout cleanup',
+          '',
+          'This PR delves into the Inbox component to fundamentally enhance clarity and foster a more streamlined user experience.',
+          'Moreover, it is worth noting that we thoughtfully removed redundant explanation cards, underscoring our commitment to clean design.',
+          'All 42 verification checks pass with zero console errors.',
+        ].join('\n'),
+        sampleReply: {
+          full: [
+            '# Inbox request layout cleanup',
+            '',
+            'Removed redundant explanation cards from Inbox requests so questions go directly to options and actions.',
+            'All 42 verification checks pass with zero console errors.',
+          ].join('\n'),
+          plain: [
+            '# Inbox request layout cleanup',
+            '',
+            'This pull request removes redundant explanation cards from Inbox requests to shorten the path from question to action.',
+            'All 42 verification checks pass with zero console errors.',
+          ].join('\n'),
+          tropes: [
+            '# Inbox request layout cleanup',
+            '',
+            'This PR removes redundant explanation cards from the Inbox component.',
+            'All 42 verification checks pass with zero console errors.',
+          ].join('\n'),
+        },
+      },
+    ],
+  },
+};
+
+const INVALID_SAMPLE = {
+  key: 'custom-pack/example-broken-app',
+  dirName: 'dude-pack-custom-pack-example-broken-app',
+  id: 'example-broken-app',
+  pack: 'custom-pack',
+  path: '.github/apps/dude-pack-custom-pack-example-broken-app/app.json',
+  reason: 'route_target_missing',
+  message: 'Invalid declaration diagnostic: declared route skill dude-pack-custom-pack-missing-skill is not installed in .github/skills/.',
+};
+
+const PACK_CATALOG = [
+  {
+    name: 'writing',
+    description: 'Write plain, concise, actionable documents and remove AI writing tells.',
+    useCases: ['writing'],
+    sourceLabel: 'Local library (packs/writing)',
+    appKey: 'writing/prose-polisher',
+    items: [
+      { kind: 'Skill', name: 'dude-pack-writing-style', file: '.github/skills/dude-pack-writing-style' },
+      { kind: 'Skill', name: 'dude-pack-writing-avoid-ai-tropes', file: '.github/skills/dude-pack-writing-avoid-ai-tropes' },
+      { kind: 'App', name: 'dude-pack-writing-prose-polisher', displayName: 'Prose Polisher', file: '.github/apps/dude-pack-writing-prose-polisher' },
+    ],
+  },
+  {
+    name: 'release',
+    description: 'Tag-driven versioning, CI pipeline parity, and protected-branch write-back.',
+    useCases: ['release-management'],
+    sourceLabel: 'Local library (packs/release)',
+    items: [
+      { kind: 'Agent', name: 'dude-pack-release-manager', file: '.github/agents/dude-pack-release-manager.agent.md' },
+      { kind: 'Skill', name: 'dude-pack-release-tag-driven-versioning', file: '.github/skills/dude-pack-release-tag-driven-versioning' },
+      { kind: 'Skill', name: 'dude-pack-release-pipeline-parity', file: '.github/skills/dude-pack-release-pipeline-parity' },
+      { kind: 'Skill', name: 'dude-pack-release-writeback-via-pr', file: '.github/skills/dude-pack-release-writeback-via-pr' },
+    ],
+  },
+  {
+    name: 'rubber-duck',
+    description: 'Read-only, non-authoritative retrospective for successful feature completion.',
+    useCases: ['retrospective'],
+    sourceLabel: 'Local library (packs/rubber-duck)',
+    items: [
+      { kind: 'Agent', name: 'dude-pack-rubber-duck-retrospective', file: '.github/agents/dude-pack-rubber-duck-retrospective.agent.md' },
+    ],
+  },
+  {
+    name: 'coding',
+    description: 'Architect, coder, tester, and code reviewer specialists.',
+    useCases: ['software-development'],
+    sourceLabel: 'Local library (packs/coding)',
+    items: [
+      { kind: 'Agent', name: 'dude-pack-coding-architect', file: '.github/agents/dude-pack-coding-architect.agent.md' },
+      { kind: 'Agent', name: 'dude-pack-coding-coder', file: '.github/agents/dude-pack-coding-coder.agent.md' },
+      { kind: 'Agent', name: 'dude-pack-coding-tester', file: '.github/agents/dude-pack-coding-tester.agent.md' },
+      { kind: 'Agent', name: 'dude-pack-coding-reviewer', file: '.github/agents/dude-pack-coding-reviewer.agent.md' },
+    ],
+  },
+];
+
+const WORK_ITEMS = [
+  { number: '103', title: 'Pack Mini-App Contract', stage: 'Done', path: '.dude/specs/103-pack-mini-app-contract/spec.md' },
+  { number: '104', title: 'Pack Apps Launcher UI', stage: 'Design exploring', path: '.dude/specs/104-canvas-pack-apps-launcher/spec.md' },
+  { number: '105', title: 'Pack Mini-Apps', stage: 'Defined', path: '.dude/specs/105-pack-mini-apps/spec.md' },
+];
+
+/* =====================================================================
+   4. Line-by-Line LCS Diff Engine (Non-Color Markers: -, +, =)
+   ===================================================================== */
+function computeLineDiff(beforeText, afterText) {
+  const a = String(beforeText ?? '').replace(/\r\n/g, '\n').split('\n');
+  const b = String(afterText ?? '').replace(/\r\n/g, '\n').split('\n');
+  const m = a.length;
+  const n = b.length;
+  const dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+  for (let i = m - 1; i >= 0; i -= 1) {
+    for (let j = n - 1; j >= 0; j -= 1) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const left = [];
+  const right = [];
+  let i = 0;
+  let j = 0;
+  while (i < m || j < n) {
+    if (i < m && j < n && a[i] === b[j]) {
+      left.push({ kind: 'eq', text: a[i] });
+      right.push({ kind: 'eq', text: b[j] });
+      i += 1;
+      j += 1;
+    } else {
+      const dels = [];
+      const adds = [];
+      while (i < m && (j >= n || dp[i + 1][j] >= dp[i][j + 1])) {
+        if (j < n && a[i] === b[j]) break;
+        dels.push(a[i]);
+        i += 1;
+      }
+      while (j < n && (i >= m || dp[i][j + 1] > dp[i + 1][j])) {
+        if (i < m && a[i] === b[j]) break;
+        adds.push(b[j]);
+        j += 1;
+      }
+      const span = Math.max(dels.length, adds.length);
+      for (let k = 0; k < span; k += 1) {
+        left.push(k < dels.length ? { kind: 'del', text: dels[k] } : { kind: 'gap', text: '' });
+        right.push(k < adds.length ? { kind: 'add', text: adds[k] } : { kind: 'gap', text: '' });
+      }
+    }
+  }
+  return { left, right };
+}
+
+function derivePolishedFilename(name) {
+  const base = String(name || 'draft.md').replace(/^.*[\\/]/, '').replace(/[^A-Za-z0-9._-]/g, '_') || 'draft.md';
+  const dot = base.lastIndexOf('.');
+  if (dot > 0) return `${base.slice(0, dot)}-polished${base.slice(dot)}`;
+  return `${base}-polished.txt`;
+}
+
+/* =====================================================================
+   5. Mock Controls (M) & Live Interactive UI State (S)
+   ===================================================================== */
+const M = {
+  scenario: 'installed',
+  guard: 'none',
+  theme: 'clearline',
+  mode: 'light',
+  density: 'comfortable',
+  strip: 'open',
+  departures: false,
+  fast: false,
+};
+
+function freshWorkspaceState(appKey) {
+  const app = ALL_PACK_APPS[appKey];
+  return {
+    file: null,
+    fileError: '',
+    note: '',
+    noteError: '',
+    mode: app ? app.modes[0].id : 'full',
+    sending: false,
+    handoff: null,
+    revised: '',
+    outputStatus: null,
+    launchedRevision: app ? app.revision : '',
+    drifted: false,
+    removed: false,
+  };
+}
+
+function freshState() {
+  const workspaces = {};
+  for (const key of Object.keys(ALL_PACK_APPS)) workspaces[key] = freshWorkspaceState(key);
+  const installedPacks = {};
+  for (const p of PACK_CATALOG) installedPacks[p.name] = { installed: true, excludeApps: false };
+  return {
+    dest: 'apps',
+    installedKeys: ['writing/prose-polisher'],
+    installedPacks,
+    invalidApps: [],
+    apps: {
+      selectedKey: 'writing/prose-polisher',
+      openKey: null,
+      query: '',
+      category: 'all',
+    },
+    workspaces,
+    packsView: { highlight: null, lastAction: null },
+    packDialog: null,
+    inboxOpen: 0,
+    inboxBlocking: 0,
+    navCollapsed: new Set(),
+    layout: { navW: 240, rightW: 296, navOpen: true, rightOpen: true },
+    drawer: null,
+    drawerRet: null,
+    finder: { open: false, q: '', active: 0 },
+    refresh: { busy: false, at: null },
+    focusKey: null,
+    scrollMem: {},
+    receiptSeq: 1,
+  };
+}
+
+let S = freshState();
+const BREAK = 1080;
+let CW = 1280;
+let TIMER_TICK = 0;
+const go = (fn) => setTimeout(fn, M.fast ? 20 : 220);
+
+function installedApps() {
+  return S.installedKeys.map((k) => ALL_PACK_APPS[k]).filter(Boolean);
+}
+
+function filteredApps() {
+  const list = installedApps();
+  const q = S.apps.query.trim().toLowerCase();
+  const cat = S.apps.category;
+  return list.filter((a) => {
+    if (cat !== 'all' && a.category !== cat) return false;
+    if (!q) return true;
+    return matchQ(
+      q,
+      a.name,
+      a.pack,
+      a.category,
+      a.description,
+      a.routes.map((r) => `${r.kind} ${r.name}`).join(' '),
+      a.keywords.join(' '),
+    );
+  });
+}
+
+function categoriesForInstalled() {
+  const cats = [...new Set(installedApps().map((a) => a.category))].sort();
+  return [['all', 'All'], ...cats.map((c) => [c, c])];
+}
+
+function selectedApp() {
+  const list = filteredApps();
+  return list.find((a) => a.key === S.apps.selectedKey) || list[0] || null;
+}
+
+function activeApp() {
+  if (S.apps.openKey) return ALL_PACK_APPS[S.apps.openKey] || null;
+  return selectedApp();
+}
+
+function applyGuardToProse(guard) {
+  M.guard = guard;
+  const ws = S.workspaces['writing/prose-polisher'];
+  const app = ALL_PACK_APPS['writing/prose-polisher'];
+  ws.drifted = false;
+  ws.removed = false;
+  ws.handoff = null;
+  if (guard !== 'removed') {
+    S.installedPacks.writing = { installed: true, excludeApps: false };
+    if (!S.installedKeys.includes('writing/prose-polisher')) {
+      S.installedKeys.push('writing/prose-polisher');
+    }
+  }
+  if (guard === 'none') {
+    S.inboxOpen = 0;
+    S.inboxBlocking = 0;
+    return;
+  }
+  if (guard === 'both') {
+    ws.drifted = true;
+    ws.handoff = {
+      status: 'blocked_by_pending',
+      title: 'Blocked by open Inbox request',
+      body: 'Dude is waiting on an open Inbox request. Answer or defer that request before sending a new app invocation. Your loaded draft and mode stay intact.',
+    };
+    S.inboxOpen = 1;
+    S.inboxBlocking = 1;
+  } else if (guard === 'pending') {
+    ws.handoff = {
+      status: 'blocked_by_pending',
+      title: 'Blocked by open Inbox request',
+      body: 'Dude is waiting on an open Inbox request. Answer or defer that request before sending a new app invocation. Your loaded draft and mode stay intact.',
+    };
+    S.inboxOpen = 1;
+    S.inboxBlocking = 1;
+  } else if (guard === 'uncertain') {
+    ws.handoff = {
+      status: 'uncertain',
+      title: 'Delivery uncertain — not resent',
+      body: 'Canvas could not confirm whether Dude received this invocation and will not resend automatically. Check chat before trying again; your loaded draft stays intact.',
+    };
+    S.inboxOpen = 0;
+    S.inboxBlocking = 0;
+  } else if (guard === 'refreshed') {
+    ws.drifted = true;
+    ws.launchedRevision = app.revision;
+    S.inboxOpen = 0;
+    S.inboxBlocking = 0;
+  } else if (guard === 'removed') {
+    ws.removed = true;
+    S.installedPacks.writing = { installed: false, excludeApps: false };
+    S.installedKeys = S.installedKeys.filter((k) => k !== 'writing/prose-polisher');
+    S.inboxOpen = 0;
+    S.inboxBlocking = 0;
+  }
+}
+
+function applyScenario(scen, guardOverride = null) {
+  M.scenario = scen;
+  S = freshState();
+  M.guard = 'none';
+  const prose = ALL_PACK_APPS['writing/prose-polisher'];
+  const ws = S.workspaces['writing/prose-polisher'];
+  const relSample = prose.samples[0];
+
+  if (scen === 'installed') {
+    S.installedPacks.writing = { installed: true, excludeApps: false };
+    S.installedKeys = ['writing/prose-polisher'];
+    S.apps.selectedKey = 'writing/prose-polisher';
+    S.apps.openKey = null;
+    S.inboxOpen = 0;
+    S.inboxBlocking = 0;
+  } else if (scen === 'empty') {
+    S.installedPacks.writing = { installed: false, excludeApps: false };
+    S.installedKeys = [];
+    S.apps.selectedKey = null;
+    S.apps.openKey = null;
+    S.inboxOpen = 0;
+    S.inboxBlocking = 0;
+  } else if (scen === 'partial') {
+    S.installedPacks.writing = { installed: true, excludeApps: false };
+    S.installedKeys = ['writing/prose-polisher'];
+    S.invalidApps = [INVALID_SAMPLE];
+    S.apps.selectedKey = 'writing/prose-polisher';
+    S.apps.openKey = null;
+    S.inboxOpen = 0;
+    S.inboxBlocking = 0;
+  } else if (scen === 'prose-ready') {
+    S.installedPacks.writing = { installed: true, excludeApps: false };
+    S.installedKeys = ['writing/prose-polisher'];
+    S.apps.selectedKey = 'writing/prose-polisher';
+    S.apps.openKey = 'writing/prose-polisher';
+    S.inboxOpen = 0;
+    S.inboxBlocking = 0;
+  } else if (scen === 'prose-diff') {
+    S.installedPacks.writing = { installed: true, excludeApps: false };
+    S.installedKeys = ['writing/prose-polisher'];
+    S.apps.selectedKey = 'writing/prose-polisher';
+    S.apps.openKey = 'writing/prose-polisher';
+    ws.file = { name: relSample.name, mimeType: relSample.mimeType, content: relSample.raw, bytes: utf8Bytes(relSample.raw) };
+    ws.note = 'Keep Node.js 24 and Clearline light default exact.';
+    ws.mode = 'full';
+    ws.handoff = {
+      status: 'sent',
+      receiptId: 'rec-20261215-7c4e9a',
+      applied: false,
+      modeLabel: prose.modes[0].label,
+      routes: prose.routes.map((r) => `${r.kind}: ${r.name}`),
+      title: 'Sent to Dude · Receipt rec-20261215-7c4e9a',
+      body: "Delivered to Dude (applied: false). Delivery is not completion. Compare Dude's revised prose below, then copy or download as a new file without altering the original.",
+    };
+    ws.revised = relSample.sampleReply.full;
+    S.inboxOpen = 0;
+    S.inboxBlocking = 0;
+  } else if (scen === 'prose-guard') {
+    S.installedPacks.writing = { installed: true, excludeApps: false };
+    S.installedKeys = ['writing/prose-polisher'];
+    S.apps.selectedKey = 'writing/prose-polisher';
+    S.apps.openKey = 'writing/prose-polisher';
+    ws.file = { name: relSample.name, mimeType: relSample.mimeType, content: relSample.raw, bytes: utf8Bytes(relSample.raw) };
+    ws.mode = 'full';
+    applyGuardToProse(guardOverride || 'both');
+  } else if (scen === 'packs-optional-app') {
+    S.dest = 'packs';
+    S.installedPacks.writing = { installed: false, excludeApps: false };
+    S.installedKeys = [];
+    S.apps.selectedKey = null;
+    S.apps.openKey = null;
+    S.packsView.highlight = 'writing';
+    S.packDialog = {
+      operation: 'install',
+      packName: 'writing',
+      includeApps: true,
+      filesOpen: true,
+      retKey: 'pk-inst:writing',
+    };
+    S.inboxOpen = 0;
+    S.inboxBlocking = 0;
+  }
+}
+
+/* =====================================================================
+   6. URL Query & Hash Sync (Deterministic Automated Verification)
+   ===================================================================== */
+function readUrl() {
+  const merged = new URLSearchParams(location.search);
+  const hashRaw = location.hash ? location.hash.replace(/^#/, '') : '';
+  if (hashRaw.includes('=')) {
+    const hp = new URLSearchParams(hashRaw);
+    for (const [k, v] of hp.entries()) merged.set(k, v);
+  }
+  const t = merged.get('theme');
+  if (t && THEMES[t]) M.theme = t;
+  const mode = merged.get('mode');
+  if (mode === 'light' || mode === 'dark') M.mode = mode;
+  else if (M.theme === 'github-app-deficient') M.mode = 'dark';
+
+  const density = merged.get('density');
+  if (density === 'comfortable' || density === 'compact') M.density = density;
+
+  const strip = merged.get('strip');
+  if (strip === 'open' || strip === 'closed') M.strip = strip;
+  else if (window.innerWidth <= 420) M.strip = 'closed';
+
+  if (merged.get('departures') === 'open' || merged.get('departures') === '1') {
+    M.departures = true;
+    M.strip = 'open';
+  }
+  if (merged.get('fast') === '1') M.fast = true;
+
+  const scen = merged.get('scenario');
+  const rawGuard = merged.get('guard');
+  const validGuard = rawGuard && GUARD_OPTIONS.some(([v]) => v === rawGuard) ? rawGuard : null;
+  if (scen && SCENARIO_OPTIONS.some(([v]) => v === scen)) {
+    applyScenario(scen, validGuard);
+  } else {
+    applyScenario('installed');
+    if (validGuard) applyGuardToProse(validGuard);
+  }
+}
+
+function syncUrl() {
+  const p = new URLSearchParams();
+  p.set('scenario', M.scenario);
+  if (M.guard !== 'none') p.set('guard', M.guard);
+  p.set('theme', M.theme);
+  p.set('mode', M.mode);
+  p.set('density', M.density);
+  if (M.strip === 'closed') p.set('strip', 'closed');
+  try { history.replaceState(null, '', `?${p.toString()}`); } catch { /* file: URLs may restrict replaceState */ }
+}
+
+/* =====================================================================
+   7. Mock-Only Preview Bar (Outside .app)
+   ===================================================================== */
+const SCENARIO_OPTIONS = [
+  ['installed', '1. Installed app (writing · Prose Polisher)'],
+  ['empty', '2. Zero installed apps (empty state)'],
+  ['partial', '3. Partial coverage (1 valid, 1 invalid app withheld)'],
+  ['prose-ready', '4. Open Prose Polisher (ready to drop .md/.txt)'],
+  ['prose-diff', '5. Prose Polisher — Sent receipt & Before/After diff'],
+  ['prose-guard', '6. Prose Polisher — Session guard / Pack refreshed'],
+  ['packs-optional-app', '7. Packs — Optional mini-app install dialog'],
+];
+
+const GUARD_OPTIONS = [
+  ['none', 'None'],
+  ['both', 'Pending Inbox + Pack refreshed'],
+  ['pending', 'Blocked by pending Inbox'],
+  ['uncertain', 'Uncertain delivery (zero replay)'],
+  ['refreshed', 'Pack refreshed (revision drift)'],
+  ['removed', 'Pack removed while open'],
+];
+
+const THEME_OPTIONS = [
+  ['clearline', 'Clearline'],
+  ['dude', 'Dude'],
+  ['strata', 'Strata'],
+  ['github-app', 'GitHub app'],
+  ['github-app-deficient', 'GitHub app (deficient fallback)'],
+];
+
+function stripHtml() {
+  const closed = M.strip === 'closed';
+  const proseOpen = S.dest === 'apps' && S.apps.openKey === 'writing/prose-polisher';
+  return `<div class="mockstrip${closed ? ' closed' : ''}" role="region" aria-label="Mock preview controls (outside Canvas)">
+    <span class="mk-title">Mock 104</span>
+    <span class="mk-note">Offline mockup · zero network</span>
+    <span class="mk-more">
+      <label>Scenario
+        <select data-mk="scenario" aria-label="Scenario">
+          ${SCENARIO_OPTIONS.map(([v, l]) => `<option value="${v}"${M.scenario === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}
+        </select>
+      </label>
+      <label>Theme
+        <select data-mk="theme" aria-label="Theme">
+          ${THEME_OPTIONS.map(([v, l]) => `<option value="${v}"${M.theme === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}
+        </select>
+      </label>
+      <label>Mode
+        <select data-mk="mode" aria-label="Mode">
+          <option value="light"${M.mode === 'light' ? ' selected' : ''}>Light</option>
+          <option value="dark"${M.mode === 'dark' ? ' selected' : ''}>Dark</option>
+        </select>
+      </label>
+      <label>Density
+        <select data-mk="density" aria-label="Density">
+          <option value="comfortable"${M.density === 'comfortable' ? ' selected' : ''}>Comfortable</option>
+          <option value="compact"${M.density === 'compact' ? ' selected' : ''}>Compact</option>
+        </select>
+      </label>
+      <label>Guard
+        <select data-mk="guard" aria-label="Session or pack guard"${proseOpen ? '' : ' disabled'}>
+          ${GUARD_OPTIONS.map(([v, l]) => `<option value="${v}"${M.guard === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}
+        </select>
+      </label>
+      <button type="button" class="mk" data-mk-act="test-docx"${proseOpen ? '' : ' disabled'}>Test .docx rejection</button>
+      <button type="button" class="mk" data-mk-act="reset">Reset demo</button>
+      <details class="mk-dev" data-mk-dev${M.departures ? ' open' : ''}>
+        <summary data-fkey="mk-dev-sum">${ic('chev-right', 'chev')}<span>Departures D1–D4 from 089/r5-rev8</span></summary>
+        <div class="mk-dev-body">
+          <p>Adapts LaunchOS keyboard-first grid discovery into Canvas's flat 1px Clearline three-pane shell (<code>089</code>) backed by Feature <code>103</code>'s single-pack mini-app contract.</p>
+          <h4>Disclosed departures from r5-rev8 prototype</h4>
+          <ol>
+            <li><strong>D1 — Top-level collapsible <code>Apps</code> rail section:</strong> Placed at the same level as <code>Work</code> and <code>Team &amp; knowledge</code>, with an <code>All apps</code> grid button in the header and installed mini-app child rows underneath.</li>
+            <li><strong>D2 — Live single-pack discovery (zero stubs or cross-pack apps):</strong> Drops <code>r5-rev8</code>'s cross-pack <code>token-studio</code> and dead <code>Simulated</code> stubs. Scenario 1 shows the real installed <code>writing</code>-pack Prose Polisher mini-app with search, category filter, and roving-tabindex grid navigation; Scenario 2 shows the honest zero-app empty state linking to <code>Packs</code>; Scenario 3 shows partial coverage when an invalid app declaration is withheld.</li>
+            <li><strong>D3 — Plain UTF-8 text file drop only (omitting <code>.docx</code>):</strong> Prose Polisher accepts and displays <code>.md</code>, <code>.markdown</code>, and <code>.txt</code> up to 256 KiB, matching <code>103</code>'s zero-dependency contract with zero <code>.docx</code> claim.</li>
+            <li><strong>D4 — Truthful coordinator receipts + non-destructive outputs:</strong> Replaces fabricated instant rewrites with bounded coordinator handoffs (<code>status: sent</code>, <code>applied: false</code>, or exact session/revision guard) paired with a live Before/After line diff, host-mediated <code>Copy</code>, and <code>Download as new file</code>.</li>
+          </ol>
+          <p><strong>Round 4 scope:</strong> Scenario 7 and the <code>Packs</code> view add the <code>PackActionDialog</code> install/refresh/remove modal with optional pack mini-app opt-out and opt-in (<code>exclude_apps: true</code>) and live preview updates.</p>
+        </div>
+      </details>
+    </span>
+    <button type="button" class="mk" data-mk-act="strip" aria-expanded="${!closed}">${closed ? 'Controls' : 'Fewer controls'}</button>
+  </div>`;
+}
+
+/* =====================================================================
+   8. Geometry & Three-Pane Shell Chrome
+   ===================================================================== */
+function layoutMode() { return CW >= BREAK ? 'docked' : 'compact'; }
+function geom() {
+  const mode = layoutMode();
+  if (mode === 'compact') return { mode, nav: 0, right: 0, center: CW };
+  const nav = S.layout.navOpen ? Math.max(200, Math.min(320, S.layout.navW)) : 0;
+  let right = S.layout.rightOpen ? Math.max(250, Math.min(440, S.layout.rightW)) : 0;
+  let center = CW - nav - right - (nav ? 1 : 0) - (right ? 1 : 0);
+  if (center < 440 && right) {
+    right = Math.max(240, right - (440 - center));
+    center = CW - nav - right - (nav ? 1 : 0) - 1;
+  }
+  return { mode, nav, right, center };
+}
+
+const DEST_TITLES = {
+  apps: 'Apps',
+  workbench: 'Workbench',
+  inbox: 'Inbox',
+  new: 'New work',
+  specialists: 'Specialists',
+  skills: 'Skills',
+  packs: 'Packs',
+  memory: 'Memory',
+  settings: 'Settings',
+};
+
+function navHtml(drawer) {
+  const installed = installedApps();
+  const group = (id, label, body, actionHtml = '') => {
+    const exp = !S.navCollapsed.has(id);
+    return `<section class="nav-group" aria-labelledby="dude-nav-${id}">
+      <div class="nav-group__header">
+        <button type="button" class="nav-group__toggle" id="dude-nav-${id}" aria-expanded="${exp}" aria-controls="dude-nav-${id}-items" data-act="nav-group" data-g="${id}" data-fkey="nav-g:${id}">
+          <span>${esc(label)}</span>${ic('chev-down', 'nav-group__chevron')}
+        </button>
+        ${actionHtml ? `<span class="nav-group__actions">${actionHtml}</span>` : ''}
+      </div>
+      <div id="dude-nav-${id}-items" class="nav-group__body"${exp ? '' : ' hidden'}>${body}</div>
+    </section>`;
+  };
+  const destRow = (dest, icon, label, count = '') => {
+    const cur = S.dest === dest;
+    return `<button type="button" class="nav-row" data-act="nav-dest" data-dest="${dest}" data-fkey="nav:${dest}"${cur ? ' aria-current="page"' : ''}>
+      ${ic(icon)}<span class="nl">${esc(label)}</span>${count !== '' ? `<span class="nc">${esc(count)}</span>` : ''}
+    </button>`;
+  };
+  const appsGridTrigger = `<button type="button" id="dude-tab-apps" class="ib sm nav-group__act" data-act="nav-apps-grid" data-fkey="nav:apps-all" aria-label="All apps" data-tip="Open all apps"${S.dest === 'apps' && !S.apps.openKey ? ' aria-current="page"' : ''}>${ic('grid')}</button>`;
+  const appChildRows = installed.map((a) => {
+    const cur = S.dest === 'apps' && S.apps.openKey === a.key;
+    return `<button type="button" class="nav-row nav-row--app" data-app-nav="${esc(a.key)}" data-act="app-open" data-key="${esc(a.key)}" data-fkey="nav-app:${esc(a.key)}"${cur ? ' aria-current="page"' : ''}>
+      ${ic(a.icon)}<span class="nl">${esc(a.name)}</span><span class="nc">${esc(a.pack)}</span>
+    </button>`;
+  }).join('');
+
+  const inboxCount = S.inboxOpen > 0 ? `${S.inboxOpen} open` : '0';
+  const installedPackCount = PACK_CATALOG.filter((p) => S.installedPacks[p.name]?.installed).length;
+
+  return `<div class="nav-head">
+      <span class="ws-name" title="dude (repository workspace)">dude</span>
+      <button type="button" class="ib" data-act="${drawer ? 'drawer-close' : 'nav-hide'}" data-fkey="nav-hide" aria-label="${drawer ? 'Close navigation' : 'Hide navigation'}" data-tip="${drawer ? 'Close navigation' : 'Hide navigation'}">${ic(drawer ? 'close' : 'panel-left')}</button>
+    </div>
+    <nav class="nav-scroll" aria-label="Canvas">
+      ${group('work', 'Work', `
+        ${destRow('workbench', 'workbench', 'Workbench', `${WORK_ITEMS.length} open`)}
+        ${destRow('inbox', 'inbox', 'Inbox', inboxCount)}
+        ${destRow('new', 'plus', 'New work')}
+      `)}
+      ${group('apps', 'Apps', appChildRows, appsGridTrigger)}
+      ${group('team', 'Team & knowledge', `
+        ${destRow('specialists', 'users', 'Specialists', '19')}
+        ${destRow('skills', 'skill', 'Skills', '38')}
+        ${destRow('packs', 'pack', 'Packs', String(installedPackCount))}
+        ${destRow('memory', 'book', 'Memory', '3')}
+      `)}
+    </nav>
+    <div class="nav-foot">
+      ${destRow('settings', 'settings', 'Settings')}
+    </div>`;
+}
+
+function topHtml() {
+  const mode = layoutMode();
+  const narrow = CW < 560;
+  const navBtn = mode === 'compact' || !S.layout.navOpen
+    ? `<button type="button" class="ib" data-act="${mode === 'compact' ? 'drawer-nav' : 'nav-show'}" data-fkey="nav-toggle"${mode === 'compact' ? ' aria-haspopup="dialog" aria-controls="nav-drawer"' : ''} aria-label="${mode === 'compact' ? 'Open navigation' : 'Show navigation'}" aria-expanded="${mode === 'compact' ? S.drawer === 'nav' : false}" data-tip="${mode === 'compact' ? 'Open navigation' : 'Show navigation'}">${ic('menu')}</button>`
+    : '';
+  const ctxBtn = mode === 'docked'
+    ? `<button type="button" class="ib" data-act="right-toggle" data-fkey="tb-right" aria-controls="right" aria-expanded="${S.layout.rightOpen}" aria-label="Context pane" data-tip="${S.layout.rightOpen ? 'Hide context pane' : 'Show context pane'}">${ic('panel-right')}</button>`
+    : `<button type="button" class="ib" data-act="drawer-right" data-fkey="tb-right" aria-haspopup="dialog" aria-controls="right-drawer" aria-expanded="${S.drawer === 'right'}" aria-label="Context pane" data-tip="${S.drawer === 'right' ? 'Close context pane' : 'Open context pane'}">${ic('panel-right')}</button>`;
+
+  const title = DEST_TITLES[S.dest] || 'Apps';
+  const left = `<div class="tb-left">${navBtn}<h1 class="tb-title" id="dest-h" tabindex="-1" data-fkey="dest-h">${esc(title)}</h1></div>`;
+
+  const inLabel = S.inboxOpen > 0
+    ? `${narrow ? '' : '<span>Inbox</span>'}<span class="cnt">${narrow ? S.inboxOpen : `· ${S.inboxOpen} open`}</span>${!narrow && S.inboxBlocking ? `<span class="blk">· ${S.inboxBlocking} blocking</span>` : ''}`
+    : `${narrow ? '' : '<span>Inbox</span>'}<span class="cnt">0</span>`;
+
+  const right = `<div class="tb-right" role="toolbar" aria-label="Workspace">
+    <button type="button" class="ib lab" data-act="finder" data-fkey="finder" aria-haspopup="dialog" aria-expanded="${S.finder.open}" aria-label="Find work" data-tip="Search work items, installed apps, and packs">${ic('search')}${narrow ? '' : '<span>Find work</span>'}</button>
+    <button type="button" class="inchip" data-act="nav-dest" data-dest="inbox" data-fkey="chip-inbox"${S.dest === 'inbox' ? ' aria-current="page"' : ''} aria-label="Inbox, ${S.inboxOpen} open${S.inboxBlocking ? `, ${S.inboxBlocking} blocking` : ''}">${ic('inbox')}${inLabel}</button>
+    <button type="button" class="ib${CW < 900 ? '' : ' lab'}" data-act="refresh" data-fkey="tb-refresh" aria-label="Refresh workspace" data-tip="Refresh workspace and installed apps"${S.refresh.busy ? ' aria-disabled="true"' : ''}>${ic('refresh')}${CW < 900 ? '' : `<span>${S.refresh.busy ? 'Reading…' : 'Refresh'}</span>`}</button>
+    ${ctxBtn}
+  </div>`;
+  return `<header class="topbar">${left}${right}</header>`;
+}
+
+function statusHtml() {
+  const n = CW < 560;
+  const installed = installedApps();
+  const inv = S.invalidApps.length;
+  const readStr = S.refresh.at ? `Work read ${fmtT(S.refresh.at)}` : `Work read ${fmtDT(MOCK_NOW)}`;
+  const appsStr = inv > 0
+    ? `${installed.length} installed · ${inv} invalid withheld`
+    : `${installed.length} installed`;
+  const connLabel = S.inboxBlocking > 0 ? 'Waiting on Inbox' : 'Connected';
+  return `<footer class="statusbar" aria-label="Status">
+    <span class="sb"><span class="dot ${S.inboxBlocking > 0 ? 'warn' : 'ok'}" aria-hidden="true"></span><span>${n ? '' : 'Connection: '}<b>${esc(connLabel)}</b></span></span>
+    <span class="sb sb-read">${ic('clock')}<span>${esc(readStr)}</span></span>
+    <span class="sb">${ic('grid')}<span>Apps: <b>${esc(appsStr)}</b></span></span>
+    <span class="sb">${ic('inbox')}<span>Inbox: <b>${S.inboxOpen} open</b></span></span>
+  </footer>`;
+}
+
+/* =====================================================================
+   9. Find Work Popover (Includes Installed Pack Apps per FR-006)
+   ===================================================================== */
+function finderMatches() {
+  const q = S.finder.q.trim();
+  const items = [
+    ...installedApps().map((a) => ({ kind: 'app', key: a.key, prefix: 'App', label: a.name, meta: `${a.pack} pack` })),
+    ...WORK_ITEMS.map((w) => ({ kind: 'work', key: w.number, prefix: w.number, label: w.title, meta: w.stage })),
+    ...PACK_CATALOG.map((p) => {
+      const rec = S.installedPacks[p.name];
+      const meta = rec?.installed ? (rec.excludeApps ? 'Installed (skills only)' : 'Installed') : 'Available';
+      return { kind: 'pack', key: p.name, prefix: 'Pack', label: p.name, meta };
+    }),
+  ];
+  return (q ? items.filter((m) => matchQ(q, m.prefix, m.label, m.meta)) : items).slice(0, 10);
+}
+
+function finderHtml() {
+  const list = finderMatches();
+  const a = Math.min(S.finder.active, Math.max(0, list.length - 1));
+  const topPx = ($('.topbar') ? $('.topbar').offsetHeight + 4 : 50);
+  return `<div class="backdrop" data-act="finder-close" style="z-index:65;background:transparent"></div>
+    <div class="menu finder" role="dialog" aria-label="Find work" style="z-index:70;right:8px;top:${topPx}px;width:min(430px, calc(100% - 16px));padding:8px" data-trap>
+      <p class="hint" style="margin:0 0 6px">Search installed apps, work items, and packs. Arrow keys select; Enter opens.</p>
+      <input class="input" type="search" role="combobox" aria-expanded="true" aria-controls="finder-list" aria-autocomplete="list" aria-activedescendant="${list.length ? `fo-${a}` : ''}" aria-label="Find work, installed apps, or packs" placeholder="Search apps, work items, or packs…" value="${esc(S.finder.q)}" data-bind="finder-q" data-fkey="finder-q">
+      <ul class="plain" id="finder-list" role="listbox" aria-label="Matching results" style="margin-top:6px;max-height:240px;overflow-y:auto">
+        ${list.length ? list.map((m, i) => `<li role="option" id="fo-${i}" aria-selected="${i === a}" class="lrow" data-act="finder-pick" data-kind="${esc(m.kind)}" data-key="${esc(m.key)}" style="cursor:pointer;${i === a ? 'background:var(--d-bg-selected)' : ''}">
+          <span class="lt"><span class="pill">${esc(m.prefix)}</span><span>${hl(m.label, S.finder.q)}</span></span>
+          <span class="lm">${esc(m.meta)}</span>
+        </li>`).join('') : '<li class="empty" role="presentation">No matches.</li>'}
+      </ul>
+      <div class="row-actions" style="margin-top:8px">
+        <button type="button" class="btn quiet" data-act="finder-close" data-fkey="finder-close">Close</button>
+      </div>
+    </div>`;
+}
+
+/* =====================================================================
+   10. Shared Notice Helper & Center Surfaces
+   ===================================================================== */
+function noticeHtml(intent, title, body, opts = {}) {
+  const icon = intent === 'ok' ? 'check' : intent === 'warn' ? 'warn' : intent === 'err' ? 'alert' : 'info';
+  const roleAttr = intent === 'err' || intent === 'warn' ? 'role="alert"' : 'role="status"';
+  const focusAttr = opts.focusable ? ' tabindex="-1"' : '';
+  const fkeyAttr = opts.fkey ? ` data-fkey="${esc(opts.fkey)}"` : '';
+  return `<div class="note ${intent}" ${roleAttr}${focusAttr}${fkeyAttr}>
+    ${ic(icon)}
+    <div class="note-body">
+      <span class="note-title">${esc(title)}</span>
+      <span>${body}</span>
+      ${opts.extraHtml || ''}
+    </div>
+  </div>`;
+}
+
+function appsGridCenter() {
+  const installed = installedApps();
+  const invalid = S.invalidApps;
+
+  const coverageBanner = invalid.length > 0
+    ? noticeHtml(
+      'warn',
+      `Partial app coverage — ${plural(invalid.length, 'invalid app')} withheld`,
+      `${invalid.map((d) => `<code>${esc(d.key)}</code> (${esc(d.reason)}): ${esc(d.message)} Path: <code>${esc(d.path)}</code>.`).join(' ')} Valid installed apps remain available below.`,
+    )
+    : '';
+
+  if (installed.length === 0) {
+    return `<div class="cv"><div class="apps-wrap">
+      ${coverageBanner}
+      <section class="apps-empty" aria-labelledby="apps-empty-h">
+        <span class="app-ico" aria-hidden="true">${ic('grid')}</span>
+        <h2 id="apps-empty-h">No pack apps installed</h2>
+        <p class="prose">Mini-apps shipped by installed capability packs appear here and under <strong>Apps</strong> in the left rail. Install a pack that includes an app, such as <code>writing</code>, to launch it inside Canvas.</p>
+        <div class="row-actions">
+          <button type="button" class="btn primary" data-act="open-packs" data-fkey="empty-open-packs">${ic('pack')}<span>Open Packs</span></button>
+        </div>
+      </section>
+    </div></div>`;
+  }
+
+  const cats = categoriesForInstalled();
+  const list = filteredApps();
+  const sel = selectedApp();
+  const selKey = sel ? sel.key : null;
+
+  return `<div class="cv"><div class="apps-wrap">
+    ${coverageBanner}
+    <div class="apps-intro">
+      <p class="hint">Launch mini-apps supplied by installed packs. Arrow keys move selection; Enter opens.</p>
+    </div>
+    <div class="ctl-row">
+      <input class="input search" type="search" placeholder="Search apps by name, pack, route, or task" aria-label="Search installed pack apps" value="${esc(S.apps.query)}" data-bind="apps-q" data-fkey="apps-q">
+      <div class="seg" role="group" aria-label="Filter by app category">
+        ${cats.map(([v, l]) => `<button type="button" aria-pressed="${S.apps.category === v}" data-act="apps-cat" data-v="${esc(v)}" data-fkey="apps-cat:${esc(v)}">${esc(l)}</button>`).join('')}
+      </div>
+    </div>
+    ${list.length > 0
+      ? `<div class="app-grid" role="listbox" aria-label="Installed pack apps" data-app-grid="1">
+          ${list.map((a) => {
+            const on = a.key === selKey;
+            return `<button type="button" role="option" class="app-tile" aria-selected="${on}" tabindex="${on ? 0 : -1}" data-act="app-select" data-key="${esc(a.key)}" data-fkey="app:${esc(a.key)}">
+              <span class="app-ico" aria-hidden="true">${ic(a.icon)}</span>
+              <span class="app-name">${hl(a.name, S.apps.query)}</span>
+              <span class="app-pack">${esc(a.pack)}</span>
+            </button>`;
+          }).join('')}
+        </div>`
+      : `<div class="apps-empty" role="status">
+          <p class="prose">No installed pack apps match ${S.apps.query ? `“${esc(S.apps.query)}”` : 'this category filter'}.</p>
+          <div class="row-actions">
+            <button type="button" class="btn" data-act="apps-reset-filter" data-fkey="apps-reset-filter">Clear search and filters</button>
+          </div>
+        </div>`}
+  </div></div>`;
+}
+
+function diffColumnHtml(lines, heading, colClass) {
+  const markerFor = (kind) => (kind === 'del' ? ['-', 'Removed:'] : kind === 'add' ? ['+', 'Added:'] : kind === 'eq' ? ['=', 'Unchanged:'] : ['·', 'Blank alignment row']);
+  return `<div class="prose-col${colClass ? ` ${colClass}` : ''}">
+    <div class="prose-col-h">
+      <span class="lab">${esc(heading)}</span>
+      <span class="hint-xs">${plural(lines.filter((l) => l.kind !== 'gap').length, 'line')}</span>
+    </div>
+    <div class="diff-lines">
+      ${lines.map((l) => {
+        const [sym, sr] = markerFor(l.kind);
+        return `<div class="diff-line ${l.kind}">
+          <span class="diff-mk" aria-hidden="true">${sym}</span>
+          <span class="diff-txt"><span class="vh">${sr} </span>${l.kind === 'gap' ? '—' : esc(l.text || ' ')}</span>
+        </div>`;
+      }).join('')}
+    </div>
+  </div>`;
+}
+
+function openAppCenter(app) {
+  const ws = S.workspaces[app.key] || freshWorkspaceState(app.key);
+  const acceptAttr = app.capabilities.fileDrop.extensions.join(',');
+  const extListText = app.capabilities.fileDrop.extensions.join(', ');
+  const activeMode = app.modes.find((m) => m.id === ws.mode) || app.modes[0];
+  const noteBytes = utf8Bytes(ws.note);
+  const blockedByHost = ws.drifted || ws.removed;
+  const canInvoke = Boolean(ws.file) && !ws.sending && !blockedByHost && !ws.noteError;
+  const themeLabel = `${(THEMES[M.theme] || THEMES.clearline).name} ${M.mode === 'dark' ? 'Dark' : 'Light'}${M.density === 'compact' ? ' · Compact' : ''}`;
+  const shortRev = (ws.launchedRevision || app.revision).slice(0, 15);
+
+  const hostBanner = ws.removed
+    ? noticeHtml(
+      'warn',
+      `The ${app.pack} pack was removed while ${app.name} was open`,
+      'Invocations are stopped because the owning pack is no longer installed.',
+      { extraHtml: `<div class="row-actions" style="margin-top:4px"><button type="button" class="btn" data-act="app-close" data-fkey="host-back-apps">${ic('back')}<span>Back to Apps</span></button></div>` },
+    )
+    : ws.drifted
+      ? noticeHtml(
+        'warn',
+        `Pack refreshed while ${app.name} was open`,
+        `Installed declaration changed from <code>${esc(shortRev)}…</code> to <code>${esc(app.refreshedRevision.slice(0, 15))}…</code>. Stale invocations are paused until you reload.`,
+        { extraHtml: `<div class="row-actions" style="margin-top:4px"><button type="button" class="btn primary" data-act="app-reload" data-key="${esc(app.key)}" data-fkey="app-reload">${ic('refresh')}<span>Reload app</span></button></div>` },
+      )
+      : '';
+
+  const handoffNotice = ws.handoff
+    ? (() => {
+      const h = ws.handoff;
+      if (h.status === 'sent') {
+        return noticeHtml(
+          'ok',
+          h.title,
+          esc(h.body),
+          {
+            focusable: true,
+            fkey: 'handoff-status',
+            extraHtml: `<div class="receipt-meta">
+              <span><strong>Status:</strong> <code>sent</code></span>
+              <span><strong>Applied:</strong> <code>false</code></span>
+              <span><strong>Mode:</strong> ${esc(h.modeLabel)}</span>
+              <span><strong>Routes:</strong> ${h.routes.map((r) => `<code>${esc(r)}</code>`).join(', ')}</span>
+            </div>`,
+          },
+        );
+      }
+      return noticeHtml('warn', h.title, esc(h.body), { focusable: true, fkey: 'handoff-status' });
+    })()
+    : '';
+
+  const showOutputSection = Boolean(ws.revised.trim() || (ws.handoff && ws.handoff.status === 'sent'));
+  const derivedName = derivePolishedFilename(ws.file ? ws.file.name : 'draft.md');
+  const diff = ws.file && ws.revised.trim() ? computeLineDiff(ws.file.content, ws.revised) : null;
+
+  const outputHtml = showOutputSection
+    ? `<section class="prose-res" aria-labelledby="out-h">
+        <div class="prose-res-head">
+          <h3 class="lab" id="out-h">Non-destructive output · ${esc(ws.file ? ws.file.name : 'Draft')}</h3>
+          <span class="hint-xs">Original file stays untouched</span>
+        </div>
+        <div class="field">
+          <label class="lab" for="revised-in">Revised text</label>
+          <textarea id="revised-in" class="input" rows="5" placeholder="Paste Dude's revised prose from chat to inspect the line diff, copy, or download as a new file…" data-bind="app-revised" data-key="${esc(app.key)}" data-fkey="app-revised">${esc(ws.revised)}</textarea>
+        </div>
+        ${diff
+          ? `<div class="prose-diff" aria-label="Before and after line diff">
+              ${diffColumnHtml(diff.left, 'Before', '')}
+              ${diffColumnHtml(diff.right, `After · ${activeMode.label}`, 'after')}
+            </div>`
+          : `<p class="hint">Paste Dude's revised text above to view the side-by-side Before/After line diff with <code>-</code> / <code>+</code> / <code>=</code> markers.</p>`}
+        <div class="row-actions">
+          <button type="button" class="btn primary" data-act="app-copy" data-key="${esc(app.key)}" data-fkey="app-copy"${ws.revised.trim() ? '' : ' disabled'}>${ic('copy')}<span>Copy revised text</span></button>
+          <button type="button" class="btn" data-act="app-download" data-key="${esc(app.key)}" data-fkey="app-download"${ws.revised.trim() ? '' : ' disabled'}>${ic('download')}<span>Download as ${esc(derivedName)}</span></button>
+          ${ws.revised.trim() ? `<button type="button" class="btn quiet" data-act="app-clear-revised" data-key="${esc(app.key)}" data-fkey="app-clear-revised">Clear revised text</button>` : ''}
+        </div>
+        ${ws.outputStatus ? noticeHtml(ws.outputStatus.intent, ws.outputStatus.title, esc(ws.outputStatus.body)) : ''}
+      </section>`
+    : '';
+
+  const whyDisabled = !ws.file
+    ? `Drop a plain UTF-8 file (${extListText}) or choose a local sample draft first.`
+    : ws.removed
+      ? 'Invocations stopped because the owning pack was removed.'
+      : ws.drifted
+        ? 'Reload the app above to adopt the refreshed pack revision before sending.'
+        : ws.noteError || '';
+
+  return `<div class="cv"><div class="app-workspace">
+    <div class="app-open-head">
+      <button type="button" class="btn quiet" data-act="app-close" data-fkey="app-back">${ic('back')}<span>Apps</span></button>
+      <span class="app-ico sm" aria-hidden="true">${ic(app.icon)}</span>
+      <div class="grow">
+        <h2 id="app-h" tabindex="-1" data-fkey="app-h">${esc(app.name)}</h2>
+        <p class="sub">
+          <span><code>${esc(app.pack)}</code> pack</span>
+          <span class="sep-dot" aria-hidden="true">·</span>
+          <span>${esc(app.category)}</span>
+          <span class="sep-dot" aria-hidden="true">·</span>
+          <span class="mono">${esc(shortRev)}…</span>
+        </p>
+      </div>
+    </div>
+
+    ${hostBanner}
+
+    <section class="app-host-frame" aria-label="${esc(app.name)} workspace">
+      <div class="app-host-bar">
+        <span class="hb-item">${ic('shield')}<span>Isolated offline sandbox · typed host bridge</span></span>
+        <span class="hb-item"><span>Theme synced: <strong>${esc(themeLabel)}</strong></span></span>
+      </div>
+
+      <p class="prose">${esc(app.description)}</p>
+
+      <div class="field">
+        <span class="lab">Source file</span>
+        <div class="dropzone" data-dropzone="${esc(app.key)}">
+          <div class="dz-main">
+            ${ic('upload')}
+            <div class="dz-copy">
+              <span>Drop a ${esc(extListText)} file here</span>
+              <span class="hint-xs">Plain UTF-8 text only, up to 256 KiB. Original files are never overwritten.</span>
+            </div>
+            <button type="button" class="btn" data-act="file-pick" data-key="${esc(app.key)}" data-fkey="dz-pick">${ic('clip')}<span>Choose file</span></button>
+            <input type="file" accept="${esc(acceptAttr)}" class="vh" tabindex="-1" aria-hidden="true" data-file-input="${esc(app.key)}">
+          </div>
+          <div class="dz-quick" role="group" aria-label="Local sample drafts">
+            <span class="dz-quick-lab">Local sample drafts:</span>
+            ${app.samples.map((sm) => `<button type="button" class="btn dz-sample" data-act="app-sample" data-key="${esc(app.key)}" data-sample="${esc(sm.id)}" data-fkey="sample:${esc(sm.id)}">${esc(sm.name)}</button>`).join('')}
+          </div>
+        </div>
+
+        ${ws.fileError ? noticeHtml('err', 'File rejected', esc(ws.fileError)) : ''}
+
+        ${ws.file ? `<ul class="plain att-list" aria-label="Loaded file">
+            <li class="att-row">
+              ${ic('note')}
+              <span class="att-name">${esc(ws.file.name)}</span>
+              <span class="att-meta">${esc(fmtBytes(ws.file.bytes))} · UTF-8</span>
+              <button type="button" class="btn quiet att-rm" data-act="file-clear" data-key="${esc(app.key)}" data-fkey="file-clear" aria-label="Remove ${esc(ws.file.name)}">${ic('close')}<span>Remove</span></button>
+            </li>
+          </ul>
+          ${diff ? '' : `<pre class="draft-preview" aria-label="Loaded draft preview">${esc(ws.file.content)}</pre>`}` : ''}
+      </div>
+
+      <div class="field">
+        <div class="field-head">
+          <label class="lab" for="focus-note">Focus note (optional)</label>
+          <span class="hint-xs">${noteBytes.toLocaleString()} / ${MAX_NOTE_BYTES.toLocaleString()} B</span>
+        </div>
+        <textarea id="focus-note" class="input compact-note" rows="1" placeholder="Optional guidance for Dude, such as target audience or terms to preserve verbatim." data-bind="app-note" data-key="${esc(app.key)}" data-fkey="app-note">${esc(ws.note)}</textarea>
+        ${ws.noteError ? `<p class="why-dis" style="color:var(--d-danger-fg)">${esc(ws.noteError)}</p>` : ''}
+      </div>
+
+      <fieldset style="border:0;padding:0;margin:0;display:grid;gap:8px;min-width:0">
+        <legend class="lab">Pass mode</legend>
+        <div class="radios">
+          ${app.modes.map((m) => `<label class="opt">
+            <span class="radio-hit">
+              <input class="radio-native" type="radio" name="mode-${esc(app.id)}" value="${esc(m.id)}"${ws.mode === m.id ? ' checked' : ''} data-bind="app-mode" data-key="${esc(app.key)}" data-fkey="mode:${esc(m.id)}">
+              <span class="radio-ctl" aria-hidden="true"><span class="radio-dot"></span></span>
+            </span>
+            <span class="opt-body">
+              <span class="opt-title">${esc(m.label)}</span>
+              <span class="od">${esc(m.description)}</span>
+            </span>
+          </label>`).join('')}
+        </div>
+      </fieldset>
+
+      <div class="row-actions">
+        <button type="button" class="btn primary" data-act="app-invoke" data-key="${esc(app.key)}" data-fkey="app-invoke"${canInvoke ? '' : ' aria-disabled="true" aria-describedby="invoke-why"'}>${ic(app.icon)}<span>${ws.sending ? 'Sending to Dude…' : esc(app.actionLabel)}</span></button>
+      </div>
+      ${whyDisabled ? `<p class="why-dis" id="invoke-why">${esc(whyDisabled)}</p>` : ''}
+
+      ${handoffNotice}
+      ${outputHtml}
+    </section>
+  </div></div>`;
+}
+
+function packsCenter() {
+  const actionBanner = S.packsView.lastAction
+    ? noticeHtml('ok', S.packsView.lastAction.title, S.packsView.lastAction.body)
+    : '';
+  return `<div class="cv"><div class="apps-wrap" style="max-width:780px">
+    ${actionBanner}
+    <p class="hint">Install, refresh, or remove capability packs. Mini-app artifacts are labeled <strong>App</strong> and can be excluded on install or toggled on refresh; changes update the <strong>Apps</strong> rail section and launcher grid live without restarting Canvas.</p>
+    ${PACK_CATALOG.map((p) => {
+      const rec = S.installedPacks[p.name] || { installed: false, excludeApps: false };
+      const isInstalled = rec.installed;
+      const appExcluded = isInstalled && rec.excludeApps;
+      const appInstalled = Boolean(p.appKey && isInstalled && !appExcluded && S.installedKeys.includes(p.appKey));
+      const hi = S.packsView.highlight === p.name;
+      const statusLabel = !isInstalled ? 'Available' : appExcluded ? 'Installed · skills only' : 'Installed';
+      return `<article class="pack-card" data-pack-card="${esc(p.name)}" style="${hi ? 'border:2px solid var(--d-accent-emphasis);padding:11px 13px' : ''}">
+        <div class="pack-card-h">
+          <div>
+            <h2 style="font-size:var(--t-md);font-weight:600"><code>${esc(p.name)}</code></h2>
+            <p class="hint" style="margin-top:2px">${esc(p.description)}</p>
+          </div>
+          <span class="pill">${esc(statusLabel)}</span>
+        </div>
+        <div class="pack-items" aria-label="Provided artifacts">
+          ${p.items.map((it) => {
+            const excl = appExcluded && it.kind === 'App';
+            return `<span class="tag${excl ? ' tag-excl' : ''}"><strong>${esc(it.kind)}:</strong> <code>${esc(it.name)}</code>${excl ? ' (excluded)' : ''}</span>`;
+          }).join('')}
+        </div>
+        <div class="row-actions">
+          ${isInstalled
+            ? `${appInstalled ? `<button type="button" class="btn primary" data-act="app-open" data-key="${esc(p.appKey)}" data-fkey="pk-open:${esc(p.name)}">${ic('play')}<span>Open app</span></button>` : ''}
+               <button type="button" class="btn" data-act="pack-refresh" data-pack="${esc(p.name)}" data-fkey="pk-ref:${esc(p.name)}">${ic('refresh')}<span>Refresh pack</span></button>
+               <button type="button" class="btn" data-act="pack-remove" data-pack="${esc(p.name)}" data-fkey="pk-rm:${esc(p.name)}">Remove pack</button>`
+            : `<button type="button" class="btn primary" data-act="pack-install" data-pack="${esc(p.name)}" data-fkey="pk-inst:${esc(p.name)}">${ic('plus')}<span>Install pack</span></button>`}
+        </div>
+      </article>`;
+    }).join('')}
+    <div class="row-actions">
+      <button type="button" class="btn quiet" data-act="nav-apps-grid" data-fkey="pk-back-apps">${ic('back')}<span>Back to Apps</span></button>
+    </div>
+  </div></div>`;
+}
+
+function packDialogHtml() {
+  const dlg = S.packDialog;
+  if (!dlg) return '';
+  const pack = PACK_CATALOG.find((p) => p.name === dlg.packName);
+  if (!pack) return '';
+
+  const op = dlg.operation;
+  const verbs = { install: 'Install', refresh: 'Refresh', remove: 'Remove' };
+  const opLabels = { install: 'Install pack', refresh: 'Refresh pack', remove: 'Remove pack' };
+  const verb = verbs[op] || 'Install';
+  const title = `${verb} ${pack.name}`;
+  const confirmLabel = `${verb} ${pack.name}`;
+
+  const rec = S.installedPacks[pack.name] || { installed: false, excludeApps: false };
+  const appItems = pack.items.filter((it) => it.kind === 'App');
+  const nonAppItems = pack.items.filter((it) => it.kind !== 'App');
+  const showAppsToggle = (op === 'install' || op === 'refresh') && appItems.length > 0 && nonAppItems.length > 0;
+  const appDisplayNames = appItems.map((it) => it.displayName || it.name).join(', ');
+  const includeApps = showAppsToggle ? Boolean(dlg.includeApps) : true;
+
+  const itemRow = (it) => `<li>
+    <span class="dlg-item-label"><span class="dlg-item-kind">${esc(it.kind)}:</span> <code class="dlg-item-name">${esc(it.name)}</code></span>
+    ${it.displayName ? `<span class="hint-xs">${esc(it.displayName)}</span>` : ''}
+  </li>`;
+
+  const metaDl = `<dl class="dlg-meta">
+    <dt>Operation</dt><dd>${esc(opLabels[op] || verb)}</dd>
+    <dt>Pack</dt><dd><code>${esc(pack.name)}</code></dd>
+    <dt>Source</dt><dd>${esc(op === 'remove' ? 'Recorded profile (.dude/metadata/profile.md)' : pack.sourceLabel)}</dd>
+    ${op === 'install' ? '<dt>Required tools</dt><dd>None</dd>' : ''}
+  </dl>`;
+
+  const toggleHtml = showAppsToggle
+    ? `<div data-pack-action-apps-toggle="">
+        <label class="dlg-apps-opt">
+          <span class="chk-hit">
+            <input
+              type="checkbox"
+              class="chk-native"
+              data-pack-action-include-apps=""
+              data-bind="pack-dlg-include-apps"
+              data-fkey="pack-dlg-include-apps"
+              aria-describedby="pack-dlg-apps-hint"
+              ${includeApps ? 'checked' : ''}
+            >
+            <span class="chk-ctl" aria-hidden="true">${ic('check')}</span>
+          </span>
+          <span class="dlg-apps-copy">
+            <span class="dlg-apps-lab">Include pack mini-app(s): ${esc(appDisplayNames)}</span>
+            <span class="dlg-apps-hint" id="pack-dlg-apps-hint">${esc(
+              op === 'refresh'
+                ? 'Uncheck to keep only skills and agents and remove the mini-app.'
+                : "Uncheck to install only this pack's skills and agents without the mini-app.",
+            )}</span>
+          </span>
+        </label>
+      </div>`
+    : '';
+
+  let previewHtml = '';
+  if (op === 'install') {
+    const effectiveItems = showAppsToggle && !includeApps ? nonAppItems : pack.items;
+    const effectiveFiles = effectiveItems.map((it) => it.file);
+    previewHtml = `
+      <div class="dlg-sec">
+        <h3 class="dlg-h">Items · Adds ${esc(plural(effectiveItems.length, 'item'))}</h3>
+        <ul class="dlg-items" aria-label="Previewed items">${effectiveItems.map(itemRow).join('')}</ul>
+      </div>
+      <details class="dlg-files" data-dlg-files="1"${dlg.filesOpen ? ' open' : ''}>
+        <summary data-fkey="pack-dlg-files">${ic('chev-right')}<span>Files (${effectiveFiles.length})</span></summary>
+        <ul class="dlg-file-list" aria-label="Previewed files">${effectiveFiles.map((f) => `<li><code>${esc(f)}</code></li>`).join('')}</ul>
+      </details>
+      ${showAppsToggle && !includeApps
+        ? '<p class="hint-xs">Records <code>exclude_apps: true</code> in <code>.dude/metadata/profile.md</code> so later plain refreshes keep the mini-app excluded.</p>'
+        : '<p class="hint-xs">Start a new Copilot session after install to pick up updated skills and agents; installed mini-apps appear in Canvas Apps immediately.</p>'}`;
+  } else if (op === 'refresh') {
+    const prevItems = rec.excludeApps ? nonAppItems : pack.items;
+    const nextItems = showAppsToggle && !includeApps ? nonAppItems : pack.items;
+    const prevSet = new Set(prevItems.map((it) => it.file));
+    const nextSet = new Set(nextItems.map((it) => it.file));
+    const replacedFiles = nextItems.filter((it) => prevSet.has(it.file)).map((it) => it.file);
+    const addedFiles = nextItems.filter((it) => !prevSet.has(it.file)).map((it) => it.file);
+    const removedFiles = prevItems.filter((it) => !nextSet.has(it.file)).map((it) => it.file);
+    const totalFiles = replacedFiles.length + addedFiles.length + removedFiles.length;
+    const fileGroupHtml = (label, files) => `<div class="dlg-file-group">
+      <span class="dlg-file-group-h">${esc(label)} (${files.length})</span>
+      ${files.length ? `<ul class="dlg-file-list">${files.map((f) => `<li><code>${esc(f)}</code></li>`).join('')}</ul>` : '<span class="hint-xs">None</span>'}
+    </div>`;
+    previewHtml = `
+      ${noticeHtml('warn', 'Local edits are overwritten', 'Refreshing re-projects files from the pack source through a backup-and-rollback transaction.')}
+      <div class="dlg-sec">
+        <h3 class="dlg-h">Items · Resulting ${esc(plural(nextItems.length, 'item'))}</h3>
+        <ul class="dlg-items" aria-label="Previewed items">${nextItems.map(itemRow).join('')}</ul>
+      </div>
+      <details class="dlg-files" data-dlg-files="1"${dlg.filesOpen ? ' open' : ''}>
+        <summary data-fkey="pack-dlg-files">${ic('chev-right')}<span>Files (${totalFiles} affected)</span></summary>
+        <div class="dlg-file-groups">
+          ${fileGroupHtml('Replaced', replacedFiles)}
+          ${fileGroupHtml('Added', addedFiles)}
+          ${fileGroupHtml('Removed', removedFiles)}
+        </div>
+      </details>
+      ${showAppsToggle && !includeApps
+        ? '<p class="hint-xs">Records <code>exclude_apps: true</code> in <code>.dude/metadata/profile.md</code> and removes any projected <code>.github/apps/</code> directory for this pack.</p>'
+        : ''}`;
+  } else {
+    const curItems = rec.excludeApps ? nonAppItems : pack.items;
+    const curFiles = curItems.map((it) => it.file);
+    previewHtml = `
+      <div class="dlg-sec">
+        <h3 class="dlg-h">Items · Removes ${esc(plural(curItems.length, 'item'))}</h3>
+        <ul class="dlg-items" aria-label="Recorded items to remove">${curItems.map(itemRow).join('')}</ul>
+      </div>
+      <details class="dlg-files" data-dlg-files="1"${dlg.filesOpen ? ' open' : ''}>
+        <summary data-fkey="pack-dlg-files">${ic('chev-right')}<span>Files · Deletes ${esc(plural(curFiles.length, 'recorded file'))}</span></summary>
+        <ul class="dlg-file-list" aria-label="Recorded files to delete">${curFiles.map((f) => `<li><code>${esc(f)}</code></li>`).join('')}</ul>
+      </details>`;
+  }
+
+  return `<div class="dlg-layer" id="pack-action-dialog">
+    <div class="backdrop" data-act="pack-dlg-close"></div>
+    <section
+      class="dlg"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="pack-dlg-title"
+      data-pack-action-dialog=""
+      data-pack-action="${esc(op)}"
+      data-trap
+    >
+      <header class="dlg-head">
+        <h2 id="pack-dlg-title">${esc(title)}</h2>
+        <button type="button" class="ib" data-act="pack-dlg-close" data-fkey="pack-dlg-close" aria-label="Close ${esc(title)} dialog" data-tip="Close">${ic('close')}</button>
+      </header>
+      <div class="dlg-body" tabindex="0" role="region" aria-labelledby="pack-dlg-title" data-pack-action-body="">
+        ${metaDl}
+        ${toggleHtml}
+        ${previewHtml}
+      </div>
+      <footer class="dlg-foot">
+        <button type="button" class="btn" data-act="pack-dlg-close" data-fkey="pack-dlg-cancel">Cancel</button>
+        <button type="button" class="btn primary" data-act="pack-dlg-confirm" data-fkey="pack-dlg-confirm">${esc(confirmLabel)}</button>
+      </footer>
+    </section>
+  </div>`;
+}
+
+function companionDestCenter() {
+  if (S.dest === 'workbench') {
+    return `<div class="cv"><div class="apps-wrap" style="max-width:760px">
+      <p class="hint">Active work items in this repository.</p>
+      <ul class="plain">${WORK_ITEMS.map((w) => `<li class="lrow"><span class="lt"><span class="pill">${esc(w.number)}</span><strong>${esc(w.title)}</strong></span><span class="lm">${esc(w.stage)}</span></li>`).join('')}</ul>
+      <div class="row-actions"><button type="button" class="btn primary" data-act="nav-apps-grid" data-fkey="wb-to-apps">${ic('grid')}<span>Open Apps launcher</span></button></div>
+    </div></div>`;
+  }
+  if (S.dest === 'inbox') {
+    return `<div class="cv"><div class="apps-wrap" style="max-width:760px">
+      ${S.inboxOpen > 0
+        ? noticeHtml('warn', 'Open Inbox request waiting on your response', 'While a blocking Inbox request is open, pack app invocations report <code>blocked_by_pending</code> without altering your loaded draft.', {
+          extraHtml: `<div class="row-actions" style="margin-top:4px"><button type="button" class="btn primary" data-act="inbox-resolve" data-fkey="inbox-resolve">${ic('check')}<span>Mark sample request settled</span></button></div>`,
+        })
+        : noticeHtml('ok', 'Inbox clear', 'No open blocking requests. Pack app invocations can send directly to Dude.')}
+      <div class="row-actions"><button type="button" class="btn" data-act="nav-apps-grid" data-fkey="in-to-apps">${ic('back')}<span>Back to Apps</span></button></div>
+    </div></div>`;
+  }
+  if (S.dest === 'settings') {
+    return `<div class="cv"><div class="apps-wrap" style="max-width:680px">
+      <p class="prose">Appearance settings sync live into Canvas and any open sandboxed pack app over the typed bridge without reloading the app.</p>
+      <div class="field">
+        <span class="lab">Canvas theme</span>
+        <div class="seg" role="group" aria-label="Canvas theme">
+          ${THEME_OPTIONS.map(([v, l]) => `<button type="button" aria-pressed="${M.theme === v}" data-act="set-theme" data-v="${v}" data-fkey="st-th:${v}">${esc(l)}</button>`).join('')}
+        </div>
+      </div>
+      <div class="field">
+        <span class="lab">Mode</span>
+        <div class="seg" role="group" aria-label="Color mode">
+          <button type="button" aria-pressed="${M.mode === 'light'}" data-act="set-mode" data-v="light" data-fkey="st-md:light">Light</button>
+          <button type="button" aria-pressed="${M.mode === 'dark'}" data-act="set-mode" data-v="dark" data-fkey="st-md:dark">Dark</button>
+        </div>
+      </div>
+      <div class="field">
+        <span class="lab">Density</span>
+        <div class="seg" role="group" aria-label="Density">
+          <button type="button" aria-pressed="${M.density === 'comfortable'}" data-act="set-density" data-v="comfortable" data-fkey="st-dn:comfortable">Comfortable</button>
+          <button type="button" aria-pressed="${M.density === 'compact'}" data-act="set-density" data-v="compact" data-fkey="st-dn:compact">Compact</button>
+        </div>
+      </div>
+      <div class="row-actions"><button type="button" class="btn primary" data-act="nav-apps-grid" data-fkey="st-to-apps">${ic('grid')}<span>Return to Apps</span></button></div>
+    </div></div>`;
+  }
+  return `<div class="cv"><div class="apps-wrap" style="max-width:720px">
+    <p class="prose">Read-only workspace catalog view for <strong>${esc(DEST_TITLES[S.dest] || S.dest)}</strong>. Feature 104 focuses on the collapsible <strong>Apps</strong> rail section, launcher grid, right-pane inspector, and embedded <code>writing</code>-pack Prose Polisher workspace.</p>
+    <div class="row-actions">
+      <button type="button" class="btn primary" data-act="nav-apps-grid" data-fkey="cat-to-apps">${ic('grid')}<span>Return to Apps</span></button>
+      <button type="button" class="btn" data-act="open-packs" data-fkey="cat-to-packs">${ic('pack')}<span>Open Packs</span></button>
+    </div>
+  </div></div>`;
+}
+
+/* =====================================================================
+   11. Contextual Right-Pane Inspector (AppsInspector)
+   ===================================================================== */
+function rightPaneHtml() {
+  if (S.dest === 'packs') {
+    return `<div class="rhead"><h2>About Packs</h2></div>
+      <div class="rbody">
+        <div class="rsec"><h3>Mini-app discovery</h3><p class="hint">Canvas reads installed mini-apps from your workspace profile and installed pack projections. Installing, refreshing, or removing a pack updates the <strong>Apps</strong> rail section and grid live.</p></div>
+        <div class="rsec"><h3>Optional mini-apps</h3><p class="hint">When a pack ships mini-app(s) alongside skills or agents, you can uncheck <strong>Include pack mini-app(s)</strong> during install or toggle it later on refresh. Opt-out persists in <code>profile.md</code> as <code>exclude_apps: true</code>.</p></div>
+        <div class="rsec"><h3>Single-pack isolation</h3><p class="hint">Every mini-app belongs to one pack and invokes only verified agents or skills inside that pack.</p></div>
+      </div>`;
+  }
+
+  const app = activeApp();
+  if (!app) {
+    return `<div class="rhead"><h2>Apps</h2></div>
+      <div class="rbody">
+        <div class="rsec"><h3>Pack mini-apps</h3><p class="hint">Installed packs can contribute focused offline mini-apps routed through Dude's coordinator.</p></div>
+        <div class="rsec"><h3>Safety boundaries</h3><p class="hint">Mini-apps run inside an isolated sandbox, accept plain UTF-8 text files only, and never overwrite repository or external files.</p></div>
+        <div class="rsec"><button type="button" class="btn primary full" data-act="open-packs" data-fkey="insp-open-packs">${ic('pack')}<span>Open Packs</span></button></div>
+      </div>`;
+  }
+
+  const isOpen = S.dest === 'apps' && S.apps.openKey === app.key;
+  const isInstalled = S.installedKeys.includes(app.key);
+  const routesHtml = app.routes.map((r) => `<div><code>${esc(r.kind)}: ${esc(r.name)}</code></div>`).join('');
+  const modesHtml = app.modes.map((m) => `<div>${esc(m.label)}</div>`).join('');
+  const outputText = app.capabilities.output.join(', ');
+
+  return `<div class="rhead"><h2>${esc(app.name)}</h2></div>
+    <div class="rbody">
+      <div class="rsec app-r-hero">
+        <span class="app-ico" aria-hidden="true">${ic(app.icon)}</span>
+        <div>
+          <p class="prose" style="font-size:var(--t-sm)">${esc(app.description)}</p>
+        </div>
+      </div>
+      <div class="rsec">
+        <dl class="kv">
+          <dt>Provided by pack</dt>
+          <dd><code>${esc(app.pack)}</code> (${isInstalled ? 'installed' : 'removed'})</dd>
+          <dt>Routes through</dt>
+          <dd>${routesHtml}</dd>
+          <dt>Accepts</dt>
+          <dd>${esc(app.accepts)}</dd>
+          <dt>Modes</dt>
+          <dd>${modesHtml}</dd>
+          <dt>Output</dt>
+          <dd><code>${esc(outputText)}</code> (non-destructive)</dd>
+        </dl>
+      </div>
+      <div class="rsec">
+        ${isOpen
+          ? `<div class="row-actions">
+              <button type="button" class="btn" data-act="app-close" data-fkey="insp-all-apps">${ic('back')}<span>All apps</span></button>
+              <button type="button" class="btn" data-act="view-pack" data-pack="${esc(app.pack)}" data-fkey="insp-view-pack">${ic('pack')}<span>View pack</span></button>
+            </div>`
+          : `<button type="button" class="btn primary full" data-act="app-open" data-key="${esc(app.key)}" data-fkey="insp-open-app">${ic('play')}<span>Open app</span></button>
+             <button type="button" class="btn full" data-act="view-pack" data-pack="${esc(app.pack)}" data-fkey="insp-view-pack">${ic('pack')}<span>View pack</span></button>`}
+      </div>
+    </div>`;
+}
+
+/* =====================================================================
+   12. File Drop Validation, Bridge Handoff & Non-Destructive Outputs
+   ===================================================================== */
+function validateAndLoadFile(appKey, fileObj) {
+  const app = ALL_PACK_APPS[appKey];
+  const ws = S.workspaces[appKey];
+  if (!app || !ws || !fileObj) return;
+  const allow = app.capabilities.fileDrop.extensions;
+  const name = String(fileObj.name || '');
+  const dot = name.lastIndexOf('.');
+  const ext = dot >= 0 ? name.slice(dot).toLowerCase() : '';
+  if (!allow.includes(ext)) {
+    ws.fileError = `Unsupported file type: ${name || '(unnamed)'}. ${app.name} accepts plain UTF-8 text files (${allow.join(', ')}) up to 256 KiB.${ws.file ? ` Kept ${ws.file.name} loaded.` : ''}`;
+    render();
+    announce(ws.fileError);
+    return;
+  }
+  const content = String(fileObj.content ?? '');
+  const bytes = typeof fileObj.bytes === 'number' ? fileObj.bytes : utf8Bytes(content);
+  if (bytes > MAX_FILE_BYTES) {
+    ws.fileError = `File too large: ${name} (${fmtBytes(bytes)}). Maximum allowed size is 256 KiB.${ws.file ? ` Kept ${ws.file.name} loaded.` : ''}`;
+    render();
+    announce(ws.fileError);
+    return;
+  }
+  if (BINARY_CONTROL_RE.test(content)) {
+    ws.fileError = `Binary content rejected: ${name} contains NUL or binary control characters. Only plain UTF-8 text is accepted.${ws.file ? ` Kept ${ws.file.name} loaded.` : ''}`;
+    render();
+    announce(ws.fileError);
+    return;
+  }
+  ws.fileError = '';
+  ws.file = { name, mimeType: fileObj.mimeType || 'text/plain', content, bytes };
+  ws.outputStatus = null;
+  render();
+  announce(`Loaded ${name} (${fmtBytes(bytes)})`);
+}
+
+function readBrowserFile(appKey, file) {
+  const app = ALL_PACK_APPS[appKey];
+  if (!app || !file) return;
+  const allow = app.capabilities.fileDrop.extensions;
+  const dot = file.name.lastIndexOf('.');
+  const ext = dot >= 0 ? file.name.slice(dot).toLowerCase() : '';
+  if (!allow.includes(ext)) {
+    validateAndLoadFile(appKey, { name: file.name, content: '', bytes: file.size });
+    return;
+  }
+  if (file.size > MAX_FILE_BYTES) {
+    validateAndLoadFile(appKey, { name: file.name, content: '', bytes: file.size });
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const dec = new TextDecoder('utf-8', { fatal: true });
+      const text = dec.decode(new Uint8Array(reader.result));
+      validateAndLoadFile(appKey, { name: file.name, mimeType: file.type || 'text/plain', content: text, bytes: file.size });
+    } catch {
+      const ws = S.workspaces[appKey];
+      ws.fileError = `Invalid UTF-8 encoding in ${file.name}. Only valid UTF-8 plain text files are accepted.${ws.file ? ` Kept ${ws.file.name} loaded.` : ''}`;
+      render();
+      announce(ws.fileError);
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+/* =====================================================================
+   13. Render Loop (Focus & Scroll Preservation)
+   ===================================================================== */
+function applyLook() {
+  document.body.dataset.mode = M.mode;
+  const app = $('#app');
+  const tip = $('#tip');
+  app.dataset.mode = M.mode;
+  app.dataset.density = M.density;
+  if (tip) {
+    tip.dataset.mode = M.mode;
+    tip.dataset.density = M.density;
+  }
+  const vars = themeVars(M.theme, M.mode);
+  for (const [k, v] of Object.entries(vars)) {
+    app.style.setProperty(k, v);
+    if (tip) tip.style.setProperty(k, v);
+  }
+}
+
+function appHtml() {
+  const g = geom();
+  let centerContent = '';
+  if (S.dest === 'apps') {
+    const opened = S.apps.openKey ? ALL_PACK_APPS[S.apps.openKey] : null;
+    centerContent = opened ? openAppCenter(opened) : appsGridCenter();
+  } else if (S.dest === 'packs') {
+    centerContent = packsCenter();
+  } else {
+    centerContent = companionDestCenter();
+  }
+  const rightContent = rightPaneHtml();
+
+  if (g.mode === 'docked' && S.drawer) S.drawer = null;
+  const navPane = g.nav
+    ? `<div class="pane nav" id="nav">${navHtml(false)}</div><div class="sep" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize navigation" aria-valuemin="200" aria-valuemax="320" aria-valuenow="${g.nav}" data-sep="nav" data-fkey="sep-nav"></div>`
+    : '';
+  const rightPane = g.right
+    ? `<div class="sep" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize context pane" aria-valuemin="240" aria-valuemax="440" aria-valuenow="${g.right}" data-sep="right" data-fkey="sep-right"></div><aside class="pane right" id="right" aria-label="Context">${rightContent}</aside>`
+    : '';
+  const cols = [g.nav ? `${g.nav}px 1px` : '', 'minmax(0,1fr)', g.right ? `1px ${g.right}px` : ''].filter(Boolean).join(' ');
+  const scrollKey = `c:${S.dest}:${S.apps.openKey || 'grid'}`;
+  const center = `<main class="pane center" id="center"><div class="scroll" data-scroll="${esc(scrollKey)}" id="cscroll">${centerContent}</div></main>`;
+
+  const drawerW = Math.min(280, Math.max(180, CW - 16));
+  const rightDrawerW = Math.min(340, Math.max(180, CW - 16));
+  const rightClose = `<button type="button" class="ib" data-act="drawer-close" data-fkey="right-close" aria-label="Close context pane" data-tip="Close context pane">${ic('close')}</button>`;
+  const drawerHtml = g.mode === 'compact' && S.drawer === 'nav'
+    ? `<div class="drawer-layer" id="nav-drawer"><div class="backdrop" data-act="drawer-close"></div><div class="pane nav drawer" role="dialog" aria-modal="true" aria-label="Navigation" style="--drawer-w:${drawerW}px" data-trap>${navHtml(true)}</div></div>`
+    : g.mode === 'compact' && S.drawer === 'right'
+      ? `<div class="drawer-layer" id="right-drawer"><div class="backdrop" data-act="drawer-close"></div><aside class="pane right drawer drawer-r" role="dialog" aria-modal="true" aria-label="Context pane" style="--drawer-w:${rightDrawerW}px" data-trap>${rightContent.replace('</h2>', `</h2>${rightClose}`)}</aside></div>`
+      : '';
+
+  return `<a class="skip" href="#cscroll" data-act="skip">Skip to main content</a>
+    ${topHtml()}
+    <div class="shell" style="grid-template-columns:${cols}">${navPane}${center}${rightPane}${drawerHtml}</div>
+    ${statusHtml()}
+    ${S.finder.open ? finderHtml() : ''}
+    ${S.packDialog ? packDialogHtml() : ''}`;
+}
+
+function render() {
+  const ae = document.activeElement;
+  const prevKey = ae && ae.dataset ? ae.dataset.fkey : null;
+  let selRange = null;
+  try {
+    if (ae && (ae.tagName === 'TEXTAREA' || (ae.tagName === 'INPUT' && ['text', 'search'].includes(ae.type)))) {
+      selRange = [ae.selectionStart, ae.selectionEnd];
+    }
+  } catch { /* ignore */ }
+  $$('[data-scroll]').forEach((el) => { S.scrollMem[el.dataset.scroll] = el.scrollTop; });
+
+  applyLook();
+  $('#strip-root').innerHTML = stripHtml();
+  const app = $('#app');
+  const aw = Math.round(app.clientWidth);
+  if (aw > 0) CW = aw;
+  app.innerHTML = appHtml();
+
+  $$('[data-scroll]').forEach((el) => {
+    const top = S.scrollMem[el.dataset.scroll];
+    if (top) el.scrollTop = top;
+  });
+
+  const want = S.focusKey || prevKey;
+  S.focusKey = null;
+  if (want) {
+    const el = $(`[data-fkey="${CSS.escape(want)}"]`);
+    if (el) {
+      el.focus({ preventScroll: false });
+      if (selRange && want === prevKey) {
+        try { el.setSelectionRange(selRange[0], selRange[1]); } catch { /* ignore */ }
+      }
+    }
+  }
+  syncUrl();
+}
+
+/* =====================================================================
+   14. Event Handling (Clicks, Inputs, Drag/Drop, Keyboard, Splitters)
+   ===================================================================== */
+const ACT = {
+  skip: (_, e) => {
+    e.preventDefault();
+    const h = $('#cscroll h2[tabindex="-1"], #cscroll');
+    if (h) { if (!h.hasAttribute('tabindex')) h.tabIndex = -1; h.focus(); }
+  },
+  'nav-group': (el) => {
+    const g = el.dataset.g;
+    if (S.navCollapsed.has(g)) S.navCollapsed.delete(g); else S.navCollapsed.add(g);
+    S.focusKey = `nav-g:${g}`;
+    render();
+  },
+  'nav-hide': () => { S.layout.navOpen = false; S.focusKey = 'nav-toggle'; render(); },
+  'nav-show': () => { S.layout.navOpen = true; S.focusKey = 'nav-hide'; render(); },
+  'right-toggle': () => { S.layout.rightOpen = !S.layout.rightOpen; S.focusKey = 'tb-right'; render(); },
+  'drawer-nav': () => { S.drawer = 'nav'; S.drawerRet = 'nav-toggle'; S.focusKey = 'nav-hide'; render(); },
+  'drawer-right': () => {
+    if (S.drawer === 'right') { ACT['drawer-close'](); return; }
+    S.drawer = 'right'; S.drawerRet = 'tb-right'; S.focusKey = 'right-close'; render();
+  },
+  'drawer-close': () => { const ret = S.drawerRet || 'nav-toggle'; S.drawer = null; S.drawerRet = null; S.focusKey = ret; render(); },
+  'nav-dest': (el) => {
+    S.dest = el.dataset.dest;
+    S.drawer = null;
+    S.finder.open = false;
+    S.focusKey = 'dest-h';
+    render();
+  },
+  'nav-apps-grid': () => {
+    S.dest = 'apps';
+    const prev = S.apps.openKey;
+    S.apps.openKey = null;
+    S.drawer = null;
+    S.finder.open = false;
+    S.focusKey = prev && installedApps().some((a) => a.key === prev) ? `app:${prev}` : 'dest-h';
+    render();
+  },
+  'open-packs': () => {
+    S.dest = 'packs';
+    S.packsView.highlight = null;
+    S.drawer = null;
+    S.finder.open = false;
+    S.focusKey = 'dest-h';
+    render();
+  },
+  'view-pack': (el) => {
+    S.dest = 'packs';
+    S.packsView.highlight = el.dataset.pack;
+    S.drawer = null;
+    S.finder.open = false;
+    S.focusKey = 'dest-h';
+    render();
+    announce(`Opened Packs focused on ${el.dataset.pack}`);
+  },
+  'apps-cat': (el) => {
+    S.apps.category = el.dataset.v;
+    const list = filteredApps();
+    if (list.length && !list.some((a) => a.key === S.apps.selectedKey)) S.apps.selectedKey = list[0].key;
+    S.focusKey = `apps-cat:${el.dataset.v}`;
+    render();
+  },
+  'apps-reset-filter': () => {
+    S.apps.query = '';
+    S.apps.category = 'all';
+    const list = filteredApps();
+    if (list.length) S.apps.selectedKey = list[0].key;
+    S.focusKey = 'apps-q';
+    render();
+    announce('Cleared app search and category filter');
+  },
+  'app-select': (el, e) => {
+    if (e && e.detail >= 2) {
+      ACT['app-open'](el);
+      return;
+    }
+    S.apps.selectedKey = el.dataset.key;
+    S.focusKey = `app:${el.dataset.key}`;
+    render();
+  },
+  'app-open': (el) => {
+    const key = el.dataset.key;
+    if (!ALL_PACK_APPS[key]) return;
+    S.dest = 'apps';
+    S.apps.selectedKey = key;
+    S.apps.openKey = key;
+    S.drawer = null;
+    S.finder.open = false;
+    S.focusKey = 'app-h';
+    render();
+    announce(`Opened ${ALL_PACK_APPS[key].name}`);
+  },
+  'app-close': () => {
+    const prev = S.apps.openKey;
+    S.dest = 'apps';
+    S.apps.openKey = null;
+    S.drawer = null;
+    S.focusKey = prev && filteredApps().some((a) => a.key === prev) ? `app:${prev}` : 'dest-h';
+    render();
+    announce('Returned to Apps');
+  },
+  'app-reload': (el) => {
+    const key = el.dataset.key;
+    const app = ALL_PACK_APPS[key];
+    const ws = S.workspaces[key];
+    if (!app || !ws) return;
+    ws.launchedRevision = app.refreshedRevision;
+    ws.drifted = false;
+    if (M.guard === 'refreshed') M.guard = 'none';
+    else if (M.guard === 'both') M.guard = 'pending';
+    S.focusKey = 'app-h';
+    render();
+    announce(`Reloaded ${app.name} at refreshed pack revision`);
+  },
+  'file-pick': (el) => {
+    const input = $(`[data-file-input="${CSS.escape(el.dataset.key)}"]`);
+    if (input) input.click();
+  },
+  'app-sample': (el) => {
+    const app = ALL_PACK_APPS[el.dataset.key];
+    if (!app) return;
+    const sm = app.samples.find((x) => x.id === el.dataset.sample);
+    if (!sm) return;
+    validateAndLoadFile(app.key, { name: sm.name, mimeType: sm.mimeType, content: sm.raw, bytes: utf8Bytes(sm.raw) });
+  },
+  'file-clear': (el) => {
+    const ws = S.workspaces[el.dataset.key];
+    if (!ws) return;
+    ws.file = null;
+    ws.fileError = '';
+    ws.handoff = null;
+    ws.revised = '';
+    ws.outputStatus = null;
+    S.focusKey = 'dz-pick';
+    render();
+    announce('Removed loaded file');
+  },
+  'app-invoke': (el) => {
+    if (el.getAttribute('aria-disabled') === 'true') return;
+    const key = el.dataset.key;
+    const app = ALL_PACK_APPS[key];
+    const ws = S.workspaces[key];
+    if (!app || !ws || !ws.file || ws.sending || ws.drifted || ws.removed) return;
+    ws.sending = true;
+    ws.outputStatus = null;
+    render();
+    announce(`Sending ${ws.file.name} to Dude`);
+
+    go(() => {
+      ws.sending = false;
+      if (M.guard === 'uncertain') {
+        ws.handoff = {
+          status: 'uncertain',
+          title: 'Delivery uncertain — not resent',
+          body: 'Canvas could not confirm whether Dude received this invocation and will not resend automatically. Check chat before trying again; your loaded draft stays intact.',
+        };
+        S.focusKey = 'handoff-status';
+        render();
+        announce(ws.handoff.title);
+        return;
+      }
+      if (M.guard === 'pending' || M.guard === 'both' || S.inboxBlocking > 0) {
+        ws.handoff = {
+          status: 'blocked_by_pending',
+          title: 'Blocked by open Inbox request',
+          body: 'Dude is waiting on an open Inbox request. Answer or defer that request before sending a new app invocation. Your loaded draft and mode stay intact.',
+        };
+        S.focusKey = 'handoff-status';
+        render();
+        announce(ws.handoff.title);
+        return;
+      }
+      const modeObj = app.modes.find((m) => m.id === ws.mode) || app.modes[0];
+      const modeRoute = app.modeRoutes ? app.modeRoutes[modeObj.id] : null;
+      const routes = modeRoute
+        ? [`${modeRoute.kind}: ${modeRoute.name}`]
+        : app.routes.map((r) => `${r.kind}: ${r.name}`);
+      const idNum = String(S.receiptSeq++).padStart(2, '0');
+      const receiptId = `rec-20261215-7c4e${idNum}`;
+      ws.handoff = {
+        status: 'sent',
+        receiptId,
+        applied: false,
+        modeLabel: modeObj.label,
+        routes,
+        title: `Sent to Dude · Receipt ${receiptId}`,
+        body: "Delivered to Dude (applied: false). Delivery is not completion. Copy Dude's revised reply from chat into Revised text below to compare, copy, or download without altering the original file.",
+      };
+      S.focusKey = 'handoff-status';
+      render();
+      announce(`Sent to Dude. Receipt ${receiptId}. Delivery is not completion.`);
+    });
+  },
+  'app-copy': (el) => {
+    const ws = S.workspaces[el.dataset.key];
+    if (!ws || !ws.revised.trim()) return;
+    const done = (ok, msg) => {
+      ws.outputStatus = {
+        intent: ok ? 'ok' : 'warn',
+        title: ok ? 'Copied to clipboard' : 'Clipboard unavailable',
+        body: msg,
+      };
+      S.focusKey = 'app-copy';
+      render();
+      announce(ws.outputStatus.title);
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        const res = navigator.clipboard.writeText(ws.revised);
+        if (res && typeof res.then === 'function') {
+          res.then(
+            () => done(true, 'Copied revised text via the host bridge. Original file was not modified.'),
+            () => done(false, 'Clipboard access was denied by the host browser. Select the text in Revised text to copy manually.'),
+          );
+        } else {
+          done(false, 'Clipboard API is unavailable in this browser context. Select the text in Revised text to copy manually.');
+        }
+      } catch {
+        done(false, 'Clipboard access was denied by the host browser. Select the text in Revised text to copy manually.');
+      }
+    } else {
+      done(false, 'Clipboard API is unavailable in this browser context. Select the text in Revised text to copy manually.');
+    }
+  },
+  'app-download': (el) => {
+    const ws = S.workspaces[el.dataset.key];
+    if (!ws || !ws.revised.trim()) return;
+    const filename = derivePolishedFilename(ws.file ? ws.file.name : 'draft.md');
+    const done = (ok, msg) => {
+      ws.outputStatus = {
+        intent: ok ? 'ok' : 'warn',
+        title: ok ? `Download started: ${filename}` : 'Download unavailable',
+        body: msg,
+      };
+      S.focusKey = 'app-download';
+      render();
+      announce(ws.outputStatus.title);
+    };
+    let url = null;
+    try {
+      const blob = new Blob([ws.revised], { type: (ws.file && ws.file.mimeType) || 'text/plain;charset=utf-8' });
+      url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      const revokeUrl = url;
+      setTimeout(() => URL.revokeObjectURL(revokeUrl), 1000);
+      done(true, 'Saved as a new plain-text file via host-mediated download. The original file was not modified.');
+    } catch {
+      if (url) {
+        try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+      }
+      done(false, 'Download could not start in this browser context. Copy the revised text manually.');
+    }
+  },
+  'app-clear-revised': (el) => {
+    const ws = S.workspaces[el.dataset.key];
+    if (!ws) return;
+    ws.revised = '';
+    ws.outputStatus = null;
+    S.focusKey = 'app-revised';
+    render();
+    announce('Cleared revised text');
+  },
+  'pack-install': (el) => {
+    const p = PACK_CATALOG.find((x) => x.name === el.dataset.pack);
+    if (!p) return;
+    S.packDialog = {
+      operation: 'install',
+      packName: p.name,
+      includeApps: true,
+      filesOpen: true,
+      retKey: el.dataset.fkey || `pk-inst:${p.name}`,
+    };
+    S.focusKey = 'pack-dlg-cancel';
+    render();
+    announce(`Opened Install ${p.name} confirmation dialog`);
+  },
+  'pack-refresh': (el) => {
+    const p = PACK_CATALOG.find((x) => x.name === el.dataset.pack);
+    if (!p) return;
+    const rec = S.installedPacks[p.name] || { installed: true, excludeApps: false };
+    S.packDialog = {
+      operation: 'refresh',
+      packName: p.name,
+      includeApps: !rec.excludeApps,
+      filesOpen: true,
+      retKey: el.dataset.fkey || `pk-ref:${p.name}`,
+    };
+    S.focusKey = 'pack-dlg-cancel';
+    render();
+    announce(`Opened Refresh ${p.name} confirmation dialog`);
+  },
+  'pack-remove': (el) => {
+    const p = PACK_CATALOG.find((x) => x.name === el.dataset.pack);
+    if (!p) return;
+    S.packDialog = {
+      operation: 'remove',
+      packName: p.name,
+      includeApps: true,
+      filesOpen: true,
+      retKey: el.dataset.fkey || `pk-rm:${p.name}`,
+    };
+    S.focusKey = 'pack-dlg-cancel';
+    render();
+    announce(`Opened Remove ${p.name} confirmation dialog`);
+  },
+  'pack-dlg-close': () => {
+    if (!S.packDialog) return;
+    const ret = S.packDialog.retKey || 'dest-h';
+    S.packDialog = null;
+    S.focusKey = ret;
+    render();
+    announce('Closed pack confirmation dialog');
+  },
+  'pack-dlg-confirm': () => {
+    const dlg = S.packDialog;
+    if (!dlg) return;
+    const p = PACK_CATALOG.find((x) => x.name === dlg.packName);
+    if (!p) { S.packDialog = null; render(); return; }
+    const op = dlg.operation;
+    const appItems = p.items.filter((it) => it.kind === 'App');
+    const nonAppItems = p.items.filter((it) => it.kind !== 'App');
+    const hasToggle = (op === 'install' || op === 'refresh') && appItems.length > 0 && nonAppItems.length > 0;
+    const includeApps = hasToggle ? Boolean(dlg.includeApps) : true;
+    const prevRec = S.installedPacks[p.name] || { installed: false, excludeApps: false };
+    const fmtItems = (list) => list.map((i) => `${i.kind} <code>${esc(i.name)}</code>`).join(', ');
+
+    if (op === 'install') {
+      S.installedPacks[p.name] = { installed: true, excludeApps: hasToggle && !includeApps };
+      if (p.appKey) {
+        if (includeApps) {
+          if (!S.installedKeys.includes(p.appKey)) S.installedKeys.push(p.appKey);
+          S.workspaces[p.appKey].removed = false;
+          S.workspaces[p.appKey].drifted = false;
+          if (M.guard === 'removed') M.guard = 'none';
+          if (!S.apps.selectedKey) S.apps.selectedKey = p.appKey;
+          S.packsView.lastAction = {
+            title: `Installed ${p.name}`,
+            body: `Recorded ${fmtItems(p.items)}. Updated the Apps rail section and launcher grid live.`,
+          };
+        } else {
+          S.installedKeys = S.installedKeys.filter((k) => k !== p.appKey);
+          if (S.apps.selectedKey === p.appKey) S.apps.selectedKey = S.installedKeys[0] || null;
+          S.packsView.lastAction = {
+            title: `Installed ${p.name} (skills only; mini-app excluded)`,
+            body: `Recorded ${fmtItems(nonAppItems)} with <code>exclude_apps: true</code>. No <code>.github/apps/</code> files were projected; Apps remains empty.`,
+          };
+        }
+      } else {
+        S.packsView.lastAction = {
+          title: `Installed ${p.name}`,
+          body: `Recorded ${fmtItems(p.items)}.`,
+        };
+      }
+      S.packDialog = null;
+      S.focusKey = p.appKey && includeApps ? `pk-open:${p.name}` : `pk-ref:${p.name}`;
+      render();
+      announce(S.packsView.lastAction.title);
+      return;
+    }
+
+    if (op === 'refresh') {
+      const wasExcluded = Boolean(prevRec.excludeApps);
+      S.installedPacks[p.name] = { installed: true, excludeApps: hasToggle && !includeApps };
+      if (p.appKey) {
+        if (includeApps && wasExcluded) {
+          if (!S.installedKeys.includes(p.appKey)) S.installedKeys.push(p.appKey);
+          S.workspaces[p.appKey].removed = false;
+          S.workspaces[p.appKey].drifted = false;
+          if (!S.apps.selectedKey) S.apps.selectedKey = p.appKey;
+          S.packsView.lastAction = {
+            title: `Refreshed ${p.name} (mini-app included)`,
+            body: `Replaced ${fmtItems(nonAppItems)} and added ${fmtItems(appItems)}. Cleared <code>exclude_apps</code> and updated the Apps rail section and launcher grid live.`,
+          };
+        } else if (!includeApps && !wasExcluded) {
+          S.installedKeys = S.installedKeys.filter((k) => k !== p.appKey);
+          if (S.apps.selectedKey === p.appKey) S.apps.selectedKey = S.installedKeys[0] || null;
+          if (S.apps.openKey === p.appKey) S.workspaces[p.appKey].removed = true;
+          S.packsView.lastAction = {
+            title: `Refreshed ${p.name} (skills only; mini-app removed)`,
+            body: `Replaced ${fmtItems(nonAppItems)} and removed ${fmtItems(appItems)}. Recorded <code>exclude_apps: true</code> and updated the Apps rail section and launcher grid live.`,
+          };
+        } else if (!includeApps && wasExcluded) {
+          S.installedKeys = S.installedKeys.filter((k) => k !== p.appKey);
+          S.packsView.lastAction = {
+            title: `Refreshed ${p.name} (skills only; opt-out preserved)`,
+            body: `Replaced ${fmtItems(nonAppItems)} with <code>exclude_apps: true</code> preserved. No mini-app files were projected.`,
+          };
+        } else {
+          S.workspaces[p.appKey].drifted = true;
+          S.packsView.lastAction = {
+            title: `Refreshed ${p.name}`,
+            body: `Updated ${fmtItems(p.items)}. Any open instance of its App will prompt to reload.`,
+          };
+        }
+      } else {
+        S.packsView.lastAction = {
+          title: `Refreshed ${p.name}`,
+          body: `Updated ${fmtItems(p.items)}.`,
+        };
+      }
+      S.packDialog = null;
+      S.focusKey = `pk-ref:${p.name}`;
+      render();
+      announce(S.packsView.lastAction.title);
+      return;
+    }
+
+    if (op === 'remove') {
+      const removedItems = prevRec.excludeApps ? nonAppItems : p.items;
+      S.installedPacks[p.name] = { installed: false, excludeApps: false };
+      if (p.appKey) {
+        S.installedKeys = S.installedKeys.filter((k) => k !== p.appKey);
+        if (S.apps.selectedKey === p.appKey) S.apps.selectedKey = S.installedKeys[0] || null;
+        if (S.apps.openKey === p.appKey) S.workspaces[p.appKey].removed = true;
+      }
+      S.packsView.lastAction = {
+        title: `Removed ${p.name}`,
+        body: `Deleted ${fmtItems(removedItems)} (${plural(removedItems.length, 'recorded file')}).${p.appKey ? ' Updated the Apps rail section and launcher grid live.' : ''}`,
+      };
+      S.packDialog = null;
+      S.focusKey = `pk-inst:${p.name}`;
+      render();
+      announce(S.packsView.lastAction.title);
+    }
+  },
+  'inbox-resolve': () => {
+    S.inboxOpen = 0;
+    S.inboxBlocking = 0;
+    if (M.guard === 'pending') M.guard = 'none';
+    else if (M.guard === 'both') M.guard = 'refreshed';
+    const ws = S.workspaces['writing/prose-polisher'];
+    if (ws && ws.handoff && ws.handoff.status === 'blocked_by_pending') ws.handoff = null;
+    render();
+    announce('Sample Inbox request settled');
+  },
+  'set-theme': (el) => { M.theme = el.dataset.v; if (M.theme === 'github-app-deficient') M.mode = 'dark'; S.focusKey = el.dataset.fkey; render(); },
+  'set-mode': (el) => { M.mode = el.dataset.v; S.focusKey = el.dataset.fkey; render(); },
+  'set-density': (el) => { M.density = el.dataset.v; S.focusKey = el.dataset.fkey; render(); },
+  refresh: () => {
+    if (S.refresh.busy) return;
+    S.refresh.busy = true;
+    render();
+    announce('Refreshing workspace and installed apps');
+    go(() => {
+      TIMER_TICK += 1;
+      S.refresh = { busy: false, at: new Date(Date.parse(MOCK_NOW) + 60000 * TIMER_TICK).toISOString() };
+      render();
+      announce('Workspace refreshed');
+    });
+  },
+  finder: () => {
+    S.finder.open = !S.finder.open;
+    S.finder.q = '';
+    S.finder.active = 0;
+    S.focusKey = S.finder.open ? 'finder-q' : 'finder';
+    render();
+  },
+  'finder-close': () => { S.finder.open = false; S.focusKey = 'finder'; render(); },
+  'finder-pick': (el) => {
+    const { kind, key } = el.dataset;
+    S.finder.open = false;
+    if (kind === 'app') {
+      S.dest = 'apps';
+      S.apps.selectedKey = key;
+      S.apps.openKey = key;
+      S.focusKey = 'app-h';
+    } else if (kind === 'pack') {
+      S.dest = 'packs';
+      S.packsView.highlight = key;
+      S.focusKey = 'dest-h';
+    } else {
+      S.dest = 'workbench';
+      S.focusKey = 'dest-h';
+    }
+    render();
+  },
+};
+
+document.addEventListener('click', (e) => {
+  const mkBtn = e.target.closest('[data-mk-act]');
+  if (mkBtn) {
+    const a = mkBtn.dataset.mkAct;
+    if (a === 'strip') { M.strip = M.strip === 'closed' ? 'open' : 'closed'; render(); }
+    else if (a === 'reset') { applyScenario(M.scenario); render(); announce('Demo reset'); }
+    else if (a === 'test-docx') {
+      if (S.dest === 'apps' && S.apps.openKey) {
+        validateAndLoadFile(S.apps.openKey, { name: 'quarterly-report.docx', content: '', bytes: 18432 });
+      }
+    }
+    return;
+  }
+  const el = e.target.closest('[data-act]');
+  if (!el || el.disabled) return;
+  const fn = ACT[el.dataset.act];
+  if (fn) fn(el, e);
+});
+
+document.addEventListener('dblclick', (e) => {
+  const tile = e.target.closest('.app-tile[data-key]');
+  if (tile && $('#app').contains(tile)) ACT['app-open'](tile);
+});
+
+document.addEventListener('change', (e) => {
+  const mk = e.target.closest('[data-mk]');
+  if (mk) {
+    if (mk.dataset.mk === 'scenario') applyScenario(mk.value);
+    else if (mk.dataset.mk === 'theme') {
+      M.theme = mk.value;
+      if (M.theme === 'github-app-deficient') M.mode = 'dark';
+    } else if (mk.dataset.mk === 'mode') M.mode = mk.value;
+    else if (mk.dataset.mk === 'density') M.density = mk.value;
+    else if (mk.dataset.mk === 'guard') applyGuardToProse(mk.value);
+    render();
+    return;
+  }
+  const fi = e.target.closest('[data-file-input]');
+  if (fi && fi.files && fi.files[0]) {
+    readBrowserFile(fi.dataset.fileInput, fi.files[0]);
+    fi.value = '';
+    return;
+  }
+  const el = e.target.closest('[data-bind]');
+  if (!el) return;
+  if (el.dataset.bind === 'app-mode') {
+    const ws = S.workspaces[el.dataset.key];
+    if (ws) { ws.mode = el.value; render(); }
+  } else if (el.dataset.bind === 'pack-dlg-include-apps') {
+    if (S.packDialog) {
+      S.packDialog.includeApps = el.checked;
+      S.focusKey = 'pack-dlg-include-apps';
+      render();
+      announce(el.checked
+        ? 'Pack mini-app included in preview.'
+        : 'Pack mini-app excluded from preview.');
+    }
+  }
+});
+
+document.addEventListener('input', (e) => {
+  const el = e.target.closest('[data-bind]');
+  if (!el) return;
+  const b = el.dataset.bind;
+  if (b === 'apps-q') {
+    S.apps.query = el.value;
+    const list = filteredApps();
+    if (list.length && !list.some((a) => a.key === S.apps.selectedKey)) S.apps.selectedKey = list[0].key;
+    render();
+  } else if (b === 'finder-q') {
+    S.finder.q = el.value;
+    S.finder.active = 0;
+    render();
+  } else if (b === 'app-note') {
+    const ws = S.workspaces[el.dataset.key];
+    if (ws) {
+      ws.note = el.value;
+      ws.noteError = utf8Bytes(ws.note) > MAX_NOTE_BYTES ? 'Focus note exceeds the 8 KiB limit.' : '';
+      render();
+    }
+  } else if (b === 'app-revised') {
+    const ws = S.workspaces[el.dataset.key];
+    if (ws) { ws.revised = el.value; render(); }
+  }
+});
+
+document.addEventListener('toggle', (e) => {
+  const devDet = e.target.closest('details[data-mk-dev]');
+  if (devDet) M.departures = devDet.open;
+  const filesDet = e.target.closest('details[data-dlg-files]');
+  if (filesDet && S.packDialog) S.packDialog.filesOpen = filesDet.open;
+}, true);
+
+/* Drag-and-drop plain-text intake */
+document.addEventListener('dragover', (e) => {
+  const dz = e.target.closest('[data-dropzone]');
+  if (!dz) return;
+  e.preventDefault();
+  dz.classList.add('over');
+});
+document.addEventListener('dragleave', (e) => {
+  const dz = e.target.closest('[data-dropzone]');
+  if (dz && !dz.contains(e.relatedTarget)) dz.classList.remove('over');
+});
+document.addEventListener('drop', (e) => {
+  const dz = e.target.closest('[data-dropzone]');
+  if (!dz) return;
+  e.preventDefault();
+  dz.classList.remove('over');
+  if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+    readBrowserFile(dz.dataset.dropzone, e.dataTransfer.files[0]);
+  }
+});
+
+/* Keyboard navigation: Layered Escape, Focus Trap, Finder Combobox, 2D Roving-Tabindex Grid, Splitters */
+document.addEventListener('keydown', (e) => {
+  const t = document.activeElement;
+  if (e.key === 'Escape') {
+    if (S.packDialog) { e.preventDefault(); ACT['pack-dlg-close'](); return; }
+    if (S.finder.open) { e.preventDefault(); ACT['finder-close'](); return; }
+    if (S.drawer) { e.preventDefault(); ACT['drawer-close'](); return; }
+    if (S.dest === 'apps') {
+      if (S.apps.openKey) { e.preventDefault(); ACT['app-close'](); return; }
+      if (S.apps.query) {
+        e.preventDefault();
+        S.apps.query = '';
+        S.focusKey = 'apps-q';
+        render();
+        announce('Cleared app search');
+        return;
+      }
+      if (S.apps.category !== 'all') {
+        e.preventDefault();
+        S.apps.category = 'all';
+        S.focusKey = 'apps-cat:all';
+        render();
+        announce('Reset category filter to All');
+        return;
+      }
+    }
+  }
+  if (e.key === 'Tab') {
+    const trap = $('[data-pack-action-dialog][data-trap]') || $('[data-trap]');
+    if (trap) {
+      const f = $$('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]:not([tabindex="-1"])', trap)
+        .filter((x) => x.offsetParent !== null);
+      if (f.length) {
+        if (!trap.contains(t)) { e.preventDefault(); (e.shiftKey ? f[f.length - 1] : f[0]).focus(); }
+        else if (e.shiftKey && t === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+        else if (!e.shiftKey && t === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+      }
+    }
+  }
+  if (S.finder.open && t && t.dataset.fkey === 'finder-q') {
+    const list = finderMatches();
+    if (e.key === 'ArrowDown' && list.length) { e.preventDefault(); S.finder.active = (S.finder.active + 1) % list.length; render(); return; }
+    if (e.key === 'ArrowUp' && list.length) { e.preventDefault(); S.finder.active = (S.finder.active - 1 + list.length) % list.length; render(); return; }
+    if (e.key === 'Enter' && list.length) {
+      e.preventDefault();
+      const pick = list[Math.min(S.finder.active, list.length - 1)];
+      ACT['finder-pick']({ dataset: { kind: pick.kind, key: pick.key } });
+      return;
+    }
+  }
+  if (t && t.dataset && t.dataset.fkey === 'apps-q') {
+    const list = filteredApps();
+    if (e.key === 'Enter' && list.length) {
+      e.preventDefault();
+      const sel = selectedApp();
+      if (sel) ACT['app-open']({ dataset: { key: sel.key } });
+      return;
+    }
+    if (e.key === 'ArrowDown' && list.length) {
+      e.preventDefault();
+      const sel = selectedApp();
+      const tile = sel && $(`[data-fkey="app:${CSS.escape(sel.key)}"]`);
+      if (tile) tile.focus();
+      return;
+    }
+  }
+  const tile = t && t.closest ? t.closest('.app-grid .app-tile') : null;
+  if (tile && t === tile) {
+    const tiles = $$('.app-grid .app-tile');
+    const i = tiles.indexOf(tile);
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      ACT['app-open'](tile);
+      return;
+    }
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
+      e.preventDefault();
+      const top0 = tiles[0] ? Math.round(tiles[0].getBoundingClientRect().top) : 0;
+      let cols = 0;
+      for (const x of tiles) {
+        if (Math.abs(Math.round(x.getBoundingClientRect().top) - top0) <= 4) cols += 1;
+        else break;
+      }
+      cols = Math.max(1, cols);
+      let j = i;
+      if (e.key === 'ArrowRight') j = Math.min(tiles.length - 1, i + 1);
+      else if (e.key === 'ArrowLeft') j = Math.max(0, i - 1);
+      else if (e.key === 'ArrowDown') j = Math.min(tiles.length - 1, i + cols);
+      else if (e.key === 'ArrowUp') j = Math.max(0, i - cols);
+      else if (e.key === 'Home') j = 0;
+      else if (e.key === 'End') j = tiles.length - 1;
+      if (tiles[j]) {
+        S.apps.selectedKey = tiles[j].dataset.key;
+        S.focusKey = `app:${tiles[j].dataset.key}`;
+        render();
+      }
+      return;
+    }
+  }
+  const sep = t && t.closest ? t.closest('.sep[data-sep]') : null;
+  if (sep && ['ArrowLeft', 'ArrowRight', 'Home'].includes(e.key)) {
+    e.preventDefault();
+    if (e.key === 'Home') {
+      if (sep.dataset.sep === 'nav') S.layout.navW = 240;
+      else S.layout.rightW = 296;
+    } else {
+      const d = e.key === 'ArrowRight' ? 16 : -16;
+      if (sep.dataset.sep === 'nav') S.layout.navW = Math.max(200, Math.min(320, S.layout.navW + d));
+      else S.layout.rightW = Math.max(240, Math.min(440, S.layout.rightW - d));
+    }
+    S.focusKey = sep.dataset.fkey;
+    render();
+  }
+});
+
+/* Pointer resize for docked vertical splitters */
+document.addEventListener('pointerdown', (e) => {
+  const sep = e.target.closest('.sep[data-sep]');
+  if (!sep) return;
+  e.preventDefault();
+  const which = sep.dataset.sep;
+  const startX = e.clientX;
+  const startW = which === 'nav' ? S.layout.navW : S.layout.rightW;
+  sep.classList.add('dragging');
+  const onMove = (ev) => {
+    const dx = ev.clientX - startX;
+    if (which === 'nav') S.layout.navW = Math.max(200, Math.min(320, startW + dx));
+    else S.layout.rightW = Math.max(240, Math.min(440, startW - dx));
+    render();
+  };
+  const onUp = () => {
+    sep.classList.remove('dragging');
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+  };
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+});
+
+/* Tooltips on [data-tip] */
+const tipEl = $('#tip');
+function showTip(el) {
+  const text = el.dataset.tip;
+  if (!text) return;
+  tipEl.textContent = text;
+  tipEl.hidden = false;
+  const r = el.getBoundingClientRect();
+  const left = Math.max(6, Math.min(window.innerWidth - tipEl.offsetWidth - 6, r.left + r.width / 2 - tipEl.offsetWidth / 2));
+  const top = r.bottom + 6 + tipEl.offsetHeight > window.innerHeight ? Math.max(6, r.top - tipEl.offsetHeight - 6) : r.bottom + 6;
+  tipEl.style.left = `${left}px`;
+  tipEl.style.top = `${top}px`;
+}
+function hideTip() { tipEl.hidden = true; }
+document.addEventListener('pointerover', (e) => { const el = e.target.closest('[data-tip]'); if (el) showTip(el); });
+document.addEventListener('pointerout', (e) => { if (e.target.closest('[data-tip]')) hideTip(); });
+document.addEventListener('focusin', (e) => { const el = e.target.closest('[data-tip]'); if (el) showTip(el); });
+document.addEventListener('focusout', () => hideTip());
+
+/* Resize observer for docked <-> compact layout switching */
+const ro = new ResizeObserver((entries) => {
+  for (const entry of entries) {
+    const w = Math.round(entry.contentRect.width);
+    if (w > 0 && w !== CW) {
+      CW = w;
+      render();
+    }
+  }
+});
+
+readUrl();
+CW = Math.round($('#app').clientWidth) || window.innerWidth;
+render();
+ro.observe($('#app'));
+</script>
+</body>
+</html>

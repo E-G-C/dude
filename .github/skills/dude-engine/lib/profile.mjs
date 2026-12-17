@@ -25,7 +25,7 @@ const PREDECESSOR_KINDS = Object.freeze(['agents', 'skills', 'instructions', 'pr
  * @typedef {{ type: 'local', location: string, custom?: true }
  *   | { type: 'remote', repository: string, requested_ref: string, resolved_commit: string | null, custom?: true, folder?: string }} ProfileSource
  */
-/** @typedef {{ files: string[], source: ProfileSource }} ProfileEntry */
+/** @typedef {{ files: string[], source: ProfileSource, exclude_apps?: true }} ProfileEntry */
 /** @typedef {{ installed: Record<string, ProfileEntry> }} Profile */
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
@@ -85,14 +85,13 @@ function validatePackNames(installed) {
 }
 
 /**
- * Resolve one profile-owned artifact without accepting alternate separators,
- * traversal, nested artifact paths, another pack's namespace, or symbolic links.
- * @param {string} root
+ * Validate a canonical profile artifact path without reading the filesystem.
+ * Accepts `.github/{agents,skills,instructions,prompts,apps}/<name>` under the
+ * owning pack's `dude-pack-<packName>-*` namespace.
  * @param {string} relPath
  * @param {string} packName
- * @returns {string}
  */
-export function resolveProfileArtifact(root, relPath, packName) {
+export function validateCanonicalArtifactPath(relPath, packName) {
   if (typeof relPath !== 'string'
     || !relPath
     || relPath.includes('\\')
@@ -101,7 +100,7 @@ export function resolveProfileArtifact(root, relPath, packName) {
     || relPath.split('/').some((part) => !part || part === '.' || part === '..')) {
     throw new Error(`unsafe pack profile path '${relPath}'`);
   }
-  const match = /^\.github\/(agents|skills|instructions|prompts)\/([^/]+)$/.exec(relPath);
+  const match = /^\.github\/(agents|skills|instructions|prompts|apps)\/([^/]+)$/.exec(relPath);
   if (!match) {
     throw new Error(`pack profile path '${relPath}' is outside approved pack installation roots`);
   }
@@ -118,6 +117,21 @@ export function resolveProfileArtifact(root, relPath, packName) {
   if (!belongsToPack(relPath, packName)) {
     throw new Error(`pack profile path '${relPath}' is not owned by pack '${packName}' under the dude-pack-${packName}-* namespace`);
   }
+  if (kind === 'apps' && name.length <= `dude-pack-${packName}-`.length) {
+    throw new Error(`pack profile path '${relPath}' is not owned by pack '${packName}' under dude-pack-${packName}-<slug>`);
+  }
+}
+
+/**
+ * Resolve one profile-owned artifact without accepting alternate separators,
+ * traversal, nested artifact paths, another pack's namespace, or symbolic links.
+ * @param {string} root
+ * @param {string} relPath
+ * @param {string} packName
+ * @returns {string}
+ */
+export function resolveProfileArtifact(root, relPath, packName) {
+  validateCanonicalArtifactPath(relPath, packName);
 
   const absoluteRoot = path.resolve(root);
   const absolutePath = path.resolve(absoluteRoot, ...relPath.split('/'));
@@ -204,7 +218,14 @@ function validateCanonicalProfile(value, options = {}) {
   const installed = {};
   const claimedPaths = new Map();
   for (const [name, rawEntry] of Object.entries(value.installed)) {
-    if (!isObject(rawEntry) || !hasExactFields(rawEntry, ['files', 'source'])) {
+    if (!isObject(rawEntry)) {
+      throw new Error(`profile.md installed.${name} has unsupported or missing fields`);
+    }
+    if ('exclude_apps' in rawEntry && rawEntry.exclude_apps !== true) {
+      throw new Error(`profile.md installed.${name}.exclude_apps must be true, or absent when pack apps are included`);
+    }
+    const excludeApps = rawEntry.exclude_apps === true;
+    if (!hasExactFields(rawEntry, ['files', 'source', ...(excludeApps ? ['exclude_apps'] : [])])) {
       throw new Error(`profile.md installed.${name} has unsupported or missing fields`);
     }
     if (!Array.isArray(rawEntry.files) || rawEntry.files.length === 0) {
@@ -217,7 +238,7 @@ function validateCanonicalProfile(value, options = {}) {
       if (files.includes(relPath)) throw new Error(`profile.md installed.${name}.files repeats '${relPath}'`);
       try {
         if (options.root) resolveProfileArtifact(options.root, relPath, name);
-        else validatePredecessorArtifactPath(relPath, name);
+        else validateCanonicalArtifactPath(relPath, name);
       } catch (error) {
         throw new Error(`profile.md installed.${name}.files: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -227,7 +248,14 @@ function validateCanonicalProfile(value, options = {}) {
       files.push(relPath);
     }
     requireSorted(files, `profile.md installed.${name}.files`);
-    installed[name] = { files, source: validateCanonicalSource(rawEntry.source, name) };
+    if (excludeApps && files.some((relPath) => relPath.startsWith('.github/apps/'))) {
+      throw new Error(`profile.md installed.${name} cannot set exclude_apps while recording .github/apps/ files`);
+    }
+    installed[name] = {
+      files,
+      source: validateCanonicalSource(rawEntry.source, name),
+      ...(excludeApps ? { exclude_apps: true } : {}),
+    };
   }
   return { installed };
 }
@@ -454,6 +482,7 @@ export function serializeProfileDocument(profile, options = {}) {
       files: [...entry.files].sort(),
       // Validation returned a fresh source with only its variant's fields, in canonical order.
       source: entry.source,
+      ...(entry.exclude_apps === true ? { exclude_apps: true } : {}),
     };
   }
   return `# Install Profile
