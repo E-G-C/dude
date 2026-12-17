@@ -3,6 +3,7 @@ import {
   AlertTriangle, ArrowLeft, ArrowUpRight, CheckCircle2, Circle, FileText, GripHorizontal, GripVertical,
   Highlighter, Info, MessageSquare, Minus, MousePointer2, PanelBottom, PanelLeft, Redo2, Save, Square, Undo2, X,
 } from 'lucide-react';
+import { resolveRequestDisplay } from '../lib/request-display.mjs';
 import { Badge } from './components/ui/badge.jsx';
 import { Button } from './components/ui/button.jsx';
 import {
@@ -27,21 +28,24 @@ export function loadReviewEngine() {
   return import(entry);
 }
 
-const TOOLS = [
+const READINESS_ERRORS = new Set(['review_frame_unresponsive', 'review_not_ready', 'review_view_unsettled']);
+
+export const REVIEW_TOOLS = [
   ['select', 'Select', MousePointer2, 'V'], ['comment', 'Comment', MessageSquare, 'C'],
   ['box', 'Box', Square, 'B'], ['circle', 'Circle', Circle, 'O'],
   ['arrow', 'Arrow', ArrowUpRight, 'A'], ['line', 'Line', Minus, 'L'],
   ['highlight', 'Highlight', Highlighter, 'H'],
 ];
+const TOOLS = REVIEW_TOOLS;
 
 // Where the palette is parked, as an offset from the current placement's home
 // corner. Presentation only, for this open workspace: nothing is stored, and a
 // transform keeps the palette out of flow, so parking it never reflows the stage.
-const TOOLS_HOME = Object.freeze({ x: 0, y: 0 });
-const TOOLS_HOME_SPOT = 'Tools at the default spot.';
-const TOOLS_STEP = 16;
-const TOOLS_KEYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-const TOOLS_CORNERS = [
+export const TOOLS_HOME = Object.freeze({ x: 0, y: 0 });
+export const TOOLS_HOME_SPOT = 'Tools at the default spot.';
+export const TOOLS_STEP = 16;
+export const TOOLS_KEYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+export const TOOLS_CORNERS = [
   ['Top left', 'minX', 'minY'], ['Top right', 'maxX', 'minY'],
   ['Bottom left', 'minX', 'maxY'], ['Bottom right', 'maxX', 'maxY'],
 ];
@@ -52,7 +56,7 @@ const TOOLS_CORNERS = [
  * flight, and the range always contains zero, so a palette parked over the
  * element being marked can always be brought back.
  */
-function toolsLimits(palette, band) {
+export function toolsLimits(palette, band) {
   if (!palette || !band) return null;
   const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = palette;
   const room = { width: band.clientWidth, height: band.clientHeight };
@@ -63,7 +67,7 @@ function toolsLimits(palette, band) {
   };
 }
 
-function clampToolsOffset(offset, limits) {
+export function clampToolsOffset(offset, limits) {
   if (!limits) return { ...offset, limits };
   return {
     x: Math.min(Math.max(Math.round(offset.x), limits.minX), limits.maxX),
@@ -73,7 +77,7 @@ function clampToolsOffset(offset, limits) {
 }
 
 /** Say where the palette landed, and which edge stopped it. */
-function describeToolsSpot({ x, y, limits }) {
+export function describeToolsSpot({ x, y, limits }) {
   const distance = [];
   if (x) distance.push(`${Math.abs(x)} px ${x > 0 ? 'right' : 'left'}`);
   if (y) distance.push(`${Math.abs(y)} px ${y > 0 ? 'down' : 'up'}`);
@@ -86,6 +90,228 @@ function describeToolsSpot({ x, y, limits }) {
   }
   const spot = distance.length ? `Tools ${distance.join(' and ')} from the default spot.` : TOOLS_HOME_SPOT;
   return edges.length ? `${spot} At the ${edges.join(' and ')} edge${edges.length > 1 ? 's' : ''}.` : spot;
+}
+
+/**
+ * Shared floating-palette state, ResizeObserver clamping, pointer dragging, and
+ * keyboard arrow/Home/corner parking used by both ReviewWorkspace and
+ * AttachmentEditor with zero duplicated palette math in app.js.
+ */
+export function useToolsPalette(band, palette, ready = true, offsetKey = 'reviewToolsOffset') {
+  const [toolsVertical, setToolsVertical] = useState(true);
+  const [toolsSpot, setToolsSpot] = useState(TOOLS_HOME_SPOT);
+  const [toolsMenu, setToolsMenu] = useState(false);
+  const toolsParked = useRef(TOOLS_HOME);
+  const toolsAt = useRef(TOOLS_HOME), toolsDrag = useRef(null), toolsDragged = useRef(false);
+  const toolsFrame = useRef(null);
+
+  const paintTools = next => {
+    toolsAt.current = { x: next.x, y: next.y };
+    if (!palette.current) return;
+    // The drag owns just this transform. No inherited CSS variables, React
+    // renders, layout reads, or live-region text changes on pointer movement.
+    palette.current.style.transform = `translate(${next.x}px, ${next.y}px)`;
+    palette.current.dataset[offsetKey] = `${next.x},${next.y}`;
+  };
+  const commitTools = next => {
+    toolsParked.current = { x: next.x, y: next.y };
+    paintTools(next);
+    setToolsSpot(describeToolsSpot(next));
+  };
+  const parkTools = desired => commitTools(clampToolsOffset(desired, toolsLimits(palette.current, band.current)));
+  const parkToolsAtCorner = (x, y) => {
+    const limits = toolsLimits(palette.current, band.current);
+    if (limits) parkTools({ x: limits[x], y: limits[y] });
+  };
+  const startToolsMove = event => {
+    if (event.button !== 0 || !event.isPrimary || !palette.current || !band.current) return;
+    toolsDragged.current = false;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    toolsDrag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY,
+      origin: toolsAt.current, desired: toolsAt.current, limits: toolsLimits(palette.current, band.current), moved: false };
+  };
+  const continueToolsMove = event => {
+    const drag = toolsDrag.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+    if (!drag.moved && toolsMenu) setToolsMenu(false);
+    drag.moved = true;
+    drag.desired = { x: drag.origin.x + dx, y: drag.origin.y + dy };
+    if (toolsFrame.current === null) toolsFrame.current = requestAnimationFrame(() => {
+      toolsFrame.current = null;
+      if (toolsDrag.current) paintTools(clampToolsOffset(toolsDrag.current.desired, toolsDrag.current.limits));
+    });
+  };
+  const endToolsMove = event => {
+    const drag = toolsDrag.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    cancelAnimationFrame(toolsFrame.current); toolsFrame.current = null;
+    if (drag.moved) commitTools(clampToolsOffset(drag.desired, drag.limits));
+    toolsDrag.current = null;
+    toolsDragged.current = drag.moved;
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  };
+  const moveToolsByKey = event => {
+    const step = TOOLS_KEYS[event.key];
+    const reset = ['Home', 'Enter', ' '].includes(event.key);
+    if (!step && !reset) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.preventBaseUIHandler?.();
+    const scale = event.shiftKey ? TOOLS_STEP * 3 : TOOLS_STEP;
+    parkTools(step ? { x: toolsAt.current.x + step[0] * scale, y: toolsAt.current.y + step[1] * scale } : TOOLS_HOME);
+  };
+
+  useEffect(() => {
+    const stage = band.current;
+    if (!stage) return undefined;
+    const observer = new ResizeObserver(() => {
+      const limits = toolsLimits(palette.current, stage);
+      const drag = toolsDrag.current;
+      if (drag) drag.limits = limits;
+      if (!limits) return;
+      const next = clampToolsOffset(drag ? toolsAt.current : toolsParked.current, limits);
+      const current = toolsAt.current;
+      if (next.x === current.x && next.y === current.y) return;
+      paintTools(next);
+      setToolsSpot(describeToolsSpot(next));
+    });
+    observer.observe(stage);
+    return () => { observer.disconnect(); cancelAnimationFrame(toolsFrame.current); };
+  }, [ready, offsetKey]);
+
+  useLayoutEffect(() => {
+    if (!ready) return;
+    const limits = toolsLimits(palette.current, band.current);
+    if (!limits) return;
+    const next = clampToolsOffset(toolsParked.current, limits);
+    if (next.x !== toolsAt.current.x || next.y !== toolsAt.current.y) {
+      paintTools(next);
+      setToolsSpot(describeToolsSpot(next));
+    }
+  }, [toolsVertical, ready]);
+
+  return {
+    toolsVertical, setToolsVertical, toolsSpot, toolsMenu, setToolsMenu, toolsDragged,
+    commitTools, parkTools, parkToolsAtCorner, startToolsMove, continueToolsMove, endToolsMove, moveToolsByKey,
+  };
+}
+
+/**
+ * Shared floating annotation palette chrome used by both ReviewWorkspace and
+ * AttachmentEditor. Keeps Review's exact `data-review-tools*` attributes when
+ * `attrPrefix="review"` and isolates AttachmentEditor under `attrPrefix="att"`.
+ */
+export function FloatingPalette({
+  paletteRef, sectionRef, active, paletteState, tools, selectedTool, busy, disabledReason,
+  focusableWhenDisabled = false, canUndo, canRedo, undoFocusable = false, redoFocusable = false,
+  describedBy, onTool, onUndo, onRedo, attrPrefix = 'review',
+}) {
+  const moveHint = useId(), firstToolMenuItem = useRef(null);
+  const {
+    toolsVertical, setToolsVertical, toolsSpot, toolsMenu, setToolsMenu, toolsDragged,
+    commitTools, parkTools, parkToolsAtCorner, startToolsMove, continueToolsMove, endToolsMove, moveToolsByKey,
+  } = paletteState;
+  const dismissAttr = `data-${attrPrefix}-tools-dismiss`;
+  const attrs = {
+    [`data-${attrPrefix}-tools`]: '',
+    [`data-${attrPrefix}-tools-offset`]: '0,0',
+  };
+  return <>
+    {toolsMenu && active && <div className="dude-tools-menu-dismiss" {...{ [dismissAttr]: '' }} aria-hidden="true"
+      onPointerDown={event => event.preventDefault()} onClick={() => setToolsMenu(false)} />}
+    <div ref={paletteRef} {...attrs}
+      className={cn('dude-drawing-toolbar', toolsVertical ? 'dude-drawing-toolbar-vertical' : 'dude-drawing-toolbar-horizontal')}>
+      <Menu modal={false} open={toolsMenu && active} onOpenChange={(nextOpen, details) => {
+        if (details?.event?.defaultPrevented
+          || (!nextOpen && details?.event?.type === 'pointerdown'
+            && details?.event?.target?.hasAttribute?.(dismissAttr))) {
+          details?.cancel?.();
+          return;
+        }
+        if (nextOpen && toolsDragged.current) {
+          toolsDragged.current = false;
+          details?.cancel?.();
+          return;
+        }
+        setToolsMenu(nextOpen);
+      }}>
+        <MenuTrigger render={
+          <Button variant="subtle" size="sm" {...{ [`data-${attrPrefix}-tools-grip`]: '' }}
+            className={cn('dude-tool-grip', toolsVertical ? 'dude-tool-grip-vertical' : 'dude-tool-grip-horizontal')}
+            aria-label="Move tools" aria-describedby={moveHint}
+            title="Move tools. Click for positions, drag, or use arrow keys. Hold Shift for a longer step. Enter, Space, or Home resets."
+            onMouseDown={event => event.preventBaseUIHandler?.()}
+            onPointerDown={startToolsMove} onPointerMove={continueToolsMove}
+            onPointerUp={endToolsMove} onPointerCancel={endToolsMove} onLostPointerCapture={endToolsMove}
+            onKeyDown={moveToolsByKey}
+            onClick={event => {
+              if (toolsDragged.current) {
+                toolsDragged.current = false;
+                event.preventDefault();
+                event.preventBaseUIHandler?.();
+                return;
+              }
+              event.preventBaseUIHandler?.();
+              setToolsMenu(open => !open);
+            }} />
+        }>
+          {toolsVertical ? <GripHorizontal aria-hidden="true" /> : <GripVertical aria-hidden="true" />}
+        </MenuTrigger>
+        <MenuContent container={sectionRef} positionMethod="fixed" side="right" align="start"
+          {...{ [`data-${attrPrefix}-tools-menu`]: '' }} initialFocus={firstToolMenuItem}
+          onKeyDown={event => event.stopPropagation()}
+          onClick={event => event.stopPropagation()}>
+          <MenuGroup>
+            {TOOLS_CORNERS.map(([label, x, y], index) => <MenuItem key={label}
+              ref={index === 0 ? firstToolMenuItem : undefined}
+              onClick={() => parkToolsAtCorner(x, y)}>{label}</MenuItem>)}
+          </MenuGroup>
+          <MenuSeparator />
+          <MenuGroup>
+            <MenuItem onClick={() => parkTools(TOOLS_HOME)}>Reset to default spot</MenuItem>
+          </MenuGroup>
+        </MenuContent>
+      </Menu>
+      <Toolbar orientation={toolsVertical ? 'vertical' : 'horizontal'} aria-label="Annotation tools"
+        className={cn('dude-drawing-tools', toolsVertical ? 'dude-drawing-tools-vertical' : 'dude-drawing-tools-horizontal')}>
+        {tools.map(([tool, label, Icon, shortcut]) => <ToolbarToggleButton key={tool}
+          className="dude-tool-button" pressed={selectedTool === tool}
+          disabled={busy} focusableWhenDisabled={focusableWhenDisabled}
+          aria-label={`${label} (${shortcut})`} aria-keyshortcuts={shortcut}
+          title={busy && disabledReason ? disabledReason : `${label} (${shortcut})`}
+          aria-describedby={busy ? describedBy : undefined}
+          onClick={() => onTool(tool)}>
+          <Icon aria-hidden="true" />
+        </ToolbarToggleButton>)}
+        <ToolbarSeparator />
+        <ToolbarButton className="dude-tool-button" aria-label="Undo annotation" disabled={busy || !canUndo}
+          focusableWhenDisabled={undoFocusable} onClick={onUndo}>
+          <Undo2 aria-hidden="true" />
+        </ToolbarButton>
+        <ToolbarButton className="dude-tool-button" aria-label="Redo annotation" disabled={busy || !canRedo}
+          focusableWhenDisabled={redoFocusable} onClick={onRedo}>
+          <Redo2 aria-hidden="true" />
+        </ToolbarButton>
+      </Toolbar>
+      <Button variant="subtle" className="dude-tool-button"
+        aria-label={toolsVertical ? 'Switch tools to horizontal' : 'Switch tools to vertical'}
+        title={toolsVertical ? 'Switch tools to horizontal' : 'Switch tools to vertical'}
+        onClick={() => {
+          setToolsMenu(false);
+          setToolsVertical(value => !value);
+          commitTools(TOOLS_HOME);
+        }}>
+        {toolsVertical ? <PanelBottom aria-hidden="true" /> : <PanelLeft aria-hidden="true" />}
+      </Button>
+      <span id={moveHint} className="dude-visually-hidden">
+        Click or tap to choose a corner or reset the tools. Drag to park them elsewhere.
+        Arrow keys move 16 px; hold Shift for 48 px. Enter, Space, or Home returns them to the default spot.
+      </span>
+      <span role="status" className="dude-visually-hidden">{toolsSpot}</span>
+    </div>
+  </>;
 }
 
 function captureUnavailableReason(capture) {
@@ -153,15 +379,10 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
   const [detailsTip, setDetailsTip] = useState(false);
   // Presentation only, for this open workspace. Nothing is stored, and the
   // palette is out of flow, so neither placement changes the frame geometry.
-  const [toolsVertical, setToolsVertical] = useState(true);
-  const [toolsSpot, setToolsSpot] = useState(TOOLS_HOME_SPOT);
-  const [toolsMenu, setToolsMenu] = useState(false);
-  const band = useRef(null), palette = useRef(null), firstToolMenuItem = useRef(null);
-  // The spot the reviewer chose, and the spot the current stage can show.
-  const toolsParked = useRef(TOOLS_HOME);
-  const toolsAt = useRef(TOOLS_HOME), toolsDrag = useRef(null), toolsDragged = useRef(false);
-  const toolsFrame = useRef(null);
-  const moveHint = useId(), reviewHint = useId(), saveHint = useId(), detailsHint = useId(), sendHint = useId(), fieldIds = useId();
+  const band = useRef(null), palette = useRef(null);
+  const paletteState = useToolsPalette(band, palette);
+  const { setToolsMenu } = paletteState;
+  const reviewHint = useId(), saveHint = useId(), detailsHint = useId(), sendHint = useId(), fieldIds = useId();
   const reviewTone = theme === 'dark' ? 'dark' : 'light';
   const [message, setMessage] = useState(null);
   const [submission, setSubmission] = useState(null);
@@ -235,6 +456,13 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
   const attempt = data.attempts[entry.key];
   const actionError = messageError ? currentMessage : submission?.phase === 'failed' && !annotationBlocked
     ? { message: attempt?.message || submission.message } : null;
+  const submissionError = submission?.phase === 'failed' && (
+    !messageError || (
+      Boolean(message?.duringSend)
+      && currentMessage.code === (submission.code ?? 'review_unavailable')
+      && currentMessage.message === submission.message
+    )
+  );
   // Local delivery is a past fact; the current receipt still owns its outcome.
   const receiptOutcome = record?.receipt?.acknowledgment?.outcome;
   const sentStale = state?.stale || record?.phase === 'source_changed' || record?.receipt?.freshness === 'stale';
@@ -267,7 +495,9 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
     text: 'This request is no longer waiting. Your markup is retained; return to the owner context.', error: true,
   } : actionError && actionError.code !== 'review_outside_viewport' ? {
     title: actionError.code === 'review_drawing_outside' ? 'Drawing needs more room'
-      : submission?.phase === 'failed' && !submission.code ? 'Delivery not confirmed' : 'Annotations not sent',
+      : submissionError
+        ? (!submission.code ? 'Delivery not confirmed' : 'Annotations not sent')
+        : READINESS_ERRORS.has(actionError.code) ? 'Review not ready' : 'Review needs attention',
     text: actionError.message, error: true,
   } : annotationBlocked && blockers.length ? {
     title: 'Send blocked',
@@ -304,7 +534,7 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
         callbacks.current.onReviewed(entry.key, Boolean(value.ready && !value.stale && value.editable));
       },
       onMessage: value => {
-        setMessage(value);
+        setMessage(value?.error ? { ...value, duringSend: sending.current } : value);
         // The engine has already selected the annotation it names, so opening
         // this list is the whole answer for both codes. Only the gesture that
         // asked for a comment claims the comment field.
@@ -401,95 +631,6 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [inspector, active, selected?.id]);
 
-  // Keep the parked palette on the stage the way a window stays on screen:
-  // while the stage is shorter or narrower, show the parked spot clamped to it,
-  // and bring it back when the room returns. A disclosure whose classic
-  // scrollbar briefly narrows the page must not move the tools for good. This
-  // only reads geometry and rewrites a transform; it never sizes the frame.
-  useEffect(() => {
-    const stage = band.current;
-    if (!stage) return undefined;
-    const observer = new ResizeObserver(() => {
-      const limits = toolsLimits(palette.current, stage);
-      const drag = toolsDrag.current;
-      if (drag) drag.limits = limits;
-      if (!limits) return;
-      // A drag owns the painted spot until it ends and parks its own result.
-      const next = clampToolsOffset(drag ? toolsAt.current : toolsParked.current, limits);
-      const current = toolsAt.current;
-      if (next.x === current.x && next.y === current.y) return;
-      paintTools(next);
-      setToolsSpot(describeToolsSpot(next));
-    });
-    observer.observe(stage);
-    return () => { observer.disconnect(); cancelAnimationFrame(toolsFrame.current); };
-  }, []);
-
-  const paintTools = next => {
-    toolsAt.current = { x: next.x, y: next.y };
-    if (!palette.current) return;
-    // The drag owns just this transform. No inherited CSS variables, React
-    // renders, layout reads, or live-region text changes on pointer movement.
-    palette.current.style.transform = `translate(${next.x}px, ${next.y}px)`;
-    palette.current.dataset.reviewToolsOffset = `${next.x},${next.y}`;
-  };
-  // Record where the reviewer put the tools, then show and announce that spot.
-  const commitTools = next => {
-    toolsParked.current = { x: next.x, y: next.y };
-    paintTools(next);
-    setToolsSpot(describeToolsSpot(next));
-  };
-  const parkTools = desired => commitTools(clampToolsOffset(desired, toolsLimits(palette.current, band.current)));
-  const parkToolsAtCorner = (x, y) => {
-    // Use the actual layout limits, not guessed destinations that the clamp
-    // would override. Each named corner is reachable in either orientation.
-    const limits = toolsLimits(palette.current, band.current);
-    if (limits) parkTools({ x: limits[x], y: limits[y] });
-  };
-  const startToolsMove = event => {
-    if (event.button !== 0 || !event.isPrimary || !palette.current || !band.current) return;
-    toolsDragged.current = false;
-    // Capture on the grip itself. The engine draws from its own overlay, so a
-    // captured palette drag can never reach the annotation surface.
-    event.currentTarget.setPointerCapture(event.pointerId);
-    toolsDrag.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY,
-      origin: toolsAt.current, desired: toolsAt.current, limits: toolsLimits(palette.current, band.current), moved: false };
-  };
-  const continueToolsMove = event => {
-    const drag = toolsDrag.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
-    if (!drag.moved && Math.hypot(dx, dy) < 3) return;
-    if (!drag.moved && toolsMenu) setToolsMenu(false);
-    drag.moved = true;
-    drag.desired = { x: drag.origin.x + dx, y: drag.origin.y + dy };
-    if (toolsFrame.current === null) toolsFrame.current = requestAnimationFrame(() => {
-      toolsFrame.current = null;
-      if (toolsDrag.current) paintTools(clampToolsOffset(toolsDrag.current.desired, toolsDrag.current.limits));
-    });
-  };
-  const endToolsMove = event => {
-    const drag = toolsDrag.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    cancelAnimationFrame(toolsFrame.current); toolsFrame.current = null;
-    if (drag.moved) commitTools(clampToolsOffset(drag.desired, drag.limits));
-    toolsDrag.current = null;
-    toolsDragged.current = drag.moved;
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-  };
-  const moveToolsByKey = event => {
-    const step = TOOLS_KEYS[event.key];
-    const reset = ['Home', 'Enter', ' '].includes(event.key);
-    if (!step && !reset) return;
-    // Stop here: arrow and Home keys move the palette, they never reach the
-    // engine's shortcuts, scroll the mock, or open the position menu.
-    event.preventDefault();
-    event.stopPropagation();
-    event.preventBaseUIHandler?.();
-    const scale = event.shiftKey ? TOOLS_STEP * 3 : TOOLS_STEP;
-    parkTools(step ? { x: toolsAt.current.x + step[0] * scale, y: toolsAt.current.y + step[1] * scale } : TOOLS_HOME);
-  };
-
   const command = async action => {
     try { return await engine.current.command(action); }
     catch (error) { setMessage({ error: true, message: error.message, code: error.code }); return null; }
@@ -552,6 +693,7 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
   const send = async () => {
     if (sending.current || busy || !state.capture?.available || !state.annotations.length) return;
     sending.current = true;
+    setMessage(null);
     setSubmission({ phase: 'capturing' });
     try {
       // seal returns the exact adapter-validated response; never manufacture
@@ -589,6 +731,7 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
   const targets = state?.targets || [];
   const targetItems = [{ value: null, label: 'Choose an option' },
     ...targets.map(target => ({ value: target.selector, label: target.label || target.selector }))];
+  const requestDisplay = resolveRequestDisplay(entry.record.request, data?.needs?.limits?.titleChars ?? 60);
 
   return <TooltipProvider>
     <section ref={section} className={cn('dude-review', !active && 'hidden')}
@@ -606,7 +749,7 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
         </Button>
         <div className="dude-review-identity" tabIndex={0} role="group" aria-label="Review request identity, scrollable">
           <span className="dude-eyebrow">Reviewing · {scopeTitle || scopeLabel(entry.record.request.scope)}</span>
-          <h1 className="dude-review-prompt">{entry.record.request.prompt}</h1>
+          <h1 className="dude-review-prompt">{requestDisplay.title}</h1>
         </div>
         <Badge className="shrink-0" variant={state?.stale ? 'warning' : 'info'}>
           {state?.stale ? 'Stale source' : savedEvidence || state?.status === 'sealed' ? 'Sealed evidence' : state?.ready ? 'Review' : 'Loading mock'}
@@ -629,11 +772,15 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
             aria-label="Source">
             <div className="dude-source-details">
               <div className="flex items-center justify-between gap-2 min-w-0">
-                <span className="font-semibold">Request scope</span>
+                <span className="font-semibold">{requestDisplay.body !== null ? 'Request description' : 'Request scope'}</span>
                 <PopoverClose render={<Button variant="subtle" size="icon-xs" aria-label="Close source" title="Close source" />}>
                   <X aria-hidden="true" />
                 </PopoverClose>
               </div>
+              {requestDisplay.body !== null && <>
+                <p className="dude-prose">{requestDisplay.body}</p>
+                <span className="font-semibold">Request scope</span>
+              </>}
               <ScopeIdentity scope={entry.record.request.scope} title={scopeTitle} browsingLabel={browsingLabel} />
               <span className="dude-code">Request: {entry.record.request.requestRef} · Revision: {entry.record.request.revision}</span>
               <span className="font-semibold">Reviewed source</span>
@@ -822,110 +969,17 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
         </div>
         <div ref={band} className="dude-canvas-band">
           <div ref={host} className="dude-engine-host" data-review-engine-host="" />
-          {/* A click outside the menu dismisses it without starting a mark.
-              This stage-only layer is out of flow and below the palette. */}
-          {toolsMenu && active && <div className="dude-tools-menu-dismiss" data-review-tools-dismiss="" aria-hidden="true"
-            onPointerDown={event => event.preventDefault()} onClick={() => setToolsMenu(false)} />}
-          <div ref={palette} data-review-tools="" data-review-tools-offset="0,0"
-            className={cn('dude-drawing-toolbar', toolsVertical ? 'dude-drawing-toolbar-vertical' : 'dude-drawing-toolbar-horizontal')}>
-            {/* A grab strip, not a tool slot. It stays outside the scroller with
-                the orientation switch, so tools parked over the element being
-                marked are always reachable again by pointer or keyboard. */}
-            <Menu modal={false} open={toolsMenu && active} onOpenChange={(nextOpen, details) => {
-              if (details?.event?.defaultPrevented
-                || (!nextOpen && details?.event?.type === 'pointerdown'
-                  && details?.event?.target?.hasAttribute?.('data-review-tools-dismiss'))) {
-                details?.cancel?.();
-                return;
-              }
-              if (nextOpen && toolsDragged.current) {
-                toolsDragged.current = false;
-                details?.cancel?.();
-                return;
-              }
-              setToolsMenu(nextOpen);
-            }}>
-              <MenuTrigger render={
-                <Button variant="subtle" size="sm" data-review-tools-grip=""
-                  className={cn('dude-tool-grip', toolsVertical ? 'dude-tool-grip-vertical' : 'dude-tool-grip-horizontal')}
-                  aria-label="Move tools" aria-describedby={moveHint}
-                  title="Move tools. Click for positions, drag, or use arrow keys. Hold Shift for a longer step. Enter, Space, or Home resets."
-                  onMouseDown={event => event.preventBaseUIHandler?.()}
-                  onPointerDown={startToolsMove} onPointerMove={continueToolsMove}
-                  onPointerUp={endToolsMove} onPointerCancel={endToolsMove} onLostPointerCapture={endToolsMove}
-                  onKeyDown={moveToolsByKey}
-                  onClick={event => {
-                    if (toolsDragged.current) {
-                      toolsDragged.current = false;
-                      event.preventDefault();
-                      event.preventBaseUIHandler?.();
-                      return;
-                    }
-                    event.preventBaseUIHandler?.();
-                    setToolsMenu(open => !open);
-                  }} />
-              }>
-                {toolsVertical ? <GripHorizontal aria-hidden="true" /> : <GripVertical aria-hidden="true" />}
-              </MenuTrigger>
-              <MenuContent container={section} positionMethod="fixed" side="right" align="start"
-                data-review-tools-menu="" initialFocus={firstToolMenuItem}
-                onKeyDown={event => event.stopPropagation()}
-                onClick={event => event.stopPropagation()}>
-                <MenuGroup>
-                  {TOOLS_CORNERS.map(([label, x, y], index) => <MenuItem key={label}
-                    ref={index === 0 ? firstToolMenuItem : undefined}
-                    onClick={() => parkToolsAtCorner(x, y)}>{label}</MenuItem>)}
-                </MenuGroup>
-                <MenuSeparator />
-                <MenuGroup>
-                  <MenuItem onClick={() => parkTools(TOOLS_HOME)}>Reset to default spot</MenuItem>
-                </MenuGroup>
-              </MenuContent>
-            </Menu>
-            <Toolbar orientation={toolsVertical ? 'vertical' : 'horizontal'} aria-label="Annotation tools"
-              className={cn('dude-drawing-tools', toolsVertical ? 'dude-drawing-tools-vertical' : 'dude-drawing-tools-horizontal')}>
-              {/* A source reread can briefly suspend commands under native
-                  keyboard focus. focusableWhenDisabled blocks activation without
-                  moving that focus to BODY; unavailable/stale tools stay natively disabled. */}
-              {TOOLS.map(([tool, label, Icon, shortcut]) => <ToolbarToggleButton key={tool}
-                className="dude-tool-button" pressed={(state?.tool || 'select') === tool}
-                disabled={busy} focusableWhenDisabled={Boolean(actionable && state?.busy)}
-                aria-label={`${label} (${shortcut})`} title={busy ? disabledReason : `${label} (${shortcut})`}
-                aria-describedby={busy ? reviewHint : undefined}
-                onClick={() => void command({ type: 'tool', tool })}>
-                <Icon aria-hidden="true" />
-              </ToolbarToggleButton>)}
-              <ToolbarSeparator />
-              <ToolbarButton className="dude-tool-button" aria-label="Undo annotation" disabled={busy || !state?.canUndo}
-                focusableWhenDisabled={Boolean(actionable && state?.busy && state?.canUndo)}
-                onClick={() => void command({ type: 'undo' })}>
-                <Undo2 aria-hidden="true" />
-              </ToolbarButton>
-              <ToolbarButton className="dude-tool-button" aria-label="Redo annotation" disabled={busy || !state?.canRedo}
-                focusableWhenDisabled={Boolean(actionable && state?.busy && state?.canRedo)}
-                onClick={() => void command({ type: 'redo' })}>
-                <Redo2 aria-hidden="true" />
-              </ToolbarButton>
-            </Toolbar>
-            {/* Keep the presentation switch outside the tool scroller. It remains
-                reachable at either scroll end, even while the engine is busy. */}
-            <Button variant="subtle" className="dude-tool-button"
-              aria-label={toolsVertical ? 'Switch tools to horizontal' : 'Switch tools to vertical'}
-              title={toolsVertical ? 'Switch tools to horizontal' : 'Switch tools to vertical'}
-              onClick={() => {
-                // Each placement anchors to its own corner, so start it there.
-                setToolsMenu(false);
-                setToolsVertical(value => !value);
-                commitTools(TOOLS_HOME);
-              }}>
-              {toolsVertical ? <PanelBottom aria-hidden="true" /> : <PanelLeft aria-hidden="true" />}
-            </Button>
-            <span id={moveHint} className="dude-visually-hidden">
-              Click or tap to choose a corner or reset the tools. Drag to park them elsewhere.
-              Arrow keys move 16 px; hold Shift for 48 px. Enter, Space, or Home returns them to the default spot.
-            </span>
-            <span role="status" className="dude-visually-hidden">{toolsSpot}</span>
-          </div>
+          <FloatingPalette paletteRef={palette} sectionRef={section} active={active}
+            paletteState={paletteState} tools={TOOLS} selectedTool={state?.tool || 'select'}
+            busy={busy} disabledReason={disabledReason}
+            focusableWhenDisabled={Boolean(actionable && state?.busy)}
+            canUndo={Boolean(state?.canUndo)} canRedo={Boolean(state?.canRedo)}
+            undoFocusable={Boolean(actionable && state?.busy && state?.canUndo)}
+            redoFocusable={Boolean(actionable && state?.busy && state?.canRedo)}
+            describedBy={reviewHint}
+            onTool={tool => void command({ type: 'tool', tool })}
+            onUndo={() => void command({ type: 'undo' })}
+            onRedo={() => void command({ type: 'redo' })} />
         </div>
         <div className="dude-review-status" role="status" id={reviewHint}>
           {noticeTitle ? <Button size="sm" variant="subtle" className="dude-review-notice"

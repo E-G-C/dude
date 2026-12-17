@@ -12,7 +12,9 @@ import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs.jsx';
 import { Toolbar, ToolbarButton } from './components/ui/toolbar.jsx';
 import { cn } from './lib/utils.js';
 import { useCanvasTheme } from './theme.js';
-import { currentRequests, matchesRequestScope, NeedsYou, NewIdea, Notice } from './needs-you.jsx';
+import { currentRequests, matchesRequestScope, NeedsYou, Notice } from './needs-you.jsx';
+import { DEFAULT_NEW_WORK_DRAFT, NewWork, NewWorkContext, newWorkContextTitle } from './new-work.jsx';
+import { AttachmentEditor } from './attachment-editor.jsx';
 import { loadReviewEngine, ReviewHistory, ReviewWorkspace } from './review.jsx';
 import { CATALOG_KINDS, importPermission, requestKey, useCanvasData } from './use-canvas-data.js';
 import { AppearanceLivePreview, PackActionDialog, Settings } from './settings.jsx';
@@ -330,10 +332,11 @@ function App() {
   // The confirmed appearance and the host's tone live outside Settings'
   // workspace-keyed lifetime; Review receives only the truthful host tone.
   const themeState = useCanvasTheme();
-  const { hostTone, density } = themeState;
+  const { hostTone, tone, density } = themeState;
   const [tab, setTab] = useState('overview'), [selection, setSelection] = useState(null);
   const [selectedRequest, setSelectedRequest] = useState(null), [wb, setWb] = useState(DEFAULT_WORKBENCH);
-  const [idea, setIdea] = useState(''), [drafts, setDrafts] = useState({});
+  const [newWork, setNewWork] = useState(DEFAULT_NEW_WORK_DRAFT), [drafts, setDrafts] = useState({});
+  const [editingAttachment, setEditingAttachment] = useState(null);
   const [review, setReview] = useState(null), [reviewActive, setReviewActive] = useState(false);
   const [reviewed, setReviewed] = useState(null), [history, setHistory] = useState(null), [message, setMessage] = useState('');
   // 104: Pack Apps launcher state (strictly two-option Installed | Available defaulting to Installed) and shared action dialog.
@@ -377,7 +380,9 @@ function App() {
   const githubSeen = useRef({ view: null, acted: 0 }), githubTimer = useRef(null);
   const needsPanel = useRef(null), updateRequests = useRef(0), titleRef = useRef(null), drawerReturn = useRef(null);
   const paneBodyRef = useRef(null), focusPreview = useRef(false), requestRow = useRef(null), beforeNew = useRef('needs');
-  const settingsActive = tab === 'settings' && !reviewActive && !history;
+  const editing = Boolean(editingAttachment);
+  const focusedWorkspace = reviewActive || editing;
+  const settingsActive = tab === 'settings' && !focusedWorkspace && !history;
   const aboutActive = settingsActive && settingsSection === 'about';
   const appearanceActive = settingsActive && settingsSection === 'appearance';
   const accountsActive = settingsActive && settingsSection === 'accounts';
@@ -432,7 +437,7 @@ function App() {
       cancelHistory();
       opening.current = null;
       setTab('overview'); setSelection(null); setSelectedRequest(null); setWb(DEFAULT_WORKBENCH); setItemViews({});
-      setIdea(''); setDrafts({}); setReview(null); setReviewActive(false); setReviewed(null); setHistory(null);
+      setNewWork(DEFAULT_NEW_WORK_DRAFT); setEditingAttachment(null); setDrafts({}); setReview(null); setReviewActive(false); setReviewed(null); setHistory(null);
       setMessage(''); setReadKeys(new Set()); setMemo({});
       setSettingsReturn(null);
       setSettingsSection('appearance'); setPacksSub('installed');
@@ -518,11 +523,12 @@ function App() {
       });
       return () => cancelAnimationFrame(frame);
     }
-    if (reviewActive) return;
+    if (reviewActive || editing) return;
     focusNext.current = null;
     const panel = main.current?.querySelector('[role="tabpanel"]:not([hidden])');
     const returnRow = selection || position.current;
-    const node = destination === 'search' ? search.current || pageHeading(panel) : destination === 'idea' ? panel?.querySelector('textarea')
+    const node = destination === 'search' ? search.current || pageHeading(panel)
+      : destination === 'idea' ? panel?.querySelector('textarea, input:not([type="file"])') || pageHeading(panel)
       : destination === 'app-heading' ? panel?.querySelector('[data-app-heading]') || pageHeading(panel)
       : destination === 'app-tile' && appsView.sel ? panel?.querySelector(`[data-app-tile="${CSS.escape(appsView.sel)}"]`) || pageHeading(panel)
       : destination === 'app-search' ? panel?.querySelector('[data-apps-search]') || pageHeading(panel)
@@ -537,7 +543,7 @@ function App() {
       // The status can sit below the first screenful of a short panel.
       if (destination === 'import-status') node.scrollIntoView({ block: 'nearest' });
     }
-  }, [tab, selection, selectedRequest, reviewActive, history, restoreReturnFocus, reveal, appsView]);
+  }, [tab, selection, selectedRequest, reviewActive, editing, history, restoreReturnFocus, reveal, appsView]);
   // A drawer dismissed in place returns focus to the control that opened it.
   useLayoutEffect(() => {
     const trigger = drawerReturn.current;
@@ -558,7 +564,7 @@ function App() {
     if (destination !== 'settings') { setSettingsSection('appearance'); setPacksSub('installed'); }
     // Moving to another view closes its drawer; focus goes to the new view, not back to the trigger.
     drawerReturn.current = null; setDrawer(null);
-    setHistory(null); setReviewActive(false); setFindOpen(false); setMessage(''); setLaterSaid('');
+    setHistory(null); setReviewActive(false); setFindOpen(false); setEditingAttachment(null); setMessage(''); setLaterSaid('');
     focusNext.current = focus; setTab(destination);
   }, [cancelHistory]);
   const railNavigate = value => {
@@ -645,6 +651,62 @@ function App() {
     scroll.current = 0; position.current = null;
     navigate('overview', 'search');
   };
+  const openAttachmentEditor = useCallback((scope, item) => {
+    if (!item || item.kind !== 'upload' || item.fk !== 'image') return;
+    setEditingAttachment(current => {
+      if (current) return current;
+      const list = newWork[scope]?.att || [];
+      const otherBytes = list.reduce(
+        (sum, entry) => sum + (entry.kind === 'upload' && entry.id !== item.id ? (entry.bytes || 0) : 0),
+        0,
+      );
+      return { scope, item: { ...item }, otherBytes };
+    });
+    setDrawer(null);
+    setFindOpen(false);
+    setMessage('');
+  }, [newWork]);
+  const restoreAnnotateFocus = useCallback(attachmentId => {
+    requestAnimationFrame(() => {
+      const target = attachmentId
+        ? main.current?.querySelector(`[data-nw-annotate="${CSS.escape(attachmentId)}"]`)
+        : null;
+      if (target && !target.disabled && target.getClientRects().length) target.focus({ preventScroll: true });
+      else titleRef.current?.focus({ preventScroll: true });
+    });
+  }, []);
+  const handleAttachmentSaved = useCallback((updated, meta = {}) => {
+    const active = editingAttachment;
+    if (!active || !updated?.attachmentId) return;
+    const { scope } = active;
+    const count = meta.count || 0;
+    const suffix = meta.hasComments ? ' and a comment legend' : '';
+    const notice = `Updated ${updated.name} with ${plural(count, 'annotation')}${suffix}.`;
+    setNewWork(previous => ({
+      ...previous,
+      [scope]: {
+        ...previous[scope],
+        savedNotice: notice,
+        att: previous[scope].att.map(entry => (entry.id === updated.attachmentId
+          ? {
+            ...entry,
+            name: updated.name,
+            bytes: updated.bytes,
+            mime: updated.mime,
+            sha256: updated.sha256,
+            rev: (entry.rev || 0) + 1,
+          }
+          : entry)),
+      },
+    }));
+    setEditingAttachment(null);
+    restoreAnnotateFocus(updated.attachmentId);
+  }, [editingAttachment, restoreAnnotateFocus]);
+  const handleAttachmentCancel = useCallback(() => {
+    const id = editingAttachment?.item?.id ?? null;
+    setEditingAttachment(null);
+    restoreAnnotateFocus(id);
+  }, [editingAttachment, restoreAnnotateFocus]);
   // New work's Cancel returns to the view it was opened from.
   const newIdea = () => {
     if (tab !== 'new') beforeNew.current = tab;
@@ -744,7 +806,7 @@ function App() {
       reviewReturn.current = returning;
       setSelectedRequest(key);
       setReview({ key, record, review: opened, module, restoreRequested: restore });
-      setReviewed(null); setHistory(null); setDrawer(null); setFindOpen(false); setReviewActive(true);
+      setReviewed(null); setHistory(null); setEditingAttachment(null); setDrawer(null); setFindOpen(false); setReviewActive(true);
     } catch (error) {
       // Recovery errors belong to the existing Review notice, not a new row
       // above the frame. The old engine stays mounted if opening fails.
@@ -869,11 +931,13 @@ function App() {
   const selectedGridApp = visibleApps.find(a => a.key === appsView.sel) ?? visibleApps[0] ?? null;
   const inspectorApp = appsView.open ? openedApp : selectedGridApp;
   const railCurrent = reviewActive || history ? 'needs' : tab === 'settings' && settingsSection === 'packs' ? 'packs' : tab;
-  // The context pane belongs to the view: provenance and links beside work, the Appearance live preview
-  // beside Settings > Appearance, AppsInspector beside Apps, and nothing beside New work or other Settings sections (FR-001).
-  const rightKind = reviewActive || history ? null : tab === 'settings' ? (settingsSection === 'appearance' ? 'preview' : null)
-    : tab === 'new' ? null : tab;
-  const rightTitle = rightKind === 'apps' ? (inspectorApp?.name ?? 'Apps')
+  // The context pane belongs to the view: provenance and links beside work, mode-specific
+  // guidance/preview beside New work, AppsInspector beside Apps, the Appearance live preview
+  // beside Settings > Appearance, and nothing beside Settings > Accounts or other Settings sections.
+  const rightKind = focusedWorkspace || history ? null : tab === 'settings' ? (settingsSection === 'appearance' ? 'preview' : null)
+    : tab;
+  const rightTitle = rightKind === 'new' ? newWorkContextTitle(newWork.mode)
+    : rightKind === 'apps' ? (inspectorApp?.name ?? 'Apps')
     : ({ overview: 'Workspace', needs: 'About Inbox', preview: 'Preview' }[rightKind] ?? 'Details');
   const rightDocked = Boolean(docked && rightKind && rightOpen);
   if (drawer === 'right' && (docked || !rightKind)) setDrawer(null);
@@ -888,6 +952,14 @@ function App() {
     if (!docked) { openDrawer('right', trigger); return; }
     if (rightDocked) { paneBodyRef.current?.focus({ preventScroll: true }); return; }
     focusPreview.current = true;
+    setRightOpen(true);
+  };
+  const openAccounts = useCallback(() => {
+    navigate('settings');
+    setSettingsSection('accounts');
+  }, [navigate]);
+  const openNewWorkContext = event => {
+    if (!docked) { openDrawer('right', event?.currentTarget); return; }
     setRightOpen(true);
   };
   const refreshPacks = packsListed;
@@ -928,7 +1000,8 @@ function App() {
       started, Clarification, Scope choice, Design review, Permission, and Host observation.</p></section>
     <section className="dude-pane-section"><h3>Receipts</h3><p className="dude-eyebrow">Sent means delivered. Accepted means the owner
       recognized it. Applied appears only when the owner reports the change.</p></section>
-  </> : rightKind === 'preview' ? <AppearanceLivePreview onBack={drawer === 'right' ? closeDrawer : null} />
+  </> : rightKind === 'new' ? <NewWorkContext draft={newWork} rows={rows} data={data} onAccounts={openAccounts} />
+    : rightKind === 'preview' ? <AppearanceLivePreview onBack={drawer === 'right' ? closeDrawer : null} />
     : rightKind === 'apps' ? <AppsInspector ctl={appsCtl} />
     : rightKind === 'context' ? (selectedRow ? <FeatureDetails data={data} row={selectedRow} p={orientation} links={links} view={itemView}
       onOpen={openWork} onSelectRequest={record => selectRequest(requestKey(data.needs, record))} />
@@ -943,7 +1016,7 @@ function App() {
     <div data-dude-canvas-root="" data-density={density} className={cn('dude-page dude-app', handoff && 'hidden')}>
       <a className="dude-skip" href="#dude-main">Skip to main content</a>
       <DiagramDefs />
-      {!reviewActive && <header className="dude-topbar">
+      {!focusedWorkspace && <header className="dude-topbar">
         <div className="dude-top-left">
           {(!docked || !navOpen) && <Button variant="ghost" size="icon" className="dude-top-button"
             aria-label={docked ? 'Show navigation' : 'Open navigation'} title={docked ? 'Show navigation' : 'Open navigation'}
@@ -997,7 +1070,7 @@ function App() {
         </Toolbar>
       </header>}
       <div className="dude-shell-body">
-        {docked && navOpen && !reviewActive && rail({ onNavigate: railNavigate, onClose: () => setNavOpen(false),
+        {docked && navOpen && !focusedWorkspace && rail({ onNavigate: railNavigate, onClose: () => setNavOpen(false),
           width: navWidth, onWidth: setNavWidth })}
         <main ref={main} id="dude-main" tabIndex={-1} className="dude-product" aria-label="Workspace">
           {message && <Notice intent="warning" title="Action unavailable">{message}</Notice>}
@@ -1005,7 +1078,7 @@ function App() {
             Earlier session receipts no longer establish current authority. Nothing was resent. Saved work items and sealed feedback remain in their canonical sources.
           </Notice>}
           {VIEWS.map(value => <div key={value} id={`dude-panel-${value}`} role="tabpanel"
-            aria-label={TITLES[value]} hidden={reviewActive || Boolean(history) || value !== tab}
+            aria-label={TITLES[value]} hidden={focusedWorkspace || Boolean(history) || value !== tab}
             ref={value === 'needs' ? needsPanel : undefined}
             className={cn('dude-detail', value === 'settings' && 'dude-settings-panel',
               value === 'needs' && 'dude-needs-panel', value === 'apps' && 'dude-apps-panel')}>
@@ -1015,7 +1088,7 @@ function App() {
               updates={{ updates: data.updates, updatesError: data.updatesError, onAction: data.updateAction, onUpdate: openUpdate }}
               onPreview={openPreview} previewShown={rightDocked} previewAsDialog={!docked} heading={titleRef}
               onOpenApp={openPackApp} targetPack={packTarget} />
-              : reviewActive || history || value !== tab ? null : value === 'overview' ? <Workbench data={data} rows={rows} links={links}
+              : focusedWorkspace || history || value !== tab ? null : value === 'overview' ? <Workbench data={data} rows={rows} links={links}
                 selection={selection} wb={wb} onWb={next => {
                   // A new scope, filter, grouping, or view starts the list from its top; folding a group keeps the place.
                   if (['query', 'scope', 'group', 'view'].some(key => next[key] !== wb[key])) { scroll.current = 0; position.current = null; }
@@ -1053,9 +1126,15 @@ function App() {
                   returnLabel="Back to Add/import" />
                 {(notice || kept.length > 0) && <NeedsUpdates panel={needsPanel} notice={notice} kept={kept} onReview={openUpdate}
                   onLater={() => void later()} />}</>
-                : <NewIdea value={idea} onChange={setIdea} data={data} onInbox={() => navigate('needs')}
+                : <NewWork draft={newWork} onChange={setNewWork} rows={rows} data={data} docked={docked}
+                  onAccounts={openAccounts} onInbox={() => navigate('needs')} onOpenContext={openNewWorkContext}
+                  onOpenItem={openWork} onAnnotate={openAttachmentEditor}
                   onCancel={() => navigate(beforeNew.current, beforeNew.current === 'overview' ? 'row' : undefined)} />}
           </div>)}
+          {editingAttachment && !reviewActive && !history && <AttachmentEditor
+            key={`${editingAttachment.scope}:${editingAttachment.item.id}:${editingAttachment.item.rev || 0}`}
+            scope={editingAttachment.scope} item={editingAttachment.item} otherBytes={editingAttachment.otherBytes}
+            theme={tone} data={data} onSaved={handleAttachmentSaved} onCancel={handleAttachmentCancel} />}
           {review && <ReviewWorkspace key={review.review.submissionId} entry={review} active={reviewActive && !history}
             scopeTitle={scopeTitle(review.record.request.scope, rows)} browsingLabel={browsingLabel}
             theme={hostTone} data={data} onReturn={returnReview} onReviewed={onReviewed} onHistory={openHistory}
@@ -1077,8 +1156,8 @@ function App() {
           {paneContent}
         </aside>}
       </div>
-      <footer className={cn('dude-statusbar', reviewActive && 'dude-focused-footer', settingsActive && 'max-h-[20dvh] overflow-y-auto break-words')}
-        aria-label="Workspace status" tabIndex={reviewActive || settingsActive ? 0 : undefined}>
+      <footer className={cn('dude-statusbar', reviewActive && 'dude-focused-footer', editing && 'dude-focused-footer', settingsActive && 'max-h-[20dvh] overflow-y-auto break-words')}
+        aria-label="Workspace status" tabIndex={focusedWorkspace || settingsActive ? 0 : undefined}>
         <span className="dude-status-item"><span className={cn('dude-status-dot', !data.connected && 'dude-status-off')} aria-hidden="true" />
           <span>Connection: <b>{data.connected ? 'Connected' : 'Reconnecting; no automatic resend'}</b></span></span>
         <span className="dude-status-item">{data.loading ? 'Reading workspace…' : readAt ? <>Work read <When at={readAt} /></> : 'No complete read'}{' · '}Freshness: {data.selecting ? 'reading selected work'

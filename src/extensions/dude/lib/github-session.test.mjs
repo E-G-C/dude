@@ -37,7 +37,7 @@ const NO_ACCESS = Object.freeze({ github: null, forgotten: null });
 const codeAnswer = (deviceCode, extra = {}) => ({ json: {
   device_code: deviceCode, user_code: 'WDJB-MJHT', verification_uri: VERIFICATION_URI, expires_in: 900, interval: 5, ...extra } });
 /** @param {string} token @param {Record<string, unknown>} [extra] */
-const tokenAnswer = (token, extra = {}) => ({ json: { access_token: token, token_type: 'bearer', scope: '', ...extra } });
+const tokenAnswer = (token, extra = {}) => ({ json: { access_token: token, token_type: 'bearer', scope: 'repo', ...extra } });
 /** @param {string} error */
 const refusal = error => ({ json: { error, error_description: PROVIDER_TEXT, error_uri: 'https://docs.github.com/' } });
 const PENDING = refusal('authorization_pending');
@@ -207,7 +207,7 @@ test('089 T002 making, reading and subscribing ask GitHub nothing, and Start wit
   assert.equal(github.requests.length, 0, 'nothing was asked of GitHub');
 });
 
-test('089 T004 Start with Dude\'s configured Client ID asks GitHub\'s fixed device-code endpoint once, for that ID and an explicitly empty scope', async t => {
+test('089 T004 / 099 T002 Start with Dude\'s configured Client ID asks GitHub\'s fixed device-code endpoint once, for that ID and scope=repo', async t => {
   // Nothing answers, as without a network, so the attempt ends unreachable.
   const github = fakeGitHub(t, {});
   const session = createGitHubSession();
@@ -215,16 +215,16 @@ test('089 T004 Start with Dude\'s configured Client ID asks GitHub\'s fixed devi
   assert.deepEqual(await until(session, view => view.state === 'signed_out', 'the attempt to end'), signedOut('unreachable'));
   await settle();
   assert.deepEqual(github.requests.map(request => `${request.method} ${request.url} ${request.body}`),
-    [`POST ${CODE_URL} client_id=${GITHUB_CLIENT_ID}&scope=`], 'one request, and nothing retried');
+    [`POST ${CODE_URL} client_id=${GITHUB_CLIENT_ID}&scope=repo`], 'one request, and nothing retried');
   assert.deepEqual(session.current(), NO_ACCESS, 'pack reads stay anonymous');
 });
 
-test('089 T002 a complete sign-in asks for an explicitly empty scope at the fixed endpoints, waits the returned interval and five seconds more after slow_down, looks the account up once, and never shows the token or device code', async t => {
+test('089 T002 / 099 T002 a complete sign-in asks for scope=repo at the fixed endpoints, waits the returned interval and five seconds more after slow_down, looks the account up once, and never shows the token or device code', async t => {
   const token = sentinel('gho');
   const deviceCode = sentinel('dc');
   const github = fakeGitHub(t, {
     [CODE_URL]: [codeAnswer(deviceCode, { interval: 7 })],
-    [TOKEN_URL]: [PENDING, { json: { error: 'slow_down', interval: 12, error_description: PROVIDER_TEXT } }, PENDING, tokenAnswer(token)],
+    [TOKEN_URL]: [PENDING, { json: { error: 'slow_down', interval: 12, error_description: PROVIDER_TEXT } }, PENDING, tokenAnswer(token, { token_type: 'Bearer', scope: ' repo ' })],
     [USER_URL]: [ACCOUNT],
   });
   const clock = testClock();
@@ -245,7 +245,7 @@ test('089 T002 a complete sign-in asks for an explicitly empty scope at the fixe
   assert.deepEqual(github.requests.map(request => `${request.method} ${request.url}`),
     [`POST ${CODE_URL}`, ...Array(4).fill(`POST ${TOKEN_URL}`), `GET ${USER_URL}`]);
   const [code, ...polls] = github.requests.slice(0, 5);
-  assert.equal(code.body, `client_id=${CLIENT_ID}&scope=`, 'the requested scope is named, and empty');
+  assert.equal(code.body, `client_id=${CLIENT_ID}&scope=repo`, 'the requested scope is exact repo');
   for (const poll of polls) {
     assert.deepEqual(Object.fromEntries(new URLSearchParams(poll.body ?? '')),
       { client_id: CLIENT_ID, device_code: deviceCode, grant_type: DEVICE_GRANT });
@@ -366,7 +366,15 @@ test('089 T002 denial, expiry, disabled Device Flow, network and account-lookup 
     ['the account lookup is refused', { [USER_URL]: [{ status: 500, json: { message: PROVIDER_TEXT } }] }, 'failed', 1],
     ['the account lookup rejects the new access', { [USER_URL]: [{ status: 401, json: { message: PROVIDER_TEXT } }] }, 'failed', 1],
     ['the account lookup names no login', { [USER_URL]: [{ json: { id: 1, name: PROVIDER_TEXT } }] }, 'failed', 1],
-    ['the token carries a scope', { [TOKEN_URL]: [tokenAnswer(token, { scope: 'repo' })] }, 'failed', 0],
+    ['the token carries an empty scope', { [TOKEN_URL]: [tokenAnswer(token, { scope: '' })] }, 'failed', 0],
+    ['the token carries a whitespace-only scope', { [TOKEN_URL]: [tokenAnswer(token, { scope: '   ' })] }, 'failed', 0],
+    ['the token omits scope', { [TOKEN_URL]: [{ json: { access_token: token, token_type: 'bearer' } }] }, 'failed', 0],
+    ['the token carries non-string scope', { [TOKEN_URL]: [tokenAnswer(token, { scope: ['repo'] })] }, 'failed', 0],
+    ['the token carries broader space-delimited scopes', { [TOKEN_URL]: [tokenAnswer(token, { scope: 'repo read:org' })] }, 'failed', 0],
+    ['the token carries broader comma-delimited scopes', { [TOKEN_URL]: [tokenAnswer(token, { scope: 'repo,gist' })] }, 'failed', 0],
+    ['the token carries an unexpected scope', { [TOKEN_URL]: [tokenAnswer(token, { scope: 'public_repo' })] }, 'failed', 0],
+    ['the token carries uppercase REPO scope', { [TOKEN_URL]: [tokenAnswer(token, { scope: 'REPO' })] }, 'failed', 0],
+    ['the token carries duplicate repo scopes', { [TOKEN_URL]: [tokenAnswer(token, { scope: 'repo repo' })] }, 'failed', 0],
     ['the token is not a bearer token', { [TOKEN_URL]: [tokenAnswer(token, { token_type: 'mac' })] }, 'failed', 0],
     ['the code answer has no code', { [CODE_URL]: [{ json: { user_code: 'WDJB-MJHT', expires_in: 900 } }] }, 'failed', 0],
     ['the code answer is not JSON', { [CODE_URL]: [{ status: 502, text: `<html>${PROVIDER_TEXT}</html>` }] }, 'failed', 0],

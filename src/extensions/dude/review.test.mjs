@@ -2659,3 +2659,78 @@ test('085 App theme: the closed saved palette still refuses unresolved CSS color
       (error) => isReviewError(error, 'review_invalid_input'), `${key}: ${value}`);
   }
 });
+
+test('readResource permits only the injected bridge modules in offline mock meta Content-Security-Policy tags', { timeout: 30_000 }, async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-meta-csp-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+  const origin = 'http://127.0.0.1:43123';
+  const bridgeUrls = `${origin}/review/bridge.mjs ${origin}/review/inspector.mjs`;
+  const cases = [
+    {
+      name: 'standard offline mock meta CSP',
+      number: '861',
+      slug: 'meta-csp-standard',
+      html: [
+        '<!doctype html><html><head><meta charset="utf-8">',
+        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data:; connect-src \'none\'; form-action \'none\'; base-uri \'none\'">',
+        '</head><body><main>Offline mock</main></body></html>',
+      ].join('\n'),
+      check: (served) => {
+        assert.match(served, new RegExp(`script-src 'unsafe-inline' ${bridgeUrls.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')};`));
+        assert.match(served, /connect-src 'none'; form-action 'none'; base-uri 'none'/);
+      },
+    },
+    {
+      name: 'default-src none without script-src adds script-src-elem only for bridge',
+      number: '862',
+      slug: 'meta-csp-default-none',
+      html: '<!doctype html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'"></head><body>Pure CSS mock</body>',
+      check: (served) => {
+        assert.match(served, new RegExp(`default-src 'none'; style-src 'unsafe-inline'; script-src-elem ${bridgeUrls.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`));
+        assert.doesNotMatch(served, /script-src-elem[^"]*unsafe-inline/);
+      },
+    },
+    {
+      name: 'explicit script-src none replaces none with bridge URLs',
+      number: '863',
+      slug: 'meta-csp-script-none',
+      html: '<!doctype html><head><META CONTENT="default-src \'none\'; script-src \'none\'; img-src data:" HTTP-EQUIV=\'content-security-policy\'></head><body>Static mock</body>',
+      check: (served) => {
+        assert.match(served, new RegExp(`script-src ${bridgeUrls.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}; img-src data:`));
+        assert.doesNotMatch(served, /script-src 'none'/);
+      },
+    },
+    {
+      name: 'script-src-elem takes precedence and comments/script literals stay untouched',
+      number: '864',
+      slug: 'meta-csp-script-elem',
+      html: [
+        '<!doctype html><head>',
+        '<!-- <meta http-equiv="Content-Security-Policy" content="default-src \'none\'"> -->',
+        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; script-src-elem \'unsafe-inline\'">',
+        '</head><body><script>const literal = \'<meta http-equiv="Content-Security-Policy" content="default-src \\\'none\\\'">\';</script></body>',
+      ].join('\n'),
+      check: (served) => {
+        assert.match(served, new RegExp(`script-src 'unsafe-inline'; script-src-elem 'unsafe-inline' ${bridgeUrls.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`));
+        assert.ok(served.includes('<!-- <meta http-equiv="Content-Security-Policy" content="default-src \'none\'"> -->'));
+        assert.ok(served.includes("const literal = '<meta http-equiv=\"Content-Security-Policy\" content=\"default-src \\'none\\'\">';"));
+      },
+    },
+  ];
+  const adapter = createReview({ root });
+  try {
+    for (const fixture of cases) {
+      const feature = createFeature(root, fixture.number, fixture.slug, { html: fixture.html });
+      const request = requestFor(feature);
+      const input = adapterInput(root, request, { origin });
+      const opened = await adapter.openReview(input);
+      const frame = adapter.readResource({ ...input, resourcePath: opened.framePath });
+      const served = frame.bytes.toString('utf8');
+      fixture.check(served);
+      assert.match(served, /data-dude-review-bridge/);
+      assert.equal(read(root, feature.artifactPath).toString('utf8'), fixture.html, `${fixture.name}: source bytes on disk stay untouched`);
+    }
+  } finally {
+    adapter.dispose();
+  }
+});

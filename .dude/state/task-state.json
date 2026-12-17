@@ -851,6 +851,15 @@
     },
     "updated_at": "2026-12-14T20:08:42.025Z"
   },
+  ".dude/specs/099-canvas-rich-new-work-intake/tasks.md": {
+    "glyphs": {
+      "T001@9901a4b2": "x",
+      "T002@9902c5d8": "x",
+      "T003@9903e6f1": "x",
+      "T004@9904b7a3": "x"
+    },
+    "updated_at": "2026-12-16T12:25:17.611Z"
+  },
   ".dude/specs/103-pack-mini-app-contract/tasks.md": {
     "glyphs": {
       "T001@103a01f1": "x",
@@ -897,5 +906,22 @@
       "T001@5a9e3d72": "x"
     },
     "updated_at": "2026-12-15T23:16:52.767Z"
+  },
+  ".dude/specs/114-canvas-attachment-image-annotation/tasks.md": {
+    "glyphs": {
+      "T001@1141a7c2": "x",
+      "T002@1142b8d4": "x",
+      "T003@1143c9e6": "x",
+      "T004@1144d1f8": "x"
+    },
+    "updated_at": "2026-12-16T22:52:24.590Z"
+  },
+  ".dude/specs/114-canvas-inbox-request-titles/tasks.md": {
+    "glyphs": {
+      "T000@4c8a2f19": "x",
+      "T001@9e3d7b51": "x",
+      "T002@6f1b8d42": "x"
+    },
+    "updated_at": "2026-12-16T20:15:32.005Z"
   }
 }

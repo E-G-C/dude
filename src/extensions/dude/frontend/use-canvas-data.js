@@ -9,14 +9,6 @@ export function requestKey(feed, record) {
   return `${authorityKey(feed)}|${record.requestHandle}|${record.request.revision}`;
 }
 
-// Why Install, Remove, or Refresh pack is unavailable in a pack's details. They
-// wait only for the workspace, in the words Sources uses, and Refresh also for a
-// readable saved source list. No joined session, idle agent, or request is involved.
-const PACK_REASONS = {
-  unavailable: 'The current workspace must be available to change packs. Nothing is sent.',
-  disconnected: 'Canvas is reconnecting to the workspace. Nothing changes until the connection is current.',
-  config: 'The saved source list is unreadable, so Refresh cannot choose a source. Remove does not need it.',
-};
 // Add/import wording. Every refusal before a send says so ("not sent"); only an
 // uncertain delivery is ever described as possibly sent.
 const IMPORT_MESSAGES = {
@@ -45,21 +37,18 @@ export const IMPORT_REASONS = {
 // The New work reason, and the refusal of a capture sent while an import is open.
 export const IMPORT_IN_PROGRESS = 'An artifact import is in progress or needs owner reconciliation. Your draft stays here.';
 
-/**
- * Why Install, Remove, or Refresh pack is unavailable, or null. Compose's own
- * preview decides everything about the pack itself (FR-003), so only the
- * workspace, and for Refresh a readable saved source list, are judged here.
- */
+const feedDown = data => !data.needs || data.issues.needs || data.needs.coverage.state === 'unavailable';
+const findImport = (feed, id) => feed?.importRequests?.find(item => item.importReceipt === id) ?? null;
+
 export function packActionReason(data, operation) {
-  const feed = data.needs;
-  if (!feed || data.issues.needs || feed.coverage.state === 'unavailable') return PACK_REASONS.unavailable;
-  if (!data.connected) return PACK_REASONS.disconnected;
-  if ((operation === 'refresh' || operation === 'add-app') && data.packs?.sources?.state === 'unavailable') return PACK_REASONS.config;
+  if (feedDown(data)) return 'The current workspace must be available to change packs. Nothing is sent.';
+  if (!data.connected) return 'Canvas is reconnecting to the workspace. Nothing changes until the connection is current.';
+  if ((operation === 'refresh' || operation === 'add-app') && data.packs?.sources?.state === 'unavailable') {
+    return 'The saved source list is unreadable, so Refresh cannot choose a source. Remove does not need it.';
+  }
   return null;
 }
 
-// A prepared or sent capture the owner has not reconciled, or a response this
-// tab is sending, excludes every other send. An unsent draft is neither.
 function captureUnreconciled(data) {
   const feed = data.needs;
   return Boolean(feed?.captures.some(record => !record.receipt.acknowledgment && record.phase !== 'unavailable')
@@ -68,9 +57,11 @@ function captureUnreconciled(data) {
 }
 
 function lifecycleUnreconciled(data) {
+  const live = item => item.phase === 'sending' || item.phase === 'uncertain';
   return Boolean(
-    data.needs?.lifecycleActions?.some(item => ['sending', 'uncertain'].includes(item.phase))
-    || data.needs?.packAppActions?.some(item => ['sending', 'uncertain'].includes(item.phase)),
+    data.needs?.lifecycleActions?.some(live)
+    || data.needs?.packAppActions?.some(live)
+    || data.needs?.newWorkSubmissions?.some(live),
   );
 }
 
@@ -79,29 +70,15 @@ const importBindingMatches = (record, feed) => Boolean(record?.importReceipt
   && record.importSource === record.receipt.importSource
   && authorityKey(record.receipt) === authorityKey(feed));
 
-// Only the provider's own record proves that nothing was sent: a receipt it
-// refused or expired before any send. Everything else may have been delivered.
-const importKnownUnsent = record => Boolean(record && record.sendStarted === false
-  && ['stale', 'unavailable'].includes(record.phase));
-
-/**
- * Whether an import still excludes other sends: this tab's attempt before the
- * provider has answered, or any unacknowledged provider record that was sent or
- * is not already refused. A prepared feed record was never sent, and the
- * provider retires it lazily, so a tab that lost its receipt may ask again
- * rather than wait for that retirement.
- */
 export function importRequestPending(data) {
   const attempt = data.importAttempt, feed = data.needs;
-  const own = feed?.importRequests?.find(record => record.importReceipt === attempt?.importReceipt);
-  // A lost submit stays uncertain unless this exact receipt's record proves it
-  // was refused or expired unsent. Nothing is resent in either case.
+  const own = findImport(feed, attempt?.importReceipt);
   const unsent = attempt?.phase === 'uncertain' && importBindingMatches(own, feed)
-    && own.importSource === attempt.source && importKnownUnsent(own);
-  return Boolean(attempt && !own?.receipt.acknowledgment && !unsent
+    && own.importSource === attempt.source && own.sendStarted === false && ['stale', 'unavailable'].includes(own.phase);
+  return Boolean((attempt && !own?.receipt.acknowledgment && !unsent
     && ['preparing', 'submitting', 'admitted', 'delivered', 'uncertain'].includes(attempt.phase)
     && attempt.authority === authorityKey(feed))
-    || Boolean(feed?.importRequests?.some(record => !record.receipt.acknowledgment
+    || feed?.importRequests?.some(record => !record.receipt.acknowledgment
       && !['prepared', 'unavailable', 'stale'].includes(record.phase)));
 }
 
@@ -111,8 +88,7 @@ export function importRequestPending(data) {
  * it, so a request it refuses for that is reported after the click, not sent.
  */
 export function importActionReason(data) {
-  const feed = data.needs;
-  if (!feed || data.issues.needs || feed.coverage.state === 'unavailable') return IMPORT_REASONS.unavailable;
+  if (feedDown(data)) return IMPORT_REASONS.unavailable;
   if (!data.connected) return IMPORT_REASONS.disconnected;
   if (importRequestPending(data)) {
     const phase = importRequestStatus(data)?.phase;
@@ -121,8 +97,8 @@ export function importActionReason(data) {
   }
   if (captureUnreconciled(data)) return IMPORT_REASONS.capture;
   if (lifecycleUnreconciled(data)) return IMPORT_REASONS.lifecycle;
-  if (feed.capture.waitingRequests.length) return IMPORT_REASONS.waiter;
-  if (!feed.capture.idle) return IMPORT_REASONS.busy;
+  if (data.needs.capture.waitingRequests.length) return IMPORT_REASONS.waiter;
+  if (!data.needs.capture.idle) return IMPORT_REASONS.busy;
   return null;
 }
 
@@ -135,8 +111,7 @@ export function importActionReason(data) {
  */
 export function importRequestStatus(data) {
   const feed = data.needs, attempt = data.importAttempt;
-  const record = attempt ? attempt.importReceipt
-    ? feed?.importRequests?.find(item => item.importReceipt === attempt.importReceipt) ?? null : null
+  const record = attempt ? (attempt.importReceipt ? findImport(feed, attempt.importReceipt) : null)
     : feed?.importRequests?.at(-1) ?? null;
   if (!attempt && !record) return null;
   const source = attempt ? attempt.source : record.importSource;
@@ -149,8 +124,7 @@ export function importRequestStatus(data) {
     || result?.phase === 'admitted' && ['delivered', 'uncertain'].includes(attempt.phase))) phase = attempt.phase;
   let message = result?.reason ? IMPORT_MESSAGES[result.reason] || `The provider refused this request: ${result.reason}.`
     : !result || phase === attempt?.phase ? attempt?.message ?? null : null;
-  if (identityChanged || (!acknowledgment && (!feed || data.issues.needs
-    || feed.coverage.state === 'unavailable' || !data.connected))) {
+  if (identityChanged || (!acknowledgment && (feedDown(data) || !data.connected))) {
     phase = 'unavailable';
     message = identityChanged ? IMPORT_MESSAGES.identity_mismatch
       : 'Current request authority is unavailable. Nothing will be retried or replayed.';
@@ -166,15 +140,14 @@ export function importRequestStatus(data) {
 }
 
 export function importPermission(data, importReceipt) {
-  const feed = data.needs;
-  if (!feed || data.issues.needs || feed.coverage.state === 'unavailable' || !data.connected) return null;
-  const record = feed.importRequests?.find(item => item.importReceipt === importReceipt);
+  if (feedDown(data) || !data.connected) return null;
+  const feed = data.needs, record = findImport(feed, importReceipt);
   if (!importBindingMatches(record, feed) || !record.receipt.current || record.phase !== 'waiting_permission') return null;
-  return feed.requests.find(item => item.requestHandle === record.permissionRequest && item.phase === 'pending'
-    && item.request.owner === 'dude' && item.request.class === 'permission' && item.request.scope.kind === 'session'
-    && item.request.requestRef === `import:${importReceipt}` && item.request.source.kind === 'session'
-    && item.request.source.revision === feed.providerGeneration
-    && ['import:file', 'import:directory'].includes(item.request.fields.operation)) || null;
+  return feed.requests.find(({ requestHandle, phase, request: r }) => requestHandle === record.permissionRequest
+    && phase === 'pending' && r.owner === 'dude' && r.class === 'permission' && r.scope.kind === 'session'
+    && r.requestRef === `import:${importReceipt}` && r.source.kind === 'session'
+    && r.source.revision === feed.providerGeneration
+    && ['import:file', 'import:directory'].includes(r.fields.operation)) || null;
 }
 
 const MESSAGES = {
@@ -192,6 +165,7 @@ const MESSAGES = {
 };
 
 async function json(path, { body, signal } = {}) {
+  const mkErr = (msg, extra) => Object.assign(new Error(msg), extra);
   let response;
   try {
     response = await fetch(path, {
@@ -199,14 +173,13 @@ async function json(path, { body, signal } = {}) {
       ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
     });
   } catch (error) {
-    throw Object.assign(new Error('The connection was interrupted. Delivery may be uncertain; nothing will be resent.'),
-      { code: 'connection_lost', cause: error });
+    throw mkErr('The connection was interrupted. Delivery may be uncertain; nothing will be resent.', { code: 'connection_lost', cause: error });
   }
   let result;
   try { result = await response.json(); }
-  catch { throw Object.assign(new Error('The provider returned an unreadable result. Reconcile before sending again.'), { code: 'connection_lost' }); }
+  catch { throw mkErr('The provider returned an unreadable result. Reconcile before sending again.', { code: 'connection_lost' }); }
   if (!response.ok) {
-    throw Object.assign(new Error(MESSAGES[result.error] || result.message || 'The provider could not complete this operation. Your input is retained.'),
+    throw mkErr(MESSAGES[result.error] || result.message || 'The provider could not complete this operation. Your input is retained.',
       { code: result.error || 'provider_unavailable', details: result });
   }
   return result;
@@ -218,11 +191,10 @@ async function json(path, { body, signal } = {}) {
  * adopted only by the lifetime and workspace root that started it.
  */
 export const CATALOG_KINDS = Object.freeze(['specialists', 'skills', 'memory']);
-const EMPTY_CATALOG = Object.freeze({
-  specialists: null, skills: null, memory: null,
-  loading: Object.freeze({ specialists: false, skills: false, memory: false }),
-  errors: Object.freeze({ specialists: null, skills: null, memory: null }),
-});
+const EMPTY_CATALOG = (() => {
+  const m = v => Object.freeze({ specialists: v, skills: v, memory: v });
+  return Object.freeze({ ...m(null), loading: m(false), errors: m(null) });
+})();
 const initial = {
   projection: null, freshness: null, index: null, needs: null,
   packs: null, packApps: null, packsLoading: false, discovering: false, importAttempt: null,
@@ -239,18 +211,6 @@ const initial = {
   catalog: EMPTY_CATALOG,
 };
 
-const CATALOG_MESSAGES = {
-  catalog_unavailable: 'This catalog could not be read right now. Nothing was changed.',
-  identity_mismatch: 'The workspace changed while this catalog was read. Refresh to read it again.',
-  connection_lost: 'The connection was interrupted while reading this catalog. Refresh to read it again.',
-};
-
-/*
- * 089: the closed direct lifecycle action route. A sent action is never shown
- * as applied: only a later canonical read can show that. Nothing is resent,
- * and an uncertain send is never replayed.
- */
-const LIFECYCLE_STATUSES = new Set(['sent', 'blocked_by_pending', 'busy', 'unavailable', 'uncertain']);
 export const LIFECYCLE_REASONS = Object.freeze({
   sent: null,
   blocked_by_pending: 'Finish the request waiting in Inbox, the unfinished import, or the unconfirmed earlier send first. Nothing was sent.',
@@ -260,44 +220,29 @@ export const LIFECYCLE_REASONS = Object.freeze({
   refused: 'Canvas refused this action before sending it. Nothing was sent.',
 });
 
-/**
- * 089: why a send to the session (a direct lifecycle action, Save memory
- * update, or New work) cannot happen right now, as `{ text, inbox }`, or null.
- * Conditions are checked in one fixed order (no connection, unfinished import,
- * pending Inbox request, unconfirmed earlier send, busy session), in plain
- * words. New work passes its own exact `unconfirmed` capture state. Canvas
- * never holds a send for later.
- */
 export function lifecycleBlocker(data, unconfirmed = captureUnreconciled(data) || lifecycleUnreconciled(data)) {
+  if (!data.connected || feedDown(data)) {
+    return { text: 'Canvas is not connected to your Dude session. Nothing is sent until it reconnects.', step: 0 };
+  }
   const feed = data.needs;
-  if (!data.connected || !feed || data.issues.needs || feed.coverage.state === 'unavailable') {
-    return { text: 'Canvas is not connected to your Dude session. Nothing is sent until it reconnects.' };
-  }
-  if (importRequestPending(data)) return { text: 'An artifact import is unfinished. Nothing is sent until it settles.' };
+  if (importRequestPending(data)) return { text: 'An artifact import is unfinished. Nothing is sent until it settles.', step: 1 };
   if (feed.capture.waitingRequests.length) {
-    return { text: 'A request is waiting for you in Inbox. Finish it first; nothing is sent.', inbox: true };
+    return { text: 'A request is waiting for you in Inbox. Finish it first; nothing is sent.', inbox: true, step: 2 };
   }
-  if (unconfirmed) return { text: 'An earlier send is not confirmed yet. Check with Dude in chat before sending again.' };
-  if (!feed.capture.idle) return { text: 'Dude is busy in the session. Try again when it finishes; nothing is sent.' };
+  if (unconfirmed) return { text: 'An earlier send is not confirmed yet. Check with Dude in chat before sending again.', step: 3 };
+  if (!feed.capture.idle) return { text: 'Dude is busy in the session. Try again when it finishes; nothing is sent.', step: 4 };
   return null;
 }
 
-// Last readable pack and project facts may remain inspectable, but never
-// current/actionable while a replacement read is pending or unavailable. Null
-// is unknown, not empty. The project read has its own coverage beside the pack
-// coverages and is invalidated with them: its retained rows are last-read
-// inspection only, so neither a count nor a navigation target may treat them as
-// the current project folders.
 function invalidatePacks(snapshot, state, message = null) {
   const value = snapshot || { workspaceId: null, rootIdentity: null, profileRevision: null,
     readAt: null, installed: null, catalog: null, items: null, project: null };
   const reason = state === 'loading' ? 'read_pending' : 'read_unavailable';
   const retained = value.project?.items ?? null;
+  const cov = ok => ({ state: ok ? 'stale' : state, reason, message });
   return { ...value,
-    coverage: Object.fromEntries(['installed', 'catalog'].map(key => [
-      key, { state: value[key] ? 'stale' : state, reason, message },
-    ])),
-    project: { coverage: { state: retained ? 'stale' : state, reason, message }, items: retained } };
+    coverage: { installed: cov(value.installed), catalog: cov(value.catalog) },
+    project: { coverage: cov(retained), items: retained } };
 }
 
 /**
@@ -322,14 +267,15 @@ function retainCatalog(fresh, discovery) {
   const metadata = row => {
     const known = discovery.items.find(old => old.name === row.name && old.sourceKey === row.sourceKey
       && (old.installed ? old.provenance === row.provenance : row.provenance === 'source'));
-    return { description: known ? known.description : null, use_cases: known ? known.use_cases : null,
+    return { description: known?.description ?? null, use_cases: known?.use_cases ?? null,
       documents: [...(known?.documents ?? []).filter(entry => entry.path === 'pack.md'), ...row.documents] };
   };
   const sources = { ...fresh.sources, items: fresh.sources.items.map(item => {
     const read = discovery.sources.items.find(old => old.key === item.key);
     if (!read || read.status === 'not_read') return item;
-    return { ...item, status: read.status, reason: read.reason, message: read.message, count: read.count,
-      uninstalled: read.status === 'read' ? available.filter(row => row.sourceKey === item.key).length : null };
+    const { status, reason, message, count } = read;
+    return { ...item, status, reason, message, count,
+      uninstalled: status === 'read' ? available.filter(row => row.sourceKey === item.key).length : null };
   }) };
   return { ...fresh, sources, catalog: discovery.catalog, discovery,
     coverage: { ...fresh.coverage, catalog: discovery.coverage.catalog },
@@ -374,13 +320,16 @@ function adoptPacks(next, result, authority, explicit) {
  * packsLoading and issues.packs describe acquisition/transport, not pack changes.
  */
 export function useCanvasData(selection, { packsActive = false } = {}) {
+  const newLoop = () => ({ epoch: 0, running: false, workspace: false, needs: false, packs: false, packController: null, timer: null, discoverController: null, discoverWaiters: [] });
+  const newTurn = () => ({ started: 0, adopted: 0, reading: false, again: false });
+  const str = v => (typeof v === 'string' ? v : null);
+  const NW_RESTART = 'Restart the Copilot app or session to load the updated Dude Canvas extension routes.';
   const [data, setData] = useState(initial);
   const current = useRef(data);
   const lifetime = useRef(null);
   const target = useRef(selection?.ideaPath);
   const packsWanted = useRef(false);
-  const work = useRef({ epoch: 0, running: false, workspace: false, needs: false,
-    packs: false, packController: null, timer: null, discoverController: null, discoverWaiters: [] });
+  const work = useRef(newLoop());
   const locks = useRef(new Set());
   const importSequence = useRef(0);
   const update = useCallback(change => {
@@ -390,21 +339,39 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     setData(next);
   }, []);
 
-  // 072: the session's update state, outside the coalesced refresh loop. It is
-  // read when Canvas starts, on each payload-free `updates` event, on reconnect
-  // and on visible focus, never on a timer; one read runs at a time and an event
-  // during it asks for one more. An action answers with the state after it.
-  // Answers are adopted in the order their requests started, so an older read
-  // never replaces what a newer action answered.
-  const updatesWork = useRef({ started: 0, adopted: 0, reading: false, again: false });
-  const adoptUpdates = useCallback((owner, turn, change) => {
-    const work = updatesWork.current;
-    if (lifetime.current !== owner || owner.signal.aborted || turn < work.adopted) return;
-    work.adopted = turn;
+  const serial = (ref, fn) => {
+    const owner = lifetime.current, w = ref.current;
+    if (!owner || owner.signal.aborted) return;
+    if (w.reading) { w.again = true; return; }
+    w.reading = true;
+    void fn(owner, w).finally(() => {
+      w.reading = false;
+      if (w.again && lifetime.current === owner) { w.again = false; serial(ref, fn); }
+    });
+  };
+  const turnAction = async (ref, call, adopt, reread) => {
+    const owner = lifetime.current;
+    if (!owner || owner.signal.aborted) return { ok: false, code: 'connection_lost' };
+    const turn = ++ref.current.started;
+    try {
+      const value = await call(owner.signal);
+      adopt(owner, turn, value);
+      return { ok: true, value };
+    } catch (error) {
+      reread();
+      return { ok: false, code: error.code || 'connection_lost' };
+    }
+  };
+
+  // 072: the session's update state, outside the coalesced refresh loop.
+  const updatesWork = useRef(newTurn());
+  const adoptUpdates = (owner, turn, change) => {
+    const w = updatesWork.current;
+    if (lifetime.current !== owner || owner.signal.aborted || turn < w.adopted) return;
+    w.adopted = turn;
     update(change);
-  }, [update]);
-  /** One state read, started now and adopted unless something newer was: `{ ok: true, value }` or `{ ok: false, code }`. */
-  const fetchUpdates = useCallback(owner => {
+  };
+  const fetchUpdates = owner => {
     const turn = ++updatesWork.current.started;
     return json('/api/updates', { signal: owner.signal }).then(value => {
       adoptUpdates(owner, turn, { updates: value, updatesError: null });
@@ -414,99 +381,37 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
       adoptUpdates(owner, turn, { updatesError: code });
       return { ok: false, code };
     });
-  }, [adoptUpdates]);
-  const readUpdates = useCallback(() => {
-    const owner = lifetime.current, work = updatesWork.current;
-    if (!owner || owner.signal.aborted) return;
-    if (work.reading) { work.again = true; return; }
-    work.reading = true;
-    void fetchUpdates(owner).finally(() => {
-      work.reading = false;
-      if (work.again && lifetime.current === owner) { work.again = false; readUpdates(); }
-    });
-  }, [fetchUpdates]);
-  /**
-   * One authoritative read of the update state (072), started now and never
-   * joined to a read already running, which may predate what it must settle:
-   * after OK's answer was lost, only a read that began afterwards can show
-   * whether the update started. It sends nothing else and never retries.
-   */
-  const rereadUpdates = useCallback(async () => {
+  };
+  const readUpdates = useCallback(() => serial(updatesWork, fetchUpdates), [update]);
+  const rereadUpdates = async () => {
     const owner = lifetime.current;
-    if (!owner || owner.signal.aborted) return { ok: false, code: 'connection_lost' };
-    return fetchUpdates(owner);
-  }, [fetchUpdates]);
-  /**
-   * One closed body of the update action route (072): check, later, preview,
-   * cancel, or apply with the ready result's ID. It never throws and never
-   * retries: the answer is `{ ok: true, value }` with the state after it, or
-   * `{ ok: false, code }` with the route's refusal code, `connection_lost` when
-   * no answer arrived. A refusal is followed by one read of the current state.
-   * A lost answer says nothing about what happened: the caller reads again
-   * (rereadUpdates) before it claims anything, and nothing is sent again.
-   */
-  const updateAction = useCallback(async body => {
-    const owner = lifetime.current;
-    if (!owner || owner.signal.aborted) return { ok: false, code: 'connection_lost' };
-    const turn = ++updatesWork.current.started;
-    try {
-      const value = await json('/api/updates/action', { body, signal: owner.signal });
-      adoptUpdates(owner, turn, { updates: value, updatesError: null });
-      return { ok: true, value };
-    } catch (error) {
-      readUpdates();
-      return { ok: false, code: error.code || 'connection_lost' };
-    }
-  }, [adoptUpdates, readUpdates]);
+    return !owner || owner.signal.aborted ? { ok: false, code: 'connection_lost' } : fetchUpdates(owner);
+  };
+  const updateAction = body => turnAction(
+    updatesWork, signal => json('/api/updates/action', { body, signal }),
+    (o, t, v) => adoptUpdates(o, t, { updates: v, updatesError: null }), readUpdates,
+  );
 
-  // 089: this session's GitHub sign-in, beside the update state and read the
-  // same way: when Canvas starts, on each payload-free `github-session` event, on
-  // reconnect and on visible focus, never on a timer. One read runs at a time,
-  // and answers are adopted in the order their requests started. A read asks
-  // GitHub nothing, and no sign-in change reads packs or repeats an action.
-  const githubWork = useRef({ started: 0, adopted: 0, reading: false, again: false });
-  /** Adopt `value` unless something newer was; an action's answer is counted even then. */
-  const adoptGitHub = useCallback((owner, turn, value, acted = false) => {
-    const work = githubWork.current;
+  // 089: this session's GitHub sign-in, beside the update state and read the same way.
+  const githubWork = useRef(newTurn());
+  const adoptGitHub = (owner, turn, value, acted = false) => {
+    const w = githubWork.current;
     if (lifetime.current !== owner || owner.signal.aborted) return;
-    const fresh = turn >= work.adopted;
-    if (fresh) work.adopted = turn;
+    const fresh = turn >= w.adopted;
+    if (fresh) w.adopted = turn;
     if (fresh || acted) {
       update(previous => ({ ...previous, ...(fresh ? { githubSession: value } : {}),
         ...(acted ? { githubActed: previous.githubActed + 1 } : {}) }));
     }
-  }, [update]);
-  const readGitHub = useCallback(() => {
-    const owner = lifetime.current, work = githubWork.current;
-    if (!owner || owner.signal.aborted) return;
-    if (work.reading) { work.again = true; return; }
-    work.reading = true;
-    const turn = ++work.started;
-    // A failed read keeps the last answer; without one the sign-in stays unknown.
-    void json('/api/github-session', { signal: owner.signal }).then(value => adoptGitHub(owner, turn, value), () => {})
-      .finally(() => {
-        work.reading = false;
-        if (work.again && lifetime.current === owner) { work.again = false; readGitHub(); }
-      });
-  }, [adoptGitHub]);
-  /**
-   * One closed sign-in operation (089): `start`, `cancel` or `sign-out`. It never
-   * throws and never retries: the answer is `{ ok: true, value }` with the state
-   * after it, or `{ ok: false, code }`, after which the state is read again.
-   */
-  const githubAction = useCallback(async op => {
-    const owner = lifetime.current;
-    if (!owner || owner.signal.aborted) return { ok: false, code: 'connection_lost' };
-    const turn = ++githubWork.current.started;
-    try {
-      const value = await json('/api/github-session', { body: { op }, signal: owner.signal });
-      adoptGitHub(owner, turn, value, true);
-      return { ok: true, value };
-    } catch (error) {
-      readGitHub();
-      return { ok: false, code: error.code || 'connection_lost' };
-    }
-  }, [adoptGitHub, readGitHub]);
+  };
+  const readGitHub = useCallback(() => serial(githubWork, (owner, w) => {
+    const turn = ++w.started;
+    return json('/api/github-session', { signal: owner.signal }).then(value => adoptGitHub(owner, turn, value), () => {});
+  }), [update]);
+  const githubAction = op => turnAction(
+    githubWork, signal => json('/api/github-session', { body: { op }, signal }),
+    (o, t, v) => adoptGitHub(o, t, v, true), readGitHub,
+  );
 
   const queue = useCallback((workspace = false, packs = packsWanted.current) => {
     const owner = lifetime.current;
@@ -540,25 +445,19 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
               index: json('/api/work-index', { signal: owner.signal }),
               packApps: json('/api/pack-apps', { signal: owner.signal }),
             } : refreshProjection ? {
-              // 089 (FR-014): zero-disk-I/O projection read after needs-you refreshes live provider state,
-              // keeping projection.progress.requests synchronized with live Inbox updates.
               projection: needsRequest.then(
                 () => (owner.signal.aborted || pending.epoch !== epoch ? null : json('/api/projection', { signal: owner.signal })),
                 () => null,
               ),
             } : {}),
-            // The automatic read: installed packs, project rows and saved sources, never a catalog.
             ...(includePacks ? { packs: json('/api/packs', { signal: packController.signal }) } : {}),
           };
-          const entries = await Promise.all(Object.entries(requests).map(async ([key, promise]) => {
-            try { return [key, { value: await promise }]; }
-            catch (error) { return [key, { error }]; }
-          }));
+          const entries = await Promise.all(Object.entries(requests).map(([key, p]) => p.then(
+            value => [key, { value }], error => [key, { error }],
+          )));
           if (pending.packController === packController) pending.packController = null;
           if (owner.signal.aborted || lifetime.current !== owner) return;
           if (pending.epoch !== epoch) {
-            // A hint/action arriving mid-read must also reissue any full read
-            // that was discarded, rather than lose ordinary-chat publication.
             pending.workspace ||= full;
             pending.packs ||= includePacks && packsWanted.current;
             continue;
@@ -566,41 +465,31 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
           update(previous => {
             const next = { ...previous, issues: { ...previous.issues }, loading: false, selecting: false };
             let workspaceReset = false;
+            const resetWs = () => {
+              workspaceReset = true;
+              delete next.issues.projection;
+              next.projection = null; next.attempts = {}; next.packs = null; next.packApps = null; next.importAttempt = null; next.catalog = EMPTY_CATALOG;
+            };
             for (const [key, result] of entries) {
-              if (key === 'packs') continue; // Adopt after workspace/provider identities.
-              if (key === 'projection') {
-                if (result.error) { next.issues.projection = result.error.message; continue; }
-                if (!result.value) continue;
-                delete next.issues.projection;
-                if (!workspaceReset) {
-                  next.projection = result.value.projection;
-                  next.freshness = result.value.freshness;
-                }
-                continue;
-              }
+              if (key === 'packs') continue;
               if (result.error) { next.issues[key] = result.error.message; continue; }
+              if (!result.value) continue;
               delete next.issues[key];
               const value = result.value;
-              if (key === 'orientation') {
+              if (key === 'orientation' || key === 'projection') {
                 delete next.issues.projection;
-                next.projection = value.projection;
-                next.freshness = value.freshness;
+                if (key === 'orientation' || !workspaceReset) {
+                  next.projection = value.projection;
+                  next.freshness = value.freshness;
+                }
               } else if (key === 'packApps') {
                 next.packApps = value;
               } else if (key === 'index') {
-                // Missing coverage is not proof of root replacement. Establish
-                // an inode identity when it first becomes readable; reset local
-                // presentation only on a known workspace/root identity change.
                 const rootChanged = previous.index && (previous.index.workspaceId !== value.workspaceId
                   || (previous.index.rootIdentity && value.rootIdentity && previous.index.rootIdentity !== value.rootIdentity));
                 const rootKey = rootChanged ? value.rootIdentity || value.workspaceId
                   : previous.rootKey || value.rootIdentity || value.workspaceId;
-                if (rootChanged) {
-                  workspaceReset = true;
-                  delete next.issues.projection;
-                  next.needs = null; next.projection = null; next.attempts = {}; next.authorityChanged = false;
-                  next.packs = null; next.packApps = null; next.importAttempt = null; next.catalog = EMPTY_CATALOG;
-                }
+                if (rootChanged) { resetWs(); next.needs = null; next.authorityChanged = false; }
                 if (['current', 'partial'].includes(value.coverage?.inventory?.state)
                   || !previous.index || rootKey !== previous.rootKey) {
                   next.index = value; next.rootKey = rootKey;
@@ -618,10 +507,7 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
                   pending.packs ||= packsWanted.current;
                 }
                 if (previous.needs?.workspaceId && previous.needs.workspaceId !== value.workspaceId) {
-                  workspaceReset = true;
-                  delete next.issues.projection;
-                  next.index = null; next.projection = null; next.rootKey = value.workspaceId; next.attempts = {};
-                  next.packs = null; next.packApps = null; next.importAttempt = null; next.catalog = EMPTY_CATALOG;
+                  resetWs(); next.index = null; next.rootKey = value.workspaceId;
                 }
                 next.needs = value;
               }
@@ -640,30 +526,31 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     }, 40);
   }, [update]);
 
+  const stopPacks = () => {
+    const p = work.current;
+    p.packController?.abort();
+    p.discoverController?.abort();
+    p.discoverController = null;
+    p.discoverWaiters.splice(0).forEach(resolve => resolve(null));
+  };
+
   useEffect(() => {
     const owner = new AbortController();
     lifetime.current = owner;
-    // StrictMode cleanup must not share an in-flight loop with its successor.
-    work.current = { epoch: 0, running: false, workspace: false, needs: false,
-      packs: false, packController: null, timer: null, discoverController: null, discoverWaiters: [] };
-    updatesWork.current = { started: 0, adopted: 0, reading: false, again: false };
-    githubWork.current = { started: 0, adopted: 0, reading: false, again: false };
+    work.current = newLoop();
+    updatesWork.current = newTurn();
+    githubWork.current = newTurn();
     const events = new EventSource('/events');
-    const complete = () => { update({ connected: true }); queue(true); readUpdates(); readGitHub(); };
-    events.addEventListener('open', complete);
+    const reread = () => { readUpdates(); readGitHub(); };
+    events.addEventListener('open', () => { update({ connected: true }); queue(true); reread(); });
     events.addEventListener('workspace', () => queue(true));
-    // Permission/delivery phases do not change pack facts. Workspace/result
-    // events still reread them; provider replacement invalidates them above.
     events.addEventListener('needs-you', () => queue(false, false));
-    // 072: the update state changed; the event carries nothing, so read it again.
     events.addEventListener('updates', readUpdates);
-    // 089: the session's GitHub sign-in changed; read it again, and nothing else.
     events.addEventListener('github-session', readGitHub);
     events.addEventListener('error', () => update({ connected: false }));
     const focus = async () => {
       if (document.visibilityState === 'hidden') return;
-      readUpdates();
-      readGitHub();
+      reread();
       const epoch = work.current.epoch;
       try {
         const value = await json('/api/freshness', { signal: owner.signal });
@@ -675,33 +562,20 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
       }
     };
     const close = () => events.close();
-    window.addEventListener('focus', focus);
-    document.addEventListener('visibilitychange', focus);
-    window.addEventListener('pagehide', close);
+    const bind = [[window, 'focus', focus], [document, 'visibilitychange', focus], [window, 'pagehide', close]];
+    bind.forEach(([t, ev, fn]) => t.addEventListener(ev, fn));
     queue(true);
-    readUpdates();
-    readGitHub();
+    reread();
     return () => {
       owner.abort();
-      work.current.packController?.abort();
-      work.current.discoverController?.abort();
-      work.current.discoverWaiters.splice(0).forEach(resolve => resolve(null));
+      stopPacks();
       clearTimeout(work.current.timer);
       events.close();
-      window.removeEventListener('focus', focus);
-      document.removeEventListener('visibilitychange', focus);
-      window.removeEventListener('pagehide', close);
+      bind.forEach(([t, ev, fn]) => t.removeEventListener(ev, fn));
     };
   }, [queue, update, readUpdates, readGitHub]);
 
-  // One explicit discovery, the only read that acquires catalogs: the default
-  // plus each saved source, once. It is not part of the automatic loop, so an
-  // event, a focus change or a permission reply never starts, restarts or aborts
-  // one; only a newer explicit read replaces it, and leaving Settings or ending
-  // the lifetime stops it (the server then stops its readers). The returned
-  // promise settles after the snapshot is committed, with that snapshot, or with
-  // null when the read did not commit.
-  const discover = useCallback(() => {
+  const discover = () => {
     const owner = lifetime.current, pending = work.current;
     if (!owner || owner.signal.aborted || !packsWanted.current) return Promise.resolve(null);
     pending.discoverController?.abort();
@@ -710,16 +584,12 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     const stop = () => controller.abort();
     owner.signal.addEventListener('abort', stop, { once: true });
     const authority = authorityKey(current.current.needs);
-    // 089: the answer names the GitHub allowance the server's read used (`githubLogin`), which words any rate
-    // limit it met. It stays with the discovery, so a later sign-in or sign-out never rewords that refusal.
     const settled = new Promise(resolve => pending.discoverWaiters.push(resolve));
     update(previous => ({ ...previous, discovering: true, packs: invalidatePacks(previous.packs, 'loading') }));
     void (async () => {
-      let result;
-      try { result = { value: await json('/api/packs?discover=1', { signal: controller.signal }) }; }
-      catch (error) { result = { error }; }
+      const result = await json('/api/packs?discover=1', { signal: controller.signal })
+        .then(value => ({ value }), error => ({ error }));
       owner.signal.removeEventListener('abort', stop);
-      // A newer Reload, leaving Settings, or the lifetime's end owns what happens next.
       if (owner.signal.aborted || lifetime.current !== owner || pending.discoverController !== controller) return;
       pending.discoverController = null;
       let committed = null;
@@ -734,7 +604,7 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
       pending.discoverWaiters.splice(0).forEach(resolve => resolve(committed));
     })();
     return settled;
-  }, [update]);
+  };
 
   useEffect(() => {
     if (packsWanted.current === packsActive) return;
@@ -743,10 +613,7 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     else {
       work.current.epoch += 1;
       work.current.packs = false;
-      work.current.packController?.abort();
-      work.current.discoverController?.abort();
-      work.current.discoverController = null;
-      work.current.discoverWaiters.splice(0).forEach(resolve => resolve(null));
+      stopPacks();
       update(previous => ({ ...previous, packsLoading: false, discovering: false,
         packs: previous.packs ? invalidatePacks(previous.packs, 'unavailable') : null }));
     }
@@ -759,17 +626,14 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     queue(true);
   }, [selection?.ideaPath, selection?.specPath, queue, update]);
 
-  const markAttempt = useCallback((key, value) => {
-    update(previous => ({ ...previous, attempts: { ...previous.attempts, [key]: value } }));
-  }, [update]);
+  const markAttempt = (key, value) => update(previous => ({ ...previous, attempts: { ...previous.attempts, [key]: value } }));
 
-  const respond = useCallback(async (record, response) => {
-    const feed = current.current.needs, key = requestKey(feed, record);
+  const respond = async (record, response) => {
+    const cur = current.current, feed = cur.needs, key = requestKey(feed, record);
     const live = feed?.requests.find(item => item.requestHandle === record.requestHandle
       && item.request.revision === record.request.revision);
-    if (!live || live.phase !== 'pending' || current.current.issues.needs
-      || feed.coverage.state === 'unavailable' || locks.current.has(key)
-      || (current.current.attempts[key] && !current.current.attempts[key].retryable)) return null;
+    if (!live || live.phase !== 'pending' || feedDown(cur) || locks.current.has(key)
+      || (cur.attempts[key] && !cur.attempts[key].retryable)) return null;
     locks.current.add(key); // Synchronous guard before fetch or React's next render.
     work.current.epoch += 1;
     markAttempt(key, { phase: 'responding' });
@@ -794,18 +658,18 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
       // provider's own result hint rereads packs, never a catalog acquisition here.
       queue(false, !/^import:/.test(record.request.requestRef));
     }
-  }, [markAttempt, queue]);
+  };
 
-  const capture = useCallback(async (intent, continuation, record = null) => {
-    const feed = current.current.needs;
+  const capture = async (intent, continuation, record = null) => {
+    const cur = current.current, feed = cur.needs;
     const key = `${authorityKey(feed)}|capture|${record?.requestHandle || 'new'}`;
-    if (!intent.trim() || locks.current.has('capture') || !feed || current.current.issues.needs) return;
-    if (locks.current.has('import') || importRequestPending(current.current)) {
+    if (!intent.trim() || locks.current.has('capture') || !feed || cur.issues.needs) return;
+    if (locks.current.has('import') || importRequestPending(cur)) {
       markAttempt(key, { phase: 'unavailable', intent, continuation,
         message: IMPORT_IN_PROGRESS, retryable: true });
       return;
     }
-    const previous = current.current.attempts[key];
+    const previous = cur.attempts[key];
     const priorReceipt = feed.captures.find(item => item.captureReceipt === previous?.captureReceipt);
     const differentCapture = priorReceipt && (priorReceipt.intent !== previous?.intent || priorReceipt.continuation !== previous?.continuation);
     const refusedBeforeSend = priorReceipt?.phase === 'unavailable' && priorReceipt.reason === 'idle_required';
@@ -836,44 +700,22 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
       locks.current.delete('capture');
       queue(true);
     }
-  }, [markAttempt, queue]);
+  };
 
-  /**
-   * One closed body of the pack action route: a preview, the one apply its
-   * token allows, or Cancel (see canvas-server.mjs). It never throws and never
-   * retries: the answer is `{ ok: true, value }`, or `{ ok: false, code }` with
-   * the route's refusal code, `connection_lost` when no answer arrived. Any
-   * apply answer is followed by the automatic pack read, which reads no catalog,
-   * so Installed and Available show what Compose did (FR-020). `signal`, and
-   * the hook's lifetime, abort the request; they are linked by hand, as
-   * readAbout's are.
-   */
-  const packAction = useCallback(async (body, signal = null) => {
-    const owner = lifetime.current, request = new AbortController(), abort = () => request.abort();
-    const owners = [owner.signal, ...(signal ? [signal] : [])];
-    for (const each of owners) {
-      if (each.aborted) abort();
-      else each.addEventListener('abort', abort, { once: true });
-    }
-    try {
-      return { ok: true, value: await json('/api/packs/action', { body, signal: request.signal }) };
-    } catch (error) {
-      return { ok: false, code: error.code || 'connection_lost' };
-    } finally {
-      owners.forEach(each => each.removeEventListener('abort', abort));
-      if (body.op === 'apply' && lifetime.current === owner) queue(true);
-    }
-  }, [queue]);
+  const linkSig = (owner, extra) => {
+    const ctrl = new AbortController(), abort = () => ctrl.abort(), sigs = extra ? [owner.signal, extra] : [owner.signal];
+    for (const s of sigs) { if (s.aborted) abort(); else s.addEventListener('abort', abort, { once: true }); }
+    return { signal: ctrl.signal, off: () => sigs.forEach(s => s.removeEventListener('abort', abort)) };
+  };
 
-  /**
-   * Prepare then submit one explicit import, once. `source` is the exact
-   * trimmed text the person typed: it is the binding of both bodies and of the
-   * receipt, never normalized, and a result is joined to this attempt only by
-   * the provider's receipt. A refusal before submit, or the provider's own
-   * refusal of the submitted receipt, is known-unsent; only a lost or
-   * unconfirmed submit is uncertain. Nothing is ever resent or replayed.
-   */
-  const requestImport = useCallback(source => {
+  const packAction = async (body, signal = null) => {
+    const owner = lifetime.current, link = linkSig(owner, signal);
+    try { return { ok: true, value: await json('/api/packs/action', { body, signal: link.signal }) }; }
+    catch (error) { return { ok: false, code: error.code || 'connection_lost' }; }
+    finally { link.off(); if (body.op === 'apply' && lifetime.current === owner) queue(true); }
+  };
+
+  const requestImport = source => {
     if (locks.current.has('import')) return null;
     const before = current.current, owner = lifetime.current;
     const attempt = { attemptId: ++importSequence.current, source,
@@ -893,12 +735,12 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
         const prepared = await json('/api/imports/request', {
           body: { op: 'prepare', importSource: source }, signal: owner.signal,
         });
-        if (lifetime.current !== owner || before.rootKey !== current.current.rootKey
-          || attempt.authority !== authorityKey(current.current.needs)
-          || current.current.needs?.coverage.state === 'unavailable' || current.current.issues.needs
+        const cur = current.current, fail = (m, code) => Object.assign(new Error(m), { code });
+        if (lifetime.current !== owner || before.rootKey !== cur.rootKey
+          || attempt.authority !== authorityKey(cur.needs) || feedDown(cur)
           || !importBindingMatches(prepared, before.needs) || prepared.phase !== 'prepared'
           || prepared.importSource !== source) {
-          throw Object.assign(new Error(IMPORT_MESSAGES.identity_mismatch), { code: 'identity_mismatch' });
+          throw fail(IMPORT_MESSAGES.identity_mismatch, 'identity_mismatch');
         }
         mark({ importReceipt: prepared.importReceipt, phase: 'submitting' });
         submitted = true;
@@ -907,12 +749,10 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
         });
         if (!importBindingMatches(result, before.needs) || result.importReceipt !== prepared.importReceipt
           || result.importSource !== source) {
-          throw Object.assign(new Error(IMPORT_MESSAGES.import_send_uncertain), { code: 'import_send_uncertain' });
+          throw fail(IMPORT_MESSAGES.import_send_uncertain, 'import_send_uncertain');
         }
         mark({ phase: result.phase });
       } catch (error) {
-        // Only submit can send. A lost prepare, and every refusal the provider
-        // returns before sending, are known-unsent; the rest may have been delivered.
         const unsent = error.code === 'connection_lost' && !submitted;
         const uncertain = ['connection_lost', 'import_send_uncertain'].includes(error.code);
         mark({ phase: unsent ? 'unavailable' : uncertain ? 'uncertain'
@@ -924,7 +764,7 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
       }
     })();
     return attempt;
-  }, [queue, update]);
+  };
 
   /**
    * Save or remove one pack source: the one direct configuration write. The body
@@ -935,7 +775,7 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
    * fresh read. A saved change is followed by exactly one explicit discovery, and
    * `read` settles with the snapshot that read committed, or null.
    */
-  const writeSource = useCallback(async fields => {
+  const writeSource = async fields => {
     if (locks.current.has('sources')) {
       return { ok: false, code: 'source_busy', message: 'Another source change is still in progress. Nothing was changed.' };
     }
@@ -949,47 +789,34 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
       const saved = await json('/api/packs/sources', {
         body: { ...fields, sourcesRevision: sources.sourcesRevision }, signal: lifetime.current.signal,
       });
-      // Reads that began before the save describe the old list: discard them.
       work.current.epoch += 1;
       work.current.packController?.abort();
       return { ok: true, ...saved, read: discover() };
     } catch (error) {
+      const d = error.details;
       return { ok: false, code: error.code, message: error.message,
-        ...(typeof error.details?.key === 'string' ? { key: error.details.key } : {}),
-        ...(Array.isArray(error.details?.blockers) ? { blockers: error.details.blockers } : {}),
-        // 089: a rate limit names the allowance the server's read used.
-        ...(error.details?.githubLogin !== undefined ? { githubLogin: error.details.githubLogin } : {}) };
+        ...(typeof d?.key === 'string' ? { key: d.key } : {}),
+        ...(Array.isArray(d?.blockers) ? { blockers: d.blockers } : {}),
+        ...(d?.githubLogin !== undefined ? { githubLogin: d.githubLogin } : {}) };
     } finally {
       locks.current.delete('sources');
     }
-  }, [discover]);
-  const addSource = useCallback(({ location, ref }) => writeSource({ op: 'add', location, ...(ref ? { ref } : {}) }), [writeSource]);
-  const removeSource = useCallback(key => writeSource({ op: 'remove', key }), [writeSource]);
+  };
+  const addSource = ({ location, ref }) => writeSource({ op: 'add', location, ...(ref ? { ref } : {}) });
+  const removeSource = key => writeSource({ op: 'remove', key });
 
-  const openReview = useCallback(async record => {
-    return json('/api/needs-you/review/open', {
-      body: { requestHandle: record.requestHandle, revision: record.request.revision },
-      signal: lifetime.current.signal,
-    });
-  }, []);
+  const openReview = record => json('/api/needs-you/review/open', {
+    body: { requestHandle: record.requestHandle, revision: record.request.revision },
+    signal: lifetime.current.signal,
+  });
   const readHistory = useCallback((scope, submissionId, signal) => {
     const query = new URLSearchParams({ ideaPath: scope.ideaPath, specPath: scope.specPath });
     if (submissionId) query.set('submissionId', submissionId);
     return json(`/api/needs-you/review/history?${query}`, { signal });
   }, []);
-  // One fixed read per About entry, outside the refresh loop and pack reads:
-  // never polled, retried, or cached. The hook lifetime and the caller's exit
-  // each abort it. They are linked by hand because the embedded host's engine
-  // is not established to support AbortSignal.any.
   const readAbout = useCallback(({ signal }) => {
-    const read = new AbortController(), abort = () => read.abort();
-    const owners = [lifetime.current.signal, signal];
-    for (const owner of owners) {
-      if (owner.aborted) abort();
-      else owner.addEventListener('abort', abort, { once: true });
-    }
-    return json('/api/about', { signal: read.signal })
-      .finally(() => owners.forEach(owner => owner.removeEventListener('abort', abort)));
+    const link = linkSig(lifetime.current, signal);
+    return json('/api/about', { signal: link.signal }).finally(link.off);
   }, []);
 
   /**
@@ -1000,112 +827,174 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
    * Settles with the adopted answers (null where none was adopted).
    */
   const catalogTurns = useRef({});
-  const readCatalog = useCallback((kinds = CATALOG_KINDS) => {
+  const readCatalog = (kinds = CATALOG_KINDS) => {
     const owner = lifetime.current;
     const list = [].concat(kinds).filter(kind => CATALOG_KINDS.includes(kind));
     if (!owner || owner.signal.aborted || !list.length) return Promise.resolve([]);
     const rootKey = current.current.rootKey;
+    const catMsg = {
+      catalog_unavailable: 'This catalog could not be read right now. Nothing was changed.',
+      identity_mismatch: 'The workspace changed while this catalog was read. Refresh to read it again.',
+      connection_lost: 'The connection was interrupted while reading this catalog. Refresh to read it again.',
+    };
     update(previous => ({ ...previous, catalog: { ...previous.catalog,
       loading: { ...previous.catalog.loading, ...Object.fromEntries(list.map(kind => [kind, true])) } } }));
     return Promise.all(list.map(async kind => {
       const turn = (catalogTurns.current[kind] ?? 0) + 1;
       catalogTurns.current[kind] = turn;
-      let value = null, error = null;
-      try { value = await json(`/api/catalog/${kind}`, { signal: owner.signal }); } catch (caught) { error = caught; }
+      const { value = null, error = null } = await json(`/api/catalog/${kind}`, { signal: owner.signal })
+        .then(v => ({ value: v }), e => ({ error: e }));
       if (owner.signal.aborted || lifetime.current !== owner || catalogTurns.current[kind] !== turn) return null;
       let adopted = null;
       update(previous => {
-        const catalog = { ...previous.catalog, loading: { ...previous.catalog.loading, [kind]: false } };
-        if (rootKey && previous.rootKey !== rootKey) {
-          catalog[kind] = null;
-          catalog.errors = { ...catalog.errors, [kind]: CATALOG_MESSAGES.identity_mismatch };
-        } else if (error) {
-          catalog.errors = { ...catalog.errors, [kind]: CATALOG_MESSAGES[error.code] || error.message };
-        } else {
-          catalog[kind] = value;
-          catalog.errors = { ...catalog.errors, [kind]: null };
-          adopted = value;
-        }
-        return { ...previous, catalog };
+        const changed = Boolean(rootKey && previous.rootKey !== rootKey);
+        const err = changed ? catMsg.identity_mismatch : error ? catMsg[error.code] || error.message : null;
+        if (!err) adopted = value;
+        return { ...previous, catalog: { ...previous.catalog,
+          ...(changed || !err ? { [kind]: changed ? null : value } : {}),
+          loading: { ...previous.catalog.loading, [kind]: false },
+          errors: { ...previous.catalog.errors, [kind]: err } } };
       });
       return adopted;
     }));
-  }, [update]);
+  };
 
-  /**
-   * 089: one closed direct lifecycle action through the joined session
-   * (`POST /api/actions/lifecycle`): `{ action, target, confirmed?, note? }`.
-   * One action is in flight at a time. It never throws, never retries, and
-   * never replays: the answer is `{ status, httpStatus, receiptId, action,
-   * target, promptSummary, applied: false, reason }`, where `status` is the
-   * route's `sent`, `blocked_by_pending`, `busy`, `unavailable`, or
-   * `uncertain`, or `refused` when a guard refused the request before anything
-   * was sent. A lost or unreadable answer is `uncertain`. `reason` is always
-   * plain language; the route's machine reason stays in `code`. Every answer
-   * is followed by the ordinary canonical read; only that read may show the
-   * action applied.
-   */
-  const finishSession = useCallback(async (lockKey, runFetch, toOutcome) => {
+  const classifyPost = (st, b, make) => {
+    if (b && b.status !== 'refused' && Object.hasOwn(LIFECYCLE_REASONS, b.status)) return make(b.status, st, b);
+    if (b?.error && st >= 400 && st < 500) return make('refused', st, b, b.error, b.message || MESSAGES[b.error] || LIFECYCLE_REASONS.refused);
+    if (b?.error && st === 503) return make('unavailable', st, b, b.error, b.message || LIFECYCLE_REASONS.unavailable);
+    return make('uncertain', st || null, b, st ? 'uncertain' : 'connection_lost', LIFECYCLE_REASONS.uncertain);
+  };
+  const postJson = b => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+
+  const lifecycleAction = async ({ action, target, confirmed, note } = {}) => {
+    const out = (status, httpStatus, body = null, code = null, reason = null) => ({ status, httpStatus,
+      receiptId: str(body?.receiptId), action: body?.action ?? action ?? null, target: body?.target ?? target ?? null,
+      promptSummary: str(body?.promptSummary), applied: false,
+      reason: reason ?? LIFECYCLE_REASONS[status], code: code ?? str(body?.reason) });
     const owner = lifetime.current;
+    if (!owner || owner.signal.aborted) return out('unavailable', null);
+    if (locks.current.has('lifecycle')) return out('busy', null);
+    locks.current.add('lifecycle');
     work.current.epoch += 1;
     try {
-      let response;
-      try { response = await runFetch(owner.signal); }
-      catch { return toOutcome('uncertain', null); }
-      let body = null;
-      try { body = await response.json(); } catch { /* An unreadable answer is uncertain, below. */ }
-      if (body && LIFECYCLE_STATUSES.has(body.status)) return toOutcome(body.status, response.status, body);
-      if (body && typeof body.error === 'string' && response.status >= 400 && response.status < 500) {
-        return {
-          ...toOutcome('refused', response.status),
-          reason: (lockKey === 'pack-app' && typeof body.message === 'string' && body.message)
-            || MESSAGES[body.error] || LIFECYCLE_REASONS.refused,
-          code: body.error,
-        };
-      }
-      if (body && typeof body.error === 'string' && response.status === 503) {
-        return { ...toOutcome('unavailable', response.status), code: body.error };
-      }
-      return toOutcome('uncertain', response.status);
-    } finally {
-      locks.current.delete(lockKey);
-      queue(true);
-    }
-  }, [queue]);
+      const r = await nwFetch('/api/actions/lifecycle', postJson({ action, target, confirmed, note }));
+      return classifyPost(r.status, r.body, (st, hs, b, err, msg) => out(st, hs, b, err === 'uncertain' || err === 'connection_lost' ? null : err, msg));
+    } finally { locks.current.delete('lifecycle'); queue(true); }
+  };
 
-  const lifecycleAction = useCallback(({ action, target, confirmed, note } = {}) => {
-    const toOutcome = (status, httpStatus, body = null) => ({ status, httpStatus,
-      receiptId: typeof body?.receiptId === 'string' ? body.receiptId : null,
-      action: body?.action ?? action ?? null, target: body?.target ?? target ?? null,
-      promptSummary: typeof body?.promptSummary === 'string' ? body.promptSummary : null, applied: false,
-      reason: LIFECYCLE_REASONS[status], code: typeof body?.reason === 'string' ? body.reason : null });
-    if (!lifetime.current || lifetime.current.signal.aborted) return Promise.resolve(toOutcome('unavailable', null));
-    if (locks.current.has('lifecycle')) return Promise.resolve(toOutcome('busy', null));
-    locks.current.add('lifecycle'); // Synchronous guard before fetch or React's next render.
-    return finishSession('lifecycle', signal => fetch('/api/actions/lifecycle', {
-      method: 'POST', cache: 'no-store', signal, headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, target, ...(confirmed === undefined ? {} : { confirmed }),
-        ...(note === undefined ? {} : { note }) }),
-    }), toOutcome);
-  }, [finishSession]);
-
-  const invokePackApp = useCallback((payload = {}) => {
-    const toOutcome = (status, httpStatus, body = null) => ({ status, httpStatus,
-      receiptId: typeof body?.receiptId === 'string' ? body.receiptId : null,
+  const invokePackApp = async (payload = {}) => {
+    const out = (status, httpStatus, body = null, code = null, reason = null) => ({ status, httpStatus,
+      receiptId: str(body?.receiptId),
       pack: body?.pack ?? payload.pack ?? null, appId: body?.appId ?? payload.appId ?? null,
       appRevision: body?.appRevision ?? payload.appRevision ?? null,
       routes: Array.isArray(body?.routes) ? body.routes : [],
       mode: body?.mode ?? payload.mode ?? null,
-      promptSummary: typeof body?.promptSummary === 'string' ? body.promptSummary : null, applied: false,
-      reason: LIFECYCLE_REASONS[status], code: typeof body?.reason === 'string' ? body.reason : null });
-    if (!lifetime.current || lifetime.current.signal.aborted) return Promise.resolve(toOutcome('unavailable', null));
-    if (locks.current.has('pack-app')) return Promise.resolve(toOutcome('busy', null));
+      promptSummary: str(body?.promptSummary), applied: false,
+      reason: reason ?? LIFECYCLE_REASONS[status], code: code ?? str(body?.reason) });
+    const owner = lifetime.current;
+    if (!owner || owner.signal.aborted) return out('unavailable', null);
+    if (locks.current.has('pack-app')) return out('busy', null);
     locks.current.add('pack-app');
-    return finishSession('pack-app', signal => fetch('/api/pack-apps/invoke', {
-      method: 'POST', cache: 'no-store', signal, headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }), toOutcome);
-  }, [finishSession]);
+    work.current.epoch += 1;
+    try {
+      const r = await nwFetch('/api/pack-apps/invoke', postJson(payload));
+      return classifyPost(r.status, r.body, (st, hs, b, err, msg) => out(st, hs, b, err === 'uncertain' || err === 'connection_lost' ? null : err, msg));
+    } finally { locks.current.delete('pack-app'); queue(true); }
+  };
+
+  const nwFetch = async (url, init = {}, extra = null, key404 = null) => {
+    const owner = lifetime.current;
+    if (!owner || owner.signal.aborted) return { ok: false, status: 503, body: { error: 'intake_unavailable' } };
+    const link = linkSig(owner, extra);
+    try {
+      const res = await fetch(url, { cache: 'no-store', ...init, signal: link.signal });
+      const body = await res.json().catch(() => null);
+      if (key404 && res.status === 404 && (!body?.error || body.error === 'Not found.')) {
+        return { ok: false, status: 404, body: { [key404]: 'restart_required', message: NW_RESTART } };
+      }
+      if (res.status === 404 && body?.error === 'unknown_attachment') {
+        return {
+          ok: false, status: 404,
+          body: { ...body, error: 'unknown_attachment', message: body.message || 'This image is no longer staged. Return to New work and re-attach it.' },
+        };
+      }
+      return { ok: res.ok && body !== null, status: res.status, body };
+    } catch {
+      return link.signal.aborted
+        ? { ok: false, status: 0, body: { error: 'cancelled' }, aborted: true }
+        : { ok: false, status: 0, body: { error: 'connection_lost', message: 'Connection interrupted.' } };
+    } finally { link.off(); }
+  };
+
+  const readNewWorkIssues = useCallback((n = null, signal = null) => nwFetch(
+    `/api/new-work/issues${Number.isInteger(n) && n >= 1 ? `?number=${n}` : ''}`, {}, signal, 'state',
+  ), []);
+
+  const readNewWorkFiles = useCallback((q = '', signal = null) => nwFetch(
+    `/api/new-work/files${typeof q === 'string' && q.length ? `?q=${encodeURIComponent(q)}` : ''}`, {}, signal, 'error',
+  ), []);
+
+  const attachmentContentUrl = useCallback(
+    (attachmentId, rev = 0) => `/api/new-work/attachments/content?attachmentId=${encodeURIComponent(attachmentId)}&v=${rev}`,
+    [],
+  );
+
+  const uploadNewWorkAttachment = async (file, signal = null) => {
+    let body;
+    try { body = await file.arrayBuffer(); }
+    catch { return { ok: false, status: 400, body: { error: 'invalid_input', message: "Couldn't read file." } }; }
+    const name = file?.name || '', dot = name.lastIndexOf('.'), ext = dot >= 0 ? name.slice(dot).toLowerCase() : '';
+    const img = { '.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.webp': 'webp' }[ext];
+    return nwFetch('/api/new-work/attachments', {
+      method: 'POST', body,
+      headers: { 'Content-Type': img ? `image/${img}` : 'text/plain', 'X-Dude-Filename': encodeURIComponent(name) },
+    }, signal, 'error');
+  };
+
+  const replaceNewWorkAttachment = async (attachmentId, blob, mime, signal = null) => {
+    let body;
+    try { body = await blob.arrayBuffer(); }
+    catch {
+      const err = { error: 'invalid_input', message: "Couldn't read image." };
+      return { ok: false, status: 400, body: err, data: null, error: err.error, message: err.message };
+    }
+    const r = await nwFetch('/api/new-work/attachments/replace', {
+      method: 'POST', body,
+      headers: { 'Content-Type': mime, 'X-Dude-Attachment-Id': attachmentId },
+    }, signal, 'error');
+    return {
+      ...r,
+      data: r.ok ? r.body : null,
+      error: r.ok ? null : r.body?.error || 'unavailable',
+      message: r.ok ? null : r.body?.message || null,
+    };
+  };
+
+  const removeNewWorkAttachment = attachmentId => nwFetch('/api/new-work/attachments/remove', postJson({ attachmentId }));
+
+  const submitNewWork = async payload => {
+    const out = (status, httpStatus, r = null, error = null, message = null) => ({
+      status, httpStatus, receiptId: str(r?.receiptId),
+      mode: r?.mode ?? payload?.mode ?? null, action: r?.action ?? payload?.action ?? null,
+      applied: false, saved: false, reason: str(r?.reason),
+      error: error === 'uncertain' ? 'new_work_send_uncertain' : error ?? str(r?.error),
+      message: message ?? (str(r?.message) ?? LIFECYCLE_REASONS[status] ?? null),
+    });
+    const owner = lifetime.current;
+    if (!owner || owner.signal.aborted) return out('unavailable', null);
+    if (locks.current.has('new_work')) return out('busy', null);
+    locks.current.add('new_work');
+    work.current.epoch += 1;
+    try {
+      const r = await nwFetch('/api/new-work/submit', postJson(payload));
+      if (r.status === 404) {
+        const msg = `${NW_RESTART} Nothing was sent.`;
+        return out('refused', 404, { reason: msg }, 'restart_required', msg);
+      }
+      return classifyPost(r.status, r.body, out);
+    } finally { locks.current.delete('new_work'); queue(true); }
+  };
 
   return { ...data, packsLoading: data.packsLoading || data.discovering,
     refresh: () => {
@@ -1119,5 +1008,6 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     // Reload packs is the existing full workspace refresh plus the one explicit catalog discovery.
     reloadPacks: () => { if (!packsWanted.current) return Promise.resolve(null); queue(true, false); return discover(); }, addSource, removeSource,
     rereadUpdates, updateAction, githubAction, respond, capture, packAction, requestImport, openReview, readHistory, readAbout,
-    readCatalog, lifecycleAction, invokePackApp };
+    readCatalog, lifecycleAction, invokePackApp, readNewWorkIssues, readNewWorkFiles, attachmentContentUrl,
+    uploadNewWorkAttachment, replaceNewWorkAttachment, removeNewWorkAttachment, submitNewWork };
 }

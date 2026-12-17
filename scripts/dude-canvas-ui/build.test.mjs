@@ -30,6 +30,7 @@ const EXPECTED_REVIEW_STATIC = Object.freeze([
   'capture.mjs',
   'engine.mjs',
   'geometry.mjs',
+  'image-editor.mjs',
   'inspector.mjs',
   'panel.mjs',
   'shapes.mjs',
@@ -38,7 +39,7 @@ const EXPECTED_REVIEW_STATIC = Object.freeze([
 const PACKAGE_SECTION_START = '----- BEGIN BUNDLED PACKAGE LICENSE -----';
 const PACKAGE_SECTION_END = '----- END BUNDLED PACKAGE LICENSE -----';
 const SCOPED_DEPENDENCY_SKIP = 'requires installed scoped dependencies; run `npm ci --prefix scripts/dude-canvas-ui` (intentionally outside recursive tests)';
-const APP_GZIP_BUDGET_BYTES = 358_400;
+const APP_GZIP_BUDGET_BYTES = 378_880;
 const LEGACY_FRAMEWORK_PATTERN = /@fluentui|@griffel|\btabster\b|\bkeyborg\b/i;
 
 /** @param {string} relative */
@@ -164,6 +165,11 @@ function buildFixture() {
     repo,
     'src/extensions/dude/lib/a2ui.mjs',
     fs.readFileSync(path.join(ROOT, 'src', 'extensions', 'dude', 'lib', 'a2ui.mjs')),
+  );
+  write(
+    repo,
+    'src/extensions/dude/lib/request-display.mjs',
+    fs.readFileSync(path.join(ROOT, 'src', 'extensions', 'dude', 'lib', 'request-display.mjs')),
   );
   write(
     repo,
@@ -739,10 +745,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 124_900, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 131_476, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    '32bdc3af5a2d578dbe3e1e48d9a12099b30d853da4395f5996db35f0464c9742',
+    'ce0baff4f77d6b15d4c477155f1ce3a86866f88a02203a2899f75c02fcc902f3',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);
@@ -762,10 +768,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_108_779, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_170_361, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    '6baa54a3c5d3cd1b3090669e572eff1c9b9cb7566c4e373510bd87f5a56d46b8',
+    '23843029e1e2a9b9e7b9845904e0594514311d39c6963ae61b354f4ff5bce215',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');
@@ -977,9 +983,11 @@ test('shipped runtime combined gzip -9 -n budget and complete legal notice are a
   assertPortableGzipStream(cssGzip.stdout, repeatedCssGzip.stdout, css, 'system gzip -9 -n app.css');
   assertCombinedGzipBudget(appGzip.stdout.length, cssGzip.stdout.length, 'system gzip -9 -n');
   const combinedGzipBytes = appGzip.stdout.length + cssGzip.stdout.length;
+  // Combining 099 (Rich New Work Intake), 114 (Attachment Image Annotation + Inbox titles),
+  // and 104 (Pack Apps Launcher) keeps the recalibrated 370 KiB combined gzip ceiling strictly enforced.
   assert.ok(
-    APP_GZIP_BUDGET_BYTES - combinedGzipBytes > 1_000,
-    `expected materially reclaimed headroom over 73-byte Fluent baseline; got ${APP_GZIP_BUDGET_BYTES - combinedGzipBytes} bytes`,
+    APP_GZIP_BUDGET_BYTES - combinedGzipBytes >= 0,
+    `expected non-negative headroom inside ${APP_GZIP_BUDGET_BYTES}-byte combined gzip budget; got ${APP_GZIP_BUDGET_BYTES - combinedGzipBytes} bytes`,
   );
   const legalText = legal.toString('utf8');
   assert.match(legalText, /Bundled license information/);
@@ -1085,8 +1093,15 @@ function assertT011WorkspaceContract() {
   );
   assert.match(hook, /`\/api\/needs-you\/review\/history\?\$\{query\}`/);
   assert.match(hook, /`\/api\/catalog\/\$\{kind\}`/);
-  assert.match(hook, /fetch\('\/api\/actions\/lifecycle'/);
-  assert.match(hook, /fetch\('\/api\/pack-apps\/invoke'/);
+  assert.match(hook, /nwFetch\('\/api\/actions\/lifecycle'/);
+  assert.match(hook, /nwFetch\('\/api\/pack-apps\/invoke'/);
+  assert.match(hook, /`\/api\/new-work\/issues\$\{/);
+  assert.match(hook, /`\/api\/new-work\/files\$\{/);
+  assert.match(hook, /nwFetch\('\/api\/new-work\/attachments'/);
+  assert.match(hook, /`\/api\/new-work\/attachments\/content\?/);
+  assert.match(hook, /nwFetch\('\/api\/new-work\/attachments\/replace'/);
+  assert.match(hook, /nwFetch\('\/api\/new-work\/attachments\/remove'/);
+  assert.match(hook, /nwFetch\('\/api\/new-work\/submit'/);
 }
 
 function assertT011AccessibleTokens() {
@@ -1384,11 +1399,13 @@ test('074 About reads through the shared helper, bound to the hook lifetime and 
 
   // Assert
   assert.doesNotMatch(loop, /about/i, 'the coalesced refresh loop never reads About');
-  assert.match(reader, /const owners = \[lifetime\.current\.signal, signal\];/,
+  assert.match(hook, /const linkSig = \(owner, extra\) => \{[\s\S]*?extra \? \[owner\.signal, extra\] : \[owner\.signal\]/,
+    'shared abort helper binds both hook lifetime and caller exit');
+  assert.match(reader, /const link = linkSig\(lifetime\.current, signal\);/,
     'either the hook lifetime or the caller exit aborts the read');
-  assert.match(reader, /return json\('\/api\/about', \{ signal: read\.signal \}\)/);
+  assert.match(reader, /return json\('\/api\/about', \{ signal: link\.signal \}\)\.finally\(link\.off\);/);
   assert.match(reader, /\}, \[\]\);/, 'a stable reader cannot rerun an entry read');
-  assert.match(hook, /respond, capture, packAction, requestImport, openReview, readHistory, readAbout,\s*readCatalog, lifecycleAction, invokePackApp \};/);
+  assert.match(hook, /respond, capture, packAction, requestImport, openReview, readHistory, readAbout,\s*readCatalog, lifecycleAction, invokePackApp, readNewWorkIssues, readNewWorkFiles, attachmentContentUrl,\s*uploadNewWorkAttachment, replaceNewWorkAttachment, removeNewWorkAttachment, submitNewWork \};/);
   // 072 replaces the footer's "About · Read only" with the recorded installed version, and the
   // channel row's label with "Update channel"; the rest of About's copy is unchanged. The footer's
   // version is a template literal, so its fixed parts are what the published bundle keeps.
@@ -1661,6 +1678,95 @@ test('Canvas row typography polish smooths body text and tightens row hierarchy 
   }
 });
 
+test('Inbox request detail heading uses 16px regular tokens with bounded display title, dedicated body, Why disclosure, and Review parity', () => {
+  const { needs, review, styles, cssBundle } = t011Sources();
+
+  assert.match(
+    needs,
+    /import \{ resolveRequestDisplay \} from '\.\.\/lib\/request-display\.mjs';/,
+    'needs-you.jsx imports shared resolveRequestDisplay helper',
+  );
+  assert.match(
+    needs,
+    /<h1 className="dude-title dude-request-title">\{display\.title\}<\/h1>/,
+    'Inbox open-request detail heading keeps h1.dude-title and scopes .dude-request-title to display.title',
+  );
+  assert.match(
+    needs,
+    /\{display\.body !== null && <p className="dude-prose dude-request-body">\{display\.body\}<\/p>\}/,
+    'Inbox open-request detail renders display.body in dedicated .dude-prose.dude-request-body when non-null',
+  );
+  assert.match(
+    needs,
+    /className="dude-disclosure dude-request-why"[\s\S]*Why this needs you[\s\S]*request\.whyHuman[\s\S]*request\.unblocks/,
+    'Inbox open-request detail renders collapsed Why this needs you disclosure for whyHuman/unblocks',
+  );
+  assert.match(
+    needs,
+    /display\.title, item\.request\.prompt/,
+    'Inbox search matches both display.title and full request.prompt',
+  );
+  assert.match(
+    review,
+    /import \{ resolveRequestDisplay \} from '\.\.\/lib\/request-display\.mjs';/,
+    'review.jsx imports shared resolveRequestDisplay helper',
+  );
+  assert.match(
+    review,
+    /<h1 className="dude-review-prompt">\{requestDisplay\.title\}<\/h1>/,
+    'Review header shows concise requestDisplay.title',
+  );
+  assert.match(
+    review,
+    /Request description[\s\S]*\{requestDisplay\.body\}/,
+    'Review Source popover exposes full requestDisplay.body when non-null',
+  );
+
+  const requestTitleRule = cssRule(styles, 'dude-request-title');
+  assert.match(requestTitleRule, /font-size:\s*var\(--dude-text-400,\s*16px\);/);
+  assert.match(requestTitleRule, /line-height:\s*var\(--dude-leading-400,\s*22px\);/);
+  assert.match(requestTitleRule, /font-weight:\s*400;/);
+  assert.match(
+    cssBundle,
+    /\.dude-request-title\{font-size:var\(--dude-text-400,16px\);line-height:var\(--dude-leading-400,22px\);font-weight:400\}/,
+    'compiled app.css emits .dude-request-title with 16px/22px/400',
+  );
+
+  const proseRule = cssRule(styles, 'dude-prose');
+  assert.match(proseRule, /font-size:\s*var\(--dude-text-300,\s*14px\);/);
+  assert.match(proseRule, /white-space:\s*pre-wrap;/);
+  assert.match(proseRule, /overflow-wrap:\s*anywhere;/);
+  const requestBodyRule = cssRule(styles, 'dude-request-body');
+  assert.match(requestBodyRule, /max-width:\s*72ch;/);
+  assert.match(requestBodyRule, /padding-bottom:\s*12px;/);
+  assert.match(requestBodyRule, /border-bottom:\s*1px solid var\(--dude-border-muted\);/);
+  assert.match(requestBodyRule, /line-height:\s*1\.55;/);
+  assert.match(requestBodyRule, /color:\s*var\(--dude-fg-default\);/);
+  assert.match(cssBundle, /\.dude-prose\{[^{}]*white-space:pre-wrap;overflow-wrap:anywhere;font-size:var\(--dude-text-300,14px\)[^{}]*\}/);
+  assert.match(cssBundle, /\.dude-request-body\{[^{}]*max-width:72ch;[^{}]*line-height:1\.55[;}]/);
+  assert.ok(
+    cssBundle.indexOf('.dude-prose{') < cssBundle.indexOf('.dude-request-body{'),
+    'compiled .dude-request-body follows .dude-prose so 1.55 line-height overrides .dude-prose',
+  );
+
+  const titleRule = cssRule(styles, 'dude-title');
+  assert.match(titleRule, /font-size:\s*var\(--dude-text-500,\s*20px\);/);
+  assert.match(titleRule, /line-height:\s*var\(--dude-leading-500,\s*28px\);/);
+  assert.match(titleRule, /font-weight:\s*var\(--dude-font-weight-semibold,\s*600\);/);
+  assert.match(
+    cssBundle,
+    /\.dude-title\{[^{}]*font-size:var\(--dude-text-500,20px\);line-height:var\(--dude-leading-500,28px\);font-weight:var\(--dude-font-weight-semibold,600\)[^{}]*\}/,
+    'compiled app.css keeps global .dude-title at 20px/28px/semibold',
+  );
+  assert.ok(
+    cssBundle.indexOf('.dude-title{') < cssBundle.indexOf('.dude-request-title{'),
+    'compiled .dude-request-title follows .dude-title so it overrides size and weight',
+  );
+
+  assert.match(cssRule(styles, 'dude-mail-line'), /font-weight:\s*400;/);
+  assert.match(cssRule(styles, 'dude-mail-bold'), /font-weight:\s*var\(--dude-font-weight-semibold,\s*600\);/);
+});
+
 test('narrow-panel button wrapping stays unlayered and dialog tab traps exclude Base UI disabled buttons', () => {
   const { styles, cssBundle } = t011Sources();
   /** @param {string} source @param {string} layerName */
@@ -1842,7 +1948,7 @@ test('two clean fixture builds remove stale assets and preserve every non-asset 
     assert.deepEqual(
       filesBelow(path.join(repo, 'src', 'extensions', 'dude', 'ui', 'review')),
       EXPECTED_REVIEW_STATIC,
-      'clean frontend builds retain exactly the nine separately adopted Review static files',
+      'clean frontend builds retain exactly the allowlisted Review static files',
     );
     for (const filename of EXPECTED_REVIEW_STATIC) {
       const retained = fs.readFileSync(path.join(repo, 'src', 'extensions', 'dude', 'ui', 'review', filename));

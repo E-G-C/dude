@@ -278,8 +278,8 @@ const DEVELOPMENT_ABOUT = Object.freeze({
   rows: installedAboutRows('Development (main), based on v1.3.0', 'Development (main)'),
   footer: 'About · Development (main), based on v1.3.0',
 });
-const SOURCE_CSS_SHA256 = '32bdc3af5a2d578dbe3e1e48d9a12099b30d853da4395f5996db35f0464c9742';
-const SOURCE_APP_SHA256 = '6baa54a3c5d3cd1b3090669e572eff1c9b9cb7566c4e373510bd87f5a56d46b8';
+const SOURCE_CSS_SHA256 = 'ce0baff4f77d6b15d4c477155f1ce3a86866f88a02203a2899f75c02fcc902f3';
+const SOURCE_APP_SHA256 = '23843029e1e2a9b9e7b9845904e0594514311d39c6963ae61b354f4ff5bce215';
 const TASKS_PATH = path.posix.join(path.posix.dirname(SPEC_PATH), 'tasks.md');
 const DONE_IDEA_PATH = '.dude/ideas/052-dude-canvas-ui.md';
 const DONE_SPEC_PATH = '.dude/specs/052-dude-canvas-ui/spec.md';
@@ -5487,6 +5487,8 @@ function installedParity(root) {
     'lib/upgrade-action.mjs',
     // 089: the session's GitHub sign-in controller, which the installed extension creates at load.
     'lib/github-session.mjs',
+    // 099: rich New Work intake services and session-temp upload staging store.
+    'lib/new-work-intake.mjs',
     'lib/catalog-reader.mjs',
     'lib/needs-you.mjs',
     'lib/project-artifacts.mjs',
@@ -5505,6 +5507,7 @@ function installedParity(root) {
     'ui/review/panel.mjs',
     'ui/review/capture.mjs',
     'ui/review/bridge.mjs',
+    'ui/review/image-editor.mjs',
     'ui/review/styles.css',
     'ui/review/NOTICE.txt',
   ];
@@ -5536,6 +5539,7 @@ function installedParity(root) {
     'dude-bundle-upgrade/upgrade.mjs',
     'dude-bundle-upgrade/lib/release-source.mjs',
     'dude-bundle-import/SKILL.md',
+    'dude-feature-definition/attachments.mjs',
   ]) {
     const authored = sourceBytes(`src/skills/${relative}`);
     const installed = fs.readFileSync(path.join(root, '.github/skills', ...relative.split('/')));
@@ -5546,6 +5550,8 @@ function installedParity(root) {
     '.github/extensions/dude/frontend',
     '.github/extensions/dude/a2ui.test.mjs',
     '.github/extensions/dude/needs-you.test.mjs',
+    '.github/extensions/dude/new-work-intake.test.mjs',
+    '.github/extensions/dude/lib/github-session.test.mjs',
     '.github/extensions/dude/review.test.mjs',
     '.github/extensions/dude/node_modules',
     'scripts/dude-canvas-ui',
@@ -7845,7 +7851,7 @@ const UPGRADE_REPLACED = Object.freeze([
 const UPGRADE_ASSET_ROUTES = Object.freeze([
   '/assets/app.css', '/assets/app.js', '/assets/app.js.LEGAL.txt', '/review/engine.mjs', '/review/geometry.mjs',
   '/review/shapes.mjs', '/review/inspector.mjs', '/review/panel.mjs', '/review/capture.mjs',
-  '/review/bridge.mjs', '/review/styles.css', '/review/NOTICE.txt',
+  '/review/bridge.mjs', '/review/image-editor.mjs', '/review/styles.css', '/review/NOTICE.txt',
 ]);
 /** Every workspace-changing POST an old server refuses at its write gate, before it reads a body. */
 const UPGRADE_GATED_POSTS = Object.freeze([

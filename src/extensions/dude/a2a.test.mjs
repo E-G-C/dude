@@ -4455,6 +4455,9 @@ function copiedExtensionHarness() {
   fs.mkdirSync(path.join(root, 'src/skills/dude-compose'), { recursive: true });
   fs.copyFileSync(path.resolve(ENGINE_SOURCE_ROOT, '../dude-compose/compose.mjs'),
     path.join(root, 'src/skills/dude-compose/compose.mjs'));
+  fs.mkdirSync(path.join(root, 'src/skills/dude-feature-definition'), { recursive: true });
+  fs.copyFileSync(path.resolve(ENGINE_SOURCE_ROOT, '../dude-feature-definition/attachments.mjs'),
+    path.join(root, 'src/skills/dude-feature-definition/attachments.mjs'));
   fs.renameSync(path.join(extensionRoot, 'lib/a2a-runtime.mjs'), path.join(extensionRoot, 'lib/a2a-runtime.counted.mjs'));
   fs.writeFileSync(path.join(extensionRoot, 'lib/a2a-runtime.mjs'), [
     'globalThis.__dudeA2aRuntimeImports = (globalThis.__dudeA2aRuntimeImports ?? 0) + 1;',

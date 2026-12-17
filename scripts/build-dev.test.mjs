@@ -100,6 +100,7 @@ const REVIEW_UI_FILES = Object.freeze([
   'capture.mjs',
   'engine.mjs',
   'geometry.mjs',
+  'image-editor.mjs',
   'inspector.mjs',
   'panel.mjs',
   'shapes.mjs',
@@ -542,8 +543,11 @@ test('T011 published Canvas runtime is byte-identical to source while frontend a
     'extension.mjs',
     'lib/a2ui.mjs',
     'lib/canvas-server.mjs',
+    'lib/github-session.mjs',
+    'lib/new-work-intake.mjs',
     'lib/projection.mjs',
     'lib/needs-you.mjs',
+    'lib/request-display.mjs',
     'lib/review.mjs',
     'ui/index.html',
     'ui/assets/app.css',
@@ -562,11 +566,13 @@ test('T011 published Canvas runtime is byte-identical to source while frontend a
   }
   assert.equal(
     sha256(fs.readFileSync(path.join(repoRoot, 'src/extensions/dude/ui/assets/app.js'))),
-    '6baa54a3c5d3cd1b3090669e572eff1c9b9cb7566c4e373510bd87f5a56d46b8',
+    '23843029e1e2a9b9e7b9845904e0594514311d39c6963ae61b354f4ff5bce215',
   );
   assert.equal(has(repoRoot, '.github/extensions/dude/frontend'), false);
   assert.equal(has(repoRoot, '.github/extensions/dude/a2ui.test.mjs'), false);
   assert.equal(has(repoRoot, '.github/extensions/dude/needs-you.test.mjs'), false);
+  assert.equal(has(repoRoot, '.github/extensions/dude/new-work-intake.test.mjs'), false);
+  assert.equal(has(repoRoot, '.github/extensions/dude/lib/github-session.test.mjs'), false);
   assert.equal(has(repoRoot, '.github/extensions/dude/work-index.test.mjs'), false);
 });
 

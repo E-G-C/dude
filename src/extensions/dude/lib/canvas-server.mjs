@@ -28,6 +28,7 @@ import { fileURLToPath } from 'node:url';
 import { PACK_APP_LIMITS } from '../../../skills/dude-engine/lib/pack-app.mjs';
 import { PACK_NAME_RE } from '../../../skills/dude-engine/lib/profile.mjs';
 import { resolveMutationPath } from '../../../skills/dude-engine/lib/workspace-paths.mjs';
+import { ATTACHMENT_LIMITS } from '../../../skills/dude-feature-definition/attachments.mjs';
 import {
   checkProjectionFreshness,
   initialProjectionFreshness,
@@ -41,6 +42,15 @@ import {
   readPackAppAsset,
   readPackApps,
 } from './pack-apps.mjs';
+import {
+  NewWorkIntakeError,
+  createIntakeStagingStore,
+  listWorkspaceFiles,
+  precheckAttachmentUpload,
+  precheckImageReplaceContentType,
+  readIssueComments,
+  readOpenIssues,
+} from './new-work-intake.mjs';
 import { REVIEW_LIMITS, ReviewError } from './review.mjs';
 import { addPackSource, packActionRevision, readPacks, removePackSource, runPackAction } from './packs.mjs';
 import { CREDENTIAL_REJECTED } from './github-session.mjs';
@@ -79,6 +89,7 @@ export const REVIEW_ASSET_ROUTES = Object.freeze({
   '/review/panel.mjs': 'review/panel.mjs',
   '/review/capture.mjs': 'review/capture.mjs',
   '/review/bridge.mjs': 'review/bridge.mjs',
+  '/review/image-editor.mjs': 'review/image-editor.mjs',
   '/review/styles.css': 'review/styles.css',
   '/review/NOTICE.txt': 'review/NOTICE.txt',
 });
@@ -95,6 +106,7 @@ const ASSET_MIME_TYPES = Object.freeze({
   '/review/panel.mjs': 'text/javascript; charset=utf-8',
   '/review/capture.mjs': 'text/javascript; charset=utf-8',
   '/review/bridge.mjs': 'text/javascript; charset=utf-8',
+  '/review/image-editor.mjs': 'text/javascript; charset=utf-8',
   '/review/styles.css': 'text/css; charset=utf-8',
   '/review/NOTICE.txt': 'text/plain; charset=utf-8',
 });
@@ -689,15 +701,62 @@ function hasDotPathSegment(rawUrl) {
 }
 
 /**
+ * Rich New Work intake loopback routes (Features 099 and 114).
+ */
+const NEW_WORK_ISSUES_ROUTE = '/api/new-work/issues';
+const NEW_WORK_FILES_ROUTE = '/api/new-work/files';
+const NEW_WORK_ATTACHMENTS_ROUTE = '/api/new-work/attachments';
+const NEW_WORK_ATTACHMENTS_CONTENT_ROUTE = '/api/new-work/attachments/content';
+const NEW_WORK_ATTACHMENTS_REPLACE_ROUTE = '/api/new-work/attachments/replace';
+const NEW_WORK_ATTACHMENTS_REMOVE_ROUTE = '/api/new-work/attachments/remove';
+const NEW_WORK_SUBMIT_ROUTE = '/api/new-work/submit';
+
+const NEW_WORK_MESSAGE_CODES = Object.freeze(new Set([
+  'file_too_large',
+  'attachment_limit_exceeded',
+  'unsupported_type',
+  'signature_mismatch',
+  'invalid_utf8',
+  'invalid_issue_ref',
+  'invalid_repo_path',
+  'attachment_invalid',
+]));
+const NEW_WORK_SUBMIT_STATUS = Object.freeze({
+  sent: 202,
+  blocked_by_pending: 409,
+  busy: 409,
+  unavailable: 503,
+  uncertain: 502,
+});
+const NEW_WORK_SUBMIT_UNAVAILABLE = Object.freeze({
+  status: 'unavailable',
+  receiptId: null,
+  mode: null,
+  action: null,
+  applied: false,
+  saved: false,
+  reason: 'provider_unavailable',
+});
+const NEW_WORK_ISSUE_SIGNED_OUT = 'The GitHub read stopped because the GitHub sign-in ended while it ran.';
+const NEW_WORK_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const NEW_WORK_ISSUE_NUMBER_RE = /^[1-9][0-9]{0,9}$/;
+const NEW_WORK_CONTENT_REV_RE = /^(?:0|[1-9][0-9]{0,9})$/;
+
+/**
  * The workspace-changing actions an old Canvas stops at the update write gate:
  * every Needs You response, capture and Review write, lifecycle actions, pack
- * mini-app invocations, imports, saved sources and pack actions.
+ * mini-app invocations, rich New Work staging/replacement/submission, imports,
+ * saved sources and pack actions.
  */
 const GATED_ROUTES = Object.freeze([
   '/api/needs-you/respond', '/api/needs-you/capture-receipt', '/api/needs-you/capture',
   '/api/needs-you/review/open', '/api/needs-you/review/save', '/api/needs-you/review/seal',
   LIFECYCLE_ACTION_ROUTE,
   PACK_APPS_INVOKE_ROUTE,
+  NEW_WORK_ATTACHMENTS_ROUTE,
+  NEW_WORK_ATTACHMENTS_REPLACE_ROUTE,
+  NEW_WORK_ATTACHMENTS_REMOVE_ROUTE,
+  NEW_WORK_SUBMIT_ROUTE,
   ...Object.keys(PROVIDER_REQUEST_ROUTES), SOURCES_ROUTE, ACTION_ROUTE,
 ]);
 
@@ -856,6 +915,8 @@ function inertPage(state, read) {
  * @property {(()=>void)|null} unsubscribeUpdates
  * @property {ReturnType<import('./github-session.mjs').createGitHubSession>|null} githubSession The extension's one GitHub sign-in.
  * @property {(()=>void)|null} unsubscribeGitHub
+ * @property {ReturnType<import('./new-work-intake.mjs').createIntakeStagingStore>|null} intakeStaging Session- or instance-scoped upload staging store.
+ * @property {boolean} ownsIntakeStaging Whether this instance created `intakeStaging` and must dispose it on close.
  */
 /**
  * One coalesced pack read. `forgotten` is the signal of the GitHub access a
@@ -895,10 +956,507 @@ const instances = new Map();
  * @param {import('node:http').ServerResponse} res
  * @param {number} status
  * @param {unknown} value
+ * @param {Record<string, string>} [extraHeaders]
  */
-function sendJson(res, status, value) {
-  res.writeHead(status, { 'Cache-Control': 'no-store', 'Content-Type': 'application/json; charset=utf-8' });
+function sendJson(res, status, value, extraHeaders) {
+  res.writeHead(status, {
+    'Cache-Control': 'no-store',
+    'Content-Type': 'application/json; charset=utf-8',
+    ...(extraHeaders ?? {}),
+  });
   res.end(JSON.stringify(value));
+}
+
+/**
+ * Send one closed `NewWorkIntakeError` response, including `message` on
+ * validation/limit/type codes and closing the connection on early 413 stops.
+ * @param {import('node:http').ServerResponse} res
+ * @param {NewWorkIntakeError} error
+ */
+function sendNewWorkError(res, error) {
+  const body = NEW_WORK_MESSAGE_CODES.has(error.code)
+    ? { error: error.code, message: error.message }
+    : { error: error.code };
+  sendJson(res, error.status, body, error.status === 413 ? { Connection: 'close' } : undefined);
+}
+
+/**
+ * Stream a binary attachment upload body while enforcing `limit` both on
+ * `Content-Length` precheck and chunk-by-chunk (stopping immediately even when
+ * `Content-Length` is absent or falsified).
+ * @param {import('node:http').IncomingMessage} req
+ * @param {number} limit
+ * @param {'text' | 'image'} kind
+ * @returns {Promise<Buffer>}
+ */
+async function readBoundedBinaryBody(req, limit, kind) {
+  const declaredHeader = req.headers['content-length'];
+  if (declaredHeader !== undefined) {
+    const rawDeclared = String(declaredHeader).trim();
+    if (!/^(?:0|[1-9][0-9]*)$/.test(rawDeclared)) {
+      throw new NewWorkIntakeError('invalid_input', 400, 'Invalid Content-Length header.');
+    }
+    const declared = Number(rawDeclared);
+    if (!Number.isSafeInteger(declared)) {
+      throw new NewWorkIntakeError('invalid_input', 400, 'Invalid Content-Length header.');
+    }
+    if (declared > limit) {
+      throw new NewWorkIntakeError(
+        'file_too_large',
+        413,
+        `${kind === 'text' ? 'Text' : 'Image'} attachment exceeds the ${limit}-byte limit.`,
+      );
+    }
+  }
+  /** @type {Buffer[]} */
+  const chunks = [];
+  let total = 0;
+  try {
+    for await (const chunk of req) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > limit) {
+        throw new NewWorkIntakeError(
+          'file_too_large',
+          413,
+          `${kind === 'text' ? 'Text' : 'Image'} attachment exceeds the ${limit}-byte limit.`,
+        );
+      }
+      chunks.push(buf);
+    }
+  } catch (error) {
+    if (error instanceof NewWorkIntakeError) throw error;
+    throw new NewWorkIntakeError('invalid_input', 400, 'Attachment upload stream could not be read.');
+  }
+  return chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, total);
+}
+
+/**
+ * Return the session-shared `intakeStaging` store, or lazily create an
+ * instance-owned store bound to `root` on first trusted `/api/new-work/*`
+ * attachment/submit call (never reading `readInput.root` at startup).
+ * @param {CanvasInstance} instance
+ * @param {string} root
+ */
+function ensureIntakeStaging(instance, root) {
+  if (!instance.intakeStaging) {
+    instance.intakeStaging = createIntakeStagingStore({ root });
+    instance.ownsIntakeStaging = true;
+  }
+  return instance.intakeStaging;
+}
+
+/**
+ * Handle the seven closed `/api/new-work/*` rich intake loopback routes.
+ * @param {CanvasInstance} instance
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {string} pathname
+ */
+async function handleNewWork(instance, req, res, pathname) {
+  if (pathname === NEW_WORK_ISSUES_ROUTE) {
+    const rawUrl = req.url ?? '';
+    const pathPart = rawUrl.split('?', 1)[0];
+    if (req.method !== 'GET' || pathPart !== NEW_WORK_ISSUES_ROUTE) {
+      sendJson(res, 404, { error: 'Not found.' });
+      return;
+    }
+    if (rawUrl.includes('#') || rawUrl.length > MAX_BODY_BYTES
+      || Number(req.headers['content-length'] ?? 0) !== 0 || req.headers['transfer-encoding']) {
+      sendJson(res, 400, { error: 'invalid_input' });
+      return;
+    }
+    const query = new URL(rawUrl, instance.url).searchParams;
+    const keys = [...query.keys()];
+    /** @type {number | null} */
+    let issueNumber = null;
+    if (rawUrl.includes('?')) {
+      if (keys.length !== 1 || keys[0] !== 'number') {
+        sendJson(res, 400, { error: 'invalid_input' });
+        return;
+      }
+      const rawNumber = query.get('number') ?? '';
+      if (!NEW_WORK_ISSUE_NUMBER_RE.test(rawNumber)) {
+        sendJson(res, 400, { error: 'invalid_input' });
+        return;
+      }
+      issueNumber = Number(rawNumber);
+    }
+    const root = instance.readInput?.root;
+    if (!root || instance.signal.aborted) {
+      sendJson(res, 503, { error: 'intake_unavailable' });
+      return;
+    }
+    if (instance.needsYou && !instance.needsYou.matchesRoot(root)) {
+      sendJson(res, 409, { error: 'identity_mismatch' });
+      return;
+    }
+    const disconnected = new AbortController();
+    const onClose = () => disconnected.abort();
+    res.once('close', onClose);
+    const access = githubAccess(instance);
+    const signal = untilSignedOut(access, instance.signal, disconnected.signal);
+    const onRejected = (/** @type {GitHubAccess} */ github) => reportRefusal(instance, github, 'credential_rejected');
+    try {
+      const result = issueNumber !== null
+        ? await readIssueComments(root, issueNumber, { access: access.github, login: access.login, signal, onRejected })
+        : await readOpenIssues(root, { access: access.github, login: access.login, signal, onRejected });
+      if (res.destroyed || disconnected.signal.aborted) return;
+      if (instance.signal.aborted) {
+        sendJson(res, 503, { error: 'intake_unavailable' });
+        return;
+      }
+      if (instance.readInput?.root !== root || (instance.needsYou && !instance.needsYou.matchesRoot(root))) {
+        sendJson(res, 409, { error: 'identity_mismatch' });
+        return;
+      }
+      sendJson(res, 200, result);
+    } catch {
+      if (res.destroyed || disconnected.signal.aborted) return;
+      if (instance.signal.aborted) {
+        sendJson(res, 503, { error: 'intake_unavailable' });
+      } else if (signal.aborted) {
+        sendJson(res, 409, { error: 'cancelled', message: NEW_WORK_ISSUE_SIGNED_OUT });
+      } else {
+        sendJson(res, 503, { error: 'intake_unavailable' });
+      }
+    } finally {
+      res.off('close', onClose);
+    }
+    return;
+  }
+
+  if (pathname === NEW_WORK_FILES_ROUTE) {
+    const rawUrl = req.url ?? '';
+    const pathPart = rawUrl.split('?', 1)[0];
+    if (req.method !== 'GET' || pathPart !== NEW_WORK_FILES_ROUTE) {
+      sendJson(res, 404, { error: 'Not found.' });
+      return;
+    }
+    if (rawUrl.includes('#') || rawUrl.length > MAX_BODY_BYTES
+      || Number(req.headers['content-length'] ?? 0) !== 0 || req.headers['transfer-encoding']) {
+      sendJson(res, 400, { error: 'invalid_input' });
+      return;
+    }
+    const query = new URL(rawUrl, instance.url).searchParams;
+    const keys = [...query.keys()];
+    let q = '';
+    if (rawUrl.includes('?')) {
+      if (keys.length !== 1 || keys[0] !== 'q') {
+        sendJson(res, 400, { error: 'invalid_input' });
+        return;
+      }
+      q = query.get('q') ?? '';
+    }
+    if (Buffer.byteLength(q, 'utf8') > 256 || /[\x00-\x1f\x7f]/.test(q)) {
+      sendJson(res, 400, { error: 'invalid_input' });
+      return;
+    }
+    const root = instance.readInput?.root;
+    if (!root || instance.signal.aborted) {
+      sendJson(res, 503, { error: 'intake_unavailable' });
+      return;
+    }
+    if (instance.needsYou && !instance.needsYou.matchesRoot(root)) {
+      sendJson(res, 409, { error: 'identity_mismatch' });
+      return;
+    }
+    const disconnected = new AbortController();
+    const onClose = () => disconnected.abort();
+    res.once('close', onClose);
+    try {
+      const result = await listWorkspaceFiles(root, q, AbortSignal.any([instance.signal, disconnected.signal]));
+      if (res.destroyed || disconnected.signal.aborted) return;
+      if (instance.signal.aborted) {
+        sendJson(res, 503, { error: 'intake_unavailable' });
+        return;
+      }
+      if (instance.readInput?.root !== root || (instance.needsYou && !instance.needsYou.matchesRoot(root))) {
+        sendJson(res, 409, { error: 'identity_mismatch' });
+        return;
+      }
+      sendJson(res, 200, result);
+    } finally {
+      res.off('close', onClose);
+    }
+    return;
+  }
+
+  if (pathname === NEW_WORK_ATTACHMENTS_ROUTE) {
+    if (req.method !== 'POST' || req.url !== NEW_WORK_ATTACHMENTS_ROUTE) {
+      sendJson(res, 404, { error: 'Not found.' });
+      return;
+    }
+    if (req.headers.origin !== new URL(instance.url).origin) {
+      sendJson(res, 403, { error: 'Same-origin action required.' });
+      return;
+    }
+    requireOpenWriteGate(instance);
+    const root = instance.readInput?.root;
+    if (!root || instance.signal.aborted) {
+      sendJson(res, 503, { error: 'intake_unavailable' });
+      return;
+    }
+    if (instance.needsYou && !instance.needsYou.matchesRoot(root)) {
+      sendJson(res, 409, { error: 'identity_mismatch' });
+      return;
+    }
+    const staging = ensureIntakeStaging(instance, root);
+    const rawFilename = req.headers['x-dude-filename'];
+    if (typeof rawFilename !== 'string' || !rawFilename) {
+      sendJson(res, 400, { error: 'invalid_input' });
+      return;
+    }
+    // Enforce hard 4 MiB transport cap on Content-Length before reading body.
+    const declaredHeader = req.headers['content-length'];
+    if (declaredHeader !== undefined) {
+      const rawDeclared = String(declaredHeader).trim();
+      if (!/^(?:0|[1-9][0-9]*)$/.test(rawDeclared) || !Number.isSafeInteger(Number(rawDeclared))) {
+        sendJson(res, 400, { error: 'invalid_input' });
+        return;
+      }
+      if (Number(rawDeclared) > ATTACHMENT_LIMITS.maxImageBytes) {
+        sendNewWorkError(res, new NewWorkIntakeError(
+          'file_too_large',
+          413,
+          `Attachment exceeds the ${ATTACHMENT_LIMITS.maxImageBytes}-byte limit.`,
+        ));
+        return;
+      }
+    }
+    const precheck = precheckAttachmentUpload(rawFilename, req.headers['content-type']);
+    const release = holdCommit();
+    try {
+      const bytes = await readBoundedBinaryBody(req, precheck.maxBytes, precheck.kind);
+      requireOpenWriteGate(instance);
+      if (res.destroyed) return;
+      if (instance.signal.aborted) {
+        sendJson(res, 503, { error: 'intake_unavailable' });
+        return;
+      }
+      if (instance.readInput?.root !== root || (instance.needsYou && !instance.needsYou.matchesRoot(root))) {
+        sendJson(res, 409, { error: 'identity_mismatch' });
+        return;
+      }
+      const staged = staging.stageUpload({
+        rawFilename,
+        contentType: req.headers['content-type'],
+        bytes,
+      });
+      if (!res.destroyed) sendJson(res, 201, staged);
+    } finally {
+      release();
+    }
+    return;
+  }
+
+  if (pathname === NEW_WORK_ATTACHMENTS_CONTENT_ROUTE) {
+    const rawUrl = req.url ?? '';
+    if (req.method !== 'GET') {
+      sendJson(res, 404, { error: 'Not found.' });
+      return;
+    }
+    if (rawUrl.includes('#') || rawUrl.length > MAX_BODY_BYTES
+      || Number(req.headers['content-length'] ?? 0) !== 0 || req.headers['transfer-encoding']) {
+      sendJson(res, 400, { error: 'invalid_input' });
+      return;
+    }
+    const pathPart = rawUrl.split('?', 1)[0];
+    if (pathPart !== NEW_WORK_ATTACHMENTS_CONTENT_ROUTE) {
+      sendJson(res, 404, { error: 'Not found.' });
+      return;
+    }
+    const query = new URL(rawUrl, instance.url).searchParams;
+    const keys = [...query.keys()];
+    if (!query.has('attachmentId')
+      || keys.some((key) => key !== 'attachmentId' && key !== 'v')
+      || new Set(keys).size !== keys.length) {
+      sendJson(res, 400, { error: 'invalid_input' });
+      return;
+    }
+    const attachmentId = query.get('attachmentId') ?? '';
+    if (!NEW_WORK_UUID_RE.test(attachmentId)) {
+      sendJson(res, 400, { error: 'invalid_input' });
+      return;
+    }
+    if (query.has('v')) {
+      const rawVersion = query.get('v') ?? '';
+      if (!NEW_WORK_CONTENT_REV_RE.test(rawVersion)) {
+        sendJson(res, 400, { error: 'invalid_input' });
+        return;
+      }
+    }
+    const root = instance.readInput?.root;
+    if (!root || instance.signal.aborted) {
+      sendJson(res, 503, { error: 'intake_unavailable' });
+      return;
+    }
+    if (instance.needsYou && !instance.needsYou.matchesRoot(root)) {
+      sendJson(res, 409, { error: 'identity_mismatch' });
+      return;
+    }
+    const staging = ensureIntakeStaging(instance, root);
+    const file = staging.readImageUpload(attachmentId);
+    if (res.destroyed) return;
+    res.writeHead(200, {
+      'Cache-Control': 'no-store',
+      'Content-Type': file.mime,
+      'Content-Length': String(file.buffer.length),
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Disposition': 'inline',
+    });
+    res.end(file.buffer);
+    return;
+  }
+
+  if (pathname === NEW_WORK_ATTACHMENTS_REPLACE_ROUTE) {
+    if (req.method !== 'POST' || req.url !== NEW_WORK_ATTACHMENTS_REPLACE_ROUTE) {
+      sendJson(res, 404, { error: 'Not found.' });
+      return;
+    }
+    if (req.headers.origin !== new URL(instance.url).origin) {
+      sendJson(res, 403, { error: 'Same-origin action required.' });
+      return;
+    }
+    requireOpenWriteGate(instance);
+    const root = instance.readInput?.root;
+    if (!root || instance.signal.aborted) {
+      sendJson(res, 503, { error: 'intake_unavailable' });
+      return;
+    }
+    if (instance.needsYou && !instance.needsYou.matchesRoot(root)) {
+      sendJson(res, 409, { error: 'identity_mismatch' });
+      return;
+    }
+    const staging = ensureIntakeStaging(instance, root);
+    const rawAttachmentId = req.headers['x-dude-attachment-id'];
+    if (typeof rawAttachmentId !== 'string' || !NEW_WORK_UUID_RE.test(rawAttachmentId)) {
+      sendJson(res, 400, { error: 'invalid_input' });
+      return;
+    }
+    const declaredHeader = req.headers['content-length'];
+    if (declaredHeader !== undefined) {
+      const rawDeclared = String(declaredHeader).trim();
+      if (!/^(?:0|[1-9][0-9]*)$/.test(rawDeclared) || !Number.isSafeInteger(Number(rawDeclared))) {
+        sendJson(res, 400, { error: 'invalid_input' });
+        return;
+      }
+      if (Number(rawDeclared) > ATTACHMENT_LIMITS.maxImageBytes) {
+        sendNewWorkError(res, new NewWorkIntakeError(
+          'file_too_large',
+          413,
+          `Image attachment exceeds the ${ATTACHMENT_LIMITS.maxImageBytes}-byte limit.`,
+        ));
+        return;
+      }
+    }
+    const precheck = precheckImageReplaceContentType(req.headers['content-type']);
+    const release = holdCommit();
+    try {
+      const bytes = await readBoundedBinaryBody(req, precheck.maxBytes, 'image');
+      requireOpenWriteGate(instance);
+      if (res.destroyed) return;
+      if (instance.signal.aborted) {
+        sendJson(res, 503, { error: 'intake_unavailable' });
+        return;
+      }
+      if (instance.readInput?.root !== root || (instance.needsYou && !instance.needsYou.matchesRoot(root))) {
+        sendJson(res, 409, { error: 'identity_mismatch' });
+        return;
+      }
+      const replaced = staging.replaceImageUpload({
+        attachmentId: rawAttachmentId,
+        contentType: precheck.mime,
+        bytes,
+      });
+      if (!res.destroyed) sendJson(res, 200, replaced);
+    } finally {
+      release();
+    }
+    return;
+  }
+
+  if (pathname === NEW_WORK_ATTACHMENTS_REMOVE_ROUTE) {
+    if (req.method !== 'POST' || req.url !== NEW_WORK_ATTACHMENTS_REMOVE_ROUTE) {
+      sendJson(res, 404, { error: 'Not found.' });
+      return;
+    }
+    if (req.headers.origin !== new URL(instance.url).origin) {
+      sendJson(res, 403, { error: 'Same-origin action required.' });
+      return;
+    }
+    if (req.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
+      sendJson(res, 415, { error: 'JSON action required.' });
+      return;
+    }
+    requireOpenWriteGate(instance);
+    const body = await readJsonBody(req, MAX_BODY_BYTES);
+    requireOpenWriteGate(instance);
+    const root = instance.readInput?.root;
+    if (!root || instance.signal.aborted) {
+      sendJson(res, 503, { error: 'intake_unavailable' });
+      return;
+    }
+    if (instance.needsYou && !instance.needsYou.matchesRoot(root)) {
+      sendJson(res, 409, { error: 'identity_mismatch' });
+      return;
+    }
+    const staging = ensureIntakeStaging(instance, root);
+    if (!body || typeof body !== 'object' || Array.isArray(body)
+      || Object.keys(body).length !== 1 || !Object.hasOwn(body, 'attachmentId')
+      || typeof (/** @type {any} */ (body).attachmentId) !== 'string'
+      || !NEW_WORK_UUID_RE.test(/** @type {any} */ (body).attachmentId)) {
+      sendJson(res, 400, { error: 'invalid_input' });
+      return;
+    }
+    const removed = staging.removeUpload(/** @type {any} */ (body).attachmentId);
+    if (!res.destroyed) sendJson(res, 200, removed);
+    return;
+  }
+
+  if (pathname === NEW_WORK_SUBMIT_ROUTE) {
+    if (req.method !== 'POST' || req.url !== NEW_WORK_SUBMIT_ROUTE) {
+      sendJson(res, 404, { error: 'Not found.' });
+      return;
+    }
+    if (req.headers.origin !== new URL(instance.url).origin) {
+      sendJson(res, 403, { error: 'Same-origin action required.' });
+      return;
+    }
+    if (req.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
+      sendJson(res, 415, { error: 'JSON action required.' });
+      return;
+    }
+    requireOpenWriteGate(instance);
+    const body = await readJsonBody(req, NEEDS_YOU_LIMITS.bodyBytes);
+    requireOpenWriteGate(instance);
+    const root = instance.readInput?.root;
+    if (!root || instance.signal.aborted) {
+      sendJson(res, 503, { error: 'intake_unavailable' });
+      return;
+    }
+    const provider = instance.needsYou;
+    if (!provider) {
+      sendJson(res, 503, NEW_WORK_SUBMIT_UNAVAILABLE);
+      return;
+    }
+    if (!provider.matchesRoot(root)) throw new NeedsYouError('identity_mismatch');
+    const release = holdCommit();
+    try {
+      const result = await provider.submitNewWork(body, {
+        signal: instance.signal,
+        staging: ensureIntakeStaging(instance, root),
+      });
+      if (!res.destroyed) {
+        sendJson(res, /** @type {Record<string, number>} */ (NEW_WORK_SUBMIT_STATUS)[result.status] ?? 503, result);
+      }
+    } finally {
+      release();
+    }
+    return;
+  }
+
+  sendJson(res, 404, { error: 'Not found.' });
 }
 
 /** A pack read given no GitHub access, which sign-out never stops. @type {SessionAccess} */
@@ -1487,6 +2045,11 @@ async function handleRequest(instance, req, res) {
     return;
   }
 
+  if (pathname === '/api/new-work' || pathname.startsWith('/api/new-work/')) {
+    await handleNewWork(instance, req, res, pathname);
+    return;
+  }
+
   if (instance.needsYou && req.method === 'GET' && req.url === pathname
     && pathname.startsWith('/review-source/')) {
     const match = /^\/review-source\/([a-f0-9-]{36})\/(.+)$/.exec(pathname);
@@ -2068,9 +2631,10 @@ function safeLogger(log) {
  * @param {CanvasInstance['needsYou']} needsYou
  * @param {CanvasInstance['updates']} updates
  * @param {CanvasInstance['githubSession']} githubSession
+ * @param {CanvasInstance['intakeStaging']} intakeStaging
  * @returns {Promise<CanvasInstance>}
  */
-async function startInstance(instanceId, log, projection, readInput, signal, needsYou, updates, githubSession) {
+async function startInstance(instanceId, log, projection, readInput, signal, needsYou, updates, githubSession, intakeStaging) {
   if (needsYou && (!readInput || !needsYou.matchesRoot(readInput.root))) {
     throw new NeedsYouError('identity_mismatch');
   }
@@ -2104,6 +2668,8 @@ async function startInstance(instanceId, log, projection, readInput, signal, nee
     unsubscribeUpdates: null,
     githubSession,
     unsubscribeGitHub: null,
+    intakeStaging,
+    ownsIntakeStaging: false,
   };
 
   instance.server.on('request', (req, res) => {
@@ -2133,13 +2699,17 @@ async function startInstance(instanceId, log, projection, readInput, signal, nee
       const lifecycleActionRoute = req.url?.startsWith(LIFECYCLE_ACTION_ROUTE) ?? false;
       const packAppInvokeRoute = req.url?.startsWith(PACK_APPS_INVOKE_ROUTE) ?? false;
       const packAppAssetRoute = req.url?.startsWith(PACK_APP_ASSET_PREFIX) ?? false;
-      const providerRequest = sourcesRoute || actionRoute || lifecycleActionRoute || packAppInvokeRoute
+      const newWorkRoute = req.url?.startsWith('/api/new-work') ?? false;
+      const providerRequest = sourcesRoute || actionRoute || lifecycleActionRoute || packAppInvokeRoute || newWorkRoute
         || Object.keys(PROVIDER_REQUEST_ROUTES).some((route) => req.url?.startsWith(route));
       if (res.headersSent) res.end();
       // The update write gate's refusal, asked again after a gated action was admitted.
       else if (error instanceof UpdateError) sendJson(res, error.status, { error: error.code });
       else if (error instanceof PackAppsRuntimeError && (packAppAssetRoute || packAppInvokeRoute)) {
         sendJson(res, error.status, { error: error.code, message: error.message });
+      }
+      else if (error instanceof NewWorkIntakeError && newWorkRoute) {
+        sendNewWorkError(res, error);
       }
       else if (error instanceof ReviewError && (req.url?.startsWith('/api/needs-you/review/')
         || req.url?.startsWith('/api/needs-you/respond') || req.url?.startsWith('/review-source/'))) {
@@ -2151,6 +2721,8 @@ async function startInstance(instanceId, log, projection, readInput, signal, nee
         sendJson(res, 400, { error: 'invalid_input' });
       } else if (sourcesRoute) {
         sendJson(res, 503, { error: 'sources_unavailable' });
+      } else if (newWorkRoute) {
+        sendJson(res, 503, { error: 'intake_unavailable' });
       } else if (lifecycleActionRoute) {
         sendJson(res, 503, LIFECYCLE_ACTION_UNAVAILABLE);
       } else if (packAppInvokeRoute) {
@@ -2215,14 +2787,16 @@ async function startInstance(instanceId, log, projection, readInput, signal, nee
  * @param {CanvasInstance['needsYou']} [needsYou] shared joined-provider handoff
  * @param {CanvasInstance['updates']} [updates] the extension's one update controller
  * @param {CanvasInstance['githubSession']} [githubSession] the extension's one GitHub sign-in
+ * @param {CanvasInstance['intakeStaging']} [intakeStaging] the extension's shared upload staging store
  * @returns {Promise<CanvasInstance>}
  */
 export function openInstance(instanceId, log, projection = null, readInput = null, needsYou = null, updates = null,
-  githubSession = null) {
+  githubSession = null, intakeStaging = null) {
   let entry = instances.get(instanceId);
   if (!entry) {
     const controller = new AbortController();
-    const starting = startInstance(instanceId, log, projection, readInput, controller.signal, needsYou, updates, githubSession);
+    const starting = startInstance(instanceId, log, projection, readInput, controller.signal, needsYou, updates,
+      githubSession, intakeStaging);
     const ownedEntry = {
       controller,
       pending: starting,
@@ -2270,6 +2844,8 @@ async function stopInstance(instance) {
   // An update this Canvas started ends with it, unless it started writing:
   // that one finishes or restores whatever happens to this Canvas.
   await instance.updates?.release(instance.instanceId).catch(() => null);
+  // Instance-owned staging stores (when no session store was supplied) clean up on close.
+  if (instance.ownsIntakeStaging) instance.intakeStaging?.dispose();
   if (!instance.server.listening) return;
   await new Promise((resolve) => instance.server.close(() => resolve(undefined)));
 }

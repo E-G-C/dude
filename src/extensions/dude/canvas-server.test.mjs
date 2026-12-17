@@ -30,6 +30,7 @@ import { createGitHubSession } from './lib/github-session.mjs';
 import { createNeedsYou, NEEDS_YOU_LIMITS } from './lib/needs-you.mjs';
 import { PACK_APP_LIMITS } from '../../skills/dude-engine/lib/pack-app.mjs';
 import { buildPackAppHtmlCsp } from './lib/pack-apps.mjs';
+import { createIntakeStagingStore } from './lib/new-work-intake.mjs';
 import { nodeChildLaunch, readPacks, runPackAction, STOP_CONFIRM_MS, unresolvedSourceKey } from './lib/packs.mjs';
 import { readProjectArtifacts } from './lib/project-artifacts.mjs';
 import { cmdAdd, cmdStatus } from '../../skills/dude-compose/compose.mjs';
@@ -1439,6 +1440,12 @@ function copiedExtensionHarness() {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(path.resolve(ENGINE_SOURCE_ROOT, '../dude-bundle-upgrade', ...relative.split('/')), target);
   }
+  // 099: rich New Work intake reuses shared attachment validation from dude-feature-definition.
+  fs.mkdirSync(path.join(root, 'src/skills/dude-feature-definition'), { recursive: true });
+  fs.copyFileSync(
+    path.resolve(ENGINE_SOURCE_ROOT, '../dude-feature-definition/attachments.mjs'),
+    path.join(root, 'src/skills/dude-feature-definition/attachments.mjs'),
+  );
   fs.mkdirSync(sdkRoot, { recursive: true });
   fs.writeFileSync(path.join(sdkRoot, 'package.json'), JSON.stringify({
     name: '@github/copilot-sdk',
@@ -1745,7 +1752,7 @@ test('111 Static stylesheet: /assets/app.css serves exact CSS bytes, rejects unl
   }
 });
 
-test('provider instances serve exactly nine adopted Review files while default read-only instances stay useful', async () => {
+test('provider instances serve exact allowlisted Review static files while default read-only instances stay useful', async () => {
   // Arrange
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-review-static-'));
   const expected = [
@@ -1756,6 +1763,7 @@ test('provider instances serve exactly nine adopted Review files while default r
     ['/review/panel.mjs', 'text/javascript; charset=utf-8', 'ui/review/panel.mjs'],
     ['/review/capture.mjs', 'text/javascript; charset=utf-8', 'ui/review/capture.mjs'],
     ['/review/bridge.mjs', 'text/javascript; charset=utf-8', 'ui/review/bridge.mjs'],
+    ['/review/image-editor.mjs', 'text/javascript; charset=utf-8', 'ui/review/image-editor.mjs'],
     ['/review/styles.css', 'text/css; charset=utf-8', 'ui/review/styles.css'],
     ['/review/NOTICE.txt', 'text/plain; charset=utf-8', 'ui/review/NOTICE.txt'],
   ];
@@ -1775,6 +1783,7 @@ test('provider instances serve exactly nine adopted Review files while default r
     // Act + Assert
     assert.equal((await call(plain.url)).status, 200, 'the existing shell is independent of Review');
     assert.equal((await call(plain.url, { path: '/review/engine.mjs' })).status, 404);
+    assert.equal((await call(plain.url, { path: '/review/image-editor.mjs' })).status, 404);
     assert.deepEqual(Object.keys(REVIEW_ASSET_ROUTES), expected.map(([route]) => route));
     for (const [route, mime, relative] of expected) {
       for (const origin of [undefined, 'null']) {
@@ -13390,7 +13399,7 @@ function signInWorld(t, { tokens = [sentinelToken()], clientId = 'Iv1.fixture0cl
       return answer({ device_code: deviceCode, user_code: 'WDJB-MJHT', verification_uri: 'https://github.com/login/device',
         expires_in: 900, interval: 5 });
     }
-    if (endpoint === 'token') return answer({ access_token: remaining.length > 1 ? remaining.shift() : remaining[0], token_type: 'bearer', scope: '' });
+    if (endpoint === 'token') return answer({ access_token: remaining.length > 1 ? remaining.shift() : remaining[0], token_type: 'bearer', scope: 'repo' });
     return answer({ login: 'octocat', id: 1 });
   });
   const session = createGitHubSession({ clientId, sleep: (_ms, signal) => (holding
@@ -16479,5 +16488,1249 @@ test('104 T001 GET /api/pack-apps local available discovery and POST /api/packs/
   }
 });
 
+test('099 T002 HTTP GET /api/new-work/issues enforces query/body/host guards, reads issues & comments, propagates credential_rejected & untilSignedOut, and never fetches non-github.com hosts', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-nwi-issues-'));
+  const gitlabRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-nwi-gitlab-'));
+  fs.mkdirSync(path.join(root, '.git'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.git', 'config'), '[remote "origin"]\n\turl = git@github.com:octo/demo.git\n');
+  fs.mkdirSync(path.join(gitlabRoot, '.git'), { recursive: true });
+  fs.writeFileSync(path.join(gitlabRoot, '.git', 'config'), '[remote "origin"]\n\turl = https://gitlab.com/org/proj.git\n');
 
+  const realFetch = globalThis.fetch;
+  const token = sentinelToken();
+  /** @type {(url: URL, init: any) => Promise<Response>} */
+  let apiHandler = async () => new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
+  let apiCalls = 0;
 
+  t.mock.method(globalThis, 'fetch', async (/** @type {any} */ input, /** @type {any} */ init = {}) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.protocol === 'http:' && url.hostname === '127.0.0.1') return realFetch(input, init);
+    if (url.href === SIGN_IN_ENDPOINTS.code) {
+      return new Response(JSON.stringify({
+        device_code: 'dc_nwi_1', user_code: 'WDJB-MJHT',
+        verification_uri: 'https://github.com/login/device', expires_in: 900, interval: 5,
+      }), { headers: { 'content-type': 'application/json' } });
+    }
+    if (url.href === SIGN_IN_ENDPOINTS.token) {
+      return new Response(JSON.stringify({ access_token: token, token_type: 'bearer', scope: 'repo' }),
+        { headers: { 'content-type': 'application/json' } });
+    }
+    if (url.href === SIGN_IN_ENDPOINTS.account) {
+      return new Response(JSON.stringify({ login: 'octocat', id: 1 }),
+        { headers: { 'content-type': 'application/json' } });
+    }
+    apiCalls += 1;
+    return apiHandler(url, init);
+  });
+
+  const ghSession = createGitHubSession({ clientId: 'Iv1.fixture0client0id', sleep: async () => {} });
+  const provider = createNeedsYou({ root });
+  const liveId = `nwi-issues-live-${randomUUID()}`;
+  const unboundId = `nwi-issues-unbound-${randomUUID()}`;
+  const gitlabId = `nwi-issues-gitlab-${randomUUID()}`;
+  const live = await openInstance(liveId, () => {}, Object.freeze({ complete: true }), { root }, provider, null, ghSession);
+  const unbound = await openInstance(unboundId, () => {}, Object.freeze({ complete: true }), null, null, null, ghSession);
+  const gitlab = await openInstance(gitlabId, () => {}, Object.freeze({ complete: true }), { root: gitlabRoot }, null, null, ghSession);
+  const { host } = new URL(live.url);
+
+  try {
+    // Unbound -> 503 intake_unavailable
+    const unboundRes = await call(unbound.url, { path: '/api/new-work/issues' });
+    assert.deepEqual([unboundRes.status, await unboundRes.json()], [503, { error: 'intake_unavailable' }]);
+
+    // Bad methods, suffixes, query params, and non-empty body
+    assert.equal((await call(live.url, { path: '/api/new-work/issues', method: 'POST' })).status, 404);
+    assert.equal((await call(live.url, { path: '/api/new-work/issues/42' })).status, 404);
+    for (const badPath of ['/api/new-work/issues?', '/api/new-work/issues?number=0', '/api/new-work/issues?number=abc',
+      '/api/new-work/issues?number=1&number=2', '/api/new-work/issues?foo=1']) {
+      const bad = await call(live.url, { path: badPath });
+      assert.deepEqual([bad.status, await bad.json()], [400, { error: 'invalid_input' }], badPath);
+    }
+    const bodyOnGet = await rawJson(live.server, { path: '/api/new-work/issues', headers: { host, 'content-length': '2' }, body: '{}' });
+    assert.deepEqual(bodyOnGet, { status: 400, body: { error: 'invalid_input' } });
+    const chunkedOnGet = await rawJson(live.server, { path: '/api/new-work/issues', headers: { host, 'transfer-encoding': 'chunked' }, body: '{}' });
+    assert.deepEqual(chunkedOnGet, { status: 400, body: { error: 'invalid_input' } });
+
+    // Non-github.com host returns 200 non_github_host with zero outbound API calls
+    const gitlabRes = await call(gitlab.url, { path: '/api/new-work/issues' });
+    assert.equal(gitlabRes.status, 200);
+    const gitlabBody = await gitlabRes.json();
+    assert.equal(gitlabBody.state, 'non_github_host');
+    assert.equal(gitlabBody.host, 'gitlab.com');
+    assert.equal(gitlabBody.signInHelps, false);
+    assert.equal(apiCalls, 0);
+
+    // Anonymous 404 -> private_or_not_found with signInHelps: true
+    apiHandler = async () => new Response('{"message":"Not Found"}', { status: 404 });
+    const anon404 = await (await call(live.url, { path: '/api/new-work/issues' })).json();
+    assert.equal(anon404.state, 'private_or_not_found');
+    assert.equal(anon404.signInHelps, true);
+    assert.equal(anon404.githubLogin, null);
+
+    // Sign in with repo scope and read issues + comments with Bearer token
+    ghSession.start();
+    await eventually(() => ghSession.read().state === 'signed_in', 'signed in');
+    /** @type {string | null} */
+    let seenAuth = null;
+    apiHandler = async (url, init) => {
+      seenAuth = new Headers(init.headers).get('authorization');
+      if (url.pathname.endsWith('/comments')) {
+        return new Response(JSON.stringify([{
+          id: 501, user: { login: 'mona' }, created_at: '2026-12-10T10:00:00Z',
+          updated_at: '2026-12-10T10:00:00Z', body: 'Looks good.',
+        }]), { headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify([
+        { number: 12, title: 'Private bug', labels: [{ name: 'bug', color: 'd73a4a' }], user: { login: 'octocat' },
+          created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-10T00:00:00Z', comments: 1, body: 'Details' },
+        { number: 13, title: 'PR ignored', pull_request: {}, body: 'PR' },
+      ]), { headers: { 'content-type': 'application/json' } });
+    };
+    const authList = await (await call(live.url, { path: '/api/new-work/issues' })).json();
+    assert.equal(seenAuth, `Bearer ${token}`);
+    assert.equal(authList.state, 'ok');
+    assert.equal(authList.githubLogin, 'octocat');
+    assert.equal(authList.issues.length, 1);
+    assert.equal(authList.issues[0].number, 12);
+    assert.equal(JSON.stringify(authList).includes(token), false, 'token never leaks in issue list');
+
+    const authComments = await (await call(live.url, { path: '/api/new-work/issues?number=12' })).json();
+    assert.equal(authComments.state, 'ok');
+    assert.equal(authComments.number, 12);
+    assert.equal(authComments.comments.length, 1);
+    assert.equal(authComments.comments[0].id, 501);
+
+    // Sign-out mid-flight aborts authenticated read and replies 409 cancelled
+    /** @type {() => void} */
+    let markStarted = () => {};
+    const started = new Promise((r) => { markStarted = r; });
+    apiHandler = async (_url, init) => {
+      markStarted();
+      return new Promise((_, reject) => {
+        init.signal?.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+      });
+    };
+    const inFlight = call(live.url, { path: '/api/new-work/issues' });
+    await started;
+    ghSession.signOut();
+    const cancelledRes = await inFlight;
+    assert.equal(cancelledRes.status, 409);
+    const cancelledBody = await cancelledRes.json();
+    assert.equal(cancelledBody.error, 'cancelled');
+    assert.equal(typeof cancelledBody.message, 'string');
+
+    // Re-sign-in, then rate-limited 429 keeps sign-in and reports githubLogin
+    ghSession.start();
+    await eventually(() => ghSession.read().state === 'signed_in', 're-signed in for rate limit');
+    apiHandler = async () => new Response('{"message":"Rate limit"}', { status: 429, headers: { 'retry-after': '60' } });
+    const rateRes = await (await call(live.url, { path: '/api/new-work/issues' })).json();
+    assert.equal(rateRes.state, 'rate_limited');
+    assert.equal(rateRes.githubLogin, 'octocat');
+    assert.equal(rateRes.signInHelps, false);
+    assert.equal(ghSession.read().state, 'signed_in', 'rate limit keeps sign-in');
+
+    // Then 401 invokes githubSession.rejected() before responding
+    apiHandler = async () => new Response('{"message":"Bad credentials"}', { status: 401 });
+    const rejectedRes = await (await call(live.url, { path: '/api/new-work/issues' })).json();
+    assert.equal(rejectedRes.state, 'credential_rejected');
+    assert.equal(rejectedRes.signInHelps, true);
+    assert.equal(ghSession.read().state, 'signed_out');
+    assert.equal(ghSession.read().outcome, 'rejected');
+  } finally {
+    ghSession.end();
+    provider.dispose();
+    await closeInstance(liveId);
+    await closeInstance(unboundId);
+    await closeInstance(gitlabId);
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(gitlabRoot, { recursive: true, force: true });
+  }
+});
+
+test('099 T002 HTTP /api/new-work/files, /attachments, /attachments/remove, and /submit enforce CSRF, write gate, streaming caps, validation, handoff modes, and temp cleanup', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-nwi-http-'));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-nwi-out-'));
+  fs.mkdirSync(path.join(root, '.git'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/octo/demo.git\n');
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'src', 'index.mjs'), 'export const a = 1;\n');
+  fs.mkdirSync(path.join(root, 'node_modules', 'pkg'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'node_modules', 'pkg', 'x.js'), 'x\n');
+  fs.mkdirSync(path.join(root, '.dude', 'ideas'), { recursive: true });
+  const ideaPath = '.dude/ideas/007-sample.md';
+  fs.writeFileSync(path.join(root, ...ideaPath.split('/')), [
+    '---',
+    'title: Sample',
+    'slug: sample',
+    'status: draft',
+    'spec_path:',
+    '---',
+    '',
+    '## Idea',
+    '',
+    'Sample idea.',
+    '',
+  ].join('\n'));
+  fs.writeFileSync(path.join(outside, 'secret.txt'), 'outside\n');
+  fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(root, 'sym.txt'));
+  fs.writeFileSync(path.join(root, 'hard1.txt'), 'hl\n');
+  fs.linkSync(path.join(root, 'hard1.txt'), path.join(root, 'hard2.txt'));
+
+  const validPng = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  ]);
+
+  const sends = [];
+  let sendMode = 'ok';
+  const provider = createNeedsYou({ root });
+  const session = {
+    sessionId: `session-nwi-${randomUUID()}`,
+    rpc: { queue: { pendingItems: async () => ({ items: [], steeringMessages: [], inFlightSteeringCount: 0 }) } },
+    send: async (/** @type {{ prompt: string, mode: string }} */ input) => {
+      sends.push(input);
+      if (sendMode === 'throw') throw new Error('boom with prompt');
+      const messageId = `nwi-http-${sends.length}`;
+      provider.onEvent(/** @type {any} */ ({
+        type: 'user.message',
+        data: { content: input.prompt, messageId, delivery: 'idle' },
+      }));
+      return messageId;
+    },
+  };
+  provider.bindSession(/** @type {any} */ (session));
+  const idle = () => provider.onEvent(/** @type {any} */ ({
+    id: randomUUID(), type: 'session.idle', data: { aborted: false },
+  }));
+  idle();
+
+  const gatedUpdates = /** @type {any} */ ({
+    gate: 'applying',
+    matchesRoot: () => true,
+    read: async () => ({}),
+    subscribe: () => () => {},
+    release: async () => {},
+  });
+
+  const liveId = `nwi-live-${randomUUID()}`;
+  const gatedId = `nwi-gated-${randomUUID()}`;
+  const readOnlyId = `nwi-ro-${randomUUID()}`;
+  const live = await openInstance(liveId, () => {}, Object.freeze({ complete: true }), { root }, provider);
+  const gated = await openInstance(gatedId, () => {}, Object.freeze({ complete: true }), { root }, provider, gatedUpdates);
+  const readOnly = await openInstance(readOnlyId, () => {}, Object.freeze({ complete: true }), { root }, null);
+
+  const origin = new URL(live.url).origin;
+  const host = new URL(live.url).host;
+  const gatedOrigin = new URL(gated.url).origin;
+
+  try {
+    // 1. GET /api/new-work/files skips .git/node_modules/symlinks/hardlinks & validates query
+    const filesRes = await call(live.url, { path: '/api/new-work/files?q=index' });
+    assert.equal(filesRes.status, 200);
+    const filesBody = await filesRes.json();
+    assert.equal(filesBody.query, 'index');
+    assert.deepEqual(filesBody.files.map((f) => f.path), ['src/index.mjs']);
+    const allFiles = await (await call(live.url, { path: '/api/new-work/files' })).json();
+    assert.deepEqual(allFiles.files.map((f) => f.path), [ideaPath, 'src/index.mjs']);
+    assert.deepEqual(
+      [
+        (await call(live.url, { path: '/api/new-work/files?bad=1' })).status,
+        (await call(live.url, { path: '/api/new-work/files', method: 'POST' })).status,
+      ],
+      [400, 404],
+    );
+
+    // 2. Write gate (GATED_ROUTES) blocks all 3 POST routes with 409 update_in_progress
+    for (const route of ['/api/new-work/attachments', '/api/new-work/attachments/remove', '/api/new-work/submit']) {
+      const gateRes = await call(gated.url, {
+        path: route,
+        method: 'POST',
+        headers: { origin: gatedOrigin, 'content-type': 'application/json' },
+        body: '{}',
+      });
+      assert.deepEqual([gateRes.status, await gateRes.json()], [409, { error: 'update_in_progress' }], route);
+    }
+
+    // 3. Exact Origin (403) & exact path (404) checks on all 3 POST routes
+    for (const route of ['/api/new-work/attachments', '/api/new-work/attachments/remove', '/api/new-work/submit']) {
+      const noOrigin = await rawJson(live.server, {
+        path: route,
+        method: 'POST',
+        headers: { host, 'content-type': 'application/json' },
+        body: '{}',
+      });
+      assert.equal(noOrigin.status, 403, `${route} without Origin`);
+      const withQuery = await call(live.url, {
+        path: `${route}?x=1`,
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: '{}',
+      });
+      assert.equal(withQuery.status, 404, `${route} with query`);
+    }
+
+    // 4. POST /api/new-work/attachments: valid upload, collision suffix, no tempPath in response
+    const up1Res = await call(live.url, {
+      path: '/api/new-work/attachments',
+      method: 'POST',
+      headers: { origin, 'x-dude-filename': '../logs/Error%20Log.TXT', 'content-type': 'text/plain; charset=utf-8' },
+      body: 'error line 1\n',
+    });
+    assert.equal(up1Res.status, 201);
+    const up1 = await up1Res.json();
+    assert.equal(up1.name, 'error-log.txt');
+    assert.equal(up1.kind, 'text');
+    assert.equal(up1.mime, 'text/plain');
+    assert.equal(up1.bytes, 13);
+    assert.match(up1.sha256, /^sha256:[0-9a-f]{64}$/);
+    assert.equal(Object.hasOwn(up1, 'tempPath'), false, 'tempPath never sent to browser');
+
+    const up2Res = await call(live.url, {
+      path: '/api/new-work/attachments',
+      method: 'POST',
+      headers: { origin, 'x-dude-filename': 'Error Log.txt', 'content-type': 'text/plain' },
+      body: 'second\n',
+    });
+    assert.equal(up2Res.status, 201);
+    const up2 = await up2Res.json();
+    assert.equal(up2.name, 'error-log-2.txt');
+
+    const upPngRes = await call(live.url, {
+      path: '/api/new-work/attachments',
+      method: 'POST',
+      headers: { origin, 'x-dude-filename': 'screen.png', 'content-type': 'image/png' },
+      body: validPng,
+    });
+    assert.equal(upPngRes.status, 201);
+    const upPng = await upPngRes.json();
+
+    // Unsupported type (415), forged SVG-as-PNG (422 signature_mismatch), NUL text (422 invalid_utf8)
+    const badType = await call(live.url, {
+      path: '/api/new-work/attachments',
+      method: 'POST',
+      headers: { origin, 'x-dude-filename': 'evil.exe', 'content-type': 'application/octet-stream' },
+      body: 'MZ',
+    });
+    assert.equal(badType.status, 415);
+    assert.equal((await badType.json()).error, 'unsupported_type');
+
+    const forgedPng = await call(live.url, {
+      path: '/api/new-work/attachments',
+      method: 'POST',
+      headers: { origin, 'x-dude-filename': 'fake.png', 'content-type': 'image/png' },
+      body: '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+    });
+    assert.equal(forgedPng.status, 422);
+    assert.equal((await forgedPng.json()).error, 'signature_mismatch');
+
+    const nulText = await call(live.url, {
+      path: '/api/new-work/attachments',
+      method: 'POST',
+      headers: { origin, 'x-dude-filename': 'nul.txt', 'content-type': 'text/plain' },
+      body: Buffer.from([0x61, 0x00, 0x62]),
+    });
+    assert.equal(nulText.status, 422);
+    assert.equal((await nulText.json()).error, 'invalid_utf8');
+
+    // Oversized text (> 256 KiB): enforced BOTH via Content-Length AND chunked streaming without Content-Length
+    const overTextRes = await call(live.url, {
+      path: '/api/new-work/attachments',
+      method: 'POST',
+      headers: { origin, 'x-dude-filename': 'big.txt', 'content-type': 'text/plain' },
+      body: Buffer.alloc(256 * 1024 + 10, 0x61),
+    });
+    assert.equal(overTextRes.status, 413);
+    assert.equal((await overTextRes.json()).error, 'file_too_large');
+
+    // Chunked streaming > 256 KiB without Content-Length header
+    const chunkedStatus = await new Promise((resolve, reject) => {
+      const { port } = new URL(live.url);
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port: Number(port),
+        path: '/api/new-work/attachments',
+        method: 'POST',
+        headers: {
+          host,
+          origin,
+          'x-dude-filename': 'streamed.txt',
+          'content-type': 'text/plain',
+          'transfer-encoding': 'chunked',
+        },
+      }, (res) => {
+        const parts = [];
+        res.on('data', (c) => parts.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(parts).toString('utf8')) }));
+      });
+      req.on('error', (err) => {
+        // EPIPE / ECONNRESET can fire after server sends 413 + Connection: close; response still resolves above.
+        if (err && (/** @type {any} */ (err).code === 'EPIPE' || /** @type {any} */ (err).code === 'ECONNRESET')) return;
+        reject(err);
+      });
+      const chunk = Buffer.alloc(64 * 1024, 0x62);
+      for (let i = 0; i < 5; i += 1) {
+        if (!req.destroyed) req.write(chunk);
+      }
+      if (!req.destroyed) req.end();
+    });
+    assert.equal(/** @type {any} */ (chunkedStatus).status, 413);
+    assert.equal(/** @type {any} */ (chunkedStatus).body.error, 'file_too_large');
+
+    // Oversized image (> 4 MiB) rejected on Content-Length precheck (413)
+    const overImage = await rawJson(live.server, {
+      path: '/api/new-work/attachments',
+      method: 'POST',
+      headers: {
+        host,
+        origin,
+        'x-dude-filename': 'huge.png',
+        'content-type': 'image/png',
+        'content-length': String(4 * 1024 * 1024 + 1),
+      },
+      body: 'tiny',
+    });
+    assert.equal(overImage.status, 413);
+    assert.equal(/** @type {any} */ (overImage.body).error, 'file_too_large');
+
+    // 5. POST /api/new-work/attachments/remove
+    const badMimeRemove = await call(live.url, {
+      path: '/api/new-work/attachments/remove',
+      method: 'POST',
+      headers: { origin, 'content-type': 'text/plain' },
+      body: '{}',
+    });
+    assert.equal(badMimeRemove.status, 415);
+
+    const removed = await call(live.url, {
+      path: '/api/new-work/attachments/remove',
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ attachmentId: up2.attachmentId }),
+    });
+    assert.deepEqual([removed.status, await removed.json()], [200, { removed: true, attachmentId: up2.attachmentId }]);
+
+    const removeAgain = await call(live.url, {
+      path: '/api/new-work/attachments/remove',
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ attachmentId: up2.attachmentId }),
+    });
+    assert.deepEqual([removeAgain.status, await removeAgain.json()], [404, { error: 'unknown_attachment' }]);
+
+    // 6. POST /api/new-work/submit across modes + validation errors + read-only 503 + uncertain 502
+    const postSubmit = (/** @type {unknown} */ payload, target = live) => call(target.url, {
+      path: '/api/new-work/submit',
+      method: 'POST',
+      headers: { origin: new URL(target.url).origin, 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    // Read-only Canvas -> 503 unavailable
+    const roRes = await postSubmit({ mode: 'describe_work', action: 'save', text: 'hi' }, readOnly);
+    assert.equal(roRes.status, 503);
+    assert.equal((await roRes.json()).status, 'unavailable');
+
+    // Validation errors: multi-issue (422), symlink repo_path (422), removed upload (422), > 5 items (413), unknown key (400)
+    assert.equal((await postSubmit({ mode: 'github_issue', action: 'ship', issueRef: '#1 #2' })).status, 422);
+    assert.equal((await postSubmit({
+      mode: 'describe_work', action: 'save', text: 'sym',
+      attachments: [{ kind: 'repo_path', path: 'sym.txt' }],
+    })).status, 422);
+    assert.equal((await postSubmit({
+      mode: 'describe_work', action: 'save', text: 'hard',
+      attachments: [{ kind: 'repo_path', path: 'hard1.txt' }],
+    })).status, 422);
+    assert.equal((await postSubmit({
+      mode: 'describe_work', action: 'save', text: 'removed',
+      attachments: [{ kind: 'upload', attachmentId: up2.attachmentId }],
+    })).status, 422);
+    assert.equal((await postSubmit({
+      mode: 'describe_work', action: 'save', text: 'too many',
+      attachments: [
+        { kind: 'repo_path', path: 'a' }, { kind: 'repo_path', path: 'b' }, { kind: 'repo_path', path: 'c' },
+        { kind: 'repo_path', path: 'd' }, { kind: 'repo_path', path: 'e' }, { kind: 'repo_path', path: 'f' },
+      ],
+    })).status, 413);
+    assert.equal((await postSubmit({
+      mode: 'describe_work', action: 'save', text: 'bad key', work_intent: 'feature',
+    })).status, 400);
+
+    // Valid problem_standalone submit with staged PNG + repo_path -> 202 sent
+    const submitRes = await postSubmit({
+      mode: 'problem_standalone',
+      action: 'submit',
+      text: 'Canvas crash with screenshot.',
+      attachments: [
+        { kind: 'upload', attachmentId: up1.attachmentId },
+        { kind: 'upload', attachmentId: upPng.attachmentId },
+        { kind: 'repo_path', path: 'src/index.mjs' },
+      ],
+    });
+    assert.equal(submitRes.status, 202);
+    const submitBody = await submitRes.json();
+    assert.equal(submitBody.status, 'sent');
+    assert.equal(submitBody.mode, 'problem_standalone');
+    assert.equal(submitBody.action, 'submit');
+    assert.equal(submitBody.applied, false);
+    assert.equal(submitBody.saved, false);
+    const handoff = JSON.parse(/** @type {string} */ (sends.at(-1).prompt.split('\n').at(-1)));
+    assert.ok(handoff.attachments.manifestPath);
+    const stagedTempDir = path.dirname(handoff.attachments.manifestPath);
+    assert.equal(fs.existsSync(stagedTempDir), true);
+
+    // Valid problem_flag -> 202 sent
+    idle();
+    const flagRes = await postSubmit({
+      mode: 'problem_flag',
+      action: 'flag',
+      target: { kind: 'idea', ideaPath },
+      text: 'Issue found on draft 007.',
+    });
+    assert.equal(flagRes.status, 202);
+
+    // Busy while turn is running (before session.idle) -> 409 busy
+    const busyRes = await postSubmit({ mode: 'describe_work', action: 'save', text: 'Too soon' });
+    assert.equal(busyRes.status, 409);
+    assert.equal((await busyRes.json()).status, 'busy');
+
+    // Valid describe_work (save) -> 202 sent, blocks next send until canonical capture acknowledge
+    idle();
+    const descRes = await postSubmit({ mode: 'describe_work', action: 'save', text: 'Capture via HTTP.' });
+    assert.equal(descRes.status, 202);
+    const descBody = await descRes.json();
+    idle();
+    const blockedByCapture = await postSubmit({ mode: 'github_issue', action: 'brainstorm', issueRef: '#42' });
+    assert.equal(blockedByCapture.status, 409);
+    const blockedByCaptureBody = await blockedByCapture.json();
+    assert.equal(blockedByCaptureBody.status, 'blocked_by_pending');
+    assert.equal(blockedByCaptureBody.reason, 'capture_unreconciled');
+
+    const ideaBytes = fs.readFileSync(path.join(root, ...ideaPath.split('/')));
+    const ideaDigest = `sha256:${createHash('sha256').update(ideaBytes).digest('hex')}`;
+    const ackOut = await provider.tool.handler({
+      op: 'acknowledge',
+      acknowledgment: {
+        receiptId: descBody.receiptId,
+        owner: 'dude',
+        requestRef: `capture:${descBody.receiptId}`,
+        scope: { kind: 'session' },
+        previousRevision: provider.read().providerGeneration,
+        recognizes: 'capture',
+        outcome: 'applied',
+        note: 'Captured.',
+        source: { kind: 'file', path: ideaPath, revision: ideaDigest },
+      },
+    }, /** @type {any} */ ({
+      sessionId: session.sessionId,
+      toolName: 'dude_needs_you',
+      toolCallId: `ack-http-nwi-${randomUUID()}`,
+      signal: new AbortController().signal,
+    }));
+    assert.equal(ackOut.resultType, 'success');
+
+    // Tampered staged upload replaced by hardlink (nlink=2) fails re-verification with 422 attachment_invalid
+    const upHardRes = await call(live.url, {
+      path: '/api/new-work/attachments',
+      method: 'POST',
+      headers: { origin, 'x-dude-filename': 'linktest.txt', 'content-type': 'text/plain' },
+      body: 'original\n',
+    });
+    assert.equal(upHardRes.status, 201);
+    const upHard = await upHardRes.json();
+    const stagedHardPath = path.join(stagedTempDir, `${upHard.attachmentId}.txt`);
+    fs.linkSync(stagedHardPath, path.join(stagedTempDir, 'extra-hardlink.txt'));
+    const hardlinkSubmit = await postSubmit({
+      mode: 'describe_work',
+      action: 'save',
+      text: 'Uses hardlinked temp file',
+      attachments: [{ kind: 'upload', attachmentId: upHard.attachmentId }],
+    });
+    assert.equal(hardlinkSubmit.status, 422);
+    assert.equal((await hardlinkSubmit.json()).error, 'attachment_invalid');
+
+    // Uncertain delivery -> 502 without replay
+    idle();
+    sendMode = 'throw';
+    const sendsBeforeUncertain = sends.length;
+    const uncertainRes = await postSubmit({ mode: 'github_issue', action: 'brainstorm', issueRef: '#42' });
+    assert.equal(uncertainRes.status, 502);
+    const uncertainBody = await uncertainRes.json();
+    assert.equal(uncertainBody.status, 'uncertain');
+    assert.equal(uncertainBody.reason, 'new_work_send_uncertain');
+    assert.equal(sends.length, sendsBeforeUncertain + 1, 'never auto-replays uncertain send');
+
+    // Closing instance cleans up instance-owned dude-intake-* temp directory
+    await closeInstance(liveId);
+    assert.equal(fs.existsSync(stagedTempDir), false, 'closeInstance cleans up instance-owned intakeStaging temp dir');
+
+    // Session-shared intakeStaging enforces 409 staging_limit_reached and survives single panel close until session shutdown
+    const sharedStaging = createIntakeStagingStore({ root, maxStagedFiles: 1 });
+    const sharedId = `nwi-shared-${randomUUID()}`;
+    const shared = await openInstance(sharedId, () => {}, Object.freeze({ complete: true }), { root }, provider, null, null, sharedStaging);
+    const sharedOrigin = new URL(shared.url).origin;
+    try {
+      const s1 = await call(shared.url, {
+        path: '/api/new-work/attachments',
+        method: 'POST',
+        headers: { origin: sharedOrigin, 'x-dude-filename': 'one.txt', 'content-type': 'text/plain' },
+        body: 'one\n',
+      });
+      assert.equal(s1.status, 201);
+      const s2 = await call(shared.url, {
+        path: '/api/new-work/attachments',
+        method: 'POST',
+        headers: { origin: sharedOrigin, 'x-dude-filename': 'two.txt', 'content-type': 'text/plain' },
+        body: 'two\n',
+      });
+      assert.deepEqual([s2.status, await s2.json()], [409, { error: 'staging_limit_reached' }]);
+      await closeInstance(sharedId);
+      // Session-shared store remains open until explicit session shutdown dispose()
+      const resolvedShared = sharedStaging.resolveSubmissionAttachments([
+        { kind: 'upload', attachmentId: (await s1.json()).attachmentId },
+      ]);
+      const sharedDir = path.dirname(/** @type {string} */ (resolvedShared.manifestPath));
+      assert.equal(fs.existsSync(sharedDir), true);
+      sharedStaging.dispose();
+      assert.equal(fs.existsSync(sharedDir), false);
+    } finally {
+      sharedStaging.dispose();
+      await closeInstance(sharedId);
+    }
+  } finally {
+    provider.dispose();
+    await closeInstance(liveId);
+    await closeInstance(gatedId);
+    await closeInstance(readOnlyId);
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test('114 T001 HTTP GET /api/new-work/attachments/content and POST /api/new-work/attachments/replace enforce loopback/Origin/sandbox guards, query/header validation, GATED_ROUTES, holdCommit, streaming 4 MiB cap, atomic replacement, and zero tempPath leakage', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-114-http-'));
+  fs.mkdirSync(path.join(root, '.dude', 'ideas'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'src', 'app.mjs'), 'export const ok = true;\n');
+
+  const validPng = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  ]);
+  const validPng2 = Buffer.concat([validPng, Buffer.from('annotated-pixels-v2')]);
+  const validJpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+  const validWebp = Buffer.concat([
+    Buffer.from('RIFF', 'ascii'),
+    Buffer.from([0x24, 0x00, 0x00, 0x00]),
+    Buffer.from('WEBP', 'ascii'),
+    Buffer.from([0x56, 0x50, 0x38, 0x20]),
+  ]);
+
+  const sends = [];
+  const provider = createNeedsYou({ root });
+  const session = {
+    sessionId: `session-114-${randomUUID()}`,
+    rpc: { queue: { pendingItems: async () => ({ items: [], steeringMessages: [], inFlightSteeringCount: 0 }) } },
+    send: async (/** @type {{ prompt: string, mode: string }} */ input) => {
+      sends.push(input);
+      const messageId = `114-http-${sends.length}`;
+      provider.onEvent(/** @type {any} */ ({
+        type: 'user.message',
+        data: { content: input.prompt, messageId, delivery: 'idle' },
+      }));
+      return messageId;
+    },
+  };
+  provider.bindSession(/** @type {any} */ (session));
+  provider.onEvent(/** @type {any} */ ({
+    id: randomUUID(), type: 'session.idle', data: { aborted: false },
+  }));
+
+  let updatesGate = 'open';
+  const dynamicUpdates = /** @type {any} */ ({
+    get gate() { return updatesGate; },
+    matchesRoot: () => true,
+    read: async () => ({ gate: updatesGate }),
+    apply: async () => ({ ok: true }),
+    subscribe: () => () => {},
+    release: async () => {},
+  });
+
+  let allowRootMatch = true;
+  const mismatchProvider = /** @type {any} */ ({
+    matchesRoot: () => allowRootMatch,
+    subscribe: () => () => {},
+    read: () => ({ coverage: { state: 'unavailable', reason: 'test' }, requests: [] }),
+  });
+
+  const liveId = `114-live-${randomUUID()}`;
+  const unboundId = `114-unbound-${randomUUID()}`;
+  const mismatchId = `114-mismatch-${randomUUID()}`;
+  const live = await openInstance(liveId, () => {}, Object.freeze({ complete: true }), { root }, provider, dynamicUpdates);
+  const unbound = await openInstance(unboundId, () => {}, Object.freeze({ complete: true }), null, null);
+  const mismatch = await openInstance(mismatchId, () => {}, Object.freeze({ complete: true }), { root }, mismatchProvider);
+
+  const origin = new URL(live.url).origin;
+  const host = new URL(live.url).host;
+  const unboundOrigin = new URL(unbound.url).origin;
+  const mismatchOrigin = new URL(mismatch.url).origin;
+
+  try {
+    // Stage PNG, JPEG, WebP, and text uploads via existing 099 route
+    const stage = async (/** @type {string} */ filename, /** @type {string} */ contentType, /** @type {Buffer | string} */ body, target = live) => {
+      const res = await call(target.url, {
+        path: '/api/new-work/attachments',
+        method: 'POST',
+        headers: {
+          origin: new URL(target.url).origin,
+          'x-dude-filename': filename,
+          'content-type': contentType,
+        },
+        body,
+      });
+      assert.equal(res.status, 201, `stage ${filename}`);
+      return await res.json();
+    };
+
+    const upPng = await stage('screen.png', 'image/png', validPng);
+    const upJpg = await stage('screen.jpg', 'image/jpeg', validJpg);
+    const upWebp = await stage('clip.webp', 'image/webp', validWebp);
+    const upTxt = await stage('trace.txt', 'text/plain', 'line 1\n');
+
+    // -----------------------------------------------------------------------
+    // 1. GET /api/new-work/attachments/content — positive reads & headers
+    // -----------------------------------------------------------------------
+    for (const [entry, expectedMime, expectedBytes, querySuffix] of [
+      [upPng, 'image/png', validPng, ''],
+      [upPng, 'image/png', validPng, '&v=0'],
+      [upJpg, 'image/jpeg', validJpg, '&v=9999999999'],
+      [upWebp, 'image/webp', validWebp, '&v=42'],
+    ]) {
+      const res = await call(live.url, {
+        path: `/api/new-work/attachments/content?attachmentId=${entry.attachmentId}${querySuffix}`,
+      });
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('content-type'), expectedMime);
+      assert.equal(res.headers.get('content-length'), String(expectedBytes.length));
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+      assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(res.headers.get('content-disposition'), 'inline');
+      assert.deepEqual(Buffer.from(await res.arrayBuffer()), expectedBytes);
+    }
+
+    // -----------------------------------------------------------------------
+    // 2. GET /api/new-work/attachments/content — 400/403/404/409/415/422/503 guards
+    // -----------------------------------------------------------------------
+    const badQueries = [
+      '/api/new-work/attachments/content',
+      '/api/new-work/attachments/content?',
+      `/api/new-work/attachments/content?id=${upPng.attachmentId}`,
+      `/api/new-work/attachments/content?attachmentId=not-a-uuid`,
+      `/api/new-work/attachments/content?attachmentId=${upPng.attachmentId.toUpperCase()}`,
+      `/api/new-work/attachments/content?attachmentId=${upPng.attachmentId}&extra=1`,
+      `/api/new-work/attachments/content?attachmentId=${upPng.attachmentId}&attachmentId=${upJpg.attachmentId}`,
+      `/api/new-work/attachments/content?attachmentId=${upPng.attachmentId}&v=1&v=2`,
+      `/api/new-work/attachments/content?attachmentId=${upPng.attachmentId}&v=`,
+      `/api/new-work/attachments/content?attachmentId=${upPng.attachmentId}&v=-1`,
+      `/api/new-work/attachments/content?attachmentId=${upPng.attachmentId}&v=01`,
+      `/api/new-work/attachments/content?attachmentId=${upPng.attachmentId}&v=abc`,
+      `/api/new-work/attachments/content?attachmentId=${upPng.attachmentId}&v=10000000000`,
+      `/api/new-work/attachments/content?attachmentId=${upPng.attachmentId}&v=${'9'.repeat(4100)}`,
+    ];
+    for (const badPath of badQueries) {
+      const r = await rawJson(live.server, { path: badPath, headers: { host } });
+      assert.deepEqual([r.status, r.body], [400, { error: 'invalid_input' }], badPath);
+    }
+    // Fragments (with and without query) and request bodies on GET -> 400
+    for (const fragPath of [
+      '/api/new-work/attachments/content#frag',
+      `/api/new-work/attachments/content?attachmentId=${upPng.attachmentId}#frag`,
+    ]) {
+      const r = await rawJson(live.server, { path: fragPath, headers: { host } });
+      assert.deepEqual([r.status, r.body], [400, { error: 'invalid_input' }], fragPath);
+    }
+    const bodyOnGet = await rawJson(live.server, {
+      path: `/api/new-work/attachments/content?attachmentId=${upPng.attachmentId}`,
+      headers: { host, 'content-length': '2' },
+      body: '{}',
+    });
+    assert.deepEqual([bodyOnGet.status, bodyOnGet.body], [400, { error: 'invalid_input' }]);
+    const chunkedOnGet = await rawJson(live.server, {
+      path: `/api/new-work/attachments/content?attachmentId=${upPng.attachmentId}`,
+      headers: { host, 'transfer-encoding': 'chunked' },
+      body: '{}',
+    });
+    assert.deepEqual([chunkedOnGet.status, chunkedOnGet.body], [400, { error: 'invalid_input' }]);
+
+    // 403 cross-origin / opaque Origin: null (excluded from sandboxRead) / wrong Host / cross-site
+    for (const badHeaders of [
+      { host, origin: 'null' },
+      { host, origin: 'http://evil.example' },
+      { host, 'sec-fetch-site': 'cross-site' },
+      { host: 'evil.example:80' },
+    ]) {
+      const r = await rawJson(live.server, {
+        path: `/api/new-work/attachments/content?attachmentId=${upPng.attachmentId}`,
+        headers: badHeaders,
+      });
+      assert.deepEqual([r.status, r.body], [403, { error: 'Cross-origin requests are not allowed.' }]);
+    }
+
+    // 404 wrong method, path suffix, dot-normalized path, unknown attachmentId
+    assert.equal((await call(live.url, {
+      path: `/api/new-work/attachments/content?attachmentId=${upPng.attachmentId}`,
+      method: 'POST',
+      headers: { origin },
+    })).status, 404);
+    assert.equal((await call(live.url, { path: '/api/new-work/attachments/content/extra' })).status, 404);
+    const dotNorm = await rawJson(live.server, {
+      path: `/api/new-work/attachments/../attachments/content?attachmentId=${upPng.attachmentId}`,
+      headers: { host },
+    });
+    assert.equal(dotNorm.status, 404);
+    const unknownGet = await call(live.url, { path: `/api/new-work/attachments/content?attachmentId=${randomUUID()}` });
+    assert.deepEqual([unknownGet.status, await unknownGet.json()], [404, { error: 'unknown_attachment' }]);
+
+    // 415 text upload refused with message
+    const textGet = await call(live.url, { path: `/api/new-work/attachments/content?attachmentId=${upTxt.attachmentId}` });
+    assert.equal(textGet.status, 415);
+    const textGetBody = await textGet.json();
+    assert.equal(textGetBody.error, 'unsupported_type');
+    assert.equal(typeof textGetBody.message, 'string');
+
+    // 503 unbound workspace & 409 identity_mismatch
+    const unboundGet = await call(unbound.url, {
+      path: `/api/new-work/attachments/content?attachmentId=${upPng.attachmentId}`,
+    });
+    assert.deepEqual([unboundGet.status, await unboundGet.json()], [503, { error: 'intake_unavailable' }]);
+
+    const mismatchImg = await stage('m.png', 'image/png', validPng, mismatch);
+    allowRootMatch = false;
+    const mismatchGet = await call(mismatch.url, {
+      path: `/api/new-work/attachments/content?attachmentId=${mismatchImg.attachmentId}`,
+    });
+    assert.deepEqual([mismatchGet.status, await mismatchGet.json()], [409, { error: 'identity_mismatch' }]);
+    const mismatchReplace = await call(mismatch.url, {
+      path: '/api/new-work/attachments/replace',
+      method: 'POST',
+      headers: {
+        origin: mismatchOrigin,
+        'x-dude-attachment-id': mismatchImg.attachmentId,
+        'content-type': 'image/png',
+      },
+      body: validPng2,
+    });
+    assert.deepEqual([mismatchReplace.status, await mismatchReplace.json()], [409, { error: 'identity_mismatch' }]);
+    allowRootMatch = true;
+
+    // -----------------------------------------------------------------------
+    // 3. POST /api/new-work/attachments/replace — guards, streaming caps, GATED_ROUTES, holdCommit
+    // -----------------------------------------------------------------------
+    // Exact path (404 on GET, query string, suffix)
+    assert.equal((await call(live.url, { path: '/api/new-work/attachments/replace', method: 'GET' })).status, 404);
+    assert.equal((await call(live.url, {
+      path: '/api/new-work/attachments/replace?x=1',
+      method: 'POST',
+      headers: { origin, 'x-dude-attachment-id': upPng.attachmentId, 'content-type': 'image/png' },
+      body: validPng2,
+    })).status, 404);
+    assert.equal((await call(live.url, {
+      path: '/api/new-work/attachments/replace/extra',
+      method: 'POST',
+      headers: { origin, 'x-dude-attachment-id': upPng.attachmentId, 'content-type': 'image/png' },
+      body: validPng2,
+    })).status, 404);
+
+    // 403 missing Origin, foreign Origin, opaque Origin: null, wrong Host
+    const noOriginReplace = await rawJson(live.server, {
+      path: '/api/new-work/attachments/replace',
+      method: 'POST',
+      headers: { host, 'x-dude-attachment-id': upPng.attachmentId, 'content-type': 'image/png' },
+      body: validPng2,
+    });
+    assert.deepEqual([noOriginReplace.status, noOriginReplace.body], [403, { error: 'Same-origin action required.' }]);
+    for (const badHeaders of [
+      { host, origin: 'null', 'x-dude-attachment-id': upPng.attachmentId, 'content-type': 'image/png' },
+      { host, origin: 'http://evil.example', 'x-dude-attachment-id': upPng.attachmentId, 'content-type': 'image/png' },
+      { host: 'evil.example:80', origin, 'x-dude-attachment-id': upPng.attachmentId, 'content-type': 'image/png' },
+    ]) {
+      const r = await rawJson(live.server, {
+        path: '/api/new-work/attachments/replace',
+        method: 'POST',
+        headers: badHeaders,
+        body: validPng2,
+      });
+      assert.deepEqual([r.status, r.body], [403, { error: 'Cross-origin requests are not allowed.' }]);
+    }
+
+    // 409 GATED_ROUTES when update write gate is applying or applied
+    updatesGate = 'applying';
+    const gatedApplying = await call(live.url, {
+      path: '/api/new-work/attachments/replace',
+      method: 'POST',
+      headers: { origin, 'x-dude-attachment-id': upPng.attachmentId, 'content-type': 'image/png' },
+      body: validPng2,
+    });
+    assert.deepEqual([gatedApplying.status, await gatedApplying.json()], [409, { error: 'update_in_progress' }]);
+    updatesGate = 'applied';
+    const gatedApplied = await call(live.url, {
+      path: '/api/new-work/attachments/replace',
+      method: 'POST',
+      headers: { origin, 'x-dude-attachment-id': upPng.attachmentId, 'content-type': 'image/png' },
+      body: validPng2,
+    });
+    assert.deepEqual([gatedApplied.status, await gatedApplied.json()], [409, { error: 'new_session_required' }]);
+    updatesGate = 'open';
+
+    // 503 unbound instance
+    const unboundReplace = await call(unbound.url, {
+      path: '/api/new-work/attachments/replace',
+      method: 'POST',
+      headers: { origin: unboundOrigin, 'x-dude-attachment-id': upPng.attachmentId, 'content-type': 'image/png' },
+      body: validPng2,
+    });
+    assert.deepEqual([unboundReplace.status, await unboundReplace.json()], [503, { error: 'intake_unavailable' }]);
+
+    // 400 missing/invalid X-Dude-Attachment-Id and invalid Content-Length
+    for (const badIdHeader of [undefined, '', 'not-a-uuid', upPng.attachmentId.toUpperCase()]) {
+      const headers = { host, origin, 'content-type': 'image/png', ...(badIdHeader !== undefined ? { 'x-dude-attachment-id': badIdHeader } : {}) };
+      const r = await rawJson(live.server, { path: '/api/new-work/attachments/replace', method: 'POST', headers, body: validPng2 });
+      assert.deepEqual([r.status, r.body], [400, { error: 'invalid_input' }]);
+    }
+    const badLen = await rawJson(live.server, {
+      path: '/api/new-work/attachments/replace',
+      method: 'POST',
+      headers: { host, origin, 'x-dude-attachment-id': upPng.attachmentId, 'content-type': 'image/png', 'content-length': '01' },
+      body: 'x',
+    });
+    assert.deepEqual([badLen.status, badLen.body], [400, { error: 'invalid_input' }]);
+
+    // 415 unsupported Content-Type and text upload attachmentId
+    for (const badType of ['application/json', 'text/plain', 'image/svg+xml', 'image/gif']) {
+      const r = await call(live.url, {
+        path: '/api/new-work/attachments/replace',
+        method: 'POST',
+        headers: { origin, 'x-dude-attachment-id': upPng.attachmentId, 'content-type': badType },
+        body: validPng2,
+      });
+      assert.equal(r.status, 415, badType);
+      const body = await r.json();
+      assert.equal(body.error, 'unsupported_type');
+      assert.equal(typeof body.message, 'string');
+    }
+    const replaceText = await call(live.url, {
+      path: '/api/new-work/attachments/replace',
+      method: 'POST',
+      headers: { origin, 'x-dude-attachment-id': upTxt.attachmentId, 'content-type': 'image/png' },
+      body: validPng2,
+    });
+    assert.equal(replaceText.status, 415);
+    assert.equal((await replaceText.json()).error, 'unsupported_type');
+
+    // 404 unknown attachmentId
+    const replaceUnknown = await call(live.url, {
+      path: '/api/new-work/attachments/replace',
+      method: 'POST',
+      headers: { origin, 'x-dude-attachment-id': randomUUID(), 'content-type': 'image/png' },
+      body: validPng2,
+    });
+    assert.deepEqual([replaceUnknown.status, await replaceUnknown.json()], [404, { error: 'unknown_attachment' }]);
+
+    // 422 signature_mismatch (SVG as PNG, PNG bytes as JPEG, empty body) — prior PNG untouched
+    for (const [mime, body] of [
+      ['image/png', '<svg xmlns="http://www.w3.org/2000/svg"></svg>'],
+      ['image/jpeg', validPng2],
+      ['image/png', Buffer.alloc(0)],
+    ]) {
+      const r = await call(live.url, {
+        path: '/api/new-work/attachments/replace',
+        method: 'POST',
+        headers: { origin, 'x-dude-attachment-id': upPng.attachmentId, 'content-type': mime },
+        body,
+      });
+      assert.equal(r.status, 422);
+      const json = await r.json();
+      assert.equal(json.error, 'signature_mismatch');
+      assert.equal(typeof json.message, 'string');
+    }
+
+    // 413 Content-Length precheck > 4 MiB with Connection: close
+    const overLenRes = await new Promise((resolve, reject) => {
+      let gotResponse = false;
+      const { port } = new URL(live.url);
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port: Number(port),
+        path: '/api/new-work/attachments/replace',
+        method: 'POST',
+        headers: {
+          host,
+          origin,
+          'x-dude-attachment-id': upPng.attachmentId,
+          'content-type': 'image/png',
+          'content-length': String(4 * 1024 * 1024 + 1),
+        },
+      }, (res) => {
+        gotResponse = true;
+        const parts = [];
+        res.on('data', (c) => parts.push(c));
+        res.on('end', () => resolve({
+          status: res.statusCode,
+          connection: res.headers.connection,
+          body: JSON.parse(Buffer.concat(parts).toString('utf8')),
+        }));
+      });
+      req.on('error', (err) => {
+        if (gotResponse && err && (/** @type {any} */ (err).code === 'EPIPE' || /** @type {any} */ (err).code === 'ECONNRESET')) return;
+        reject(err);
+      });
+      req.flushHeaders();
+    });
+    assert.equal(/** @type {any} */ (overLenRes).status, 413);
+    assert.equal(/** @type {any} */ (overLenRes).connection, 'close');
+    assert.equal(/** @type {any} */ (overLenRes).body.error, 'file_too_large');
+    assert.equal(typeof /** @type {any} */ (overLenRes).body.message, 'string');
+
+    // 413 chunked streaming > 4 MiB without Content-Length stops immediately with Connection: close
+    const overChunkedRes = await new Promise((resolve, reject) => {
+      let gotResponse = false;
+      const { port } = new URL(live.url);
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port: Number(port),
+        path: '/api/new-work/attachments/replace',
+        method: 'POST',
+        headers: {
+          host,
+          origin,
+          'x-dude-attachment-id': upPng.attachmentId,
+          'content-type': 'image/png',
+          'transfer-encoding': 'chunked',
+        },
+      }, (res) => {
+        gotResponse = true;
+        const parts = [];
+        res.on('data', (c) => parts.push(c));
+        res.on('end', () => resolve({
+          status: res.statusCode,
+          connection: res.headers.connection,
+          body: JSON.parse(Buffer.concat(parts).toString('utf8')),
+        }));
+      });
+      req.on('error', (err) => {
+        if (gotResponse && err && (/** @type {any} */ (err).code === 'EPIPE' || /** @type {any} */ (err).code === 'ECONNRESET')) return;
+        reject(err);
+      });
+      const chunk = Buffer.alloc(64 * 1024, 0x41);
+      let sent = 0;
+      const pump = () => {
+        while (!gotResponse && !req.destroyed && sent <= 4 * 1024 * 1024) {
+          const next = sent === 0 ? validPng : chunk;
+          sent += next.length;
+          if (!req.write(next)) {
+            req.once('drain', pump);
+            return;
+          }
+        }
+        if (!gotResponse && !req.destroyed) req.end();
+      };
+      pump();
+    });
+    assert.equal(/** @type {any} */ (overChunkedRes).status, 413);
+    assert.equal(/** @type {any} */ (overChunkedRes).connection, 'close');
+    assert.equal(/** @type {any} */ (overChunkedRes).body.error, 'file_too_large');
+
+    // Prove holdCommit() blocks /api/updates/action apply with 409 busy during streaming AND
+    // post-stream requireOpenWriteGate() refuses commit when gate closes mid-stream!
+    const midStreamGateResult = await new Promise((resolve, reject) => {
+      const { port } = new URL(live.url);
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port: Number(port),
+        path: '/api/new-work/attachments/replace',
+        method: 'POST',
+        headers: {
+          host,
+          origin,
+          'x-dude-attachment-id': upPng.attachmentId,
+          'content-type': 'image/png',
+          'transfer-encoding': 'chunked',
+        },
+      }, (res) => {
+        const parts = [];
+        res.on('data', (c) => parts.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(parts).toString('utf8')) }));
+      });
+      req.on('error', reject);
+      req.write(validPng);
+      setTimeout(async () => {
+        try {
+          // While replace holds holdCommit(), update apply must return 409 busy
+          const busyApply = await call(live.url, {
+            path: '/api/updates/action',
+            method: 'POST',
+            headers: { origin, 'content-type': 'application/json' },
+            body: JSON.stringify({ op: 'apply', id: '0123456789abcdef0123456789abcdef' }),
+          });
+          assert.deepEqual([busyApply.status, await busyApply.json()], [409, { error: 'busy' }]);
+          // Now close write gate before ending the stream -> post-stream requireOpenWriteGate refuses
+          updatesGate = 'applying';
+          req.end(Buffer.from('mid-stream-tail'));
+        } catch (err) {
+          req.destroy();
+          reject(err);
+        }
+      }, 25);
+    });
+    updatesGate = 'open';
+    assert.deepEqual(midStreamGateResult, { status: 409, body: { error: 'update_in_progress' } });
+    // Prior PNG bytes are STILL untouched after all refusals!
+    assert.deepEqual(
+      Buffer.from(await (await call(live.url, { path: `/api/new-work/attachments/content?attachmentId=${upPng.attachmentId}` })).arrayBuffer()),
+      validPng,
+    );
+
+    // -----------------------------------------------------------------------
+    // 4. Positive atomic in-place replacement + format conversion + submit manifest
+    // -----------------------------------------------------------------------
+    // Replace PNG in place (with MIME parameter)
+    const okReplacePng = await call(live.url, {
+      path: '/api/new-work/attachments/replace',
+      method: 'POST',
+      headers: {
+        origin,
+        'x-dude-attachment-id': upPng.attachmentId,
+        'content-type': 'image/png; charset=binary',
+      },
+      body: validPng2,
+    });
+    assert.equal(okReplacePng.status, 200);
+    assert.equal(okReplacePng.headers.get('cache-control'), 'no-store');
+    const replacedPng = await okReplacePng.json();
+    assert.deepEqual(Object.keys(replacedPng).sort(), ['attachmentId', 'bytes', 'kind', 'mime', 'name', 'sha256']);
+    assert.equal(replacedPng.attachmentId, upPng.attachmentId);
+    assert.equal(replacedPng.name, 'screen.png');
+    assert.equal(replacedPng.kind, 'image');
+    assert.equal(replacedPng.mime, 'image/png');
+    assert.equal(replacedPng.bytes, validPng2.length);
+    assert.notEqual(replacedPng.sha256, upPng.sha256);
+    assert.equal(JSON.stringify(replacedPng).includes('dude-intake-'), false);
+
+    // Format conversion screen.jpg -> image/png collides with screen.png -> screen-2.png
+    const convertedPng = Buffer.concat([validPng, Buffer.from('jpg-converted-to-png')]);
+    const okConvert = await call(live.url, {
+      path: '/api/new-work/attachments/replace',
+      method: 'POST',
+      headers: {
+        origin,
+        'x-dude-attachment-id': upJpg.attachmentId,
+        'content-type': 'image/png',
+      },
+      body: convertedPng,
+    });
+    assert.equal(okConvert.status, 200);
+    const converted = await okConvert.json();
+    assert.equal(converted.attachmentId, upJpg.attachmentId);
+    assert.equal(converted.name, 'screen-2.png');
+    assert.equal(converted.mime, 'image/png');
+
+    // Subsequent GET /api/new-work/attachments/content serves the new bytes & new Content-Type
+    const afterPngGet = await call(live.url, {
+      path: `/api/new-work/attachments/content?attachmentId=${upPng.attachmentId}&v=1`,
+    });
+    assert.equal(afterPngGet.status, 200);
+    assert.equal(afterPngGet.headers.get('content-type'), 'image/png');
+    assert.deepEqual(Buffer.from(await afterPngGet.arrayBuffer()), validPng2);
+
+    const afterConvertGet = await call(live.url, {
+      path: `/api/new-work/attachments/content?attachmentId=${upJpg.attachmentId}&v=1`,
+    });
+    assert.equal(afterConvertGet.status, 200);
+    assert.equal(afterConvertGet.headers.get('content-type'), 'image/png');
+    assert.deepEqual(Buffer.from(await afterConvertGet.arrayBuffer()), convertedPng);
+
+    // Submit with replaced images produces valid manifest referencing replaced bytes; tampering triggers 422 on GET
+    const submitRes = await call(live.url, {
+      path: '/api/new-work/submit',
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'describe_work',
+        action: 'save',
+        text: 'Annotated screenshots attached.',
+        attachments: [
+          { kind: 'upload', attachmentId: upPng.attachmentId },
+          { kind: 'upload', attachmentId: upJpg.attachmentId },
+        ],
+      }),
+    });
+    assert.equal(submitRes.status, 202);
+    const handoff = JSON.parse(/** @type {string} */ (sends.at(-1).prompt.split('\n').at(-1)));
+    const manifestDoc = JSON.parse(fs.readFileSync(handoff.attachments.manifestPath, 'utf8'));
+    assert.equal(manifestDoc.attachments.length, 2);
+    assert.equal(manifestDoc.attachments[0].name, 'screen.png');
+    assert.equal(manifestDoc.attachments[0].sha256, replacedPng.sha256);
+    assert.deepEqual(fs.readFileSync(manifestDoc.attachments[0].path), validPng2);
+    assert.equal(manifestDoc.attachments[1].name, 'screen-2.png');
+    assert.deepEqual(fs.readFileSync(manifestDoc.attachments[1].path), convertedPng);
+
+    // Tamper replaced temp file on disk -> GET /api/new-work/attachments/content returns 422 attachment_invalid without leaking tempPath
+    const stagedTempDir = path.dirname(manifestDoc.attachments[0].path);
+    const tampered = Buffer.from(validPng2);
+    tampered[tampered.length - 1] ^= 0xff;
+    fs.writeFileSync(manifestDoc.attachments[0].path, tampered);
+    const tamperedGet = await call(live.url, {
+      path: `/api/new-work/attachments/content?attachmentId=${upPng.attachmentId}&v=2`,
+    });
+    assert.equal(tamperedGet.status, 422);
+    const tamperedBody = await tamperedGet.json();
+    assert.equal(tamperedBody.error, 'attachment_invalid');
+    assert.equal(typeof tamperedBody.message, 'string');
+    assert.equal(JSON.stringify(tamperedBody).includes(stagedTempDir), false);
+    assert.equal(JSON.stringify(tamperedBody).includes('dude-intake-'), false);
+
+    // Session-shared staging byte cap (409 staging_limit_reached) & disposed store (503 intake_unavailable)
+    const tightStaging = createIntakeStagingStore({ root, maxStagedBytes: 64 });
+    const tightId = `114-tight-${randomUUID()}`;
+    const tight = await openInstance(tightId, () => {}, Object.freeze({ complete: true }), { root }, provider, null, null, tightStaging);
+    const tightOrigin = new URL(tight.url).origin;
+    try {
+      const small = await stage('tiny.png', 'image/png', validPng, tight);
+      const overCap = await call(tight.url, {
+        path: '/api/new-work/attachments/replace',
+        method: 'POST',
+        headers: { origin: tightOrigin, 'x-dude-attachment-id': small.attachmentId, 'content-type': 'image/png' },
+        body: Buffer.concat([validPng, Buffer.alloc(60, 0x77)]),
+      });
+      assert.deepEqual([overCap.status, await overCap.json()], [409, { error: 'staging_limit_reached' }]);
+      // Prior image still readable
+      const stillOk = await call(tight.url, {
+        path: `/api/new-work/attachments/content?attachmentId=${small.attachmentId}`,
+      });
+      assert.equal(stillOk.status, 200);
+      assert.deepEqual(Buffer.from(await stillOk.arrayBuffer()), validPng);
+
+      // Disposed store -> 503 intake_unavailable on both routes
+      tightStaging.dispose();
+      const disposedGet = await call(tight.url, {
+        path: `/api/new-work/attachments/content?attachmentId=${small.attachmentId}`,
+      });
+      assert.deepEqual([disposedGet.status, await disposedGet.json()], [503, { error: 'intake_unavailable' }]);
+      const disposedReplace = await call(tight.url, {
+        path: '/api/new-work/attachments/replace',
+        method: 'POST',
+        headers: { origin: tightOrigin, 'x-dude-attachment-id': small.attachmentId, 'content-type': 'image/png' },
+        body: validPng2,
+      });
+      assert.deepEqual([disposedReplace.status, await disposedReplace.json()], [503, { error: 'intake_unavailable' }]);
+    } finally {
+      tightStaging.dispose();
+      await closeInstance(tightId);
+    }
+  } finally {
+    provider.dispose();
+    await closeInstance(liveId);
+    await closeInstance(unboundId);
+    await closeInstance(mismatchId);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

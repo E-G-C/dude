@@ -479,13 +479,21 @@ test('bounded linear-time Thompson NFA rejects invalid, unsupported, oversized, 
     '\\bfoo\\b',
     '^$',
     '[^a-z]+',
+    '[a-z._-]+@[a-z.-]+\\.[a-z]{2,}$',
   ];
   for (const pattern of accepted) {
     assert.equal(isSafeRegexPattern(pattern), true, `expected safe regex accepted: ${pattern}`);
     assert.ok(compileLinearRegex(pattern) !== null, `expected compileLinearRegex to accept: ${pattern}`);
   }
-
   // Slug regex with repeated separated group works cleanly via DEFAULT_FUNCTIONS.regex.
+  assert.equal(
+    resolveDynamic({ call: 'regex', args: { value: 'canvas-rich-new-work', pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } }, {}),
+    true,
+  );
+  assert.equal(
+    resolveDynamic({ call: 'regex', args: { value: 'bad--slug', pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } }, {}),
+    false,
+  );
   assert.equal(resolveDynamic({ call: 'regex', args: { value: 'my-feature-113', pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } }, {}), true);
   assert.equal(resolveDynamic({ call: 'regex', args: { value: '-bad', pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } }, {}), false);
   assert.equal(resolveDynamic({ call: 'regex', args: { value: 'a--b', pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } }, {}), false);
@@ -561,7 +569,7 @@ test('compileLinearRegex matches RegExp.test parity across form regexes and exec
   /** @type {Array<[string, string[]]>} */
   const parityCases = [
     ['^[a-z0-9][a-z0-9-]*$', ['', 'a', 'a-1-b', '-a', 'A1', 'abc_1', '0-9']],
-    ['^[a-z0-9]+(-[a-z0-9]+)*$', ['', 'a', 'my-feature-113', '-a', 'a-', 'a--b', 'A1']],
+    ['^[a-z0-9]+(-[a-z0-9]+)*$', ['', 'a', 'a-1-b', 'canvas-rich-new-work', 'my-feature-113', '-a', 'a-', 'a--b', 'A1', 'abc_1']],
     ['^[A-Z]{2,4}-\\d{1,6}$', ['AB-1', 'ABCD-123456', 'A-1', 'ABCDE-1', 'AB-1234567', 'ab-1', 'AB-']],
     ['^\\d+(?:\\.\\d+)?$', ['0', '42', '3.14159', '.5', '5.', '1.2.3', '', 'a1']],
     ['^(dev|staging|prod)$', ['dev', 'staging', 'prod', 'dev2', 'preprod', '']],

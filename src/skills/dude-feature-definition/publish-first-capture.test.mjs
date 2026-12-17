@@ -389,3 +389,165 @@ test('a lint failure or inventory drift after both files landed removes the ledg
     "only the concurrent writer's file remains: the ledger, the receipt, and the captures folder were removed");
   assert.deepEqual(driftBefore.filter((entry) => !after.includes(entry)), []);
 });
+
+const SAMPLE_PNG = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+]);
+
+/**
+ * Stage one or more attachment files and a matching `--attachments` manifest outside the workspace.
+ * @param {Array<{name: string, kind: 'text' | 'image', mime: string, bytes: Buffer}>} items
+ * @param {(manifest: {version: number, attachments: Array<Record<string, unknown>>}) => unknown} [mutate]
+ */
+function stageAttachments(items, mutate) {
+  const dir = temporaryDirectory();
+  const entries = items.map((item, index) => {
+    const filePath = path.join(dir, `upload-${index}-${item.name}`);
+    fs.writeFileSync(filePath, item.bytes);
+    return {
+      name: item.name,
+      kind: item.kind,
+      mime: item.mime,
+      bytes: item.bytes.length,
+      sha256: `sha256:${sha256(item.bytes)}`,
+      path: filePath,
+    };
+  });
+  const payload = mutate ? mutate({ version: 1, attachments: entries }) : { version: 1, attachments: entries };
+  const manifestFile = path.join(dir, 'manifest.json');
+  fs.writeFileSync(manifestFile, JSON.stringify(payload, null, 2));
+  return { dir, manifestFile, entries };
+}
+
+/**
+ * @param {string} root
+ * @param {{ledgerFile: string, adviceFile: string}} staged
+ * @param {string} manifestFile
+ * @param {{script?: string, advice?: boolean}} [options]
+ */
+function publishWithAttachments(root, staged, manifestFile, options = {}) {
+  const args = ['--root', root, '--slug', 'delta', '--stage', staged.ledgerFile];
+  if (options.advice !== false && staged.adviceFile) args.push('--number-advice', staged.adviceFile);
+  args.push('--attachments', manifestFile);
+  return spawnSync(process.execPath, [options.script ?? CAPTURE, ...args], { encoding: 'utf8' });
+}
+
+test('--attachments atomically publishes flat ledger and .dude/attachments/<NNN>-<slug>/* in one transaction without needing A2A', () => {
+  const copy = path.join(temporaryDirectory(), 'skills');
+  fs.cpSync(path.join(REPO, 'src', 'skills'), copy, { recursive: true, filter: (source) => !source.endsWith('.test.mjs') });
+  const isolatedScript = path.join(copy, 'dude-feature-definition', 'publish-first-capture.mjs');
+
+  const root = workspace([{ number: '075', slug: 'alpha' }]);
+  const staged = stage(root);
+  const logBytes = Buffer.from('TypeError: timeout after 15s\n', 'utf8');
+  const uploads = stageAttachments([
+    { name: 'error-log.txt', kind: 'text', mime: 'text/plain', bytes: logBytes },
+    { name: 'screenshot.png', kind: 'image', mime: 'image/png', bytes: SAMPLE_PNG },
+  ]);
+  const before = snapshot(root);
+
+  const result = publishWithAttachments(root, staged, uploads.manifestFile, { script: isolatedScript, advice: false });
+
+  assert.deepEqual([result.status, result.stdout, result.stderr], [0, '.dude/ideas/076-delta.md\n', '']);
+  const after = snapshot(root);
+  assert.deepEqual(before.filter((entry) => !after.includes(entry)), []);
+  assert.deepEqual(after.filter((entry) => !before.includes(entry)), [
+    'd .dude/attachments',
+    'd .dude/attachments/076-delta',
+    `f .dude/attachments/076-delta/error-log.txt ${sha256(logBytes)}`,
+    `f .dude/attachments/076-delta/screenshot.png ${sha256(SAMPLE_PNG)}`,
+    `f .dude/ideas/076-delta.md ${sha256(ledger('delta'))}`,
+  ]);
+  assert.deepEqual(fs.readdirSync(path.join(root, '.dude', 'ideas')).sort(), ['075-alpha.md', '076-delta.md']);
+});
+
+test('--attachments combines with --number-advice to commit ledger, receipt, and attachments under the advised number in one transaction', () => {
+  const root = workspace([{ number: '100', slug: 'gamma' }]);
+  const conversation = recordAnswer(root);
+  const staged = stage(root, conversation);
+  const noteBytes = Buffer.from('peer-advised capture context\n', 'utf8');
+  const uploads = stageAttachments([
+    { name: 'context.md', kind: 'text', mime: 'text/markdown', bytes: noteBytes },
+  ]);
+  const before = snapshot(root);
+
+  const result = publishWithAttachments(root, staged, uploads.manifestFile);
+
+  assert.deepEqual([result.status, result.stdout, result.stderr], [0, '.dude/ideas/102-delta.md\n', '']);
+  const receiptFile = `.dude/state/a2a/captures/${conversation.capture.operationId}.json`;
+  const after = snapshot(root);
+  assert.deepEqual(before.filter((entry) => !after.includes(entry)), []);
+  assert.deepEqual(after.filter((entry) => !before.includes(entry)), [
+    'd .dude/attachments',
+    'd .dude/attachments/102-delta',
+    `f .dude/attachments/102-delta/context.md ${sha256(noteBytes)}`,
+    `f .dude/ideas/102-delta.md ${sha256(ledger('delta'))}`,
+    'd .dude/state/a2a/captures',
+    `f ${receiptFile} ${sha256(fs.readFileSync(path.join(root, ...receiptFile.split('/'))))}`,
+  ]);
+});
+
+test('--attachments rolls back both ledger and .dude/attachments/<NNN>-<slug>/* on lint failure', () => {
+  const root = workspace([{ number: '041', slug: 'beta' }]);
+  fs.rmSync(path.join(root, '.dude', 'metadata', 'bundle-manifest.md'));
+  const staged = stage(root);
+  const uploads = stageAttachments([
+    { name: 'trace.log', kind: 'text', mime: 'text/plain', bytes: Buffer.from('stack trace\n') },
+    { name: 'diagram.png', kind: 'image', mime: 'image/png', bytes: SAMPLE_PNG },
+  ]);
+  const before = snapshot(root);
+
+  const result = publishWithAttachments(root, staged, uploads.manifestFile);
+
+  assert.deepEqual([result.status, result.stdout, result.stderr], [1, '', '[FAIL] dude-lint failed\n']);
+  assert.deepEqual(snapshot(root), before, 'ledger, attachment files, and .dude/attachments folders were all rolled back');
+});
+
+test('--attachments refuses bad manifests before any write', () => {
+  const root = workspace([{ number: '010', slug: 'alpha' }]);
+  const staged = stage(root);
+  const before = snapshot(root);
+
+  // Relative manifest path.
+  const relativeResult = publishWithAttachments(root, staged, 'manifest.json');
+  assert.equal(relativeResult.status, 1);
+  assert.equal(relativeResult.stdout, '');
+  assert.match(relativeResult.stderr, /^\[FAIL\] --attachments must be an absolute file path\n$/);
+  assert.deepEqual(snapshot(root), before);
+
+  // Digest mismatch.
+  const badDigest = stageAttachments(
+    [{ name: 'note.txt', kind: 'text', mime: 'text/plain', bytes: Buffer.from('hello\n') }],
+    (manifest) => ({
+      ...manifest,
+      attachments: [{ ...manifest.attachments[0], sha256: `sha256:${sha256('different')}` }],
+    }),
+  );
+  const digestResult = publishWithAttachments(root, staged, badDigest.manifestFile);
+  assert.equal(digestResult.status, 1);
+  assert.equal(digestResult.stdout, '');
+  assert.match(digestResult.stderr, /^\[FAIL\] .*sha256/);
+  assert.deepEqual(snapshot(root), before);
+
+  // Forged SVG disguised as PNG.
+  const forged = stageAttachments(
+    [{ name: 'fake.png', kind: 'image', mime: 'image/png', bytes: Buffer.from('<svg></svg>') }],
+  );
+  const forgedResult = publishWithAttachments(root, staged, forged.manifestFile);
+  assert.equal(forgedResult.status, 1);
+  assert.equal(forgedResult.stdout, '');
+  assert.match(forgedResult.stderr, /^\[FAIL\] .*signature/);
+  assert.deepEqual(snapshot(root), before);
+
+  // Unknown manifest key.
+  const extraKey = stageAttachments(
+    [{ name: 'ok.txt', kind: 'text', mime: 'text/plain', bytes: Buffer.from('ok\n') }],
+    (manifest) => ({ ...manifest, unexpected: true }),
+  );
+  const extraKeyResult = publishWithAttachments(root, staged, extraKey.manifestFile);
+  assert.equal(extraKeyResult.status, 1);
+  assert.equal(extraKeyResult.stdout, '');
+  assert.match(extraKeyResult.stderr, /^\[FAIL\] /);
+  assert.deepEqual(snapshot(root), before);
+});

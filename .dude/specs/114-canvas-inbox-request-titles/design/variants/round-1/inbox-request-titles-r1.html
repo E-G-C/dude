@@ -1,0 +1,2454 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Canvas Inbox Request Titles and Bodies — Feature 114 Phase 1 Mockup</title>
+<link rel="icon" href="data:,">
+<!--
+  FEATURE 114: CANVAS INBOX REQUEST TITLES AND BODIES — PHASE 1 OFFLINE MOCKUP
+  Visual baseline: Canvas flat 1px Clearline hairline workspace (089 / 098 / 113).
+  Standalone offline HTML5: zero external network, CDN, font, image, or script requests.
+
+  URL query or hash params (hash overrides query):
+    ?scenario=list|scope-choice|permission|fact|preview|legacy|history-settled|history-dedup|review
+    &theme=clearline|dude|strata|github-app|github-app-deficient
+    &mode=light|dark &density=comfortable|compact
+    &tab=all|unread|blocking|history &q=<search>
+    &details=open|closed &why=open|closed &source=open|closed &strip=open|closed
+-->
+<style>
+/* =====================================================================
+   0. Page and mock-only preview bar (strictly outside .app)
+   ===================================================================== */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex; flex-direction: column; overflow: hidden;
+  background: #e6e6e3; color: #201f1e;
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+body[data-mode="dark"] { background: #1d1f1f; color: #e2e2e0; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled, [aria-disabled="true"] { cursor: default; }
+[hidden] { display: none !important; }
+.vh {
+  position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+
+.mockstrip {
+  flex: none; position: relative; z-index: 60;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
+  padding: 5px 10px; border-bottom: 1px dashed #6f6f6b;
+  background: #f2f2ef; color: #201f1e;
+  font: 12px/1.35 system-ui, -apple-system, sans-serif;
+  min-width: 0; max-width: 100%; max-height: 70vh; overflow-y: auto; overflow-x: hidden;
+}
+body[data-mode="dark"] .mockstrip { background: #262828; color: #e6e6e4; border-bottom-color: #9a9a9a; }
+.mockstrip .mk-title { font-weight: 700; white-space: nowrap; }
+.mockstrip label {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px;
+  min-height: 24px; max-width: 100%; min-width: 0;
+}
+.mockstrip select, .mockstrip .mk {
+  min-height: 24px; min-width: 24px; padding: 2px 7px;
+  border: 1px solid #666662; border-radius: 4px;
+  background: #ffffff; color: #201f1e; font-size: 12px;
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0;
+}
+.mockstrip .mk[aria-pressed="true"] { background: #fff4ce; border-color: #7a5800; color: #3d2c00; font-weight: 600; }
+body[data-mode="dark"] .mockstrip select,
+body[data-mode="dark"] .mockstrip .mk { background: #2f3131; color: #f0f0ee; border-color: #9e9e9a; }
+body[data-mode="dark"] .mockstrip .mk[aria-pressed="true"] { background: #45391a; color: #ffe7a8; border-color: #ffb900; }
+.mockstrip .mk-note {
+  display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px;
+  border: 1px dashed #7a5800; border-radius: 4px; background: #fff4ce; color: #3d2c00;
+  font-weight: 600; max-width: 100%; overflow-wrap: anywhere;
+}
+body[data-mode="dark"] .mockstrip .mk-note { background: #45391a; color: #ffe7a8; border-color: #ffb900; }
+.mockstrip .mk-more { display: contents; }
+.mockstrip.closed .mk-more { display: none; }
+.mockstrip :focus-visible { outline: 2px solid #005a9e; outline-offset: 1px; }
+body[data-mode="dark"] .mockstrip :focus-visible { outline-color: #75b6e7; }
+
+.mk-dev { flex: 0 1 auto; max-width: 100%; min-width: 0; }
+.mk-dev[open] { flex: 1 0 100%; }
+.mk-dev > summary {
+  display: inline-flex; align-items: center; gap: 4px;
+  min-height: 24px; min-width: 24px; padding: 2px 7px;
+  border: 1px solid #666662; border-radius: 4px;
+  background: #ffffff; color: #201f1e; cursor: pointer; font-weight: 600;
+  list-style: none; max-width: 100%; overflow-wrap: anywhere;
+}
+body[data-mode="dark"] .mk-dev > summary { background: #2f3131; color: #f0f0ee; border-color: #9e9e9a; }
+.mk-dev > summary::-webkit-details-marker { display: none; }
+.mk-dev > summary .ic { width: 14px; height: 14px; flex: none; transition: transform 120ms; }
+.mk-dev[open] > summary .ic { transform: rotate(90deg); }
+.mk-dev-body {
+  margin-top: 6px; padding: 8px 10px; border: 1px dashed #666662; border-radius: 4px;
+  background: #ffffff; color: #201f1e; display: grid; gap: 6px;
+  width: 100%; max-width: min(100%, 920px); max-height: min(46vh, 360px);
+  overflow-y: auto; overflow-x: hidden; min-width: 0; overflow-wrap: anywhere;
+}
+body[data-mode="dark"] .mk-dev-body { background: #1f2121; color: #ebebea; border-color: #9e9e9a; }
+.mk-dev-body h4 { margin: 2px 0 0; font-size: 12px; font-weight: 700; color: inherit; }
+.mk-dev-body ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; min-width: 0; }
+.mk-dev-body li { min-width: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 420px) {
+  .mockstrip { padding: 4px 6px; gap: 4px 6px; }
+  .mockstrip select, .mockstrip .mk, .mk-dev > summary { white-space: normal; text-align: left; }
+  .mockstrip label { flex: 1 1 130px; }
+  .mockstrip select { width: 100%; }
+  .mockstrip.closed .mk-note { display: none; }
+}
+
+.stage {
+  position: relative; flex: 1; min-height: 0; min-width: 0;
+  display: flex; align-items: stretch; overflow: hidden;
+}
+
+/* =====================================================================
+   1. Canvas type, density, focus (exact shipped --d-* hairline tokens)
+   ===================================================================== */
+.app {
+  --t-md: var(--fs);
+  --t-sm: max(12px, calc(var(--fs) - 1px));
+  --t-xs: max(12px, calc(var(--fs) - 2px));
+  --t-h1: calc(var(--fs) + 4px);
+  --t-h2: calc(var(--fs) + 2px);
+  --t-h3: var(--fs);
+  --ctl: 32px; --row: 36px; --hdr: 46px; --pad: 20px; --gap: 12px;
+  position: relative; flex: 1; display: flex; flex-direction: column;
+  min-width: 0; min-height: 0; overflow: hidden;
+  background: var(--d-bg-surface); color: var(--d-fg-default);
+  font-family: var(--d-font-ui); font-size: var(--fs); line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  container: canvas / inline-size;
+}
+.app[data-mode="light"] { color-scheme: light; }
+.app[data-mode="dark"] { color-scheme: dark; }
+.app[data-density="compact"] { --ctl: 28px; --row: 30px; --hdr: 42px; --pad: 14px; --gap: 8px; }
+.app button { color: inherit; }
+.mono, code, kbd { font-family: var(--d-font-mono); overflow-wrap: anywhere; }
+code { font-size: 0.92em; }
+.muted { color: var(--d-fg-muted); }
+.subtle { color: var(--d-fg-subtle); }
+.app :focus { outline: none; }
+.app :focus-visible { outline: 2px solid var(--d-focus-ring); outline-offset: 2px; }
+.app [tabindex="-1"]:is(h1, h2, h3, p, section):focus-visible { outline: none; }
+svg.ic {
+  width: 16px; height: 16px; flex: none; fill: none;
+  stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round;
+}
+svg.ic .f { fill: currentColor; stroke: none; }
+h1, h2, h3, h4, p, ul, ol, dl, dd, figure { margin: 0; }
+ul.plain, ol.plain { list-style: none; padding: 0; }
+
+/* =====================================================================
+   2. Chrome: top bar, three-pane flat hairline shell, drawers, status bar
+   ===================================================================== */
+.skip {
+  position: absolute; left: 8px; top: -80px; z-index: 90;
+  padding: 6px 10px; border: 1px solid var(--d-border-control);
+  border-radius: var(--d-r-ctl); background: var(--d-bg-raised); color: var(--d-fg-default);
+}
+.skip:focus { top: 8px; }
+.topbar {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px;
+  min-height: var(--hdr); padding: 6px 10px;
+  border-bottom: 1px solid var(--d-divider); background: var(--d-bg-surface); min-width: 0;
+}
+.tb-left { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; flex: 1 1 110px; min-width: 0; }
+.tb-title { margin: 0; font-size: var(--t-h2); font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
+.tb-right {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
+  gap: 4px; margin-left: auto; min-width: 0; max-width: 100%;
+}
+.inchip {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: var(--ctl); min-width: 24px; padding: 0 10px;
+  border: var(--d-bw) solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-raised); font-size: var(--t-sm); white-space: nowrap; max-width: 100%;
+}
+.inchip:hover { background: var(--d-bg-hover-solid); }
+.inchip .cnt { font-weight: 600; }
+.inchip .blk { color: var(--d-attention-fg); }
+.inchip[aria-current="page"] { background: var(--d-bg-selected); border-color: var(--d-border-control); }
+.shell { position: relative; flex: 1; min-height: 0; min-width: 0; display: grid; grid-template-rows: minmax(0, 1fr); }
+.pane { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.pane.nav { background: var(--d-bg-nav); }
+.pane.center { background: var(--d-bg-surface); container: center / inline-size; }
+.pane.right { background: var(--d-bg-surface); container: right / inline-size; }
+.sep {
+  position: relative; z-index: 5; width: 1px; min-height: 0;
+  background: var(--d-border-default);
+}
+.pane.drawer {
+  position: absolute; top: 0; bottom: 0; left: 0; z-index: 50;
+  width: var(--drawer-w); max-width: calc(100% - 12px);
+  border-right: 1px solid var(--d-border-control);
+}
+.pane.drawer.drawer-r {
+  left: auto; right: 0; border-right: 0; border-left: 1px solid var(--d-border-control);
+}
+.pane.right > .rbody { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.drawer-layer { position: absolute; inset: 0; z-index: 40; }
+.backdrop { position: absolute; inset: 0; z-index: 40; background: var(--d-scrim); }
+.scroll { flex: 1; min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden; }
+.statusbar {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px;
+  min-height: 28px; padding: 3px 12px;
+  border-top: 1px solid var(--d-divider); background: var(--d-bg-nav);
+  color: var(--d-fg-muted); font-size: var(--t-xs); min-width: 0;
+}
+.statusbar .sb { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.statusbar .sb b { color: var(--d-fg-default); font-weight: 600; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--d-fg-muted); flex: none; }
+.dot.ok { background: var(--d-accent-emphasis); }
+
+/* =====================================================================
+   3. Controls (WCAG 2.2 AA >= 3:1 control borders, >= 24x24px hit targets)
+   ===================================================================== */
+.ib {
+  display: inline-flex; flex: none; align-items: center; justify-content: center;
+  min-width: var(--ctl); min-height: var(--ctl); height: var(--ctl); padding: 0;
+  border: 0; border-radius: var(--d-r-ctl); background: transparent; color: var(--d-fg-muted);
+}
+.ib:hover:not(:disabled), .ib[aria-expanded="true"] { background: var(--d-bg-hover); color: var(--d-fg-default); }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: var(--ctl); min-width: 24px; padding: 4px 12px;
+  border: var(--d-bw) solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-raised); color: var(--d-fg-default);
+  font-size: var(--t-sm); font-weight: var(--d-w-med); line-height: 1.3;
+  white-space: nowrap; text-align: center; max-width: 100%;
+}
+.btn:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--d-bg-hover-solid); }
+.btn:active:not(:disabled):not([aria-disabled="true"]) { background: var(--d-bg-pressed); }
+.btn[aria-expanded="true"] { background: var(--d-bg-selected); border-color: var(--d-fg-default); }
+.btn.primary {
+  border-color: var(--d-accent-emphasis); background: var(--d-accent-emphasis);
+  color: var(--d-fg-onAccent); font-weight: 600;
+}
+.btn.primary:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--d-accent-emphasis-hover); border-color: var(--d-accent-emphasis-hover);
+}
+.btn.quiet { border-color: transparent; background: transparent; }
+.btn.quiet:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--d-bg-hover); }
+.btn.quiet[aria-expanded="true"] { background: var(--d-bg-selected); border-color: var(--d-border-control); }
+.btn:disabled, .btn[aria-disabled="true"] {
+  border-style: dashed; border-color: var(--d-border-control);
+  background: transparent; color: var(--d-fg-muted); font-weight: var(--d-w-med);
+}
+
+.input {
+  width: 100%; min-width: 0; max-width: 100%; min-height: var(--ctl);
+  padding: 4px 10px; border: var(--d-bw) solid var(--d-border-control);
+  border-radius: var(--d-r-ctl); background: var(--d-bg-raised);
+  color: var(--d-fg-default); font-size: var(--t-sm); line-height: 1.45;
+}
+textarea.input { resize: vertical; min-height: 76px; padding: 6px 10px; font-size: var(--t-md); }
+.input::placeholder { color: var(--d-fg-muted); opacity: 1; }
+.input:disabled { border-style: dashed; background: var(--d-bg-sunken); color: var(--d-fg-muted); }
+
+.search-wrap { position: relative; display: flex; align-items: center; flex: 1 1 160px; min-width: 0; max-width: 380px; }
+.search-wrap .search-ic { position: absolute; left: 9px; pointer-events: none; color: var(--d-fg-muted); width: 15px; height: 15px; }
+.search-wrap .input { padding-left: 30px; }
+
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; min-width: 0; }
+.field[data-invalid="true"] .input { border-color: var(--d-danger-fg); }
+.lab { font-size: var(--t-sm); font-weight: 600; color: var(--d-fg-default); overflow-wrap: anywhere; }
+.hint { font-size: var(--t-sm); color: var(--d-fg-muted); overflow-wrap: anywhere; }
+.hint-xs { font-size: var(--t-xs); color: var(--d-fg-muted); overflow-wrap: anywhere; }
+
+/* Custom-rendered native checkbox & radio (>= 24x24px hit area, >= 3:1 borders) */
+.perm-check {
+  display: inline-flex; align-items: flex-start; gap: 8px;
+  min-height: 28px; padding: 2px 0; cursor: pointer;
+  color: var(--d-fg-default); font-size: var(--t-md); max-width: 100%; min-width: 0;
+}
+.perm-check-hit {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; flex: none; border-radius: var(--d-r-ctl);
+}
+.perm-check-native {
+  position: absolute; inset: 0; width: 24px; height: 24px; margin: 0;
+  opacity: 0; cursor: pointer;
+}
+.perm-check-ctl {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; border-radius: min(3px, var(--d-r-sm));
+  border: 1.5px solid var(--d-border-control); background: var(--d-bg-raised);
+  color: var(--d-fg-onAccent); pointer-events: none;
+}
+.perm-check:hover .perm-check-ctl { background: var(--d-bg-hover-solid); }
+.perm-check-native:checked + .perm-check-ctl {
+  border-color: var(--d-accent-emphasis); background: var(--d-accent-emphasis);
+}
+.perm-check-native:focus-visible + .perm-check-ctl {
+  outline: 2px solid var(--d-focus-ring); outline-offset: 2px;
+}
+.perm-check[data-invalid="true"] .perm-check-ctl { border-color: var(--d-danger-fg); }
+.perm-check-ctl svg { width: 12px; height: 12px; stroke-width: 2.25; }
+.perm-check-text { padding-top: 2px; min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
+
+.opts { display: grid; gap: 4px; min-width: 0; }
+.opt {
+  display: flex; align-items: flex-start; gap: 8px;
+  min-height: 32px; padding: 7px 9px;
+  border: var(--d-bw) solid transparent; border-radius: var(--d-r-ctl);
+  cursor: pointer; min-width: 0;
+}
+.app[data-density="compact"] .opt { padding: 5px 7px; min-height: 28px; }
+.opt:hover:not(:has(input:disabled)) { background: var(--d-bg-hover); }
+.opt:has(input:checked) { border-color: var(--d-border-control); background: var(--d-bg-selected); }
+.opt-body { min-width: 0; flex: 1; padding-top: 2px; overflow-wrap: anywhere; }
+.opt-title { display: block; font-weight: 600; color: var(--d-fg-default); }
+.opt .od { display: block; color: var(--d-fg-muted); font-size: var(--t-sm); margin-top: 2px; }
+
+.perm-radio-hit {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; flex: none;
+}
+.perm-radio-native {
+  position: absolute; inset: 0; width: 24px; height: 24px; margin: 0;
+  opacity: 0; cursor: pointer;
+}
+.perm-radio-ctl {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; border-radius: 50%;
+  border: 1.5px solid var(--d-border-control); background: var(--d-bg-raised);
+  pointer-events: none;
+}
+.perm-radio-dot { width: 8px; height: 8px; border-radius: 50%; background: transparent; }
+.perm-radio-native:checked + .perm-radio-ctl { border-color: var(--d-accent-emphasis); }
+.perm-radio-native:checked + .perm-radio-ctl .perm-radio-dot { background: var(--d-accent-emphasis); }
+.perm-radio-native:focus-visible + .perm-radio-ctl {
+  outline: 2px solid var(--d-focus-ring); outline-offset: 2px;
+}
+
+.pill {
+  display: inline-flex; align-items: center; flex: none;
+  padding: 1px 8px; min-height: 20px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-pill-r);
+  background: var(--d-bg-sunken); color: var(--d-fg-default);
+  font-size: var(--t-xs); font-weight: 500; line-height: 1.35; white-space: nowrap;
+}
+.pill.info { background: var(--d-info-subtle); border-color: var(--d-info-fg); color: var(--d-fg-default); }
+.tone-wait { color: var(--d-attention-fg); }
+
+/* =====================================================================
+   4. Navigator rail (mockup-only scoped to Inbox filters & Scopes)
+   ===================================================================== */
+.nav-head { flex: none; display: flex; align-items: center; gap: 4px; height: var(--hdr); padding: 0 12px; }
+.ws-name { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.nav-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 12px 12px; }
+.nav-group { margin-bottom: 14px; }
+.nav-group__header { display: flex; align-items: center; min-height: 30px; padding: 0 2px 0 0; gap: 4px; }
+.app[data-density="compact"] .nav-group__header { min-height: 26px; }
+.app .nav-group__toggle {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 26px; min-width: 24px;
+  padding: 2px 8px; border: 0; border-radius: var(--d-r-ctl);
+  background: transparent; color: var(--d-fg-muted);
+  font-size: var(--t-xs); font-weight: 600; text-align: left;
+}
+.app[data-density="compact"] .nav-group__toggle { min-height: 24px; }
+.app .nav-group__toggle:hover { background: var(--d-bg-hover); color: var(--d-fg-default); }
+.nav-group__chevron { width: 14px; height: 14px; flex: none; transition: transform 120ms ease; }
+.nav-group__toggle[aria-expanded="false"] .nav-group__chevron { transform: rotate(-90deg); }
+.nav-group__body { display: grid; gap: 1px; }
+.nav-row {
+  display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0;
+  min-height: var(--row); padding: 4px 10px; border: 0;
+  border-radius: var(--d-r-ctl); background: transparent; color: var(--d-fg-default);
+  font-size: var(--t-md); text-align: left;
+}
+.nav-row:hover { background: var(--d-bg-hover); }
+.nav-row[aria-current="page"] { background: var(--d-bg-selected); font-weight: 600; }
+.nav-row .ic { color: var(--d-fg-muted); }
+.nav-row[aria-current="page"] .ic { color: var(--d-fg-default); }
+.nav-row .nl { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.nav-row .nc { color: var(--d-fg-muted); font-size: var(--t-xs); font-weight: 400; white-space: nowrap; flex: none; }
+.nav-row .nc.unread {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 20px; padding: 0 6px; border: 1px solid var(--d-border-control);
+  border-radius: var(--d-pill-r); background: var(--d-bg-surface);
+  color: var(--d-fg-default); font-weight: 700; line-height: 1.4;
+}
+.nav-foot { flex: none; padding: 6px 12px; border-top: 1px solid var(--d-border-muted); }
+
+/* =====================================================================
+   5. Center content, right pane, notices, disclosures, kv
+   ===================================================================== */
+.cv { padding: 14px var(--pad) 40px; min-width: 0; }
+.sub {
+  color: var(--d-fg-muted); font-size: var(--t-sm);
+  display: flex; flex-wrap: wrap; gap: 2px 6px; align-items: center; min-width: 0;
+}
+.sub .sep-dot { color: var(--d-fg-muted); user-select: none; }
+.sp { flex: 1 1 0; min-width: 0; }
+
+.note {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px;
+  align-items: start; padding: 9px 12px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-sunken); color: var(--d-fg-default);
+  font-size: var(--t-sm); max-width: 78ch; min-width: 0; overflow-wrap: anywhere;
+}
+.note .ic { margin-top: 2px; flex: none; }
+.note-body { display: grid; gap: 3px; min-width: 0; }
+.note-title { font-weight: 600; color: var(--d-fg-default); }
+.note.info { background: var(--d-info-subtle); border-color: var(--d-info-fg); }
+.note.info .ic { color: var(--d-info-fg); }
+.note.ok { background: var(--d-success-subtle); border-color: var(--d-success-fg); }
+.note.ok .ic { color: var(--d-success-fg); }
+.note.warn { background: var(--d-attention-subtle); border-color: var(--d-attention-fg); }
+.note.warn .ic { color: var(--d-attention-fg); }
+.note.err { background: var(--d-danger-subtle); border-color: var(--d-danger-fg); }
+.note.err .ic { color: var(--d-danger-fg); }
+
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+.kv {
+  display: grid; grid-template-columns: minmax(92px, max-content) minmax(0, 1fr);
+  gap: 5px 14px; font-size: var(--t-sm); min-width: 0;
+}
+.kv dt { color: var(--d-fg-muted); overflow-wrap: anywhere; }
+.kv dd { min-width: 0; overflow-wrap: anywhere; }
+@container center (max-width: 460px) {
+  .kv { grid-template-columns: minmax(0, 1fr); gap: 1px; }
+  .kv dd { margin-bottom: 6px; }
+}
+.ctl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 10px; min-width: 0; }
+
+details.disc { min-width: 0; }
+details.disc > summary {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 28px; min-width: 24px; cursor: pointer;
+  color: var(--d-fg-default); font-size: var(--t-sm); font-weight: 600;
+  list-style: none; max-width: 100%; overflow-wrap: anywhere;
+  border-radius: var(--d-r-ctl); padding: 2px 4px; margin: 0 -4px;
+}
+details.disc > summary:hover { background: var(--d-bg-hover); }
+details.disc > summary::-webkit-details-marker { display: none; }
+details.disc > summary .ic { transition: transform 120ms; color: var(--d-fg-muted); width: 14px; height: 14px; }
+details.disc[open] > summary .ic.chev { transform: rotate(90deg); }
+details.disc > .dbody { margin: 8px 0 0 0; min-width: 0; }
+
+.empty { padding: 18px 0; color: var(--d-fg-muted); overflow-wrap: anywhere; }
+mark {
+  background: var(--d-accent-subtle); color: var(--d-fg-default);
+  text-decoration: underline 2px var(--d-accent-fg); text-underline-offset: 3px;
+}
+
+.rhead {
+  flex: none; display: flex; align-items: center; gap: 6px;
+  min-height: var(--hdr); padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--d-border-muted);
+}
+.rhead h2 { flex: 1; min-width: 0; font-size: var(--t-md); font-weight: 600; overflow-wrap: anywhere; }
+.rbody { padding: 12px 14px 30px; display: grid; gap: 18px; align-content: start; min-width: 0; }
+.rsec { min-width: 0; display: grid; gap: 6px; }
+.rsec h3 { font-size: var(--t-sm); font-weight: 600; }
+.rsec .kv { grid-template-columns: minmax(0, 1fr); gap: 1px; }
+.rsec .kv dt { font-size: var(--t-xs); }
+.rsec .kv dd { margin-bottom: 6px; }
+
+/* =====================================================================
+   6. Inbox list + Feature 114 title & body hierarchy + response surfaces
+   ===================================================================== */
+.tabs {
+  display: flex; flex-wrap: wrap; gap: 2px;
+  border-bottom: 1px solid var(--d-border-default); margin-bottom: 10px; min-width: 0;
+}
+.tabs [role="tab"] {
+  min-height: var(--ctl); min-width: 24px; padding: 4px 12px;
+  border: 0; border-bottom: 2px solid transparent; background: transparent;
+  color: var(--d-fg-muted); font-size: var(--t-sm);
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+}
+.tabs [role="tab"][aria-selected="true"] {
+  color: var(--d-fg-default); font-weight: 600; border-bottom-color: var(--d-fg-default);
+}
+.tabs [role="tab"]:hover { background: var(--d-bg-hover); color: var(--d-fg-default); }
+.app .tabs [role="tab"]:focus-visible { outline-offset: -2px; }
+
+.mail-list { border-top: 1px solid var(--d-border-muted); min-width: 0; }
+.mail-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px;
+  border-bottom: 1px solid var(--d-border-muted); background: var(--d-bg-surface); min-width: 0;
+}
+.mail-row.is-read { background: var(--d-bg-sunken); }
+.mail-row.is-hist { grid-template-columns: minmax(0, 1fr); }
+.mail-open {
+  display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 0 8px;
+  align-items: start; width: 100%; min-width: 0; padding: 10px 8px;
+  border: 0; background: transparent; color: var(--d-fg-default); text-align: left;
+}
+.app[data-density="compact"] .mail-open { padding: 7px 6px; }
+.mail-open:hover { background: var(--d-bg-hover); }
+.app .mail-open:focus-visible { outline-offset: -2px; }
+.mail-dotcol { display: flex; align-items: center; justify-content: center; height: 20px; }
+.mail-dot { display: block; width: 8px; height: 8px; border-radius: 50%; background: var(--d-accent-emphasis); }
+.mail-body { display: grid; gap: 3px; min-width: 0; }
+.mail-l1 {
+  display: grid; grid-template-columns: minmax(72px, 114px) minmax(0, 1fr) auto;
+  gap: 2px 10px; align-items: baseline; font-size: var(--t-md);
+}
+.mail-from { min-width: 0; overflow-wrap: anywhere; }
+.mail-subj { min-width: 0; overflow-wrap: anywhere; }
+.mail-time { font-size: var(--t-xs); white-space: nowrap; }
+.mail-hist-r { display: inline-flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 2px 8px; }
+.mail-out { font-size: var(--t-xs); color: var(--d-fg-default); font-weight: 600; }
+.mail-row.is-unread .mail-from { font-weight: 700; color: var(--d-fg-default); }
+.mail-row.is-unread .mail-subj { font-weight: 600; color: var(--d-fg-default); }
+.mail-row.is-unread .mail-time { font-weight: 600; color: var(--d-fg-default); }
+.mail-row.is-read .mail-time { color: var(--d-fg-muted); }
+.mail-l2 {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px;
+  font-size: var(--t-xs); color: var(--d-fg-muted); min-width: 0;
+}
+.mail-cls { display: inline-flex; align-items: center; gap: 4px; color: var(--d-fg-muted); }
+.mail-cls .ic { width: 14px; height: 14px; }
+.mail-scope { color: var(--d-fg-muted); overflow-wrap: anywhere; }
+.mail-blk {
+  display: inline-flex; align-items: center; padding: 0 6px;
+  border: 1px solid var(--d-attention-fg); border-radius: var(--d-pill-r);
+  font-size: var(--t-xs); font-weight: 600; line-height: 1.35;
+}
+.mail-draft {
+  display: inline-flex; align-items: center; padding: 0 6px;
+  border: 1px dashed var(--d-border-control); border-radius: var(--d-r-sm);
+  color: var(--d-fg-default); font-size: var(--t-xs);
+}
+.mail-match {
+  font-size: var(--t-xs); color: var(--d-fg-muted);
+  overflow-wrap: anywhere; line-height: 1.4;
+}
+.app .mail-toggle { margin-right: 6px; color: var(--d-fg-muted); }
+.app .mail-toggle:hover, .app .mail-toggle:focus-visible { color: var(--d-fg-default); }
+@container center (max-width: 560px) {
+  .mail-l1 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+  .mail-time, .mail-hist-r { margin-left: auto; }
+  .mail-subj { flex: 1 0 100%; order: 3; }
+}
+
+/* Open request detail — Feature 114 title + dedicated body hierarchy */
+.req-util {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
+  padding-bottom: 10px; border-bottom: 1px solid var(--d-border-muted); min-width: 0;
+}
+.req-pager { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.decide { display: grid; gap: 14px; max-width: 780px; min-width: 0; }
+.app[data-density="compact"] .decide { gap: 10px; }
+.req-head { display: grid; gap: 6px; min-width: 0; }
+.dude-title.dude-request-title {
+  font-size: 16px; font-weight: 400; line-height: 22px;
+  color: var(--d-fg-default); overflow-wrap: anywhere;
+}
+.dude-request-body {
+  margin: 0; max-width: 72ch; min-width: 0;
+  padding-bottom: 12px; border-bottom: 1px solid var(--d-border-muted);
+  font-size: var(--t-md); line-height: 1.55; color: var(--d-fg-default);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.app[data-density="compact"] .dude-request-body { padding-bottom: 9px; line-height: 1.45; }
+.req-why {
+  padding: 2px 0; min-width: 0;
+}
+.req-why > summary {
+  font-weight: 500; color: var(--d-fg-muted); font-size: var(--t-xs);
+}
+.req-why > summary:hover { color: var(--d-fg-default); }
+.req-why-body {
+  padding: 8px 10px; border-left: 2px solid var(--d-border-control);
+  background: var(--d-bg-sunken); min-width: 0;
+}
+.req-scope-slab {
+  display: grid; gap: 3px; padding: 8px 10px;
+  border: 1px solid var(--d-border-muted); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-sunken); font-size: var(--t-xs); color: var(--d-fg-muted);
+  min-width: 0; overflow-wrap: anywhere;
+}
+.req-scope-slab .mono { white-space: pre-wrap; }
+.req-scope-slab strong { color: var(--d-fg-default); font-size: var(--t-sm); }
+
+/* Single flat 1px hairline approval & A2UI surface (.sinput — zero card-in-card nesting) */
+.sinput {
+  display: grid; gap: 14px; min-width: 0;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-menu);
+  background: var(--d-bg-surface);
+}
+.app[data-density="compact"] .sinput { gap: 10px; padding: 11px 12px 12px; }
+.sinput-h {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 6px 10px; padding-bottom: 10px; border-bottom: 1px solid var(--d-border-muted); min-width: 0;
+}
+.sinput-h h2, .sinput-h h3 {
+  font-size: var(--t-md); font-weight: 600; color: var(--d-fg-default); overflow-wrap: anywhere;
+}
+.sinput .opts { margin: 0 -8px; }
+
+.perm-block { display: grid; gap: 5px; min-width: 0; }
+.perm-block-label {
+  font-size: var(--t-xs); font-weight: 600; color: var(--d-fg-muted);
+  letter-spacing: 0.01em; overflow-wrap: anywhere;
+}
+.perm-prose {
+  font-size: var(--t-md); color: var(--d-fg-default);
+  max-width: 72ch; line-height: 1.5; overflow-wrap: anywhere;
+}
+.perm-targets {
+  list-style: decimal; margin: 0; padding-inline-start: 20px;
+  display: grid; gap: 5px; min-width: 0;
+}
+.perm-targets li {
+  font-family: var(--d-font-mono); font-size: var(--t-sm); color: var(--d-fg-default);
+  line-height: 1.45; overflow-wrap: anywhere;
+}
+.perm-targets.plan-seq li { font-family: var(--d-font-ui); font-size: var(--t-md); }
+.perm-details { padding-top: 10px; border-top: 1px solid var(--d-border-muted); min-width: 0; }
+.perm-details > summary {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  min-height: 28px; min-width: 24px;
+}
+.perm-tech-body { display: grid; gap: 12px; min-width: 0; padding-top: 10px; }
+.perm-op {
+  display: inline-block; padding: 1px 7px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-sm);
+  background: var(--d-bg-sunken); color: var(--d-fg-default);
+  font-family: var(--d-font-mono); font-size: var(--t-xs); line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.perm-tech-targets {
+  list-style: decimal; margin: 0; padding-inline-start: 20px;
+  display: grid; gap: 8px; min-width: 0;
+}
+.perm-tech-targets li { min-width: 0; padding-top: 6px; border-top: 1px solid var(--d-border-muted); }
+.perm-tech-targets li:first-child { padding-top: 0; border-top: 0; }
+.perm-hash {
+  display: block; margin-top: 2px;
+  font-family: var(--d-font-mono); font-size: var(--t-xs);
+  color: var(--d-fg-muted); line-height: 1.45; overflow-wrap: anywhere;
+}
+.perm-path {
+  display: block; font-family: var(--d-font-mono); font-size: var(--t-xs);
+  color: var(--d-fg-default); font-weight: 600; line-height: 1.45; overflow-wrap: anywhere;
+}
+.perm-consent-wrap { display: grid; gap: 6px; min-width: 0; }
+.perm-safeguard {
+  display: flex; align-items: flex-start; gap: 8px;
+  font-size: var(--t-sm); color: var(--d-fg-muted); max-width: 74ch; min-width: 0;
+}
+.perm-safeguard-ic {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 20px; flex: none; color: var(--d-fg-muted);
+}
+.perm-safeguard-ic .ic { width: 15px; height: 15px; }
+.perm-safeguard-text { min-width: 0; overflow-wrap: anywhere; }
+.perm-panel {
+  display: grid; gap: 10px; min-width: 0;
+  padding: 12px 14px; border: 1px solid var(--d-border-control);
+  border-radius: var(--d-r-menu); background: var(--d-bg-sunken);
+}
+.perm-panel-h { font-size: var(--t-sm); font-weight: 600; color: var(--d-fg-default); }
+.sinote > .dbody { display: grid; gap: 5px; margin-left: 0; }
+.sinote textarea.input { min-height: 68px; }
+
+/* =====================================================================
+   7. Review header parity surface (matches review.jsx .dude-review-bar)
+   ===================================================================== */
+.review-ws {
+  flex: 1; display: flex; flex-direction: column;
+  min-width: 0; min-height: 0; position: relative;
+  background: var(--d-bg-canvas);
+}
+.dude-review-bar {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center;
+  gap: 6px 8px; min-width: 0; padding: 6px 12px;
+  background: var(--d-bg-surface); border-bottom: 1px solid var(--d-border-default);
+}
+.dude-review-identity {
+  flex: 1 1 180px; min-width: 0; display: grid; gap: 1px;
+}
+.dude-review-eyebrow {
+  font-size: var(--t-xs); color: var(--d-fg-muted); overflow-wrap: anywhere;
+}
+.dude-review-prompt {
+  margin: 0; min-width: 0; overflow-wrap: anywhere;
+  font-size: var(--t-md); line-height: 1.4; font-weight: 600;
+  color: var(--d-fg-default);
+}
+.review-bar-end {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  margin-left: auto; flex: none; max-width: 100%;
+}
+.review-source-pop {
+  position: absolute; top: 4px; right: 12px; z-index: 45;
+  width: min(440px, calc(100% - 24px)); max-height: calc(100% - 16px);
+  overflow-y: auto; padding: 12px 14px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-menu);
+  background: var(--d-bg-raised); color: var(--d-fg-default);
+  display: grid; gap: 10px; min-width: 0;
+}
+.review-source-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding-bottom: 6px; border-bottom: 1px solid var(--d-border-muted);
+}
+.review-source-sec { display: grid; gap: 4px; min-width: 0; }
+.review-source-sec h3 { font-size: var(--t-xs); font-weight: 600; color: var(--d-fg-muted); }
+.review-source-sec .mono {
+  font-size: var(--t-xs); line-height: 1.45; white-space: pre-wrap;
+  overflow-wrap: anywhere; min-width: 0;
+}
+.review-source-body {
+  font-size: var(--t-sm); line-height: 1.5; color: var(--d-fg-default);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.review-stage {
+  position: relative; flex: 1; min-height: 0; min-width: 0;
+  overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px;
+}
+.review-frame {
+  flex: 1; min-height: 220px; border: 1px solid var(--d-border-default);
+  border-radius: var(--d-r-ctl); background: var(--d-bg-surface);
+  padding: 16px; display: grid; gap: 12px; align-content: start; min-width: 0;
+}
+.review-frame-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px;
+  padding-bottom: 8px; border-bottom: 1px solid var(--d-border-muted);
+}
+
+/* =====================================================================
+   8. Narrow viewport & 200% zoom reflow (zero overflow down to 360px)
+   ===================================================================== */
+@container canvas (max-width: 380px) {
+  .topbar { padding: 5px 8px; gap: 4px; }
+  .inchip { padding: 0 7px; gap: 4px; }
+  .statusbar { padding: 3px 8px; gap: 2px 8px; }
+  .dude-review-bar { padding: 6px 8px; gap: 6px; }
+  .review-source-pop { right: 8px; left: 8px; width: auto; }
+  .review-stage { padding: 10px 8px; }
+  .review-frame { padding: 10px; }
+}
+@container canvas (max-width: 300px) {
+  .statusbar .sb-read { display: none; }
+}
+@container center (max-width: 400px) {
+  .cv { padding: 8px 10px 28px; }
+  .decide { gap: 10px; }
+  .req-head { gap: 4px; }
+  .sinput { padding: 10px 11px 11px; gap: 9px; }
+  .sinput .opts { margin: 0; }
+  .perm-panel { padding: 10px 11px; }
+  .btn, .tabs [role="tab"] { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+  .tabs [role="tab"] { padding: 4px 8px; }
+  .mail-open { padding: 8px 4px; gap: 0 6px; }
+  .req-util { gap: 4px; padding-bottom: 8px; }
+}
+
+/* =====================================================================
+   9. Forced colors (Windows / macOS High Contrast) & reduced motion
+   ===================================================================== */
+@media (forced-colors: active) {
+  .app :focus-visible { outline: 2px solid Highlight; }
+  .btn, .inchip, .input, .opt, .note, .pill, .mail-blk, .mail-draft,
+  .nav-row .nc.unread, .sinput, .sinput-h, .perm-panel, .perm-op, .perm-check-ctl,
+  .perm-radio-ctl, .perm-details, .perm-details > summary, .review-source-pop,
+  .review-frame, .req-scope-slab, .mk-dev > summary, .mk-dev-body {
+    border-color: CanvasText;
+  }
+  .btn.primary:not(:disabled):not([aria-disabled="true"]) {
+    forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight;
+  }
+  .btn:disabled, .btn[aria-disabled="true"] {
+    forced-color-adjust: none; background: Canvas; color: GrayText; border-color: GrayText;
+  }
+  .btn[aria-expanded="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .perm-check-native:checked + .perm-check-ctl {
+    forced-color-adjust: none; background: Highlight; border-color: Highlight; color: HighlightText;
+  }
+  .perm-radio-native:checked + .perm-radio-ctl {
+    forced-color-adjust: none; border-color: Highlight; background: Canvas;
+  }
+  .perm-radio-native:checked + .perm-radio-ctl .perm-radio-dot {
+    forced-color-adjust: none; background: Highlight;
+  }
+  .opt:has(input:checked),
+  .nav-row[aria-current="page"],
+  .tabs [role="tab"][aria-selected="true"] {
+    outline: 2px solid Highlight; outline-offset: -2px;
+  }
+  .sep { forced-color-adjust: none; background: CanvasText; }
+  .mail-dot { forced-color-adjust: none; background: Highlight; }
+  .dot { forced-color-adjust: none; background: CanvasText; }
+  .pane.drawer { border: 1px solid CanvasText; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+<defs>
+  <symbol id="i-panel-left" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 2.75v10.5"/></symbol>
+  <symbol id="i-panel-right" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M10 2.75v10.5"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 16 16"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></symbol>
+  <symbol id="i-close" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></symbol>
+  <symbol id="i-chev-down" viewBox="0 0 16 16"><path d="M3.5 6 8 10.5 12.5 6"/></symbol>
+  <symbol id="i-chev-right" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></symbol>
+  <symbol id="i-chev-left" viewBox="0 0 16 16"><path d="M10 3.5 5.5 8 10 12.5"/></symbol>
+  <symbol id="i-back" viewBox="0 0 16 16"><path d="M13 8H3.5M7.5 4l-4 4 4 4"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="M10.25 10.25 13.5 13.5"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2.25 9.25 4 3.25h8l1.75 6v3.5a1 1 0 0 1-1 1h-9.5a1 1 0 0 1-1-1z"/><path d="M2.25 9.25H5.5l.75 1.5h3.5l.75-1.5h3.25"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 16 16"><rect x="2" y="3.5" width="12" height="9" rx="1.25"/><path d="M2.5 4.25 8 8.5l5.5-4.25"/></symbol>
+  <symbol id="i-mail-open" viewBox="0 0 16 16"><path d="M2 6.25 8 2.5l6 3.75v6a1.25 1.25 0 0 1-1.25 1.25h-9.5A1.25 1.25 0 0 1 2 12.25z"/><path d="M2.5 6.5 8 10l5.5-3.5"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 16 16"><circle cx="4.5" cy="3.75" r="1.5"/><circle cx="4.5" cy="12.25" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.25v5.5M4.5 8.75c0-1.75 1.5-2.75 3.5-2.75h2"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></symbol>
+  <symbol id="i-msg" viewBox="0 0 16 16"><path d="M2.5 3.25h11v7.5h-6l-3 2.5v-2.5h-2z"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 16 16"><path d="M1.75 8s2.4-4 6.25-4 6.25 4 6.25 4-2.4 4-6.25 4-6.25-4-6.25-4z"/><circle cx="8" cy="8" r="1.75"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 2.25 14.25 13H1.75z"/><path d="M8 6.5v3"/><circle class="f" cx="8" cy="11.1" r=".75"/></symbol>
+  <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M8 7.25v3.5"/><circle class="f" cx="8" cy="5.25" r=".8"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M8 4.75V8l2.25 1.5"/></symbol>
+  <symbol id="i-history" viewBox="0 0 16 16"><path d="M2.75 8a5.25 5.25 0 1 0 1.55-3.7M2.5 2.5v2.75h2.75"/><path d="M8 5.25V8l2 1.25"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 16 16"><path d="M8 1.75 13 3.75v4c0 3-2.2 5.2-5 6.5-2.8-1.3-5-3.5-5-6.5v-4z"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 16 16"><path d="M4 2.25h5.5L13 5.75v8H4z"/><path d="M9.5 2.25v3.5H13M6 8.5h4.5M6 11h3"/></symbol>
+</defs>
+</svg>
+
+<div id="strip-root"></div>
+<div class="stage" id="stage"><div class="app" id="app"></div></div>
+<div id="live" class="vh" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+
+/* =====================================================================
+   1. Utilities & Shared Deterministic Display Helper (resolveRequestDisplay)
+   ===================================================================== */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ic = (id, cls = '') => `<svg class="ic${cls ? ` ${cls}` : ''}" aria-hidden="true" focusable="false"><use href="#i-${id}"></use></svg>`;
+const announce = (msg) => { const l = $('#live'); if (!l) return; l.textContent = ''; setTimeout(() => { l.textContent = msg; }, 20); };
+
+const TITLE_CAP = 60;
+
+/**
+ * Exact shared deterministic display helper from plan.md:
+ * - Explicit title (<= 60 code points): returns { title, body, fallback: false }
+ *   with body = null when trimmed prompt equals title (zero redundant duplication).
+ * - Legacy prompt-only (title omitted): derives a <= 60 code-point label from
+ *   the first non-empty line (preferring a word boundary when >= half budget
+ *   remains) and preserves the complete untruncated prompt in body.
+ */
+function resolveRequestDisplay(request, maxChars = TITLE_CAP) {
+  const rawPrompt = typeof request.prompt === 'string' ? request.prompt : '';
+  const trimmedPrompt = rawPrompt.trim();
+  if (typeof request.title === 'string' && request.title.trim().length > 0) {
+    const title = request.title.trim();
+    const body = trimmedPrompt && trimmedPrompt !== title ? rawPrompt : null;
+    return { title, body, fallback: false };
+  }
+  const firstLine = (rawPrompt.split(/\r?\n/).find((line) => line.trim().length > 0) || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const points = [...firstLine];
+  if (points.length <= maxChars) {
+    return {
+      title: firstLine,
+      body: trimmedPrompt === firstLine ? null : rawPrompt,
+      fallback: true,
+    };
+  }
+  const budget = Math.max(1, maxChars - 1);
+  let clipped = points.slice(0, budget).join('');
+  const lastSpace = clipped.lastIndexOf(' ');
+  if (lastSpace >= Math.floor(budget / 2)) {
+    clipped = clipped.slice(0, lastSpace);
+  }
+  clipped = `${clipped.trimEnd()}…`;
+  return { title: clipped, body: rawPrompt, fallback: true };
+}
+
+const hl = (text, q) => {
+  const s = String(text ?? '');
+  if (!q) return esc(s);
+  const i = s.toLowerCase().indexOf(q.toLowerCase());
+  if (i < 0) return esc(s);
+  return `${esc(s.slice(0, i))}<mark>${esc(s.slice(i, i + q.length))}</mark>${esc(s.slice(i + q.length))}`;
+};
+
+function bodyMatchSnippet(prompt, q) {
+  if (!q || !prompt) return null;
+  const flat = String(prompt).replace(/\s+/g, ' ').trim();
+  const idx = flat.toLowerCase().indexOf(q.toLowerCase());
+  if (idx < 0) return null;
+  const start = Math.max(0, idx - 32);
+  const end = Math.min(flat.length, idx + q.length + 52);
+  const prefix = start > 0 ? '…' : '';
+  const suffix = end < flat.length ? '…' : '';
+  return `${prefix}${hl(flat.slice(start, end), q)}${suffix}`;
+}
+
+const CLASSES = {
+  fact: 'Clarification',
+  scope_choice: 'Scope choice',
+  permission: 'Permission',
+  preview: 'Design review',
+};
+const CLASS_IC = {
+  fact: 'msg',
+  scope_choice: 'branch',
+  permission: 'lock',
+  preview: 'eye',
+};
+const OUTCOME = {
+  pending: 'Current request',
+  accepted: 'Accepted',
+  applied: 'Applied',
+  permission_ack: 'Permission acknowledged',
+  declined: 'Declined',
+};
+
+/* =====================================================================
+   2. Exact Baked Themes + Shipped WCAG 2.2 AA Contrast Enforcement
+   ===================================================================== */
+const THEMES = {
+  clearline: {
+    id: 'clearline', name: 'Clearline',
+    fonts: {
+      ui: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+      mono: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace',
+    },
+    shape: { radiusSm: '2px', radiusMd: '4px', radiusLg: '8px', radiusXl: '8px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#F3F2F1', 'bg.nav': '#F3F2F1', 'bg.surface': '#FFFFFF', 'bg.raised': '#FFFFFF', 'bg.sunken': '#F3F2F1',
+        'bg.hover': 'rgba(32, 31, 30, 0.06)', 'bg.selected': '#EDEBE9',
+        'fg.default': '#201F1E', 'fg.muted': '#605E5C', 'fg.subtle': '#605E5C', 'fg.onAccent': '#FFFFFF', 'fg.link': '#0065B3',
+        'border.default': '#E1DFDD', 'border.muted': '#EDEBE9', 'border.control': '#767676',
+        'accent.fg': '#0065B3', 'accent.emphasis': '#0067B8', 'accent.subtle': '#DEECF9', 'focus.ring': '#005A9E',
+        'success.fg': '#107C10', 'success.subtle': '#DFF6DD', 'attention.fg': '#7A5800', 'attention.subtle': '#FFF4CE',
+        'danger.fg': '#A4262C', 'danger.subtle': '#FDE7E9', 'info.fg': '#0067B8', 'info.subtle': '#DEECF9',
+        scrim: 'rgba(32, 31, 30, 0.4)',
+      },
+      dark: {
+        'bg.canvas': '#1B1A19', 'bg.nav': '#1B1A19', 'bg.surface': '#2B2A29', 'bg.raised': '#323130', 'bg.sunken': '#1B1A19',
+        'bg.hover': 'rgba(255, 255, 255, 0.07)', 'bg.selected': '#3B3A39',
+        'fg.default': '#FFFFFF', 'fg.muted': '#C8C6C4', 'fg.subtle': '#C8C6C4', 'fg.onAccent': '#000000', 'fg.link': '#75B6E7',
+        'border.default': '#737373', 'border.muted': '#484644', 'border.control': '#A19F9D',
+        'accent.fg': '#75B6E7', 'accent.emphasis': '#297FC3', 'accent.subtle': '#20384D', 'focus.ring': '#75B6E7',
+        'success.fg': '#83BC08', 'success.subtle': '#054B16', 'attention.fg': '#FFB900', 'attention.subtle': '#45391A',
+        'danger.fg': '#F4734E', 'danger.subtle': '#4A2724', 'info.fg': '#75B6E7', 'info.subtle': '#20384D',
+        scrim: 'rgba(0, 0, 0, 0.55)',
+      },
+    },
+  },
+  dude: {
+    id: 'dude', name: 'Dude',
+    fonts: {
+      ui: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+      mono: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace',
+    },
+    shape: { radiusSm: '6px', radiusMd: '6px', radiusLg: '8px', radiusXl: '14px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#E7EDEB', 'bg.nav': '#EEF3F1', 'bg.surface': '#F9FBFA', 'bg.raised': '#FFFFFF', 'bg.sunken': '#EBF0EE',
+        'bg.hover': 'rgba(14, 64, 58, 0.06)', 'bg.selected': '#DAEDE9',
+        'fg.default': '#13211E', 'fg.muted': '#44544F', 'fg.subtle': '#52625D', 'fg.onAccent': '#FFFFFF', 'fg.link': '#0A6660',
+        'border.default': '#D3DDDA', 'border.muted': '#E1E8E5', 'border.control': '#71847F',
+        'accent.fg': '#0A6660', 'accent.emphasis': '#0E7A72', 'accent.subtle': '#D2EBE6', 'focus.ring': '#0A5C56',
+        'success.fg': '#1D6F33', 'success.subtle': '#DCF0E1', 'attention.fg': '#984307', 'attention.subtle': '#FBE9D6',
+        'danger.fg': '#B3261E', 'danger.subtle': '#FBE3DF', 'info.fg': '#1E5EAD', 'info.subtle': '#DFE9F8',
+        scrim: 'rgba(10, 22, 20, 0.28)',
+      },
+      dark: {
+        'bg.canvas': '#161D1C', 'bg.nav': '#222B2A', 'bg.surface': '#1C2423', 'bg.raised': '#27302F', 'bg.sunken': '#182020',
+        'bg.hover': 'rgba(190, 255, 240, 0.06)', 'bg.selected': '#213D39',
+        'fg.default': '#E2EDEA', 'fg.muted': '#A0B2AD', 'fg.subtle': '#94A7A1', 'fg.onAccent': '#0B1F1C', 'fg.link': '#7FC6BC',
+        'border.default': '#34433F', 'border.muted': '#2B3633', 'border.control': '#7B918B',
+        'accent.fg': '#7FC6BC', 'accent.emphasis': '#5BA89E', 'accent.subtle': '#1F3A36', 'focus.ring': '#9DD5CC',
+        'success.fg': '#71CF86', 'success.subtle': '#12301B', 'attention.fg': '#EEA56C', 'attention.subtle': '#3A2A1C',
+        'danger.fg': '#F09189', 'danger.subtle': '#3D2321', 'info.fg': '#8DB5E8', 'info.subtle': '#1C2B3D',
+        scrim: 'rgba(6, 12, 11, 0.50)',
+      },
+    },
+  },
+  strata: {
+    id: 'strata', name: 'Strata',
+    fonts: {
+      ui: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+      mono: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace',
+    },
+    shape: { radiusSm: '2px', radiusMd: '4px', radiusLg: '4px', radiusXl: '8px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#FFFFFF', 'bg.nav': '#F4F6F8', 'bg.surface': '#FFFFFF', 'bg.raised': '#FFFFFF', 'bg.sunken': '#EDEFF3',
+        'bg.hover': '#F4F6F8', 'bg.selected': '#E7EEFF',
+        'fg.default': '#14161A', 'fg.muted': '#565C66', 'fg.subtle': '#565C66', 'fg.onAccent': '#FFFFFF', 'fg.link': '#1348E8',
+        'border.default': '#828994', 'border.muted': '#E3E6EA', 'border.control': '#828994',
+        'accent.fg': '#1348E8', 'accent.emphasis': '#1348E8', 'accent.subtle': '#E7EEFF', 'focus.ring': '#7A2FE0',
+        'success.fg': '#00603A', 'success.subtle': '#DFF6EA', 'attention.fg': '#6B4A00', 'attention.subtle': '#FFF3D6',
+        'danger.fg': '#A32410', 'danger.subtle': '#FFE8E3', 'info.fg': '#005C63', 'info.subtle': '#DEF4F7',
+        scrim: 'rgba(20, 22, 26, 0.45)',
+      },
+      dark: {
+        'bg.canvas': '#101215', 'bg.nav': '#1E2228', 'bg.surface': '#181B20', 'bg.raised': '#181B20', 'bg.sunken': '#141719',
+        'bg.hover': '#1E2228', 'bg.selected': '#141F3D',
+        'fg.default': '#EDEFF3', 'fg.muted': '#A2A9B4', 'fg.subtle': '#A2A9B4', 'fg.onAccent': '#101215', 'fg.link': '#6A9BFF',
+        'border.default': '#828994', 'border.muted': '#2A2F36', 'border.control': '#828994',
+        'accent.fg': '#6A9BFF', 'accent.emphasis': '#6A9BFF', 'accent.subtle': '#141F3D', 'focus.ring': '#B98CFF',
+        'success.fg': '#7DE0B0', 'success.subtle': '#0C2E20', 'attention.fg': '#FFD97A', 'attention.subtle': '#33260A',
+        'danger.fg': '#FFAE99', 'danger.subtle': '#361510', 'info.fg': '#7FDDE6', 'info.subtle': '#0A2A2E',
+        scrim: 'rgba(0, 0, 0, 0.6)',
+      },
+    },
+  },
+  'github-app': {
+    id: 'github-app', name: 'GitHub app',
+    fonts: {
+      ui: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif',
+      mono: '"Monaspace Neon", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+    },
+    shape: { radiusSm: '6px', radiusMd: '6px', radiusLg: '8px', radiusXl: '14px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#FBFAFF', 'bg.nav': '#F3F2F9', 'bg.surface': '#FBFAFF', 'bg.raised': '#FBFAFF', 'bg.sunken': '#F3F2F9',
+        'bg.hover': '#EFEEF6', 'bg.selected': '#E3E2ED',
+        'fg.default': '#37306B', 'fg.muted': '#665A94', 'fg.subtle': '#665A94', 'fg.onAccent': '#FFFFFF', 'fg.link': '#4A2FA1',
+        'border.default': '#DAD6E6', 'border.muted': '#DAD6E6', 'border.control': '#665A94',
+        'accent.fg': '#4A2FA1', 'accent.emphasis': '#4A2FA1', 'accent.subtle': '#E0DCF1', 'focus.ring': '#4A2FA1',
+        'success.fg': '#0E700E', 'success.subtle': '#D7E5DB', 'attention.fg': '#726600', 'attention.subtle': '#E6E4D9',
+        'danger.fg': '#BA2F32', 'danger.subtle': '#F1DCE0', 'info.fg': '#4A2FA1', 'info.subtle': '#E0DCF1',
+        scrim: 'rgba(0, 0, 0, 0.4)',
+      },
+      dark: {
+        'bg.canvas': '#2D2B55', 'bg.nav': '#35335C', 'bg.surface': '#2D2B55', 'bg.raised': '#2D2B55', 'bg.sunken': '#35335C',
+        'bg.hover': '#3A385F', 'bg.selected': '#464469',
+        'fg.default': '#FFFFFF', 'fg.muted': '#BDB8D2', 'fg.subtle': '#BDB8D2', 'fg.onAccent': '#2D2B55', 'fg.link': '#B8AFEC',
+        'border.default': '#4E4B70', 'border.muted': '#4E4B70', 'border.control': '#BDB8D2',
+        'accent.fg': '#B8AFEC', 'accent.emphasis': '#A397E6', 'accent.subtle': '#3F3B6B', 'focus.ring': '#A397E6',
+        'success.fg': '#84C684', 'success.subtle': '#3A425C', 'attention.fg': '#C8CC00', 'attention.subtle': '#444348',
+        'danger.fg': '#EBA4A6', 'danger.subtle': '#4A3D61', 'info.fg': '#B8AFEC', 'info.subtle': '#423F6C',
+        scrim: 'rgba(0, 0, 0, 0.55)',
+      },
+    },
+  },
+  'github-app-deficient': {
+    id: 'github-app-deficient', name: 'GitHub app (deficient fallback)',
+    fonts: {
+      ui: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif',
+      mono: '"Monaspace Neon", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+    },
+    shape: { radiusSm: '6px', radiusMd: '6px', radiusLg: '8px', radiusXl: '14px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#ECEAF6', 'bg.nav': '#E4E2F1', 'bg.surface': '#ECEAF6', 'bg.raised': '#ECEAF6', 'bg.sunken': '#E4E2F1',
+        'bg.hover': '#DFDCEF', 'bg.selected': '#D4D0E8',
+        'fg.default': '#8E8AA8', 'fg.muted': '#9A96B4', 'fg.subtle': '#9A96B4', 'fg.onAccent': '#FFFFFF', 'fg.link': '#827AC2',
+        'border.default': '#CBC7DE', 'border.muted': '#D6D2E6', 'border.control': '#9A96B4',
+        'accent.fg': '#827AC2', 'accent.emphasis': '#827AC2', 'accent.subtle': '#DFDCF2', 'focus.ring': '#827AC2',
+        'success.fg': '#107C10', 'success.subtle': '#DFF6DD', 'attention.fg': '#7A5800', 'attention.subtle': '#FFF4CE',
+        'danger.fg': '#A4262C', 'danger.subtle': '#FDE7E9', 'info.fg': '#0067B8', 'info.subtle': '#DEECF9',
+        scrim: 'rgba(0, 0, 0, 0.4)',
+      },
+      dark: {
+        'bg.canvas': '#393760', 'bg.nav': '#34325A', 'bg.surface': '#34325A', 'bg.raised': '#34325A', 'bg.sunken': '#38365F',
+        'bg.hover': '#3A3862', 'bg.selected': '#403E68',
+        'fg.default': '#8F8BAB', 'fg.muted': '#6F6B8F', 'fg.subtle': '#6F6B8F', 'fg.onAccent': '#FFFFFF', 'fg.link': '#5A52A8',
+        'border.default': '#45426A', 'border.muted': '#45426A', 'border.control': '#6F6B8F',
+        'accent.fg': '#5A52A8', 'accent.emphasis': '#5A52A8', 'accent.subtle': '#3E3B6B', 'focus.ring': '#5A52A8',
+        'success.fg': '#83BC08', 'success.subtle': '#054B16', 'attention.fg': '#FFB900', 'attention.subtle': '#45391A',
+        'danger.fg': '#F4734E', 'danger.subtle': '#4A2724', 'info.fg': '#75B6E7', 'info.subtle': '#20384D',
+        scrim: 'rgba(0, 0, 0, 0.55)',
+      },
+    },
+  },
+};
+
+const SIG = {
+  clearline: { pill: '999px', wMed: 600 },
+  dude: { pill: '999px', wMed: 500 },
+  strata: { pill: 'var(--d-r-sm)', wMed: 500 },
+  'github-app': { pill: '999px', wMed: 500 },
+  'github-app-deficient': { pill: '999px', wMed: 500 },
+};
+
+const BLACK = [0, 0, 0];
+const WHITE = [255, 255, 255];
+const chan = (v) => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+const lum = (c) => 0.2126 * chan(c[0]) + 0.7152 * chan(c[1]) + 0.0722 * chan(c[2]);
+const ratio = (a, b) => { const x = lum(a); const y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+const worst = (color, surfaces) => Math.min(...surfaces.map((s) => ratio(color, s)));
+const hex2rgb = (h) => { let m = h.replace('#', ''); if (m.length === 3) m = [...m].map((c) => c + c).join(''); return [0, 2, 4].map((i) => parseInt(m.slice(i, i + 2), 16)); };
+function parseColor(s) {
+  s = String(s).trim();
+  if (s.startsWith('#')) return [...hex2rgb(s), 1];
+  const p = s.slice(s.indexOf('(') + 1, s.indexOf(')')).split(/[ ,/]+/).filter(Boolean).map(Number);
+  return [p[0], p[1], p[2], p[3] ?? 1];
+}
+const overC = (top, under) => (top[3] >= 1 ? top.slice(0, 3) : top.slice(0, 3).map((v, i) => v * top[3] + under[i] * (1 - top[3])));
+const mixC = (a, b, t) => a.slice(0, 3).map((v, i) => v + (b[i] - v) * t);
+const roundC = (c) => c.slice(0, 3).map((v) => Math.round(Math.max(0, Math.min(255, v))));
+const toHex = (c) => `#${roundC(c).map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+
+function replacementFor(color, surfaces, min, toward = null) {
+  const need = min + 0.04;
+  if (worst(color, surfaces) >= need) return null;
+  const extreme = worst(WHITE, surfaces) >= worst(BLACK, surfaces) ? WHITE : BLACK;
+  const targets = toward && worst(toward, surfaces) >= need ? [toward, extreme] : [extreme];
+  for (const target of targets) {
+    for (let step = 1; step <= 100; step += 1) {
+      const cand = roundC(mixC(color, target, step / 100));
+      if (worst(cand, surfaces) >= need) return cand;
+    }
+  }
+  return extreme;
+}
+
+function themeVars(id, mode) {
+  const t = THEMES[id] || THEMES.clearline;
+  const tone = mode === 'dark' ? 'dark' : 'light';
+  const m = t.modes[tone];
+  const s = SIG[t.id] || SIG.clearline;
+  const surface = parseColor(m['bg.surface']).slice(0, 3);
+  const solid = (k) => overC(parseColor(m[k]), surface);
+  const hv = parseColor(m['bg.hover']);
+  const hoverSolid = roundC(overC(hv, surface));
+  const inkRaw = solid('fg.default');
+  const pressedSolid = roundC(hv[3] < 1
+    ? overC([hv[0], hv[1], hv[2], Math.min(1, hv[3] * 1.8)], surface)
+    : mixC(hoverSolid, inkRaw, 0.06));
+  const planes = ['bg.surface', 'bg.nav', 'bg.raised', 'bg.sunken', 'bg.selected', 'bg.canvas'].map(solid);
+  planes.push(hoverSolid, pressedSolid);
+  const statusSurfaces = ['success.subtle', 'attention.subtle', 'danger.subtle', 'info.subtle', 'accent.subtle'].map(solid);
+  const fit = (k, min, on = planes, toward = null) => {
+    const base = solid(k);
+    return toHex(replacementFor(base, on, min, toward) || base);
+  };
+  const fgDefaultHex = fit('fg.default', 4.5, [...planes, ...statusSurfaces]);
+  const fgDefaultRgb = parseColor(fgDefaultHex).slice(0, 3);
+  const emphBase = solid('accent.emphasis');
+  const emphFit = replacementFor(emphBase, [surface, solid('bg.nav'), solid('bg.sunken')], 3.0) || emphBase;
+  const emphHover = roundC(mixC(emphFit, fgDefaultRgb, 0.12));
+  const onAccentCandidates = [solid('fg.onAccent'), surface, fgDefaultRgb, WHITE, BLACK];
+  const onAccentRgb = onAccentCandidates.find((c) => worst(c, [emphFit, emphHover]) >= 4.54) || BLACK;
+
+  const v = {};
+  for (const [k, val] of Object.entries(m)) v[`--d-${k.replace(/\./g, '-')}`] = val;
+  v['--d-bg-hover-solid'] = toHex(hoverSolid);
+  v['--d-bg-pressed'] = toHex(pressedSolid);
+  v['--d-fg-default'] = fgDefaultHex;
+  v['--d-fg-muted'] = fit('fg.muted', 4.5, planes, fgDefaultRgb);
+  v['--d-fg-subtle'] = fit('fg.subtle', 4.5, planes, fgDefaultRgb);
+  v['--d-fg-link'] = fit('fg.link', 4.5, [...planes, solid('accent.subtle')]);
+  v['--d-border-control'] = fit('border.control', 3.0, planes, fgDefaultRgb);
+  v['--d-focus-ring'] = fit('focus.ring', 3.0, planes);
+  v['--d-accent-fg'] = fit('accent.fg', 4.5, [...planes, solid('accent.subtle')]);
+  v['--d-accent-emphasis'] = toHex(emphFit);
+  v['--d-accent-emphasis-hover'] = toHex(emphHover);
+  v['--d-fg-onAccent'] = toHex(onAccentRgb);
+  v['--d-success-fg'] = fit('success.fg', 4.5, [...planes, solid('success.subtle')]);
+  v['--d-attention-fg'] = fit('attention.fg', 4.5, [...planes, solid('attention.subtle')]);
+  v['--d-danger-fg'] = fit('danger.fg', 4.5, [...planes, solid('danger.subtle')]);
+  v['--d-info-fg'] = fit('info.fg', 4.5, [...planes, solid('info.subtle')]);
+  v['--d-r-sm'] = t.shape.radiusSm;
+  v['--d-r-ctl'] = t.shape.radiusMd;
+  v['--d-r-menu'] = t.shape.radiusLg;
+  v['--d-r-dlg'] = t.shape.radiusXl;
+  v['--d-bw'] = t.shape.borderWidth;
+  v['--d-font-ui'] = t.fonts.ui;
+  v['--d-font-mono'] = t.fonts.mono;
+  v['--d-pill-r'] = s.pill;
+  v['--d-w-med'] = String(s.wMed);
+  v['--d-divider'] = m['border.default'];
+  v['--fs'] = '14px';
+  return v;
+}
+
+/* =====================================================================
+   3. Grounded Request Fixtures (Every Field Mapped to needs-you.mjs)
+   ===================================================================== */
+const SCOPES = {
+  '114': {
+    id: '114',
+    label: '114 Canvas Inbox Request Titles',
+    kind: 'feature',
+    ideaPath: '.dude/ideas/114-canvas-inbox-request-titles.md',
+    specPath: '.dude/specs/114-canvas-inbox-request-titles/spec.md',
+  },
+  session: {
+    id: 'session',
+    label: 'This session',
+    kind: 'session',
+    ideaPath: null,
+    specPath: null,
+  },
+};
+
+const REQUESTS = [
+  {
+    id: 'scope-choice',
+    cls: 'scope_choice',
+    owner: 'dude',
+    scopeId: '114',
+    blocking: true,
+    at: '2:42 PM',
+    defaultUnread: true,
+    /* Exact 60-character boundary example (60 Unicode code points) */
+    title: 'Approve Ship plan for 114 Canvas Inbox request titles & body',
+    prompt: 'Runs Phase 1 mockup approval, Phase 2 provider schema validation and resolveRequestDisplay fallback helper, and Phase 3 Canvas Inbox and Review UI updates in order.\n\nExisting uncommitted CSS edits in the worktree stay intact; only governed title and body styles and test pins are updated.',
+    whyHuman: 'Ship starts multi-phase work across provider schema, frontend UI, and built Canvas assets, so explicit confirmation of the 3-phase sequence is required.',
+    unblocks: 'Unblocks Phase 1 mockup review and subsequent Phase 2 schema work for feature 114.',
+    requestRef: 'ship-plan-114',
+    revision: 'r1',
+    source: {
+      kind: 'file',
+      path: '.dude/specs/114-canvas-inbox-request-titles/plan.md',
+      revision: 'sha256:6b3e9a1c4f7d205e8b3a6c9f1d4e7b2a5c8f0d3e6a9b1c4f7d2e5a8b3c6f9d1e',
+    },
+    options: [
+      {
+        id: 'approve',
+        label: 'Approve and run this 3-phase plan',
+        consequence: 'Completes Phase 1 mockup approval first, then executes Phase 2 schema and Phase 3 UI in order.',
+      },
+      {
+        id: 'cancel',
+        label: 'Cancel — do not start Ship',
+        consequence: 'Stops before changing any source files. Your workspace stays unchanged.',
+      },
+    ],
+  },
+  {
+    id: 'permission',
+    cls: 'permission',
+    owner: 'dude',
+    scopeId: 'session',
+    blocking: true,
+    at: '2:35 PM',
+    defaultUnread: true,
+    title: 'Apply Dude bundle upgrade to v2.1.0',
+    prompt: 'Updates three core Dude runtime files from the verified v2.1.0 upgrade plan. Your project memory, ideas, specs, and installed packs remain untouched.\n\nReview the action summary and affected paths below before granting consent.',
+    whyHuman: 'Core bundle files in .github/ govern coordinator routing and engine behavior and require deliberate human consent before replacement.',
+    unblocks: 'Completes the pending v2.1.0 runtime upgrade in this workspace.',
+    operation: 'bundle-upgrade-apply',
+    requestRef: 'upgrade-v2-1-0',
+    revision: 'sha256:9f84b2c1e6a04d73b518c2f4e9013a7d6c8e2b4f1a09d3c7e5b8a2f4d1c6e09a',
+    source: {
+      kind: 'session',
+      path: 'session',
+      revision: 'sha256:4a71d0e8c3b95f26a104e8d7c2b3f5a9e6d1c4b8a0f3e7d2c5b9a1f4e8d0c3b6',
+    },
+    consequences: 'Replaces three core Dude runtime files from the verified v2.1.0 upgrade plan while leaving .dude/ memory, ideas, specs, and installed packs intact.',
+    eligibility: 'Fresh upgrade plan matches the current workspace files and has zero conflicts.',
+    targets: [
+      {
+        target: '.github/agents/dude.agent.md',
+        revision: 'sha256:1b4e9c7a2d05f83e6a1c4b9d7e2f0a5c8b3d6e1f9a4c7b2d5e8f0a3c6b9d1e4f',
+      },
+      {
+        target: '.github/skills/dude-engine/SKILL.md',
+        revision: 'sha256:7d2a5f8c1e4b903a6d7e2c5f8a1b4d9e0c3f6a8b2d5e9c1f4a7b0d3e6c9f2a5b',
+      },
+      {
+        target: '.github/instructions/dude-core.instructions.md',
+        revision: 'sha256:3e9c1a6f4b8d205e7a3c9f1b6d4e8a2c5f0b7d3e9a1c4f8b2d6e0a5c9f3b7d1e',
+      },
+    ],
+  },
+  {
+    id: 'fact',
+    cls: 'fact',
+    owner: 'dude-spec-lead',
+    scopeId: '114',
+    blocking: false,
+    at: '2:20 PM',
+    defaultUnread: false,
+    /* Title intentionally omits "headroom" and "APP_GZIP_BUDGET_BYTES" so body-only search is demonstrable */
+    title: 'Confirm Canvas asset build budget policy',
+    prompt: 'Before Phase 3 rebuilds the static bundle, confirm whether macOS BSD gzip and Linux CI GNU gzip must both keep at least 10,000 bytes of headroom under APP_GZIP_BUDGET_BYTES.\n\nReference check: scripts/dude-canvas-ui/build.test.mjs',
+    whyHuman: 'Asset size headroom affects how much markup and CSS Phase 3 can add without tripping CI checks.',
+    unblocks: 'Locks the Phase 3 asset rebuild verification gate.',
+    requestRef: 'budget-policy-114',
+    revision: 'r1',
+    source: {
+      kind: 'file',
+      path: '.dude/specs/114-canvas-inbox-request-titles/plan.md',
+      revision: 'sha256:6b3e9a1c4f7d205e8b3a6c9f1d4e7b2a5c8f0d3e6a9b1c4f7d2e5a8b3c6f9d1e',
+    },
+    input: {
+      kind: 'choice',
+      options: [
+        { id: 'keep-floor', label: 'Keep > 10,000 B gzip headroom floor on both macOS and Linux CI' },
+        { id: 'raise-budget', label: 'Raise APP_GZIP_BUDGET_BYTES in a separate change' },
+      ],
+    },
+  },
+  {
+    id: 'preview',
+    cls: 'preview',
+    owner: 'dude',
+    scopeId: '114',
+    blocking: true,
+    at: '2:14 PM',
+    defaultUnread: true,
+    title: 'Review Canvas Inbox title and body mockup',
+    prompt: 'Inspect the standalone offline mockup across Clearline, Dude, Strata, and GitHub-app themes at 1440px, 768px, 360px, and 200% zoom. Verify concise 60-character titles in Inbox rows, open detail headings, and the Review header, with full request descriptions preserved below.',
+    whyHuman: 'Phase 1 design approval is mandatory before any production schema or Canvas UI source edit begins.',
+    unblocks: 'Moves design_status from proposed to approved so Phase 2 and Phase 3 can begin.',
+    requestRef: 'preview-114-mockup',
+    revision: 'r1',
+    source: {
+      kind: 'file',
+      path: '.dude/specs/114-canvas-inbox-request-titles/spec.md',
+      revision: 'sha256:c5a8f1d4e9b2073c6a5f8d1e4b9c2a7f0d3e6b8a1c4f9d2e5b7a0c3f6d8e1a4b',
+    },
+    artifact: {
+      path: '.dude/specs/114-canvas-inbox-request-titles/design/inbox-request-titles.html',
+      revision: 'sha256:2d8f4a1c6e9b307d5a2f8c1e4b6d9a3f0c7e2b5a8d1f4c9e6b3a0d7f2c5e8a1b',
+    },
+  },
+  {
+    id: 'legacy',
+    cls: 'fact',
+    owner: 'dude',
+    scopeId: 'session',
+    blocking: false,
+    at: '1:58 PM',
+    defaultUnread: false,
+    /* Legacy prompt-only request: title property intentionally omitted (> 60 chars prompt) */
+    prompt: 'Confirm whether existing Canvas Inbox callers that omit the new title field should derive a 60-character label while keeping every sentence of the original prompt readable in the request body.\n\nLegacy caller path: src/extensions/dude/lib/needs-you.mjs (parseRequest) — zero silent truncation or data loss permitted.',
+    whyHuman: 'Existing workflow callers may continue sending prompt-only requests during rollout and must not lose details.',
+    unblocks: 'Confirms backward-compatible fallback rendering in Inbox and Review.',
+    requestRef: 'legacy-prompt-only-01',
+    revision: 'r1',
+    source: {
+      kind: 'session',
+      path: 'session',
+      revision: 'sha256:8e1d4b7a0c3f6e9b2d5a8c1f4e7b0d3a6c9f2e5b8d1a4c7f0e3b6d9a2c5f8e1b',
+    },
+    input: { kind: 'text' },
+  },
+];
+
+const HISTORY = [
+  {
+    id: 'history-settled',
+    cls: 'permission',
+    owner: 'dude',
+    scopeId: 'session',
+    outcome: 'permission_ack',
+    at: '1:10 PM',
+    title: 'Install shadcn pack from packs/shadcn',
+    prompt: 'Installs the shadcn specialist and setup skill from packs/shadcn into .github/ so Canvas component tasks route through the pack owner.',
+    whyHuman: 'Installing a pack writes specialist and skill files into .github/.',
+    unblocks: 'Enables shadcn/ui specialist routing for src/extensions/dude/frontend.',
+    note: 'Pack installed and verified in .dude/metadata/profile.md.',
+    operation: 'import:directory',
+    requestRef: 'import:imp-20261215-shadcn-pack',
+    revision: 'sha256:2d8f4a1c6e9b307d5a2f8c1e4b6d9a3f0c7e2b5a8d1f4c9e6b3a0d7f2c5e8a1b',
+    source: {
+      kind: 'session',
+      path: 'session',
+      revision: 'sha256:a1c4e7b0d3f6925a8c1e4b7d0f3a6c9e2b5d8f1a4c7e0b3d6f9a2c5e8b1d4f7a',
+    },
+    consequences: 'Installs the shadcn specialist and setup skill from packs/shadcn into .github/.',
+    eligibility: 'Pack manifest passed integrity validation; no conflicting local overrides exist.',
+    targets: [
+      {
+        target: '.github/agents/dude-pack-shadcn-specialist.agent.md',
+        revision: 'sha256:4f7a0c3e6b9d258f1a4c7e0b3d6f9a2c5e8b1d4f7a0c3e6b9d2f5a8c1e4b7d0a',
+      },
+    ],
+  },
+  {
+    id: 'history-dedup',
+    cls: 'fact',
+    owner: 'dude-spec-lead',
+    scopeId: '114',
+    outcome: 'accepted',
+    at: '12:45 PM',
+    /* Identical title and prompt: resolveRequestDisplay omits redundant body paragraph */
+    title: 'Use 60-character cap for Inbox request titles',
+    prompt: 'Use 60-character cap for Inbox request titles',
+    whyHuman: 'Locks the maximum title length before authoring the schema contract.',
+    unblocks: 'Allows spec.md and plan.md to enforce titleChars: 60.',
+    note: 'User confirmed: yes, 60 sounds about right.',
+    requestRef: 'title-cap-question-114',
+    revision: 'r1',
+    source: {
+      kind: 'file',
+      path: '.dude/ideas/114-canvas-inbox-request-titles.md',
+      revision: 'sha256:0c3f6a9d2e5b814c7f0a3d6e9b2c5f8a1d4e7b0c3f6a9d2e5b8c1f4a7d0e3b6c',
+    },
+  },
+];
+
+/* =====================================================================
+   4. Mock Controls (M) & Live Local UI State (S)
+   ===================================================================== */
+const M = {
+  theme: 'clearline',
+  mode: 'light',
+  density: 'comfortable',
+  strip: 'open',
+  departures: false,
+};
+
+function freshState() {
+  const read = new Set(REQUESTS.filter((r) => !r.defaultUnread).map((r) => r.id));
+  const rq = {};
+  for (const r of REQUESTS) {
+    rq[r.id] = {
+      option: '',
+      assent: false,
+      previewApproval: false,
+      reviewed: false,
+      noteOpen: false,
+      noteText: '',
+      declineText: '',
+      deferText: '',
+      captureText: '',
+      panel: null,
+      detailsOpen: false,
+      whyOpen: false,
+      feedback: null, /* { intent: 'err'|'info', title: string, text: string } */
+    };
+  }
+  const histDetails = {};
+  const histWhy = {};
+  for (const h of HISTORY) { histDetails[h.id] = false; histWhy[h.id] = false; }
+  return {
+    view: { kind: 'list', id: null }, /* 'list' | 'req' | 'history' | 'review' */
+    inbox: { tab: 'all', q: '', scopeFilter: '', read },
+    rq,
+    histDetails,
+    histWhy,
+    reviewSourceOpen: false,
+    navCollapsed: new Set(),
+    layout: { navW: 224, rightW: 288, navOpen: true, rightOpen: true },
+    drawer: null,
+    focusKey: null,
+  };
+}
+
+let S = freshState();
+const BREAK = 1080;
+let CW = 1280;
+
+const rqs = (id) => S.rq[id];
+const reqById = (id) => REQUESTS.find((r) => r.id === id) || null;
+const histById = (id) => HISTORY.find((h) => h.id === id) || null;
+const scopeOf = (id) => SCOPES[id] || SCOPES.session;
+const isUnread = (id) => !S.inbox.read.has(id);
+
+function hasDraft(r) {
+  const st = rqs(r.id);
+  if (!st) return false;
+  return Boolean(st.option || st.assent || st.noteText.trim() || st.declineText.trim() || st.deferText.trim() || st.captureText.trim());
+}
+
+function inboxStats() {
+  const unread = REQUESTS.filter((r) => isUnread(r.id)).length;
+  const blk = REQUESTS.filter((r) => r.blocking).length;
+  return { n: REQUESTS.length, unread, blk, hist: HISTORY.length };
+}
+
+function activeScenario() {
+  if (S.view.kind === 'review') return 'review';
+  if (S.view.kind === 'req') return S.view.id;
+  if (S.view.kind === 'history') return S.view.id;
+  return 'list';
+}
+
+function openScenario(scen) {
+  S.drawer = null;
+  if (scen === 'list') {
+    S.inbox.scopeFilter = '';
+    S.view = { kind: 'list', id: null };
+    S.focusKey = 'dest-h';
+  } else if (scen === 'review') {
+    const prev = reqById('preview');
+    if (prev) { S.inbox.read.add('preview'); rqs('preview').reviewed = true; }
+    S.view = { kind: 'review', id: 'preview' };
+    S.focusKey = 'rev-h';
+  } else if (histById(scen)) {
+    S.inbox.tab = 'history';
+    S.view = { kind: 'history', id: scen };
+    S.focusKey = 'rq-h';
+  } else if (reqById(scen)) {
+    S.inbox.read.add(scen);
+    S.view = { kind: 'req', id: scen };
+    S.focusKey = 'rq-h';
+  }
+}
+
+/* =====================================================================
+   5. URL Query & Hash Sync
+   ===================================================================== */
+function readUrl() {
+  const merged = new URLSearchParams(location.search);
+  const hashRaw = location.hash ? location.hash.replace(/^#/, '') : '';
+  if (hashRaw.includes('=')) {
+    const hp = new URLSearchParams(hashRaw);
+    for (const [k, v] of hp.entries()) merged.set(k, v);
+  }
+  const t = merged.get('theme');
+  if (t && THEMES[t]) M.theme = t;
+  const mode = merged.get('mode');
+  if (mode === 'light' || mode === 'dark') M.mode = mode;
+  else if (M.theme === 'github-app-deficient') M.mode = 'dark';
+
+  const density = merged.get('density');
+  if (density === 'comfortable' || density === 'compact') M.density = density;
+
+  const strip = merged.get('strip');
+  if (strip === 'open' || strip === 'closed') M.strip = strip;
+  else if (window.innerWidth <= 420) M.strip = 'closed';
+
+  if (merged.get('departures') === 'open' || merged.get('departures') === '1') {
+    M.departures = true;
+    M.strip = 'open';
+  }
+
+  const tab = merged.get('tab');
+  if (['all', 'unread', 'blocking', 'history'].includes(tab)) S.inbox.tab = tab;
+
+  const q = merged.get('q');
+  if (q !== null) S.inbox.q = q;
+
+  const scen = merged.get('scenario');
+  if (scen) openScenario(scen);
+
+  const det = merged.get('details');
+  if (det === 'open' || det === 'closed') {
+    const isOpen = det === 'open';
+    if (S.view.kind === 'req' && rqs(S.view.id)) rqs(S.view.id).detailsOpen = isOpen;
+    if (S.view.kind === 'history') S.histDetails[S.view.id] = isOpen;
+  }
+
+  const why = merged.get('why');
+  if (why === 'open' || why === 'closed') {
+    const isOpen = why === 'open';
+    if (S.view.kind === 'req' && rqs(S.view.id)) rqs(S.view.id).whyOpen = isOpen;
+    if (S.view.kind === 'history') S.histWhy[S.view.id] = isOpen;
+  }
+
+  const src = merged.get('source');
+  if (src === 'open' || src === 'closed') S.reviewSourceOpen = src === 'open';
+}
+
+function syncUrl() {
+  const p = new URLSearchParams();
+  p.set('scenario', activeScenario());
+  p.set('theme', M.theme);
+  p.set('mode', M.mode);
+  p.set('density', M.density);
+  if (S.view.kind === 'list' && S.inbox.tab !== 'all') p.set('tab', S.inbox.tab);
+  if (S.inbox.q) p.set('q', S.inbox.q);
+  if (S.view.kind === 'review' && S.reviewSourceOpen) p.set('source', 'open');
+  if (M.strip === 'closed') p.set('strip', 'closed');
+  try { history.replaceState(null, '', `?${p.toString()}`); } catch { /* file: URLs may restrict replaceState */ }
+}
+
+/* =====================================================================
+   6. Mock-Only Preview Bar (Strictly Outside .app)
+   ===================================================================== */
+const SCENARIO_OPTIONS = [
+  ['list', '1. Inbox list (All & History + search)'],
+  ['scope-choice', '2a. Detail: A2UI scope choice (60-char title + body)'],
+  ['permission', '2b. Detail: Native permission (title + body)'],
+  ['fact', '2c. Detail: Clarification (body-only search term)'],
+  ['preview', '2d. Detail: Design review (opens Review)'],
+  ['legacy', '3. Detail: Legacy prompt-only (>60 chars fallback)'],
+  ['history-settled', 'History: Settled permission receipt'],
+  ['history-dedup', 'History: Identical title & body (no duplication)'],
+  ['review', '4. Review header parity + Source description'],
+];
+
+const THEME_OPTIONS = [
+  ['clearline', 'Clearline'],
+  ['dude', 'Dude'],
+  ['strata', 'Strata'],
+  ['github-app', 'GitHub app'],
+  ['github-app-deficient', 'GitHub app (deficient fallback)'],
+];
+
+function stripHtml() {
+  const closed = M.strip === 'closed';
+  const curScen = activeScenario();
+  const bodySearchActive = S.view.kind === 'list' && S.inbox.q.toLowerCase() === 'headroom';
+
+  return `<div class="mockstrip${closed ? ' closed' : ''}" role="region" aria-label="Mock preview controls (outside Canvas)">
+    <span class="mk-title">Mock 114</span>
+    <span class="mk-note">Offline mockup · 60-char title cap</span>
+    <span class="mk-more">
+      <label>Scenario
+        <select data-mk="scenario" aria-label="Scenario">
+          ${SCENARIO_OPTIONS.map(([v, l]) => `<option value="${v}"${curScen === v ? ' selected' : ''}>${l}</option>`).join('')}
+        </select>
+      </label>
+      <label>Theme
+        <select data-mk="theme" aria-label="Theme">
+          ${THEME_OPTIONS.map(([v, l]) => `<option value="${v}"${M.theme === v ? ' selected' : ''}>${l}</option>`).join('')}
+        </select>
+      </label>
+      <label>Mode
+        <select data-mk="mode" aria-label="Mode">
+          <option value="light"${M.mode === 'light' ? ' selected' : ''}>Light</option>
+          <option value="dark"${M.mode === 'dark' ? ' selected' : ''}>Dark</option>
+        </select>
+      </label>
+      <label>Density
+        <select data-mk="density" aria-label="Density">
+          <option value="comfortable"${M.density === 'comfortable' ? ' selected' : ''}>Comfortable</option>
+          <option value="compact"${M.density === 'compact' ? ' selected' : ''}>Compact</option>
+        </select>
+      </label>
+      <button type="button" class="mk" data-mk-act="body-search" aria-pressed="${bodySearchActive}">Demo body-only search: "headroom"</button>
+      <button type="button" class="mk" data-mk-act="reset">Reset demo</button>
+      <details class="mk-dev" data-mk-dev${M.departures ? ' open' : ''}>
+        <summary data-fkey="mk-dev-sum">${ic('chev-right', 'chev')}<span>Design notes (Feature 114)</span></summary>
+        <div class="mk-dev-body">
+          <p>Grounded in Apple Mail, Linear Inbox, and GitHub Notifications inside Canvas's flat 1px Clearline hairline shell.</p>
+          <h4>Explicit departure (D1)</h4>
+          <ol>
+            <li><strong>Separate bounded title (<= 60 chars) and request body:</strong> Inbox list rows, read/unread toggle accessible names, detail <code>&lt;h1 class="dude-title dude-request-title"&gt;</code>, and Review <code>&lt;h1 class="dude-review-prompt"&gt;</code> show the concise subject line; full descriptions render in <code>.dude-request-body</code> directly beneath the heading (omitted when trimmed body equals title).</li>
+            <li><strong>Legacy prompt-only fallback with zero data loss:</strong> Requests omitting <code>title</code> derive a deterministic <code>&lt;= 60</code>-character display label ending in <code>…</code> and render the complete, untruncated original <code>prompt</code> in <code>.dude-request-body</code>.</li>
+            <li><strong>Supporting context proposal:</strong> <code>whyHuman</code> and <code>unblocks</code> (required fields on every request in <code>needs-you.mjs</code>) sit in a quiet collapsed-by-default <em>Why this needs you</em> disclosure so primary reading stays uncluttered.</li>
+            <li><strong>Review header parity:</strong> Review displays the concise <code>&lt;= 60</code>-character title in the top bar without crowding controls, while the full request description is accessible in the <code>Source</code> popover.</li>
+          </ol>
+        </div>
+      </details>
+    </span>
+    <button type="button" class="mk" data-mk-act="strip" aria-expanded="${!closed}">${closed ? 'Controls' : 'Fewer controls'}</button>
+  </div>`;
+}
+
+/* =====================================================================
+   7. Geometry & Shell Chrome
+   ===================================================================== */
+function layoutMode() { return CW >= BREAK ? 'docked' : 'compact'; }
+function geom() {
+  const mode = layoutMode();
+  if (mode === 'compact') return { mode, nav: 0, right: 0, center: CW };
+  const nav = S.layout.navOpen ? S.layout.navW : 0;
+  let right = S.layout.rightOpen ? S.layout.rightW : 0;
+  let center = CW - nav - right - (nav ? 1 : 0) - (right ? 1 : 0);
+  if (center < 440 && right) {
+    right = Math.max(240, right - (440 - center));
+    center = CW - nav - right - (nav ? 1 : 0) - 1;
+  }
+  return { mode, nav, right, center };
+}
+
+function navHtml(drawer) {
+  const st = inboxStats();
+  const group = (id, label, body) => {
+    const exp = !S.navCollapsed.has(id);
+    return `<section class="nav-group" aria-labelledby="ng-${id}">
+      <div class="nav-group__header">
+        <button type="button" class="nav-group__toggle" id="ng-${id}" aria-expanded="${exp}" aria-controls="nav-sec-${id}" data-act="nav-group" data-g="${id}" data-fkey="nav-g:${id}">
+          <span>${label}</span>${ic('chev-down', 'nav-group__chevron')}
+        </button>
+      </div>
+      <div id="nav-sec-${id}" class="nav-group__body"${exp ? '' : ' hidden'}>${body}</div>
+    </section>`;
+  };
+  const tabRow = (tab, icon, label, count, badgeCls = '') => {
+    const cur = (S.view.kind === 'list' && !S.inbox.scopeFilter && S.inbox.tab === tab)
+      || (tab === 'all' && S.view.kind === 'req')
+      || (tab === 'history' && S.view.kind === 'history');
+    return `<button type="button" class="nav-row" data-act="nav-inbox" data-tab="${tab}" data-fkey="nav:${tab}"${cur ? ' aria-current="page"' : ''}>
+      ${ic(icon)}<span class="nl">${label}</span><span class="nc${badgeCls ? ` ${badgeCls}` : ''}">${count}</span>
+    </button>`;
+  };
+  const scopeCounts = {};
+  REQUESTS.forEach((r) => { scopeCounts[r.scopeId] = (scopeCounts[r.scopeId] || 0) + 1; });
+  const scopeRows = Object.values(SCOPES).map((sc) => {
+    const cnt = scopeCounts[sc.id] || 0;
+    const cur = S.view.kind === 'list' && S.inbox.scopeFilter === sc.id;
+    return `<button type="button" class="nav-row" data-act="nav-scope" data-scope="${sc.id}" data-fkey="nav-sc:${sc.id}"${cur ? ' aria-current="page"' : ''}>
+      ${ic(sc.id === 'session' ? 'clock' : 'doc')}<span class="nl">${esc(sc.label)}</span><span class="nc">${cnt}</span>
+    </button>`;
+  }).join('');
+
+  return `<div class="nav-head">
+      <span class="ws-name" title="dude (repository workspace)">dude</span>
+      <button type="button" class="ib" data-act="${drawer ? 'drawer-close' : 'nav-hide'}" data-fkey="nav-hide" aria-label="${drawer ? 'Close navigation' : 'Hide navigation'}">${ic(drawer ? 'close' : 'panel-left')}</button>
+    </div>
+    <nav class="nav-scroll" aria-label="Canvas Inbox navigation">
+      ${group('inbox', 'Inbox', `
+        ${tabRow('all', 'inbox', 'All open', st.n)}
+        ${tabRow('unread', 'mail', 'Unread', st.unread, st.unread > 0 ? 'unread' : '')}
+        ${tabRow('blocking', 'warn', 'Blocking', st.blk)}
+        ${tabRow('history', 'history', 'History', st.hist)}
+      `)}
+      ${group('scopes', 'Scopes in Inbox', scopeRows)}
+    </nav>
+    <div class="nav-foot">
+      <button type="button" class="nav-row" data-act="inbox-mark-all-read" data-fkey="nav-mark-all"${st.unread > 0 ? '' : ' disabled'}>${ic('check')}<span class="nl">Mark all read</span></button>
+    </div>`;
+}
+
+function topHtml() {
+  const mode = layoutMode();
+  const st = inboxStats();
+  const narrow = CW < 560;
+  const navBtn = mode === 'compact' || !S.layout.navOpen
+    ? `<button type="button" class="ib" data-act="${mode === 'compact' ? 'drawer-nav' : 'nav-show'}" data-fkey="nav-toggle"${mode === 'compact' ? ' aria-haspopup="dialog" aria-controls="nav-drawer"' : ''} aria-label="${mode === 'compact' ? 'Open navigation' : 'Show navigation'}" aria-expanded="${mode === 'compact' ? S.drawer === 'nav' : false}">${ic('menu')}</button>`
+    : '';
+  const ctxBtn = mode === 'docked'
+    ? `<button type="button" class="ib" data-act="right-toggle" data-fkey="tb-right" aria-controls="right" aria-expanded="${S.layout.rightOpen}" aria-label="Context pane">${ic('panel-right')}</button>`
+    : `<button type="button" class="ib" data-act="drawer-right" data-fkey="tb-right" aria-haspopup="dialog" aria-controls="right-drawer" aria-expanded="${S.drawer === 'right'}" aria-label="Context pane">${ic('panel-right')}</button>`;
+  const left = S.view.kind === 'list'
+    ? `<div class="tb-left">${navBtn}<h1 class="tb-title" id="dest-h" tabindex="-1" data-fkey="dest-h">Inbox</h1></div>`
+    : `<div class="tb-left">${navBtn}<button type="button" class="btn quiet" data-act="back-inbox" data-fkey="back" aria-label="Back to Inbox">${ic('back')}<span>Inbox</span></button></div>`;
+  const inC = narrow
+    ? `<span class="cnt">${st.unread > 0 ? st.unread : st.n}</span>`
+    : st.unread > 0
+      ? `<span class="cnt">· ${st.unread} unread</span>${st.blk ? `<span class="blk">· ${st.blk} blocking</span>` : ''}`
+      : `<span class="cnt">${st.n}</span>${st.blk ? `<span class="blk">· ${st.blk} blocking</span>` : ''}`;
+
+  return `<header class="topbar">
+    ${left}
+    <div class="tb-right" role="toolbar" aria-label="Workspace">
+      <button type="button" class="inchip" data-act="back-inbox" data-fkey="tb-inbox"${S.view.kind === 'list' ? ' aria-current="page"' : ''} aria-label="Inbox, ${st.unread} unread, ${st.blk} blocking">${ic('inbox')}${narrow ? '' : '<span>Inbox</span>'}${inC}</button>
+      ${ctxBtn}
+    </div>
+  </header>`;
+}
+
+/* =====================================================================
+   8. Center Views: Inbox List, Request Detail, History Detail, Review
+   ===================================================================== */
+function listHtml() {
+  const st = inboxStats();
+  const q = S.inbox.q.trim();
+  const ql = q.toLowerCase();
+  const tab = S.inbox.tab;
+  const scFilter = S.inbox.scopeFilter;
+
+  const lists = {
+    all: REQUESTS,
+    unread: REQUESTS.filter((r) => isUnread(r.id)),
+    blocking: REQUESTS.filter((r) => r.blocking),
+    history: HISTORY,
+  };
+  const base = lists[tab] || REQUESTS;
+  const shown = base.filter((item) => {
+    if (scFilter && tab !== 'history' && item.scopeId !== scFilter) return false;
+    if (!ql) return true;
+    const disp = resolveRequestDisplay(item);
+    const sc = scopeOf(item.scopeId);
+    const out = item.outcome ? (OUTCOME[item.outcome] || item.outcome) : '';
+    return [item.owner, disp.title, item.prompt, CLASSES[item.cls], sc.label, out]
+      .some((f) => String(f || '').toLowerCase().includes(ql));
+  });
+
+  const tabs = [
+    ['all', 'All', st.n],
+    ['unread', 'Unread', st.unread],
+    ['blocking', 'Blocking', st.blk],
+    ['history', 'History', st.hist],
+  ];
+
+  const rowsHtml = shown.map((item) => {
+    const disp = resolveRequestDisplay(item);
+    const sc = scopeOf(item.scopeId);
+    const isHist = tab === 'history';
+    const unread = !isHist && isUnread(item.id);
+    const titleHit = ql && disp.title.toLowerCase().includes(ql);
+    const bodySnippet = ql && !titleHit ? bodyMatchSnippet(item.prompt, q) : null;
+
+    return `<li class="mail-row${isHist ? ' is-hist is-read' : unread ? ' is-unread' : ' is-read'}">
+      <button type="button" class="mail-open" data-act="${isHist ? 'open-history' : 'open-req'}" data-id="${item.id}" data-fkey="row:${item.id}">
+        <span class="mail-dotcol">${unread ? '<span class="mail-dot" aria-hidden="true"></span>' : ''}</span>
+        <span class="mail-body">
+          <span class="mail-l1">
+            ${unread ? '<span class="vh">Unread. </span>' : ''}
+            <span class="mail-from">${hl(item.owner, q)}</span>
+            <span class="mail-subj">${hl(disp.title, q)}</span>
+            ${isHist
+              ? `<span class="mail-hist-r"><span class="mail-out">${esc(OUTCOME[item.outcome] || item.outcome)}</span><span class="mail-time">${esc(item.at)}</span></span>`
+              : `<span class="mail-time">${esc(item.at)}</span>`}
+          </span>
+          <span class="mail-l2">
+            <span class="mail-cls">${ic(CLASS_IC[item.cls] || 'info')}<span>${esc(CLASSES[item.cls])}</span></span>
+            <span class="mail-scope">${esc(sc.label)}</span>
+            ${isHist
+              ? (item.note ? `<span>${esc(item.note)}</span>` : '')
+              : (item.blocking ? '<span class="mail-blk tone-wait">Blocking</span>' : '<span>Advisory</span>')}
+            ${!isHist && hasDraft(item) ? '<span class="mail-draft">Draft kept</span>' : ''}
+          </span>
+          ${bodySnippet ? `<span class="mail-match">Body match: ${bodySnippet}</span>` : ''}
+        </span>
+      </button>
+      ${!isHist ? `<button type="button" class="ib mail-toggle" data-act="toggle-read" data-id="${item.id}" data-fkey="tog:${item.id}" aria-label="${unread ? 'Mark as read' : 'Mark as unread'}: ${esc(disp.title)}" title="${unread ? 'Mark as read' : 'Mark as unread'}">${ic(unread ? 'mail-open' : 'mail')}</button>` : ''}
+    </li>`;
+  }).join('');
+
+  const emptyMsg = tab === 'history'
+    ? (q ? 'No receipts match this filter.' : 'No receipts yet.')
+    : (q ? 'No Inbox items match this filter.' : tab === 'unread' ? 'All open items are read.' : 'Nothing is waiting on you.');
+
+  return `<div class="cv">
+    <div class="tabs" role="tablist" aria-label="Inbox filters">
+      ${tabs.map(([val, label, count]) => `<button type="button" role="tab" id="tab-${val}" aria-selected="${tab === val}" aria-controls="inbox-panel" data-act="inbox-tab" data-tab="${val}" data-fkey="tab:${val}">${label} <span class="muted">${count}</span></button>`).join('')}
+    </div>
+    <div class="ctl-row">
+      <div class="search-wrap">
+        ${ic('search', 'search-ic')}
+        <label for="inbox-search" class="vh">Filter inbox</label>
+        <input id="inbox-search" class="input" type="search" value="${esc(S.inbox.q)}" placeholder="Filter inbox…" data-inp="inbox-q" data-fkey="inbox-q">
+      </div>
+      ${scFilter ? `<button type="button" class="btn quiet" data-act="clear-scope" data-fkey="clear-scope">Scope: ${esc(scopeOf(scFilter).label)} ${ic('close')}</button>` : ''}
+      <button type="button" class="btn" data-act="inbox-mark-all-read" data-fkey="mark-all"${st.unread > 0 ? '' : ' disabled'}>${ic('mail-open')}<span>Mark all read</span></button>
+    </div>
+    <div id="inbox-panel" role="tabpanel" aria-labelledby="tab-${tab}">
+      ${shown.length ? `<ul class="plain mail-list">${rowsHtml}</ul>` : `<p class="empty">${emptyMsg}</p>`}
+    </div>
+  </div>`;
+}
+
+function whyDisclosureHtml(item, isOpen, toggleAct) {
+  if (!item.whyHuman && !item.unblocks) return '';
+  return `<details class="disc req-why" data-disc="${toggleAct}" data-id="${item.id}"${isOpen ? ' open' : ''}>
+    <summary data-fkey="why:${item.id}">${ic('chev-right', 'chev')}<span>Why this needs you</span></summary>
+    <div class="dbody req-why-body">
+      <dl class="kv">
+        ${item.whyHuman ? `<dt>Why human input</dt><dd>${esc(item.whyHuman)}</dd>` : ''}
+        ${item.unblocks ? `<dt>Unblocks</dt><dd>${esc(item.unblocks)}</dd>` : ''}
+      </dl>
+    </div>
+  </details>`;
+}
+
+function permissionSurfaceHtml(item, detailsOpen) {
+  const sc = scopeOf(item.scopeId);
+  return `<section class="sinput" aria-label="Action summary">
+    <div class="sinput-h"><h2>Action summary</h2></div>
+    <div class="perm-block">
+      <h3 class="perm-block-label">What will happen</h3>
+      <p class="perm-prose">${esc(item.consequences)}</p>
+    </div>
+    <div class="perm-block">
+      <h3 class="perm-block-label">Items affected (${item.targets.length})</h3>
+      <ol class="perm-targets">
+        ${item.targets.map((t) => `<li>${esc(t.target)}</li>`).join('')}
+      </ol>
+    </div>
+    <div class="perm-block">
+      <h3 class="perm-block-label">Why this is ready</h3>
+      <p class="perm-prose">${esc(item.eligibility)}</p>
+    </div>
+    <details class="disc perm-details" data-disc="perm-details" data-id="${item.id}"${detailsOpen ? ' open' : ''}>
+      <summary data-fkey="det:${item.id}">${ic('chev-right', 'chev')}<span>Technical details</span></summary>
+      <div class="perm-tech-body">
+        <dl class="kv">
+          <dt>Scope</dt><dd>${esc(sc.label)}</dd>
+          <dt>Operation</dt><dd><code class="perm-op">${esc(item.operation)}</code></dd>
+          <dt>Request</dt><dd><span class="mono">${esc(item.requestRef)}</span><span class="perm-hash">Revision: ${esc(item.revision)}</span></dd>
+          <dt>Source</dt><dd><span class="mono">${esc(item.source.path)}</span><span class="perm-hash">Revision: ${esc(item.source.revision)}</span></dd>
+        </dl>
+        <div class="perm-block">
+          <h4 class="perm-block-label">Target revisions (${item.targets.length})</h4>
+          <ol class="perm-tech-targets">
+            ${item.targets.map((t) => `<li><span class="perm-path">${esc(t.target)}</span><span class="perm-hash">Revision: ${esc(t.revision)}</span></li>`).join('')}
+          </ol>
+        </div>
+      </div>
+    </details>
+  </section>`;
+}
+
+function reqDetailHtml(id) {
+  const item = reqById(id);
+  if (!item) return listHtml();
+  const st = rqs(id);
+  const disp = resolveRequestDisplay(item);
+  const sc = scopeOf(item.scopeId);
+  const idx = REQUESTS.indexOf(item);
+  const prev = REQUESTS[idx - 1];
+  const next = REQUESTS[idx + 1];
+  const sourceBacked = sc.kind !== 'session';
+
+  let responseHtml = '';
+  if (item.cls === 'scope_choice') {
+    responseHtml = `<section class="sinput" aria-labelledby="opt-h-${id}">
+      <div class="sinput-h"><h2 id="opt-h-${id}">Options from ${esc(item.owner)}</h2></div>
+      <div class="opts" role="radiogroup" aria-labelledby="opt-h-${id}">
+        ${item.options.map((opt) => `<label class="opt">
+          <span class="perm-radio-hit">
+            <input class="perm-radio-native" type="radio" name="opt-${id}" value="${opt.id}" data-radio="${id}"${st.option === opt.id ? ' checked' : ''}>
+            <span class="perm-radio-ctl" aria-hidden="true"><span class="perm-radio-dot"></span></span>
+          </span>
+          <span class="opt-body">
+            <span class="opt-title">${esc(opt.label)}</span>
+            <span class="od">${esc(opt.consequence)}</span>
+          </span>
+        </label>`).join('')}
+      </div>
+    </section>
+    <details class="disc sinote" data-disc="req-note" data-id="${id}"${st.noteOpen ? ' open' : ''}>
+      <summary data-fkey="note:${id}">${ic('chev-right', 'chev')}<span>Add a note or custom answer (optional)</span></summary>
+      <div class="dbody">
+        <label for="note-${id}" class="vh">Add a note or custom answer</label>
+        <textarea id="note-${id}" class="input" data-inp="note" data-id="${id}" placeholder="Add extra context alongside your selection…">${esc(st.noteText)}</textarea>
+        <span class="hint-xs">Sent alongside your selections. Kept in this tab until you send it.</span>
+      </div>
+    </details>`;
+  } else if (item.cls === 'permission') {
+    const consentErr = st.feedback && st.feedback.intent === 'err';
+    responseHtml = `${permissionSurfaceHtml(item, st.detailsOpen)}
+    <div class="perm-consent-wrap">
+      <label class="perm-check"${consentErr ? ' data-invalid="true"' : ''}>
+        <span class="perm-check-hit">
+          <input class="perm-check-native" type="checkbox" data-chk="assent" data-id="${id}"${st.assent ? ' checked' : ''}>
+          <span class="perm-check-ctl" aria-hidden="true">${st.assent ? ic('check') : ''}</span>
+        </span>
+        <span class="perm-check-text">I have reviewed what will change and approve this action.</span>
+      </label>
+      <p class="perm-safeguard">
+        <span class="perm-safeguard-ic" aria-hidden="true">${ic('shield')}</span>
+        <span class="perm-safeguard-text">The operation owner revalidates safety before running anything. Canvas does not execute this action directly.</span>
+      </p>
+    </div>`;
+  } else if (item.cls === 'fact') {
+    if (item.input.kind === 'choice') {
+      responseHtml = `<section class="sinput" aria-labelledby="opt-h-${id}">
+        <div class="sinput-h"><h2 id="opt-h-${id}">Options from ${esc(item.owner)}</h2></div>
+        <div class="opts" role="radiogroup" aria-labelledby="opt-h-${id}">
+          ${item.input.options.map((opt) => `<label class="opt">
+            <span class="perm-radio-hit">
+              <input class="perm-radio-native" type="radio" name="opt-${id}" value="${opt.id}" data-radio="${id}"${st.option === opt.id ? ' checked' : ''}>
+              <span class="perm-radio-ctl" aria-hidden="true"><span class="perm-radio-dot"></span></span>
+            </span>
+            <span class="opt-body"><span class="opt-title">${esc(opt.label)}</span></span>
+          </label>`).join('')}
+        </div>
+      </section>`;
+    } else {
+      responseHtml = `<section class="sinput" aria-labelledby="opt-h-${id}">
+        <div class="sinput-h"><h2 id="opt-h-${id}">Response</h2></div>
+        <p class="hint">No fixed choices were supplied with this request. Write your answer below.</p>
+        <div class="field">
+          <label class="lab" for="note-${id}">Write your answer</label>
+          <textarea id="note-${id}" class="input" data-inp="note" data-id="${id}" placeholder="Enter your response…">${esc(st.noteText)}</textarea>
+        </div>
+      </section>`;
+    }
+  } else if (item.cls === 'preview') {
+    responseHtml = `<section class="sinput" aria-labelledby="opt-h-${id}">
+      <div class="sinput-h"><h2 id="opt-h-${id}">Design review artifact</h2></div>
+      <div class="perm-block">
+        <span class="perm-path">${esc(item.artifact.path)}</span>
+        <span class="perm-hash">Revision: ${esc(item.artifact.revision)}</span>
+      </div>
+      <p class="perm-prose">Open the exact canonical mock in Review. Annotations ask the design owner for a revision. Approving this revision is a separate response.</p>
+      <div class="row-actions">
+        <button type="button" class="btn" data-act="open-review" data-id="${id}" data-fkey="open-rev">${ic('msg')}<span>Open Review</span></button>
+      </div>
+      ${!st.reviewed ? '<span class="hint-xs">View this exact revision before approving it. A changed source clears that confirmation.</span>' : ''}
+      <label class="perm-check">
+        <span class="perm-check-hit">
+          <input class="perm-check-native" type="checkbox" data-chk="previewApproval" data-id="${id}"${st.previewApproval && st.reviewed ? ' checked' : ''}${st.reviewed ? '' : ' disabled'}>
+          <span class="perm-check-ctl" aria-hidden="true">${st.previewApproval && st.reviewed ? ic('check') : ''}</span>
+        </span>
+        <span class="perm-check-text">I approve the exact revision I reviewed.</span>
+      </label>
+    </section>`;
+  }
+
+  const actionRow = item.cls === 'permission'
+    ? `<button type="button" class="btn primary" data-act="validate-req" data-id="${id}" data-fkey="act-primary">${ic('check')}<span>Approve</span></button>
+       <button type="button" class="btn" data-act="toggle-panel" data-panel="decline" data-id="${id}" aria-expanded="${st.panel === 'decline'}">Decline</button>
+       <button type="button" class="btn" data-act="toggle-panel" data-panel="defer" data-id="${id}" aria-expanded="${st.panel === 'defer'}">Defer</button>
+       <button type="button" class="btn quiet" data-act="toggle-panel" data-panel="capture" data-id="${id}" aria-expanded="${st.panel === 'capture'}">Save as work item</button>`
+    : item.cls === 'preview'
+      ? `<button type="button" class="btn primary" data-act="validate-req" data-id="${id}" data-fkey="act-primary"${st.reviewed && st.previewApproval ? '' : ' disabled'}>Approve this revision</button>
+         <button type="button" class="btn" data-act="toggle-panel" data-panel="defer" data-id="${id}" aria-expanded="${st.panel === 'defer'}">Defer</button>`
+      : `<button type="button" class="btn primary" data-act="validate-req" data-id="${id}" data-fkey="act-primary">Send response</button>
+         <button type="button" class="btn" data-act="toggle-panel" data-panel="defer" data-id="${id}" aria-expanded="${st.panel === 'defer'}">Defer</button>
+         ${!sourceBacked ? `<button type="button" class="btn quiet" data-act="toggle-panel" data-panel="capture" data-id="${id}" aria-expanded="${st.panel === 'capture'}">Save as work item</button>` : ''}`;
+
+  let panelHtml = '';
+  if (st.panel === 'decline') {
+    panelHtml = `<section class="perm-panel" aria-label="Decline permission">
+      <div class="field">
+        <label class="lab" for="dec-${id}">Reason for declining (optional)</label>
+        <textarea id="dec-${id}" class="input" data-inp="decline" data-id="${id}" placeholder="Optional — add context for why you declined">${esc(st.declineText)}</textarea>
+      </div>
+      <div class="row-actions">
+        <button type="button" class="btn" data-act="panel-note" data-panel="decline" data-id="${id}">Confirm decline</button>
+        <button type="button" class="btn quiet" data-act="close-panel" data-id="${id}">Cancel</button>
+      </div>
+    </section>`;
+  } else if (st.panel === 'defer') {
+    panelHtml = `<section class="perm-panel" aria-label="Deferral">
+      <div class="field">
+        <label class="lab" for="def-${id}">Deferral note (optional)</label>
+        <textarea id="def-${id}" class="input" data-inp="defer" data-id="${id}" placeholder="Optional context on why to wait.">${esc(st.deferText)}</textarea>
+      </div>
+      <div class="row-actions">
+        <button type="button" class="btn" data-act="panel-note" data-panel="defer" data-id="${id}">Request deferral</button>
+        <button type="button" class="btn quiet" data-act="close-panel" data-id="${id}">Cancel</button>
+      </div>
+    </section>`;
+  } else if (st.panel === 'capture') {
+    panelHtml = `<section class="perm-panel" aria-label="Save as work item">
+      <div class="field">
+        <label class="lab" for="cap-${id}">Text to save</label>
+        <textarea id="cap-${id}" class="input" data-inp="capture" data-id="${id}" placeholder="Describe the follow-up idea or note to save for later.">${esc(st.captureText)}</textarea>
+      </div>
+      <div class="row-actions">
+        <button type="button" class="btn" data-act="panel-note" data-panel="capture" data-id="${id}">Save this text</button>
+        <button type="button" class="btn quiet" data-act="close-panel" data-id="${id}">Cancel</button>
+      </div>
+    </section>`;
+  }
+
+  return `<div class="cv">
+    <div class="decide">
+      <div class="req-util" role="toolbar" aria-label="Message actions">
+        <button type="button" class="btn quiet" data-act="back-inbox" data-fkey="u-inbox">${ic('back')}<span>Inbox</span></button>
+        <button type="button" class="btn quiet" data-act="mark-unread-back" data-id="${id}" data-fkey="u-unread">${ic('mail')}<span>Mark as unread</span></button>
+        <span class="sp"></span>
+        <span class="hint-xs">${idx + 1} of ${REQUESTS.length}</span>
+        <span class="req-pager">
+          <button type="button" class="btn quiet" data-act="open-req" data-id="${prev ? prev.id : ''}"${prev ? '' : ' disabled'}>${ic('chev-left')}<span>Previous</span></button>
+          <button type="button" class="btn quiet" data-act="open-req" data-id="${next ? next.id : ''}"${next ? '' : ' disabled'}><span>Next</span>${ic('chev-right')}</button>
+        </span>
+      </div>
+
+      <header class="req-head">
+        <p class="sub">
+          <span>${esc(CLASSES[item.cls])}</span>
+          <span class="sep-dot" aria-hidden="true">·</span>
+          <span${item.blocking ? ' class="tone-wait"' : ''}>${item.blocking ? 'Blocking' : 'Advisory'}</span>
+          <span class="sep-dot" aria-hidden="true">·</span>
+          <span>From ${esc(item.owner)}</span>
+          ${item.cls === 'permission' ? `<span class="sep-dot" aria-hidden="true">·</span><span>${esc(sc.label)}</span>` : ''}
+        </p>
+        <h1 class="dude-title dude-request-title" id="rq-h" tabindex="-1" data-fkey="rq-h">${esc(disp.title)}</h1>
+      </header>
+
+      ${disp.body !== null ? `<p class="dude-request-body">${esc(disp.body)}</p>` : ''}
+
+      ${whyDisclosureHtml(item, st.whyOpen, 'req-why')}
+
+      ${item.cls !== 'permission' ? `<section class="req-scope-slab" aria-label="Request scope">
+        <strong>${esc(sc.label)}</strong>
+        ${sc.ideaPath ? `<span class="mono">${esc(sc.ideaPath)}${sc.specPath ? `\n${esc(sc.specPath)}` : ''}</span>` : ''}
+        <span class="mono">Request: ${esc(item.requestRef)} · Revision: ${esc(item.revision)} · Source: ${esc(item.source.path)}</span>
+      </section>` : ''}
+
+      ${responseHtml}
+
+      ${st.feedback ? `<div class="note ${st.feedback.intent}" role="status">
+        ${ic(st.feedback.intent === 'err' ? 'warn' : 'info')}
+        <div class="note-body"><span class="note-title">${esc(st.feedback.title)}</span><span>${esc(st.feedback.text)}</span></div>
+      </div>` : ''}
+
+      <div class="row-actions">${actionRow}</div>
+      ${panelHtml}
+    </div>
+  </div>`;
+}
+
+function historyDetailHtml(id) {
+  const item = histById(id);
+  if (!item) return listHtml();
+  const disp = resolveRequestDisplay(item);
+  const sc = scopeOf(item.scopeId);
+
+  return `<div class="cv">
+    <div class="decide">
+      <div class="req-util" role="toolbar" aria-label="Message actions">
+        <button type="button" class="btn quiet" data-act="back-history" data-fkey="u-inbox">${ic('back')}<span>History</span></button>
+      </div>
+      <header class="req-head">
+        <p class="sub">
+          <span>${esc(CLASSES[item.cls])}</span>
+          <span class="sep-dot" aria-hidden="true">·</span>
+          <span>From ${esc(item.owner)}</span>
+          <span class="sep-dot" aria-hidden="true">·</span>
+          <span>${esc(sc.label)}</span>
+          <span class="sep-dot" aria-hidden="true">·</span>
+          <strong>${esc(OUTCOME[item.outcome] || item.outcome)}</strong>
+        </p>
+        <h1 class="dude-title dude-request-title" id="rq-h" tabindex="-1" data-fkey="rq-h">${esc(disp.title)}</h1>
+      </header>
+      ${disp.body !== null ? `<p class="dude-request-body">${esc(disp.body)}</p>` : ''}
+      ${whyDisclosureHtml(item, S.histWhy[id], 'hist-why')}
+      <div class="note ok" role="status">
+        ${ic('check')}
+        <div class="note-body">
+          <span class="note-title">${esc(OUTCOME[item.outcome] || item.outcome)}</span>
+          <span>${esc(item.note)}</span>
+        </div>
+      </div>
+      ${item.cls === 'permission' ? permissionSurfaceHtml(item, S.histDetails[id]) : ''}
+    </div>
+  </div>`;
+}
+
+function reviewHtml() {
+  const item = reqById('preview');
+  const disp = resolveRequestDisplay(item);
+  const sc = scopeOf(item.scopeId);
+
+  return `<section class="review-ws" aria-label="Review workspace">
+    <header class="dude-review-bar">
+      <button type="button" class="btn" data-act="open-req" data-id="preview" data-fkey="rev-back">${ic('back')}<span>Back</span></button>
+      <div class="dude-review-identity">
+        <span class="dude-review-eyebrow">Reviewing · ${esc(sc.label)}</span>
+        <h1 class="dude-review-prompt" id="rev-h" tabindex="-1" data-fkey="rev-h">${esc(disp.title)}</h1>
+      </div>
+      <div class="review-bar-end">
+        <span class="pill info">Review</span>
+        <button type="button" class="btn quiet" data-act="toggle-review-source" data-fkey="rev-src" aria-expanded="${S.reviewSourceOpen}" aria-controls="review-source-pop">${ic('doc')}<span>Source</span></button>
+      </div>
+    </header>
+    <div class="review-stage">
+      ${S.reviewSourceOpen ? `<section id="review-source-pop" class="review-source-pop" aria-label="Source">
+        <div class="review-source-head">
+          <strong>Request &amp; reviewed source</strong>
+          <button type="button" class="ib" data-act="close-review-source" data-fkey="rev-src-close" aria-label="Close source">${ic('close')}</button>
+        </div>
+        ${disp.body !== null ? `<div class="review-source-sec">
+          <h3>Request description</h3>
+          <p class="review-source-body">${esc(disp.body)}</p>
+        </div>` : ''}
+        <div class="review-source-sec">
+          <h3>Request scope</h3>
+          <span class="mono">${esc(sc.ideaPath)}\n${esc(sc.specPath)}</span>
+          <span class="mono muted">Request: ${esc(item.requestRef)} · Revision: ${esc(item.revision)}</span>
+        </div>
+        <div class="review-source-sec">
+          <h3>Reviewed source</h3>
+          <span class="mono">${esc(item.artifact.path)}\n${esc(item.artifact.revision)}</span>
+        </div>
+      </section>` : ''}
+      <div class="review-frame">
+        <div class="review-frame-head">
+          <strong>Canonical mockup preview stage</strong>
+          <span class="hint-xs mono">${esc(item.artifact.path)}</span>
+        </div>
+        <p class="hint">The Review header above displays the concise <code>&lt;= 60</code>-character title (<code>${esc(disp.title)}</code>) so toolbar controls stay uncluttered even at 360px and 200% zoom.</p>
+        <p class="hint">Activate <strong>Source</strong> in the Review header to read the complete, untruncated request description alongside scope and artifact revision details.</p>
+      </div>
+    </div>
+  </section>`;
+}
+
+function rightPaneHtml(drawer) {
+  let content = '';
+  if (S.view.kind === 'req' || S.view.kind === 'history') {
+    const item = S.view.kind === 'req' ? reqById(S.view.id) : histById(S.view.id);
+    if (item) {
+      const disp = resolveRequestDisplay(item);
+      const titleLen = [...disp.title].length;
+      const sc = scopeOf(item.scopeId);
+      content = `<section class="rsec">
+        <h3>Request contract</h3>
+        <dl class="kv">
+          <dt>Title source</dt><dd>${disp.fallback ? 'Derived from legacy prompt' : 'Explicit title field'}</dd>
+          <dt>Title length</dt><dd>${titleLen} / ${TITLE_CAP} characters</dd>
+          <dt>Body rendering</dt><dd>${disp.body !== null ? 'Full description shown below title' : 'Omitted (matches title)'}</dd>
+          <dt>Scope</dt><dd>${esc(sc.label)}</dd>
+        </dl>
+      </section>`;
+    }
+  } else {
+    content = `<section class="rsec">
+      <h3>About Inbox</h3>
+      <p class="hint">Inbox holds requests that need a human decision. Each request carries a concise title (at most 60 characters) for list rows and headers, and a full request body for complete details.</p>
+    </section>
+    <section class="rsec">
+      <h3>Search coverage</h3>
+      <p class="hint"><code>Filter inbox</code> matches across concise titles, full request bodies, owner, class, scope, and History outcomes.</p>
+    </section>`;
+  }
+
+  return `<div class="rhead">
+      <h2>Context</h2>
+      <button type="button" class="ib" data-act="${drawer ? 'drawer-close' : 'right-toggle'}" data-fkey="r-close" aria-label="Close context pane">${ic('close')}</button>
+    </div>
+    <div class="rbody">${content}</div>`;
+}
+
+/* =====================================================================
+   9. Render & Event Delegation
+   ===================================================================== */
+function applyTheme() {
+  const vars = themeVars(M.theme, M.mode);
+  const app = $('#app');
+  for (const [k, val] of Object.entries(vars)) app.style.setProperty(k, val);
+  app.dataset.theme = M.theme;
+  app.dataset.mode = M.mode;
+  app.dataset.density = M.density;
+  document.body.dataset.mode = M.mode;
+}
+
+function render() {
+  const stage = $('#stage');
+  CW = stage ? stage.clientWidth || window.innerWidth : window.innerWidth;
+  applyTheme();
+  $('#strip-root').innerHTML = stripHtml();
+
+  const app = $('#app');
+  if (S.view.kind === 'review') {
+    app.innerHTML = `<a href="#rev-h" class="skip">Skip to review</a>
+      ${reviewHtml()}
+      <footer class="statusbar" aria-label="Workspace status">
+        <span class="sb"><span class="dot ok" aria-hidden="true"></span><b>Review</b></span>
+        <span class="sb sb-read">Title: ${[...resolveRequestDisplay(reqById('preview')).title].length}/${TITLE_CAP} chars</span>
+      </footer>`;
+  } else {
+    const g = geom();
+    const centerContent = S.view.kind === 'req'
+      ? reqDetailHtml(S.view.id)
+      : S.view.kind === 'history'
+        ? historyDetailHtml(S.view.id)
+        : listHtml();
+
+    const cols = g.mode === 'compact'
+      ? 'minmax(0, 1fr)'
+      : [g.nav ? `${g.nav}px 1px` : '', 'minmax(0, 1fr)', g.right ? `1px ${g.right}px` : ''].filter(Boolean).join(' ');
+
+    const drawerHtml = g.mode === 'compact' && S.drawer
+      ? `<div class="drawer-layer">
+          <div class="backdrop" data-act="drawer-close" aria-hidden="true"></div>
+          <aside id="${S.drawer}-drawer" class="pane ${S.drawer === 'nav' ? 'nav' : 'right'} drawer${S.drawer === 'right' ? ' drawer-r' : ''}" role="dialog" aria-modal="true" aria-label="${S.drawer === 'nav' ? 'Navigation' : 'Context'}" style="--drawer-w:${S.drawer === 'nav' ? '264px' : '300px'}">
+            ${S.drawer === 'nav' ? navHtml(true) : rightPaneHtml(true)}
+          </aside>
+        </div>`
+      : '';
+
+    const st = inboxStats();
+    app.innerHTML = `<a href="#main-center" class="skip">Skip to content</a>
+      ${topHtml()}
+      <div class="shell" style="grid-template-columns:${cols}">
+        ${g.mode === 'docked' && g.nav ? `<aside class="pane nav" id="nav">${navHtml(false)}</aside><div class="sep" aria-hidden="true"></div>` : ''}
+        <main class="pane center" id="main-center"><div class="scroll">${centerContent}</div></main>
+        ${g.mode === 'docked' && g.right ? `<div class="sep" aria-hidden="true"></div><aside class="pane right" id="right">${rightPaneHtml(false)}</aside>` : ''}
+        ${drawerHtml}
+      </div>
+      <footer class="statusbar" aria-label="Workspace status">
+        <span class="sb"><span class="dot ok" aria-hidden="true"></span><b>Inbox</b> · ${st.n} open (${st.unread} unread)</span>
+        <span class="sb sb-read">Title cap: ${TITLE_CAP} chars</span>
+      </footer>`;
+  }
+
+  syncUrl();
+  if (S.focusKey) {
+    const target = $(`[data-fkey="${CSS.escape(S.focusKey)}"]`);
+    if (target) target.focus({ preventScroll: true });
+    S.focusKey = null;
+  }
+}
+
+document.addEventListener('change', (e) => {
+  const el = e.target;
+  if (el.matches('[data-mk]')) {
+    const k = el.dataset.mk;
+    if (k === 'scenario') openScenario(el.value);
+    else if (k === 'theme') M.theme = el.value;
+    else if (k === 'mode') M.mode = el.value;
+    else if (k === 'density') M.density = el.value;
+    render();
+    return;
+  }
+  if (el.matches('[data-radio]')) {
+    const st = rqs(el.dataset.radio);
+    if (st) { st.option = el.value; st.feedback = null; render(); }
+    return;
+  }
+  if (el.matches('[data-chk]')) {
+    const st = rqs(el.dataset.id);
+    if (st) { st[el.dataset.chk] = el.checked; st.feedback = null; render(); }
+  }
+});
+
+document.addEventListener('input', (e) => {
+  const el = e.target;
+  if (!el.matches('[data-inp]')) return;
+  const kind = el.dataset.inp;
+  if (kind === 'inbox-q') {
+    S.inbox.q = el.value;
+    const pos = el.selectionStart;
+    render();
+    const next = $('#inbox-search');
+    if (next) { next.focus({ preventScroll: true }); next.setSelectionRange(pos, pos); }
+    return;
+  }
+  const st = rqs(el.dataset.id);
+  if (!st) return;
+  if (kind === 'note') st.noteText = el.value;
+  else if (kind === 'decline') st.declineText = el.value;
+  else if (kind === 'defer') st.deferText = el.value;
+  else if (kind === 'capture') st.captureText = el.value;
+});
+
+document.addEventListener('toggle', (e) => {
+  const el = e.target;
+  if (el.matches('[data-mk-dev]')) { M.departures = el.open; return; }
+  if (!el.matches('[data-disc]')) return;
+  const kind = el.dataset.disc;
+  const id = el.dataset.id;
+  if (kind === 'perm-details') {
+    if (rqs(id)) rqs(id).detailsOpen = el.open;
+    if (Object.hasOwn(S.histDetails, id)) S.histDetails[id] = el.open;
+  } else if (kind === 'req-why' && rqs(id)) {
+    rqs(id).whyOpen = el.open;
+  } else if (kind === 'hist-why') {
+    S.histWhy[id] = el.open;
+  } else if (kind === 'req-note' && rqs(id)) {
+    rqs(id).noteOpen = el.open;
+  }
+}, true);
+
+document.addEventListener('click', (e) => {
+  const mkBtn = e.target.closest('[data-mk-act]');
+  if (mkBtn) {
+    const act = mkBtn.dataset.mkAct;
+    if (act === 'strip') M.strip = M.strip === 'open' ? 'closed' : 'open';
+    else if (act === 'body-search') {
+      S.view = { kind: 'list', id: null };
+      S.inbox.tab = 'all';
+      S.inbox.scopeFilter = '';
+      S.inbox.q = S.inbox.q.toLowerCase() === 'headroom' ? '' : 'headroom';
+      S.focusKey = 'inbox-q';
+    } else if (act === 'reset') {
+      S = freshState();
+    }
+    render();
+    return;
+  }
+
+  const btn = e.target.closest('[data-act]');
+  if (!btn || btn.disabled) return;
+  const act = btn.dataset.act;
+
+  if (act === 'nav-group') {
+    const g = btn.dataset.g;
+    if (S.navCollapsed.has(g)) S.navCollapsed.delete(g); else S.navCollapsed.add(g);
+    S.focusKey = `nav-g:${g}`;
+  } else if (act === 'nav-hide') {
+    S.layout.navOpen = false; S.focusKey = 'nav-toggle';
+  } else if (act === 'nav-show') {
+    S.layout.navOpen = true; S.focusKey = 'nav-hide';
+  } else if (act === 'right-toggle') {
+    S.layout.rightOpen = !S.layout.rightOpen; S.focusKey = 'tb-right';
+  } else if (act === 'drawer-nav') {
+    S.drawer = S.drawer === 'nav' ? null : 'nav'; S.focusKey = S.drawer ? 'nav-hide' : 'nav-toggle';
+  } else if (act === 'drawer-right') {
+    S.drawer = S.drawer === 'right' ? null : 'right'; S.focusKey = S.drawer ? 'r-close' : 'tb-right';
+  } else if (act === 'drawer-close') {
+    S.drawer = null;
+  } else if (act === 'nav-inbox' || act === 'inbox-tab') {
+    S.inbox.tab = btn.dataset.tab;
+    S.inbox.scopeFilter = '';
+    S.view = { kind: 'list', id: null };
+    S.drawer = null;
+    S.focusKey = act === 'inbox-tab' ? `tab:${btn.dataset.tab}` : 'dest-h';
+  } else if (act === 'nav-scope') {
+    S.inbox.tab = 'all';
+    S.inbox.scopeFilter = S.inbox.scopeFilter === btn.dataset.scope ? '' : btn.dataset.scope;
+    S.view = { kind: 'list', id: null };
+    S.drawer = null;
+  } else if (act === 'clear-scope') {
+    S.inbox.scopeFilter = '';
+  } else if (act === 'back-inbox') {
+    S.view = { kind: 'list', id: null }; S.focusKey = 'dest-h';
+  } else if (act === 'back-history') {
+    S.inbox.tab = 'history'; S.view = { kind: 'list', id: null }; S.focusKey = 'dest-h';
+  } else if (act === 'open-req') {
+    const id = btn.dataset.id;
+    if (reqById(id)) { S.inbox.read.add(id); S.view = { kind: 'req', id }; S.focusKey = 'rq-h'; }
+  } else if (act === 'open-history') {
+    const id = btn.dataset.id;
+    if (histById(id)) { S.view = { kind: 'history', id }; S.focusKey = 'rq-h'; }
+  } else if (act === 'open-review') {
+    rqs('preview').reviewed = true;
+    S.view = { kind: 'review', id: 'preview' };
+    S.focusKey = 'rev-h';
+  } else if (act === 'toggle-review-source') {
+    S.reviewSourceOpen = !S.reviewSourceOpen;
+    S.focusKey = S.reviewSourceOpen ? 'rev-src-close' : 'rev-src';
+  } else if (act === 'close-review-source') {
+    S.reviewSourceOpen = false;
+    S.focusKey = 'rev-src';
+  } else if (act === 'toggle-read') {
+    const id = btn.dataset.id;
+    if (S.inbox.read.has(id)) { S.inbox.read.delete(id); announce('Marked as unread'); }
+    else { S.inbox.read.add(id); announce('Marked as read'); }
+    S.focusKey = `tog:${id}`;
+  } else if (act === 'mark-unread-back') {
+    S.inbox.read.delete(btn.dataset.id);
+    S.view = { kind: 'list', id: null };
+    S.focusKey = 'dest-h';
+    announce('Marked as unread');
+  } else if (act === 'inbox-mark-all-read') {
+    REQUESTS.forEach((r) => S.inbox.read.add(r.id));
+    announce('All Inbox items marked as read');
+  } else if (act === 'toggle-panel') {
+    const st = rqs(btn.dataset.id);
+    if (st) { st.panel = st.panel === btn.dataset.panel ? null : btn.dataset.panel; st.feedback = null; }
+  } else if (act === 'close-panel') {
+    const st = rqs(btn.dataset.id);
+    if (st) st.panel = null;
+  } else if (act === 'validate-req') {
+    const item = reqById(btn.dataset.id);
+    const st = rqs(btn.dataset.id);
+    if (item && st) {
+      if (item.cls === 'permission' && !st.assent) {
+        st.feedback = { intent: 'err', title: 'Confirmation required', text: 'Review the action summary and check the approval box before continuing.' };
+      } else if ((item.cls === 'scope_choice' || (item.cls === 'fact' && item.input.kind === 'choice')) && !st.option) {
+        st.feedback = { intent: 'err', title: 'Response not sent', text: 'Choose one of the options first.' };
+      } else if (item.cls === 'fact' && item.input.kind === 'text' && !st.noteText.trim()) {
+        st.feedback = { intent: 'err', title: 'Response not sent', text: 'Enter the requested response. Your wording will be sent unchanged.' };
+      } else {
+        st.feedback = { intent: 'info', title: 'Offline mockup preview', text: 'Validation passed locally. In live Canvas, this submits your response to the request owner.' };
+      }
+    }
+  } else if (act === 'panel-note') {
+    const st = rqs(btn.dataset.id);
+    if (st) {
+      if (btn.dataset.panel === 'capture' && !st.captureText.trim()) {
+        st.feedback = { intent: 'err', title: 'Text required', text: 'Enter the text to save before saving a work item.' };
+      } else {
+        st.panel = null;
+        st.feedback = { intent: 'info', title: 'Offline mockup preview', text: 'In live Canvas, this sends the selected action to the request owner.' };
+      }
+    }
+  }
+  render();
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (S.reviewSourceOpen) { S.reviewSourceOpen = false; S.focusKey = 'rev-src'; render(); }
+    else if (S.drawer) { S.drawer = null; render(); }
+  }
+});
+
+window.addEventListener('resize', () => render());
+
+readUrl();
+render();
+</script>
+</body>
+</html>

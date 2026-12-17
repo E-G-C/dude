@@ -11,6 +11,11 @@
  * file transaction whose postcondition and lint failures remove both. A crash
  * mid-transaction is not covered. Invalid advice refuses before any write and
  * never falls back to the ordinary capture.
+ *
+ * `--attachments <absolute-manifest-file>` is also optional. When present, the
+ * manifest and every staged upload are verified before any write, and every
+ * attachment is created under `.dude/attachments/<NNN>-<slug>/` inside the same
+ * atomic file transaction as the ledger (and receipt, if advised).
  */
 
 import { spawnSync } from 'node:child_process';
@@ -23,10 +28,12 @@ import {
   inventoryLifecycleIdentities,
 } from '../dude-engine/lib/feature.mjs';
 import { parseFrontmatterScalars, parseIdeaIdentity } from '../dude-engine/lib/feature-identity.mjs';
+import { WORKSPACE_PATHS } from '../dude-engine/lib/workspace-paths.mjs';
 import { applyAtomicFileBatch } from './atomic-file-batch.mjs';
+import { readStagedAttachmentManifest } from './attachments.mjs';
 
 const LINT_PATH = fileURLToPath(new URL('../dude-lint/lint.mjs', import.meta.url));
-const USAGE = 'expected exactly --root, --slug, and --stage, and optionally --number-advice';
+const USAGE = 'expected exactly --root, --slug, and --stage, and optionally --number-advice and --attachments';
 
 /** @param {unknown} error */
 function errorMessage(error) {
@@ -35,13 +42,15 @@ function errorMessage(error) {
 
 /** @param {string[]} args */
 function parseArguments(args) {
-  if (args.length !== 6 && args.length !== 8) throw new Error(USAGE);
+  if (args.length !== 6 && args.length !== 8 && args.length !== 10) throw new Error(USAGE);
   /** @type {Map<string, string>} */
   const options = new Map();
   for (let index = 0; index < args.length; index += 2) {
     const option = args[index];
     const value = args[index + 1];
-    if (!['--root', '--slug', '--stage', '--number-advice'].includes(option)) throw new Error(`unknown argument ${option}`);
+    if (!['--root', '--slug', '--stage', '--number-advice', '--attachments'].includes(option)) {
+      throw new Error(`unknown argument ${option}`);
+    }
     if (options.has(option)) throw new Error(`option ${option} must appear exactly once`);
     if (!value || value.startsWith('--')) throw new Error(`option ${option} requires a value`);
     options.set(option, value);
@@ -51,10 +60,12 @@ function parseArguments(args) {
   const slug = /** @type {string} */ (options.get('--slug'));
   const stage = /** @type {string} */ (options.get('--stage'));
   const numberAdvice = options.get('--number-advice') ?? null;
+  const attachments = options.get('--attachments') ?? null;
   if (!/^[a-z0-9][a-z0-9-]*$/.test(slug)) throw new Error('--slug must be one exact canonical frontmatter slug');
   if (!path.isAbsolute(stage)) throw new Error('--stage must be an absolute file path');
   if (numberAdvice !== null && !path.isAbsolute(numberAdvice)) throw new Error('--number-advice must be an absolute file path');
-  return { root, slug, stage, numberAdvice };
+  if (attachments !== null && !path.isAbsolute(attachments)) throw new Error('--attachments must be an absolute file path');
+  return { root, slug, stage, numberAdvice, attachments };
 }
 
 /** @param {string} stagePath @param {string} slug */
@@ -89,6 +100,9 @@ function readStagedLedger(stagePath, slug) {
  */
 function main(options, numberAdvice) {
   const staged = readStagedLedger(options.stage, options.slug);
+  const stagedAttachments = options.attachments !== null
+    ? readStagedAttachmentManifest(options.attachments, { workspaceRoot: options.root })
+    : [];
   // Advice is checked whole against the staged draft, this workspace, and its
   // own recorded conversation before the authoritative inventory below.
   const advice = numberAdvice && options.numberAdvice !== null
@@ -112,7 +126,8 @@ function main(options, numberAdvice) {
     ? numberAdvice.chooseAdvisedNumber(advice, /** @type {number} */ (inventory.nextNumberValue))
     : null;
 
-  const ideaPath = `.dude/ideas/${selection ? selection.number : inventory.nextNumber}-${options.slug}.md`;
+  const allocatedNumber = selection ? selection.number : inventory.nextNumber;
+  const ideaPath = `${WORKSPACE_PATHS.IDEAS_DIR}/${allocatedNumber}-${options.slug}.md`;
   const identity = parseIdeaIdentity(ideaPath);
   if (identity === null) throw new Error('allocated idea identity is invalid');
   const expectedIdeas = [
@@ -135,6 +150,13 @@ function main(options, numberAdvice) {
   if (numberAdvice && advice && selection) {
     const receipt = numberAdvice.captureReceipt(advice, selection, ideaPath);
     changes.push({ path: receipt.path, expected: 'missing', staged: receipt.bytes });
+  }
+  for (const entry of stagedAttachments) {
+    changes.push({
+      path: `${WORKSPACE_PATHS.ATTACHMENTS_DIR}/${allocatedNumber}-${options.slug}/${entry.name}`,
+      expected: 'missing',
+      staged: entry.content,
+    });
   }
   applyAtomicFileBatch({
     root: path.resolve(options.root),
