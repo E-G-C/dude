@@ -612,7 +612,7 @@ test("the install mechanism cannot reach the pack's tests", () => {
   const declaration = /const COPY_DIRS = \[([^\]]*)\];/.exec(compose);
   assert.ok(declaration, COPY_DIRS_HINT);
   const copyDirs = [...declaration[1].matchAll(/'([^']+)'|"([^"]+)"/g)].map((match) => match[1] ?? match[2]);
-  assert.deepEqual(copyDirs, ["agents", "skills", "instructions", "prompts"]);
+  assert.deepEqual(copyDirs, ["agents", "skills", "instructions", "prompts", "apps"]);
   assert.ok(!copyDirs.includes("tests"), "compose would now install the pack's tests directory");
 
   const installed = [];

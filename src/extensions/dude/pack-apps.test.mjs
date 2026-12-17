@@ -1664,4 +1664,3 @@ test('104 T001 real writing-pack Prose Polisher passes validation, CSP-safe serv
   const lint = runCliScript(LINT_SCRIPT_PATH, [workspace]);
   assert.equal(lint.status, 0, lint.output);
 });
-

@@ -618,4 +618,3 @@ test('104 T001 createPackAppClient replays frozen init to late onInit subscriber
   client.onInit(() => { afterDisposeCalled += 1; });
   assert.equal(afterDisposeCalled, 0);
 });
-
