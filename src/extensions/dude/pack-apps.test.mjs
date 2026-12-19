@@ -590,6 +590,8 @@ test('verifyPackAppInvocation validates complete invocation with dropped file, m
   assert.equal(verifiedAll.pack, 'writing');
   assert.equal(verifiedAll.appId, 'prose-polisher');
   assert.equal(verifiedAll.dirName, 'dude-pack-writing-prose-polisher');
+  assert.equal(verifiedAll.kind, 'iframe');
+  assert.equal(verifiedAll.initialSurface, null);
   assert.equal(verifiedAll.name, 'Prose Polisher');
   assert.equal(verifiedAll.appRevision, app.revision);
   assert.equal(verifiedAll.profileRevision, discovered.profileRevision);
@@ -1652,6 +1654,9 @@ test('104 T001 real writing-pack Prose Polisher passes declarative validation, r
     mode: 'full',
     files: [draft],
   });
+  assert.equal(fullInv.kind, 'declarative');
+  assert.equal(Object.isFrozen(fullInv.initialSurface), true);
+  assert.deepEqual(fullInv.initialSurface, app.initialSurface);
   assert.equal(fullInv.routes.length, 2);
 
   const plainInv = verifyPackAppInvocation(workspace, {
@@ -1817,7 +1822,7 @@ test('117 T001 readPackApps exposes declarative kind + initialSurface with null 
   assert.equal(iframeHtml.mime, 'text/html; charset=utf-8');
   assert.ok(iframeHtml.csp);
 
-  // verifyPackAppInvocation succeeds on installed declarative app.
+  // verifyPackAppInvocation succeeds on installed declarative and iframe apps with kind + initialSurface.
   const verified = verifyPackAppInvocation(root, {
     pack: 'notes',
     appId: 'decl-helper',
@@ -1827,7 +1832,20 @@ test('117 T001 readPackApps exposes declarative kind + initialSurface with null 
   });
   assert.equal(verified.pack, 'notes');
   assert.equal(verified.appId, 'decl-helper');
+  assert.equal(verified.kind, 'declarative');
+  assert.equal(Array.isArray(verified.initialSurface), true);
+  assert.equal(Object.isFrozen(verified.initialSurface), true);
+  assert.deepEqual(verified.initialSurface, declSurface);
   assert.equal(verified.files[0].content, '\uFEFF# Hello\n');
+
+  const verifiedIframe = verifyPackAppInvocation(root, {
+    pack: 'writing',
+    appId: 'prose-polisher',
+    appRevision: iframeItem.revision,
+    mode: 'full',
+  });
+  assert.equal(verifiedIframe.kind, 'iframe');
+  assert.equal(verifiedIframe.initialSurface, null);
 
   // Live HTTP Canvas server returns declarative metadata via /api/pack-apps and 403 on /pack-app/notes/decl-helper/surface.json.
   const needsYou = createNeedsYou({ root });

@@ -3687,7 +3687,7 @@ test('T012 anchoring regression: nested-scroll Open comment clips then recovers 
         )));
         assert.equal(
           productAppSha256,
-          'dc10f2dc29aaaa993061ff73ea5acf654707912728a31aa659b29111a5556508',
+          '6f6aeb53c73397725d9385598517ea069614e8bfbbd4c87486f33f9b14a28601',
           'the exact-source regression executes the current published product UI',
         );
         const exactHarnessOptions = {
@@ -38056,6 +38056,10 @@ test('117 T004 Combined 118+117 real-pack declarative E2E acceptance & Design Cl
     // Call dude_mini_app_run(op="read") and verify negotiated capabilities + verified routes + BOM-free >4KiB copy!
     const pass1Read = JSON.parse((await aguiRuns.tool.handler({ op: 'read', runId: pass1RunId }, toolInv())).textResultForLlm);
     assert.equal(pass1Read.status, 'ok');
+    assert.equal(pass1Read.appKind, 'declarative', 'Stage 3: op=read reports declarative appKind');
+    assert.equal(pass1Read.surfaceSeeded, true, 'Stage 3: Pass 1 declarative surface is pre-seeded on the server');
+    assert.equal(Array.isArray(pass1Read.initialSurface), true, 'Stage 3: op=read includes initialSurface array');
+    assert.deepEqual(pass1Read.dataModel.result, { notes: '', revised: '' }, 'Stage 3: op=read merges declared default dataModel.result');
     assert.deepEqual(pass1Read.routes, [
       { kind: 'skill', name: 'dude-pack-writing-style' },
       { kind: 'skill', name: 'dude-pack-writing-avoid-ai-tropes' },
@@ -38073,8 +38077,16 @@ test('117 T004 Combined 118+117 real-pack declarative E2E acceptance & Design Cl
     assert.equal(pass1Read.files[0].sha256, sampleDraftNoBomSha, 'Stage 3: SHA-256 matches BOM-free UTF-8 copy');
     assertNoForbiddenPathKeys(pass1Read, 'pass1Read');
 
-    // Emit Pass 1 surface (including dude:mini-app custom catalog components over SSE!) + finish!
-    const initialSurfaceDef = JSON.parse(fs.readFileSync(path.join(appDirPath, 'surface.json'), 'utf8'))[0].createSurface;
+    // Guard against closing an empty panel: op=finish without operations before emit refuses while leaving Pass 1 active!
+    const prematureFinish = JSON.parse((await aguiRuns.tool.handler({
+      op: 'finish',
+      runId: pass1RunId,
+      summary: 'Premature close before emit.',
+    }, toolInv())).textResultForLlm);
+    assert.equal(prematureFinish.status, 'refused', 'Stage 3: empty finish before emit must be refused');
+    assert.equal(prematureFinish.reason, 'no_operations_emitted', 'Stage 3: empty finish refusal reason is no_operations_emitted');
+
+    // Emit Pass 1 results via updateDataModel ONLY (against pre-seeded declarative surface) + finish!
     const pass1Revised = [
       '# Workspace Sync Release Notes Draft',
       '',
@@ -38099,25 +38111,17 @@ test('117 T004 Combined 118+117 real-pack declarative E2E acceptance & Design Cl
       runId: pass1RunId,
       operations: [{
         version: '1.0',
-        createSurface: {
+        updateDataModel: {
           surfaceId: 'writing:prose-polisher',
-          catalogId: initialSurfaceDef.catalogId,
-          components: initialSurfaceDef.components,
-          dataModel: {
-            draft: {
-              files: [{ name: 'sample-draft.md', mimeType: 'text/markdown', content: pass1Read.files[0].content }],
-              mode: 'full',
-              focusNote: focusNotePass1,
-            },
-            result: {
-              notes: pass1Notes,
-              revised: pass1Revised,
-            },
+          path: '/result',
+          value: {
+            notes: pass1Notes,
+            revised: pass1Revised,
           },
         },
       }],
     }, toolInv())).textResultForLlm);
-    assert.equal(pass1Emit.status, 'emitted', 'Stage 3: op=emit streamed dude:mini-app snapshot over SSE');
+    assert.equal(pass1Emit.status, 'emitted', 'Stage 3: op=emit updateDataModel-only streamed dude:mini-app snapshot over SSE');
 
     const pass1Finish = JSON.parse((await aguiRuns.tool.handler({
       op: 'finish',

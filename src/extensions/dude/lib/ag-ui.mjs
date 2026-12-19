@@ -45,7 +45,7 @@ export const AGUI_LIMITS = Object.freeze({
 /**
  * @typedef {'invalid_input'|'unsupported_event'|'payload_too_large'|'unsafe_key'|
  * 'external_path_rejected'|'run_busy'|'unknown_run'|'run_not_active'|'stale_revision'|
- * 'surface_not_found'|'invalid_a2ui_operation'|'session_idle_without_result'|
+ * 'surface_not_found'|'invalid_a2ui_operation'|'no_operations_emitted'|'session_idle_without_result'|
  * 'host_unavailable'|'identity_mismatch'|'capacity'} AguiErrorCode
  */
 
@@ -53,11 +53,13 @@ export class AguiError extends Error {
   /**
    * @param {AguiErrorCode} code
    * @param {string} [message]
+   * @param {string | null} [detailCode]
    */
-  constructor(code, message = code) {
+  constructor(code, message = code, detailCode = null) {
     super(message);
     this.name = 'AguiError';
     this.code = code;
+    this.detailCode = typeof detailCode === 'string' && detailCode.length > 0 ? detailCode : null;
   }
 }
 
@@ -429,9 +431,9 @@ function checkOptionalTimestamp(value) {
 function mapA2uiError(err, fallbackCode) {
   if (err instanceof AguiError) return err;
   if (err instanceof A2uiError) {
-    if (err.code === 'unsafe_key') return new AguiError('unsafe_key', err.message);
-    if (err.code === 'payload_too_large') return new AguiError('payload_too_large', err.message);
-    return new AguiError(fallbackCode, err.message);
+    if (err.code === 'unsafe_key') return new AguiError('unsafe_key', err.message, err.code);
+    if (err.code === 'payload_too_large') return new AguiError('payload_too_large', err.message, err.code);
+    return new AguiError(fallbackCode, err.message, err.code);
   }
   return new AguiError(fallbackCode, err instanceof Error ? err.message : String(err));
 }
