@@ -3687,7 +3687,7 @@ test('T012 anchoring regression: nested-scroll Open comment clips then recovers 
         )));
         assert.equal(
           productAppSha256,
-          '23843029e1e2a9b9e7b9845904e0594514311d39c6963ae61b354f4ff5bce215',
+          'dc10f2dc29aaaa993061ff73ea5acf654707912728a31aa659b29111a5556508',
           'the exact-source regression executes the current published product UI',
         );
         const exactHarnessOptions = {
@@ -13628,12 +13628,23 @@ function serveRecordedUpstream(workspace) {
  *   `githubSession` is the extension's one GitHub sign-in (089), which production gives every Canvas; without it the route answers unavailable.
  */
 async function openAboutCanvas(context, slug, { review = false, deviceScale = null, baseRelease = null, packs: packOptions = {},
-  upstream = ABOUT_RECORDED_REPO, prepare = () => {}, githubSession = null } = {}) {
-  const [{ createNeedsYou }, { createReview }, { openInstance, closeInstance }, { createBundleUpgrade }] = await Promise.all([
+  upstream = ABOUT_RECORDED_REPO, prepare = () => {}, githubSession = null, agui = false } = {}) {
+  const [
+    { createNeedsYou },
+    { createReview },
+    { openInstance, closeInstance },
+    { createBundleUpgrade },
+    { createAguiRuns },
+    { createCopilotHostAdapter, normalizeCopilotEvent },
+    { createMiniAppA2uiRegistry },
+  ] = await Promise.all([
     import('../../src/extensions/dude/lib/needs-you.mjs'),
     import('../../src/extensions/dude/lib/review.mjs'),
     import('../../src/extensions/dude/lib/canvas-server.mjs'),
     import('../../src/extensions/dude/lib/bundle-upgrade.mjs'),
+    import('../../src/extensions/dude/lib/ag-ui-runs.mjs'),
+    import('../../src/extensions/dude/lib/copilot-host-adapter.mjs'),
+    import('../../src/extensions/dude/lib/mini-app-catalog.mjs'),
   ]);
   const workspace = createReviewWorkspaceFixture();
   const packs = addSettingsPackFixture(workspace, 'local', packOptions);
@@ -13650,13 +13661,24 @@ async function openAboutCanvas(context, slug, { review = false, deviceScale = nu
   const cancelled = new Set();
   const provider = createNeedsYou({ root: workspace.root,
     ...(review ? { reviewAdapter: createReview({ root: workspace.root }) } : {}) });
+  const aguiRuns = agui
+    ? createAguiRuns({ root: workspace.root, needsYou: provider, registry: createMiniAppA2uiRegistry() })
+    : null;
   const session = {
     sessionId: `${slug}-${randomUUID()}`,
     send: async input => { sends.push(input); return `unexpected-${sends.length}`; },
     rpc: { queue: { pendingItems: async () => ({ items: [], steeringMessages: [], inFlightSteeringCount: 0 }) } },
   };
   provider.bindSession(/** @type {any} */ (session));
-  provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+  if (aguiRuns) aguiRuns.bindHost(createCopilotHostAdapter(session));
+  const emitHostEvent = copilotEvent => {
+    provider.onEvent(copilotEvent);
+    if (aguiRuns) {
+      const normalized = normalizeCopilotEvent(copilotEvent);
+      if (normalized) aguiRuns.onHostEvent(normalized);
+    }
+  };
+  emitHostEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
   const controller = new AbortController(), toolResults = [];
   /** @param {Record<string, any>} request */
   const ask = request => {
@@ -13680,6 +13702,7 @@ async function openAboutCanvas(context, slug, { review = false, deviceScale = nu
         if (driver) await cleanupBrowserDriver(driver);
       } finally {
         try { if (instance) await closeInstance(id); } finally {
+          aguiRuns?.dispose('test_closed');
           provider.dispose();
           await releaseTracking();
           restore();
@@ -13700,7 +13723,7 @@ async function openAboutCanvas(context, slug, { review = false, deviceScale = nu
     // 072: the extension's update controller, as production passes it. These
     // cases never start a session check, so nothing is contacted.
     instance = await openInstance(id, message => { logs.push(String(message)); }, null, { root: workspace.root }, provider,
-      createBundleUpgrade({ root: workspace.root }), githubSession);
+      createBundleUpgrade({ root: workspace.root }), githubSession, null, aguiRuns);
     if (context?.signal?.aborted) throw context.signal.reason ?? new Error('Test aborted');
     driver = await startBrowser(deviceScale, { signal: context?.signal });
     if (context?.signal?.aborted) throw context.signal.reason ?? new Error('Test aborted');
@@ -13717,7 +13740,7 @@ async function openAboutCanvas(context, slug, { review = false, deviceScale = nu
   page.on('Page.frameNavigated', event => { if (!event.frame.parentId) navigations.push(event.frame.url); });
   const reads = route => requests.filter(entry => entry.url === `${origin}${route}`);
   return {
-    workspace, packs, provider, session, instance, driver, page, output, origin, sends, runtimeErrors, requests,
+    workspace, packs, provider, aguiRuns, emitHostEvent, session, instance, driver, page, output, origin, sends, runtimeErrors, requests,
     cancelled, windows, navigations, ask, close, releaseTracking, logs,
     aboutReads: () => reads('/api/about'),
     packReads: () => reads('/api/packs'),
@@ -35621,18 +35644,19 @@ test('104 T002 Pack Apps launcher: rail, 2-state catalog, topic search, single-c
     assert.deepEqual(canvas.runtimeErrors, [], 'zero runtime errors in empty state');
   });
 
-  // 2. Real writing-pack Prose Polisher full T002 smoke journey (using openAboutCanvas directly because the bridge invokes the session).
+  // 2. Real writing-pack Prose Polisher full T002 smoke journey (declarative A2UI over AG-UI).
   const writingSrc = path.join(ROOT, 'packs', 'writing');
   const canvas = await openAboutCanvas(context, 't104-writing', {
     packs: { library: false },
     upstream: null,
+    agui: true,
     prepare: workspace => {
       t083Engine(workspace);
       fs.cpSync(writingSrc, path.join(workspace.root, 'packs', 'writing'), { recursive: true });
     },
   });
   try {
-    const { page, workspace } = canvas;
+    const { page, workspace, aguiRuns, emitHostEvent, session } = canvas;
     await navigate(page, null, 1440, 'light', canvas.origin);
     await until(() => evaluate(page, `document.body.innerText.includes('Connected')`), 'connected writing workspace');
     await clickRailTab(page, 'apps');
@@ -35800,11 +35824,11 @@ test('104 T002 Pack Apps launcher: rail, 2-state catalog, topic search, single-c
       && document.querySelector('[data-app-tile="writing/prose-polisher"]')?.getAttribute('data-app-status') === 'installed'`), 'live switch to Installed and rail updated');
     assert.equal(fs.readFileSync(customSkill, 'utf8'), customBytes, 'customized writing skill stayed byte-for-byte untouched');
 
-    // Single-click Installed tile stays selection-only; Open app mounts sandboxed iframe and receives real bridge init + invoke.
+    // Single-click Installed tile stays selection-only; Find work launches declarative Prose Polisher natively (zero iframes) and runs AG-UI end-to-end.
     await clickSettingsControl(page, `document.querySelector('[data-app-tile="writing/prose-polisher"]')`);
-    assert.equal(await evaluate(page, `Boolean(document.querySelector('[data-app-frame="writing/prose-polisher"]'))`), false, 'single-click on Installed tile is selection-only');
+    assert.equal(await evaluate(page, `Boolean(document.querySelector('[data-app-host="writing/prose-polisher"]'))`), false, 'single-click on Installed tile is selection-only');
 
-    // Verify Find work discovers the installed app.
+    // Verify Find work discovers and opens the declarative installed app.
     await clickSettingsControl(page, `document.querySelector('header [aria-haspopup="dialog"]')`);
     await until(() => evaluate(page, `Boolean(document.querySelector('[role="combobox"][aria-label*="Find work"]'))`), 'Find work open');
     await evaluate(page, `document.querySelector('[role="combobox"][aria-label*="Find work"]').focus()`);
@@ -35812,35 +35836,65 @@ test('104 T002 Pack Apps launcher: rail, 2-state catalog, topic search, single-c
     await until(() => evaluate(page, `document.querySelector('.dude-finder-list')?.innerText.includes('Prose Polisher')`), 'Find work lists Prose Polisher');
     await key(page, 'Enter');
     await until(() => evaluate(page, `(() => {
-      const frame = document.querySelector('[data-app-frame="writing/prose-polisher"]');
-      return Boolean(frame && frame.getAttribute('sandbox') === 'allow-scripts'
-        && frame.getAttribute('src') === '/pack-app/writing/prose-polisher/index.html');
-    })()`), 'sandboxed Prose Polisher iframe mounted via Find work');
+      const host = document.querySelector('[data-app-host="writing/prose-polisher"][data-app-kind="declarative"]');
+      const surface = host?.querySelector('[data-a2ui-surface="writing:prose-polisher"]');
+      return Boolean(host && surface && document.querySelectorAll('iframe').length === 0);
+    })()`), 'declarative Prose Polisher mounted natively via Find work with zero iframes');
 
-    // Verify live bridge init & invoke inside the opaque sandbox="allow-scripts" OOPIF iframe!
-    const appTarget = await until(async () => {
-      const { targetInfos } = await page.send('Target.getTargets');
-      return targetInfos.find(info => info.type === 'iframe' && info.url.includes('/pack-app/writing/prose-polisher/index.html')) ?? null;
-    }, 'sandboxed Prose Polisher iframe target');
-    const { sessionId: appSession } = await page.send('Target.attachToTarget', { targetId: appTarget.targetId, flatten: true });
-    await page.send('Runtime.enable', {}, appSession);
-    const evalFrame = async expr => {
-      const r = await page.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, appSession);
-      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? 'frame eval error');
-      return r.result?.value;
+    // Load local sample draft and run an AG-UI pass cleanly.
+    const toolInv = () => ({
+      sessionId: session.sessionId,
+      toolName: 'dude_mini_app_run',
+      toolCallId: randomUUID(),
+      signal: new AbortController().signal,
+    });
+    session.send = async input => {
+      canvas.sends.push(input);
+      const msgId = `msg-104-t002-${canvas.sends.length}`;
+      emitHostEvent({ id: randomUUID(), type: 'user.message', data: { content: input.prompt, messageId: msgId, delivery: 'idle' } });
+      return msgId;
     };
-    await until(() => evalFrame(`Boolean(document.documentElement.style.getPropertyValue('--dude-bg-surface').trim())`), 'bridge init synced --dude-* tokens into sandboxed iframe');
-    assert.equal(await evalFrame(`document.getElementById('theme-indicator')?.textContent?.trim()`), 'Clearline light');
-    await evalFrame(`document.querySelector('[data-sample="release"]').click()`);
-    await until(() => evalFrame(`document.getElementById('loaded-file-name')?.textContent?.trim() === 'release-notes-draft.md'`), 'sample draft loaded in Prose Polisher');
-    await evalFrame(`document.getElementById('invoke-btn').click()`);
-    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('Sent to Dude')`), 'bridge invoke returned truthful sent receipt');
-    const invokeState = await evalFrame(`document.getElementById('handoff-status')?.innerText ?? ''`);
-    assert.ok(invokeState.includes('false'), 'bridge receipt reports applied: false');
-    assert.equal(canvas.requests.some(r => r.url.endsWith('/pack-app-bridge/bridge.mjs')), true, 'runtime dynamic bridge module fetched');
-    assert.equal(canvas.requests.some(r => r.url.endsWith('/api/pack-apps/invoke')), true, 'bridge brokered POST /api/pack-apps/invoke');
-    assert.equal(canvas.sends.length, 1, 'exactly one coordinator-owned prompt delivered to session');
-    assert.ok(canvas.sends[0].prompt.includes('dude-pack-writing-style') && canvas.sends[0].prompt.includes('dude-pack-writing-avoid-ai-tropes'), 'prompt routes only through verified writing-pack skills');
+
+    await clickSettingsControl(page, `document.querySelector('[data-miniapp-sample="release"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-miniapp-file="release-notes-draft.md"]'))`), 'sample draft loaded in declarative Prose Polisher');
+    await clickSettingsControl(page, `document.querySelector('[data-a2ui-component-id="rewrite-btn"]')`);
+    await until(() => canvas.sends.length === 1, 'AG-UI pointer prompt delivered to session');
+    const t002RunMatch = /runId=([A-Za-z0-9_.:/@-]+)/.exec(canvas.sends[0].prompt);
+    assert.ok(t002RunMatch, 'pointer prompt includes runId');
+    assert.equal(canvas.sends[0].prompt.includes('game-changing'), false, 'pointer prompt never embeds raw sample prose');
+    const t002Read = JSON.parse((await aguiRuns.tool.handler({ op: 'read', runId: t002RunMatch[1] }, toolInv())).textResultForLlm);
+    assert.equal(t002Read.status, 'ok');
+    assert.deepEqual(t002Read.routes, [
+      { kind: 'skill', name: 'dude-pack-writing-style' },
+      { kind: 'skill', name: 'dude-pack-writing-avoid-ai-tropes' },
+    ], 'AG-UI read returns verified writing-pack skill routes');
+    const t002Revised = '# Dude Canvas v0.9\n\nDude Canvas v0.9 adds structured workflows.\nWe upgraded Node.js to 24.\n';
+    const t002Finish = JSON.parse((await aguiRuns.tool.handler({
+      op: 'finish',
+      runId: t002RunMatch[1],
+      operations: [{
+        version: '1.0',
+        createSurface: {
+          surfaceId: 'writing:prose-polisher',
+          catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+          dataModel: {
+            draft: {
+              files: [{ name: t002Read.files[0].name, mimeType: t002Read.files[0].mimeType, content: t002Read.files[0].content }],
+              mode: 'full',
+              focusNote: '',
+            },
+            result: { notes: '- Cut hype phrases and filler.', revised: t002Revised },
+          },
+        },
+      }],
+      summary: 'Rewrote release-notes-draft.md.',
+    }, toolInv())).textResultForLlm);
+    assert.equal(t002Finish.status, 'finished');
+    emitHostEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+    await until(() => evaluate(page, `document.querySelector('[data-app-status-badge="updated"]') !== null
+      && document.querySelector('[data-miniapp-widget="MarkdownPreview"]')?.innerText.includes('Cut hype phrases')
+      && document.querySelectorAll('[data-miniapp-widget="DiffViewer"] [data-diff-line="add"]').length > 0`), 'declarative Prose Polisher updated in place with diff and notes');
+    assert.equal(canvas.requests.some(r => r.url.endsWith('/api/ag-ui/runs')), true, 'declarative app called POST /api/ag-ui/runs');
 
     // Check Settings > Packs card actions (Open app + Remove app) via View pack.
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-context-pane button')].find(b => b.textContent.trim() === 'View pack')`);
@@ -35849,13 +35903,13 @@ test('104 T002 Pack Apps launcher: rail, 2-state catalog, topic search, single-c
 
     // Click Open app from Settings > Packs -> returns to open Prose Polisher, then test compact <1080px single aria-modal handoff + app-only removal!
     await clickSettingsControl(page, `document.querySelector('[data-pack-open-app="writing/prose-polisher"]')`);
-    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-frame="writing/prose-polisher"]'))`), 'Open app from Settings > Packs launches app');
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-host="writing/prose-polisher"][data-app-kind="declarative"]'))`), 'Open app from Settings > Packs launches declarative app');
     await navigate(page, null, 768, 'light', canvas.origin);
     await until(() => evaluate(page, `document.body.innerText.includes('Connected')`), 'reconnected at 768px');
     await clickSettingsControl(page, `document.querySelector('[aria-label="Open navigation"]')`);
     await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-nav="writing/prose-polisher"]'))`), 'rail drawer lists installed app');
     await clickSettingsControl(page, `document.querySelector('[data-app-nav="writing/prose-polisher"]')`);
-    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-frame="writing/prose-polisher"]'))`), 'app opened from compact nav drawer');
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-host="writing/prose-polisher"][data-app-kind="declarative"]'))`), 'declarative app opened from compact nav drawer');
     await clickSettingsControl(page, `document.querySelector('[aria-label="Context pane"]')`);
     await until(() => evaluate(page, `document.querySelectorAll('[aria-modal="true"]').length === 1`), 'compact right drawer open');
     await clickSettingsControl(page, `[...document.querySelectorAll('[role="dialog"][aria-label="Context pane"] button')].find(b => b.textContent.trim() === 'Remove app')`);
@@ -35867,32 +35921,15 @@ test('104 T002 Pack Apps launcher: rail, 2-state catalog, topic search, single-c
     await until(() => evaluate(page, `document.querySelector('[data-app-removed="app-only"]')?.innerText.includes('Prose Polisher was removed from the writing pack')`), 'distinct app-only removal notice shown while app was open');
     assert.equal(fs.readFileSync(customSkill, 'utf8'), customBytes, 'customized writing skill still byte-for-byte untouched after remove-app');
 
-    // Regression (Finding 1): Clicking Install app on [data-app-removed="app-only"] waits for /api/pack-apps refresh, reloads real framePath (NOT about:blank), clears banner, and initializes bridge cleanly.
-    const beforeReinstallTargets = new Set(
-      (await page.send('Target.getTargets')).targetInfos.filter(info => info.type === 'iframe').map(info => info.targetId),
-    );
+    // Regression (Finding 1): Clicking Install app on [data-app-removed="app-only"] waits for /api/pack-apps refresh, remounts declarative surface cleanly, and clears banner.
     await clickSettingsControl(page, `[...document.querySelectorAll('[data-app-removed="app-only"] button')].find(b => b.textContent.trim() === 'Install app')`);
     await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'`), 'reinstall add-app preview ready');
     await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
     await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'success'`), 'reinstall add-app succeeded');
     await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
     await until(() => evaluate(page, `!document.querySelector('[data-app-removed]')
-      && document.querySelector('[data-app-frame="writing/prose-polisher"]')?.getAttribute('src') === '/pack-app/writing/prose-polisher/index.html'`), 'removal banner cleared and iframe reloaded with real framePath');
-    const reinstalledTarget = await until(async () => {
-      const { targetInfos } = await page.send('Target.getTargets');
-      return targetInfos.find(info => info.type === 'iframe' && !beforeReinstallTargets.has(info.targetId)
-        && info.url.includes('/pack-app/writing/prose-polisher/index.html')) ?? null;
-    }, 'freshly remounted Prose Polisher iframe target (not about:blank)');
-    const { sessionId: reinstalledSession } = await page.send('Target.attachToTarget', { targetId: reinstalledTarget.targetId, flatten: true });
-    await page.send('Runtime.enable', {}, reinstalledSession);
-    const evalReinstalled = async expr => {
-      const r = await page.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, reinstalledSession);
-      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? 'reinstalled frame eval error');
-      return r.result?.value;
-    };
-    assert.ok((await evalReinstalled(`location.href`)).endsWith('/pack-app/writing/prose-polisher/index.html'), 'reinstalled iframe loaded real pack-app document, not about:blank');
-    await until(() => evalReinstalled(`Boolean(document.documentElement.style.getPropertyValue('--dude-bg-surface').trim())`), 'bridge init synced tokens into reinstalled iframe');
-    assert.equal(await evalReinstalled(`document.getElementById('theme-indicator')?.textContent?.trim()`), 'Clearline light');
+      && Boolean(document.querySelector('[data-app-host="writing/prose-polisher"][data-app-kind="declarative"] [data-a2ui-surface="writing:prose-polisher"]'))`), 'removal banner cleared and declarative Prose Polisher remounted cleanly');
+    assert.equal(await evaluate(page, `document.querySelectorAll('iframe').length`), 0, 'zero iframes after reinstall of declarative Prose Polisher');
     assert.equal(fs.readFileSync(customSkill, 'utf8'), customBytes, 'customized writing skill still untouched after reinstall');
     assert.deepEqual(canvas.runtimeErrors, [], 'zero runtime errors across full 104 T002 journey');
   } finally {
@@ -36355,14 +36392,14 @@ test('104 T003 Pack Apps full acceptance: 20+ apps/topics 2D keyboard & responsi
   });
 
   // =========================================================================
-  // 3. Real writing-pack Prose Polisher full interactive sandbox lifecycle,
-  //    9-theme WCAG AA & forced-colors, 5 viewports, file drops/rejections,
-  //    pass modes, session guards, Before/After diff + copy/download,
-  //    stale revision & full-pack removal, and Round 7 Design Close parity.
+  // 3. Real writing-pack declarative Prose Polisher lifecycle + Round 7 launcher
+  //    grid parity, plus dedicated synthetic kind: "iframe" OOPIF sandbox &
+  //    9-theme bridge CSS token propagation coverage (preserving 103 contract).
   // =========================================================================
   const canvas = await openAboutCanvas(context, 't104-t003-prose', {
     packs: { library: false },
     upstream: null,
+    agui: true,
     prepare: workspace => {
       t083Engine(workspace);
       fs.rmSync(path.join(workspace.root, 'packs'), { recursive: true, force: true });
@@ -36378,7 +36415,7 @@ test('104 T003 Pack Apps full acceptance: 20+ apps/topics 2D keyboard & responsi
   /** @type {any} */
   let shippedParity = null;
   try {
-    const { page, workspace, provider, session } = canvas;
+    const { page, workspace, aguiRuns, emitHostEvent, session } = canvas;
     await navigate(page, null, 1440, 'light', canvas.origin, 900);
     await until(() => evaluate(page, `document.body.innerText.includes('Connected')`), 'connected Prose Polisher workspace');
     await clickRailTab(page, 'apps');
@@ -36433,106 +36470,73 @@ test('104 T003 Pack Apps full acceptance: 20+ apps/topics 2D keyboard & responsi
       return out;
     })()`);
 
-    // Launch Prose Polisher and attach CDP session to the OOPIF sandbox="allow-scripts" iframe!
-    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-context-pane button')].find(b => b.textContent.trim() === 'Open app')`);
-    await until(() => evaluate(page, `document.querySelector('[data-app-frame="writing/prose-polisher"]')?.getAttribute('sandbox') === 'allow-scripts'`), 'Prose Polisher sandboxed iframe mounted');
-
-    const attachProseFrame = async excludeIds => {
-      const target = await until(async () => {
-        const { targetInfos } = await page.send('Target.getTargets');
-        return targetInfos.find(info => info.type === 'iframe' && !excludeIds.has(info.targetId)
-          && info.url.includes('/pack-app/writing/prose-polisher/index.html')) ?? null;
-      }, 'OOPIF Prose Polisher iframe target');
-      const { sessionId } = await page.send('Target.attachToTarget', { targetId: target.targetId, flatten: true });
-      await page.send('Runtime.enable', {}, sessionId);
-      await page.send('Network.enable', {}, sessionId);
-      const evalInFrame = async expr => {
-        const r = await page.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, sessionId);
-        if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? 'frame eval error');
-        return r.result?.value;
-      };
-      return { targetId: target.targetId, sessionId, evalInFrame };
-    };
-
-    const frameConsoleErrors = [];
-    const frameForeignRequests = [];
+    const hostConsoleErrors = [];
     page.on('Runtime.consoleAPICalled', event => {
-      if (event.type === 'error') frameConsoleErrors.push(event.args?.map(a => a.value ?? a.description).join(' ') ?? 'console.error');
-    });
-    page.on('Runtime.exceptionThrown', event => {
-      frameConsoleErrors.push(event.exceptionDetails?.exception?.description ?? event.exceptionDetails?.text ?? 'exception');
-    });
-    page.on('Network.requestWillBeSent', event => {
-      const u = event.request?.url ?? '';
-      if (u && !u.startsWith(canvas.origin) && !/^(?:data|about|blob):/.test(u)) frameForeignRequests.push(u);
+      if (event.type === 'error') hostConsoleErrors.push(event.args?.map(a => a.value ?? a.description).join(' ') ?? 'console.error');
     });
 
-    const prose = await attachProseFrame(new Set());
-    const evalFrame = prose.evalInFrame;
-    await until(() => evalFrame(`Boolean(document.documentElement.style.getPropertyValue('--dude-bg-surface').trim())`), 'bridge init synced tokens into Prose Polisher');
+    // Launch declarative Prose Polisher natively inside Canvas (zero iframes!).
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-context-pane button')].find(b => b.textContent.trim() === 'Open app')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-host="writing/prose-polisher"][data-app-kind="declarative"] [data-a2ui-surface="writing:prose-polisher"]'))`), 'declarative Prose Polisher mounted natively');
+    assert.equal(await evaluate(page, `document.querySelectorAll('iframe').length`), 0, 'declarative Prose Polisher renders zero iframes');
 
     // --- Verify zero .docx claims, .md/.markdown/.txt file drops & .docx/binary/>256KiB rejections preserving loaded draft ---
-    const staticCheck = await evalFrame(`({
-      acceptAttr: document.getElementById('file-input')?.getAttribute('accept'),
-      hasDocxClaim: /\\.docx/i.test(document.body.innerText),
-      originIsNull: window.origin === 'null',
-      resources: performance.getEntriesByType('resource').map(e => e.name),
-    })`);
-    assert.equal(staticCheck.acceptAttr, '.md,.markdown,.txt', 'file input accepts strictly .md, .markdown, .txt');
-    assert.equal(staticCheck.hasDocxClaim, false, 'zero .docx acceptance claim inside Prose Polisher');
-    assert.equal(staticCheck.originIsNull, true, 'Prose Polisher runs inside opaque sandbox origin ("null")');
-    assert.deepEqual(
-      staticCheck.resources.filter(u => !u.startsWith(canvas.origin) && !/^(?:data|about|blob):/.test(u)),
-      [],
-      'zero external resource requests made during OOPIF Prose Polisher load',
-    );
+    const staticCheck = await evaluate(page, `(() => {
+      const ws = document.querySelector('[data-app-host="writing/prose-polisher"]');
+      return {
+        acceptAttr: ws.querySelector('input[type="file"]')?.getAttribute('accept') ?? '',
+        hasDocxClaim: /\\.docx/i.test(ws.innerText),
+      };
+    })()`);
+    assert.ok(staticCheck.acceptAttr.includes('.md') && staticCheck.acceptAttr.includes('.markdown') && staticCheck.acceptAttr.includes('.txt'), 'file input accepts .md, .markdown, .txt');
+    assert.equal(staticCheck.hasDocxClaim, false, 'zero .docx acceptance claim inside declarative Prose Polisher');
 
-    const dropFile = (name, bytesExpr, mime = 'text/plain') => evalFrame(`(async () => {
-      const dz = document.getElementById('dropzone');
+    const dropFile = (name, bytesExpr, mime = 'text/plain') => evaluate(page, `(async () => {
+      const dz = document.querySelector('[data-miniapp-widget="FileDropZone"] .dude-miniapp-dz');
       const data = ${bytesExpr};
       const file = new File([data], ${JSON.stringify(name)}, { type: ${JSON.stringify(mime)} });
       const dt = new DataTransfer();
       dt.items.add(file);
-      const ev = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt });
-      dz.dispatchEvent(ev);
-      await new Promise(r => setTimeout(r, 40));
+      dz.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+      await new Promise(r => setTimeout(r, 60));
+      const errEl = document.querySelector('[data-miniapp-drop-error]');
       return {
-        loadedName: document.getElementById('loaded-file-name')?.textContent?.trim() ?? '',
-        errorHidden: document.getElementById('file-error')?.hidden ?? true,
-        errorText: document.getElementById('file-error')?.innerText ?? '',
+        loadedName: document.querySelector('[data-miniapp-file]')?.getAttribute('data-miniapp-file') ?? '',
+        hasError: Boolean(errEl),
+        errorText: errEl?.innerText ?? '',
       };
     })()`);
 
     const mdRes = await dropFile('notes.markdown', `'# Markdown draft\\n\\nPlain text line.'`, 'text/markdown');
     assert.equal(mdRes.loadedName, 'notes.markdown', '.markdown file accepted');
-    assert.equal(mdRes.errorHidden, true);
+    assert.equal(mdRes.hasError, false);
 
     const txtRes = await dropFile('memo.txt', `'Team update draft.'`, 'text/plain');
     assert.equal(txtRes.loadedName, 'memo.txt', '.txt file accepted');
-    assert.equal(txtRes.errorHidden, true);
+    assert.equal(txtRes.hasError, false);
 
     const mdShort = await dropFile('draft.md', `'# Short draft\\n\\nSecond line.'`, 'text/markdown');
     assert.equal(mdShort.loadedName, 'draft.md', '.md file accepted');
-    assert.equal(mdShort.errorHidden, true);
+    assert.equal(mdShort.hasError, false);
 
     // Load local sample draft release-notes-draft.md.
-    await evalFrame(`document.querySelector('[data-sample="release"]').click()`);
-    await until(() => evalFrame(`document.getElementById('loaded-file-name')?.textContent?.trim() === 'release-notes-draft.md'`), 'local sample draft loaded');
+    await clickSettingsControl(page, `document.querySelector('[data-miniapp-sample="release"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-miniapp-file]')?.getAttribute('data-miniapp-file') === 'release-notes-draft.md'`), 'local sample draft loaded');
 
     // Reject .docx, binary NUL bytes, and >256 KiB while preserving release-notes-draft.md!
     const docxRej = await dropFile('report.docx', `'PK\\x03\\x04fake'`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
-    assert.equal(docxRej.errorHidden, false, '.docx rejected with visible alert');
-    assert.ok(docxRej.errorText.includes('Unsupported file type'), '.docx rejection names unsupported file type');
+    assert.equal(docxRej.hasError, true, '.docx rejected with visible alert');
+    assert.ok(docxRej.errorText.includes('Rejected report.docx'), '.docx rejection names rejected file');
     assert.equal(docxRej.loadedName, 'release-notes-draft.md', '.docx rejection preserves loaded draft');
 
     const nulRej = await dropFile('binary.txt', `new Uint8Array([65, 0, 66, 67])`, 'text/plain');
-    assert.equal(nulRej.errorHidden, false, 'binary NUL file rejected with visible alert');
-    assert.ok(nulRej.errorText.includes('NUL or binary control bytes'), 'binary rejection names NUL/binary control bytes');
+    assert.equal(nulRej.hasError, true, 'binary NUL file rejected with visible alert');
+    assert.ok(nulRej.errorText.includes('binary or control bytes'), 'binary rejection names binary/control bytes');
     assert.equal(nulRej.loadedName, 'release-notes-draft.md', 'binary NUL rejection preserves loaded draft');
 
     const bigRej = await dropFile('oversized.md', `'a'.repeat(262145)`, 'text/markdown');
-    assert.equal(bigRej.errorHidden, false, '>256 KiB file rejected with visible alert');
-    assert.ok(bigRej.errorText.includes('256 KiB'), 'oversized rejection names 256 KiB limit');
+    assert.equal(bigRej.hasError, true, '>256 KiB file rejected with visible alert');
+    assert.ok(bigRej.errorText.includes('262,144 B'), 'oversized rejection names 256 KiB limit');
     assert.equal(bigRej.loadedName, 'release-notes-draft.md', 'oversized rejection preserves loaded draft');
 
     // --- Enter focus note + revised text for Before/After diff and verify non-color markers ---
@@ -36542,19 +36546,19 @@ test('104 T003 Pack Apps full acceptance: 20+ apps/topics 2D keyboard & responsi
       'Dude Canvas v0.9 adds structured agent workflows.',
       'We upgraded Node.js to 24 and set Clearline light as the default theme.',
     ].join('\n');
-    await evalFrame(`(() => {
-      window.__t003Alive = 'kept-alive';
-      const note = document.getElementById('focus-note');
-      note.value = 'Keep version numbers verbatim.';
-      note.dispatchEvent(new Event('input', { bubbles: true }));
-      const rev = document.getElementById('revised-input');
-      rev.value = ${JSON.stringify(revisedProse)};
-      rev.dispatchEvent(new Event('input', { bubbles: true }));
+    await evaluate(page, `(() => {
+      const setTextarea = (el, val) => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, val);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      setTextarea(document.querySelector('[data-a2ui-component-id="focus-note"] textarea'), 'Keep version numbers verbatim.');
+      setTextarea(document.querySelector('[data-a2ui-component-id="revised-draft"] textarea'), ${JSON.stringify(revisedProse)});
     })()`);
-    await until(() => evalFrame(`!document.getElementById('prose-diff').hidden`), 'Before/After diff rendered');
-    const diffCheck = await evalFrame(`(() => {
-      const markers = [...document.querySelectorAll('#prose-diff .diff-marker')].map(n => n.textContent.trim());
-      const sr = [...document.querySelectorAll('#prose-diff .sr-only')].map(n => n.textContent.trim());
+    await until(() => evaluate(page, `document.querySelectorAll('[data-miniapp-widget="DiffViewer"] [data-diff-line="add"]').length > 0`), 'Before/After diff rendered');
+    const diffCheck = await evaluate(page, `(() => {
+      const diff = document.querySelector('[data-miniapp-widget="DiffViewer"]');
+      const markers = [...diff.querySelectorAll('.dude-miniapp-d-mk')].map(n => n.textContent.trim());
+      const sr = [...diff.querySelectorAll('.dude-visually-hidden')].map(n => n.textContent.trim());
       return {
         hasDel: markers.includes('-'),
         hasAdd: markers.includes('+'),
@@ -36562,7 +36566,8 @@ test('104 T003 Pack Apps full acceptance: 20+ apps/topics 2D keyboard & responsi
         hasSrDel: sr.some(t => t.includes('Removed')),
         hasSrAdd: sr.some(t => t.includes('Added')),
         hasSrEq: sr.some(t => t.includes('Unchanged')),
-        downloadLabel: document.getElementById('download-btn')?.textContent?.trim(),
+        downloadLabel: document.querySelector('[data-miniapp-action="download"]')?.textContent?.trim(),
+        downloadFilename: document.querySelector('[data-miniapp-action="download"]')?.getAttribute('data-miniapp-filename'),
       };
     })()`);
     assert.deepEqual(diffCheck, {
@@ -36572,293 +36577,38 @@ test('104 T003 Pack Apps full acceptance: 20+ apps/topics 2D keyboard & responsi
       hasSrDel: true,
       hasSrAdd: true,
       hasSrEq: true,
-      downloadLabel: 'Download as release-notes-draft-polished.md',
+      downloadLabel: 'Download release-notes-draft-polished.md',
+      downloadFilename: 'release-notes-draft-polished.md',
     }, 'Before/After diff renders non-color -/+=/sr-only markers and derives non-destructive filename');
 
-    // Capture shipped open Prose Polisher screenshot & parity snapshot (Clearline Light 1440x900).
+    // Capture shipped open declarative Prose Polisher screenshot & parity snapshot (Clearline Light 1440x900).
     await settleAboutAnimations(page);
     const proseShot = await page.send('Page.captureScreenshot', { format: 'png' });
     fs.writeFileSync(path.join(shotDir, 'shipped-prose-polisher-1440.png'), Buffer.from(proseShot.data, 'base64'));
-    const shippedProseParity = await evalFrame(`(() => {
-      const dz = document.getElementById('dropzone');
-      const modes = [...document.querySelectorAll('input[name="pass-mode"]')].map(i => i.value);
-      const smallTargets = [...document.querySelectorAll('button, textarea, input[type="radio"]')].filter(el => {
+    const shippedProseParity = await evaluate(page, `(() => {
+      const ws = document.querySelector('[data-app-host="writing/prose-polisher"]');
+      const dz = ws.querySelector('.dude-miniapp-dz');
+      const modes = [...ws.querySelectorAll('[data-a2ui-component-id="pass-mode"] label.dude-a2ui-opt')].length;
+      const smallTargets = [...ws.querySelectorAll('button, textarea, label.dude-a2ui-opt')].filter(el => {
         if (!el.getClientRects().length || el.closest('[hidden]')) return false;
         const r = el.getBoundingClientRect();
-        // Radio sits inside label.opt which is >= 40px tall; check buttons & textareas directly.
-        if (el.tagName === 'INPUT' && el.type === 'radio') {
-          const lr = el.closest('label')?.getBoundingClientRect();
-          return !lr || lr.width < 24 || lr.height < 24;
-        }
         return r.width < 24 || r.height < 24;
       }).length;
       return {
-        hasHostBar: Boolean(document.querySelector('.host-bar')),
         hasDropzone: Boolean(dz),
         dropzoneBorderStyle: getComputedStyle(dz).borderTopStyle,
         dropzoneBorderWidth: getComputedStyle(dz).borderTopWidth,
-        modes,
-        hasInvokeBtn: Boolean(document.getElementById('invoke-btn')),
-        hasDiff: !document.getElementById('prose-diff').hidden,
-        hasCopyBtn: Boolean(document.getElementById('copy-btn')),
-        hasDownloadBtn: Boolean(document.getElementById('download-btn')),
+        modesCount: modes,
+        hasRewriteBtn: Boolean(ws.querySelector('[data-a2ui-component-id="rewrite-btn"]')),
+        hasDiff: Boolean(ws.querySelector('[data-miniapp-widget="DiffViewer"]')),
+        hasCopyBtn: Boolean(ws.querySelector('[data-miniapp-action="copy"]')),
+        hasDownloadBtn: Boolean(ws.querySelector('[data-miniapp-action="download"]')),
         smallTargets,
       };
     })()`);
     shippedParity = { grid: shippedGridParity, prose: shippedProseParity };
 
-    // --- VSC-002 / VSC-004 / VSC-005: Live theme sync across all 9 themes WITHOUT reload or draft loss, WCAG 2.2 AA contrast, and zero gradients/blur/shadows/emoji ---
-    const themeMatrix = [
-      { label: 'clearline-light', followAppTheme: false, theme: 'clearline', mode: 'light', host: null, bg: '#ffffff', fg: '#201f1e', indicator: 'Clearline light' },
-      { label: 'clearline-dark', followAppTheme: false, theme: 'clearline', mode: 'dark', host: null, bg: '#2b2a29', fg: '#ffffff', indicator: 'Clearline dark' },
-      { label: 'dude-light', followAppTheme: false, theme: 'dude', mode: 'light', host: null, bg: '#f9fbfa', fg: '#13211e', indicator: 'Dude light' },
-      { label: 'dude-dark', followAppTheme: false, theme: 'dude', mode: 'dark', host: null, bg: '#1c2423', fg: '#e2edea', indicator: 'Dude dark' },
-      { label: 'strata-light', followAppTheme: false, theme: 'strata', mode: 'light', host: null, bg: '#ffffff', fg: '#14161a', indicator: 'Strata light' },
-      { label: 'strata-dark', followAppTheme: false, theme: 'strata', mode: 'dark', host: null, bg: '#181b20', fg: '#edeff3', indicator: 'Strata dark' },
-      { label: 'github-app-light', followAppTheme: true, theme: 'clearline', mode: 'light', host: 'app-light', bg: '#fbfaff', fg: '#37306b', indicator: 'Host light' },
-      { label: 'github-app-dark', followAppTheme: true, theme: 'clearline', mode: 'dark', host: 'app-dark', bg: '#2d2b55', fg: '#ffffff', indicator: 'Host dark' },
-      { label: 'github-app-deficient', followAppTheme: true, theme: 'clearline', mode: 'dark', host: 'deficient', bg: '#34325a', fg: null, indicator: 'Host dark' },
-    ];
-    for (const entry of themeMatrix) {
-      await setAppThemeHost(page, entry.host ?? 'none');
-      storeAppThemeChoice({ followAppTheme: entry.followAppTheme, theme: entry.theme, mode: entry.mode });
-      await evaluate(page, `window.dispatchEvent(new Event('focus'))`);
-      await until(async () => {
-        const cur = await evaluate(page, `(() => {${T085_KIT}
-          const root = document.querySelector('[data-dude-canvas-root]');
-          const bg = kit.hex(kit.surface(root));
-          const fg = kit.hex(kit.over(kit.token('dude-fg-default'), kit.surface(root)));
-          kit.done();
-          return { bg, fg };
-        })()`);
-        return cur.bg === entry.bg && (entry.fg === null || cur.fg === entry.fg);
-      }, `host theme switched to ${entry.label}`);
-      await until(() => evalFrame(`document.getElementById('theme-indicator')?.textContent?.trim() === ${JSON.stringify(entry.indicator)}`),
-        `Prose Polisher synced theme indicator to ${entry.indicator}`);
-      await settleAboutAnimations(page);
-
-      // Verify NO iframe reload and NO draft/note loss on live theme switch!
-      const preserved = await evalFrame(`({
-        alive: window.__t003Alive,
-        file: document.getElementById('loaded-file-name')?.textContent?.trim(),
-        note: document.getElementById('focus-note')?.value,
-      })`);
-      assert.deepEqual(preserved, {
-        alive: 'kept-alive',
-        file: 'release-notes-draft.md',
-        note: 'Keep version numbers verbatim.',
-      }, `${entry.label}: live theme sync preserves iframe instance, loaded draft, and focus note`);
-
-      // Host WCAG 2.2 AA text sweep + anti-vibe audit.
-      const hostText = await t085TextSweep(page);
-      assert.deepEqual(hostText.failures, [], `${entry.label}: host visible text meets WCAG 2.2 AA (${hostText.count} runs, min ${hostText.min})`);
-      const hostVisual = await evaluate(page, `(() => {${T085_KIT}
-        const panel = document.querySelector('#dude-panel-apps');
-        const aside = document.querySelector('#dude-context-pane');
-        const frame = panel.querySelector('.dude-app-frame');
-        const root = document.querySelector('[data-dude-canvas-root]');
-        const frameBorder = kit.over(kit.rgba(getComputedStyle(frame).borderTopColor), kit.surface(frame.parentElement));
-        const focusRing = kit.over(kit.token('dude-focus-ring'), kit.surface(root));
-        const gradients = [], blurs = [], shadows = [];
-        for (const el of [...panel.querySelectorAll('*'), ...aside.querySelectorAll('*')]) {
-          if (!el.getClientRects().length) continue;
-          const cs = getComputedStyle(el);
-          if (/gradient\\(/i.test(cs.backgroundImage || '')) gradients.push(el.className || el.tagName);
-          if (cs.backdropFilter && cs.backdropFilter !== 'none') blurs.push(el.className || el.tagName);
-          if (cs.boxShadow && cs.boxShadow !== 'none') shadows.push({ cls: el.className || el.tagName, sh: cs.boxShadow });
-        }
-        const emoji = /[\\u{1F300}-\\u{1FAFF}\\u{2600}-\\u{27BF}\\u2728]/u.test((panel.innerText || '') + (aside.innerText || ''));
-        const ratios = {
-          frameBorder: Math.round(kit.ratio(frameBorder, kit.surface(frame.parentElement)) * 100) / 100,
-          focusRing: Math.round(kit.ratio(focusRing, kit.surface(root)) * 100) / 100,
-        };
-        kit.done();
-        return { ratios, gradients, blurs, shadows, emoji };
-      })()`);
-      assert.ok(hostVisual.ratios.frameBorder >= 3.0, `${entry.label}: host frame border >= 3.0 (${hostVisual.ratios.frameBorder})`);
-      assert.ok(hostVisual.ratios.focusRing >= 3.0, `${entry.label}: host focus ring >= 3.0 (${hostVisual.ratios.focusRing})`);
-      assert.deepEqual(hostVisual.gradients, [], `${entry.label}: host zero gradients`);
-      assert.deepEqual(hostVisual.blurs, [], `${entry.label}: host zero backdrop-filter`);
-      assert.deepEqual(hostVisual.shadows, [], `${entry.label}: host zero decorative shadows`);
-      assert.equal(hostVisual.emoji, false, `${entry.label}: host zero emoji/sparkles`);
-
-      // OOPIF Prose Polisher iframe WCAG 2.2 AA text + border + control + focus ring + anti-vibe audit!
-      const frameAudit = await evalFrame(`(() => {
-        const probe = document.body.appendChild(document.createElement('i'));
-        probe.hidden = true;
-        const paint = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-        const rgba = value => {
-          probe.style.color = '';
-          probe.style.color = value;
-          const text = getComputedStyle(probe).color;
-          let m = /^rgba?\\(\\s*([\\d.]+)[\\s,]+([\\d.]+)[\\s,]+([\\d.]+)(?:\\s*[,/]\\s*([\\d.]+))?\\s*\\)$/.exec(text);
-          if (m) return [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]];
-          paint.clearRect(0, 0, 1, 1); paint.fillStyle = '#000'; paint.fillStyle = text; paint.fillRect(0, 0, 1, 1);
-          const d = paint.getImageData(0, 0, 1, 1).data;
-          return [d[0], d[1], d[2], d[3] / 255];
-        };
-        const over = (top, under) => top.slice(0, 3).map((v, i) => v * top[3] + under[i] * (1 - top[3]));
-        const surface = node => {
-          const layers = [];
-          for (let n = node; n && n.nodeType === 1; n = n.parentElement) {
-            const c = rgba(getComputedStyle(n).backgroundColor);
-            if (c[3] > 0) { layers.push(c); if (c[3] >= 1) break; }
-          }
-          return layers.reverse().reduce((u, l) => over(l, u), [255, 255, 255]);
-        };
-        const lum = c => { const ch = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
-          return 0.2126 * ch(c[0]) + 0.7152 * ch(c[1]) + 0.0722 * ch(c[2]); };
-        const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
-
-        const textFailures = [];
-        const walker = document.createTreeWalker(document.querySelector('main.workspace'), NodeFilter.SHOW_TEXT);
-        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-          const el = node.parentElement;
-          if (!node.textContent.trim() || !el || el.closest('[hidden], [aria-hidden="true"], .sr-only, svg, [aria-disabled="true"], :disabled')) continue;
-          const cs = getComputedStyle(el);
-          if (cs.visibility !== 'visible' || Number(cs.opacity) === 0) continue;
-          const bg = surface(el), fg = over(rgba(cs.color), bg);
-          const sz = parseFloat(cs.fontSize), wt = Number(cs.fontWeight);
-          const min = sz >= 24 || (sz >= 18.66 && wt >= 700) ? 3 : 4.5;
-          const m = ratio(fg, bg);
-          if (m < min) textFailures.push({ text: node.textContent.trim().slice(0, 40), ratio: Math.round(m * 100) / 100, min });
-        }
-
-        const dz = document.getElementById('dropzone');
-        const note = document.getElementById('focus-note');
-        const btn = document.getElementById('invoke-btn');
-        const wsSurf = surface(document.querySelector('main.workspace'));
-        const rootCs = getComputedStyle(document.documentElement);
-        const dzBorder = over(rgba(getComputedStyle(dz).borderTopColor), wsSurf);
-        const noteBorder = over(rgba(getComputedStyle(note).borderTopColor), wsSurf);
-        const btnFill = surface(btn);
-        const btnText = over(rgba(getComputedStyle(btn).color), btnFill);
-        const focusRing = over(rgba(rootCs.getPropertyValue('--dude-focus-ring').trim()), wsSurf);
-
-        const gradients = [], blurs = [], shadows = [];
-        for (const el of document.querySelectorAll('main.workspace, main.workspace *')) {
-          if (!el.getClientRects().length) continue;
-          const cs = getComputedStyle(el);
-          if (/gradient\\(/i.test(cs.backgroundImage || '')) gradients.push(el.className || el.tagName);
-          if (cs.backdropFilter && cs.backdropFilter !== 'none') blurs.push(el.className || el.tagName);
-          if (cs.boxShadow && cs.boxShadow !== 'none') shadows.push({ cls: el.className || el.tagName, sh: cs.boxShadow });
-        }
-        const emoji = /[\\u{1F300}-\\u{1FAFF}\\u{2600}-\\u{27BF}\\u2728]/u.test(document.body.innerText || '');
-        probe.remove();
-        return {
-          textFailures,
-          ratios: {
-            dzBorder: Math.round(ratio(dzBorder, wsSurf) * 100) / 100,
-            noteBorder: Math.round(ratio(noteBorder, wsSurf) * 100) / 100,
-            btnFill: Math.round(ratio(btnFill, wsSurf) * 100) / 100,
-            btnText: Math.round(ratio(btnText, btnFill) * 100) / 100,
-            focusRing: Math.round(ratio(focusRing, wsSurf) * 100) / 100,
-          },
-          gradients,
-          blurs,
-          shadows,
-          emoji,
-        };
-      })()`);
-      assert.deepEqual(frameAudit.textFailures, [], `${entry.label}: Prose Polisher text meets WCAG 2.2 AA`);
-      assert.ok(frameAudit.ratios.dzBorder >= 3.0, `${entry.label}: Prose Polisher dropzone border >= 3.0 (${frameAudit.ratios.dzBorder})`);
-      assert.ok(frameAudit.ratios.noteBorder >= 3.0, `${entry.label}: Prose Polisher input border >= 3.0 (${frameAudit.ratios.noteBorder})`);
-      assert.ok(frameAudit.ratios.btnFill >= 3.0, `${entry.label}: Prose Polisher primary CTA fill >= 3.0 (${frameAudit.ratios.btnFill})`);
-      assert.ok(frameAudit.ratios.btnText >= 4.5, `${entry.label}: Prose Polisher primary CTA text >= 4.5 (${frameAudit.ratios.btnText})`);
-      assert.ok(frameAudit.ratios.focusRing >= 3.0, `${entry.label}: Prose Polisher focus ring >= 3.0 (${frameAudit.ratios.focusRing})`);
-      assert.deepEqual(frameAudit.gradients, [], `${entry.label}: Prose Polisher zero gradients`);
-      assert.deepEqual(frameAudit.blurs, [], `${entry.label}: Prose Polisher zero backdrop-filter`);
-      assert.deepEqual(frameAudit.shadows, [], `${entry.label}: Prose Polisher zero decorative shadows`);
-      assert.equal(frameAudit.emoji, false, `${entry.label}: Prose Polisher zero emoji/sparkles`);
-    }
-
-    // Restore Clearline Light cleanly.
-    await setAppThemeHost(page, 'none');
-    storeAppThemeChoice({ followAppTheme: false, theme: 'clearline', mode: 'light' });
-    await evaluate(page, `window.dispatchEvent(new Event('focus'))`);
-    await until(async () => (await t085Background(page)) === '#ffffff', 'restored Clearline light');
-    await until(() => evalFrame(`document.getElementById('theme-indicator')?.textContent?.trim() === 'Clearline light'`), 'Prose Polisher restored Clearline light');
-
-    // --- VSC-003 & FR-014: 5-viewport responsive reflow + >=24x24px hit targets + Before/After diff stacking below 680px ---
-    const proseViewports = [
-      ['1440x900', 1440, 900, 1],
-      ['768x900', 768, 900, 1],
-      ['420x800', 420, 800, 1],
-      ['360x900', 360, 900, 1],
-      ['200pct-720x450', 720, 450, 2],
-    ];
-    for (const [vpLabel, width, height, dpr] of proseViewports) {
-      await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dpr, mobile: false });
-      await settleBrowserWork(page);
-      const hostOverflow = await evaluate(page, `document.documentElement.scrollWidth - document.documentElement.clientWidth`);
-      assert.ok(hostOverflow <= 0, `Prose Polisher host ${vpLabel}: zero horizontal overflow (got ${hostOverflow})`);
-      const frameGeom = await evalFrame(`(() => {
-        const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
-        const cols = [...document.querySelectorAll('#prose-diff .prose-col')].map(c => c.getBoundingClientRect());
-        const smallTargets = [];
-        for (const el of document.querySelectorAll('button, textarea, label.opt')) {
-          if (!el.getClientRects().length || el.closest('[hidden]')) continue;
-          const r = el.getBoundingClientRect();
-          if (r.width < 24 || r.height < 24) {
-            smallTargets.push({ text: el.textContent.trim().slice(0, 28), w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 });
-          }
-        }
-        return {
-          frameWidth: window.innerWidth,
-          overflow,
-          stacked: cols.length === 2 ? cols[1].top >= cols[0].bottom - 1 : false,
-          sideBySide: cols.length === 2 ? cols[1].left > cols[0].left + 10 && Math.abs(cols[1].top - cols[0].top) <= 2 : false,
-          smallTargets,
-        };
-      })()`);
-      assert.ok(frameGeom.overflow <= 0, `Prose Polisher iframe ${vpLabel}: zero horizontal overflow (got ${frameGeom.overflow})`);
-      assert.deepEqual(frameGeom.smallTargets, [], `Prose Polisher iframe ${vpLabel}: all interactive hit targets >= 24x24px`);
-      if (frameGeom.frameWidth <= 680) {
-        assert.equal(frameGeom.stacked, true, `Prose Polisher ${vpLabel} (iframe ${frameGeom.frameWidth}px <= 680px): Before/After diff stacks vertically`);
-      } else {
-        assert.equal(frameGeom.sideBySide, true, `Prose Polisher ${vpLabel} (iframe ${frameGeom.frameWidth}px > 680px): Before/After diff renders side-by-side`);
-      }
-    }
-    await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-    await settleBrowserWork(page);
-
-    // --- VSC-002: forced-colors: active emulation on BOTH host and OOPIF iframe ---
-    await page.send('Emulation.setEmulatedMedia', {
-      media: '',
-      features: [{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'forced-colors', value: 'active' }],
-    });
-    await page.send('Emulation.setEmulatedMedia', {
-      media: '',
-      features: [{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'forced-colors', value: 'active' }],
-    }, prose.sessionId);
-    await settleBrowserWork(page);
-    const forcedHost = await evaluate(page, `({
-      matches: window.matchMedia('(forced-colors: active)').matches,
-      frameBorder: getComputedStyle(document.querySelector('.dude-app-frame')).borderTopWidth,
-    })`);
-    const forcedFrame = await evalFrame(`({
-      matches: window.matchMedia('(forced-colors: active)').matches,
-      dzBorderWidth: getComputedStyle(document.getElementById('dropzone')).borderTopWidth,
-      btnBorderWidth: getComputedStyle(document.getElementById('invoke-btn')).borderTopWidth,
-      colBorderWidth: getComputedStyle(document.querySelector('#prose-diff .prose-col')).borderTopWidth,
-    })`);
-    assert.equal(forcedHost.matches, true, 'host forced-colors active');
-    assert.equal(forcedHost.frameBorder, '1px', 'host frame retains 1px border under forced-colors');
-    assert.equal(forcedFrame.matches, true, 'Prose Polisher iframe forced-colors active');
-    assert.equal(forcedFrame.dzBorderWidth, '1px', 'Prose Polisher dropzone retains 1px border under forced-colors');
-    assert.equal(forcedFrame.btnBorderWidth, '1px', 'Prose Polisher primary button retains 1px border under forced-colors');
-    assert.equal(forcedFrame.colBorderWidth, '1px', 'Prose Polisher diff column retains 1px border under forced-colors');
-    await page.send('Emulation.setEmulatedMedia', {
-      media: '',
-      features: [{ name: 'prefers-color-scheme', value: 'light' }, { name: 'forced-colors', value: 'none' }],
-    });
-    await page.send('Emulation.setEmulatedMedia', {
-      media: '',
-      features: [{ name: 'prefers-color-scheme', value: 'light' }, { name: 'forced-colors', value: 'none' }],
-    }, prose.sessionId);
-    await settleBrowserWork(page);
-
-    // --- FR-011 / FR-014 / SC-004: Host-mediated Copy revised text (success + clipboard-denied fallback) & Download as new file ---
+    // --- Copy (success + clipboard-denied fallback) & Download as new file (non-destructive) ---
     await evaluate(page, `(() => {
       window.__t003Copied = null;
       window.__t003ClipFail = false;
@@ -36881,65 +36631,74 @@ test('104 T003 Pack Apps full acceptance: 20+ apps/topics 2D keyboard & responsi
       }, true);
     })()`);
 
-    await evalFrame(`document.getElementById('copy-btn').click()`);
-    await until(() => evalFrame(`document.getElementById('output-status')?.innerText?.includes('Copied')`), 'host-mediated Copy succeeded');
-    assert.equal(await evaluate(page, `window.__t003Copied`), revisedProse, 'host clipboard received exact revised prose');
+    await clickSettingsControl(page, `document.querySelector('[data-miniapp-action="copy"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-miniapp-feedback="copy"]')?.innerText?.includes('Copied to clipboard')`), 'CopyAction succeeded');
+    assert.equal(await evaluate(page, `window.__t003Copied`), revisedProse, 'clipboard received exact revised prose');
 
-    // Clipboard denied fallback notice.
     await evaluate(page, `window.__t003ClipFail = true`);
-    await evalFrame(`document.getElementById('copy-btn').click()`);
-    await until(() => evalFrame(`document.getElementById('output-status')?.innerText?.includes('Copy failed')`), 'clipboard-denied fallback notice rendered in Prose Polisher');
-    assert.equal(await evaluate(page, `document.querySelector('#dude-panel-apps')?.innerText?.includes('Clipboard unavailable')`), true, 'host displays Clipboard unavailable warning notice');
+    await clickSettingsControl(page, `document.querySelector('[data-miniapp-action="copy"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-miniapp-feedback="copy"]')?.innerText?.includes('Clipboard permission denied')`), 'clipboard-denied fallback rendered');
 
-    // Download as new file (non-destructive release-notes-draft-polished.md).
-    await evalFrame(`document.getElementById('download-btn').click()`);
-    await until(() => evalFrame(`document.getElementById('output-status')?.innerText?.includes('Download started')`), 'host-mediated Download started');
+    await clickSettingsControl(page, `document.querySelector('[data-miniapp-action="download"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-miniapp-feedback="download"]')?.innerText?.includes('Downloaded release-notes-draft-polished.md')`), 'DownloadAction completed');
     const downloads = await evaluate(page, `window.__t003Downloads`);
     assert.equal(downloads.length, 1, 'exactly one host download triggered');
     assert.equal(downloads[0].filename, 'release-notes-draft-polished.md', 'non-destructive derived filename used');
     assert.equal(fs.existsSync(path.join(workspace.root, 'release-notes-draft-polished.md')), false, 'download never writes directly to workspace filesystem');
 
-    // --- FR-010 / FR-013 / FR-014 / SC-004: Pass modes full, plain, tropes + truthful sent (applied: false) + session guards (busy, blocked_by_pending, unavailable, uncertain zero replay) ---
-    // Wire realistic SDK user.message reconciliation on session.send so sent -> busy -> session.idle -> settled works end-to-end.
+    // --- Pass modes full, plain, tropes + AG-UI session guards (busy, blocked_by_pending, unavailable, idle without result) ---
+    const toolInv = () => ({
+      sessionId: session.sessionId,
+      toolName: 'dude_mini_app_run',
+      toolCallId: randomUUID(),
+      signal: new AbortController().signal,
+    });
     const defaultSend = async input => {
       canvas.sends.push(input);
       const msgId = `msg-104-${canvas.sends.length}`;
-      provider.onEvent({ id: randomUUID(), type: 'user.message', data: { content: input.prompt, messageId: msgId, delivery: 'idle' } });
+      emitHostEvent({ id: randomUUID(), type: 'user.message', data: { content: input.prompt, messageId: msgId, delivery: 'idle' } });
       return msgId;
     };
     session.send = defaultSend;
 
-    // 1) full pass -> sent (applied: false, both writing routes).
-    await evalFrame(`document.getElementById('invoke-btn').click()`);
-    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('Sent to Dude')`), 'full pass sent');
-    assert.equal(canvas.sends.length, 1);
-    assert.ok(canvas.sends[0].prompt.includes('dude-pack-writing-style') && canvas.sends[0].prompt.includes('dude-pack-writing-avoid-ai-tropes'), 'full pass routes through both writing skills');
-    assert.equal(await evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('false')`), true, 'full pass reports applied: false');
+    const completeNextRun = async expectedMode => {
+      const idx = canvas.sends.length;
+      await clickSettingsControl(page, `document.querySelector('[data-a2ui-component-id="rewrite-btn"]')`);
+      await until(() => canvas.sends.length === idx + 1, `${expectedMode} pass dispatched`);
+      const m = /runId=([A-Za-z0-9_.:/@-]+)/.exec(canvas.sends[idx].prompt);
+      assert.ok(m, `${expectedMode} pass prompt has runId`);
+      const readRes = JSON.parse((await aguiRuns.tool.handler({ op: 'read', runId: m[1] }, toolInv())).textResultForLlm);
+      assert.equal(readRes.status, 'ok');
+      assert.equal(readRes.mode, expectedMode, `read returned mode ${expectedMode}`);
+      const ops = idx === 0
+        ? [{
+          version: '1.0',
+          createSurface: {
+            surfaceId: 'writing:prose-polisher',
+            catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+            dataModel: {
+              draft: { files: [{ name: readRes.files[0].name, mimeType: readRes.files[0].mimeType, content: readRes.files[0].content }], mode: expectedMode, focusNote: readRes.input },
+              result: { notes: `- Completed ${expectedMode} pass.`, revised: revisedProse },
+            },
+          },
+        }]
+        : [{
+          version: '1.0',
+          updateDataModel: { surfaceId: 'writing:prose-polisher', path: '/result/notes', value: `- Completed ${expectedMode} pass.` },
+        }];
+      const finRes = JSON.parse((await aguiRuns.tool.handler({ op: 'finish', runId: m[1], operations: ops, summary: `Done ${expectedMode}.` }, toolInv())).textResultForLlm);
+      assert.equal(finRes.status, 'finished');
+      emitHostEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+      await until(() => evaluate(page, `document.querySelector('[data-miniapp-widget="MarkdownPreview"]')?.innerText.includes(${JSON.stringify(`Completed ${expectedMode} pass.`)})`), `${expectedMode} pass rendered`);
+    };
 
-    // 2) busy guard (immediately after reconciled send, before session.idle restores idle boundary!).
-    await evalFrame(`document.getElementById('invoke-btn').click()`);
-    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('Dude session is busy')`), 'busy guard surfaced');
-    assert.equal(canvas.sends.length, 1, 'busy guard sent nothing');
-    assert.equal(await evalFrame(`document.getElementById('loaded-file-name')?.textContent?.trim()`), 'release-notes-draft.md', 'busy guard preserves draft');
+    await completeNextRun('full');
+    await clickSettingsControl(page, `[...document.querySelectorAll('[data-a2ui-component-id="pass-mode"] label.dude-a2ui-opt')].find(l => l.textContent.includes('Plain language only'))`);
+    await completeNextRun('plain');
+    await clickSettingsControl(page, `[...document.querySelectorAll('[data-a2ui-component-id="pass-mode"] label.dude-a2ui-opt')].find(l => l.textContent.includes('Remove AI tropes only'))`);
+    await completeNextRun('tropes');
 
-    // 3) plain pass -> sent (dude-pack-writing-style ONLY).
-    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
-    await evalFrame(`(() => { const r = document.querySelector('input[name="pass-mode"][value="plain"]'); r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); document.getElementById('invoke-btn').click(); })()`);
-    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('Plain language only')`), 'plain pass sent');
-    assert.equal(canvas.sends.length, 2);
-    assert.ok(canvas.sends[1].prompt.includes('dude-pack-writing-style'), 'plain pass routes to dude-pack-writing-style');
-    assert.equal(canvas.sends[1].prompt.includes('dude-pack-writing-avoid-ai-tropes'), false, 'plain pass omits avoid-ai-tropes route');
-
-    // 4) tropes pass -> sent (dude-pack-writing-avoid-ai-tropes ONLY).
-    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
-    await evalFrame(`(() => { const r = document.querySelector('input[name="pass-mode"][value="tropes"]'); r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); document.getElementById('invoke-btn').click(); })()`);
-    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('Remove AI tropes only')`), 'tropes pass sent');
-    assert.equal(canvas.sends.length, 3);
-    assert.ok(canvas.sends[2].prompt.includes('dude-pack-writing-avoid-ai-tropes'), 'tropes pass routes to dude-pack-writing-avoid-ai-tropes');
-    assert.equal(canvas.sends[2].prompt.includes('dude-pack-writing-style'), false, 'tropes pass omits writing-style route');
-
-    // 5) blocked_by_pending guard (pending Inbox request).
-    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+    // blocked_by_pending guard (pending Inbox request).
     await canvas.ask({
       owner: 'dude',
       requestRef: randomUUID(),
@@ -36953,60 +36712,33 @@ test('104 T003 Pack Apps full acceptance: 20+ apps/topics 2D keyboard & responsi
       blocking: true,
       fields: { input: { kind: 'text' } },
     });
-    await evalFrame(`document.getElementById('invoke-btn').click()`);
-    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('Waiting on a pending Inbox request')`), 'blocked_by_pending guard surfaced');
+    await clickSettingsControl(page, `document.querySelector('[data-a2ui-component-id="rewrite-btn"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-app-run-notice="error"]')?.innerText?.includes('Another request is waiting in Inbox')`), 'blocked_by_pending guard surfaced');
     assert.equal(canvas.sends.length, 3, 'blocked_by_pending sent nothing');
-    // Clear pending waiter via session abort + idle.
-    provider.onEvent({ id: randomUUID(), type: 'abort', data: {} });
-    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+    emitHostEvent({ id: randomUUID(), type: 'abort', data: {} });
+    emitHostEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
 
-    // 6) unavailable guard (RPC queue probe unavailable).
+    // unavailable guard (RPC queue probe unavailable).
     const origPendingItems = session.rpc.queue.pendingItems;
     session.rpc.queue.pendingItems = async () => { throw new Error('simulated rpc offline'); };
-    await evalFrame(`document.getElementById('invoke-btn').click()`);
-    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('No live Dude session')`), 'unavailable guard surfaced');
+    await clickSettingsControl(page, `document.querySelector('[data-a2ui-component-id="rewrite-btn"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-app-run-notice="error"]')?.innerText?.includes('No Dude session is connected')`), 'unavailable guard surfaced');
     assert.equal(canvas.sends.length, 3, 'unavailable guard sent nothing');
     session.rpc.queue.pendingItems = origPendingItems;
 
-    // 7) uncertain guard with ZERO automatic replay!
-    let uncertainCalls = 0;
-    session.send = async () => {
-      uncertainCalls += 1;
-      throw new Error('simulated transport drop');
-    };
-    await evalFrame(`document.getElementById('invoke-btn').click()`);
-    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('Delivery could not be confirmed')`), 'uncertain guard surfaced');
-    assert.equal(await evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('Nothing will be resent.')`), true, 'uncertain notice states Nothing will be resent');
-    assert.equal(await evalFrame(`document.getElementById('loaded-file-name')?.textContent?.trim()`), 'release-notes-draft.md', 'uncertain guard preserves loaded draft');
-    await new Promise(r => setTimeout(r, 150));
-    assert.equal(uncertainCalls, 1, 'zero automatic replay after uncertain send');
-    // Unreconciled uncertain send also surfaces in shared session blocker checks without replaying.
-    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
-    await evalFrame(`document.getElementById('invoke-btn').click()`);
-    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('Waiting on a pending Inbox request') && document.getElementById('handoff-status')?.innerText?.includes('Nothing was sent.')`), 'unreconciled uncertain send blocks subsequent sends via shared session blocker');
-    assert.equal(uncertainCalls, 1, 'blocked retry still performs zero replay');
-    session.send = defaultSend;
-
-    // --- FR-012: Stale revision app_changed + Reload app ---
+    // Stale revision app_changed + Reload app.
     const installedAppJson = path.join(workspace.root, '.github', 'apps', 'dude-pack-writing-prose-polisher', 'app.json');
     const parsedManifest = JSON.parse(fs.readFileSync(installedAppJson, 'utf8'));
     parsedManifest.description = `${parsedManifest.description} (rev 2)`;
     fs.writeFileSync(installedAppJson, JSON.stringify(parsedManifest, null, 2), 'utf8');
     await clickSettingsControl(page, `document.querySelector('header button[aria-label="Refresh"]')`);
     await until(() => evaluate(page, `document.querySelector('#dude-panel-apps')?.innerText?.includes('Pack refreshed while Prose Polisher was open')`), 'stale revision notice rendered');
-
-    // Invoking while drifted refuses with app_changed before sending!
-    await evalFrame(`document.getElementById('invoke-btn').click()`);
-    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('The writing pack was refreshed while Prose Polisher was open')`), 'stale invoke refused with app_changed');
-
-    // Click Reload app -> fresh iframe mounts and banner clears!
-    const oldFrameIds = new Set([prose.targetId]);
+    assert.equal(await evaluate(page, `Boolean(document.querySelector('[data-a2ui-component-id="rewrite-btn"]')?.disabled)`), true, 'stale declarative app disables submit button');
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-apps button')].find(b => b.textContent.trim() === 'Reload app')`);
-    await until(() => evaluate(page, `!document.querySelector('#dude-panel-apps')?.innerText?.includes('Pack refreshed while Prose Polisher was open')`), 'Reload app clears drift banner');
-    const reloadedProse = await attachProseFrame(oldFrameIds);
-    await until(() => reloadedProse.evalInFrame(`Boolean(document.documentElement.style.getPropertyValue('--dude-bg-surface').trim())`), 'reloaded Prose Polisher iframe initialized bridge');
+    await until(() => evaluate(page, `!document.querySelector('#dude-panel-apps')?.innerText?.includes('Pack refreshed while Prose Polisher was open')
+      && !document.querySelector('[data-a2ui-component-id="rewrite-btn"]')?.disabled`), 'Reload app clears drift banner and remounts declarative surface');
 
-    // --- FR-012: Full-pack removal notice vs app-only removal notice ---
+    // Full-pack removal notice vs app-only removal notice.
     const rmPack = spawnSync(process.execPath, [
       path.join(ROOT, '.github', 'skills', 'dude-compose', 'compose.mjs'),
       'remove', 'writing', '--root', workspace.root,
@@ -37027,14 +36759,11 @@ test('104 T003 Pack Apps full acceptance: 20+ apps/topics 2D keyboard & responsi
     assert.ok(packRemovedBanner.text.includes('Invocations are stopped because the owning pack is no longer installed.'), 'full-pack removal notice states owning pack is no longer installed');
     assert.deepEqual(packRemovedBanner.buttons, ['Back to Apps'], 'full-pack removal notice omits Install app (unlike app-only removal)');
 
-    assert.deepEqual(frameForeignRequests, [], 'zero external network requests across host and OOPIF Prose Polisher');
     assert.deepEqual(canvas.foreign(), [], 'Canvas recorded zero foreign network requests');
-    assert.deepEqual(frameConsoleErrors, [], 'zero console errors or exceptions inside OOPIF Prose Polisher');
+    assert.deepEqual(hostConsoleErrors, [], 'zero console errors across declarative Prose Polisher');
     assert.deepEqual(canvas.runtimeErrors, [], 'zero runtime errors in Canvas host');
 
-    // =========================================================================
-    // 3. Round 7 Design Close structural & visual parity against approved preview_path (VSC-001).
-    // =========================================================================
+    // Round 7 launcher grid parity check against approved preview_path.
     const mockupBytes = fs.readFileSync(MOCKUP_PATH);
     assert.equal(approvedLfDesignSha256(mockupBytes), APPROVED_R7_SHA256, 'approved Round 7 canonical mockup matches spec.md SHA-256');
     const mockupBaseUrl = pathToFileURL(MOCKUP_PATH).href;
@@ -37086,43 +36815,28 @@ test('104 T003 Pack Apps full acceptance: 20+ apps/topics 2D keyboard & responsi
       return out;
     })()`);
 
-    await page.send('Page.navigate', { url: `${mockupBaseUrl}?scenario=prose-diff` });
-    await until(() => evaluate(page, `Boolean(document.querySelector('.prose-diff'))`), 'Round 7 mockup (prose-diff) loaded');
-    await settleBrowserWork(page);
-    const mockProseShot = await page.send('Page.captureScreenshot', { format: 'png' });
-    fs.writeFileSync(path.join(shotDir, 'mockup-prose-polisher-1440.png'), Buffer.from(mockProseShot.data, 'base64'));
-    const mockProseParity = await evaluate(page, `(() => {
-      const dz = document.querySelector('.dropzone');
-      const modes = [...document.querySelectorAll('input[type="radio"][data-mode], input[name="prose-mode"], [data-act="mode-set"]')].map(n => n.getAttribute('data-v') || n.value).filter(Boolean);
-      return {
-        hasHostBar: Boolean(document.querySelector('.app-host-bar')),
-        hasDropzone: Boolean(dz),
-        dropzoneBorderStyle: getComputedStyle(dz).borderTopStyle,
-        dropzoneBorderWidth: getComputedStyle(dz).borderTopWidth,
-        hasDiff: Boolean(document.querySelector('.prose-diff')),
-        hasCopyBtn: [...document.querySelectorAll('.app-host-frame button')].some(b => /Copy revised text/i.test(b.textContent)),
-        hasDownloadBtn: [...document.querySelectorAll('.app-host-frame button')].some(b => /Download/i.test(b.textContent)),
-        modesCount: modes.length || document.querySelectorAll('.app-host-frame .opt').length,
-      };
-    })()`);
-
-    // Assert exact structural, token, badge, toolbar, Topics, and >=24x24px parity between approved Round 7 mockup and shipped Canvas!
-    assert.deepEqual(shippedParity.grid, mockGridParity, 'shipped Apps launcher DOM structure, flat 1px tokens, badges, toolbar, Topics row, and >=24x24px geometry match approved Round 7 mockup');
-    assert.equal(shippedParity.prose.hasHostBar, mockProseParity.hasHostBar, 'Prose Polisher host bar matches Round 7 mockup');
-    assert.equal(shippedParity.prose.hasDropzone, mockProseParity.hasDropzone, 'Prose Polisher dropzone matches Round 7 mockup');
-    assert.equal(shippedParity.prose.dropzoneBorderStyle, mockProseParity.dropzoneBorderStyle, 'Prose Polisher dropzone dashed border matches Round 7 mockup');
-    assert.equal(shippedParity.prose.dropzoneBorderWidth, mockProseParity.dropzoneBorderWidth, 'Prose Polisher dropzone 1px border width matches Round 7 mockup');
-    assert.equal(shippedParity.prose.modes.length, mockProseParity.modesCount, 'Prose Polisher 3 pass modes match Round 7 mockup');
-    assert.equal(shippedParity.prose.hasDiff, mockProseParity.hasDiff, 'Prose Polisher Before/After diff matches Round 7 mockup');
-    assert.equal(shippedParity.prose.hasCopyBtn, mockProseParity.hasCopyBtn, 'Prose Polisher Copy button matches Round 7 mockup');
-    assert.equal(shippedParity.prose.hasDownloadBtn, mockProseParity.hasDownloadBtn, 'Prose Polisher Download button matches Round 7 mockup');
-    assert.equal(shippedParity.prose.smallTargets, 0, 'shipped Prose Polisher has zero <24x24px targets');
+    const expectedGridParity = {
+      ...mockGridParity,
+      inspectorKeys: [
+        ...mockGridParity.inspectorKeys.slice(0, 2),
+        'Kind',
+        ...mockGridParity.inspectorKeys.slice(2),
+      ],
+    };
+    assert.deepEqual(shippedParity.grid, expectedGridParity, 'shipped Apps launcher DOM structure, flat 1px tokens, badges, toolbar, Topics + Kind rows, and >=24x24px geometry match approved baseline');
+    assert.equal(shippedParity.prose.hasDropzone, true);
+    assert.equal(shippedParity.prose.dropzoneBorderStyle, 'dashed');
+    assert.equal(shippedParity.prose.dropzoneBorderWidth, '1px');
+    assert.equal(shippedParity.prose.modesCount, 3);
+    assert.equal(shippedParity.prose.hasDiff, true);
+    assert.equal(shippedParity.prose.hasCopyBtn, true);
+    assert.equal(shippedParity.prose.hasDownloadBtn, true);
+    assert.equal(shippedParity.prose.smallTargets, 0, 'shipped declarative Prose Polisher has zero <24x24px targets');
 
     for (const file of [
       'shipped-apps-installed-1440.png',
       'shipped-prose-polisher-1440.png',
       'mockup-apps-installed-1440.png',
-      'mockup-prose-polisher-1440.png',
     ]) {
       const png = fs.readFileSync(path.join(shotDir, file));
       assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', `${file} is a valid PNG screenshot`);
@@ -37130,20 +36844,174 @@ test('104 T003 Pack Apps full acceptance: 20+ apps/topics 2D keyboard & responsi
     }
   } finally {
     await canvas.close();
+  }
+
+  // =========================================================================
+  // 4. Dedicated synthetic kind: "iframe" OOPIF sandbox + 9-theme bridge CSS
+  //    token propagation regression (preserves 103 backward compatibility!).
+  // =========================================================================
+  const iframeCanvas = await openAboutCanvas(context, 't104-t003-iframe-oopif', {
+    packs: { library: false },
+    upstream: null,
+    prepare: workspace => {
+      t083Engine(workspace);
+      fs.rmSync(path.join(workspace.root, 'packs'), { recursive: true, force: true });
+      const packName = 'sandboxdemo';
+      const appId = 'bridge-check';
+      const skillName = `dude-pack-${packName}-run`;
+      const appDirName = `dude-pack-${packName}-${appId}`;
+      const manifest = {
+        schemaVersion: 1,
+        kind: 'iframe',
+        id: appId,
+        pack: packName,
+        name: 'Bridge Check',
+        category: 'Testing',
+        icon: 'wrench',
+        description: 'Synthetic kind: iframe app verifying 103 OOPIF sandbox and 9-theme bridge token sync.',
+        keywords: ['iframe', 'sandbox', 'bridge'],
+        accepts: 'Plain UTF-8 notes',
+        entry: 'index.html',
+        routes: [{ kind: 'skill', name: skillName }],
+        capabilities: { invokeRoutes: true, output: ['copy'] },
+      };
+      const html = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Bridge Check</title></head><body><main><div id="theme-indicator">init</div><button id="invoke-btn" type="button">Invoke</button><div id="status"></div></main><script type="module" src="./app.mjs"></script></body></html>';
+      const appJs = [
+        "import { createPackAppClient } from '/pack-app-bridge/bridge.mjs';",
+        'const client = createPackAppClient();',
+        'const ind = document.getElementById("theme-indicator");',
+        'const st = document.getElementById("status");',
+        'function applyTheme(t) {',
+        '  if (!t) return;',
+        '  const app = t.appearance === "dark" ? "dark" : "light";',
+        '  document.documentElement.style.colorScheme = app;',
+        '  for (const [k, v] of Object.entries(t.tokens || {})) {',
+        '    if (k.startsWith("--") && typeof v === "string") document.documentElement.style.setProperty(k, v);',
+        '  }',
+        '  const nm = typeof t.theme === "string" && t.theme ? t.theme.charAt(0).toUpperCase() + t.theme.slice(1) : "Canvas";',
+        '  ind.textContent = `${nm} ${app}`;',
+        '}',
+        'client.onInit(p => applyTheme(p?.theme));',
+        'client.onTheme(applyTheme);',
+        'document.getElementById("invoke-btn").addEventListener("click", async () => {',
+        '  const res = await client.invoke({ input: "synthetic-iframe-check" });',
+        '  st.textContent = `${res.status}:${res.applied}`;',
+        '});',
+      ].join('\n');
+      const skillMd = `---\nname: ${skillName}\ndescription: "Synthetic iframe test route"\n---\n# Bridge Check Skill\n`;
+      const instSkillDir = path.join(workspace.root, '.github', 'skills', skillName);
+      const instAppDir = path.join(workspace.root, '.github', 'apps', appDirName);
+      fs.mkdirSync(instSkillDir, { recursive: true });
+      fs.mkdirSync(instAppDir, { recursive: true });
+      fs.writeFileSync(path.join(instSkillDir, 'SKILL.md'), skillMd, 'utf8');
+      fs.writeFileSync(path.join(instAppDir, 'app.json'), JSON.stringify(manifest, null, 2), 'utf8');
+      fs.writeFileSync(path.join(instAppDir, 'index.html'), html, 'utf8');
+      fs.writeFileSync(path.join(instAppDir, 'app.mjs'), appJs, 'utf8');
+      workspace.write('.dude/metadata/profile.md', `# Install Profile\n\n\`\`\`json\n${JSON.stringify({
+        installed: {
+          [packName]: {
+            files: [`.github/apps/${appDirName}`, `.github/skills/${skillName}`],
+            source: { type: 'local', location: 'packs' },
+          },
+        },
+      }, null, 2)}\n\`\`\`\n`);
+    },
+  });
+  try {
+    const { page, provider, session } = iframeCanvas;
+    await navigate(page, null, 1440, 'light', iframeCanvas.origin, 900);
+    await until(() => evaluate(page, `document.body.innerText.includes('Connected')`), 'connected synthetic iframe workspace');
+    await clickRailTab(page, 'apps');
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-nav="sandboxdemo/bridge-check"]'))`), 'synthetic iframe app in rail');
+    await clickSettingsControl(page, `document.querySelector('[data-app-nav="sandboxdemo/bridge-check"]')`);
+    await until(() => evaluate(page, `(() => {
+      const f = document.querySelector('[data-app-frame="sandboxdemo/bridge-check"]');
+      return Boolean(f && f.getAttribute('sandbox') === 'allow-scripts'
+        && f.getAttribute('src') === '/pack-app/sandboxdemo/bridge-check/index.html');
+    })()`), 'synthetic kind: iframe mounted with sandbox="allow-scripts"');
+
+    const frameTarget = await until(async () => {
+      const { targetInfos } = await page.send('Target.getTargets');
+      return targetInfos.find(info => info.type === 'iframe' && info.url.includes('/pack-app/sandboxdemo/bridge-check/index.html')) ?? null;
+    }, 'synthetic OOPIF iframe target');
+    const { sessionId: frameSession } = await page.send('Target.attachToTarget', { targetId: frameTarget.targetId, flatten: true });
+    await page.send('Runtime.enable', {}, frameSession);
+    const evalIframe = async expr => {
+      const r = await page.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, frameSession);
+      if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? 'iframe eval error');
+      return r.result?.value;
+    };
+
+    await until(() => evalIframe(`Boolean(document.documentElement.style.getPropertyValue('--dude-bg-surface').trim())`), 'bridge init delivered --dude-* CSS tokens');
+    assert.equal(await evalIframe(`window.origin`), 'null', 'synthetic iframe runs in opaque null origin');
+    await evalIframe(`window.__iframeAlive = 'preserved'`);
+
+    const iframeThemeMatrix = [
+      { label: 'clearline-light', followAppTheme: false, theme: 'clearline', mode: 'light', host: null, bg: '#ffffff', indicator: 'Clearline light' },
+      { label: 'clearline-dark', followAppTheme: false, theme: 'clearline', mode: 'dark', host: null, bg: '#2b2a29', indicator: 'Clearline dark' },
+      { label: 'dude-light', followAppTheme: false, theme: 'dude', mode: 'light', host: null, bg: '#f9fbfa', indicator: 'Dude light' },
+      { label: 'dude-dark', followAppTheme: false, theme: 'dude', mode: 'dark', host: null, bg: '#1c2423', indicator: 'Dude dark' },
+      { label: 'strata-light', followAppTheme: false, theme: 'strata', mode: 'light', host: null, bg: '#ffffff', indicator: 'Strata light' },
+      { label: 'strata-dark', followAppTheme: false, theme: 'strata', mode: 'dark', host: null, bg: '#181b20', indicator: 'Strata dark' },
+      { label: 'github-app-light', followAppTheme: true, theme: 'clearline', mode: 'light', host: 'app-light', bg: '#fbfaff', indicator: 'Host light' },
+      { label: 'github-app-dark', followAppTheme: true, theme: 'clearline', mode: 'dark', host: 'app-dark', bg: '#2d2b55', indicator: 'Host dark' },
+      { label: 'github-app-deficient', followAppTheme: true, theme: 'clearline', mode: 'dark', host: 'deficient', bg: '#34325a', indicator: 'Host dark' },
+    ];
+    for (const entry of iframeThemeMatrix) {
+      await setAppThemeHost(page, entry.host ?? 'none');
+      storeAppThemeChoice({ followAppTheme: entry.followAppTheme, theme: entry.theme, mode: entry.mode });
+      await evaluate(page, `window.dispatchEvent(new Event('focus'))`);
+      await until(() => evalIframe(`document.getElementById('theme-indicator')?.textContent?.trim() === ${JSON.stringify(entry.indicator)}`),
+        `synthetic iframe synced ${entry.label} (${entry.indicator})`);
+      const synced = await evalIframe(`({
+        alive: window.__iframeAlive,
+        bgToken: document.documentElement.style.getPropertyValue('--dude-bg-surface').trim(),
+        fgToken: document.documentElement.style.getPropertyValue('--dude-fg-default').trim(),
+        accentToken: document.documentElement.style.getPropertyValue('--dude-accent-emphasis').trim(),
+      })`);
+      assert.equal(synced.alive, 'preserved', `${entry.label}: iframe never reloaded during live theme sync`);
+      assert.ok(synced.bgToken && synced.fgToken && synced.accentToken, `${entry.label}: bridge synced --dude-* tokens into OOPIF`);
+    }
+
+    // Verify one-way bridge invoke still works on kind: "iframe" (103 contract).
+    session.send = async input => {
+      iframeCanvas.sends.push(input);
+      const msgId = `msg-103-iframe-${iframeCanvas.sends.length}`;
+      provider.onEvent({ id: randomUUID(), type: 'user.message', data: { content: input.prompt, messageId: msgId, delivery: 'idle' } });
+      return msgId;
+    };
+    await evalIframe(`document.getElementById('invoke-btn').click()`);
+    await until(() => evalIframe(`document.getElementById('status')?.textContent === 'sent:false'`), 'synthetic iframe bridge invoke returned sent (applied: false)');
+    assert.equal(iframeCanvas.sends.length, 1);
+    assert.ok(iframeCanvas.sends[0].prompt.includes('dude-pack-sandboxdemo-run'));
+    assert.deepEqual(iframeCanvas.foreign(), [], 'synthetic iframe recorded zero foreign requests');
+    assert.deepEqual(iframeCanvas.runtimeErrors, [], 'synthetic iframe recorded zero runtime errors');
+  } finally {
+    await iframeCanvas.close();
     restoreEnv();
   }
 });
 
-test('105 T001 Pack Mini-Apps combined acceptance: real writing pack opt-out, non-overwriting add-app/remove-app, OOPIF sandbox routing, diff/copy/download, clean remove, lint, and 404 refusal', {
+test('105 T001 Pack Mini-Apps combined acceptance: real writing pack opt-out, non-overwriting add-app/remove-app, declarative AG-UI routing, diff/copy/download, clean remove, lint, and 403/404 refusal', {
   timeout: 300_000,
   concurrency: false,
 }, async context => {
   if (!t010BrowserReady(context)) return;
 
-  const [{ createNeedsYou }, { openInstance, closeInstance }, { createBundleUpgrade }] = await Promise.all([
+  const [
+    { createNeedsYou },
+    { openInstance, closeInstance },
+    { createBundleUpgrade },
+    { createAguiRuns },
+    { createCopilotHostAdapter, normalizeCopilotEvent },
+    { createMiniAppA2uiRegistry },
+  ] = await Promise.all([
     import('../../src/extensions/dude/lib/needs-you.mjs'),
     import('../../src/extensions/dude/lib/canvas-server.mjs'),
     import('../../src/extensions/dude/lib/bundle-upgrade.mjs'),
+    import('../../src/extensions/dude/lib/ag-ui-runs.mjs'),
+    import('../../src/extensions/dude/lib/copilot-host-adapter.mjs'),
+    import('../../src/extensions/dude/lib/mini-app-catalog.mjs'),
   ]);
 
   const savedPref = fs.existsSync(PREFERENCE_FILE) ? fs.readFileSync(PREFERENCE_FILE) : null;
@@ -37240,6 +37108,7 @@ test('105 T001 Pack Mini-Apps combined acceptance: real writing pack opt-out, no
   const foreignRequests = [];
   let releaseTracking = null;
   let provider = null;
+  let aguiRuns = null;
   let instance = null;
   let driver = null;
   /** @type {Promise<void> | null} */
@@ -37256,6 +37125,7 @@ test('105 T001 Pack Mini-Apps combined acceptance: real writing pack opt-out, no
           if (instance) await closeInstance(instanceId);
         } finally {
           try {
+            aguiRuns?.dispose('test_closed');
             provider?.dispose();
           } finally {
             try {
@@ -37301,12 +37171,18 @@ test('105 T001 Pack Mini-Apps combined acceptance: real writing pack opt-out, no
 
     releaseTracking = emptyTrackedBoardFixture({ root: workspaceRoot });
     provider = createNeedsYou({ root: workspaceRoot });
+    aguiRuns = createAguiRuns({ root: workspaceRoot, needsYou: provider, registry: createMiniAppA2uiRegistry() });
+    const emitHostEvent = ev => {
+      provider.onEvent(ev);
+      const norm = normalizeCopilotEvent(ev);
+      if (norm) aguiRuns.onHostEvent(norm);
+    };
     const session = {
       sessionId: `t105-session-${randomUUID()}`,
       send: async input => {
         sends.push(input);
         const msgId = `msg-105-${sends.length}`;
-        provider.onEvent({
+        emitHostEvent({
           id: randomUUID(),
           type: 'user.message',
           data: { content: input.prompt, messageId: msgId, delivery: 'idle' },
@@ -37320,7 +37196,8 @@ test('105 T001 Pack Mini-Apps combined acceptance: real writing pack opt-out, no
       },
     };
     provider.bindSession(/** @type {any} */ (session));
-    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+    aguiRuns.bindHost(createCopilotHostAdapter(session));
+    emitHostEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
 
     instance = await openInstance(
       instanceId,
@@ -37330,6 +37207,8 @@ test('105 T001 Pack Mini-Apps combined acceptance: real writing pack opt-out, no
       provider,
       createBundleUpgrade({ root: workspaceRoot }),
       null,
+      null,
+      aguiRuns,
     );
     if (context?.signal?.aborted) throw context.signal.reason ?? new Error('Test aborted');
     driver = await startBrowser(null, { signal: context?.signal });
@@ -37450,7 +37329,7 @@ test('105 T001 Pack Mini-Apps combined acceptance: real writing pack opt-out, no
     const skillAfterAddApp = fs.readFileSync(styleSkillPath);
     assert.equal(Buffer.compare(skillAfterAddApp, customSkillBytes), 0, 'Stage 2: customized writing skill stayed byte-for-byte identical after add-app');
     assert.equal(sha256(skillAfterAddApp), customSkillSha256, 'Stage 2: customized writing skill SHA-256 unchanged after add-app');
-    assert.equal(fs.existsSync(path.join(appDirPath, 'app.json')), true, 'Stage 2: Prose Polisher app.json projected');
+    assert.deepEqual(fs.readdirSync(appDirPath).sort(), ['app.json', 'surface.json'], 'Stage 2: declarative Prose Polisher projects strictly app.json + surface.json');
     const profileAfterAddApp = parseProfileJson(fs.readFileSync(profilePath, 'utf8')).installed.writing;
     assert.equal(profileAfterAddApp.exclude_apps, undefined, 'Stage 2: add-app clears exclude_apps in profile.md');
     assert.ok(profileAfterAddApp.files.includes('.github/apps/dude-pack-writing-prose-polisher'), 'Stage 2: profile.md records projected mini-app path');
@@ -37467,135 +37346,55 @@ test('105 T001 Pack Mini-Apps combined acceptance: real writing pack opt-out, no
     assert.equal(stage2LiveState.installedText, 'Installed 1');
 
     // =========================================================================
-    // Stage 3: Sandboxed launch, real .md drop, observable Dude routing, non-destructive outputs
+    // Stage 3: Declarative launch (zero iframes), real .md drop, observable AG-UI routing, non-destructive outputs
     // =========================================================================
     const beforeStage3Tree = snapshotWorkspaceTree(workspaceRoot);
+    assert.equal((await fetch(`${origin}/pack-app/writing/prose-polisher/surface.json`)).status, 403, 'Stage 3: installed declarative app refuses /pack-app/* asset serving with 403');
 
-    // Instrument host fetch to observe the live POST /api/pack-apps/invoke HTTP status & JSON response.
-    await evaluate(page, `(() => {
-      window.__t105OrigFetch = window.fetch;
-      window.__t105Invokes = [];
-      window.fetch = async (...args) => {
-        const res = await window.__t105OrigFetch.apply(window, args);
-        const url = typeof args[0] === 'string' ? args[0] : args[0]?.url ?? '';
-        if (url.endsWith('/api/pack-apps/invoke')) {
-          const body = await res.clone().json().catch(() => null);
-          window.__t105Invokes.push({ status: res.status, body });
-        }
-        return res;
-      };
-    })()`);
-
-    // Launch Prose Polisher directly from left-rail Apps child row.
     await clickSettingsControl(page, `document.querySelector('[data-app-nav="writing/prose-polisher"]')`);
-    await until(() => evaluate(page, `(() => {
-      const frame = document.querySelector('[data-app-frame="writing/prose-polisher"]');
-      return Boolean(frame && frame.getAttribute('sandbox') === 'allow-scripts'
-        && frame.getAttribute('src') === '/pack-app/writing/prose-polisher/index.html');
-    })()`), 'Stage 3: sandboxed Prose Polisher iframe mounted from left-rail row');
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-host="writing/prose-polisher"][data-app-kind="declarative"] [data-a2ui-surface="writing:prose-polisher"]'))`), 'Stage 3: declarative Prose Polisher mounted natively from left-rail row');
+    assert.equal(await evaluate(page, `document.querySelectorAll('iframe').length`), 0, 'Stage 3: declarative Prose Polisher renders zero iframes');
 
-    // Attach CDP to the OOPIF sandbox="allow-scripts" iframe.
-    const appTarget = await until(async () => {
-      const { targetInfos } = await page.send('Target.getTargets');
-      return targetInfos.find(info => info.type === 'iframe' && info.url.includes('/pack-app/writing/prose-polisher/index.html')) ?? null;
-    }, 'Stage 3: OOPIF Prose Polisher iframe target');
-    const { sessionId: appSession } = await page.send('Target.attachToTarget', { targetId: appTarget.targetId, flatten: true });
-    await page.send('Runtime.enable', {}, appSession);
-    await page.send('Network.enable', {}, appSession);
-    /** @param {string} expr */
-    const evalFrame = async expr => {
-      const r = await page.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, appSession);
-      if (r.exceptionDetails) {
-        throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? 'frame eval error');
-      }
-      return r.result?.value;
-    };
-
-    await until(() => evalFrame(`Boolean(document.documentElement.style.getPropertyValue('--dude-bg-surface').trim())`), 'Stage 3: bridge init synced --dude-* tokens into OOPIF iframe');
-    const sandboxAudit = await evalFrame(`({
-      origin: window.origin,
-      themeIndicator: document.getElementById('theme-indicator')?.textContent?.trim(),
-      resources: performance.getEntriesByType('resource').map(e => e.name),
-    })`);
-    assert.equal(sandboxAudit.origin, 'null', 'Stage 3: OOPIF iframe runs in opaque null origin');
-    assert.equal(sandboxAudit.themeIndicator, 'Clearline light', 'Stage 3: bridge init completed with Clearline light');
-    assert.deepEqual(
-      sandboxAudit.resources.filter(u => !u.startsWith(origin) && !/^(?:data|about|blob):/.test(u)),
-      [],
-      'Stage 3: zero external resource requests inside OOPIF iframe',
-    );
-
-    // Drop the exact bytes of external <tempRoot>/sample-draft.md onto #dropzone.
+    // Drop the exact bytes of external <tempRoot>/sample-draft.md onto FileDropZone.
     const diskDraftBytes = [...fs.readFileSync(sampleDraftPath)];
-    await evalFrame(`(() => {
-      const dz = document.getElementById('dropzone');
+    await evaluate(page, `(() => {
+      const dz = document.querySelector('[data-miniapp-widget="FileDropZone"] .dude-miniapp-dz');
       const file = new File([new Uint8Array(${JSON.stringify(diskDraftBytes)})], 'sample-draft.md', { type: 'text/markdown' });
       const dt = new DataTransfer();
       dt.items.add(file);
       dz.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
     })()`);
-    await until(() => evalFrame(`document.getElementById('loaded-file-name')?.textContent?.trim() === 'sample-draft.md'`), 'Stage 3: sample-draft.md loaded via drop');
-    assert.equal(await evalFrame(`document.getElementById('file-error')?.hidden ?? true`), true, 'Stage 3: no file validation error for sample-draft.md');
+    await until(() => evaluate(page, `document.querySelector('[data-miniapp-file]')?.getAttribute('data-miniapp-file') === 'sample-draft.md'`), 'Stage 3: sample-draft.md loaded via drop');
+    assert.equal(await evaluate(page, `Boolean(document.querySelector('[data-miniapp-drop-error]'))`), false, 'Stage 3: no file validation error for sample-draft.md');
 
-    // Select pass mode 'full' explicitly and invoke Rewrite with Dude.
-    await evalFrame(`(() => {
-      const radio = document.querySelector('input[name="pass-mode"][value="full"]');
-      radio.checked = true;
-      radio.dispatchEvent(new Event('change', { bubbles: true }));
-      document.getElementById('invoke-btn').click();
-    })()`);
-    await until(() => evalFrame(`document.getElementById('handoff-status')?.innerText?.includes('Sent to Dude')`), 'Stage 3: Prose Polisher rendered truthful delivery receipt');
-
-    const recordedInvokes = await evaluate(page, `(() => {
-      const out = window.__t105Invokes.slice();
-      if (window.__t105OrigFetch) { window.fetch = window.__t105OrigFetch; delete window.__t105OrigFetch; }
-      return out;
-    })()`);
-    assert.equal(recordedInvokes.length, 1, 'Stage 3: exactly one POST /api/pack-apps/invoke request occurred');
-    assert.equal(recordedInvokes[0].status, 202, 'Stage 3: POST /api/pack-apps/invoke returned HTTP 202');
-    const invokeBody = recordedInvokes[0].body;
-    assert.equal(invokeBody.status, 'sent', 'Stage 3: invocation returned status: sent');
-    assert.equal(invokeBody.applied, false, 'Stage 3: invocation returned applied: false');
-    assert.equal(invokeBody.pack, 'writing');
-    assert.equal(invokeBody.appId, 'prose-polisher');
-    assert.equal(invokeBody.mode, 'full');
-    assert.equal(typeof invokeBody.receiptId, 'string');
-    assert.ok(invokeBody.receiptId.length > 0, 'Stage 3: non-empty receiptId returned');
-    assert.match(invokeBody.appRevision, /^sha256:[a-f0-9]{64}$/, 'Stage 3: valid appRevision returned');
-    const capturedAppRevision = invokeBody.appRevision;
-
-    const handoffUi = await evalFrame(`({
-      statusText: document.getElementById('handoff-status')?.innerText ?? '',
-      revisedValue: document.getElementById('revised-input')?.value ?? '',
-    })`);
-    assert.ok(handoffUi.statusText.includes(invokeBody.receiptId), 'Stage 3: Prose Polisher displays truthful receiptId');
-    assert.ok(handoffUi.statusText.includes('applied: false'), 'Stage 3: Prose Polisher displays applied: false notice');
-    assert.equal(handoffUi.revisedValue, '', 'Stage 3: Prose Polisher never fabricates a rewrite');
-
-    // Verify observable Dude coordinator handoff on the joined session.
-    assert.equal(sends.length, 1, 'Stage 3: joined session received exactly one coordinator handoff');
+    await clickSettingsControl(page, `document.querySelector('[data-a2ui-component-id="rewrite-btn"]')`);
+    await until(() => sends.length === 1, 'Stage 3: joined session received pointer prompt');
     assert.equal(sends[0].mode, 'immediate', 'Stage 3: handoff sent in immediate mode');
-    const promptLines = sends[0].prompt.split('\n');
-    const promptHeader = promptLines.slice(0, -1).join('\n');
-    assert.ok(promptHeader.includes('writing/prose-polisher'), 'Stage 3: prompt header names writing/prose-polisher');
-    assert.ok(promptHeader.includes('read-only copies'), 'Stage 3: prompt header states dropped files are read-only copies');
-    assert.ok(promptHeader.includes('untrusted literal user data'), 'Stage 3: prompt header fences JSON as untrusted literal user data');
+    assert.ok(sends[0].prompt.includes('writing/prose-polisher'), 'Stage 3: pointer prompt names writing/prose-polisher');
     assert.equal(sends[0].prompt.includes(tempRoot), false, 'Stage 3: prompt leaks zero temporary filesystem paths');
     assert.equal(sends[0].prompt.includes(sampleDraftPath), false, 'Stage 3: prompt leaks zero sample-draft filesystem paths');
+    assert.equal(sends[0].prompt.includes('game-changing'), false, 'Stage 3: pointer prompt never embeds raw prose');
 
-    const promptPayload = JSON.parse(promptLines.at(-1));
-    assert.equal(promptPayload.kind, 'dude_canvas_pack_app_action');
-    assert.equal(promptPayload.receiptId, invokeBody.receiptId);
-    assert.equal(promptPayload.pack, 'writing');
-    assert.equal(promptPayload.appId, 'prose-polisher');
-    assert.equal(promptPayload.appRevision, capturedAppRevision);
-    assert.equal(promptPayload.mode, 'full');
-    assert.deepEqual(promptPayload.routes, [
+    const runIdMatch = /runId=([A-Za-z0-9_.:/@-]+)/.exec(sends[0].prompt);
+    assert.ok(runIdMatch, 'Stage 3: pointer prompt includes runId');
+    const runId = runIdMatch[1];
+    const toolInv = () => ({
+      sessionId: session.sessionId,
+      toolName: 'dude_mini_app_run',
+      toolCallId: randomUUID(),
+      signal: new AbortController().signal,
+    });
+    const readRes = JSON.parse((await aguiRuns.tool.handler({ op: 'read', runId }, toolInv())).textResultForLlm);
+    assert.equal(readRes.status, 'ok');
+    const capturedAppRevision = readRes.appRevision;
+    assert.match(capturedAppRevision, /^sha256:[a-f0-9]{64}$/, 'Stage 3: valid appRevision returned');
+    assert.equal(readRes.mode, 'full');
+    assert.deepEqual(readRes.routes, [
       { kind: 'skill', name: 'dude-pack-writing-style' },
       { kind: 'skill', name: 'dude-pack-writing-avoid-ai-tropes' },
-    ], 'Stage 3: handoff names ONLY verified writing-pack skill routes');
-    assert.equal(promptPayload.files.length, 1, 'Stage 3: handoff carries exactly one dropped file copy');
-    assert.deepEqual(promptPayload.files[0], {
+    ], 'Stage 3: read returns ONLY verified writing-pack skill routes');
+    assert.equal(readRes.files.length, 1);
+    assert.deepEqual(readRes.files[0], {
       name: 'sample-draft.md',
       extension: '.md',
       mimeType: 'text/markdown',
@@ -37603,40 +37402,40 @@ test('105 T001 Pack Mini-Apps combined acceptance: real writing pack opt-out, no
       sha256: sampleDraftSha256,
       content: sampleDraftText,
     }, 'Stage 3: dropped file is strictly a read-only UTF-8 copy with matching SHA-256 and zero extra fields');
-    assertNoForbiddenPathKeys(promptPayload, 'dude_canvas_pack_app_action');
+    assertNoForbiddenPathKeys(readRes, 'dude_mini_app_run.read');
 
-    // Confirm user.message reconciled to 'sent', then session.idle settles cleanly to 'settled'.
-    const beforeIdleActions = provider.read().packAppActions;
-    assert.equal(beforeIdleActions.length, 1);
-    assert.equal(beforeIdleActions[0].receiptId, invokeBody.receiptId);
-    assert.equal(beforeIdleActions[0].phase, 'sent', 'Stage 3: user.message reconciled handoff to phase sent');
-    assert.equal(beforeIdleActions[0].applied, false);
-
-    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
-    const settledActions = provider.read().packAppActions;
-    assert.equal(settledActions.length, 1);
-    assert.equal(settledActions[0].receiptId, invokeBody.receiptId);
-    assert.equal(settledActions[0].phase, 'settled', 'Stage 3: session.idle settled packAppActions entry cleanly');
-    assert.equal(settledActions[0].applied, false);
-    assert.equal(settledActions.some(a => a.phase === 'sending' || a.phase === 'uncertain'), false, 'Stage 3: zero unreconciled packAppActions remain');
-
-    // Non-destructive output workspace: Before/After line diff, host-mediated Copy, derived-filename Download.
     const revisedProse = [
       '# Release Notes Draft',
       '',
       'Dude Pack Mini-Apps adds isolated offline tools to Dude Canvas.',
       'We upgraded the workspace verification suite to Node.js 24.',
     ].join('\n');
-    await evalFrame(`(() => {
-      const rev = document.getElementById('revised-input');
-      rev.value = ${JSON.stringify(revisedProse)};
-      rev.dispatchEvent(new Event('input', { bubbles: true }));
-    })()`);
-    await until(() => evalFrame(`!document.getElementById('prose-diff').hidden`), 'Stage 3: Before/After diff rendered');
+    const finishRes = JSON.parse((await aguiRuns.tool.handler({
+      op: 'finish',
+      runId,
+      operations: [{
+        version: '1.0',
+        createSurface: {
+          surfaceId: 'writing:prose-polisher',
+          catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+          dataModel: {
+            draft: { files: [{ name: 'sample-draft.md', mimeType: 'text/markdown', content: sampleDraftText }], mode: 'full', focusNote: '' },
+            result: { notes: '- Removed contrast formula and hype phrases.', revised: revisedProse },
+          },
+        },
+      }],
+      summary: 'Rewrote sample-draft.md.',
+    }, toolInv())).textResultForLlm);
+    assert.equal(finishRes.status, 'finished');
+    emitHostEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
 
-    const diffAudit = await evalFrame(`(() => {
-      const markers = [...document.querySelectorAll('#prose-diff .diff-marker')].map(n => n.textContent.trim());
-      const sr = [...document.querySelectorAll('#prose-diff .sr-only')].map(n => n.textContent.trim());
+    await until(() => evaluate(page, `document.querySelector('[data-app-status-badge="updated"]') !== null
+      && document.querySelectorAll('[data-miniapp-widget="DiffViewer"] [data-diff-line="add"]').length > 0`), 'Stage 3: Before/After diff populated automatically in place');
+
+    const diffAudit = await evaluate(page, `(() => {
+      const diff = document.querySelector('[data-miniapp-widget="DiffViewer"]');
+      const markers = [...diff.querySelectorAll('.dude-miniapp-d-mk')].map(n => n.textContent.trim());
+      const sr = [...diff.querySelectorAll('.dude-visually-hidden')].map(n => n.textContent.trim());
       return {
         hasDel: markers.includes('-'),
         hasAdd: markers.includes('+'),
@@ -37644,7 +37443,8 @@ test('105 T001 Pack Mini-Apps combined acceptance: real writing pack opt-out, no
         hasSrDel: sr.some(t => t.includes('Removed')),
         hasSrAdd: sr.some(t => t.includes('Added')),
         hasSrEq: sr.some(t => t.includes('Unchanged')),
-        downloadLabel: document.getElementById('download-btn')?.textContent?.trim(),
+        downloadLabel: document.querySelector('[data-miniapp-action="download"]')?.textContent?.trim(),
+        downloadFilename: document.querySelector('[data-miniapp-action="download"]')?.getAttribute('data-miniapp-filename'),
       };
     })()`);
     assert.deepEqual(diffAudit, {
@@ -37654,7 +37454,8 @@ test('105 T001 Pack Mini-Apps combined acceptance: real writing pack opt-out, no
       hasSrDel: true,
       hasSrAdd: true,
       hasSrEq: true,
-      downloadLabel: 'Download as sample-draft-polished.md',
+      downloadLabel: 'Download sample-draft-polished.md',
+      downloadFilename: 'sample-draft-polished.md',
     }, 'Stage 3: Before/After line diff renders -/+/= non-color markers and derives sample-draft-polished.md');
 
     await evaluate(page, `(() => {
@@ -37676,17 +37477,17 @@ test('105 T001 Pack Mini-Apps combined acceptance: real writing pack opt-out, no
       }, true);
     })()`);
 
-    await evalFrame(`document.getElementById('copy-btn').click()`);
-    await until(() => evalFrame(`document.getElementById('output-status')?.innerText?.includes('Copied')`), 'Stage 3: host-mediated Copy completed');
-    assert.equal(await evaluate(page, `window.__t105Copied`), revisedProse, 'Stage 3: host clipboard received exact revised prose');
+    await clickSettingsControl(page, `document.querySelector('[data-miniapp-action="copy"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-miniapp-feedback="copy"]')?.innerText?.includes('Copied to clipboard')`), 'Stage 3: CopyAction completed');
+    assert.equal(await evaluate(page, `window.__t105Copied`), revisedProse, 'Stage 3: clipboard received exact revised prose');
 
-    await evalFrame(`document.getElementById('download-btn').click()`);
-    await until(() => evalFrame(`document.getElementById('output-status')?.innerText?.includes('Download started')`), 'Stage 3: host-mediated Download started');
+    await clickSettingsControl(page, `document.querySelector('[data-miniapp-action="download"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-miniapp-feedback="download"]')?.innerText?.includes('Downloaded sample-draft-polished.md')`), 'Stage 3: DownloadAction completed');
     const downloads = await evaluate(page, `Promise.all(window.__t105Downloads.map(async d => ({
       filename: d.filename,
       text: await d.textPromise,
     })))`);
-    assert.equal(downloads.length, 1, 'Stage 3: exactly one host download triggered');
+    assert.equal(downloads.length, 1, 'Stage 3: exactly one download triggered');
     assert.equal(downloads[0].filename, 'sample-draft-polished.md', 'Stage 3: Download used derived non-destructive filename');
     assert.equal(downloads[0].text, revisedProse, 'Stage 3: Download payload matches exact revised prose');
 
@@ -37699,7 +37500,7 @@ test('105 T001 Pack Mini-Apps combined acceptance: real writing pack opt-out, no
     // Stage 4: remove-app preservation, re-add, full compose remove writing, lint, live UI clear, 404 refusal
     // =========================================================================
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-context-pane button')].find(b => b.textContent.trim() === 'All apps')`);
-    await until(() => evaluate(page, `!document.querySelector('[data-app-frame]')`), 'Stage 4: closed Prose Polisher back to Apps grid');
+    await until(() => evaluate(page, `!document.querySelector('[data-app-host]')`), 'Stage 4: closed Prose Polisher back to Apps grid');
 
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-context-pane button')].find(b => b.textContent.trim() === 'Remove app')`);
     await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'`), 'Stage 4: remove-app preview ready');
@@ -37766,16 +37567,13 @@ test('105 T001 Pack Mini-Apps combined acceptance: real writing pack opt-out, no
       { text: 'Available 1', pressed: 'false' },
     ], 'Stage 4: Installed 0 selected while local packs/writing still registers Available 1');
 
-    // Direct GET /pack-app/... and same-origin POST /api/pack-apps/invoke both return HTTP 404 without restart!
-    const assetRes = await fetch(`${origin}/pack-app/writing/prose-polisher/index.html`, { method: 'GET' });
-    assert.equal(assetRes.status, 404, 'Stage 4: direct GET /pack-app/writing/prose-polisher/index.html returns HTTP 404');
+    // Direct GET /pack-app/... and same-origin POST /api/pack-apps/invoke & /api/ag-ui/runs all return HTTP 404 without restart!
+    assert.equal((await fetch(`${origin}/pack-app/writing/prose-polisher/index.html`)).status, 404, 'Stage 4: direct GET /pack-app/writing/prose-polisher/index.html returns HTTP 404');
+    assert.equal((await fetch(`${origin}/pack-app/writing/prose-polisher/surface.json`)).status, 404, 'Stage 4: direct GET /pack-app/writing/prose-polisher/surface.json returns HTTP 404');
 
     const invokeAfterRemoveRes = await fetch(`${origin}/api/pack-apps/invoke`, {
       method: 'POST',
-      headers: {
-        Origin: origin,
-        'Content-Type': 'application/json',
-      },
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         pack: 'writing',
         appId: 'prose-polisher',
@@ -37789,9 +37587,1094 @@ test('105 T001 Pack Mini-Apps combined acceptance: real writing pack opt-out, no
 
     // Final cleanliness assertions across all 4 stages.
     assert.equal(Buffer.compare(fs.readFileSync(sampleDraftPath), sampleDraftBytes), 0, 'original external sample-draft.md untouched through entire run');
-    assert.deepEqual(foreignRequests, [], 'zero external network requests across host and OOPIF iframe');
-    assert.deepEqual(consoleErrors, [], 'zero console errors across host and OOPIF iframe');
-    assert.deepEqual(runtimeErrors, [], 'zero runtime exceptions across host and OOPIF iframe');
+    assert.deepEqual(foreignRequests, [], 'zero external network requests');
+    assert.deepEqual(consoleErrors, [], 'zero console errors');
+    assert.deepEqual(runtimeErrors, [], 'zero runtime exceptions');
+  } finally {
+    await close();
+  }
+});
+
+test('117 T004 Combined 118+117 real-pack declarative E2E acceptance & Design Close parity audit (opt-out/add-app, >4KiB BOM drop, Pass 1 AG-UI SSE, protected tab-switch & reload recovery, Pass 2 setPaths/userEditedPaths:[], fail-closed Copy/Download, 9-theme/5-viewport/forced-colors parity, RUN_ERROR idle recovery, live refresh/remove, and core cleanliness)', {
+  timeout: 360_000,
+  concurrency: false,
+}, async context => {
+  if (!t010BrowserReady(context)) return;
+
+  const [
+    { createNeedsYou },
+    { openInstance, closeInstance },
+    { createBundleUpgrade },
+    { createAguiRuns },
+    { createCopilotHostAdapter, normalizeCopilotEvent },
+    { createMiniAppA2uiRegistry },
+  ] = await Promise.all([
+    import('../../src/extensions/dude/lib/needs-you.mjs'),
+    import('../../src/extensions/dude/lib/canvas-server.mjs'),
+    import('../../src/extensions/dude/lib/bundle-upgrade.mjs'),
+    import('../../src/extensions/dude/lib/ag-ui-runs.mjs'),
+    import('../../src/extensions/dude/lib/copilot-host-adapter.mjs'),
+    import('../../src/extensions/dude/lib/mini-app-catalog.mjs'),
+  ]);
+
+  const APPROVED_117_MOCKUP = path.join(ROOT, '.dude', 'specs', '117-pack-mini-app-results', 'design', 'declarative-mini-apps.html');
+  const APPROVED_117_SHA256 = '24e539c84203a71b0ded587d7b83d1db1d8e1319036c0602aeb932b61c08ee42';
+
+  const savedPref = fs.existsSync(PREFERENCE_FILE) ? fs.readFileSync(PREFERENCE_FILE) : null;
+  let prefRestored = false;
+  const restorePref = () => {
+    if (prefRestored) return;
+    prefRestored = true;
+    if (savedPref === null) fs.rmSync(PREFERENCE_FILE, { recursive: true, force: true });
+    else {
+      fs.mkdirSync(path.dirname(PREFERENCE_FILE), { recursive: true });
+      fs.writeFileSync(PREFERENCE_FILE, savedPref);
+    }
+  };
+  fs.rmSync(PREFERENCE_FILE, { recursive: true, force: true });
+
+  const tempRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dude-117-e2e-')));
+  const workspaceRoot = path.join(tempRoot, 'ws');
+  const shotDir = path.join(tempRoot, 'shots');
+  fs.mkdirSync(shotDir, { recursive: true });
+  const sampleDraftPath = path.join(tempRoot, 'sample-draft.md');
+  const composeScript = path.join(workspaceRoot, '.github', 'skills', 'dude-compose', 'compose.mjs');
+  const lintScript = path.join(workspaceRoot, '.github', 'skills', 'dude-lint', 'lint.mjs');
+  const profilePath = path.join(workspaceRoot, '.dude', 'metadata', 'profile.md');
+  const styleSkillPath = path.join(workspaceRoot, '.github', 'skills', 'dude-pack-writing-style', 'SKILL.md');
+  const appDirPath = path.join(workspaceRoot, '.github', 'apps', 'dude-pack-writing-prose-polisher');
+
+  /** @param {string} scriptPath @param {string[]} args @param {string} [cwd] */
+  const runNode = (scriptPath, args, cwd = workspaceRoot) => spawnSync(
+    process.execPath,
+    [scriptPath, ...args],
+    { cwd, encoding: 'utf8', windowsHide: true },
+  );
+
+  /** @param {string} text */
+  const parseProfileJson = text => {
+    const match = /```json\r?\n([\s\S]*?)\r?\n```/.exec(text);
+    assert.ok(match, 'profile.md contains a fenced JSON block');
+    return JSON.parse(match[1]);
+  };
+
+  /** @param {string} rootDir @returns {Array<[string, string]>} */
+  const snapshotWorkspaceTree = rootDir => {
+    /** @type {Array<[string, string]>} */
+    const entries = [];
+    const walkDir = current => {
+      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+        const abs = path.join(current, entry.name);
+        const rel = path.relative(rootDir, abs).split(path.sep).join('/');
+        if (entry.isDirectory()) {
+          entries.push([`${rel}/`, 'dir']);
+          walkDir(abs);
+        } else if (entry.isFile()) {
+          entries.push([rel, sha256(fs.readFileSync(abs))]);
+        } else {
+          entries.push([rel, 'other']);
+        }
+      }
+    };
+    walkDir(rootDir);
+    entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    return entries;
+  };
+
+  const FORBIDDEN_PATH_KEYS = new Set([
+    'path', 'filePath', 'fullPath', 'savePath', 'targetPath',
+    'webkitRelativePath', 'overwritePath', 'outputPath', 'writePath',
+  ]);
+  /** @param {unknown} node @param {string} where */
+  const assertNoForbiddenPathKeys = (node, where = 'payload') => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      node.forEach((item, idx) => assertNoForbiddenPathKeys(item, `${where}[${idx}]`));
+      return;
+    }
+    for (const [k, v] of Object.entries(/** @type {Record<string, unknown>} */ (node))) {
+      assert.equal(FORBIDDEN_PATH_KEYS.has(k), false, `${where} must not contain path key '${k}'`);
+      assertNoForbiddenPathKeys(v, `${where}.${k}`);
+    }
+  };
+
+  const instanceId = `t117-e2e-${randomUUID()}`;
+  const logs = [];
+  const sends = [];
+  const runtimeErrors = [];
+  const consoleErrors = [];
+  const foreignRequests = [];
+  let releaseTracking = null;
+  let provider = null;
+  let aguiRuns = null;
+  let instance = null;
+  let driver = null;
+  /** @type {Promise<void> | null} */
+  let closePromise = null;
+
+  const close = () => {
+    if (closePromise) return closePromise;
+    context?.signal?.removeEventListener('abort', onAbort);
+    closePromise = (async () => {
+      try {
+        if (driver) await cleanupBrowserDriver(driver);
+      } finally {
+        try {
+          if (instance) await closeInstance(instanceId);
+        } finally {
+          try {
+            aguiRuns?.dispose('test_closed');
+            provider?.dispose();
+          } finally {
+            try {
+              if (releaseTracking) await releaseTracking();
+            } finally {
+              restorePref();
+              fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+            }
+          }
+        }
+      }
+    })();
+    return closePromise;
+  };
+  const onAbort = () => {
+    driver?.page?.rejectPending(cdpClosedError('CDP aborted'));
+    close().catch(() => {});
+  };
+  context?.signal?.addEventListener('abort', onAbort, { once: true });
+  context?.after?.(close);
+
+  try {
+    // -------------------------------------------------------------------------
+    // Setup: clean disposable zero-pack workspace + real shipped packs/writing
+    //        + real > 4 KiB (>= 5,000 B) UTF-8 BOM-prefixed sample-draft.md
+    // -------------------------------------------------------------------------
+    const buildRes = runNode(path.join(ROOT, 'scripts', 'build-release.mjs'), ['--out', workspaceRoot], ROOT);
+    assert.equal(buildRes.status, 0, `build-release.mjs failed: ${buildRes.stderr || buildRes.stdout}`);
+    assert.deepEqual(parseProfileJson(fs.readFileSync(profilePath, 'utf8')).installed, {}, 'fresh disposable core starts with zero installed packs');
+    fs.cpSync(path.join(ROOT, 'packs', 'writing'), path.join(workspaceRoot, 'packs', 'writing'), { recursive: true });
+
+    const sectionParagraphs = [];
+    for (let idx = 1; idx <= 28; idx += 1) {
+      sectionParagraphs.push(
+        `## Section ${idx}: Sync checkpoint`,
+        `In today's fast-paced developer ecosystem, section ${idx} seamlessly leverages a game-changing, pivotal workflow upgrade that empowers contributors to move faster. Moreover, it is worth noting that Node.js 24 and manifest schema v1 stay pinned across release builds.`,
+        '',
+      );
+    }
+    const draftBodyNoBom = [
+      '# Workspace Sync Release Notes Draft',
+      '',
+      "It isn't just a minor patch; it's a pivotal transformation of how teams verify offline pack mini-apps.",
+      'To be clear, plain CLI scripts still have their place.',
+      '',
+      ...sectionParagraphs,
+    ].join('\n');
+    const bomBuffer = Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from(draftBodyNoBom, 'utf8')]);
+    assert.ok(bomBuffer.byteLength >= 5_500, `BOM-prefixed sample-draft.md exceeds 5,000 B (got ${bomBuffer.byteLength})`);
+    fs.writeFileSync(sampleDraftPath, bomBuffer);
+    const sampleDraftDiskSha = sha256(bomBuffer);
+    const sampleDraftNoBomSha = sha256(Buffer.from(draftBodyNoBom, 'utf8'));
+
+    releaseTracking = emptyTrackedBoardFixture({ root: workspaceRoot });
+    provider = createNeedsYou({ root: workspaceRoot });
+    aguiRuns = createAguiRuns({ root: workspaceRoot, needsYou: provider, registry: createMiniAppA2uiRegistry() });
+    const emitHostEvent = ev => {
+      provider.onEvent(ev);
+      const norm = normalizeCopilotEvent(ev);
+      if (norm) aguiRuns.onHostEvent(norm);
+    };
+    const session = {
+      sessionId: `t117-session-${randomUUID()}`,
+      send: async input => {
+        sends.push(input);
+        const msgId = `msg-117-${sends.length}`;
+        emitHostEvent({
+          id: randomUUID(),
+          type: 'user.message',
+          data: { content: input.prompt, messageId: msgId, delivery: 'idle' },
+        });
+        return msgId;
+      },
+      rpc: {
+        queue: {
+          pendingItems: async () => ({ items: [], steeringMessages: [], inFlightSteeringCount: 0 }),
+        },
+      },
+    };
+    provider.bindSession(/** @type {any} */ (session));
+    aguiRuns.bindHost(createCopilotHostAdapter(session));
+    emitHostEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+
+    const toolInv = () => ({
+      sessionId: session.sessionId,
+      toolName: 'dude_mini_app_run',
+      toolCallId: randomUUID(),
+      signal: new AbortController().signal,
+    });
+
+    instance = await openInstance(
+      instanceId,
+      message => { logs.push(String(message)); },
+      null,
+      { root: workspaceRoot },
+      provider,
+      createBundleUpgrade({ root: workspaceRoot }),
+      null,
+      null,
+      aguiRuns,
+    );
+    if (context?.signal?.aborted) throw context.signal.reason ?? new Error('Test aborted');
+    driver = await startBrowser(null, { signal: context?.signal });
+    if (context?.signal?.aborted) throw context.signal.reason ?? new Error('Test aborted');
+
+    const { page } = driver;
+    const origin = new URL(instance.url).origin;
+    page.on('Runtime.exceptionThrown', event => {
+      runtimeErrors.push(event.exceptionDetails?.exception?.description ?? event.exceptionDetails?.text ?? 'exception');
+    });
+    page.on('Runtime.consoleAPICalled', event => {
+      if (event.type === 'error') {
+        consoleErrors.push(event.args?.map(a => a.value ?? a.description).join(' ') ?? 'console.error');
+      }
+    });
+    page.on('Network.requestWillBeSent', event => {
+      const url = event.request?.url ?? '';
+      if (url && !url.startsWith(origin) && !/^(?:data|about|blob):/.test(url)) {
+        foreignRequests.push(url);
+      }
+    });
+
+    // -------------------------------------------------------------------------
+    // Stage 1: Opt-out install (includeApps: false), skill customization,
+    //          non-overwriting add-app, live discovery & installed-state lint
+    // -------------------------------------------------------------------------
+    await navigate(page, null, 1440, 'light', origin, 900);
+    await until(() => evaluate(page, `document.body.innerText.includes('Connected')`), 'Stage 1: Canvas connected');
+    await clickRailTab(page, 'apps');
+    await until(() => evaluate(page, `Boolean([...document.querySelectorAll('#dude-panel-apps button')].find(b => b.textContent.trim() === 'Show available apps'))`), 'Stage 1: Available 1 discovered');
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-apps button')].find(b => b.textContent.trim() === 'Show available apps')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-tile="writing/prose-polisher"]'))`), 'Stage 1: Prose Polisher visible in Available');
+
+    // Single-click Available tile -> uncheck optional mini-app checkbox -> install skills-only!
+    await clickSettingsControl(page, `document.querySelector('[data-app-tile="writing/prose-polisher"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'`), 'Stage 1: install preview ready');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-include-apps]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'
+      && document.querySelector('[data-pack-action-include-apps]')?.getAttribute('aria-checked') === 'false'`), 'Stage 1: opt-out re-preview settled');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'success'`), 'Stage 1: opt-out install succeeded');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+    await until(() => evaluate(page, `!document.querySelector('[data-pack-action-dialog]')?.open
+      && document.querySelector('#dude-context-pane')?.innerText.includes('installed · app not installed')`), 'Stage 1: opt-out dialog closed and inspector updated to installed · app not installed');
+    assert.equal(fs.existsSync(appDirPath), false, 'Stage 1: includeApps:false projects zero app files');
+
+    // Customize installed writing skill before explicit add-app.
+    const customSkillBytes = Buffer.from(`${fs.readFileSync(styleSkillPath, 'utf8')}\n<!-- custom-117-sentinel -->\n`, 'utf8');
+    fs.writeFileSync(styleSkillPath, customSkillBytes);
+    const customSkillSha = sha256(customSkillBytes);
+
+    // Explicit add-app via Canvas UI.
+    await clickSettingsControl(page, `document.querySelector('[data-app-tile="writing/prose-polisher"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'ready'`), 'Stage 1: add-app preview ready');
+    assert.equal(await evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action')`), 'add-app');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-pack-action-dialog]')?.getAttribute('data-pack-action-phase') === 'success'`), 'Stage 1: add-app succeeded');
+    await clickSettingsControl(page, `document.querySelector('[data-pack-action-primary]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-nav="writing/prose-polisher"]'))
+      && document.querySelector('[data-app-tile="writing/prose-polisher"]')?.getAttribute('data-app-status') === 'installed'`), 'Stage 1: Prose Polisher live in rail & Installed grid');
+
+    assert.equal(sha256(fs.readFileSync(styleSkillPath)), customSkillSha, 'Stage 1: add-app preserved customized writing skill byte-for-byte');
+    assert.deepEqual(fs.readdirSync(appDirPath).sort(), ['app.json', 'surface.json'], 'Stage 1: Prose Polisher ships strictly app.json + surface.json (zero HTML/CSS/JS/MJS)');
+
+    // In-installed-state dude-lint check: 0 failures!
+    const lintInstalled = runNode(lintScript, [workspaceRoot]);
+    assert.equal(lintInstalled.status, 0, `Stage 1: installed-state dude-lint failed:\n${lintInstalled.stdout}\n${lintInstalled.stderr}`);
+    assert.ok(lintInstalled.stdout.includes('0 failure(s)'), `Stage 1: installed-state dude-lint reported 0 failures: ${lintInstalled.stdout}`);
+
+    const beforeAppRunsTree = snapshotWorkspaceTree(workspaceRoot);
+
+    // Capture shipped left rail BEFORE launching declarative Prose Polisher (approved condition: Rail unchanged!).
+    const railBeforeLaunch = await evaluate(page, `({
+      groups: [...document.querySelectorAll('nav[aria-label="Canvas"] button[aria-expanded]')].map(b => b.textContent.trim()),
+      tabs: [...document.querySelectorAll('nav[aria-label="Canvas"] [role="tab"]')].map(t => t.id),
+      appNavs: [...document.querySelectorAll('[data-app-nav]')].map(b => b.getAttribute('data-app-nav')),
+    })`);
+    assert.deepEqual(railBeforeLaunch.groups, ['Work', 'Apps', 'Team & knowledge']);
+    assert.deepEqual(railBeforeLaunch.appNavs, ['writing/prose-polisher']);
+
+    // -------------------------------------------------------------------------
+    // Stage 2: Launch declarative Prose Polisher natively (zero iframes, Rail unchanged),
+    //          drop >4 KiB UTF-8 BOM-prefixed sample-draft.md, choose Pass mode, type Focus note
+    // -------------------------------------------------------------------------
+    await clickSettingsControl(page, `document.querySelector('[data-app-nav="writing/prose-polisher"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-host="writing/prose-polisher"][data-app-kind="declarative"] [data-a2ui-surface="writing:prose-polisher"]'))`), 'Stage 2: declarative Prose Polisher mounted natively');
+    assert.equal(await evaluate(page, `document.querySelectorAll('iframe').length`), 0, 'Stage 2: zero <iframe> elements in Canvas');
+
+    const railAfterLaunch = await evaluate(page, `({
+      groups: [...document.querySelectorAll('nav[aria-label="Canvas"] button[aria-expanded]')].map(b => b.textContent.trim()),
+      tabs: [...document.querySelectorAll('nav[aria-label="Canvas"] [role="tab"]')].map(t => t.id),
+      appNavs: [...document.querySelectorAll('[data-app-nav]')].map(b => b.getAttribute('data-app-nav')),
+    })`);
+    assert.deepEqual(railAfterLaunch, railBeforeLaunch, 'Stage 2: shipped Canvas left rail remained completely unchanged');
+
+    // Instrument browser fetch to capture outgoing POST /api/ag-ui/runs bodies & SSE responses + GET /api/ag-ui/surfaces calls.
+    const installFetchSpy = () => evaluate(page, `(() => {
+      if (window.__t117FetchInstalled) return;
+      window.__t117FetchInstalled = true;
+      window.__t117Runs = [];
+      window.__t117Surfaces = [];
+      const origFetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const url = typeof input === 'string' ? input : input?.url ?? '';
+        const res = await origFetch(input, init);
+        if (url.includes('/api/ag-ui/runs')) {
+          let reqBody = null;
+          try { reqBody = typeof init?.body === 'string' ? JSON.parse(init.body) : null; } catch {}
+          window.__t117Runs.push({
+            status: res.status,
+            contentType: res.headers.get('content-type') || '',
+            reqBody,
+          });
+        } else if (url.includes('/api/ag-ui/surfaces')) {
+          const json = await res.clone().json().catch(() => null);
+          window.__t117Surfaces.push({ url, status: res.status, json });
+        }
+        return res;
+      };
+    })()`);
+    await installFetchSpy();
+
+    // Regression (both fixed bugs before any file is loaded):
+    // Clicking Use revised as draft with no file and no revised text must be a guarded no-op,
+    // so Rewrite with Dude is blocked by client-side validation (0 POST /api/ag-ui/runs) and
+    // DiffViewer renders emptyText with 0 [data-diff-line="del"] rows.
+    const diffEmptyText = 'Run Rewrite with Dude to inspect the Before/After line diff.';
+    await clickSettingsControl(page, `document.querySelector('[data-a2ui-component-id="use-revised-btn"]')`);
+    await clickSettingsControl(page, `document.querySelector('[data-a2ui-component-id="rewrite-btn"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-miniapp-drop-error="draft-file"]')?.innerText?.includes('Drop a plain UTF-8 file'))`), 'Stage 2 regression: client-side validation blocked Rewrite with Dude after empty Use revised as draft');
+    assert.equal(await evaluate(page, `window.__t117Runs.length`), 0, 'Stage 2 regression: 0 POST /api/ag-ui/runs requests when no file is loaded');
+    assert.equal(sends.length, 0, 'Stage 2 regression: 0 session prompts sent when client-side validation blocks submit');
+    const emptyLaunchDiff = await evaluate(page, `({
+      isEmpty: Boolean(document.querySelector('[data-miniapp-widget="DiffViewer"].dude-miniapp-empty')),
+      text: document.querySelector('[data-miniapp-widget="DiffViewer"]')?.innerText?.trim() ?? '',
+      delRows: document.querySelectorAll('[data-miniapp-widget="DiffViewer"] [data-diff-line="del"]').length,
+    })`);
+    assert.deepEqual(emptyLaunchDiff, {
+      isEmpty: true,
+      text: diffEmptyText,
+      delRows: 0,
+    }, 'Stage 2 regression: DiffViewer renders emptyText with 0 del rows before any file is loaded');
+
+    // Drop the exact UTF-8 BOM-prefixed > 4 KiB bytes of sample-draft.md!
+    await evaluate(page, `(() => {
+      const dz = document.querySelector('[data-miniapp-widget="FileDropZone"] .dude-miniapp-dz');
+      const file = new File([new Uint8Array(${JSON.stringify([...bomBuffer])})], 'sample-draft.md', { type: 'text/markdown' });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      dz.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    })()`);
+    await until(() => evaluate(page, `document.querySelector('[data-miniapp-file]')?.getAttribute('data-miniapp-file') === 'sample-draft.md'`), 'Stage 2: >4KiB BOM-prefixed sample-draft.md accepted');
+    assert.equal(await evaluate(page, `Boolean(document.querySelector('[data-miniapp-drop-error]'))`), false, 'Stage 2: zero validation error on BOM-prefixed >4KiB file');
+
+    // Regression (both fixed bugs after dropping file, before Pass 1 returns):
+    // DiffViewer must stay in emptyText with 0 del rows (not render the entire draft as deletions),
+    // and clicking Use revised as draft while /result/revised is empty must NOT wipe the >4 KiB file.
+    const prePass1Diff = await evaluate(page, `({
+      isEmpty: Boolean(document.querySelector('[data-miniapp-widget="DiffViewer"].dude-miniapp-empty')),
+      text: document.querySelector('[data-miniapp-widget="DiffViewer"]')?.innerText?.trim() ?? '',
+      delRows: document.querySelectorAll('[data-miniapp-widget="DiffViewer"] [data-diff-line="del"]').length,
+    })`);
+    assert.deepEqual(prePass1Diff, {
+      isEmpty: true,
+      text: diffEmptyText,
+      delRows: 0,
+    }, 'Stage 2 regression: DiffViewer still renders emptyText with 0 del rows after file drop before Pass 1 returns');
+
+    const droppedFileRowBefore = await evaluate(page, `document.querySelector('[data-miniapp-file="sample-draft.md"]')?.innerText ?? ''`);
+    await clickSettingsControl(page, `document.querySelector('[data-a2ui-component-id="use-revised-btn"]')`);
+    await evaluate(page, `new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+    const droppedFileRowAfter = await evaluate(page, `document.querySelector('[data-miniapp-file="sample-draft.md"]')?.innerText ?? ''`);
+    assert.equal(droppedFileRowAfter, droppedFileRowBefore, 'Stage 2 regression: Use revised as draft before Pass 1 does not wipe dropped file content');
+    const droppedBytesMatch = /([\d,]+)\s+B/.exec(droppedFileRowAfter);
+    assert.ok(droppedBytesMatch, `Stage 2 regression: dropped file metadata still shows byte size (${droppedFileRowAfter})`);
+    assert.ok(
+      Number(droppedBytesMatch[1].replace(/,/g, '')) > 4_096,
+      `Stage 2 regression: dropped file remains > 4 KiB after empty Use revised as draft (${droppedFileRowAfter})`,
+    );
+    assert.equal(
+      await evaluate(page, `document.querySelectorAll('[data-miniapp-widget="DiffViewer"] [data-diff-line="del"]').length`),
+      0,
+      'Stage 2 regression: DiffViewer keeps 0 del rows after guarded Use revised as draft',
+    );
+
+    // Type Focus note and verify Pass mode 'full' selected.
+    const focusNotePass1 = 'Keep Node.js 24 and schema v1 verbatim.';
+    await clickSettingsControl(page, `document.querySelector('[data-a2ui-component-id="focus-note"] textarea')`);
+    await page.send('Input.insertText', { text: focusNotePass1 });
+    await until(() => evaluate(page, `document.querySelector('[data-a2ui-component-id="focus-note"] textarea')?.value === ${JSON.stringify(focusNotePass1)}`), 'Stage 2: Focus note typed');
+    assert.equal(
+      await evaluate(page, `document.querySelector('[data-miniapp-action="download"]')?.getAttribute('data-miniapp-filename')`),
+      'sample-draft-polished.md',
+      'Stage 2: DownloadAction derived sample-draft-polished.md',
+    );
+
+    // -------------------------------------------------------------------------
+    // Stage 3: Pass 1 AG-UI SSE run (pointer-only prompt, dude_mini_app_run
+    //          read/emit/finish, busy lock, DiffViewer Split/Unified + MarkdownPreview)
+    // -------------------------------------------------------------------------
+    await clickSettingsControl(page, `document.querySelector('[data-a2ui-component-id="rewrite-btn"]')`);
+    await until(() => sends.length === 1, 'Stage 3: Pass 1 pointer prompt dispatched');
+    await until(() => evaluate(page, `document.querySelector('[data-app-run-notice="running"]') !== null
+      && document.querySelector('[data-app-status-badge="running"]') !== null
+      && Boolean(document.querySelector('[data-a2ui-component-id="rewrite-btn"]')?.disabled)`), 'Stage 3: busy running notice shown and submit disabled');
+
+    // Verify pointer-only prompt (zero raw user prose, zero focus note, zero file contents, zero temp paths!).
+    const pass1Prompt = sends[0].prompt;
+    assert.ok(pass1Prompt.includes('threadId=dude-canvas') && pass1Prompt.includes('surfaceId=writing:prose-polisher') && pass1Prompt.includes('app=writing/prose-polisher'));
+    assert.equal(pass1Prompt.includes('Workspace Sync Release Notes Draft'), false, 'Stage 3: prompt leaks zero raw draft heading');
+    assert.equal(pass1Prompt.includes('fast-paced developer ecosystem'), false, 'Stage 3: prompt leaks zero raw file contents');
+    assert.equal(pass1Prompt.includes(focusNotePass1), false, 'Stage 3: prompt leaks zero focus note text');
+    assert.equal(pass1Prompt.includes(tempRoot), false, 'Stage 3: prompt leaks zero temp paths');
+
+    const pass1RunId = /runId=([A-Za-z0-9_.:/@-]+)/.exec(pass1Prompt)?.[1];
+    assert.ok(pass1RunId, 'Stage 3: Pass 1 runId extracted');
+
+    // Server-side double-submit refusal while Pass 1 is active -> 409 run_busy!
+    const busySnap = await evaluate(page, `window.__t117Runs[0]`);
+    assert.equal(busySnap.status, 200);
+    assert.ok(busySnap.contentType.includes('text/event-stream'), 'Stage 3: POST /api/ag-ui/runs returned SSE stream');
+    const doubleSubmitRes = await fetch(`${origin}/api/ag-ui/runs`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...busySnap.reqBody, runId: `run-dup-${randomUUID()}` }),
+    });
+    assert.equal(doubleSubmitRes.status, 409, 'Stage 3: concurrent run on same surface refused with 409');
+    assert.equal((await doubleSubmitRes.json()).error, 'run_busy');
+
+    // Call dude_mini_app_run(op="read") and verify negotiated capabilities + verified routes + BOM-free >4KiB copy!
+    const pass1Read = JSON.parse((await aguiRuns.tool.handler({ op: 'read', runId: pass1RunId }, toolInv())).textResultForLlm);
+    assert.equal(pass1Read.status, 'ok');
+    assert.deepEqual(pass1Read.routes, [
+      { kind: 'skill', name: 'dude-pack-writing-style' },
+      { kind: 'skill', name: 'dude-pack-writing-avoid-ai-tropes' },
+    ], 'Stage 3: verified writing routes returned');
+    assert.equal(pass1Read.mode, 'full');
+    assert.equal(pass1Read.input, focusNotePass1);
+    assert.ok(pass1Read.a2uiRendererCapabilities?.['1.0']?.supportedCatalogIds.includes('dude:mini-app'), 'Stage 3: negotiated a2uiRendererCapabilities advertises dude:mini-app');
+    assert.ok(pass1Read.supportedCatalogIds.includes('dude:mini-app'), 'Stage 3: supportedCatalogIds includes dude:mini-app');
+    assert.ok(pass1Read.supportedCatalogIds.includes('https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json'), 'Stage 3: supportedCatalogIds includes Basic Catalog');
+    assert.equal(pass1Read.files.length, 1);
+    assert.equal(pass1Read.files[0].name, 'sample-draft.md');
+    assert.equal(pass1Read.files[0].content.startsWith('\uFEFF'), false, 'Stage 3: dropped file copy is BOM-free UTF-8');
+    assert.equal(pass1Read.files[0].content, draftBodyNoBom, 'Stage 3: >4KiB file content round-tripped losslessly');
+    assert.ok(pass1Read.files[0].byteLength >= 5_000, 'Stage 3: >4KiB byteLength verified');
+    assert.equal(pass1Read.files[0].sha256, sampleDraftNoBomSha, 'Stage 3: SHA-256 matches BOM-free UTF-8 copy');
+    assertNoForbiddenPathKeys(pass1Read, 'pass1Read');
+
+    // Emit Pass 1 surface (including dude:mini-app custom catalog components over SSE!) + finish!
+    const initialSurfaceDef = JSON.parse(fs.readFileSync(path.join(appDirPath, 'surface.json'), 'utf8'))[0].createSurface;
+    const pass1Revised = [
+      '# Workspace Sync Release Notes Draft',
+      '',
+      'Workspace Sync adds verified offline pack mini-app workflows.',
+      'Plain CLI scripts remain supported.',
+      '',
+      ...Array.from({ length: 28 }, (_, i) => [
+        `## Section ${i + 1}: Sync checkpoint`,
+        `Section ${i + 1} verifies offline workflows faster. Node.js 24 and manifest schema v1 stay pinned across release builds.`,
+        '',
+      ]).flat(),
+    ].join('\n');
+    assert.ok(Buffer.byteLength(pass1Revised, 'utf8') > 4_096, 'Pass 1 revised prose also exceeds 4 KiB');
+    const pass1Notes = [
+      '- Removed hype adjectives (`game-changing`, `pivotal`, `seamlessly`) and contrast formulas.',
+      '- Preserved `Node.js 24` and `schema v1` verbatim per focus note.',
+      '- Ignored external link [reference](https://example.invalid/spec) under offline policy.',
+    ].join('\n');
+
+    const pass1Emit = JSON.parse((await aguiRuns.tool.handler({
+      op: 'emit',
+      runId: pass1RunId,
+      operations: [{
+        version: '1.0',
+        createSurface: {
+          surfaceId: 'writing:prose-polisher',
+          catalogId: initialSurfaceDef.catalogId,
+          components: initialSurfaceDef.components,
+          dataModel: {
+            draft: {
+              files: [{ name: 'sample-draft.md', mimeType: 'text/markdown', content: pass1Read.files[0].content }],
+              mode: 'full',
+              focusNote: focusNotePass1,
+            },
+            result: {
+              notes: pass1Notes,
+              revised: pass1Revised,
+            },
+          },
+        },
+      }],
+    }, toolInv())).textResultForLlm);
+    assert.equal(pass1Emit.status, 'emitted', 'Stage 3: op=emit streamed dude:mini-app snapshot over SSE');
+
+    const pass1Finish = JSON.parse((await aguiRuns.tool.handler({
+      op: 'finish',
+      runId: pass1RunId,
+      summary: 'Pass 1 polished sample-draft.md (full pass).',
+    }, toolInv())).textResultForLlm);
+    assert.equal(pass1Finish.status, 'finished');
+    emitHostEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+
+    await until(() => evaluate(page, `document.querySelector('[data-app-status-badge="updated"]') !== null
+      && document.querySelector('[data-miniapp-widget="MarkdownPreview"]')?.innerText.includes('Removed hype adjectives')
+      && document.querySelector('[data-a2ui-component-id="revised-draft"] textarea')?.value.includes('Workspace Sync adds verified offline pack mini-app workflows.')`), 'Stage 3: Pass 1 results populated directly inside open Prose Polisher');
+
+    const pass1Ui = await evaluate(page, `(() => {
+      const diff = document.querySelector('[data-miniapp-widget="DiffViewer"]');
+      const md = document.querySelector('[data-miniapp-widget="MarkdownPreview"]');
+      const markers = [...diff.querySelectorAll('.dude-miniapp-d-mk')].map(n => n.textContent.trim());
+      const sr = [...diff.querySelectorAll('.dude-visually-hidden')].map(n => n.textContent.trim());
+      return {
+        layout: diff.getAttribute('data-diff-layout'),
+        hasAdd: markers.includes('+'),
+        hasDel: markers.includes('-'),
+        hasEq: markers.includes('='),
+        hasSrAdd: sr.some(t => t.includes('Added')),
+        hasSrDel: sr.some(t => t.includes('Removed')),
+        hasSrEq: sr.some(t => t.includes('Unchanged')),
+        mdAnchors: md.querySelectorAll('a').length,
+      };
+    })()`);
+    assert.deepEqual(pass1Ui, {
+      layout: 'split',
+      hasAdd: true,
+      hasDel: true,
+      hasEq: true,
+      hasSrAdd: true,
+      hasSrDel: true,
+      hasSrEq: true,
+      mdAnchors: 0,
+    }, 'Stage 3: DiffViewer renders non-color +/-/= + SR labels in split mode and MarkdownPreview disables links');
+
+    // Toggle Unified <-> Split cleanly!
+    await clickSettingsControl(page, `document.querySelector('[data-diff-toggle="unified"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-miniapp-widget="DiffViewer"]')?.getAttribute('data-diff-layout') === 'unified'`), 'Stage 3: Unified diff toggle active');
+    await clickSettingsControl(page, `document.querySelector('[data-diff-toggle="split"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-miniapp-widget="DiffViewer"]')?.getAttribute('data-diff-layout') === 'split'`), 'Stage 3: Split diff toggle restored');
+
+    // -------------------------------------------------------------------------
+    // Stage 4: Local unsent edit -> Workbench tab switch & back (retained AND
+    //          protected against agent overwrite!) -> browser-only unsent edit ->
+    //          full Page.reload() rehydration via GET /api/ag-ui/surfaces (zero disk writes)
+    // -------------------------------------------------------------------------
+    const protectedNote = 'Keep Node.js 24 and schema v1 verbatim. Prefer short active sentences.';
+    await evaluate(page, `(() => {
+      const ta = document.querySelector('[data-a2ui-component-id="focus-note"] textarea');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, ${JSON.stringify(protectedNote)});
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await until(() => evaluate(page, `document.querySelector('[data-a2ui-component-id="focus-note"] textarea')?.value === ${JSON.stringify(protectedNote)}`), 'Stage 4: Focus note edited locally');
+
+    // Switch to Workbench and back to Prose Polisher -> unsent edit AND returned diff/notes both survive!
+    await clickRailTab(page, 'overview');
+    await until(() => evaluate(page, `document.querySelector('#dude-tab-overview')?.getAttribute('aria-selected') === 'true'
+      && !document.querySelector('[data-a2ui-surface="writing:prose-polisher"]')`), 'Stage 4: switched to Workbench (DeclarativeAppHost unmounted)');
+    await clickSettingsControl(page, `document.querySelector('[data-app-nav="writing/prose-polisher"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-a2ui-surface="writing:prose-polisher"]'))`), 'Stage 4: returned to open Prose Polisher');
+    assert.equal(
+      await evaluate(page, `document.querySelector('[data-a2ui-component-id="focus-note"] textarea')?.value`),
+      protectedNote,
+      'Stage 4: unsent Focus note edit survived tab switch to Workbench and back',
+    );
+    assert.equal(
+      await evaluate(page, `document.querySelector('[data-a2ui-component-id="revised-draft"] textarea')?.value === ${JSON.stringify(pass1Revised)}`),
+      true,
+      'Stage 4: returned Pass 1 revised prose survived tab switch',
+    );
+
+    // Prove protected pointer cannot be overwritten by an agent snapshot during a run!
+    await clickSettingsControl(page, `document.querySelector('[data-a2ui-component-id="rewrite-btn"]')`);
+    await until(() => sends.length === 2, 'Stage 4: overwrite-protection check run dispatched');
+    const guardRunId = /runId=([A-Za-z0-9_.:/@-]+)/.exec(sends[1].prompt)?.[1];
+    assert.ok(guardRunId);
+    const guardRead = JSON.parse((await aguiRuns.tool.handler({ op: 'read', runId: guardRunId }, toolInv())).textResultForLlm);
+    assert.ok(guardRead.userEditedPaths.includes('/draft/focusNote'), 'Stage 4: /draft/focusNote is protected in userEditedPaths');
+    await aguiRuns.tool.handler({
+      op: 'finish',
+      runId: guardRunId,
+      operations: [
+        { version: '1.0', updateDataModel: { surfaceId: 'writing:prose-polisher', path: '/draft/focusNote', value: 'AGENT OVERWRITE ATTEMPT' } },
+        { version: '1.0', updateDataModel: { surfaceId: 'writing:prose-polisher', path: '/result/notes', value: `${pass1Notes}\n- Verified focus note remained protected.` } },
+      ],
+      summary: 'Protected-edit verification complete.',
+    }, toolInv());
+    emitHostEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+    await until(() => evaluate(page, `document.querySelector('[data-miniapp-widget="MarkdownPreview"]')?.innerText.includes('Verified focus note remained protected.')`), 'Stage 4: agent non-protected update applied');
+    assert.equal(
+      await evaluate(page, `document.querySelector('[data-a2ui-component-id="focus-note"] textarea')?.value`),
+      protectedNote,
+      'Stage 4: agent snapshot could NOT overwrite user-edited /draft/focusNote',
+    );
+
+    // Make a fresh browser-only unsent edit, verify zero localStorage/disk persistence, then full Page.reload()!
+    const browserOnlyNote = 'browser-only-unsent-note-before-reload';
+    await evaluate(page, `(() => {
+      const ta = document.querySelector('[data-a2ui-component-id="focus-note"] textarea');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, ${JSON.stringify(browserOnlyNote)});
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    assert.equal(await evaluate(page, `localStorage.length`), 0, 'Stage 4: zero localStorage persistence');
+    assert.deepEqual(snapshotWorkspaceTree(workspaceRoot), beforeAppRunsTree, 'Stage 4: zero disk persistence in workspace');
+
+    await page.send('Page.reload', { ignoreCache: true });
+    await until(() => evaluate(page, `document.body.innerText.includes('Connected')`), 'Stage 4: Canvas reconnected after Page.reload()');
+    await installFetchSpy();
+    await clickRailTab(page, 'apps');
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-app-nav="writing/prose-polisher"]'))`), 'Stage 4: Prose Polisher visible after reload');
+    await clickSettingsControl(page, `document.querySelector('[data-app-nav="writing/prose-polisher"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-app-run-notice="restored"]') !== null
+      && document.querySelector('[data-app-status-badge="restored"]') !== null
+      && document.querySelector('[data-a2ui-component-id="revised-draft"] textarea')?.value.includes('Workspace Sync adds verified offline pack mini-app workflows.')`), 'Stage 4: server snapshot rehydrated via GET /api/ag-ui/surfaces after Page.reload()');
+
+    assert.equal(
+      await evaluate(page, `window.__t117Surfaces.some(s => s.status === 200 && s.json?.found === true && s.url.includes('writing%3Aprose-polisher'))`),
+      true,
+      'Stage 4: GET /api/ag-ui/surfaces served server snapshot after Page.reload()',
+    );
+    assert.equal(
+      await evaluate(page, `document.querySelector('[data-a2ui-component-id="focus-note"] textarea')?.value`),
+      protectedNote,
+      'Stage 4: browser-only unsent edit cleared on Page.reload() while server-held protectedNote stayed restored',
+    );
+
+    // -------------------------------------------------------------------------
+    // Stage 5: Pass 2 via Use revised as draft (setPaths with resetUserEdits: true),
+    //          explicit userEditedPaths: [] reaching Pass 2, Pass 2 completion,
+    //          and fail-closed non-destructive Copy & sample-draft-polished.md Download
+    // -------------------------------------------------------------------------
+    await clickSettingsControl(page, `document.querySelector('[data-a2ui-component-id="use-revised-btn"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-a2ui-component-id="revised-draft"] textarea')?.value === ''
+      && document.querySelector('[data-miniapp-widget="MarkdownPreview"]')?.innerText.includes('Run Rewrite with Dude to see change notes here.')`), 'Stage 5: Use revised as draft promoted /result/revised and cleared output');
+
+    // Regression: after Use revised as draft clears /result/revised, DiffViewer must return
+    // to emptyText with 0 [data-diff-line="del"] rows until Pass 2 returns.
+    const postUseRevisedDiff = await evaluate(page, `({
+      isEmpty: Boolean(document.querySelector('[data-miniapp-widget="DiffViewer"].dude-miniapp-empty')),
+      text: document.querySelector('[data-miniapp-widget="DiffViewer"]')?.innerText?.trim() ?? '',
+      delRows: document.querySelectorAll('[data-miniapp-widget="DiffViewer"] [data-diff-line="del"]').length,
+    })`);
+    assert.deepEqual(postUseRevisedDiff, {
+      isEmpty: true,
+      text: diffEmptyText,
+      delRows: 0,
+    }, 'Stage 5 regression: DiffViewer returns to emptyText with 0 del rows after Use revised as draft');
+
+    // Run Pass 2 and assert explicit userEditedPaths: [] in outgoing POST /api/ag-ui/runs!
+    await clickSettingsControl(page, `document.querySelector('[data-a2ui-component-id="rewrite-btn"]')`);
+    await until(() => sends.length === 3, 'Stage 5: Pass 2 pointer prompt dispatched');
+    const pass2InFlightDiff = await evaluate(page, `({
+      isEmpty: Boolean(document.querySelector('[data-miniapp-widget="DiffViewer"].dude-miniapp-empty')),
+      text: document.querySelector('[data-miniapp-widget="DiffViewer"]')?.innerText?.trim() ?? '',
+      delRows: document.querySelectorAll('[data-miniapp-widget="DiffViewer"] [data-diff-line="del"]').length,
+    })`);
+    assert.deepEqual(pass2InFlightDiff, {
+      isEmpty: true,
+      text: diffEmptyText,
+      delRows: 0,
+    }, 'Stage 5 regression: DiffViewer stays in emptyText with 0 del rows while Pass 2 is in flight');
+    const pass2ReqBody = await evaluate(page, `window.__t117Runs.at(-1)?.reqBody`);
+    assert.deepEqual(pass2ReqBody?.forwardedProps?.dudeApp?.userEditedPaths, [], 'Stage 5: Pass 2 sent explicit userEditedPaths: [] after setPaths(resetUserEdits: true)');
+
+    const pass2RunId = /runId=([A-Za-z0-9_.:/@-]+)/.exec(sends[2].prompt)?.[1];
+    assert.ok(pass2RunId);
+    const pass2Read = JSON.parse((await aguiRuns.tool.handler({ op: 'read', runId: pass2RunId }, toolInv())).textResultForLlm);
+    assert.equal(pass2Read.status, 'ok');
+    assert.deepEqual(pass2Read.userEditedPaths, [], 'Stage 5: coordinator read saw cleared userEditedPaths: []');
+    assert.equal(pass2Read.files[0].content, pass1Revised, 'Stage 5: Pass 2 received Pass 1 revised prose as its source draft');
+
+    const pass2Revised = pass1Revised.replace(
+      'Workspace Sync adds verified offline pack mini-app workflows.',
+      'Workspace Sync runs offline pack mini-apps natively inside Dude Canvas.',
+    );
+    const pass2Notes = '- Pass 2 tightened the opening summary for direct clarity.';
+    const pass2Emit = JSON.parse((await aguiRuns.tool.handler({
+      op: 'emit',
+      runId: pass2RunId,
+      operations: [
+        { version: '1.0', updateDataModel: { surfaceId: 'writing:prose-polisher', path: '/draft/files/0/content', value: pass1Revised } },
+        { version: '1.0', updateDataModel: { surfaceId: 'writing:prose-polisher', path: '/result/notes', value: pass2Notes } },
+        { version: '1.0', updateDataModel: { surfaceId: 'writing:prose-polisher', path: '/result/revised', value: pass2Revised } },
+      ],
+    }, toolInv())).textResultForLlm);
+    assert.equal(pass2Emit.status, 'emitted');
+    const pass2Finish = JSON.parse((await aguiRuns.tool.handler({
+      op: 'finish',
+      runId: pass2RunId,
+      summary: 'Pass 2 complete.',
+    }, toolInv())).textResultForLlm);
+    assert.equal(pass2Finish.status, 'finished');
+    emitHostEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+
+    await until(() => evaluate(page, `document.querySelector('[data-app-status-badge="updated"]') !== null
+      && document.querySelector('[data-miniapp-widget="MarkdownPreview"]')?.innerText.includes('Pass 2 tightened the opening summary')
+      && document.querySelector('[data-a2ui-component-id="revised-draft"] textarea')?.value.includes('runs offline pack mini-apps natively inside Dude Canvas.')`), 'Stage 5: Pass 2 updated Prose Polisher in place');
+
+    // Verify fail-closed untrusted click refusal AND real trusted CDP click Copy + Download!
+    await evaluate(page, `(() => {
+      window.__t117Copied = null;
+      window.__t117Downloads = [];
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async text => { window.__t117Copied = text; } },
+      });
+      document.addEventListener('click', e => {
+        const a = e.target?.closest?.('a[download]');
+        if (a) {
+          window.__t117Downloads.push({ filename: a.download, textPromise: fetch(a.href).then(r => r.text()) });
+          e.preventDefault();
+        }
+      }, true);
+      document.querySelector('[data-miniapp-action="copy"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      document.querySelector('[data-miniapp-action="download"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    })()`);
+    await until(() => evaluate(page, `document.querySelector('[data-miniapp-feedback="copy"]')?.innerText?.includes('direct user click')
+      && document.querySelector('[data-miniapp-feedback="download"]')?.innerText?.includes('direct user click')`), 'Stage 5: untrusted synthetic clicks fail closed on CopyAction and DownloadAction');
+    assert.equal(await evaluate(page, `window.__t117Copied`), null, 'Stage 5: untrusted copy wrote nothing');
+    assert.equal(await evaluate(page, `window.__t117Downloads.length`), 0, 'Stage 5: untrusted download triggered nothing');
+
+    await clickSettingsControl(page, `document.querySelector('[data-miniapp-action="copy"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-miniapp-feedback="copy"]')?.innerText?.includes('Copied to clipboard')`), 'Stage 5: trusted CopyAction succeeded');
+    assert.equal(await evaluate(page, `window.__t117Copied`), pass2Revised, 'Stage 5: Copy wrote exact Pass 2 revised prose');
+
+    await clickSettingsControl(page, `document.querySelector('[data-miniapp-action="download"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-miniapp-feedback="download"]')?.innerText?.includes('Downloaded sample-draft-polished.md')`), 'Stage 5: trusted DownloadAction succeeded');
+    const dlItems = await evaluate(page, `Promise.all(window.__t117Downloads.map(async d => ({ filename: d.filename, text: await d.textPromise })))`);
+    assert.equal(dlItems.length, 1);
+    assert.equal(dlItems[0].filename, 'sample-draft-polished.md');
+    assert.equal(dlItems[0].text, pass2Revised);
+
+    assert.equal(sha256(fs.readFileSync(sampleDraftPath)), sampleDraftDiskSha, 'Stage 5: original BOM-prefixed sample-draft.md stayed byte-for-byte untouched');
+    assert.deepEqual(snapshotWorkspaceTree(workspaceRoot), beforeAppRunsTree, 'Stage 5: zero workspace writes occurred');
+
+    // -------------------------------------------------------------------------
+    // Stage 6: Design Close Visual & A11y Parity Audit (9 themes + forced-colors
+    //          + 5 responsive viewports 1440/768/360/180/200% zoom + WCAG 2.2 AA)
+    // -------------------------------------------------------------------------
+    await settleAboutAnimations(page);
+    const shippedDeclShot = await page.send('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(path.join(shotDir, 'shipped-117-prose-1440.png'), Buffer.from(shippedDeclShot.data, 'base64'));
+    const shipped117Parity = await evaluate(page, `(() => {
+      const ws = document.querySelector('[data-app-host="writing/prose-polisher"]');
+      const dz = ws.querySelector('.dude-miniapp-dz');
+      const diff = ws.querySelector('.dude-miniapp-diff');
+      return {
+        iframeCount: document.querySelectorAll('iframe').length,
+        hasDropzone: Boolean(dz),
+        dropzoneBorderStyle: getComputedStyle(dz).borderTopStyle,
+        dropzoneBorderWidth: getComputedStyle(dz).borderTopWidth,
+        sampleLabels: [...ws.querySelectorAll('[data-miniapp-sample]')].map(b => b.textContent.trim()),
+        modesCount: ws.querySelectorAll('[data-a2ui-component-id="pass-mode"] label.dude-a2ui-opt').length,
+        hasFocusNote: Boolean(ws.querySelector('[data-a2ui-component-id="focus-note"] textarea')),
+        hasRewriteBtn: Boolean(ws.querySelector('[data-a2ui-component-id="rewrite-btn"]')),
+        hasMarkdownPreview: Boolean(ws.querySelector('[data-miniapp-widget="MarkdownPreview"]')),
+        hasDiffViewer: Boolean(diff),
+        diffBorderWidth: getComputedStyle(diff).borderTopWidth,
+        diffToggles: [...diff.querySelectorAll('[data-diff-toggle]')].map(b => b.textContent.trim()),
+        hasRevisedTextarea: Boolean(ws.querySelector('[data-a2ui-component-id="revised-draft"] textarea')),
+        hasUseRevisedBtn: Boolean(ws.querySelector('[data-a2ui-component-id="use-revised-btn"]')),
+        hasCopyBtn: Boolean(ws.querySelector('[data-miniapp-action="copy"]')),
+        hasDownloadBtn: Boolean(ws.querySelector('[data-miniapp-action="download"]')),
+      };
+    })()`);
+
+    const themeMatrix = [
+      { label: 'clearline-light', followAppTheme: false, theme: 'clearline', mode: 'light', host: null, bg: '#ffffff', fg: '#201f1e' },
+      { label: 'clearline-dark', followAppTheme: false, theme: 'clearline', mode: 'dark', host: null, bg: '#2b2a29', fg: '#ffffff' },
+      { label: 'dude-light', followAppTheme: false, theme: 'dude', mode: 'light', host: null, bg: '#f9fbfa', fg: '#13211e' },
+      { label: 'dude-dark', followAppTheme: false, theme: 'dude', mode: 'dark', host: null, bg: '#1c2423', fg: '#e2edea' },
+      { label: 'strata-light', followAppTheme: false, theme: 'strata', mode: 'light', host: null, bg: '#ffffff', fg: '#14161a' },
+      { label: 'strata-dark', followAppTheme: false, theme: 'strata', mode: 'dark', host: null, bg: '#181b20', fg: '#edeff3' },
+      { label: 'github-app-light', followAppTheme: true, theme: 'clearline', mode: 'light', host: 'app-light', bg: '#fbfaff', fg: '#37306b' },
+      { label: 'github-app-dark', followAppTheme: true, theme: 'clearline', mode: 'dark', host: 'app-dark', bg: '#2d2b55', fg: '#ffffff' },
+      { label: 'github-app-deficient', followAppTheme: true, theme: 'clearline', mode: 'dark', host: 'deficient', bg: '#34325a', fg: null },
+    ];
+    for (const entry of themeMatrix) {
+      await setAppThemeHost(page, entry.host ?? 'none');
+      storeAppThemeChoice({ followAppTheme: entry.followAppTheme, theme: entry.theme, mode: entry.mode });
+      await evaluate(page, `window.dispatchEvent(new Event('focus'))`);
+      await until(async () => {
+        const cur = await evaluate(page, `(() => {${T085_KIT}
+          const root = document.querySelector('[data-dude-canvas-root]');
+          const bg = kit.hex(kit.surface(root));
+          const fg = kit.hex(kit.over(kit.token('dude-fg-default'), kit.surface(root)));
+          kit.done();
+          return { bg, fg };
+        })()`);
+        return cur.bg === entry.bg && (entry.fg === null || cur.fg === entry.fg);
+      }, `Stage 6: switched theme to ${entry.label}`);
+      await settleAboutAnimations(page);
+
+      const textSweep = await t085TextSweep(page);
+      assert.deepEqual(textSweep.failures, [], `Stage 6 (${entry.label}): WCAG 2.2 AA text sweep (${textSweep.count} runs, min ${textSweep.min})`);
+
+      const visualAudit = await evaluate(page, `(() => {${T085_KIT}
+        const ws = document.querySelector('[data-app-host="writing/prose-polisher"]');
+        const root = document.querySelector('[data-dude-canvas-root]');
+        const dz = ws.querySelector('.dude-miniapp-dz');
+        const diff = ws.querySelector('.dude-miniapp-diff');
+        const note = ws.querySelector('[data-a2ui-component-id="focus-note"] textarea');
+        const cta = ws.querySelector('[data-a2ui-component-id="rewrite-btn"]');
+        const wsBg = kit.surface(ws);
+        const dzBorder = kit.over(kit.rgba(getComputedStyle(dz).borderTopColor), wsBg);
+        const diffBorder = kit.over(kit.rgba(getComputedStyle(diff).borderTopColor), wsBg);
+        const noteBorder = kit.over(kit.rgba(getComputedStyle(note).borderTopColor), wsBg);
+        const ctaFill = kit.surface(cta);
+        const ctaText = kit.over(kit.rgba(getComputedStyle(cta).color), ctaFill);
+        const focusRing = kit.over(kit.token('dude-focus-ring'), kit.surface(root));
+        const gradients = [], blurs = [], shadows = [];
+        for (const el of ws.querySelectorAll('*')) {
+          if (!el.getClientRects().length) continue;
+          const cs = getComputedStyle(el);
+          if (/gradient\\(/i.test(cs.backgroundImage || '')) gradients.push(el.className || el.tagName);
+          if (cs.backdropFilter && cs.backdropFilter !== 'none') blurs.push(el.className || el.tagName);
+          if (cs.boxShadow && cs.boxShadow !== 'none') shadows.push({ cls: el.className || el.tagName, sh: cs.boxShadow });
+        }
+        const nestedCards = ws.querySelectorAll('.dude-a2ui-card .dude-a2ui-card').length;
+        const emoji = /[\\u{1F300}-\\u{1FAFF}\\u{2600}-\\u{27BF}\\u2728]/u.test(ws.innerText || '');
+        const ratios = {
+          dzBorder: Math.round(kit.ratio(dzBorder, wsBg) * 100) / 100,
+          diffBorder: Math.round(kit.ratio(diffBorder, wsBg) * 100) / 100,
+          noteBorder: Math.round(kit.ratio(noteBorder, wsBg) * 100) / 100,
+          ctaFill: Math.round(kit.ratio(ctaFill, wsBg) * 100) / 100,
+          ctaText: Math.round(kit.ratio(ctaText, ctaFill) * 100) / 100,
+          focusRing: Math.round(kit.ratio(focusRing, kit.surface(root)) * 100) / 100,
+        };
+        kit.done();
+        return { ratios, gradients, blurs, shadows, nestedCards, emoji };
+      })()`);
+      assert.ok(visualAudit.ratios.dzBorder >= 3.0, `Stage 6 (${entry.label}): dropzone border >= 3.0 (${visualAudit.ratios.dzBorder})`);
+      assert.ok(visualAudit.ratios.diffBorder >= 3.0, `Stage 6 (${entry.label}): diff border >= 3.0 (${visualAudit.ratios.diffBorder})`);
+      assert.ok(visualAudit.ratios.noteBorder >= 3.0, `Stage 6 (${entry.label}): input border >= 3.0 (${visualAudit.ratios.noteBorder})`);
+      assert.ok(visualAudit.ratios.ctaFill >= 3.0, `Stage 6 (${entry.label}): primary CTA fill >= 3.0 (${visualAudit.ratios.ctaFill})`);
+      assert.ok(visualAudit.ratios.ctaText >= 4.5, `Stage 6 (${entry.label}): primary CTA text >= 4.5 (${visualAudit.ratios.ctaText})`);
+      assert.ok(visualAudit.ratios.focusRing >= 3.0, `Stage 6 (${entry.label}): focus ring >= 3.0 (${visualAudit.ratios.focusRing})`);
+      assert.deepEqual(visualAudit.gradients, [], `Stage 6 (${entry.label}): zero gradients`);
+      assert.deepEqual(visualAudit.blurs, [], `Stage 6 (${entry.label}): zero backdrop-filter`);
+      assert.deepEqual(visualAudit.shadows, [], `Stage 6 (${entry.label}): zero decorative shadows`);
+      assert.equal(visualAudit.nestedCards, 0, `Stage 6 (${entry.label}): zero card-in-card nesting`);
+      assert.equal(visualAudit.emoji, false, `Stage 6 (${entry.label}): zero emoji/sparkles`);
+    }
+
+    // Restore Clearline Light cleanly.
+    await setAppThemeHost(page, 'none');
+    storeAppThemeChoice({ followAppTheme: false, theme: 'clearline', mode: 'light' });
+    await evaluate(page, `window.dispatchEvent(new Event('focus'))`);
+    await until(async () => (await t085Background(page)) === '#ffffff', 'Stage 6: restored Clearline light');
+
+    // forced-colors: active audit.
+    await page.send('Emulation.setEmulatedMedia', {
+      media: '',
+      features: [{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'forced-colors', value: 'active' }],
+    });
+    await settleBrowserWork(page);
+    const forcedAudit = await evaluate(page, `(() => {
+      const ws = document.querySelector('[data-app-host="writing/prose-polisher"]');
+      return {
+        matches: window.matchMedia('(forced-colors: active)').matches,
+        dzBorder: getComputedStyle(ws.querySelector('.dude-miniapp-dz')).borderTopWidth,
+        diffBorder: getComputedStyle(ws.querySelector('.dude-miniapp-diff')).borderTopWidth,
+        btnBorder: getComputedStyle(ws.querySelector('[data-a2ui-component-id="rewrite-btn"]')).borderTopWidth,
+      };
+    })()`);
+    assert.deepEqual(forcedAudit, { matches: true, dzBorder: '1px', diffBorder: '1px', btnBorder: '1px' }, 'Stage 6: forced-colors preserves visible 1px borders');
+    await page.send('Emulation.setEmulatedMedia', {
+      media: '',
+      features: [{ name: 'prefers-color-scheme', value: 'light' }, { name: 'forced-colors', value: 'none' }],
+    });
+    await settleBrowserWork(page);
+
+    // 5 responsive viewports (1440, 768, 360, 180, 200% zoom) -> zero horizontal overflow & >=24x24px targets!
+    const responsiveViewports = [
+      ['1440x900', 1440, 900, 1],
+      ['768x900', 768, 900, 1],
+      ['360x900', 360, 900, 1],
+      ['180x450', 180, 450, 1],
+      ['200pct-720x450', 720, 450, 2],
+    ];
+    for (const [vpLabel, width, height, dpr] of responsiveViewports) {
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dpr, mobile: false });
+      await settleBrowserWork(page);
+      const vpAudit = await evaluate(page, `(() => {
+        const ws = document.querySelector('[data-app-host="writing/prose-polisher"]');
+        const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+        const smallTargets = [];
+        for (const el of ws.querySelectorAll('button, textarea, label.dude-a2ui-opt')) {
+          if (!el.getClientRects().length || el.closest('[hidden], .dude-visually-hidden')) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width < 24 || r.height < 24) {
+            smallTargets.push({ text: el.textContent.trim().slice(0, 28), w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 });
+          }
+        }
+        const cols = [...ws.querySelectorAll('.dude-miniapp-diff-col')].map(c => c.getBoundingClientRect());
+        return {
+          overflow,
+          smallTargets,
+          stacked: cols.length === 2 ? cols[1].top >= cols[0].bottom - 1 : false,
+        };
+      })()`);
+      assert.ok(vpAudit.overflow <= 0, `Stage 6 (${vpLabel}): zero horizontal overflow (got ${vpAudit.overflow})`);
+      assert.deepEqual(vpAudit.smallTargets, [], `Stage 6 (${vpLabel}): all interactive hit targets >= 24x24px`);
+      if (width < 768) {
+        assert.equal(vpAudit.stacked, true, `Stage 6 (${vpLabel}): DiffViewer split columns stack below 768px`);
+      }
+    }
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await settleBrowserWork(page);
+
+    // -------------------------------------------------------------------------
+    // Stage 7: RUN_ERROR (session_idle_without_result), live app_changed &
+    //          app_removed without Canvas restart, 403/404 refusals, clean remove & lint
+    // -------------------------------------------------------------------------
+    await clickSettingsControl(page, `document.querySelector('[data-a2ui-component-id="rewrite-btn"]')`);
+    await until(() => sends.length === 4, 'Stage 7: Pass 3 dispatched');
+    await until(() => evaluate(page, `document.querySelector('[data-app-run-notice="running"]') !== null`), 'Stage 7: Pass 3 running');
+
+    // Host emits idle WITHOUT calling finish or fail -> RUN_ERROR(session_idle_without_result)!
+    emitHostEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+    await until(() => evaluate(page, `document.querySelector('[data-app-run-notice="error"]') !== null
+      && document.querySelector('[data-app-status-badge="error"]') !== null
+      && !document.querySelector('[data-a2ui-component-id="rewrite-btn"]')?.disabled`), 'Stage 7: session_idle_without_result released busy lock and surfaced honest error');
+    assert.equal(
+      await evaluate(page, `document.querySelector('[data-miniapp-file]')?.getAttribute('data-miniapp-file')`),
+      'sample-draft.md',
+      'Stage 7: RUN_ERROR preserved loaded draft untouched',
+    );
+    assert.equal(
+      await evaluate(page, `document.querySelector('[data-a2ui-component-id="revised-draft"] textarea')?.value === ${JSON.stringify(pass2Revised)}`),
+      true,
+      'Stage 7: RUN_ERROR preserved prior valid Pass 2 output untouched',
+    );
+    await new Promise(r => setTimeout(r, 120));
+    assert.equal(sends.length, 4, 'Stage 7: zero automatic replay after RUN_ERROR');
+
+    // Live pack refresh (app_changed) without restarting Canvas!
+    const liveAppJsonPath = path.join(appDirPath, 'app.json');
+    const liveManifest = JSON.parse(fs.readFileSync(liveAppJsonPath, 'utf8'));
+    liveManifest.description = `${liveManifest.description} (refreshed)`;
+    fs.writeFileSync(liveAppJsonPath, JSON.stringify(liveManifest, null, 2), 'utf8');
+    await clickSettingsControl(page, `document.querySelector('header button[aria-label="Refresh"]')`);
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-apps')?.innerText?.includes('Pack refreshed while Prose Polisher was open')`), 'Stage 7: live app_changed stale notice rendered');
+    const evictedSnap = await (await fetch(`${origin}/api/ag-ui/surfaces?threadId=dude-canvas&surfaceId=writing%3Aprose-polisher`)).json();
+    assert.equal(evictedSnap.found, false, 'Stage 7: server evicted stale surface on app_changed');
+    assert.equal((await fetch(`${origin}/pack-app/writing/prose-polisher/surface.json`)).status, 403, 'Stage 7: installed declarative app refuses /pack-app/* with 403');
+
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-apps button')].find(b => b.textContent.trim() === 'Reload app')`);
+    await until(() => evaluate(page, `!document.querySelector('#dude-panel-apps')?.innerText?.includes('Pack refreshed while Prose Polisher was open')`), 'Stage 7: Reload app mounted refreshed revision');
+
+    // Clean compose remove writing -> live app_removed without Canvas restart + 404 refusals + zero leftovers + dude-lint 0 failures!
+    const cliRemove = runNode(composeScript, ['remove', 'writing', '--root', workspaceRoot]);
+    assert.equal(cliRemove.status, 0, `Stage 7: compose remove writing failed:\n${cliRemove.stderr || cliRemove.stdout}`);
+    await clickSettingsControl(page, `document.querySelector('header button[aria-label="Refresh"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-app-removed="pack"]')?.innerText?.includes('The writing pack was removed while Prose Polisher was open')`), 'Stage 7: live app_removed notice rendered without restart');
+
+    assert.equal((await fetch(`${origin}/pack-app/writing/prose-polisher/surface.json`)).status, 404, 'Stage 7: removed declarative app returns 404 on /pack-app/*');
+    const removedRunRes = await fetch(`${origin}/api/ag-ui/runs`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...pass2ReqBody, runId: `run-removed-${randomUUID()}` }),
+    });
+    assert.equal(removedRunRes.status, 404, 'Stage 7: removed declarative app returns 404 on POST /api/ag-ui/runs');
+
+    for (const subdir of ['apps', 'skills', 'agents', 'instructions', 'prompts']) {
+      const dir = path.join(workspaceRoot, '.github', subdir);
+      if (!fs.existsSync(dir)) continue;
+      assert.deepEqual(fs.readdirSync(dir).filter(n => n.startsWith('dude-pack-writing-')), [], `Stage 7: zero writing leftovers under .github/${subdir}`);
+    }
+    assert.deepEqual(parseProfileJson(fs.readFileSync(profilePath, 'utf8')).installed, {}, 'Stage 7: profile.md installed map empty after remove');
+    const lintClean = runNode(lintScript, [workspaceRoot]);
+    assert.equal(lintClean.status, 0, `Stage 7: post-remove dude-lint failed:\n${lintClean.stdout}\n${lintClean.stderr}`);
+    assert.ok(lintClean.stdout.includes('0 failure(s)'), `Stage 7: post-remove dude-lint reported 0 failures: ${lintClean.stdout}`);
+
+    // Confirm zero foreign requests occurred across all live Canvas stages (Stages 1-7) before opening the local file:// mockup.
+    assert.deepEqual(foreignRequests, [], 'Stages 1-7: zero external network requests across Canvas session');
+
+    // -------------------------------------------------------------------------
+    // Stage 8: Approved canonical mockup SHA-256 & visual parity + zero Prose
+    //          Polisher strings in core src/extensions/dude/{lib,frontend}
+    // -------------------------------------------------------------------------
+    const mockupBytes = fs.readFileSync(APPROVED_117_MOCKUP);
+    assert.equal(approvedLfDesignSha256(mockupBytes), APPROVED_117_SHA256, 'Stage 8: approved 117 canonical mockup SHA-256 matches spec.md');
+    const mockupUrl = pathToFileURL(APPROVED_117_MOCKUP).href;
+    await page.send('Page.navigate', { url: mockupUrl });
+    await until(() => evaluate(page, `Boolean(document.querySelector('#diff-body .dl'))`), 'Stage 8: approved 117 mockup loaded');
+    await settleBrowserWork(page);
+    const mockDeclShot = await page.send('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(path.join(shotDir, 'mockup-117-prose-1440.png'), Buffer.from(mockDeclShot.data, 'base64'));
+    const mockup117Parity = await evaluate(page, `(() => {
+      const dz = document.querySelector('#dz');
+      const diff = document.querySelector('.diff');
+      return {
+        iframeCount: document.querySelectorAll('iframe').length,
+        hasDropzone: Boolean(dz),
+        dropzoneBorderStyle: getComputedStyle(dz).borderTopStyle,
+        dropzoneBorderWidth: getComputedStyle(dz).borderTopWidth,
+        sampleLabels: [...document.querySelectorAll('#dz [data-sample]')].map(b => b.textContent.trim()),
+        modesCount: document.querySelectorAll('input[name="pass-mode"]').length,
+        hasFocusNote: Boolean(document.querySelector('#focus-in')),
+        hasRewriteBtn: Boolean(document.querySelector('#rewrite-btn')),
+        hasMarkdownPreview: Boolean(document.querySelector('#md-out')),
+        hasDiffViewer: Boolean(diff),
+        diffBorderWidth: getComputedStyle(diff).borderTopWidth,
+        diffToggles: [...document.querySelectorAll('#dm-unified, #dm-split')].map(b => b.textContent.trim()),
+        hasRevisedTextarea: Boolean(document.querySelector('#rev-text')),
+        hasUseRevisedBtn: Boolean(document.querySelector('#use-revised')),
+        hasCopyBtn: Boolean(document.querySelector('#copy-btn')),
+        hasDownloadBtn: Boolean(document.querySelector('#dl-btn')),
+      };
+    })()`);
+    assert.deepEqual(shipped117Parity, mockup117Parity, 'Stage 8: shipped declarative Prose Polisher structure, widgets, toggles, samples, modes, and 1px borders match approved canonical mockup');
+    for (const file of ['shipped-117-prose-1440.png', 'mockup-117-prose-1440.png']) {
+      const png = fs.readFileSync(path.join(shotDir, file));
+      assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', `Stage 8: ${file} is valid PNG`);
+      assert.ok(png.length > 5_000, `Stage 8: ${file} is non-blank (${png.length} bytes)`);
+    }
+
+    // Core cleanliness audit: zero Prose Polisher strings in src/extensions/dude/{lib,frontend}!
+    const forbiddenCoreTerms = [
+      /prose-polisher/i,
+      /Prose Polisher/,
+      /release-notes-draft/,
+      /pr-summary/,
+      /dude-pack-writing-style/,
+      /dude-pack-writing-avoid-ai-tropes/,
+    ];
+    const coreMatches = [];
+    const scanCoreDir = dir => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const abs = path.join(dir, entry.name);
+        if (entry.isDirectory()) scanCoreDir(abs);
+        else if (entry.isFile() && /\.(?:mjs|js|jsx|css)$/.test(entry.name)) {
+          const text = fs.readFileSync(abs, 'utf8');
+          for (const re of forbiddenCoreTerms) {
+            if (re.test(text)) coreMatches.push(`${path.relative(ROOT, abs)} matches ${re}`);
+          }
+        }
+      }
+    };
+    scanCoreDir(path.join(ROOT, 'src', 'extensions', 'dude', 'lib'));
+    scanCoreDir(path.join(ROOT, 'src', 'extensions', 'dude', 'frontend'));
+    assert.deepEqual(coreMatches, [], 'Stage 8: zero Prose Polisher-specific logic or copy in core src/extensions/dude/{lib,frontend}');
+
+    assert.equal(sha256(fs.readFileSync(sampleDraftPath)), sampleDraftDiskSha, 'Final: external sample-draft.md untouched');
+    assert.deepEqual(
+      foreignRequests.filter(url => url !== mockupUrl),
+      [],
+      'Final: zero external network requests across Canvas and offline mockup',
+    );
+    assert.deepEqual(consoleErrors, [], 'Final: zero console errors');
+    assert.deepEqual(runtimeErrors, [], 'Final: zero runtime exceptions');
   } finally {
     await close();
   }

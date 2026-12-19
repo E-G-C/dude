@@ -14,6 +14,31 @@ import path from 'node:path';
 
 import { PACK_NAME_RE } from './profile.mjs';
 
+const A2UI_MODULE_URL = new URL('../../../extensions/dude/lib/a2ui.mjs', import.meta.url);
+const MINI_APP_CATALOG_MODULE_URL = new URL('../../../extensions/dude/lib/mini-app-catalog.mjs', import.meta.url);
+
+/**
+ * @type {{
+ *   A2uiError: typeof import('../../../extensions/dude/lib/a2ui.mjs').A2uiError,
+ *   parseA2uiMessages: typeof import('../../../extensions/dude/lib/a2ui.mjs').parseA2uiMessages,
+ *   createMiniAppA2uiRegistry: typeof import('../../../extensions/dude/lib/mini-app-catalog.mjs').createMiniAppA2uiRegistry,
+ *   validateMiniAppSurfaceCapabilities: typeof import('../../../extensions/dude/lib/mini-app-catalog.mjs').validateMiniAppSurfaceCapabilities,
+ * } | null}
+ */
+let surfaceValidators = null;
+if (fs.existsSync(A2UI_MODULE_URL) && fs.existsSync(MINI_APP_CATALOG_MODULE_URL)) {
+  const [a2uiModule, miniAppCatalogModule] = await Promise.all([
+    import(A2UI_MODULE_URL.href),
+    import(MINI_APP_CATALOG_MODULE_URL.href),
+  ]);
+  surfaceValidators = {
+    A2uiError: a2uiModule.A2uiError,
+    parseA2uiMessages: a2uiModule.parseA2uiMessages,
+    createMiniAppA2uiRegistry: miniAppCatalogModule.createMiniAppA2uiRegistry,
+    validateMiniAppSurfaceCapabilities: miniAppCatalogModule.validateMiniAppSurfaceCapabilities,
+  };
+}
+
 /**
  * Typed contract validation error carrying a stable machine-readable `.code`.
  */
@@ -64,6 +89,12 @@ export const PACK_APP_OUTPUTS = Object.freeze([
   'copy',
   'diff',
   'download',
+]);
+
+/** Closed allowlist of pack mini-app kinds (`iframe` is default when omitted). */
+export const PACK_APP_KINDS = Object.freeze([
+  'iframe',
+  'declarative',
 ]);
 
 /**
@@ -132,11 +163,18 @@ const MANIFEST_REQUIRED_KEYS = new Set([
   'description',
   'keywords',
   'accepts',
-  'entry',
   'routes',
   'capabilities',
 ]);
-const MANIFEST_ALLOWED_KEYS = new Set([...MANIFEST_REQUIRED_KEYS, 'modes']);
+const MANIFEST_ALLOWED_KEYS = new Set([
+  ...MANIFEST_REQUIRED_KEYS,
+  'kind',
+  'entry',
+  'surface',
+  'modes',
+]);
+const DECLARATIVE_DISALLOWED_EXTENSIONS = new Set(['.html', '.htm', '.js', '.mjs', '.css']);
+const MAX_DECLARATIVE_SURFACE_BYTES = 256 * 1024;
 const ROUTE_KEYS = new Set(['kind', 'name']);
 const CAPABILITIES_REQUIRED_KEYS = new Set(['invokeRoutes', 'output']);
 const CAPABILITIES_ALLOWED_KEYS = new Set(['invokeRoutes', 'output', 'fileDrop']);
@@ -163,6 +201,7 @@ const UTF8_FATAL_DECODER = new TextDecoder('utf-8', { fatal: true });
  * @typedef {{ readonly id: string, readonly label: string, readonly description: string }} PackAppMode
  * @typedef {{
  *   readonly schemaVersion: 1,
+ *   readonly kind: 'iframe',
  *   readonly id: string,
  *   readonly pack: string,
  *   readonly name: string,
@@ -175,7 +214,24 @@ const UTF8_FATAL_DECODER = new TextDecoder('utf-8', { fatal: true });
  *   readonly routes: readonly PackAppRoute[],
  *   readonly capabilities: PackAppCapabilities,
  *   readonly modes?: readonly PackAppMode[],
- * }} PackAppManifest
+ * }} IframePackAppManifest
+ * @typedef {{
+ *   readonly schemaVersion: 1,
+ *   readonly kind: 'declarative',
+ *   readonly id: string,
+ *   readonly pack: string,
+ *   readonly name: string,
+ *   readonly category: string,
+ *   readonly icon: string,
+ *   readonly description: string,
+ *   readonly keywords: readonly string[],
+ *   readonly accepts: string,
+ *   readonly surface: string,
+ *   readonly routes: readonly PackAppRoute[],
+ *   readonly capabilities: PackAppCapabilities,
+ *   readonly modes?: readonly PackAppMode[],
+ * }} DeclarativePackAppManifest
+ * @typedef {IframePackAppManifest | DeclarativePackAppManifest} PackAppManifest
  * @typedef {{
  *   readonly name: string,
  *   readonly extension: string,
@@ -290,33 +346,56 @@ function assertSingleLineString(value, label, minLen, maxLen) {
 }
 
 /**
+ * Validate a relative POSIX path inside the mini-app directory for `entry` or `surface`.
+ * @param {unknown} value
+ * @param {'entry' | 'surface'} fieldName
+ * @param {'.html' | '.json'} requiredExt
+ * @returns {string}
+ */
+function validateRelativeAppFilePath(value, fieldName, requiredExt) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 256) {
+    throw new PackAppError('invalid_manifest', `app.json ${fieldName} must be a non-empty relative POSIX path`);
+  }
+  if (CONTROL_CHAR_RE.test(value) || value.includes('\\') || /[%?#:]/.test(value)) {
+    throw new PackAppError('invalid_manifest', `app.json ${fieldName} '${value}' contains forbidden characters`);
+  }
+  if (value.startsWith('/') || path.posix.isAbsolute(value) || path.win32.isAbsolute(value) || DRIVE_RE.test(value)) {
+    throw new PackAppError('invalid_manifest', `app.json ${fieldName} '${value}' must be a relative path`);
+  }
+  const parts = value.split('/');
+  if (parts.length > PACK_APP_LIMITS.maxAppDepth) {
+    throw new PackAppError('invalid_manifest', `app.json ${fieldName} '${value}' exceeds max directory depth (${PACK_APP_LIMITS.maxAppDepth})`);
+  }
+  for (const part of parts) {
+    if (!part || part === '.' || part === '..' || part.startsWith('.')) {
+      throw new PackAppError('invalid_manifest', `app.json ${fieldName} '${value}' contains an unsafe or hidden path segment`);
+    }
+  }
+  if (!value.endsWith(requiredExt)) {
+    throw new PackAppError('invalid_manifest', `app.json ${fieldName} '${value}' must end with '${requiredExt}'`);
+  }
+  if (fieldName === 'surface' && value.toLowerCase() === 'app.json') {
+    throw new PackAppError('invalid_manifest', `app.json surface '${value}' must not reference app.json`);
+  }
+  return value;
+}
+
+/**
  * Validate a relative POSIX entry HTML path inside the mini-app directory.
  * @param {unknown} value
  * @returns {string}
  */
 function validateEntryPath(value) {
-  if (typeof value !== 'string' || value.length === 0 || value.length > 256) {
-    throw new PackAppError('invalid_manifest', 'app.json entry must be a non-empty relative POSIX path');
-  }
-  if (CONTROL_CHAR_RE.test(value) || value.includes('\\') || /[%?#:]/.test(value)) {
-    throw new PackAppError('invalid_manifest', `app.json entry '${value}' contains forbidden characters`);
-  }
-  if (value.startsWith('/') || path.posix.isAbsolute(value) || path.win32.isAbsolute(value) || DRIVE_RE.test(value)) {
-    throw new PackAppError('invalid_manifest', `app.json entry '${value}' must be a relative path`);
-  }
-  const parts = value.split('/');
-  if (parts.length > PACK_APP_LIMITS.maxAppDepth) {
-    throw new PackAppError('invalid_manifest', `app.json entry '${value}' exceeds max directory depth (${PACK_APP_LIMITS.maxAppDepth})`);
-  }
-  for (const part of parts) {
-    if (!part || part === '.' || part === '..' || part.startsWith('.')) {
-      throw new PackAppError('invalid_manifest', `app.json entry '${value}' contains an unsafe or hidden path segment`);
-    }
-  }
-  if (!value.endsWith('.html')) {
-    throw new PackAppError('invalid_manifest', `app.json entry '${value}' must end with '.html'`);
-  }
-  return value;
+  return validateRelativeAppFilePath(value, 'entry', '.html');
+}
+
+/**
+ * Validate a relative POSIX declarative A2UI surface JSON path inside the mini-app directory.
+ * @param {unknown} value
+ * @returns {string}
+ */
+function validateSurfacePath(value) {
+  return validateRelativeAppFilePath(value, 'surface', '.json');
 }
 
 /**
@@ -558,8 +637,38 @@ export function parsePackAppManifest(bytes, options) {
     keywords.push(kw);
   }
 
+  /** @type {'iframe' | 'declarative'} */
+  let kind = 'iframe';
+  if (Object.hasOwn(raw, 'kind')) {
+    if (typeof raw.kind !== 'string' || !PACK_APP_KINDS.includes(raw.kind)) {
+      throw new PackAppError('invalid_manifest', `app.json kind '${String(raw.kind)}' must be 'iframe' or 'declarative'`);
+    }
+    kind = /** @type {'iframe' | 'declarative'} */ (raw.kind);
+  }
+
   const accepts = assertSingleLineString(raw.accepts, 'app.json accepts', 1, 160);
-  const entry = validateEntryPath(raw.entry);
+
+  /** @type {string | undefined} */
+  let entry;
+  /** @type {string | undefined} */
+  let surface;
+  if (kind === 'iframe') {
+    if (Object.hasOwn(raw, 'surface')) {
+      throw new PackAppError('invalid_manifest', "app.json kind 'iframe' must not declare 'surface'");
+    }
+    if (!Object.hasOwn(raw, 'entry')) {
+      throw new PackAppError('invalid_manifest', "app.json is missing required field 'entry'");
+    }
+    entry = validateEntryPath(raw.entry);
+  } else {
+    if (Object.hasOwn(raw, 'entry')) {
+      throw new PackAppError('invalid_manifest', "app.json kind 'declarative' must not declare 'entry'");
+    }
+    if (!Object.hasOwn(raw, 'surface')) {
+      throw new PackAppError('invalid_manifest', "app.json kind 'declarative' is missing required field 'surface'");
+    }
+    surface = validateSurfacePath(raw.surface);
+  }
 
   if (!Array.isArray(raw.routes) || raw.routes.length < 1 || raw.routes.length > 8) {
     throw new PackAppError('invalid_manifest', 'app.json routes must be a non-empty array of 1..8 entries');
@@ -633,21 +742,39 @@ export function parsePackAppManifest(bytes, options) {
   }
 
   /** @type {PackAppManifest} */
-  const manifest = {
-    schemaVersion: 1,
-    id: raw.id,
-    pack: raw.pack,
-    name,
-    category,
-    icon,
-    description,
-    keywords,
-    accepts,
-    entry,
-    routes,
-    capabilities,
-    ...(modes ? { modes } : {}),
-  };
+  const manifest = kind === 'declarative'
+    ? {
+      schemaVersion: 1,
+      kind: 'declarative',
+      id: raw.id,
+      pack: raw.pack,
+      name,
+      category,
+      icon,
+      description,
+      keywords,
+      accepts,
+      surface: /** @type {string} */ (surface),
+      routes,
+      capabilities,
+      ...(modes ? { modes } : {}),
+    }
+    : {
+      schemaVersion: 1,
+      kind: 'iframe',
+      id: raw.id,
+      pack: raw.pack,
+      name,
+      category,
+      icon,
+      description,
+      keywords,
+      accepts,
+      entry: /** @type {string} */ (entry),
+      routes,
+      capabilities,
+      ...(modes ? { modes } : {}),
+    };
   return deepFreeze(manifest);
 }
 
@@ -713,14 +840,122 @@ function compareCodePoints(a, b) {
 }
 
 /**
+ * Parse and statically validate a declarative mini-app's A2UI v1.0 `surface` JSON
+ * file against the Basic Catalog + `dude:mini-app` catalog, offline exclusions,
+ * and manifest capability alignment.
+ * @param {Buffer} surfaceBytes
+ * @param {DeclarativePackAppManifest} manifest
+ * @returns {readonly unknown[]}
+ */
+function validateDeclarativeSurfaceBytes(surfaceBytes, manifest) {
+  if (!surfaceValidators) {
+    throw new PackAppError(
+      'surface_validator_unavailable',
+      `pack app surface '${manifest.surface}' cannot be validated without extensions/dude/lib/a2ui.mjs and extensions/dude/lib/mini-app-catalog.mjs`,
+    );
+  }
+  if (surfaceBytes.byteLength > MAX_DECLARATIVE_SURFACE_BYTES) {
+    throw new PackAppError(
+      'surface_too_large',
+      `pack app surface '${manifest.surface}' exceeds maximum size of ${MAX_DECLARATIVE_SURFACE_BYTES} bytes`,
+    );
+  }
+  let text;
+  try {
+    text = UTF8_FATAL_DECODER.decode(surfaceBytes);
+  } catch {
+    throw new PackAppError('invalid_utf8', `pack app surface '${manifest.surface}' must be valid UTF-8`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text, (key, value) => {
+      if (FORBIDDEN_JSON_KEYS.has(key)) {
+        throw new PackAppError('forbidden_key', `pack app surface '${manifest.surface}' must not contain forbidden key '${key}'`);
+      }
+      return value;
+    });
+  } catch (error) {
+    if (error instanceof PackAppError) throw error;
+    throw new PackAppError(
+      'invalid_surface',
+      `pack app surface '${manifest.surface}' is malformed JSON: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+
+  const registry = surfaceValidators.createMiniAppA2uiRegistry();
+  let parsedMessages;
+  try {
+    parsedMessages = surfaceValidators.parseA2uiMessages(parsed, {
+      registry,
+      allowPartialDegradation: false,
+      allowIncomplete: false,
+      maxPayloadBytes: MAX_DECLARATIVE_SURFACE_BYTES,
+      maxStringBytes: MAX_DECLARATIVE_SURFACE_BYTES,
+    });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    const code = error instanceof surfaceValidators.A2uiError && error.code === 'unsafe_key'
+      ? 'forbidden_key'
+      : error instanceof surfaceValidators.A2uiError && error.code === 'payload_too_large'
+        ? 'surface_too_large'
+        : 'invalid_surface';
+    throw new PackAppError(code, `pack app surface '${manifest.surface}' is invalid: ${detail}`);
+  }
+
+  const expectedSurfaceId = `${manifest.pack}:${manifest.id}`;
+  const surfaceIds = Object.keys(parsedMessages.surfacesById);
+  if (
+    parsedMessages.deletedSurfaceIds.length > 0
+    || parsedMessages.pendingSurfaceIds.length > 0
+    || surfaceIds.length !== 1
+    || surfaceIds[0] !== expectedSurfaceId
+  ) {
+    throw new PackAppError(
+      'invalid_surface',
+      `pack app surface '${manifest.surface}' must define exactly one active surface '${expectedSurfaceId}' with a root component`,
+    );
+  }
+
+  const surfaceObj = parsedMessages.surfacesById[expectedSurfaceId];
+  if (!surfaceObj || surfaceObj.rootId !== 'root' || !Object.hasOwn(surfaceObj.componentsById, 'root')) {
+    throw new PackAppError(
+      'invalid_surface',
+      `pack app surface '${manifest.surface}' must contain a canonical 'root' component`,
+    );
+  }
+
+  try {
+    surfaceValidators.validateMiniAppSurfaceCapabilities(surfaceObj, manifest.capabilities);
+  } catch (error) {
+    throw new PackAppError(
+      'invalid_surface',
+      `pack app surface '${manifest.surface}' failed capability validation: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+
+  const messagesArray = Array.isArray(parsed)
+    ? parsed
+    : /** @type {{ messages: unknown[] }} */ (parsed).messages;
+  return deepFreeze(messagesArray);
+}
+
+/**
  * Walk and validate a pack mini-app directory without following symlinks.
- * Parses `app.json`, verifies `entry` exists as a regular non-symlink file
- * inside `appDirAbs`, enforces file/depth/size/extension hygiene, and computes
- * a deterministic SHA-256 revision over all sorted relative paths and bytes.
+ * Parses `app.json`, verifies `entry` (for `kind: "iframe"`) or `surface` (for
+ * `kind: "declarative"`, rejecting `.html`/`.htm`/`.js`/`.mjs`/`.css` assets
+ * and statically validating A2UI 1.0 + `dude:mini-app` capabilities), enforces
+ * file/depth/size/extension hygiene, and computes a deterministic SHA-256
+ * revision over all sorted relative paths and bytes.
  * @param {string} appDirAbs
  * @param {string} expectedPack
  * @param {string} expectedDirName
- * @returns {Readonly<{ manifest: PackAppManifest, revision: string, files: readonly string[], totalBytes: number }>}
+ * @returns {Readonly<{
+ *   manifest: PackAppManifest,
+ *   revision: string,
+ *   files: readonly string[],
+ *   totalBytes: number,
+ *   initialSurface: readonly unknown[] | null,
+ * }>}
  */
 export function validatePackAppDirectory(appDirAbs, expectedPack, expectedDirName) {
   if (typeof appDirAbs !== 'string' || !appDirAbs) {
@@ -856,15 +1091,35 @@ export function validatePackAppDirectory(appDirAbs, expectedPack, expectedDirNam
   }
 
   const manifest = parsePackAppManifest(manifestBytes, { expectedPack, expectedId });
+  const sortedFiles = [...fileMap.keys()].sort(compareCodePoints);
 
-  if (!fileMap.has(manifest.entry)) {
+  /** @type {readonly unknown[] | null} */
+  let initialSurface = null;
+  if (manifest.kind === 'declarative') {
+    for (const relPath of sortedFiles) {
+      const ext = path.posix.extname(relPath).toLowerCase();
+      if (DECLARATIVE_DISALLOWED_EXTENSIONS.has(ext)) {
+        throw new PackAppError(
+          'disallowed_asset_type',
+          `declarative pack app '${expectedDirName}' must not contain '${relPath}' (${ext} files are forbidden in declarative mini-apps)`,
+        );
+      }
+    }
+    const surfaceBytes = fileMap.get(manifest.surface);
+    if (!surfaceBytes) {
+      throw new PackAppError(
+        'missing_surface',
+        `pack app surface '${manifest.surface}' does not exist as a regular file inside '${expectedDirName}'`,
+      );
+    }
+    initialSurface = validateDeclarativeSurfaceBytes(surfaceBytes, manifest);
+  } else if (!fileMap.has(manifest.entry)) {
     throw new PackAppError(
       'missing_entry',
       `pack app entry '${manifest.entry}' does not exist as a regular file inside '${expectedDirName}'`,
     );
   }
 
-  const sortedFiles = [...fileMap.keys()].sort(compareCodePoints);
   const hash = crypto.createHash('sha256');
   for (const relPath of sortedFiles) {
     const pathBytes = Buffer.from(relPath, 'utf8');
@@ -885,6 +1140,7 @@ export function validatePackAppDirectory(appDirAbs, expectedPack, expectedDirNam
     revision,
     files: Object.freeze(sortedFiles),
     totalBytes,
+    initialSurface,
   });
 }
 

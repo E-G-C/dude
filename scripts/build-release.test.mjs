@@ -723,8 +723,12 @@ test('T011 release stages exact published Canvas runtime bytes without frontend,
   const runtime = [
     'extension.mjs',
     'lib/a2ui.mjs',
+    'lib/ag-ui.mjs',
+    'lib/ag-ui-runs.mjs',
     'lib/canvas-server.mjs',
+    'lib/copilot-host-adapter.mjs',
     'lib/github-session.mjs',
+    'lib/mini-app-catalog.mjs',
     'lib/new-work-intake.mjs',
     'lib/projection.mjs',
     'lib/needs-you.mjs',
@@ -751,6 +755,9 @@ test('T011 release stages exact published Canvas runtime bytes without frontend,
     const staged = listRelativeFiles(outDir);
     assert.equal(staged.some((relative) => relative.startsWith('.github/extensions/dude/frontend/')), false);
     assert.equal(staged.some((relative) => relative.endsWith('.test.mjs')), false);
+    assert.equal(staged.includes('.github/extensions/dude/ag-ui.test.mjs'), false);
+    assert.equal(staged.includes('.github/extensions/dude/ag-ui-runs.test.mjs'), false);
+    assert.equal(staged.includes('.github/extensions/dude/mini-app-catalog.test.mjs'), false);
     assert.equal(staged.includes('.github/extensions/dude/new-work-intake.test.mjs'), false);
     assert.equal(staged.includes('scripts/dude-canvas-ui/build.mjs'), false);
     assert.equal(staged.includes('scripts/dude-canvas-ui/package-lock.json'), false);
@@ -1198,7 +1205,7 @@ test('T018 release ships the lazy A2A runtime and notice byte-for-byte, and its 
     assert.equal(report.joins, 1, 'one normal joinSession');
     assert.deepEqual(report.optionKeys, ['canvases', 'onEvent', 'tools'], 'no hooks, permission handler, or tool filters');
     assert.deepEqual(report.toolNames, [
-      'dude_needs_you', 'dude_a2a_propose', 'dude_a2a_ask', 'dude_a2a_receive', 'dude_a2a_reply', 'dude_a2a_verify', 'dude_a2a_conversation',
+      'dude_needs_you', 'dude_mini_app_run', 'dude_a2a_propose', 'dude_a2a_ask', 'dude_a2a_receive', 'dude_a2a_reply', 'dude_a2a_verify', 'dude_a2a_conversation',
     ]);
     assert.deepEqual(report.canvasIds, ['dude'], 'the Dude canvas is still registered');
     assert.deepEqual(report.needsYouOps, ['request', 'acknowledge']);

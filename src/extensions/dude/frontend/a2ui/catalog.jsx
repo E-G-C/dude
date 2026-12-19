@@ -67,6 +67,7 @@ import {
   A2UI_EXCLUDED_COMPONENTS,
   A2UI_EXCLUDED_FUNCTIONS,
   createA2uiRegistry,
+  getA2uiPath,
   getPointer,
 } from '../../lib/a2ui.mjs';
 
@@ -200,9 +201,23 @@ function hasSubtreeErrors(surface, startId, errorsByComponentId, protocolRegistr
     }
     const node = Object.hasOwn(surface.componentsById, id) ? surface.componentsById[id] : null;
     if (!node || node.degraded === true) continue;
-    const desc = Object.hasOwn(protocolRegistry.components, node.component)
-      ? protocolRegistry.components[node.component]
-      : null;
+    const explicitCid = typeof node['@catalogId'] === 'string' ? node['@catalogId'] : undefined;
+    let desc = null;
+    if (explicitCid && explicitCid !== protocolRegistry?.catalogId) {
+      const cat = protocolRegistry?.catalogs && Object.hasOwn(protocolRegistry.catalogs, explicitCid)
+        ? protocolRegistry.catalogs[explicitCid]
+        : null;
+      desc = cat?.components && Object.hasOwn(cat.components, node.component) ? cat.components[node.component] : null;
+    } else if (
+      surface.catalogId
+      && protocolRegistry?.catalogs
+      && Object.hasOwn(protocolRegistry.catalogs, surface.catalogId)
+      && Object.hasOwn(protocolRegistry.catalogs[surface.catalogId].components, node.component)
+    ) {
+      desc = protocolRegistry.catalogs[surface.catalogId].components[node.component];
+    } else if (protocolRegistry?.components && Object.hasOwn(protocolRegistry.components, node.component)) {
+      desc = protocolRegistry.components[node.component];
+    }
     if (desc && typeof desc.getChildren === 'function') {
       for (const cid of desc.getChildren(node)) {
         if (typeof cid === 'string') stack.push(cid);
@@ -218,8 +233,10 @@ function hasSubtreeErrors(surface, startId, errorsByComponentId, protocolRegistr
         if (tab && typeof tab.child === 'string') stack.push(tab.child);
       }
     }
-    if (typeof node.trigger === 'string') stack.push(node.trigger);
-    if (typeof node.content === 'string') stack.push(node.content);
+    if (node.component === 'Modal' && (!explicitCid || explicitCid === protocolRegistry?.catalogId)) {
+      if (typeof node.trigger === 'string') stack.push(node.trigger);
+      if (typeof node.content === 'string') stack.push(node.content);
+    }
   }
   return false;
 }
@@ -300,8 +317,9 @@ function ChoicePickerRenderer({ node, surface, disabled, errors, resolve, getVal
   }, [options, query]);
 
   const multi = isMultiChoice(node);
+  const valuePath = getA2uiPath(node.value);
   const raw = getValue(node.value);
-  const initialRaw = node.value?.path ? getPointer(surface.initialDataModel, node.value.path) : undefined;
+  const initialRaw = valuePath ? getPointer(surface.initialDataModel, valuePath) : undefined;
   const preferArrayForSingle = multi || Array.isArray(raw) || Array.isArray(initialRaw);
 
   const selectedSingle = typeof raw === 'string'
@@ -312,7 +330,7 @@ function ChoicePickerRenderer({ node, surface, disabled, errors, resolve, getVal
     : (typeof raw === 'string' && raw ? [raw] : []);
 
   const writeSingle = (nextVal) => {
-    if (!node.value?.path) return;
+    if (!valuePath) return;
     if (preferArrayForSingle) {
       setValue(node.value, nextVal ? [nextVal] : []);
     } else {
@@ -321,7 +339,7 @@ function ChoicePickerRenderer({ node, surface, disabled, errors, resolve, getVal
   };
 
   const toggleMulti = (optValue, checked) => {
-    if (!node.value?.path) return;
+    if (!valuePath) return;
     if (!multi) {
       writeSingle(checked ? optValue : '');
       return;
@@ -834,9 +852,12 @@ function renderButtonContent(childId, ctx, ancestors = new Set(), key) {
   return renderChild(childId, key);
 }
 
-function ButtonRenderer({ node, surface, disabled, resolve, renderChild, onAction }) {
+function ButtonRenderer({ node, surface, disabled, surfaceContext, resolve, renderChild, onAction }) {
   const eventName = node.action?.event?.name;
-  const fnCallName = node.action?.functionCall?.call;
+  const fnCall = node.action?.functionCall;
+  const fnCallName = typeof fnCall?.['@call'] === 'string'
+    ? fnCall['@call']
+    : (typeof fnCall?.call === 'string' ? fnCall.call : undefined);
   if (
     (eventName && Object.hasOwn(A2UI_EXCLUDED_FUNCTIONS, eventName))
     || (fnCallName && Object.hasOwn(A2UI_EXCLUDED_FUNCTIONS, fnCallName))
@@ -850,15 +871,22 @@ function ButtonRenderer({ node, surface, disabled, resolve, renderChild, onActio
     );
   }
 
+  const isDisabled = Boolean(disabled || surfaceContext?.stale);
   const label = node.label !== undefined ? asText(resolve(node.label), 'Action') : 'Action';
-  const handleClick = () => {
-    if (disabled) return;
+  const handleClick = (event) => {
+    if (isDisabled) return;
+    const isTrusted = Boolean(event?.nativeEvent?.isTrusted === true || event?.isTrusted === true);
+    const meta = {
+      kind: eventName ? 'event' : 'functionCall',
+      isTrusted,
+      event,
+    };
     if (eventName) {
       const ctx = node.action.event.context !== undefined ? resolve(node.action.event.context) : undefined;
-      onAction?.(eventName, ctx);
+      onAction?.(eventName, ctx, node.id, meta);
     } else if (fnCallName) {
-      const result = resolve(node.action.functionCall);
-      onAction?.(fnCallName, { result });
+      const result = resolve(fnCall);
+      onAction?.(fnCallName, { result }, node.id, meta);
     }
   };
 
@@ -866,7 +894,7 @@ function ButtonRenderer({ node, surface, disabled, resolve, renderChild, onActio
     <Button
       type="button"
       variant={mapButtonVariant(node.variant)}
-      disabled={disabled}
+      disabled={isDisabled}
       data-a2ui-component-id={node.id}
       data-a2ui-action={eventName || fnCallName || undefined}
       className="dude-a2ui-btn self-start"
@@ -1072,7 +1100,7 @@ export const A2UI_SUPPORTED_COMPONENTS = Object.freeze(Object.keys(DEFAULT_COMPO
  * Build an extensible internal Canvas A2UI v1.0 renderer registry backed by
  * owned shadcn/ui Base UI primitives and CSS variables.
  *
- * Accepts optional `{ components?, protocolRegistry?, protocolComponents?, functions?, catalogId? }`.
+ * Accepts optional `{ components?, catalogs?, protocolRegistry?, protocolComponents?, functions?, catalogId? }`.
  * Offline-policy excluded components (`Image`, `Video`, `AudioPlayer`) cannot be registered.
  */
 export function createDefaultA2uiRendererRegistry(extensions = {}) {
@@ -1100,23 +1128,70 @@ export function createDefaultA2uiRendererRegistry(extensions = {}) {
     }
   }
 
+  /** @type {Record<string, Readonly<{ components: Readonly<Record<string, Function>> }>>} */
+  const mergedCatalogs = {};
+  /** @type {Record<string, { components?: Record<string, Record<string, unknown>>, functions?: Record<string, Function> }>} */
+  const protocolCatalogs = {};
+
+  if (ext.catalogs && typeof ext.catalogs === 'object') {
+    for (const cid of Object.getOwnPropertyNames(ext.catalogs)) {
+      if (UNSAFE_KEYS.has(cid)) {
+        throw new Error(`Forbidden A2UI catalog key "${cid}".`);
+      }
+      const rawCat = ext.catalogs[cid];
+      if (!rawCat || typeof rawCat !== 'object') {
+        throw new Error(`A2UI catalog "${cid}" definition must be an object.`);
+      }
+      /** @type {Record<string, Function>} */
+      const catRenderers = {};
+      /** @type {Record<string, Record<string, unknown>>} */
+      const inferredCatProtocol = {};
+      if (rawCat.components && typeof rawCat.components === 'object') {
+        for (const compKey of Object.getOwnPropertyNames(rawCat.components)) {
+          if (UNSAFE_KEYS.has(compKey)) {
+            throw new Error(`Forbidden A2UI renderer component key "${compKey}".`);
+          }
+          if (Object.hasOwn(A2UI_EXCLUDED_COMPONENTS, compKey)) {
+            throw new Error(`A2UI component "${compKey}" is excluded under Canvas offline policy.`);
+          }
+          const renderer = rawCat.components[compKey];
+          if (typeof renderer !== 'function') {
+            throw new Error(`A2UI renderer for "${cid}:${compKey}" must be a React component function.`);
+          }
+          catRenderers[compKey] = renderer;
+          inferredCatProtocol[compKey] = { kind: 'interactive' };
+        }
+      }
+      mergedCatalogs[cid] = Object.freeze({
+        components: Object.freeze(catRenderers),
+      });
+      protocolCatalogs[cid] = {
+        components: { ...inferredCatProtocol, ...(rawCat.protocolComponents || {}) },
+        ...(rawCat.functions ? { functions: rawCat.functions } : {}),
+      };
+    }
+  }
+
   let protocolRegistry = ext.protocolRegistry;
   if (!protocolRegistry) {
     const hasCustomProtocol = ext.catalogId !== undefined
       || ext.functions !== undefined
       || ext.protocolComponents !== undefined
-      || Object.keys(inferredProtocolComponents).length > 0;
+      || Object.keys(inferredProtocolComponents).length > 0
+      || Object.keys(protocolCatalogs).length > 0;
     protocolRegistry = hasCustomProtocol
       ? createA2uiRegistry({
         ...(ext.catalogId !== undefined ? { catalogId: ext.catalogId } : {}),
         ...(ext.functions !== undefined ? { functions: ext.functions } : {}),
         components: { ...inferredProtocolComponents, ...(ext.protocolComponents || {}) },
+        ...(Object.keys(protocolCatalogs).length > 0 ? { catalogs: protocolCatalogs } : {}),
       })
       : createA2uiRegistry();
   }
 
   return Object.freeze({
     components: Object.freeze(mergedComponents),
+    catalogs: Object.freeze(mergedCatalogs),
     protocolRegistry,
   });
 }

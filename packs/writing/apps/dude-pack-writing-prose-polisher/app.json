@@ -1,5 +1,6 @@
 {
   "schemaVersion": 1,
+  "kind": "declarative",
   "id": "prose-polisher",
   "pack": "writing",
   "name": "Prose Polisher",
@@ -16,7 +17,7 @@
     "plain-language"
   ],
   "accepts": "Drag & drop .md, .markdown, or .txt files",
-  "entry": "index.html",
+  "surface": "surface.json",
   "routes": [
     {
       "kind": "skill",

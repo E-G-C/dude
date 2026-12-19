@@ -7393,3 +7393,126 @@ test('104 T001 explicit add-app and remove-app transactions leave customized non
     cleanup(root);
   }
 });
+
+test('117 T001 declarative mini-apps: add, iframe-to-declarative refresh cleanup, add-app/remove-app, verify, and invalid refusal', async () => {
+  const root = createRoot();
+  const stages = trackStageDirectories();
+  const refreshes = trackRefreshDirectories();
+  const originalWriteFileSync = fs.writeFileSync;
+  try {
+    const declSurfaceJson = (surfaceId) => `${JSON.stringify([
+      {
+        version: '1.0',
+        createSurface: {
+          surfaceId,
+          catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+          components: [
+            { id: 'root', component: 'Column', children: ['drop', 'diff', 'copy'] },
+            { id: 'drop', component: 'FileDropZone', '@catalogId': 'dude:mini-app', value: { '@path': '/draft/files' } },
+            { id: 'diff', component: 'DiffViewer', '@catalogId': 'dude:mini-app', before: { '@path': '/before' }, after: { '@path': '/after' } },
+            { id: 'copy', component: 'CopyAction', '@catalogId': 'dude:mini-app', label: 'Copy', content: { '@path': '/after' } },
+          ],
+          dataModel: { draft: { files: [] }, before: '', after: '' },
+        },
+      },
+    ], null, 2)}\n`;
+
+    // Seed minimal core lint baseline so cmdVerify runs dude-lint cleanly.
+    fs.writeFileSync(
+      packagedPath(root, 'SKILL.md'),
+      '---\nname: dude-engine\ndescription: "fixture engine"\n---\n# Engine\n',
+    );
+    fs.writeFileSync(
+      path.join(root, '.github', 'agents', 'dude.agent.md'),
+      '---\nname: dude\ndescription: "Core coordinator"\n---\n# Dude\n',
+    );
+    writeManifestSource(root, 'https://example.invalid/dude', 'main');
+
+    // 1. Seed pack `demo` with a legacy iframe app (`index.html`, `styles.css`, `app.mjs`) and install it.
+    const demoPackDir = writePack(root, 'demo', []);
+    const appDirName = writeFixtureApp(demoPackDir, 'demo', 'polisher', {
+      assets: {
+        'styles.css': 'body { margin: 0; }\n',
+        'app.mjs': 'export const legacy = true;\n',
+      },
+    });
+    writePackManifestWithApps(demoPackDir, 'demo', [appDirName]);
+    const installed = await cmdAdd({ root, name: 'demo', force: false, fetch: false });
+    assert.equal(installed.ok, true, installed.error);
+    const destAppAbs = path.join(root, '.github', 'apps', appDirName);
+    assert.equal(exists(path.join(destAppAbs, 'index.html')), true);
+    assert.equal(exists(path.join(destAppAbs, 'styles.css')), true);
+    assert.equal(exists(path.join(destAppAbs, 'app.mjs')), true);
+
+    // 2. Migrate source `demo` app from iframe -> declarative (zero HTML/CSS/JS!) and run `refresh`.
+    const declManifest = fixtureAppManifest('demo', 'polisher', {
+      kind: 'declarative',
+      surface: 'surface.json',
+    });
+    delete declManifest.entry;
+    writeFixtureApp(demoPackDir, 'demo', 'polisher', {
+      manifest: declManifest,
+      html: '',
+      assets: { 'surface.json': declSurfaceJson('demo:polisher') },
+    });
+
+    const refreshed = await cmdRefresh({ root, name: 'demo', fetch: false });
+    assert.equal(refreshed.ok, true, refreshed.error);
+    assert.equal(exists(path.join(destAppAbs, 'app.json')), true);
+    assert.equal(exists(path.join(destAppAbs, 'surface.json')), true);
+    assert.equal(exists(path.join(destAppAbs, 'index.html')), false, 'refresh must remove obsolete iframe index.html');
+    assert.equal(exists(path.join(destAppAbs, 'styles.css')), false, 'refresh must remove obsolete iframe styles.css');
+    assert.equal(exists(path.join(destAppAbs, 'app.mjs')), false, 'refresh must remove obsolete iframe app.mjs');
+
+    // 3. remove-app + add-app work cleanly on declarative apps without touching non-app skills.
+    const skillPath = path.join(root, '.github', 'skills', 'dude-pack-demo-helper', 'SKILL.md');
+    const customSkill = `${fs.readFileSync(skillPath, 'utf8')}\n<!-- owner custom edit -->\n`;
+    fs.writeFileSync(skillPath, customSkill, 'utf8');
+    assert.equal(cmdRemoveApp({ root, name: 'demo' }).ok, true);
+    assert.equal(exists(destAppAbs), false);
+    const readded = await cmdAddApp({ root, name: 'demo', fetch: false });
+    assert.equal(readded.ok, true, readded.error);
+    assert.equal(exists(path.join(destAppAbs, 'surface.json')), true);
+    assert.equal(fs.readFileSync(skillPath, 'utf8'), customSkill, 'add-app must preserve customized skill bytes');
+
+    // 4. Remove `demo` cleanly, then verify passes on the declarative pack (0 failures, 0 leftovers).
+    assert.equal(cmdRemove({ root, name: 'demo' }).ok, true);
+    const verified = await cmdVerify({ root, library: path.join(root, 'packs') });
+    assert.equal(verified.ok, true, JSON.stringify(verified));
+    const demoVerify = verified.result.verified.find((v) => v.name === 'demo');
+    assert.ok(demoVerify);
+    assert.equal(demoVerify.failures, 0);
+    assert.equal(demoVerify.leftovers, 0);
+
+    // 5. Invalid declarative pack (stray .js asset) is refused BEFORE staging/writing!
+    const badPackDir = writePack(root, 'baddecl', []);
+    const badManifest = fixtureAppManifest('baddecl', 'tool', {
+      kind: 'declarative',
+      surface: 'surface.json',
+    });
+    delete badManifest.entry;
+    const badAppName = writeFixtureApp(badPackDir, 'baddecl', 'tool', {
+      manifest: badManifest,
+      html: '',
+      assets: {
+        'surface.json': declSurfaceJson('baddecl:tool'),
+        'stray.js': 'console.log("nope");\n',
+      },
+    });
+    writePackManifestWithApps(badPackDir, 'baddecl', [badAppName]);
+    const beforeBadAdd = mutationSnapshot(root);
+    const badAdd = await cmdAdd({ root, name: 'baddecl', force: false, fetch: false });
+    assert.equal(badAdd.ok, false);
+    assert.equal(badAdd.mutation, 'none');
+    assert.match(badAdd.error || '', /forbidden in declarative mini-apps/i);
+    assertMutationUnchanged(root, beforeBadAdd);
+
+    assertNoSurvivingStageDirectories(stages.directories);
+    assertNoSurvivingStageDirectories(refreshes.directories);
+  } finally {
+    fs.writeFileSync = originalWriteFileSync;
+    stages.restore();
+    refreshes.restore();
+    cleanup(root);
+  }
+});

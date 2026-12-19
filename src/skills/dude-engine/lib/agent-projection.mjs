@@ -11,7 +11,7 @@ const SOURCE_KEYS = Object.freeze([
 ]);
 const STEM_RE = /^[a-z][a-z0-9-]*$/;
 const COPILOT_TOOLS = new Set([
-  'read', 'edit', 'search', 'execute', 'todo', 'agent', 'dude_needs_you', 'dude_a2a_propose', 'dude_a2a_conversation',
+  'read', 'edit', 'search', 'execute', 'todo', 'agent', 'dude_needs_you', 'dude_mini_app_run', 'dude_a2a_propose', 'dude_a2a_conversation',
   'workiq/*', 'workiq2/*',
 ]);
 

@@ -5,10 +5,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
   PACK_APP_FILE_DROP_ALLOWLIST,
   PACK_APP_ICONS,
+  PACK_APP_KINDS,
   PACK_APP_LIMITS,
   PACK_APP_OUTPUTS,
   PACK_APP_STATIC_MIME,
@@ -789,4 +791,355 @@ test('validateDroppedFiles enforces every security error code and hard non-overr
     'file_too_large',
     'hard ceiling 256 KiB cannot be overridden',
   );
+});
+
+test('117 T001 additive kind: "declarative" manifest contract enforces mutual exclusivity and defaults omitted kind to "iframe"', () => {
+  assert.deepEqual(PACK_APP_KINDS, ['iframe', 'declarative']);
+  assert.equal(Object.isFrozen(PACK_APP_KINDS), true);
+
+  const opts = { expectedPack: 'writing', expectedId: 'prose-polisher' };
+
+  // Omitted kind defaults cleanly to 'iframe' for 100% 103/104 backward compatibility.
+  const omittedKind = parsePackAppManifest(toBytes(validManifest()), opts);
+  assert.equal(omittedKind.kind, 'iframe');
+  assert.equal(omittedKind.entry, 'index.html');
+  assert.equal('surface' in omittedKind, false);
+
+  // Explicit kind: 'iframe' works identically.
+  const explicitIframe = parsePackAppManifest(toBytes(validManifest({ kind: 'iframe' })), opts);
+  assert.equal(explicitIframe.kind, 'iframe');
+  assert.equal(explicitIframe.entry, 'index.html');
+
+  // Valid kind: 'declarative' requires surface (.json) and omits entry.
+  const declRaw = validManifest({ kind: 'declarative', surface: 'ui/surface.json' });
+  delete declRaw.entry;
+  const decl = parsePackAppManifest(toBytes(declRaw), opts);
+  assert.equal(decl.kind, 'declarative');
+  assert.equal(decl.surface, 'ui/surface.json');
+  assert.equal('entry' in decl, false);
+  assert.equal(Object.isFrozen(decl), true);
+
+  // Invalid kind or mutual-exclusivity violations fail with invalid_manifest.
+  const badManifests = [
+    ['unknown kind', validManifest({ kind: 'native' })],
+    ['iframe with surface', validManifest({ kind: 'iframe', surface: 'surface.json' })],
+    ['omitted kind with surface', validManifest({ surface: 'surface.json' })],
+    ['declarative with entry', validManifest({ kind: 'declarative', surface: 'surface.json', entry: 'index.html' })],
+    ['declarative missing surface', (() => { const m = validManifest({ kind: 'declarative' }); delete m.entry; return m; })()],
+    ['declarative surface non-.json', (() => { const m = validManifest({ kind: 'declarative', surface: 'surface.txt' }); delete m.entry; return m; })()],
+    ['declarative surface app.json', (() => { const m = validManifest({ kind: 'declarative', surface: 'app.json' }); delete m.entry; return m; })()],
+    ['declarative surface traversal', (() => { const m = validManifest({ kind: 'declarative', surface: '../surface.json' }); delete m.entry; return m; })()],
+    ['declarative surface absolute', (() => { const m = validManifest({ kind: 'declarative', surface: '/surface.json' }); delete m.entry; return m; })()],
+    ['declarative surface hidden', (() => { const m = validManifest({ kind: 'declarative', surface: '.hidden/surface.json' }); delete m.entry; return m; })()],
+    ['declarative surface depth > 8', (() => { const m = validManifest({ kind: 'declarative', surface: 'a/b/c/d/e/f/g/h/s.json' }); delete m.entry; return m; })()],
+  ];
+  for (const [label, candidate] of badManifests) {
+    assert.throws(
+      () => parsePackAppManifest(toBytes(candidate), opts),
+      (err) => err instanceof PackAppError && err.code === 'invalid_manifest',
+      `expected invalid_manifest for ${label}`,
+    );
+  }
+});
+
+test('117 T001 validatePackAppDirectory validates declarative surface JSON, returns initialSurface, and rejects web assets & capability mismatches', () => {
+  const validSurfaceMessages = (overrides = {}) => [
+    {
+      version: '1.0',
+      createSurface: {
+        surfaceId: 'writing:prose-polisher',
+        catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+        components: [
+          { id: 'root', component: 'Column', children: ['drop', 'run-btn', 'diff', 'notes', 'copy', 'download', 'promote'] },
+          {
+            id: 'drop',
+            component: 'FileDropZone',
+            '@catalogId': 'dude:mini-app',
+            label: 'Drop text',
+            value: { '@path': '/draft/files' },
+            accept: ['.md', '.txt'],
+            maxFiles: 2,
+            maxBytes: 262_144,
+            samples: [
+              {
+                id: 's1',
+                label: 'Sample draft',
+                name: 'sample.md',
+                mimeType: 'text/markdown',
+                content: `\uFEFF# Sample\r\n${'Line of sample text.\n'.repeat(250)}`,
+              },
+            ],
+          },
+          { id: 'run-btn', component: 'Button', label: 'Run', action: { event: { name: 'run_pass' } } },
+          {
+            id: 'diff',
+            component: 'DiffViewer',
+            '@catalogId': 'dude:mini-app',
+            before: { '@path': '/draft/files/0/content' },
+            after: { '@path': '/result/revised' },
+          },
+          {
+            id: 'notes',
+            component: 'MarkdownPreview',
+            '@catalogId': 'dude:mini-app',
+            content: { '@path': '/result/notes' },
+          },
+          {
+            id: 'copy',
+            component: 'CopyAction',
+            '@catalogId': 'dude:mini-app',
+            label: 'Copy',
+            content: { '@path': '/result/revised' },
+          },
+          {
+            id: 'download',
+            component: 'DownloadAction',
+            '@catalogId': 'dude:mini-app',
+            label: 'Download',
+            content: { '@path': '/result/revised' },
+            filename: {
+              '@call': 'deriveFilename',
+              args: { name: { '@path': '/draft/files/0/name' }, suffix: '-revised', fallback: 'out.md' },
+            },
+            mimeType: 'text/markdown',
+          },
+          {
+            id: 'promote',
+            component: 'Button',
+            label: 'Promote',
+            action: {
+              functionCall: {
+                '@call': 'setPaths',
+                args: {
+                  updates: { '/draft/files/0/content': { '@path': '/result/revised' } },
+                  clearPaths: ['/result/revised'],
+                  resetUserEdits: true,
+                },
+              },
+            },
+          },
+        ],
+        dataModel: { draft: { files: [] }, result: { revised: '', notes: '' } },
+        ...overrides,
+      },
+    },
+  ];
+
+  const makeDeclarativeDir = ({ manifestOverrides = {}, surfaceContent, extraFiles = {} } = {}) => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-pack-app-decl-'));
+    const dirName = 'dude-pack-writing-prose-polisher';
+    const appDir = path.join(parent, dirName);
+    fs.mkdirSync(appDir, { recursive: true });
+    const manifest = validManifest({ kind: 'declarative', surface: 'surface.json', ...manifestOverrides });
+    delete manifest.entry;
+    fs.writeFileSync(path.join(appDir, 'app.json'), toBytes(manifest));
+    if (surfaceContent !== undefined) {
+      if (surfaceContent !== null) {
+        fs.writeFileSync(path.join(appDir, 'surface.json'), surfaceContent);
+      }
+    } else {
+      fs.writeFileSync(path.join(appDir, 'surface.json'), toBytes(validSurfaceMessages()));
+    }
+    for (const [rel, content] of Object.entries(extraFiles)) {
+      const abs = path.join(appDir, ...rel.split('/'));
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, content);
+    }
+    return { parent, dirName, appDir };
+  };
+
+  // Valid declarative app passes, returns frozen initialSurface, and deterministic revision changes when surface.json edits.
+  const okDir = makeDeclarativeDir();
+  try {
+    const res1 = validatePackAppDirectory(okDir.appDir, 'writing', okDir.dirName);
+    assert.equal(res1.manifest.kind, 'declarative');
+    assert.equal(res1.manifest.surface, 'surface.json');
+    assert.deepEqual(res1.files, ['app.json', 'surface.json']);
+    assert.equal(Array.isArray(res1.initialSurface), true);
+    assert.equal(Object.isFrozen(res1.initialSurface), true);
+    assert.equal(res1.initialSurface?.[0].createSurface.surfaceId, 'writing:prose-polisher');
+    assert.match(res1.revision, /^sha256:[a-f0-9]{64}$/);
+
+    // Modifying surface.json changes revision deterministically.
+    const editedSurface = validSurfaceMessages({ dataModel: { draft: { files: [] }, result: { revised: 'v2', notes: '' } } });
+    fs.writeFileSync(path.join(okDir.appDir, 'surface.json'), toBytes(editedSurface));
+    const res2 = validatePackAppDirectory(okDir.appDir, 'writing', okDir.dirName);
+    assert.notEqual(res2.revision, res1.revision);
+  } finally {
+    fs.rmSync(okDir.parent, { recursive: true, force: true });
+  }
+
+  // Existing iframe app returns initialSurface: null.
+  const iframeDir = makeAppDir();
+  try {
+    const iframeRes = validatePackAppDirectory(iframeDir.appDir, 'writing', iframeDir.dirName);
+    assert.equal(iframeRes.manifest.kind, 'iframe');
+    assert.equal(iframeRes.initialSurface, null);
+  } finally {
+    fs.rmSync(iframeDir.parent, { recursive: true, force: true });
+  }
+
+  // Any .html, .htm, .js, .mjs, or .css file inside a declarative app directory is rejected!
+  for (const forbiddenFile of ['index.html', 'nested/page.htm', 'helper.js', 'nested/app.mjs', 'styles.css']) {
+    const fx = makeDeclarativeDir({ extraFiles: { [forbiddenFile]: '/* forbidden */\n' } });
+    try {
+      assert.throws(
+        () => validatePackAppDirectory(fx.appDir, 'writing', fx.dirName),
+        (err) => err instanceof PackAppError && err.code === 'disallowed_asset_type',
+        `expected disallowed_asset_type for ${forbiddenFile}`,
+      );
+    } finally {
+      fs.rmSync(fx.parent, { recursive: true, force: true });
+    }
+  }
+
+  // Missing surface file -> missing_surface.
+  const missingSurface = makeDeclarativeDir({ surfaceContent: null });
+  try {
+    assert.throws(
+      () => validatePackAppDirectory(missingSurface.appDir, 'writing', missingSurface.dirName),
+      (err) => err instanceof PackAppError && err.code === 'missing_surface',
+    );
+  } finally {
+    fs.rmSync(missingSurface.parent, { recursive: true, force: true });
+  }
+
+  // Oversized surface > 256 KiB -> surface_too_large.
+  const hugeSurface = makeDeclarativeDir({ surfaceContent: Buffer.from(`[{"x":"${'a'.repeat(262_145)}"}]`) });
+  try {
+    assert.throws(
+      () => validatePackAppDirectory(hugeSurface.appDir, 'writing', hugeSurface.dirName),
+      (err) => err instanceof PackAppError && err.code === 'surface_too_large',
+    );
+  } finally {
+    fs.rmSync(hugeSurface.parent, { recursive: true, force: true });
+  }
+
+  // Prototype-pollution key in surface.json -> forbidden_key.
+  const protoSurface = makeDeclarativeDir({
+    surfaceContent: Buffer.from('[{"version":"1.0","__proto__":{"polluted":true},"createSurface":{"surfaceId":"writing:prose-polisher"}}]'),
+  });
+  try {
+    assert.throws(
+      () => validatePackAppDirectory(protoSurface.appDir, 'writing', protoSurface.dirName),
+      (err) => err instanceof PackAppError && err.code === 'forbidden_key',
+    );
+  } finally {
+    fs.rmSync(protoSurface.parent, { recursive: true, force: true });
+  }
+
+  // Mismatched surfaceId, offline-excluded Image / openUrl, missing root, and missing capabilities all fail with invalid_surface.
+  const invalidCases = [
+    ['wrong surfaceId', {}, toBytes(validSurfaceMessages({ surfaceId: 'writing:wrong-id' }))],
+    ['missing root', {}, toBytes([{ version: '1.0', createSurface: { surfaceId: 'writing:prose-polisher', components: [{ id: 't', component: 'Text', text: 'hi' }] } }])],
+    ['offline excluded Image', {}, toBytes([{
+      version: '1.0',
+      createSurface: {
+        surfaceId: 'writing:prose-polisher',
+        components: [
+          { id: 'root', component: 'Column', children: ['img'] },
+          { id: 'img', component: 'Image', url: 'https://example.invalid/a.png' },
+        ],
+      },
+    }])],
+    ['offline excluded openUrl', {}, toBytes([{
+      version: '1.0',
+      createSurface: {
+        surfaceId: 'writing:prose-polisher',
+        components: [
+          { id: 'root', component: 'Column', children: ['btn'] },
+          { id: 'btn', component: 'Button', label: 'Go', action: { functionCall: { '@call': 'openUrl', args: { url: 'https://example.invalid' } } } },
+        ],
+      },
+    }])],
+    ['missing download capability', {
+      capabilities: {
+        invokeRoutes: true,
+        output: ['copy', 'diff'],
+        fileDrop: { extensions: ['.md', '.txt'], mimeTypes: ['text/markdown', 'text/plain'], maxBytes: 262_144, maxFiles: 2 },
+      },
+    }, toBytes(validSurfaceMessages())],
+    ['missing fileDrop capability', {
+      capabilities: { invokeRoutes: true, output: ['copy', 'diff', 'download'] },
+    }, toBytes(validSurfaceMessages())],
+  ];
+  for (const [label, manifestOverrides, surfaceContent] of invalidCases) {
+    const fx = makeDeclarativeDir({ manifestOverrides, surfaceContent });
+    try {
+      assert.throws(
+        () => validatePackAppDirectory(fx.appDir, 'writing', fx.dirName),
+        (err) => err instanceof PackAppError && err.code === 'invalid_surface',
+        `expected invalid_surface for ${label}`,
+      );
+    } finally {
+      fs.rmSync(fx.parent, { recursive: true, force: true });
+    }
+  }
+});
+
+test('117 T004 skills-only pack-app.mjs loads without extensions/, validates iframe apps, and fails closed on declarative apps without leaking host paths', async () => {
+  const sourceLibDir = path.dirname(fileURLToPath(import.meta.url));
+  const sandboxRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-pack-app-skills-only-'));
+  const sandboxRealRoot = fs.realpathSync(sandboxRoot);
+  const copiedLibDir = path.join(sandboxRoot, 'skills', 'dude-engine', 'lib');
+  const dirName = 'dude-pack-writing-prose-polisher';
+
+  try {
+    fs.cpSync(sourceLibDir, copiedLibDir, {
+      recursive: true,
+      filter: (source) => !source.endsWith('.test.mjs'),
+    });
+    assert.equal(fs.existsSync(path.join(sandboxRoot, 'extensions')), false);
+
+    const copiedModulePath = path.join(copiedLibDir, 'pack-app.mjs');
+    const skillsOnlyPackApp = await import(pathToFileURL(copiedModulePath).href);
+
+    // kind: "iframe" validates synchronously and cleanly without extensions/.
+    const iframeDir = path.join(sandboxRoot, 'apps', 'iframe', dirName);
+    fs.mkdirSync(iframeDir, { recursive: true });
+    fs.writeFileSync(path.join(iframeDir, 'app.json'), toBytes(validManifest({ kind: 'iframe' })));
+    fs.writeFileSync(path.join(iframeDir, 'index.html'), '<!doctype html><html><body>Prose Polisher</body></html>\n');
+
+    const iframeResult = skillsOnlyPackApp.validatePackAppDirectory(iframeDir, 'writing', dirName);
+    assert.equal(iframeResult instanceof Promise, false);
+    assert.equal(iframeResult.manifest.kind, 'iframe');
+    assert.equal(iframeResult.initialSurface, null);
+    assert.match(iframeResult.revision, /^sha256:[a-f0-9]{64}$/);
+
+    // kind: "declarative" fails closed with surface_validator_unavailable and no host path leakage.
+    const declarativeDir = path.join(sandboxRoot, 'apps', 'declarative', dirName);
+    fs.mkdirSync(declarativeDir, { recursive: true });
+    const declManifest = validManifest({ kind: 'declarative', surface: 'surface.json' });
+    delete declManifest.entry;
+    fs.writeFileSync(path.join(declarativeDir, 'app.json'), toBytes(declManifest));
+    fs.writeFileSync(path.join(declarativeDir, 'surface.json'), toBytes([
+      {
+        version: '1.0',
+        createSurface: {
+          surfaceId: 'writing:prose-polisher',
+          catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+          components: [{ id: 'root', component: 'Column', children: [] }],
+          dataModel: {},
+        },
+      },
+    ]));
+
+    assert.throws(
+      () => skillsOnlyPackApp.validatePackAppDirectory(declarativeDir, 'writing', dirName),
+      (err) => {
+        assert.equal(err instanceof skillsOnlyPackApp.PackAppError, true);
+        assert.equal(err.code, 'surface_validator_unavailable');
+        assert.equal(err.message.includes('extensions/dude/lib/a2ui.mjs'), true);
+        assert.equal(err.message.includes('extensions/dude/lib/mini-app-catalog.mjs'), true);
+        assert.equal(err.message.includes(sandboxRoot), false);
+        assert.equal(err.message.includes(sandboxRealRoot), false);
+        assert.equal(err.message.includes(sourceLibDir), false);
+        assert.equal(err.message.includes('file://'), false);
+        assert.equal(/(?:^|[\s'"])(?:\/|[A-Za-z]:\\)/.test(err.message), false);
+        return true;
+      },
+    );
+  } finally {
+    fs.rmSync(sandboxRoot, { recursive: true, force: true });
+  }
 });

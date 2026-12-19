@@ -1,0 +1,322 @@
+[
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "writing:prose-polisher",
+      "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      "components": [
+        {
+          "id": "root",
+          "component": "Column",
+          "children": [
+            "intro",
+            "draft-file",
+            "pass-mode",
+            "focus-note",
+            "submit-row",
+            "output-divider",
+            "output-heading",
+            "change-notes",
+            "diff-view",
+            "revised-draft",
+            "output-actions"
+          ]
+        },
+        {
+          "id": "intro",
+          "component": "Text",
+          "variant": "body",
+          "text": "Drop a Markdown or plain-text file to tighten prose and remove AI writing tells. Original files stay untouched on disk."
+        },
+        {
+          "id": "draft-file",
+          "component": "FileDropZone",
+          "@catalogId": "dude:mini-app",
+          "label": "Source draft",
+          "hint": "Plain UTF-8 (.md, .markdown, .txt) · up to 256 KiB",
+          "accept": [
+            ".md",
+            ".markdown",
+            ".txt"
+          ],
+          "maxFiles": 1,
+          "maxBytes": 262144,
+          "value": {
+            "@path": "/draft/files"
+          },
+          "checks": [
+            {
+              "@call": "required",
+              "message": "Drop a plain UTF-8 file (.md, .markdown, or .txt) or choose a local sample draft first."
+            }
+          ],
+          "samples": [
+            {
+              "id": "release",
+              "label": "release-notes-draft.md",
+              "name": "release-notes-draft.md",
+              "mimeType": "text/markdown",
+              "content": "# Dude Canvas v0.9\n\nIn today's fast-paced developer ecosystem, we are excited to unveil Dude Canvas v0.9 -- a game-changing, pivotal leap forward that empowers teams to seamlessly leverage structured workflows.\nIt isn't just a UI update; it's a new way to collaborate with agents.\nTo be clear, chat still has its place.\nWe have carefully upgraded Node.js to 24 and added Clearline light as the default theme.\nThat makes all the difference."
+            },
+            {
+              "id": "pr",
+              "label": "pr-summary.md",
+              "name": "pr-summary.md",
+              "mimeType": "text/markdown",
+              "content": "# Inbox request layout cleanup\n\nThis PR delves into the Inbox component to fundamentally enhance clarity and foster a more streamlined user experience.\nMoreover, it is worth noting that we thoughtfully removed redundant explanation cards, underscoring our commitment to clean design.\nAll 42 verification checks pass with zero console errors."
+            }
+          ]
+        },
+        {
+          "id": "pass-mode",
+          "component": "ChoicePicker",
+          "variant": "radio",
+          "label": "Pass mode",
+          "value": {
+            "@path": "/draft/mode"
+          },
+          "options": [
+            {
+              "value": "full",
+              "label": "Full pass (plain language + remove AI tropes)",
+              "description": "Applies dude-pack-writing-style and dude-pack-writing-avoid-ai-tropes together."
+            },
+            {
+              "value": "plain",
+              "label": "Plain language only",
+              "description": "Targets dude-pack-writing-style for active verbs and direct structure."
+            },
+            {
+              "value": "tropes",
+              "label": "Remove AI tropes only",
+              "description": "Targets dude-pack-writing-avoid-ai-tropes to cut contrast formulas and filler."
+            }
+          ]
+        },
+        {
+          "id": "focus-note",
+          "component": "TextField",
+          "variant": "longText",
+          "label": "Focus note (optional)",
+          "placeholder": "Optional guidance for Dude, such as target audience or terms to preserve verbatim.",
+          "hint": "Up to 8,192 bytes of UTF-8 text.",
+          "value": {
+            "@path": "/draft/focusNote"
+          },
+          "checks": [
+            {
+              "@call": "length",
+              "args": {
+                "max": 8192
+              },
+              "message": "Focus note must be 8,192 characters or fewer."
+            }
+          ]
+        },
+        {
+          "id": "submit-row",
+          "component": "Row",
+          "align": "center",
+          "children": [
+            "rewrite-btn",
+            "submit-hint"
+          ]
+        },
+        {
+          "id": "rewrite-btn",
+          "component": "Button",
+          "label": "Rewrite with Dude",
+          "variant": "primary",
+          "action": {
+            "event": {
+              "name": "rewrite",
+              "context": {
+                "mode": {
+                  "@path": "/draft/mode"
+                },
+                "input": {
+                  "@path": "/draft/focusNote"
+                },
+                "focusNote": {
+                  "@path": "/draft/focusNote"
+                },
+                "filename": {
+                  "@path": "/draft/files/0/name"
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": "submit-hint",
+          "component": "Text",
+          "variant": "caption",
+          "text": "Runs through the writing pack skills and returns results here."
+        },
+        {
+          "id": "output-divider",
+          "component": "Divider",
+          "axis": "horizontal"
+        },
+        {
+          "id": "output-heading",
+          "component": "Text",
+          "variant": "h3",
+          "text": "Returned output"
+        },
+        {
+          "id": "change-notes",
+          "component": "MarkdownPreview",
+          "@catalogId": "dude:mini-app",
+          "label": "What changed",
+          "content": {
+            "@path": "/result/notes"
+          },
+          "emptyText": "Run Rewrite with Dude to see change notes here."
+        },
+        {
+          "id": "diff-view",
+          "component": "DiffViewer",
+          "@catalogId": "dude:mini-app",
+          "before": {
+            "@path": "/draft/files/0/content"
+          },
+          "after": {
+            "@path": "/result/revised"
+          },
+          "beforeLabel": "Before",
+          "afterLabel": "After",
+          "emptyText": "Run Rewrite with Dude to inspect the Before/After line diff."
+        },
+        {
+          "id": "revised-draft",
+          "component": "TextField",
+          "variant": "longText",
+          "label": "Revised draft",
+          "placeholder": "Returned revised prose appears here and stays editable before you copy, download, or run another pass.",
+          "hint": "Non-destructive output. Original workspace files stay untouched.",
+          "value": {
+            "@path": "/result/revised"
+          }
+        },
+        {
+          "id": "output-actions",
+          "component": "Row",
+          "align": "center",
+          "children": [
+            "use-revised-btn",
+            "copy-btn",
+            "download-btn"
+          ]
+        },
+        {
+          "id": "use-revised-btn",
+          "component": "Button",
+          "label": "Use revised as draft",
+          "variant": "secondary",
+          "action": {
+            "functionCall": {
+              "@call": "setPaths",
+              "args": {
+                "when": {
+                  "@call": "and",
+                  "args": {
+                    "values": [
+                      {
+                        "@call": "required",
+                        "args": {
+                          "value": {
+                            "@path": "/draft/files"
+                          }
+                        }
+                      },
+                      {
+                        "@call": "required",
+                        "args": {
+                          "value": {
+                            "@path": "/result/revised"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "updates": {
+                  "/draft/files/0/content": {
+                    "@path": "/result/revised"
+                  }
+                },
+                "clearPaths": [
+                  "/result/notes",
+                  "/result/revised"
+                ],
+                "resetUserEdits": true
+              }
+            }
+          }
+        },
+        {
+          "id": "copy-btn",
+          "component": "CopyAction",
+          "@catalogId": "dude:mini-app",
+          "label": "Copy revised text",
+          "content": {
+            "@path": "/result/revised"
+          },
+          "variant": "secondary"
+        },
+        {
+          "id": "download-btn",
+          "component": "DownloadAction",
+          "@catalogId": "dude:mini-app",
+          "label": {
+            "@call": "formatString",
+            "args": {
+              "template": "Download {filename}",
+              "values": {
+                "filename": {
+                  "@call": "deriveFilename",
+                  "args": {
+                    "name": {
+                      "@path": "/draft/files/0/name"
+                    },
+                    "suffix": "-polished",
+                    "fallback": "draft-polished.md"
+                  }
+                }
+              }
+            }
+          },
+          "content": {
+            "@path": "/result/revised"
+          },
+          "filename": {
+            "@call": "deriveFilename",
+            "args": {
+              "name": {
+                "@path": "/draft/files/0/name"
+              },
+              "suffix": "-polished",
+              "fallback": "draft-polished.md"
+            }
+          },
+          "mimeType": {
+            "@path": "/draft/files/0/mimeType"
+          },
+          "variant": "secondary"
+        }
+      ],
+      "dataModel": {
+        "draft": {
+          "files": [],
+          "mode": "full",
+          "focusNote": ""
+        },
+        "result": {
+          "notes": "",
+          "revised": ""
+        }
+      }
+    }
+  }
+]

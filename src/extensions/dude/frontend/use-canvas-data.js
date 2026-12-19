@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { parseAguiSseChunk } from '../lib/ag-ui.mjs';
+import { createMiniAppA2uiRegistry } from '../lib/mini-app-catalog.mjs';
+
+const AGUI_MINI_APP_REGISTRY = createMiniAppA2uiRegistry();
 
 // All state is tab-local. These keys separate browsing from current authority;
 // a successor request never inherits a response, consent, or reviewed revision.
@@ -209,6 +213,8 @@ const initial = {
   // 089: the read-only Team and Memory catalogs, each read on demand and never
   // polled. Null is unread or unknown, never an empty catalog.
   catalog: EMPTY_CATALOG,
+  // 117: monotonic invalidation counter for live `/events` `ag-ui` notifications.
+  aguiSeq: 0,
 };
 
 export const LIFECYCLE_REASONS = Object.freeze({
@@ -547,6 +553,7 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     events.addEventListener('needs-you', () => queue(false, false));
     events.addEventListener('updates', readUpdates);
     events.addEventListener('github-session', readGitHub);
+    events.addEventListener('ag-ui', () => update(previous => ({ ...previous, aguiSeq: previous.aguiSeq + 1 })));
     events.addEventListener('error', () => update({ connected: false }));
     const focus = async () => {
       if (document.visibilityState === 'hidden') return;
@@ -996,6 +1003,120 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     } finally { locks.current.delete('new_work'); queue(true); }
   };
 
+  const readAguiSurface = useCallback(async (threadId, surfaceId, signal = null) => {
+    const owner = lifetime.current;
+    if (!owner || owner.signal.aborted) {
+      return { ok: false, status: 503, code: 'unavailable', message: 'AG-UI runtime is unavailable.' };
+    }
+    const query = new URLSearchParams({ threadId, surfaceId });
+    const r = await nwFetch(`/api/ag-ui/surfaces?${query}`, {}, signal);
+    if (!r.ok) {
+      return {
+        ok: false,
+        status: r.status,
+        code: r.body?.error || (r.aborted ? 'cancelled' : 'unavailable'),
+        message: r.body?.message || 'Could not restore app state.',
+        aborted: Boolean(r.aborted),
+      };
+    }
+    return {
+      ok: true,
+      status: r.status,
+      found: Boolean(r.body?.found),
+      entry: r.body?.entry ?? null,
+    };
+  }, []);
+
+  const startAguiRun = useCallback(async (runAgentInput, { onEvent, signal } = {}) => {
+    const owner = lifetime.current;
+    if (!owner || owner.signal.aborted) {
+      return { ok: false, status: 503, code: 'unavailable', message: 'AG-UI runtime is unavailable.' };
+    }
+    const link = linkSig(owner, signal);
+    let reader = null;
+    try {
+      const response = await fetch('/api/ag-ui/runs', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+        },
+        body: JSON.stringify(runAgentInput),
+        signal: link.signal,
+      });
+      if (!response.ok) {
+        const errBody = await response.json().catch(() => null);
+        return {
+          ok: false,
+          status: response.status,
+          code: errBody?.error || 'unavailable',
+          message: errBody?.message || 'Could not start app run.',
+        };
+      }
+      const contentType = response.headers.get('content-type') || '';
+      if (!contentType.toLowerCase().includes('text/event-stream') || !response.body?.getReader) {
+        return {
+          ok: false,
+          status: response.status,
+          code: 'stream_interrupted',
+          message: 'Server did not return a valid live event stream.',
+        };
+      }
+
+      reader = response.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      const parseOpts = {
+        registry: AGUI_MINI_APP_REGISTRY,
+        allowPartialDegradation: true,
+        allowIncomplete: true,
+      };
+      const events = [];
+      let terminalEvent = null;
+      let buffer = '';
+
+      const emitEvent = (ev) => {
+        events.push(ev);
+        if (ev.type === 'RUN_FINISHED' || ev.type === 'RUN_ERROR') {
+          terminalEvent = ev;
+        }
+        onEvent?.(ev);
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        buffer = parseAguiSseChunk(buffer, emitEvent, parseOpts);
+      }
+      buffer += decoder.decode();
+      if (buffer.trim().length > 0) {
+        const trailing = buffer.endsWith('\n\n') ? buffer : `${buffer}\n\n`;
+        parseAguiSseChunk(trailing, emitEvent, parseOpts);
+      }
+
+      return { ok: true, status: 200, terminalEvent, events };
+    } catch (error) {
+      if (link.signal.aborted) {
+        return { ok: false, status: 0, code: 'detached', aborted: true };
+      }
+      return {
+        ok: false,
+        status: 0,
+        code: error?.code || 'stream_interrupted',
+        message: error?.message || 'The live update stream ended unexpectedly.',
+      };
+    } finally {
+      if (reader) {
+        try { await reader.cancel(); } catch { /* noop */ }
+      }
+      link.off();
+      if (!owner.signal.aborted && lifetime.current === owner) {
+        queue(false, false);
+      }
+    }
+  }, [queue]);
+
   return { ...data, packsLoading: data.packsLoading || data.discovering,
     refresh: () => {
       queue(true);
@@ -1008,6 +1129,6 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     // Reload packs is the existing full workspace refresh plus the one explicit catalog discovery.
     reloadPacks: () => { if (!packsWanted.current) return Promise.resolve(null); queue(true, false); return discover(); }, addSource, removeSource,
     rereadUpdates, updateAction, githubAction, respond, capture, packAction, requestImport, openReview, readHistory, readAbout,
-    readCatalog, lifecycleAction, invokePackApp, readNewWorkIssues, readNewWorkFiles, attachmentContentUrl,
+    readCatalog, lifecycleAction, invokePackApp, readAguiSurface, startAguiRun, readNewWorkIssues, readNewWorkFiles, attachmentContentUrl,
     uploadNewWorkAttachment, replaceNewWorkAttachment, removeNewWorkAttachment, submitNewWork };
 }

@@ -14,18 +14,26 @@ import {
   A2UI_LIMITS,
   A2uiError,
   DEFAULT_A2UI_CATALOG_ID,
+  applyA2uiOperations,
   buildA2uiSummary,
   compileLinearRegex,
+  createA2uiAction,
   createA2uiRegistry,
+  deletePointer,
   evaluateA2uiChecks,
+  getA2uiPath,
   getPointer,
   hasInteractiveA2uiControls,
+  isA2uiFunctionCall,
+  isA2uiPathBinding,
   isSafeRegexPattern,
+  parseA2uiMessages,
   parseA2uiSurface,
   parsePointer,
   renderA2uiTextFallback,
   resolveDynamic,
   setPointer,
+  validateA2uiAction,
   validateA2uiSubmission,
 } from './lib/a2ui.mjs';
 
@@ -35,6 +43,8 @@ test('lib/a2ui.mjs has zero node:* imports, zero Buffer calls, and zero dynamic 
   const source = fs.readFileSync(A2UI_SOURCE_PATH, 'utf8');
   assert.doesNotMatch(source, /\bfrom\s+['"]node:/, 'must not import node:* builtins');
   assert.doesNotMatch(source, /\brequire\s*\(\s*['"]node:/, 'must not require node:* builtins');
+  assert.doesNotMatch(source, /@github\/copilot-sdk/i, 'must not reference Copilot SDK');
+  assert.doesNotMatch(source, /prose.?polisher/i, 'must stay generic without sample-app references');
   // Check code outside comments for Buffer identifier usage and backtracking new RegExp calls.
   const withoutComments = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   assert.doesNotMatch(withoutComments, /\bBuffer\b/, 'must use TextEncoder/TextDecoder instead of Buffer');
@@ -1453,4 +1463,1296 @@ test('hasInteractiveA2uiControls distinguishes interactive/submit surfaces from 
     ],
   });
   assert.equal(hasInteractiveA2uiControls(unboundControl), false);
+});
+
+// ---------------------------------------------------------------------------
+// Official A2UI 1.0 conformance fixtures pinned to a2ui-project/a2ui main@1dec625a
+// ---------------------------------------------------------------------------
+
+test('A2UI 1.0 conformance (main@1dec625a): accepts @path/@call alongside legacy path/call and normalizes bindings internally', () => {
+  // Exported binding/call helpers.
+  assert.equal(isA2uiPathBinding({ '@path': '/draft/text' }), true);
+  assert.equal(isA2uiPathBinding({ path: '/draft/text' }), true);
+  assert.equal(isA2uiPathBinding(Object.assign(Object.create(null), { '@path': '/null-proto' })), true);
+  assert.equal(isA2uiPathBinding({ '@path': '/a', path: '/b' }), false);
+  assert.equal(isA2uiPathBinding({ '@path': '/a', extra: 1 }), false);
+  assert.equal(isA2uiPathBinding({ '@path': 42 }), false);
+  assert.equal(isA2uiPathBinding(null), false);
+  assert.equal(isA2uiPathBinding(['/a']), false);
+
+  assert.equal(getA2uiPath({ '@path': '/draft/text' }), '/draft/text');
+  assert.equal(getA2uiPath({ path: '/draft/text' }), '/draft/text');
+  assert.equal(getA2uiPath({ '@path': '/a', path: '/b' }), null);
+  assert.equal(getA2uiPath({ other: '/a' }), null);
+
+  assert.equal(isA2uiFunctionCall({ '@call': 'formatString', args: { value: 'Hi' }, returnType: 'string' }), true);
+  assert.equal(isA2uiFunctionCall({ call: 'required', args: { value: { '@path': '/x' } } }), true);
+  assert.equal(isA2uiFunctionCall({ '@call': 'required', call: 'required' }), false);
+  assert.equal(isA2uiFunctionCall({ '@call': 'required', extra: true }), false);
+  assert.equal(isA2uiFunctionCall({ '@call': 123 }), false);
+  assert.equal(isA2uiFunctionCall({}), false);
+
+  // Direct resolveDynamic evaluation with official @path and @call.
+  const dm = {
+    draft: { text: 'Clear summary', tone: 'concise', count: 3, price: 49.5, date: '2026-12-18' },
+    labels: { tone: 'Target tone', concise: 'Concise' },
+    enabled: true,
+    disabled: false,
+  };
+  assert.equal(resolveDynamic({ '@path': '/draft/text' }, dm), 'Clear summary');
+  assert.equal(
+    resolveDynamic({ '@call': 'formatString', args: { value: 'Draft (${/draft/tone}): {n} items', values: { n: { '@path': '/draft/count' } } }, returnType: 'string' }, dm),
+    'Draft (concise): 3 items',
+  );
+  assert.equal(resolveDynamic({ '@call': 'formatCurrency', args: { value: { '@path': '/draft/price' }, currency: 'USD' } }, dm), '$49.50');
+  assert.equal(resolveDynamic({ '@call': 'formatDate', args: { value: { '@path': '/draft/date' }, format: 'iso' } }, dm), '2026-12-18');
+  assert.equal(resolveDynamic({ '@call': 'pluralize', args: { value: { '@path': '/draft/count' }, one: '1 pass', other: 'many passes' } }, dm), 'many passes');
+  assert.equal(
+    resolveDynamic({ '@call': 'and', args: { values: [{ '@path': '/enabled' }, { '@call': 'not', args: { value: { '@path': '/disabled' } } }] } }, dm),
+    true,
+  );
+  assert.throws(
+    () => resolveDynamic({ '@call': 'openUrl', args: { url: 'https://example.invalid' } }, dm),
+    (err) => err instanceof A2uiError && err.code === 'excluded_action',
+  );
+
+  // Full surface using official v1.0 @path and @call across labels, options, values, checks, and Button actions.
+  const surface = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-v1-bindings',
+    dataModel: dm,
+    components: [
+      { id: 'root', component: 'Column', children: ['hdr', 'tone', 'body', 'btn-fn', 'btn-open', 'btn-submit'] },
+      {
+        id: 'hdr',
+        component: 'Text',
+        variant: 'h3',
+        text: { '@call': 'formatString', args: { value: 'Tone: ${/draft/tone}' }, returnType: 'string' },
+      },
+      {
+        id: 'tone',
+        component: 'ChoicePicker',
+        variant: 'radio',
+        label: { '@path': '/labels/tone' },
+        value: { '@path': '/draft/tone' },
+        options: [
+          { value: 'concise', label: { '@path': '/labels/concise' } },
+          { value: 'detailed', label: 'Detailed' },
+        ],
+        checks: [{
+          condition: { '@call': 'required', args: { value: { '@path': '/draft/tone' } } },
+          message: 'Tone required.',
+        }],
+      },
+      {
+        id: 'body',
+        component: 'TextField',
+        variant: 'longText',
+        label: 'Draft body',
+        value: { '@path': '/draft/text' },
+        checks: [
+          { '@call': 'required', message: 'Body required.' },
+          { '@call': 'length', args: { min: 4, max: 200 }, message: 'Body must be 4..200 chars.' },
+        ],
+      },
+      {
+        id: 'btn-fn',
+        component: 'Button',
+        label: 'Format preview',
+        action: {
+          functionCall: {
+            '@call': 'formatString',
+            args: { value: 'Preview: ${/draft/text}' },
+            returnType: 'string',
+          },
+        },
+      },
+      {
+        id: 'btn-open',
+        component: 'Button',
+        label: 'External link',
+        action: { functionCall: { '@call': 'openUrl', args: { url: 'https://example.invalid' } } },
+      },
+      {
+        id: 'btn-submit',
+        component: 'Button',
+        variant: 'primary',
+        label: 'Apply changes',
+        action: {
+          event: {
+            name: 'apply_pass',
+            context: { text: { '@path': '/draft/text' }, tone: { '@path': '/draft/tone' } },
+          },
+        },
+      },
+    ],
+  });
+
+  // Internal parsed bindings are canonicalized onto { path } / { call } for untouched surface.jsx & catalog.jsx.
+  assert.deepEqual(surface.componentsById.hdr.text, { call: 'formatString', args: { value: 'Tone: ${/draft/tone}' }, returnType: 'string' });
+  assert.deepEqual(surface.componentsById.tone.label, { path: '/labels/tone' });
+  assert.deepEqual(surface.componentsById.tone.value, { path: '/draft/tone' });
+  assert.deepEqual(surface.componentsById.body.value, { path: '/draft/text' });
+  assert.deepEqual(surface.componentsById['btn-fn'].action, {
+    functionCall: { call: 'formatString', args: { value: 'Preview: ${/draft/text}' }, returnType: 'string' },
+  });
+  assert.deepEqual(surface.componentsById['btn-submit'].action, {
+    event: { name: 'apply_pass', context: { text: { path: '/draft/text' }, tone: { path: '/draft/tone' } } },
+  });
+  assert.deepEqual(surface.degradedNodes.map((n) => [n.id, n.component, n.excluded]), [['btn-open', 'Button:openUrl', true]]);
+  assert.deepEqual(surface.submitActions, ['apply_pass']);
+
+  // Idempotent over JSON serialization boundary.
+  assert.deepEqual(parseA2uiSurface(JSON.parse(JSON.stringify(surface))), surface);
+
+  // Checks, submission validation, summary, and text fallback work cleanly on @path/@call surfaces.
+  assert.equal(evaluateA2uiChecks(surface, surface.initialDataModel).valid, true);
+  assert.equal(evaluateA2uiChecks(surface, { ...dm, draft: { ...dm.draft, text: 'no' } }).valid, false);
+  const sub = validateA2uiSubmission(surface, { draft: { tone: 'concise', text: 'Updated text' } });
+  assert.equal(sub.ok, true);
+  assert.deepEqual(buildA2uiSummary(surface, sub.dataModel), [
+    { label: 'Target tone', value: 'Concise' },
+    { label: 'Draft body', value: 'Updated text' },
+  ]);
+  assert.match(renderA2uiTextFallback(surface), /Tone: concise/);
+});
+
+test('A2UI 1.0 conformance (main@1dec625a): refuses mixed @path/path or @call/call keys and malformed reserved expressions', () => {
+  const dm = { a: 'alpha', b: 'beta' };
+
+  // Direct resolveDynamic rejects mixed/malformed expressions.
+  for (const badExpr of [
+    { '@path': '/a', path: '/b' },
+    { '@call': 'required', call: 'required', args: { value: 'x' } },
+    { '@path': '/a', extra: 1 },
+    { '@path': 123 },
+    { '@call': 'required', extra: 1 },
+    { '@call': 123 },
+    { '@path': '/a', '@call': 'required' },
+  ]) {
+    assert.throws(
+      () => resolveDynamic(badExpr, dm),
+      (err) => err instanceof A2uiError && err.code === 'invalid_component',
+      `expected resolveDynamic to reject ${JSON.stringify(badExpr)}`,
+    );
+  }
+
+  // Surface parsing rejects mixed keys across text, value, checks (canonical + shorthand), Button context, and Button functionCall.
+  const badComponents = [
+    { id: 't', component: 'Text', text: { '@path': '/a', path: '/b' } },
+    { id: 't', component: 'Text', text: { '@call': 'formatString', call: 'formatString', args: { value: 'x' } } },
+    { id: 't', component: 'TextField', label: 'X', value: { '@path': '/a', path: '/b' } },
+    { id: 't', component: 'TextField', label: 'X', value: { '@path': '/a' }, checks: [{ '@call': 'required', call: 'required', message: 'Req' }] },
+    {
+      id: 't',
+      component: 'TextField',
+      label: 'X',
+      value: { '@path': '/a' },
+      checks: [{ condition: { '@call': 'required', args: { value: { '@path': '/a', path: '/b' } } }, message: 'Req' }],
+    },
+    {
+      id: 't',
+      component: 'Button',
+      label: 'Go',
+      action: { functionCall: { '@call': 'formatString', call: 'formatString', args: { value: 'x' } } },
+    },
+    {
+      id: 't',
+      component: 'Button',
+      label: 'Go',
+      action: { event: { name: 'go', context: { v: { '@path': '/a', path: '/b' } } } },
+    },
+  ];
+  for (const badComp of badComponents) {
+    assert.throws(
+      () => parseA2uiSurface({
+        version: '1.0',
+        surfaceId: 's-mixed',
+        components: [
+          { id: 'root', component: 'Column', children: ['t'] },
+          badComp,
+        ],
+      }),
+      (err) => err instanceof A2uiError && err.code === 'invalid_component',
+      `expected invalid_component for ${JSON.stringify(badComp)}`,
+    );
+  }
+
+  // Unsafe regex via official @call still fails with unsafe_regex.
+  for (const badPattern of ['(?=a)', 'a\u0000b']) {
+    assert.throws(
+      () => parseA2uiSurface({
+        version: '1.0',
+        surfaceId: 's-v1-bad-regex',
+        components: [
+          { id: 'root', component: 'Column', children: ['tf'] },
+          {
+            id: 'tf',
+            component: 'TextField',
+            label: 'Slug',
+            value: { '@path': '/slug' },
+            checks: [{ '@call': 'regex', args: { pattern: badPattern }, message: 'Bad slug.' }],
+          },
+        ],
+      }),
+      (err) => err instanceof A2uiError && err.code === 'unsafe_regex',
+    );
+  }
+});
+
+test('A2UI 1.0 conformance (main@1dec625a): createSurface supports inline components and dataModel with strict validation', () => {
+  const inlineMsg = [{
+    version: '1.0',
+    createSurface: {
+      surfaceId: 's-inline',
+      catalogId: DEFAULT_A2UI_CATALOG_ID,
+      sendDataModel: true,
+      components: [
+        { id: 'root', component: 'Column', children: ['title', 'draft'] },
+        { id: 'title', component: 'Text', variant: 'h3', text: { '@path': '/meta/title' } },
+        { id: 'draft', component: 'TextField', label: 'Draft', value: { '@path': '/draft/text' } },
+      ],
+      dataModel: {
+        meta: { title: 'Inline Surface' },
+        draft: { text: 'Initial text' },
+      },
+    },
+  }];
+
+  const single = parseA2uiSurface(inlineMsg);
+  assert.equal(single.surfaceId, 's-inline');
+  assert.deepEqual(single.initialDataModel, { meta: { title: 'Inline Surface' }, draft: { text: 'Initial text' } });
+  assert.equal(single.componentsById.title.component, 'Text');
+  assert.deepEqual(single.componentsById.draft.value, { path: '/draft/text' });
+
+  const multi = parseA2uiMessages({ version: '1.0', messages: inlineMsg });
+  assert.deepEqual(multi.surfacesById['s-inline'], single);
+
+  // Follow-up updateComponents + updateDataModel layers cleanly over inline createSurface.
+  const updated = parseA2uiSurface([
+    ...inlineMsg,
+    {
+      version: '1.0',
+      updateComponents: {
+        surfaceId: 's-inline',
+        components: [{ id: 'title', component: 'Text', variant: 'h4', text: 'Updated Heading' }],
+      },
+    },
+    { version: '1.0', updateDataModel: { surfaceId: 's-inline', path: '/draft/text', value: 'Revised text' } },
+  ]);
+  assert.equal(updated.componentsById.title.variant, 'h4');
+  assert.equal(updated.componentsById.title.text, 'Updated Heading');
+  assert.equal(updated.initialDataModel.draft.text, 'Revised text');
+
+  // Duplicate IDs in inline createSurface.components rejected.
+  assert.throws(
+    () => parseA2uiSurface([{
+      version: '1.0',
+      createSurface: {
+        surfaceId: 's-dup',
+        components: [
+          { id: 'root', component: 'Column', children: ['a'] },
+          { id: 'a', component: 'Text', text: '1' },
+          { id: 'a', component: 'Text', text: '2' },
+        ],
+      },
+    }]),
+    (err) => err instanceof A2uiError && err.code === 'duplicate_component',
+  );
+
+  // Over-limit inline createSurface.components rejected.
+  const tooMany = [{ id: 'root', component: 'Column', children: [] }];
+  for (let i = 0; i < A2UI_LIMITS.maxComponents; i += 1) {
+    tooMany.push({ id: `c${i}`, component: 'Text', text: 'x' });
+  }
+  assert.throws(
+    () => parseA2uiSurface([{ version: '1.0', createSurface: { surfaceId: 's-over', components: tooMany } }]),
+    (err) => err instanceof A2uiError && err.code === 'max_components_exceeded',
+  );
+
+  // Invalid inline dataModel rejected.
+  assert.throws(
+    () => parseA2uiSurface([{
+      version: '1.0',
+      createSurface: {
+        surfaceId: 's-bad-dm',
+        components: [{ id: 'root', component: 'Column', children: ['a'] }, { id: 'a', component: 'Text', text: 'hi' }],
+        dataModel: ['not-an-object'],
+      },
+    }]),
+    (err) => err instanceof A2uiError && err.code === 'invalid_data_model',
+  );
+});
+
+test('A2UI 1.0 conformance (main@1dec625a): deletePointer, updateDataModel explicit null deletion, and Inbox setPointer(null) preservation', () => {
+  // Direct deletePointer immutability, RFC 6901 escapes, array deletion, absent keys, root reset, and safety guards.
+  const original = {
+    draft: { text: 'Keep me', note: 'Remove me' },
+    'a/b': { 'm~n': 'escaped', stay: true },
+    items: ['first', 'second', 'third'],
+  };
+  const deletedKey = deletePointer(original, '/draft/note');
+  assert.equal(Object.hasOwn(original.draft, 'note'), true, 'original must not be mutated');
+  assert.equal(Object.hasOwn(deletedKey.draft, 'note'), false);
+  assert.equal(deletedKey.draft.text, 'Keep me');
+
+  const deletedEscaped = deletePointer(original, '/a~1b/m~0n');
+  assert.deepEqual(deletedEscaped['a/b'], { stay: true });
+
+  const deletedItem = deletePointer(original, '/items/1');
+  assert.deepEqual(deletedItem.items, ['first', 'third']);
+
+  const deletedAbsent = deletePointer(original, '/missing/deep/key');
+  assert.deepEqual(deletedAbsent, original);
+  assert.notEqual(deletedAbsent, original);
+
+  assert.deepEqual(deletePointer(original, '/'), {});
+  assert.deepEqual(deletePointer(original, ''), {});
+  assert.equal(Object.hasOwn(original, 'draft'), true);
+
+  for (const badPtr of ['/__proto__/x', '/constructor', 'no-slash', '/bad~2']) {
+    assert.throws(() => deletePointer(original, badPtr), A2uiError);
+  }
+
+  // setPointer(..., null) stays unchanged for Inbox form controls (stores explicit null).
+  const inboxModel = setPointer({ agree: true, note: 'hi' }, '/agree', null);
+  assert.equal(Object.hasOwn(inboxModel, 'agree'), true);
+  assert.equal(inboxModel.agree, null);
+
+  // updateDataModel with value: null deletes non-root key and resets root to {}.
+  const baseCreate = {
+    version: '1.0',
+    createSurface: {
+      surfaceId: 's-del',
+      components: [
+        { id: 'root', component: 'Column', children: ['tx'] },
+        { id: 'tx', component: 'Text', text: { '@path': '/draft/text' } },
+      ],
+      dataModel: { draft: { text: 'Hello', note: 'Temp' }, extra: 1 },
+    },
+  };
+
+  const afterKeyDel = parseA2uiSurface([
+    baseCreate,
+    { version: '1.0', updateDataModel: { surfaceId: 's-del', path: '/draft/note', value: null } },
+  ]);
+  assert.equal(Object.hasOwn(afterKeyDel.initialDataModel.draft, 'note'), false);
+  assert.deepEqual(afterKeyDel.initialDataModel, { draft: { text: 'Hello' }, extra: 1 });
+
+  for (const rootPath of ['/', '', undefined]) {
+    const payload = rootPath === undefined
+      ? { surfaceId: 's-del', value: null }
+      : { surfaceId: 's-del', path: rootPath, value: null };
+    const afterRootDel = parseA2uiSurface([
+      baseCreate,
+      { version: '1.0', updateDataModel: payload },
+    ]);
+    assert.deepEqual(afterRootDel.initialDataModel, {});
+  }
+
+  // updateDataModel omitting value is refused in both single-surface and multi-surface parsers.
+  const missingValueStream = [
+    baseCreate,
+    { version: '1.0', updateDataModel: { surfaceId: 's-del', path: '/draft/note' } },
+  ];
+  assert.throws(
+    () => parseA2uiSurface(missingValueStream),
+    (err) => err instanceof A2uiError && err.code === 'invalid_envelope',
+  );
+  assert.throws(
+    () => parseA2uiMessages(missingValueStream),
+    (err) => err instanceof A2uiError && err.code === 'invalid_envelope',
+  );
+});
+
+test('A2UI 1.0 conformance (main@1dec625a): multi-surface parseA2uiMessages and incremental applyA2uiOperations with allowIncomplete', () => {
+  const multiStream = [
+    {
+      version: '1.0',
+      createSurface: {
+        surfaceId: 's-primary',
+        components: [
+          { id: 'root', component: 'Column', children: ['p-text'] },
+          { id: 'p-text', component: 'Text', text: { '@path': '/status' } },
+        ],
+        dataModel: { status: 'ready', temp: 'drop-me' },
+      },
+    },
+    {
+      version: '1.0',
+      createSurface: {
+        surfaceId: 's-secondary',
+        components: [
+          { id: 'root', component: 'Column', children: ['s-text'] },
+          { id: 's-text', component: 'Text', text: { '@path': '/label' } },
+        ],
+        dataModel: { label: 'side panel' },
+      },
+    },
+    { version: '1.0', updateDataModel: { surfaceId: 's-primary', path: '/temp', value: null } },
+    { version: '1.0', updateDataModel: { surfaceId: 's-secondary', path: '/label', value: 'closing soon' } },
+    { version: '1.0', deleteSurface: { surfaceId: 's-secondary' } },
+  ];
+
+  // Single-surface Inbox parser still strictly rejects multi-surface streams.
+  assert.throws(
+    () => parseA2uiSurface(multiStream),
+    (err) => err instanceof A2uiError && err.code === 'multiple_surfaces',
+  );
+
+  const parsed = parseA2uiMessages(multiStream);
+  assert.equal(parsed.version, '1.0');
+  assert.deepEqual(Object.keys(parsed.surfacesById), ['s-primary']);
+  assert.deepEqual(parsed.deletedSurfaceIds, ['s-secondary']);
+  assert.deepEqual(parsed.pendingSurfaceIds, []);
+  assert.deepEqual(parsed.surfacesById['s-primary'].initialDataModel, { status: 'ready' });
+  assert.ok(Object.isFrozen(parsed));
+  assert.ok(Object.isFrozen(parsed.surfacesById));
+  assert.ok(Object.isFrozen(parsed.surfacesById['s-primary']));
+  // Caller's input objects must not be frozen in place.
+  assert.equal(Object.isFrozen(multiStream[0]), false);
+
+  // Progressive pre-root accumulation via applyA2uiOperations + allowIncomplete.
+  const preRootOps = [
+    { version: '1.0', createSurface: { surfaceId: 's-prog' } },
+    {
+      version: '1.0',
+      updateComponents: {
+        surfaceId: 's-prog',
+        components: [{ id: 'leaf', component: 'Text', text: { '@path': '/msg' } }],
+      },
+    },
+    { version: '1.0', updateDataModel: { surfaceId: 's-prog', path: '/msg', value: 'Streaming...' } },
+  ];
+
+  assert.throws(
+    () => parseA2uiMessages(preRootOps),
+    (err) => err instanceof A2uiError && err.code === 'missing_root',
+  );
+
+  const step1 = applyA2uiOperations(null, preRootOps, { allowIncomplete: true });
+  assert.deepEqual(Object.keys(step1.surfacesById), []);
+  assert.deepEqual(step1.pendingSurfaceIds, ['s-prog']);
+  assert.deepEqual(step1.rawSurfacesById['s-prog'].dataModel, { msg: 'Streaming...' });
+  assert.equal(Object.hasOwn(step1.rawSurfacesById['s-prog'].componentsById, 'leaf'), true);
+
+  const step2 = applyA2uiOperations(
+    step1,
+    [{
+      version: '1.0',
+      updateComponents: {
+        surfaceId: 's-prog',
+        components: [{ id: 'root', component: 'Column', children: ['leaf'] }],
+      },
+    }],
+    { allowIncomplete: true },
+  );
+  assert.deepEqual(step2.pendingSurfaceIds, []);
+  assert.deepEqual(Object.keys(step2.surfacesById), ['s-prog']);
+  assert.deepEqual(step2.surfacesById['s-prog'].initialDataModel, { msg: 'Streaming...' });
+  // Previous snapshot stays immutable.
+  assert.deepEqual(step1.pendingSurfaceIds, ['s-prog']);
+
+  // Empty incremental operations batch is a clean no-op; deleteSurface + recreate clears deletedSurfaceIds.
+  const noop = applyA2uiOperations(step2, []);
+  assert.deepEqual(noop, step2);
+
+  const deleted = applyA2uiOperations(step2, [{ version: '1.0', deleteSurface: { surfaceId: 's-prog' } }]);
+  assert.deepEqual(Object.keys(deleted.surfacesById), []);
+  assert.deepEqual(deleted.deletedSurfaceIds, ['s-prog']);
+
+  const recreated = applyA2uiOperations(deleted, [{
+    version: '1.0',
+    createSurface: {
+      surfaceId: 's-prog',
+      components: [
+        { id: 'root', component: 'Column', children: ['leaf2'] },
+        { id: 'leaf2', component: 'Text', text: 'Reborn' },
+      ],
+    },
+  }]);
+  assert.deepEqual(recreated.deletedSurfaceIds, []);
+  assert.equal(recreated.surfacesById['s-prog'].componentsById.leaf2.text, 'Reborn');
+
+  // Custom maxPayloadBytes enforced on parseA2uiMessages.
+  assert.throws(
+    () => parseA2uiMessages(multiStream, { maxPayloadBytes: 64 }),
+    (err) => err instanceof A2uiError && err.code === 'payload_too_large',
+  );
+});
+
+test('A2UI 1.0 conformance (main@1dec625a): per-component @catalogId composition, degradation, and offline exclusions across custom catalogs', () => {
+  const defaultReg = createA2uiRegistry();
+  assert.deepEqual(defaultReg.supportedCatalogIds, [DEFAULT_A2UI_CATALOG_ID]);
+  assert.ok(Object.isFrozen(defaultReg.supportedCatalogIds));
+  assert.ok(Object.isFrozen(defaultReg.catalogs));
+
+  const CUSTOM_CATALOG_ID = 'urn:dude:custom-widgets:v1';
+  const registry = createA2uiRegistry({
+    catalogs: {
+      [CUSTOM_CATALOG_ID]: {
+        components: {
+          ComparePanel: { kind: 'display' },
+          ScoreInput: {
+            kind: 'interactive',
+            validate: (_node, value) => (
+              typeof value === 'number' && value >= 1 && value <= 10 ? null : 'Score must be 1..10.'
+            ),
+            summarize: (node, value) => (
+              typeof value === 'number' ? { label: String(node.label ?? node.id), value: `${value}/10` } : null
+            ),
+          },
+        },
+        functions: {
+          isPassingScore: ({ value }) => typeof value === 'number' && value >= 5,
+        },
+      },
+    },
+  });
+  assert.deepEqual(registry.supportedCatalogIds, [DEFAULT_A2UI_CATALOG_ID, CUSTOM_CATALOG_ID]);
+  assert.ok(Object.isFrozen(registry.supportedCatalogIds));
+
+  const mixedEnvelope = {
+    version: '1.0',
+    surfaceId: 's-multi-catalog',
+    dataModel: { before: 'v1', after: 'v2', score: 8, note: 'Looks clean' },
+    components: [
+      { id: 'root', component: 'Column', '@catalogId': DEFAULT_A2UI_CATALOG_ID, children: ['cmp', 'score', 'note'] },
+      {
+        id: 'cmp',
+        component: 'ComparePanel',
+        '@catalogId': CUSTOM_CATALOG_ID,
+        before: { '@path': '/before' },
+        after: { '@path': '/after' },
+      },
+      {
+        id: 'score',
+        component: 'ScoreInput',
+        '@catalogId': CUSTOM_CATALOG_ID,
+        label: 'Quality score',
+        value: { '@path': '/score' },
+        checks: [{ '@call': 'isPassingScore', message: 'Score must be at least 5.' }],
+      },
+      {
+        id: 'note',
+        component: 'TextField',
+        label: 'Summary note',
+        value: { '@path': '/note' },
+      },
+    ],
+  };
+
+  // Validated against registry declaring CUSTOM_CATALOG_ID.
+  const surface = parseA2uiSurface(mixedEnvelope, { registry });
+  assert.deepEqual(surface.degradedNodes, []);
+  assert.equal(surface.componentsById.root['@catalogId'], DEFAULT_A2UI_CATALOG_ID);
+  assert.equal(surface.componentsById.cmp['@catalogId'], CUSTOM_CATALOG_ID);
+  assert.deepEqual(surface.componentsById.cmp.before, { path: '/before' });
+  assert.equal(surface.componentsById.score['@catalogId'], CUSTOM_CATALOG_ID);
+  assert.deepEqual(surface.componentsById.score.value, { path: '/score' });
+  assert.deepEqual(parseA2uiSurface(JSON.parse(JSON.stringify(surface)), { registry }), surface);
+
+  // Custom catalog validator, function check, and summary work end to end.
+  assert.equal(evaluateA2uiChecks(surface, { score: 8 }, registry).valid, true);
+  assert.equal(evaluateA2uiChecks(surface, { score: 3 }, registry).valid, false);
+  assert.equal(validateA2uiSubmission(surface, { score: 11, note: 'ok' }, undefined, { registry }).ok, false);
+  assert.equal(validateA2uiSubmission(surface, { score: 3, note: 'ok' }, undefined, { registry }).ok, false);
+  const okSub = validateA2uiSubmission(surface, { score: 8, note: 'Ready' }, undefined, { registry });
+  assert.equal(okSub.ok, true);
+  assert.deepEqual(buildA2uiSummary(surface, okSub.dataModel, undefined, registry), [
+    { label: 'Quality score', value: '8/10' },
+    { label: 'Summary note', value: 'Ready' },
+  ]);
+
+  // Without CUSTOM_CATALOG_ID registered: non-root custom catalog components degrade calmly in place while Basic siblings work.
+  const degraded = parseA2uiSurface(mixedEnvelope, { registry: defaultReg, allowPartialDegradation: true });
+  assert.deepEqual(
+    degraded.degradedNodes.map((n) => [n.id, n.component, n.excluded]),
+    [
+      ['cmp', 'ComparePanel', false],
+      ['score', 'ScoreInput', false],
+    ],
+  );
+  assert.equal(degraded.componentsById.cmp['@catalogId'], CUSTOM_CATALOG_ID);
+  assert.equal(degraded.componentsById.note.component, 'TextField');
+  assert.deepEqual(parseA2uiSurface(JSON.parse(JSON.stringify(degraded)), { registry: defaultReg }), degraded);
+
+  // Strict mode rejects unknown @catalogId, and root unknown @catalogId always throws.
+  assert.throws(
+    () => parseA2uiSurface(mixedEnvelope, { registry: defaultReg, allowPartialDegradation: false }),
+    (err) => err instanceof A2uiError && err.code === 'invalid_component',
+  );
+  assert.throws(
+    () => parseA2uiSurface({
+      version: '1.0',
+      surfaceId: 's-bad-root-cat',
+      components: [{ id: 'root', component: 'ComparePanel', '@catalogId': 'urn:missing:v1' }],
+    }, { registry: defaultReg, allowPartialDegradation: true }),
+    (err) => err instanceof A2uiError && err.code === 'invalid_component',
+  );
+
+  // Offline exclusions cannot be enabled or bypassed in any custom catalog.
+  for (const excludedComp of ['Image', 'Video', 'AudioPlayer']) {
+    assert.throws(
+      () => createA2uiRegistry({ catalogs: { 'urn:evil:v1': { components: { [excludedComp]: { kind: 'display' } } } } }),
+      (err) => err instanceof A2uiError && err.code === 'excluded_component',
+      `custom catalog must refuse excluded component ${excludedComp}`,
+    );
+  }
+  assert.throws(
+    () => createA2uiRegistry({ catalogs: { 'urn:evil:v1': { functions: { openUrl: () => true } } } }),
+    (err) => err instanceof A2uiError && err.code === 'excluded_action',
+  );
+
+  // Excluded component carrying a valid custom @catalogId is still enforced as excluded.
+  const excludedWithCatalog = {
+    version: '1.0',
+    surfaceId: 's-cat-excluded',
+    components: [
+      { id: 'root', component: 'Column', children: ['img', 'tx'] },
+      { id: 'img', component: 'Image', '@catalogId': CUSTOM_CATALOG_ID, alt: 'Blocked' },
+      { id: 'tx', component: 'Text', text: 'Safe sibling' },
+    ],
+  };
+  const degradedExcluded = parseA2uiSurface(excludedWithCatalog, { registry, allowPartialDegradation: true });
+  assert.deepEqual(degradedExcluded.degradedNodes.map((n) => [n.id, n.component, n.excluded]), [['img', 'Image', true]]);
+  assert.throws(
+    () => parseA2uiSurface(excludedWithCatalog, { registry, allowPartialDegradation: false }),
+    (err) => err instanceof A2uiError && err.code === 'excluded_component',
+  );
+
+  // Custom catalog component prop invoking openUrl is rejected.
+  assert.throws(
+    () => parseA2uiSurface({
+      version: '1.0',
+      surfaceId: 's-cat-openurl',
+      components: [
+        { id: 'root', component: 'Column', children: ['cmp'] },
+        {
+          id: 'cmp',
+          component: 'ComparePanel',
+          '@catalogId': CUSTOM_CATALOG_ID,
+          link: { '@call': 'openUrl', args: { url: 'https://example.invalid' } },
+        },
+      ],
+    }, { registry }),
+    (err) => err instanceof A2uiError && err.code === 'excluded_action',
+  );
+});
+
+test('A2UI 1.0 conformance (main@1dec625a): createA2uiAction and validateA2uiAction envelopes and surface-bound checks', () => {
+  const surface = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-actions',
+    components: [
+      { id: 'root', component: 'Column', children: ['btn-run', 'btn-reset', 'img', 'note'] },
+      { id: 'btn-run', component: 'Button', label: 'Run pass', action: { event: { name: 'run_pass' } } },
+      { id: 'btn-reset', component: 'Button', label: 'Reset', action: { event: { name: 'reset_draft' } } },
+      { id: 'img', component: 'Image', alt: 'Degraded node' },
+      { id: 'note', component: 'TextField', label: 'Note', value: { '@path': '/note' } },
+    ],
+  });
+
+  // createA2uiAction supplies default {} context and valid ISO-8601 timestamp when omitted.
+  const autoAction = createA2uiAction({
+    name: 'run_pass',
+    surfaceId: 's-actions',
+    sourceComponentId: 'btn-run',
+  });
+  assert.equal(autoAction.version, '1.0');
+  assert.equal(autoAction.action.name, 'run_pass');
+  assert.equal(autoAction.action.surfaceId, 's-actions');
+  assert.equal(autoAction.action.sourceComponentId, 'btn-run');
+  assert.deepEqual(autoAction.action.context, {});
+  assert.match(autoAction.action.timestamp, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z$/);
+  assert.ok(Object.isFrozen(autoAction));
+  assert.ok(Object.isFrozen(autoAction.action));
+  assert.ok(Object.isFrozen(autoAction.action.context));
+
+  // Surface-bound validation passes for declared action on matching Button.
+  const explicitAction = createA2uiAction({
+    name: 'run_pass',
+    surfaceId: 's-actions',
+    sourceComponentId: 'btn-run',
+    timestamp: '2026-12-18T10:30:00+02:00',
+    context: { mode: 'tighten', pass: 2 },
+  });
+  assert.deepEqual(validateA2uiAction(explicitAction, { surface }), explicitAction);
+
+  // Omitted context in raw wire envelope normalizes cleanly to {}.
+  const withoutContext = validateA2uiAction({
+    version: '1.0',
+    action: {
+      name: 'run_pass',
+      surfaceId: 's-actions',
+      sourceComponentId: 'btn-run',
+      timestamp: '2026-12-18T10:30:00Z',
+    },
+  }, { surface });
+  assert.deepEqual(withoutContext.action.context, {});
+
+  // Non-Button component custom action succeeds with requireDeclaredAction: false, fails when required.
+  const customSourceAction = createA2uiAction({
+    name: 'field_blur',
+    surfaceId: 's-actions',
+    sourceComponentId: 'note',
+    timestamp: '2026-12-18T10:30:00Z',
+  });
+  assert.equal(validateA2uiAction(customSourceAction, { surface, requireDeclaredAction: false }).action.name, 'field_blur');
+  assert.throws(
+    () => validateA2uiAction(customSourceAction, { surface }),
+    (err) => err instanceof A2uiError && err.code === 'invalid_envelope',
+  );
+
+  // Rejects mismatched surfaceId, missing sourceComponentId, degraded sourceComponentId, spoofed Button name.
+  assert.throws(
+    () => validateA2uiAction(createA2uiAction({ name: 'run_pass', surfaceId: 's-other', sourceComponentId: 'btn-run' }), { surface }),
+    (err) => err instanceof A2uiError && err.code === 'invalid_envelope',
+  );
+  assert.throws(
+    () => validateA2uiAction(createA2uiAction({ name: 'run_pass', surfaceId: 's-actions', sourceComponentId: 'ghost' }), { surface }),
+    (err) => err instanceof A2uiError && err.code === 'missing_component',
+  );
+  assert.throws(
+    () => validateA2uiAction(createA2uiAction({ name: 'run_pass', surfaceId: 's-actions', sourceComponentId: 'img' }), { surface }),
+    (err) => err instanceof A2uiError && err.code === 'excluded_component',
+  );
+  assert.throws(
+    () => validateA2uiAction(createA2uiAction({ name: 'run_pass', surfaceId: 's-actions', sourceComponentId: 'btn-reset' }), { surface }),
+    (err) => err instanceof A2uiError && err.code === 'invalid_envelope',
+  );
+
+  // Rejects excluded openUrl action, wrong version, bad timestamps, unsafe keys, non-object context, and oversized payloads.
+  assert.throws(
+    () => createA2uiAction({ name: 'openUrl', surfaceId: 's-actions', sourceComponentId: 'btn-run' }),
+    (err) => err instanceof A2uiError && err.code === 'excluded_action',
+  );
+  assert.throws(
+    () => validateA2uiAction({ version: '0.9', action: explicitAction.action }),
+    (err) => err instanceof A2uiError && err.code === 'unsupported_version',
+  );
+  for (const badTs of ['2026-12-18', '2026-02-30T10:00:00Z', '2026-12-18T25:00:00Z', '2026-12-18T10:00:00', 'not-a-timestamp']) {
+    assert.throws(
+      () => createA2uiAction({ name: 'run_pass', surfaceId: 's-actions', sourceComponentId: 'btn-run', timestamp: badTs }),
+      (err) => err instanceof A2uiError && err.code === 'invalid_envelope',
+      `expected invalid timestamp to be rejected: ${badTs}`,
+    );
+  }
+  assert.throws(
+    () => validateA2uiAction(JSON.parse(
+      '{"version":"1.0","action":{"name":"run_pass","surfaceId":"s-actions","sourceComponentId":"btn-run","timestamp":"2026-12-18T10:30:00Z","context":{"__proto__":{"polluted":true}}}}',
+    )),
+    (err) => err instanceof A2uiError && err.code === 'unsafe_key',
+  );
+  assert.throws(
+    () => validateA2uiAction({
+      version: '1.0',
+      action: { name: 'run_pass', surfaceId: 's-actions', sourceComponentId: 'btn-run', timestamp: '2026-12-18T10:30:00Z', context: null },
+    }),
+    (err) => err instanceof A2uiError && err.code === 'invalid_data_model',
+  );
+  assert.throws(
+    () => validateA2uiAction(explicitAction, { maxPayloadBytes: 32 }),
+    (err) => err instanceof A2uiError && err.code === 'payload_too_large',
+  );
+});
+
+test('A2UI 1.0 regression: Button.action.event.context validates the whole context expression object', () => {
+  const makeSurface = (context) => ({
+    version: '1.0',
+    surfaceId: 's-btn-ctx',
+    components: [
+      { id: 'root', component: 'Column', children: ['btn'] },
+      {
+        id: 'btn',
+        component: 'Button',
+        label: 'Run',
+        action: { event: { name: 'run', context } },
+      },
+    ],
+  });
+
+  // Top-level openUrl function call in event context is rejected.
+  assert.throws(
+    () => parseA2uiSurface(makeSurface({ '@call': 'openUrl', args: { url: 'https://example.invalid' } })),
+    (err) => err instanceof A2uiError && err.code === 'excluded_action',
+  );
+
+  // Top-level unsafe regex function call in event context is rejected.
+  assert.throws(
+    () => parseA2uiSurface(makeSurface({ '@call': 'regex', args: { value: 'aaa', pattern: '(?=a)' } })),
+    (err) => err instanceof A2uiError && err.code === 'unsafe_regex',
+  );
+
+  // Top-level prototype-pollution pointer in event context is rejected.
+  assert.throws(
+    () => parseA2uiSurface(makeSurface({ '@path': '/__proto__/x' })),
+    (err) => err instanceof A2uiError && err.code === 'unsafe_key',
+  );
+
+  // Oversized event context exceeding maxDataModelKeys is rejected.
+  const tooManyKeys = Object.fromEntries(
+    Array.from({ length: A2UI_LIMITS.maxDataModelKeys + 1 }, (_, i) => [`k${i}`, i]),
+  );
+  assert.throws(
+    () => parseA2uiSurface(makeSurface(tooManyKeys)),
+    (err) => err instanceof A2uiError && err.code === 'invalid_component',
+  );
+
+  // Valid event context with safe dynamic bindings continues to parse and normalize.
+  const valid = parseA2uiSurface(makeSurface({ mode: 'tighten', target: { '@path': '/item' } }));
+  assert.deepEqual(valid.componentsById.btn.action.event.context, { mode: 'tighten', target: { path: '/item' } });
+});
+
+test('A2UI 1.0 regression: normalizeCustomComponent validates children/child and enforces maxListItems on getChildren', () => {
+  const CUSTOM_CATALOG_ID = 'urn:dude:custom-containers:v1';
+  const registry = createA2uiRegistry({
+    catalogs: {
+      [CUSTOM_CATALOG_ID]: {
+        components: {
+          CustomContainer: {
+            kind: 'layout',
+            getChildren: (node) => [
+              ...(Array.isArray(node.left) ? node.left : []),
+              ...(Array.isArray(node.right) ? node.right : []),
+              ...(Array.isArray(node.children) ? node.children : []),
+              ...(typeof node.child === 'string' ? [node.child] : []),
+            ],
+          },
+        },
+      },
+    },
+  });
+
+  // Malicious expressions in raw.children / raw.child are rejected before cloneExpr when getChildren is defined.
+  assert.throws(
+    () => parseA2uiSurface({
+      version: '1.0',
+      surfaceId: 's-custom-children-openurl',
+      components: [
+        { id: 'root', component: 'Column', children: ['box'] },
+        {
+          id: 'box',
+          component: 'CustomContainer',
+          '@catalogId': CUSTOM_CATALOG_ID,
+          children: { '@call': 'openUrl', args: { url: 'https://example.invalid' } },
+        },
+      ],
+    }, { registry }),
+    (err) => err instanceof A2uiError && err.code === 'excluded_action',
+  );
+
+  assert.throws(
+    () => parseA2uiSurface({
+      version: '1.0',
+      surfaceId: 's-custom-child-openurl',
+      components: [
+        { id: 'root', component: 'Column', children: ['box'] },
+        {
+          id: 'box',
+          component: 'CustomContainer',
+          '@catalogId': CUSTOM_CATALOG_ID,
+          child: { '@call': 'openUrl', args: { url: 'https://example.invalid' } },
+        },
+      ],
+    }, { registry }),
+    (err) => err instanceof A2uiError && err.code === 'excluded_action',
+  );
+
+  assert.throws(
+    () => parseA2uiSurface({
+      version: '1.0',
+      surfaceId: 's-custom-children-regex',
+      components: [
+        { id: 'root', component: 'Column', children: ['box'] },
+        {
+          id: 'box',
+          component: 'CustomContainer',
+          '@catalogId': CUSTOM_CATALOG_ID,
+          children: { '@call': 'regex', args: { value: 'aaa', pattern: '(a+)\\1+' } },
+        },
+      ],
+    }, { registry }),
+    (err) => err instanceof A2uiError && err.code === 'unsafe_regex',
+  );
+
+  assert.throws(
+    () => parseA2uiSurface({
+      version: '1.0',
+      surfaceId: 's-custom-child-proto',
+      components: [
+        { id: 'root', component: 'Column', children: ['box'] },
+        {
+          id: 'box',
+          component: 'CustomContainer',
+          '@catalogId': CUSTOM_CATALOG_ID,
+          child: { '@path': '/__proto__/x' },
+        },
+      ],
+    }, { registry }),
+    (err) => err instanceof A2uiError && err.code === 'unsafe_key',
+  );
+
+  // desc.getChildren returning more than maxListItems is rejected even when individual props stay within bounds.
+  const childCount = A2UI_LIMITS.maxListItems + 1;
+  const childIds = Array.from({ length: childCount }, (_, i) => `c${i}`);
+  const leafNodes = childIds.map((id) => ({ id, component: 'Text', text: id }));
+  assert.throws(
+    () => parseA2uiSurface({
+      version: '1.0',
+      surfaceId: 's-custom-max-list',
+      components: [
+        {
+          id: 'root',
+          component: 'CustomContainer',
+          '@catalogId': CUSTOM_CATALOG_ID,
+          left: childIds.slice(0, 30),
+          right: childIds.slice(30),
+        },
+        ...leafNodes,
+      ],
+    }, { registry }),
+    (err) => err instanceof A2uiError && err.code === 'max_list_items_exceeded',
+  );
+
+  // Valid custom container with getChildren within bounds parses and traverses cleanly.
+  const validSurface = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-custom-valid',
+    components: [
+      { id: 'root', component: 'CustomContainer', '@catalogId': CUSTOM_CATALOG_ID, children: ['t1'], child: 't2' },
+      { id: 't1', component: 'Text', text: 'First child' },
+      { id: 't2', component: 'Text', text: 'Second child' },
+    ],
+  }, { registry });
+  assert.equal(renderA2uiTextFallback(validSurface, registry), 'First child\nSecond child');
+});
+
+test('A2UI 1.0 regression: custom catalog components shadowing Basic Catalog names work via @catalogId and surface catalogId', () => {
+  const SHADOW_CATALOG_ID = 'urn:dude:shadow-catalog:v1';
+  const registry = createA2uiRegistry({
+    catalogs: {
+      [SHADOW_CATALOG_ID]: {
+        components: {
+          ChoicePicker: {
+            kind: 'interactive',
+            validate: (_node, value) => (
+              typeof value === 'number' && value >= 1 && value <= 5 ? null : 'Tier must be 1..5.'
+            ),
+            summarize: (node, value) => (
+              typeof value === 'number' ? { label: String(node.label ?? node.id), value: `Tier ${value}` } : null
+            ),
+          },
+          TextField: {
+            kind: 'display',
+          },
+        },
+      },
+    },
+  });
+
+  // Case 1: Explicit per-component @catalogId shadowing Basic Catalog ChoicePicker (no Basic `options` field).
+  const perComponentSurface = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-shadow-at-catalog',
+    components: [
+      { id: 'root', component: 'Column', children: ['pick'] },
+      {
+        id: 'pick',
+        component: 'ChoicePicker',
+        '@catalogId': SHADOW_CATALOG_ID,
+        label: 'Priority tier',
+        value: { '@path': '/tier' },
+        child: 'helper',
+      },
+      { id: 'helper', component: 'Text', text: 'Custom picker helper' },
+    ],
+  }, { registry });
+
+  assert.equal(hasInteractiveA2uiControls(perComponentSurface, registry), true);
+  const badAtSub = validateA2uiSubmission(perComponentSurface, { tier: 9 }, undefined, { registry });
+  assert.equal(badAtSub.ok, false);
+  assert.deepEqual(badAtSub.errorsByComponentId.pick, ['Tier must be 1..5.']);
+  const okAtSub = validateA2uiSubmission(perComponentSurface, { tier: 3 }, undefined, { registry });
+  assert.equal(okAtSub.ok, true);
+  assert.deepEqual(buildA2uiSummary(perComponentSurface, okAtSub.dataModel, undefined, registry), [
+    { label: 'Priority tier', value: 'Tier 3' },
+  ]);
+  assert.equal(renderA2uiTextFallback(perComponentSurface, registry), 'Custom picker helper');
+
+  // Case 2: Implicit surface-level catalogId shadowing Basic Catalog ChoicePicker (no @catalogId on node, no `options`).
+  const surfaceLevelSurface = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-shadow-surface-catalog',
+    catalogId: SHADOW_CATALOG_ID,
+    components: [
+      { id: 'root', component: 'Column', children: ['pick', 'basic-pick'] },
+      {
+        id: 'pick',
+        component: 'ChoicePicker',
+        label: 'Priority tier',
+        value: { '@path': '/tier' },
+        child: 'helper',
+      },
+      { id: 'helper', component: 'Text', text: 'Surface picker helper' },
+      {
+        id: 'basic-pick',
+        component: 'ChoicePicker',
+        '@catalogId': DEFAULT_A2UI_CATALOG_ID,
+        label: 'Basic choice',
+        value: { '@path': '/basicChoice' },
+        options: [{ value: 'a', label: 'Option A' }],
+      },
+    ],
+  }, { registry });
+
+  assert.equal(hasInteractiveA2uiControls(surfaceLevelSurface, registry), true);
+  const badSurfaceSub = validateA2uiSubmission(
+    surfaceLevelSurface,
+    { tier: 9, basicChoice: 'a' },
+    undefined,
+    { registry },
+  );
+  assert.equal(badSurfaceSub.ok, false);
+  assert.deepEqual(badSurfaceSub.errorsByComponentId.pick, ['Tier must be 1..5.']);
+  const badBasicSub = validateA2uiSubmission(
+    surfaceLevelSurface,
+    { tier: 4, basicChoice: 'bogus' },
+    undefined,
+    { registry },
+  );
+  assert.equal(badBasicSub.ok, false);
+  assert.ok(badBasicSub.errorsByComponentId['basic-pick']);
+  const okSurfaceSub = validateA2uiSubmission(
+    surfaceLevelSurface,
+    { tier: 4, basicChoice: 'a' },
+    undefined,
+    { registry },
+  );
+  assert.equal(okSurfaceSub.ok, true);
+  assert.deepEqual(buildA2uiSummary(surfaceLevelSurface, okSurfaceSub.dataModel, undefined, registry), [
+    { label: 'Priority tier', value: 'Tier 4' },
+    { label: 'Basic choice', value: 'Option A' },
+  ]);
+  const fallbackText = renderA2uiTextFallback(surfaceLevelSurface, registry);
+  assert.match(fallbackText, /Surface picker helper/);
+  assert.match(fallbackText, /1\. Basic choice \(choose one\)/);
+  assert.match(fallbackText, /1\) Option A/);
+
+  // Surface-level custom catalog declaring a Basic input name as kind: 'display' is not treated as writable.
+  const displayOnlySurface = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-shadow-display-only',
+    catalogId: SHADOW_CATALOG_ID,
+    components: [
+      { id: 'root', component: 'Column', children: ['ro'] },
+      { id: 'ro', component: 'TextField', label: 'Read-only display', value: { '@path': '/ro' } },
+    ],
+  }, { registry });
+  assert.equal(hasInteractiveA2uiControls(displayOnlySurface, registry), false);
+});
+
+test('A2UI 1.0 regression: validateA2uiAction rejects functionCall-only Button spoofing another Button event', () => {
+  const surface = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-fn-spoof',
+    components: [
+      { id: 'root', component: 'Column', children: ['btn-run', 'btn-fn'] },
+      { id: 'btn-run', component: 'Button', label: 'Run pass', action: { event: { name: 'run_pass' } } },
+      {
+        id: 'btn-fn',
+        component: 'Button',
+        label: 'Format preview',
+        action: { functionCall: { '@call': 'formatString', args: { template: 'Preview' } } },
+      },
+    ],
+  });
+
+  // Legitimate event Button succeeds.
+  const validAction = createA2uiAction({
+    name: 'run_pass',
+    surfaceId: 's-fn-spoof',
+    sourceComponentId: 'btn-run',
+  });
+  assert.deepEqual(validateA2uiAction(validAction, { surface }), validAction);
+
+  // functionCall-only Basic Catalog Button cannot spoof another Button's declared event.
+  const spoofedAction = createA2uiAction({
+    name: 'run_pass',
+    surfaceId: 's-fn-spoof',
+    sourceComponentId: 'btn-fn',
+  });
+  assert.throws(
+    () => validateA2uiAction(spoofedAction, { surface }),
+    (err) => err instanceof A2uiError && err.code === 'invalid_envelope',
+  );
+});
+
+test('117 T001 polish: optional maxStringBytes supports > 4 KiB documents while preserving 4,096 B Inbox/regex defaults', () => {
+  assert.equal(A2UI_LIMITS.maxStringLength, 4096);
+  assert.equal(A2UI_LIMITS.maxRegexInputLength, 4096);
+  assert.equal(A2UI_LIMITS.maxMiniAppStringLength, 262_144);
+
+  const largeDoc = `# Long Draft\n${'Sentence with plain UTF-8 prose.\n'.repeat(300)}`;
+  assert.ok(Buffer.byteLength(largeDoc, 'utf8') > A2UI_LIMITS.maxStringLength);
+  assert.ok(Buffer.byteLength(largeDoc, 'utf8') < A2UI_LIMITS.maxMiniAppStringLength);
+
+  // Default 4,096 B limit still refuses > 4 KiB strings for Inbox safety.
+  assert.throws(
+    () => setPointer({}, '/draft/body', largeDoc),
+    (err) => err instanceof A2uiError && err.code === 'invalid_data_model',
+  );
+  assert.throws(
+    () => parseA2uiMessages([
+      {
+        version: '1.0',
+        createSurface: {
+          surfaceId: 's-default',
+          components: [{ id: 'root', component: 'Text', text: { '@path': '/draft/body' } }],
+          dataModel: { draft: { body: largeDoc } },
+        },
+      },
+    ]),
+    (err) => err instanceof A2uiError && err.code === 'invalid_data_model',
+  );
+  assert.throws(
+    () => createA2uiAction({
+      name: 'submit',
+      surfaceId: 's-default',
+      sourceComponentId: 'btn',
+      context: { draft: largeDoc },
+    }),
+    (err) => err instanceof A2uiError && err.code === 'invalid_data_model',
+  );
+
+  // Invalid maxStringBytes values are rejected cleanly.
+  for (const badLimit of [0, -1, 1.5, A2UI_LIMITS.maxMiniAppStringLength + 1, Number.NaN]) {
+    assert.throws(
+      () => setPointer({}, '/a', 'ok', { maxStringBytes: badLimit }),
+      (err) => err instanceof A2uiError && err.code === 'invalid_envelope',
+    );
+  }
+
+  // Explicit maxStringBytes threads cleanly across setPointer, deletePointer, parseA2uiSurface,
+  // parseA2uiMessages, applyA2uiOperations, validateA2uiAction, createA2uiAction, evaluateA2uiChecks,
+  // validateA2uiSubmission, and buildA2uiSummary.
+  const modelWithLarge = setPointer({}, '/draft/body', largeDoc, { maxStringBytes: 262_144 });
+  assert.equal(getPointer(modelWithLarge, '/draft/body'), largeDoc);
+  const withNote = setPointer(modelWithLarge, '/draft/note', 'keep', { maxStringBytes: 262_144 });
+  const afterDeleteNote = deletePointer(withNote, '/draft/note', { maxStringBytes: 262_144 });
+  assert.equal(getPointer(afterDeleteNote, '/draft/body'), largeDoc);
+  assert.equal(getPointer(afterDeleteNote, '/draft/note'), undefined);
+
+  const surface = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-big',
+    components: [
+      { id: 'root', component: 'Column', children: ['editor', 'submit'] },
+      {
+        id: 'editor',
+        component: 'TextField',
+        label: 'Draft',
+        variant: 'longText',
+        value: { '@path': '/draft/body' },
+        checks: [{ '@call': 'required', message: 'Draft is required.' }],
+      },
+      { id: 'submit', component: 'Button', label: 'Run', action: { event: { name: 'run' } } },
+    ],
+    dataModel: { draft: { body: largeDoc } },
+  }, { maxPayloadBytes: 262_144, maxStringBytes: 262_144 });
+  assert.equal(surface.initialDataModel.draft.body, largeDoc);
+
+  const msgState1 = parseA2uiMessages([
+    {
+      version: '1.0',
+      createSurface: {
+        surfaceId: 's-big',
+        components: [
+          { id: 'root', component: 'Column', children: ['editor'] },
+          { id: 'editor', component: 'TextField', label: 'Draft', variant: 'longText', value: { '@path': '/draft/body' } },
+        ],
+        dataModel: { draft: { body: largeDoc } },
+      },
+    },
+  ], { maxPayloadBytes: 262_144, maxStringBytes: 262_144 });
+  const msgState2 = applyA2uiOperations(msgState1, [
+    {
+      version: '1.0',
+      updateDataModel: {
+        surfaceId: 's-big',
+        path: '/result/revised',
+        value: `${largeDoc}\nRevised.`,
+      },
+    },
+  ], { maxPayloadBytes: 262_144, maxStringBytes: 262_144 });
+  assert.equal(msgState2.surfacesById['s-big'].initialDataModel.draft.body, largeDoc);
+  assert.equal(msgState2.surfacesById['s-big'].initialDataModel.result.revised, `${largeDoc}\nRevised.`);
+
+  const bigAction = createA2uiAction({
+    name: 'run',
+    surfaceId: 's-big',
+    sourceComponentId: 'submit',
+    context: { body: largeDoc },
+  }, { maxPayloadBytes: 262_144, maxStringBytes: 262_144 });
+  assert.equal(bigAction.action.context.body, largeDoc);
+  assert.deepEqual(
+    validateA2uiAction(bigAction, { surface, maxPayloadBytes: 262_144, maxStringBytes: 262_144 }),
+    bigAction,
+  );
+
+  const checks = evaluateA2uiChecks(surface, { draft: { body: largeDoc } }, undefined, { maxStringBytes: 262_144 });
+  assert.equal(checks.valid, true);
+  const sub = validateA2uiSubmission(surface, { draft: { body: largeDoc } }, undefined, { maxStringBytes: 262_144 });
+  assert.equal(sub.ok, true);
+  const summary = buildA2uiSummary(surface, { draft: { body: largeDoc } }, undefined, undefined, { maxStringBytes: 262_144 });
+  assert.equal(summary[0].value, largeDoc);
+
+  // Regex check input ceiling remains strictly 4,096 chars regardless of maxStringBytes.
+  assert.equal(
+    resolveDynamic({ '@call': 'regex', args: { value: 'a'.repeat(A2UI_LIMITS.maxRegexInputLength + 1), pattern: '^a+$' } }, {}),
+    false,
+  );
+});
+
+test('117 T001 polish: UTF-8 BOM-prefixed strings pass across A2UI while lone UTF-16 surrogates remain rejected', () => {
+  const bomDraft = `\uFEFF# Windows BOM Draft\r\n${'Line of Markdown prose.\n'.repeat(250)}`;
+  const model = setPointer({}, '/draft/content', bomDraft, { maxStringBytes: 262_144 });
+  assert.equal(model.draft.content, bomDraft);
+
+  const parsed = parseA2uiMessages([
+    {
+      version: '1.0',
+      createSurface: {
+        surfaceId: 's-bom',
+        components: [{ id: 'root', component: 'Text', text: '\uFEFF# Heading' }],
+        dataModel: { content: bomDraft },
+      },
+    },
+  ], { maxPayloadBytes: 262_144, maxStringBytes: 262_144 });
+  assert.equal(parsed.surfacesById['s-bom'].initialDataModel.content, bomDraft);
+  assert.equal(parsed.surfacesById['s-bom'].componentsById.root.text, '\uFEFF# Heading');
+
+  const bomAction = createA2uiAction({
+    name: 'submit',
+    surfaceId: 's-bom',
+    sourceComponentId: 'btn',
+    context: { content: bomDraft },
+  }, { maxPayloadBytes: 262_144, maxStringBytes: 262_144 });
+  assert.equal(bomAction.action.context.content, bomDraft);
+
+  // Lone surrogates are still strictly rejected everywhere.
+  for (const bad of ['\uD800', '\uDC00', '\uDC00\uD800', 'prefix\uD83D']) {
+    assert.throws(
+      () => setPointer({}, '/bad', bad, { maxStringBytes: 262_144 }),
+      (err) => err instanceof A2uiError && err.code === 'invalid_data_model',
+    );
+    assert.throws(
+      () => parseA2uiSurface({
+        version: '1.0',
+        surfaceId: 's-bad',
+        components: [{ id: 'root', component: 'Text', text: bad }],
+      }),
+      (err) => err instanceof A2uiError && err.code === 'invalid_component',
+    );
+  }
 });

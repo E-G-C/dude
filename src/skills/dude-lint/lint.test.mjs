@@ -3254,3 +3254,119 @@ test('103 T002 lint warns on unreserved project-tier .github/apps entries and ac
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('117 T001 lint accepts valid declarative pack mini-apps and fails forbidden assets, offline exclusions, or capability mismatches', () => {
+  const validSurface = (surfaceId = 'demo:polisher') => `${JSON.stringify([
+    {
+      version: '1.0',
+      createSurface: {
+        surfaceId,
+        catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+        components: [
+          { id: 'root', component: 'Column', children: ['drop', 'diff', 'copy'] },
+          { id: 'drop', component: 'FileDropZone', '@catalogId': 'dude:mini-app', value: { '@path': '/draft/files' } },
+          { id: 'diff', component: 'DiffViewer', '@catalogId': 'dude:mini-app', before: { '@path': '/a' }, after: { '@path': '/b' } },
+          { id: 'copy', component: 'CopyAction', '@catalogId': 'dude:mini-app', label: 'Copy', content: { '@path': '/b' } },
+        ],
+        dataModel: { draft: { files: [] }, a: '', b: '' },
+      },
+    },
+  ], null, 2)}\n`;
+
+  const declManifest = (pack, appId, overrides = {}) => {
+    const m = lintAppManifest(pack, appId, { kind: 'declarative', surface: 'surface.json', ...overrides });
+    delete m.entry;
+    return m;
+  };
+
+  // Valid installed declarative app passes with 0 warnings and 0 failures.
+  const okRoot = rootWithManifest();
+  try {
+    const { appRel } = seedInstalledPackApp(okRoot, 'demo', 'polisher', {
+      manifest: declManifest('demo', 'polisher'),
+      writeEntry: false,
+    });
+    write(okRoot, `${appRel}/surface.json`, validSurface('demo:polisher'));
+    const res = lint(okRoot);
+    assert.equal(res.code, 0, res.output);
+    assert.match(res.output, /0 warning\(s\), 0 failure\(s\)/);
+  } finally {
+    fs.rmSync(okRoot, { recursive: true, force: true });
+  }
+
+  // Invalid declarative cases all fail Check 3d deterministically.
+  const failureCases = [
+    [
+      'stray .html file in declarative app',
+      (r) => {
+        const { appRel } = seedInstalledPackApp(r, 'demo', 'polisher', {
+          manifest: declManifest('demo', 'polisher'),
+          writeEntry: true,
+        });
+        write(r, `${appRel}/surface.json`, validSurface('demo:polisher'));
+      },
+      /forbidden in declarative mini-apps/,
+    ],
+    [
+      'stray .js file in declarative app',
+      (r) => {
+        const { appRel } = seedInstalledPackApp(r, 'demo', 'polisher', {
+          manifest: declManifest('demo', 'polisher'),
+          writeEntry: false,
+        });
+        write(r, `${appRel}/surface.json`, validSurface('demo:polisher'));
+        write(r, `${appRel}/extra.js`, 'export default 1;\n');
+      },
+      /forbidden in declarative mini-apps/,
+    ],
+    [
+      'offline-excluded Image component in declarative surface',
+      (r) => {
+        const { appRel } = seedInstalledPackApp(r, 'demo', 'polisher', {
+          manifest: declManifest('demo', 'polisher'),
+          writeEntry: false,
+        });
+        write(r, `${appRel}/surface.json`, JSON.stringify([{
+          version: '1.0',
+          createSurface: {
+            surfaceId: 'demo:polisher',
+            components: [
+              { id: 'root', component: 'Column', children: ['img'] },
+              { id: 'img', component: 'Image', url: 'https://example.invalid/x.png' },
+            ],
+          },
+        }]));
+      },
+      /offline policy|invalid/,
+    ],
+    [
+      'missing declared diff capability for DiffViewer',
+      (r) => {
+        const { appRel } = seedInstalledPackApp(r, 'demo', 'polisher', {
+          manifest: declManifest('demo', 'polisher', {
+            capabilities: {
+              invokeRoutes: true,
+              output: ['copy'],
+              fileDrop: { extensions: ['.md', '.txt'], mimeTypes: ['text/markdown', 'text/plain'] },
+            },
+          }),
+          writeEntry: false,
+        });
+        write(r, `${appRel}/surface.json`, validSurface('demo:polisher'));
+      },
+      /DiffViewer.*requires "diff"/,
+    ],
+  ];
+
+  for (const [label, mutate, expectedRe] of failureCases) {
+    const r = rootWithManifest();
+    try {
+      mutate(r);
+      const res = lint(r);
+      assert.equal(res.code, 1, `expected failure for ${label}:\n${res.output}`);
+      assert.match(res.output, expectedRe, `unexpected lint output for ${label}:\n${res.output}`);
+    } finally {
+      fs.rmSync(r, { recursive: true, force: true });
+    }
+  }
+});

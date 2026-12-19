@@ -3727,7 +3727,7 @@ test('extension lifecycle contains rejected session logs without touching stdout
       joins: 1,
       evaluations: 1,
       optionKeys: ['canvases', 'onEvent', 'tools'],
-      toolNames: ['dude_needs_you', 'dude_a2a_propose', 'dude_a2a_ask', 'dude_a2a_receive', 'dude_a2a_reply', 'dude_a2a_verify', 'dude_a2a_conversation'],
+      toolNames: ['dude_needs_you', 'dude_mini_app_run', 'dude_a2a_propose', 'dude_a2a_ask', 'dude_a2a_receive', 'dude_a2a_reply', 'dude_a2a_verify', 'dude_a2a_conversation'],
       operationNames: ['request', 'acknowledge'],
       acknowledgmentKinds: ['canvas_response', 'outside_answer', 'capture', 'import_result'],
       hasOnEvent: true,
@@ -16445,13 +16445,21 @@ test('104 T001 GET /api/pack-apps local available discovery and POST /api/packs/
     assert.equal(fs.readFileSync(skillAbs, 'utf8'), customSkillBytes, 'add-app must leave customized skill untouched');
     assert.equal('exclude_apps' in cmdStatus({ root: fixture.root }).result.installed.writing, false);
 
-    // GET /api/pack-apps now serves Prose Polisher as installed and accepts mode invocations.
+    // GET /api/pack-apps now serves declarative Prose Polisher as installed, refuses /pack-app/* with 403,
+    // and accepts mode invocations.
     const afterAddApp = await (await call(httpFx.instance.url, { path: '/api/pack-apps' })).json();
     assert.equal(afterAddApp.coverage.state, 'current');
     assert.equal(afterAddApp.items.length, 1);
     assert.deepEqual(afterAddApp.available, []);
     const installedApp = afterAddApp.items[0];
-    assert.equal((await call(httpFx.instance.url, { path: installedApp.framePath })).status, 200);
+    assert.equal(installedApp.kind, 'declarative');
+    assert.equal(installedApp.entry, null);
+    assert.equal(installedApp.framePath, null);
+    assert.equal(installedApp.surface, 'surface.json');
+    assert.equal(Array.isArray(installedApp.initialSurface), true);
+    assert.equal(installedApp.initialSurface.length, 1);
+    assert.equal((await call(httpFx.instance.url, { path: '/pack-app/writing/prose-polisher/surface.json' })).status, 403);
+    assert.equal((await call(httpFx.instance.url, { path: '/pack-app/writing/prose-polisher/app.json' })).status, 403);
     const invokeInstalled = await httpFx.post(
       {
         pack: 'writing',
@@ -16481,7 +16489,9 @@ test('104 T001 GET /api/pack-apps local available discovery and POST /api/packs/
     assert.deepEqual(afterRemoveApp.items, []);
     assert.equal(afterRemoveApp.available.length, 1);
     assert.equal(afterRemoveApp.available[0].packInstalled, true);
-    assert.equal((await call(httpFx.instance.url, { path: installedApp.framePath })).status, 404);
+    assert.equal(afterRemoveApp.available[0].kind, 'declarative');
+    assert.equal((await call(httpFx.instance.url, { path: '/pack-app/writing/prose-polisher/surface.json' })).status, 404);
+    assert.equal((await call(httpFx.instance.url, { path: '/pack-app/writing/prose-polisher/index.html' })).status, 404);
   } finally {
     await httpFx.close();
     fixture.cleanup();

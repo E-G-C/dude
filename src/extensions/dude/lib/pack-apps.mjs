@@ -114,14 +114,17 @@ export class PackAppsRuntimeError extends Error {
  *   readonly dirName: string,
  *   readonly id: string,
  *   readonly pack: string,
+ *   readonly kind: 'iframe' | 'declarative',
  *   readonly name: string,
  *   readonly category: string,
  *   readonly icon: string,
  *   readonly description: string,
  *   readonly keywords: readonly string[],
  *   readonly accepts: string,
- *   readonly entry: string,
- *   readonly framePath: string,
+ *   readonly entry: string | null,
+ *   readonly framePath: string | null,
+ *   readonly surface?: string,
+ *   readonly initialSurface?: readonly unknown[] | null,
  *   readonly routes: readonly PackAppRoute[],
  *   readonly capabilities: PackAppCapabilities,
  *   readonly modes: readonly PackAppMode[],
@@ -160,13 +163,15 @@ export class PackAppsRuntimeError extends Error {
 
 /**
  * Read-only local discovery record for an uninstalled pack mini-app.
- * Intentionally carries NO `framePath` and can never be served or invoked until
- * explicitly installed into `.dude/metadata/profile.md` + `.github/apps/`.
+ * Intentionally carries NO `framePath` or `initialSurface` and can never be
+ * served or invoked until explicitly installed into `.dude/metadata/profile.md`
+ * + `.github/apps/`.
  * @typedef {{
  *   readonly key: string,
  *   readonly dirName: string,
  *   readonly id: string,
  *   readonly pack: string,
+ *   readonly kind: 'iframe' | 'declarative',
  *   readonly name: string,
  *   readonly category: string,
  *   readonly icon: string,
@@ -498,6 +503,7 @@ function mapDirectoryError(error, relPath) {
         return new PackAppsRuntimeError('unsafe_path', 403, error.message);
       case 'asset_too_large':
       case 'manifest_too_large':
+      case 'surface_too_large':
       case 'app_too_large':
         return new PackAppsRuntimeError('file_too_large', 413, error.message);
       case 'disallowed_asset_type':
@@ -858,25 +864,50 @@ function readInstalledPackAppsWithProfile(root, signal) {
         continue;
       }
 
-      const encodedEntry = manifest.entry.split('/').map(encodeURIComponent).join('/');
-      items.push({
-        key,
-        dirName,
-        id: manifest.id,
-        pack: manifest.pack,
-        name: manifest.name,
-        category: manifest.category,
-        icon: manifest.icon,
-        description: manifest.description,
-        keywords: manifest.keywords,
-        accepts: manifest.accepts,
-        entry: manifest.entry,
-        framePath: `/pack-app/${manifest.pack}/${manifest.id}/${encodedEntry}`,
-        routes: manifest.routes,
-        capabilities: manifest.capabilities,
-        modes: manifest.modes ?? [],
-        revision,
-      });
+      if (manifest.kind === 'declarative') {
+        items.push({
+          key,
+          dirName,
+          id: manifest.id,
+          pack: manifest.pack,
+          kind: 'declarative',
+          name: manifest.name,
+          category: manifest.category,
+          icon: manifest.icon,
+          description: manifest.description,
+          keywords: manifest.keywords,
+          accepts: manifest.accepts,
+          entry: null,
+          framePath: null,
+          surface: manifest.surface,
+          initialSurface: validated.initialSurface,
+          routes: manifest.routes,
+          capabilities: manifest.capabilities,
+          modes: manifest.modes ?? [],
+          revision,
+        });
+      } else {
+        const encodedEntry = manifest.entry.split('/').map(encodeURIComponent).join('/');
+        items.push({
+          key,
+          dirName,
+          id: manifest.id,
+          pack: manifest.pack,
+          kind: 'iframe',
+          name: manifest.name,
+          category: manifest.category,
+          icon: manifest.icon,
+          description: manifest.description,
+          keywords: manifest.keywords,
+          accepts: manifest.accepts,
+          entry: manifest.entry,
+          framePath: `/pack-app/${manifest.pack}/${manifest.id}/${encodedEntry}`,
+          routes: manifest.routes,
+          capabilities: manifest.capabilities,
+          modes: manifest.modes ?? [],
+          revision,
+        });
+      }
     }
   }
 
@@ -1125,6 +1156,7 @@ function collectLocalPackApps(packDirAbs, packName, ctx) {
       dirName,
       id: manifest.id,
       pack: manifest.pack,
+      kind: manifest.kind,
       name: manifest.name,
       category: manifest.category,
       icon: manifest.icon,
@@ -1360,6 +1392,14 @@ export function readPackAppAsset(root, pack, appId, relativeAssetPath, origin, s
 
   const assetInfo = validateRequestedAssetPath(relativeAssetPath);
   const installed = resolveInstalledPackApp(root, pack, appId, signal);
+
+  if (installed.validated.manifest.kind === 'declarative') {
+    throw new PackAppsRuntimeError(
+      'forbidden_asset',
+      403,
+      'declarative mini-apps do not serve iframe assets',
+    );
+  }
 
   if (!installed.validated.files.includes(assetInfo.normalized)) {
     throw new PackAppsRuntimeError('not_found', 404, 'requested mini-app asset was not found');

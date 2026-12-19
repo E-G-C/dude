@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="clearline-light" data-density="comfortable">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Declarative Pack Mini-Apps — Dude Canvas Phase 1 Mockup</title>
+<style>
+:root{
+  color-scheme:light;
+  --dude-font-ui:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --dude-font-mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;
+  --dude-text-200:12px;--dude-leading-200:16px;--dude-text-300:14px;--dude-leading-300:20px;--dude-text-400:16px;--dude-leading-400:22px;
+  --dude-radius-sm:2px;--dude-radius-md:4px;--dude-radius-lg:8px;
+  --d-ctrl-h:32px;--d-row-h:36px;--d-row-py:5px;--d-hdr-h:48px;--d-pad:20px;--d-gap:12px;
+  --dude-bg-canvas:#f3f2f1;--dude-bg-nav:#f3f2f1;--dude-bg-surface:#ffffff;--dude-bg-raised:#ffffff;--dude-bg-sunken:#f3f2f1;
+  --dude-bg-hover:rgba(32,31,30,.06);--dude-bg-pressed:rgba(32,31,30,.11);--dude-bg-selected:#edebe9;
+  --dude-fg-default:#201f1e;--dude-fg-muted:#605e5c;--dude-fg-on-accent:#ffffff;
+  --dude-border-default:#e1dfdd;--dude-border-muted:#edebe9;--dude-border-control:#767676;
+  --dude-accent-fg:#0065b3;--dude-accent-emphasis:#0067b8;--dude-accent-emphasis-hover:#045ea6;--dude-accent-subtle:#deecf9;--dude-focus-ring:#005a9e;
+  --dude-success-fg:#107810;--dude-success-subtle:#dff6dd;--dude-attention-fg:#7a5800;--dude-attention-subtle:#fff4ce;
+  --dude-danger-fg:#a4262c;--dude-danger-subtle:#fde7e9;--dude-info-fg:#0067b8;--dude-info-subtle:#deecf9;--dude-scrim:rgba(32,31,30,.4);
+}
+html[data-density="compact"]{--d-ctrl-h:28px;--d-row-h:30px;--d-row-py:3px;--d-hdr-h:42px;--d-pad:14px;--d-gap:8px}
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--dude-bg-canvas);color:var(--dude-fg-default);font:400 var(--dude-text-300)/var(--dude-leading-300) var(--dude-font-ui);-webkit-font-smoothing:antialiased;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--dude-focus-ring);outline-offset:2px}
+.sr-only{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.hidden{display:none!important}
+svg.icon{width:16px;height:16px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+.sm{font-size:var(--dude-text-200);line-height:var(--dude-leading-200)}
+.muted{color:var(--dude-fg-muted)}
+.mono{font-family:var(--dude-font-mono)}
+.wrap{overflow-wrap:anywhere;min-width:0}
+.col{display:flex;flex-direction:column;min-width:0}
+.row-sb{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;min-width:0}
+.row-g{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0}
+.box{border:1px solid var(--dude-border-default);border-radius:var(--dude-radius-md);background:var(--dude-bg-sunken)}
+.ctl,.btn,.ta,.search,.pselect,.seg,.choice-opt,.diff,.tile{border:1px solid var(--dude-border-control);border-radius:var(--dude-radius-md);background:var(--dude-bg-surface);min-width:0;max-width:100%}
+.pbar,.pane-hd,.ws-hd,.diff-hd,.diff-col-hd,.insp-sec{border-bottom:1px solid var(--dude-border-default)}
+.pbar,.diff-hd,.diff-col-hd,.dlg-f,.badge,.app-ic,.dz{background:var(--dude-bg-sunken)}
+.pbar-t,.nav-sec,.insp-h{font:600 var(--dude-text-200)/var(--dude-leading-200) var(--dude-font-ui);text-transform:uppercase;letter-spacing:.04em;color:var(--dude-fg-muted)}
+.pbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:6px 12px}.pbar-t{font-family:var(--dude-font-mono)}
+.pfield{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;max-width:100%}.pselect{min-height:28px;padding:3px 8px;cursor:pointer}
+.seg{display:inline-flex;align-items:stretch;overflow:hidden}.seg-btn{min-height:26px;min-width:24px;padding:3px 9px;border:0;border-inline-end:1px solid var(--dude-border-control);background:var(--dude-bg-surface);font:500 var(--dude-text-200)/var(--dude-leading-200) var(--dude-font-ui);cursor:pointer;white-space:normal;overflow-wrap:anywhere}.seg-btn:last-child{border-inline-end:0}
+.seg-btn:hover,.choice-opt:hover,.btn:hover:not(:disabled),.nav-sec:hover,.nav-btn:hover{background:var(--dude-bg-hover)}
+.seg-btn[aria-pressed="true"],.seg-btn[aria-selected="true"]{background:var(--dude-accent-subtle);color:var(--dude-accent-fg);font-weight:600}
+.pcheck{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:2px 4px;cursor:pointer;max-width:100%;overflow-wrap:anywhere}
+.pcheck input,.choice-opt input{width:16px;height:16px;min-width:16px;margin:0;accent-color:var(--dude-accent-emphasis);cursor:pointer}
+.shell{display:grid;grid-template-columns:236px minmax(0,1fr) 288px;min-height:calc(100vh - 41px);background:var(--dude-bg-surface)}
+.pane-nav,.pane-insp{background:var(--dude-bg-nav)}.pane-nav{border-inline-end:1px solid var(--dude-border-default)}.pane-insp{border-inline-start:1px solid var(--dude-border-default)}.pane-main{background:var(--dude-bg-surface)}
+.scrim{display:none;position:fixed;inset:0;background:var(--dude-scrim);z-index:35}.scrim.open{display:block}.close-drawer,.open-drawer{display:none}
+.pane-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:var(--d-hdr-h);padding:0 12px}
+.brand-mark,.app-ic{color:var(--dude-accent-fg);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.brand-mark{width:24px;height:24px;border:1px solid var(--dude-border-control);border-radius:var(--dude-radius-sm);background:var(--dude-bg-surface)}.app-ic{width:28px;height:28px;border:1px solid var(--dude-border-default);border-radius:var(--dude-radius-md)}
+.nav-body{padding:10px 8px;flex:1 1 auto;gap:4px}.nav-sec{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:28px;padding:4px 8px;border:0;border-radius:var(--dude-radius-md);background:transparent;cursor:pointer}.nav-sec:hover{color:var(--dude-fg-default)}.nav-sec[aria-expanded="false"] .chev{transform:rotate(-90deg)}
+.nav-list{list-style:none;margin:0;padding:0;gap:2px}.nav-btn{display:flex;align-items:center;gap:8px;width:100%;min-height:var(--d-row-h);padding:var(--d-row-py) 8px;border:1px solid transparent;border-radius:var(--dude-radius-md);background:transparent;text-align:left;cursor:pointer;min-width:0}
+.nav-btn[aria-current="page"]{background:var(--dude-bg-selected);border-color:var(--dude-border-control);font-weight:600}
+.nav-foot{padding:10px 12px;border-top:1px solid var(--dude-border-default);gap:2px}.ws-hd{position:sticky;top:0;z-index:15;min-height:var(--d-hdr-h);padding:8px var(--d-pad);background:var(--dude-bg-surface)}
+.ws-title{margin:0;font:600 var(--dude-text-400)/var(--dude-leading-400) var(--dude-font-ui);overflow-wrap:anywhere}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--d-ctrl-h);min-width:28px;padding:5px 12px;font-weight:500;line-height:1.25;cursor:pointer;white-space:normal;overflow-wrap:anywhere;text-align:center}
+.btn:active:not(:disabled){background:var(--dude-bg-pressed)}.btn:disabled{background:var(--dude-bg-sunken);color:var(--dude-fg-muted);border-color:var(--dude-border-default);cursor:not-allowed}
+.btn-pri{background:var(--dude-accent-emphasis);border-color:var(--dude-accent-emphasis);color:var(--dude-fg-on-accent);font-weight:600}.btn-pri:hover:not(:disabled){background:var(--dude-accent-emphasis-hover);border-color:var(--dude-accent-emphasis-hover)}
+.btn-sm{min-height:28px;padding:4px 9px;font-size:var(--dude-text-200)}.btn-ic{min-width:32px;min-height:32px;padding:4px}.btn-err{color:var(--dude-danger-fg);border-color:var(--dude-danger-fg)}.btn-err:hover:not(:disabled){background:var(--dude-danger-subtle)}
+.badge{display:inline-flex;align-items:center;gap:5px;min-height:24px;padding:2px 8px;border-radius:var(--dude-radius-sm);border:1px solid var(--dude-border-control);font:600 var(--dude-text-200)/var(--dude-leading-200) var(--dude-font-ui);max-width:100%;overflow-wrap:anywhere}
+.b-info,.bn-info{background:var(--dude-info-subtle);border-color:var(--dude-info-fg)}.b-info,.bn-info .bn-ic{color:var(--dude-info-fg)}
+.b-ok,.fb-ok{background:var(--dude-success-subtle);border-color:var(--dude-success-fg)}.b-ok,.ds-add,.dl-add .d-mk{color:var(--dude-success-fg)}
+.b-warn,.bn-warn{background:var(--dude-attention-subtle);border-color:var(--dude-attention-fg)}.b-warn,.bn-warn .bn-ic{color:var(--dude-attention-fg)}
+.b-err,.bn-err,.fb-err,.alert-box{background:var(--dude-danger-subtle);border-color:var(--dude-danger-fg)}.b-err,.bn-err .bn-ic,.alert-box .icon,.ds-del,.dl-del .d-mk{color:var(--dude-danger-fg)}
+.ws-body{padding:var(--d-pad);width:100%;max-width:900px;margin:0 auto;gap:calc(var(--d-gap)*1.5)}
+.sec{gap:var(--d-gap)}.fld{gap:6px}.hr{border:0;border-top:1px solid var(--dude-border-default);margin:0}.sec-h{margin:0;font-size:var(--dude-text-300);font-weight:600}.lbl,.fs legend{font:600 var(--dude-text-200)/var(--dude-leading-200) var(--dude-font-ui)}
+.banner{padding:10px 12px;border-radius:var(--dude-radius-md);border:1px solid var(--dude-border-control);border-inline-start-width:3px;align-items:flex-start}.banner-b,.dz-copy{display:flex;align-items:flex-start;gap:8px;min-width:0;flex:1 1 190px}
+.dz{padding:14px;border:1px dashed var(--dude-border-control);border-radius:var(--dude-radius-md);gap:10px}.dz.dragover{border-style:solid;border-color:var(--dude-accent-emphasis);background:var(--dude-accent-subtle)}
+.sample-row{padding-top:8px;border-top:1px solid var(--dude-border-default)}.file-row{padding:8px 10px;background:var(--dude-bg-surface)}
+.alert-box{display:flex;align-items:flex-start;gap:6px;padding:8px 10px;border:1px solid var(--dude-danger-fg);border-inline-start-width:3px;border-radius:var(--dude-radius-md);overflow-wrap:anywhere}.alert-box .icon{margin-top:1px}
+.ta{width:100%;padding:8px 10px;resize:vertical}.ta-mono,.diff-u,.diff-s{font:400 var(--dude-text-200)/1.5 var(--dude-font-mono)}.fs{border:0;margin:0;padding:0;min-width:0}.fs legend{padding:0 0 6px}
+.choice-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.choice-opt{display:flex;align-items:flex-start;gap:8px;min-height:44px;padding:8px 10px;cursor:pointer}.choice-opt:has(input:checked){background:var(--dude-accent-subtle);border-color:var(--dude-accent-emphasis)}.choice-opt input{margin-top:2px}
+.md{padding:10px 12px;overflow-wrap:anywhere}.md p,.md ul{margin:0 0 6px}.md p:last-child,.md ul:last-child{margin-bottom:0}.md ul{padding-inline-start:18px}.md li{margin-bottom:3px}.md code{font:400 var(--dude-text-200)/1 var(--dude-font-mono);padding:1px 4px;border-radius:var(--dude-radius-sm);background:var(--dude-bg-surface);border:1px solid var(--dude-border-default)}
+.diff{overflow:hidden}.diff-hd{padding:7px 10px}.ds-add,.ds-del{font-weight:600}.diff-s{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.diff-col:first-child{border-inline-end:1px solid var(--dude-border-default)}.diff-col-hd{padding:4px 8px;font-weight:600;color:var(--dude-fg-muted)}
+.dl{display:grid;grid-template-columns:32px 22px minmax(0,1fr);align-items:start;border-bottom:1px solid var(--dude-border-muted);min-width:0}.dl:last-child{border-bottom:0}
+.dl-add{background:var(--dude-success-subtle);border-inline-start:3px solid var(--dude-success-fg)}.dl-del{background:var(--dude-danger-subtle);border-inline-start:3px solid var(--dude-danger-fg)}.dl-eq{background:var(--dude-bg-surface);border-inline-start:3px solid transparent}
+.d-ln{padding:3px 6px 3px 4px;text-align:right;color:var(--dude-fg-muted);user-select:none}.d-mk{padding:3px 4px;text-align:center;font-weight:700;user-select:none}.dl-eq .d-mk{color:var(--dude-fg-muted)}
+.d-code{padding:3px 8px 3px 2px;color:var(--dude-fg-default);white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+.empty-box{padding:12px 14px;color:var(--dude-fg-muted)}.insp-note{margin:12px 14px;padding:10px;background:var(--dude-bg-surface);color:var(--dude-fg-muted)}.fb{padding:6px 10px;overflow-wrap:anywhere}
+.search{flex:1 1 200px;max-width:340px;min-height:var(--d-ctrl-h);padding:4px 10px}.lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:var(--d-gap)}.tile{padding:14px;gap:10px}
+.insp-sec{padding:12px 14px;gap:8px}.insp-h{margin:0}.meta{margin:0;gap:8px}.meta dt{font-size:var(--dude-text-200);color:var(--dude-fg-muted)}.meta dd{margin:1px 0 0;font:500 var(--dude-text-200)/var(--dude-leading-200) var(--dude-font-ui);overflow-wrap:anywhere}
+dialog.dlg{width:min(420px,calc(100vw - 24px));max-width:calc(100vw - 24px);padding:0;border:1px solid var(--dude-border-control);border-radius:var(--dude-radius-lg);background:var(--dude-bg-raised);color:var(--dude-fg-default)}
+dialog.dlg::backdrop{background:var(--dude-scrim)}.dlg-b{padding:16px;gap:10px}.dlg-f{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;padding:12px 16px;border-top:1px solid var(--dude-border-default)}
+
+@media(max-width:1079px){
+  .shell{grid-template-columns:minmax(0,1fr)}.open-drawer,.close-drawer{display:inline-flex}
+  .pane-nav,.pane-insp{position:fixed;top:0;bottom:0;width:min(288px,calc(100vw - 16px));max-width:calc(100vw - 16px);z-index:40;overflow-y:auto;display:none}
+  .pane-nav{inset-inline-start:0}.pane-insp{inset-inline-end:0}.pane-nav.open,.pane-insp.open{display:flex}
+}
+@media(max-width:767px){.choice-grid,.diff-s{grid-template-columns:minmax(0,1fr)}.diff-col:first-child{border-inline-end:0;border-bottom:1px solid var(--dude-border-default)}}
+@media(max-width:480px),(max-height:520px){.ws-hd{position:static}}
+@media(max-width:380px){.ws-body,.ws-hd{padding-inline:10px}.pbar{padding:6px 8px;gap:6px 8px}.dl{grid-template-columns:24px 18px minmax(0,1fr)}}
+@media(max-width:240px){.ws-body,.ws-hd{padding-inline:6px}.pfield,.pselect,.seg,.btn,.search{width:100%}.seg-btn{flex:1 1 auto;padding:3px 4px}.dz,.md,.tile{padding:8px}.dl{grid-template-columns:18px minmax(0,1fr)}.d-ln{display:none}}
+@media(forced-colors:active){
+  .pbar,.ws-hd,.pane-nav,.pane-insp,.box{border-color:CanvasText}
+  .ctl,.btn,.ta,.search,.pselect,.seg,.choice-opt,.diff,.tile,.badge,.banner,.alert-box,dialog.dlg{border:1px solid CanvasText}
+  .dz{border:1px dashed CanvasText}.dz.dragover{border:2px solid Highlight}
+  .btn-pri,.seg-btn[aria-pressed="true"],.seg-btn[aria-selected="true"],.nav-btn[aria-current="page"],.choice-opt:has(input:checked){border:2px solid Highlight}
+  .dl-add{border-inline-start:4px solid Highlight;border-bottom:1px solid CanvasText}.dl-del{border-inline-start:4px dashed CanvasText;border-bottom:1px solid CanvasText}
+  :focus-visible{outline:2px solid Highlight;outline-offset:2px}
+}
+</style>
+</head>
+<body>
+
+<svg hidden aria-hidden="true">
+  <symbol id="i-brand" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="M5.5 6h5M5.5 10h3.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 16 16"><path d="M4.5 6L8 9.5 11.5 6"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 16 16"><path d="M11.5 2.5l2 2L6 12H4v-2l7.5-7.5zM3 14h10"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 16 16"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></symbol>
+  <symbol id="i-back" viewBox="0 0 16 16"><path d="M10 3.5L5.5 8 10 12.5"/></symbol>
+  <symbol id="i-panel" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M10 2.5v11"/></symbol>
+  <symbol id="i-up" viewBox="0 0 16 16"><path d="M8 10.5V3M5 5.5L8 2.5l3 3M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/></symbol>
+  <symbol id="i-go" viewBox="0 0 16 16"><path d="M3 8h9.5M9 4.5L12.5 8 9 11.5"/></symbol>
+  <symbol id="i-file" viewBox="0 0 16 16"><path d="M4 2h5.5L13 5.5V14H4V2zM9.5 2v3.5H13"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 3.2L14 13H2L8 3.2zM8 6.8v3M8 11.4h.01"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 16 16"><path d="M8 2.5a5.5 5.5 0 1 1-4.8 2.8M8 5v3l2 1.2"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM8 5v3.5M8 11h.01"/></symbol>
+  <symbol id="i-loop" viewBox="0 0 16 16"><path d="M12.5 6.5A4.5 4.5 0 0 0 4.3 4.8L2.5 6.5M2.5 3.5v3h3M3.5 9.5a4.5 4.5 0 0 0 8.2 1.7l1.8-1.7M13.5 12.5v-3h-3"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1"/><path d="M3.5 10.5h-1a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v1"/></symbol>
+  <symbol id="i-dl" viewBox="0 0 16 16"><path d="M8 2.5v7.5M5 7.5L8 10.5l3-3M2.5 11.5v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1.5"/></symbol>
+</svg>
+<template id="t-ic"><svg class="icon" aria-hidden="true"><use></use></svg></template>
+
+<div class="pbar sm" role="region" aria-label="Phase 1 preview controls">
+<span class="pbar-t">Phase 1 Preview</span>
+<div class="pfield"><label class="muted" for="preview-state">State</label><select id="preview-state" class="pselect"><option value="idle">1. Idle (ready)</option><option value="running">2. Running (AG-UI)</option><option value="result" selected>3. Result + Diff (Pass 1)</option><option value="error">4. Error (RUN_ERROR)</option><option value="restored">5. Restored (tab/reload)</option><option value="stale">6. Stale (app_changed)</option></select></div>
+<div class="pfield"><label class="muted" for="preview-theme">Theme</label><select id="preview-theme" class="pselect"><option value="clearline-light" selected>Clearline Light</option><option value="clearline-dark">Clearline Dark</option><option value="dude-light">Dude Light</option><option value="dude-dark">Dude Dark</option><option value="strata-light">Strata Light</option><option value="strata-dark">Strata Dark</option><option value="host-dark">Host Dark</option><option value="host-light">Host Light</option></select></div>
+<div class="pfield"><span class="sr-only" id="density-lbl">Density</span><div class="seg" role="group" aria-labelledby="density-lbl"><button type="button" class="seg-btn" data-density="comfortable" aria-pressed="true">Comfortable</button><button type="button" class="seg-btn" data-density="compact" aria-pressed="false">Compact</button></div></div>
+<label class="pcheck"><input type="checkbox" id="sim-clipboard-fail"><span>Simulate clipboard unavailable</span></label>
+</div>
+
+<div class="scrim" id="scrim" aria-hidden="true"></div>
+<div class="shell">
+<nav class="pane-nav col" id="nav" aria-label="Canvas Apps navigation">
+<div class="pane-hd">
+<div class="row-g" style="font-weight:600"><span class="brand-mark" aria-hidden="true"><svg class="icon"><use href="#i-brand"/></svg></span><span class="wrap">Dude Canvas</span></div>
+<button type="button" class="btn btn-ic close-drawer" id="close-nav" aria-label="Close navigation"><svg class="icon"><use href="#i-x"/></svg></button>
+</div>
+<div class="nav-body col">
+<button type="button" class="nav-sec" id="apps-toggle" aria-expanded="true" aria-controls="apps-list"><span class="row-g"><svg class="icon chev" aria-hidden="true"><use href="#i-chev"/></svg><span>Apps</span></span><span id="nav-count">1</span></button>
+<ul class="nav-list col" id="apps-list">
+<li id="nav-item-prose"><button type="button" class="nav-btn" id="nav-prose" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-pen"/></svg><span class="col"><span class="wrap">Prose Polisher</span><span class="sm muted wrap">writing</span></span></button></li>
+<li><button type="button" class="nav-btn" id="nav-launcher"><svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg><span class="col"><span class="wrap">All apps</span><span class="sm muted wrap">Installed &amp; available</span></span></button></li>
+</ul>
+</div>
+<div class="nav-foot col sm muted"><span>AG-UI 1.0 · A2UI 1.0</span><span>Offline · session memory only</span></div>
+</nav>
+
+<main class="pane-main col" id="main">
+<div id="view-app">
+<header class="ws-hd row-sb">
+<div class="row-g">
+<button type="button" class="btn btn-ic open-drawer" id="open-nav" aria-label="Open navigation"><svg class="icon"><use href="#i-menu"/></svg></button>
+<button type="button" class="btn btn-sm" id="back-apps"><svg class="icon" aria-hidden="true"><use href="#i-back"/></svg><span>Apps</span></button>
+<span class="app-ic" aria-hidden="true"><svg class="icon"><use href="#i-pen"/></svg></span>
+<div class="col"><h1 class="ws-title">Prose Polisher</h1><span class="sm muted wrap">writing · Declarative A2UI</span></div>
+</div>
+<div class="row-g">
+<span class="badge mono" id="hd-pass">Pass 1</span>
+<span class="badge" id="hd-status">Finished</span>
+<button type="button" class="btn btn-ic open-drawer" id="open-insp" aria-label="Open app details"><svg class="icon"><use href="#i-panel"/></svg></button>
+</div>
+</header>
+
+<div class="ws-body col">
+<div id="banner-slot" aria-live="polite"></div>
+
+<section class="sec col" aria-labelledby="sec-draft-h">
+<div class="row-sb"><h2 class="sec-h" id="sec-draft-h">Source draft</h2><span class="sm muted wrap">Plain UTF-8 (.md, .markdown, .txt) · up to 256 KiB</span></div>
+<div class="dz col" id="dz">
+<input type="file" id="file-in" class="sr-only" accept=".md,.markdown,.txt,text/plain,text/markdown">
+<div class="row-sb">
+<div class="dz-copy"><svg class="icon" aria-hidden="true"><use href="#i-up"/></svg><div class="wrap"><strong>Drop a plain text or Markdown file</strong><span class="sm muted" style="display:block">Session memory only. Original workspace files stay untouched on disk.</span></div></div>
+<button type="button" class="btn btn-sm" id="choose-file">Choose file</button>
+</div>
+<div class="sample-row row-g sm"><span class="muted">Local samples:</span><button type="button" class="btn btn-sm" data-sample="release-notes">release-notes-draft.md</button><button type="button" class="btn btn-sm" data-sample="pr-summary">pr-summary.md</button><button type="button" class="btn btn-sm" id="test-docx">Test invalid .docx</button></div>
+</div>
+<div id="dz-alert" aria-live="assertive"></div>
+<div id="file-slot"></div>
+<div class="fld col">
+<div class="row-sb"><label class="lbl" for="src-text">Draft content</label><span class="sm muted mono" id="src-bytes">0 / 262,144 B</span></div>
+<textarea id="src-text" class="ta ta-mono" rows="5" placeholder="Drop a file, pick a sample above, or paste plain UTF-8 prose."></textarea>
+</div>
+</section>
+
+<section class="sec col" aria-labelledby="sec-opt-h">
+<h2 class="sr-only" id="sec-opt-h">Pass options</h2>
+<fieldset class="fs"><legend>Pass mode</legend>
+<div class="choice-grid">
+<label class="choice-opt"><input type="radio" name="pass-mode" value="full" checked><span class="col"><strong class="wrap">Full pass</strong><span class="sm muted wrap">Plain language and trope removal</span></span></label>
+<label class="choice-opt"><input type="radio" name="pass-mode" value="plain"><span class="col"><strong class="wrap">Plain language only</strong><span class="sm muted wrap">Shorter sentences, direct verbs</span></span></label>
+<label class="choice-opt"><input type="radio" name="pass-mode" value="tropes"><span class="col"><strong class="wrap">Remove AI tropes only</strong><span class="sm muted wrap">Cut hype and stock filler</span></span></label>
+</div>
+</fieldset>
+<div class="fld col">
+<div class="row-sb"><label class="lbl" for="focus-in">Focus note (optional)</label><span class="row-g sm muted mono"><span class="badge b-info hidden" id="focus-lock">Protected local edit</span><span id="focus-bytes">0 / 8,192 B</span></span></div>
+<textarea id="focus-in" class="ta" rows="2" placeholder="Optional guidance for Dude (e.g. keep version numbers intact)."></textarea>
+</div>
+<div class="row-sb">
+<button type="button" class="btn btn-pri" id="rewrite-btn"><svg class="icon" aria-hidden="true"><use href="#i-go"/></svg><span id="rewrite-lbl">Rewrite with Dude</span></button>
+<span class="sm muted wrap">Routes through writing skills via AG-UI · no chat copy-paste</span>
+</div>
+</section>
+
+<hr class="hr">
+
+<section class="sec col" aria-labelledby="sec-out-h">
+<div class="row-sb"><h2 class="sec-h" id="sec-out-h">Returned output</h2><span class="sm muted wrap" id="out-meta">Pass 1 · Full pass · AG-UI snapshot</span></div>
+<div class="empty-box box hidden" id="out-empty">Run <strong>Rewrite with Dude</strong> to populate change notes, a Before/After diff, editable revised prose, and export actions in place.</div>
+<div class="sec col" id="out-pop">
+<div class="fld col"><div class="row-sb"><span class="lbl">What changed</span><span class="sm muted">MarkdownPreview · links disabled</span></div><div class="md box" id="md-out"></div></div>
+<div class="diff">
+<div class="diff-hd row-sb"><div class="row-g sm mono" id="diff-stats"></div><div class="seg" role="group" aria-label="Diff view layout"><button type="button" class="seg-btn" id="dm-unified" aria-pressed="true">Unified</button><button type="button" class="seg-btn" id="dm-split" aria-pressed="false">Split</button></div></div>
+<div id="diff-body"></div>
+</div>
+<div class="fld col">
+<div class="row-sb"><label class="lbl" for="rev-text">Revised draft</label><span class="row-g sm muted mono"><span class="badge b-info hidden" id="rev-lock">User-edited · /draft/revised</span><span id="rev-bytes">0 B</span></span></div>
+<textarea id="rev-text" class="ta ta-mono" rows="5"></textarea>
+</div>
+<div class="row-sb">
+<button type="button" class="btn" id="use-revised"><svg class="icon" aria-hidden="true"><use href="#i-loop"/></svg><span>Use revised as draft</span></button>
+<div class="row-g">
+<button type="button" class="btn" id="copy-btn"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span>Copy revised text</span></button>
+<button type="button" class="btn" id="dl-btn"><svg class="icon" aria-hidden="true"><use href="#i-dl"/></svg><span id="dl-lbl">Download release-notes-draft-polished.md</span></button>
+</div>
+</div>
+<div id="fb-slot" role="status" aria-live="polite"></div>
+</div>
+</section>
+</div>
+</div>
+
+<div id="view-launcher" class="hidden">
+<header class="ws-hd row-sb"><div class="row-g"><button type="button" class="btn btn-ic open-drawer" id="open-nav-l" aria-label="Open navigation"><svg class="icon"><use href="#i-menu"/></svg></button><div class="col"><h1 class="ws-title">Apps</h1><span class="sm muted">Declarative and iframe pack mini-apps</span></div></div></header>
+<div class="ws-body col">
+<div id="l-notice" role="status" aria-live="polite"></div>
+<div class="row-sb">
+<div class="seg" role="tablist" aria-label="App list filter"><button type="button" class="seg-btn" role="tab" id="tab-inst" aria-selected="true">Installed (1)</button><button type="button" class="seg-btn" role="tab" id="tab-avail" aria-selected="false">Available (0)</button></div>
+<label class="sr-only" for="l-search">Search apps or topics</label><input type="search" id="l-search" class="search" placeholder="Search apps or topics…">
+</div>
+<div class="lgrid" id="l-grid"></div>
+</div>
+</div>
+</main>
+
+<aside class="pane-insp col" id="insp" aria-label="App details">
+<div class="pane-hd"><h2 class="sec-h">App details</h2><button type="button" class="btn btn-ic close-drawer" id="close-insp" aria-label="Close app details"><svg class="icon"><use href="#i-x"/></svg></button></div>
+<div class="insp-sec col"><h3 class="insp-h">Declaration</h3><dl class="meta col"><div><dt>Kind</dt><dd>Declarative (A2UI 1.0)</dd></div><div><dt>Catalogs</dt><dd class="mono">Basic · dude:mini-app</dd></div><div><dt>Topics</dt><dd>writing, prose, style, editing</dd></div><div><dt>Routes</dt><dd class="mono">dude-pack-writing-style, dude-pack-writing-avoid-ai-tropes</dd></div></dl></div>
+<div class="insp-sec col"><h3 class="insp-h">AG-UI Run</h3><dl class="meta col"><div><dt>Status</dt><dd><span class="badge" id="insp-status">Finished</span></dd></div><div><dt>Surface</dt><dd class="mono">writing:prose-polisher</dd></div><div><dt>Turn count</dt><dd class="mono" id="insp-turns">1</dd></div><div><dt>Protected edits</dt><dd class="mono" id="insp-locks">None</dd></div></dl></div>
+<div class="insp-sec col"><h3 class="insp-h">Manage</h3><div class="fld col"><button type="button" class="btn" id="insp-all">All apps</button><button type="button" class="btn btn-err" id="insp-rm">Remove app</button></div></div>
+<p class="insp-note box sm">Original files stay untouched on disk. Draft edits and run snapshots live in session memory only.</p>
+</aside>
+</div>
+
+<dialog class="dlg" id="rm-dlg" aria-labelledby="rm-dlg-h">
+<div class="dlg-b col"><h2 class="ws-title" id="rm-dlg-h">Remove Prose Polisher?</h2><p class="muted wrap" style="margin:0">Removes Prose Polisher from Canvas Apps and clears session state. The <code>writing</code> pack skills stay installed, and you can re-add the app from Available.</p></div>
+<div class="dlg-f"><button type="button" class="btn" id="rm-cancel">Cancel</button><button type="button" class="btn btn-err" id="rm-ok">Remove app</button></div>
+</dialog>
+
+<script>
+(function () {
+  'use strict';
+
+  const MAX_FILE = 262144, MAX_FOCUS = 8192, enc = new TextEncoder();
+  const $ = (id) => document.getElementById(id);
+  const on = (id, ev, fn) => $(id).addEventListener(ev, fn);
+  const el = (tag, cls, text, kids) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    if (kids) n.append(...kids);
+    return n;
+  };
+  const icon = (id) => { const s = $('t-ic').content.firstElementChild.cloneNode(true); s.firstElementChild.setAttribute('href', '#' + id); return s; };
+  const bytes = (s) => enc.encode(s || '').length;
+  const fmtB = (n) => n.toLocaleString('en-US') + ' B';
+  const show = (id, v) => $(id).classList.toggle('hidden', !v);
+  const syncField = (id, val, dis) => { const f = $(id); if (document.activeElement !== f) f.value = val; f.disabled = dis; };
+
+  const TK = 'color-scheme|radius-sm|radius-md|radius-lg|bg-canvas|bg-nav|bg-surface|bg-raised|bg-sunken|bg-hover|bg-pressed|bg-selected|fg-default|fg-muted|fg-on-accent|border-default|border-muted|border-control|accent-fg|accent-emphasis|accent-emphasis-hover|accent-subtle|focus-ring|success-fg|success-subtle|attention-fg|attention-subtle|danger-fg|danger-subtle|info-fg|info-subtle|scrim'.split('|');
+  const THEMES = {
+    'clearline-light':'light|2px|4px|8px|#f3f2f1|#f3f2f1|#ffffff|#ffffff|#f3f2f1|rgba(32,31,30,.06)|rgba(32,31,30,.11)|#edebe9|#201f1e|#605e5c|#ffffff|#e1dfdd|#edebe9|#767676|#0065b3|#0067b8|#045ea6|#deecf9|#005a9e|#107810|#dff6dd|#7a5800|#fff4ce|#a4262c|#fde7e9|#0067b8|#deecf9|rgba(32,31,30,.4)',
+    'clearline-dark':'dark|2px|4px|8px|#1b1a19|#1b1a19|#2b2a29|#323130|#1b1a19|rgba(255,255,255,.07)|rgba(255,255,255,.13)|#3b3a39|#ffffff|#c8c6c4|#000000|#737373|#484644|#a19f9d|#7fbbe9|#297fc3|#438eca|#20384d|#75b6e7|#92c426|#054b16|#ffb900|#45391a|#f79d83|#4a2724|#7fbbe9|#20384d|rgba(0,0,0,.55)',
+    'dude-light':'light|6px|6px|8px|#e7edeb|#eef3f1|#f9fbfa|#ffffff|#ebf0ee|rgba(14,64,58,.06)|rgba(14,64,58,.11)|#daede9|#13211e|#44544f|#ffffff|#d3ddda|#e1e8e5|#71847f|#0a6660|#0e7a72|#0f6f68|#d2ebe6|#0a5c56|#1d6f33|#dcf0e1|#984307|#fbe9d6|#b3261e|#fbe3df|#1e5ead|#dfe9f8|rgba(10,22,20,.28)',
+    'dude-dark':'dark|6px|6px|8px|#161d1c|#222b2a|#1c2423|#27302f|#182020|rgba(190,255,240,.06)|rgba(190,255,240,.11)|#213d39|#e2edea|#a0b2ad|#0b1f1c|#34433f|#2b3633|#7b918b|#7fc6bc|#5ba89e|#6bb0a7|#1f3a36|#9dd5cc|#71cf86|#12301b|#eea56c|#3a2a1c|#f09189|#3d2321|#8db5e8|#1c2b3d|rgba(6,12,11,.5)',
+    'strata-light':'light|2px|4px|4px|#ffffff|#f4f6f8|#ffffff|#ffffff|#edeff3|#f4f6f8|#e7e9eb|#e7eeff|#14161a|#565c66|#ffffff|#828994|#e3e6ea|#7e8590|#1348e8|#1348e8|#1342cf|#e7eeff|#7a2fe0|#00603a|#dff6ea|#6b4a00|#fff3d6|#a32410|#ffe8e3|#005c63|#def4f7|rgba(20,22,26,.45)',
+    'strata-dark':'dark|2px|4px|4px|#101215|#1e2228|#181b20|#181b20|#141719|#1e2228|#2a2e34|#141f3d|#edeff3|#a2a9b4|#101215|#828994|#2a2f36|#828994|#6a9bff|#6a9bff|#7aa5fe|#141f3d|#b98cff|#7de0b0|#0c2e20|#ffd97a|#33260a|#ffae99|#361510|#7fdde6|#0a2a2e|rgba(0,0,0,.6)',
+    'host-dark':'dark|2px|4px|8px|#0d1117|#0d1117|#0d1117|#161b22|#161b22|rgba(230,237,243,.06)|rgba(230,237,243,.11)|#262c36|#e6edf3|#a5acb4|#0d1117|#30363d|#21262d|#8d96a0|#58a6ff|#58a6ff|#6db2ff|#15253b|#58a6ff|#92c426|#054b16|#ffb900|#45391a|#f79d83|#4a2724|#7fbbe9|#20384d|rgba(0,0,0,.55)',
+    'host-light':'light|2px|4px|8px|#f6f8fa|#f6f8fa|#ffffff|#ffffff|#f6f8fa|rgba(31,35,40,.06)|rgba(31,35,40,.11)|#eaeff4|#1f2328|#59636e|#ffffff|#d0d7de|#e6ecf0|#6e7781|#0964cf|#0969da|#0c61c5|#ddf4ff|#0969da|#107810|#dff6dd|#7a5800|#fff4ce|#a4262c|#fde7e9|#0067b8|#deecf9|rgba(31,35,40,.4)'
+  };
+
+  function applyTheme(id) {
+    const vals = (THEMES[id] || THEMES['clearline-light']).split('|'), root = document.documentElement;
+    if (root.getAttribute('data-theme') !== id) root.setAttribute('data-theme', id);
+    vals.forEach((v, i) => root.style.setProperty(i ? '--dude-' + TK[i] : TK[0], v));
+    if ($('preview-theme').value !== id) $('preview-theme').value = id;
+  }
+  new MutationObserver(() => applyTheme(document.documentElement.getAttribute('data-theme') || 'clearline-light')).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+  const SAMPLES = {
+    'release-notes': {
+      name: 'release-notes-draft.md', mimeType: 'text/markdown',
+      content: '# Release Notes - Workspace Sync\n\nWe are excited to unveil a game-changing, seamless upgrade to Workspace Sync that empowers teams to effortlessly leverage faster indexing.\n\nIn order to ensure your workflow remains robust, the engine now utilizes incremental file hashing instead of re-scanning the entire tree.\n\nFurthermore, it is important to note that legacy `.sync-cache` v1 files will be deprecated in version 4.2 prior to upgrading.',
+      full: ['# Release Notes - Workspace Sync\n\nWorkspace Sync now indexes repository changes in the background with less CPU and disk work.\n\nThe sync engine hashes only changed files instead of rescanning the full tree.\n\nLegacy `.sync-cache` v1 files will be removed in version 4.2. Migrate before upgrading.', '- Cut filler (`game-changing`, `seamless`, `effortlessly leverage`).\n- Replaced wordy lead-ins (`In order to ensure`, `Furthermore, it is important to note`) with direct statements.\n- Kept `.sync-cache` v1 and version `4.2` guidance specific.']
+    },
+    'pr-summary': {
+      name: 'pr-summary.md', mimeType: 'text/markdown',
+      content: '## Pull Request Summary\n\nThis PR seamlessly introduces a comprehensive overhaul to the session timeout handler in order to address connection drops.\n\nIt is worth noting that we leveraged exponential backoff with jitter to ensure resilient reconnects under load.',
+      full: ['## Pull Request Summary\n\nRewrites the session timeout handler to stop intermittent connection drops.\n\nReconnects now use exponential backoff with jitter so retries stay bounded under load.', '- Cut filler (`seamlessly introduces`, `It is worth noting`).\n- Replaced passive phrasing with direct subjects.']
+    }
+  };
+
+  const rn = SAMPLES['release-notes'];
+  const S = {
+    view: 'app', installed: true, tab: 'installed', query: '', preset: 'result', pass: 1, turns: 1, diffMode: 'unified', mode: 'full',
+    file: { name: rn.name, mimeType: rn.mimeType }, src: rn.content, focus: '', rev: rn.full[0], notes: rn.full[1],
+    hasResult: true, meta: 'Full pass · AG-UI snapshot', busy: false, stale: false, err: '', restored: false, info: '', dzErr: '', fb: null, locks: new Set(), timer: null
+  };
+
+  const deriveName = (name) => {
+    const c = (name || 'draft.md').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '').replace(/^\.+/, '') || 'draft.md', d = c.lastIndexOf('.');
+    return ((d > 0 ? c.slice(0, d) : c) + '-polished' + (d > 0 ? c.slice(d) : '.txt')).slice(0, 128);
+  };
+
+  function diffLines(bStr, aStr) {
+    const a = bStr ? bStr.split('\n') : [], b = aStr ? aStr.split('\n') : [], n = a.length, m = b.length, ops = [];
+    if (n * m <= 250000) {
+      const dp = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+      for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+      for (let i = 0, j = 0; i < n || j < m;) {
+        if (i < n && j < m && a[i] === b[j]) ops.push({ t: 'eq', s: a[i], lb: ++i, la: ++j });
+        else if (i < n && (j === m || dp[i + 1][j] >= dp[i][j + 1])) ops.push({ t: 'del', s: a[i], lb: ++i });
+        else ops.push({ t: 'add', s: b[j], la: ++j });
+      }
+      return ops;
+    }
+    for (let k = 0; k < Math.max(n, m); k++) {
+      if (k < n && k < m && a[k] === b[k]) ops.push({ t: 'eq', s: a[k], lb: k + 1, la: k + 1 });
+      else { if (k < n) ops.push({ t: 'del', s: a[k], lb: k + 1 }); if (k < m) ops.push({ t: 'add', s: b[k], la: k + 1 }); }
+    }
+    return ops;
+  }
+
+  function simRewrite(src, mode, focus, pass) {
+    if (mode === 'full') for (const s of Object.values(SAMPLES)) if (src.trim() === s.content.trim()) return { text: s.full[0], notes: s.full[1] + (focus.trim() ? '\n- Focus: `' + focus.trim().slice(0, 72) + '`.' : '') };
+    const rules = mode === 'plain'
+      ? [[/\bin order to (address|ensure)\b/gi,'to $1'],[/\butilizes\b/gi,'uses'],[/\bprior to\b/gi,'before'],[/\bre-scanning the entire\b/gi,'rescanning the whole'],[/\bwith less CPU and disk work\b/gi,'using less CPU and disk I/O']]
+      : [[/\bWe are excited to unveil a game-changing, seamless\b/gi,'This release ships an'],[/\bempowers teams to effortlessly leverage\b/gi,'gives teams'],[/\bseamlessly introduces a comprehensive overhaul to\b/gi,'rewrites'],[/\bIt is worth noting that we leveraged\b/gi,'We used'],[/\bFurthermore, it is important to note that\s*/gi,''],[/\bremains robust\b/gi,'stays reliable'],[/\bhashes only changed files\b/gi,'hashes only modified files']];
+    let out = src, edits = 0;
+    for (const [rx, rep] of rules) { const nx = out.replace(rx, rep); if (nx !== out) { edits++; out = nx; } }
+    out = out.replace(/[ \t]{2,}/g, ' ').replace(/^ +/gm, '');
+    if (out.trim() === src.trim()) {
+      const ls = src.split('\n'), ix = ls.findIndex((l) => l.trim() && !l.trim().startsWith('#'));
+      if (ix >= 0) { ls[ix] = ls[ix].replace(/\.$/, '') + ' (tightened in Pass ' + pass + ').'; out = ls.join('\n'); edits++; }
+    }
+    const ml = mode === 'plain' ? 'Plain language' : mode === 'tropes' ? 'AI trope removal' : 'Full pass';
+    const bs = ['- Simulated **Pass ' + pass + '** (' + ml + ') in Phase 1 preview.', '- Applied ' + Math.max(edits, 1) + ' edit(s) and updated diff.'];
+    if (focus.trim()) bs.push('- Focus: `' + focus.trim().slice(0, 72) + '`.');
+    return { text: out, notes: bs.join('\n') };
+  }
+
+  function renderMd(box, text) {
+    const frag = document.createDocumentFragment(); let ul = null;
+    const inline = (p, line) => {
+      const rx = /(\*\*[^*]+\*\*|`[^`]+`)/g; let last = 0, m;
+      while ((m = rx.exec(line)) !== null) {
+        if (m.index > last) p.append(document.createTextNode(line.slice(last, m.index)));
+        const t = m[0]; p.append(el(t[0] === '*' ? 'strong' : 'code', '', t[0] === '*' ? t.slice(2, -2) : t.slice(1, -1))); last = m.index + t.length;
+      }
+      if (last < line.length) p.append(document.createTextNode(line.slice(last)));
+    };
+    for (const raw of (text || '').split('\n')) {
+      const line = raw.trim(); if (!line) continue;
+      if (line.startsWith('- ')) { if (!ul) { ul = el('ul'); frag.append(ul); } const li = el('li'); inline(li, line.slice(2)); ul.append(li); }
+      else { ul = null; const p = el('p'); inline(p, line); frag.append(p); }
+    }
+    if (!frag.childNodes.length) frag.append(el('p', '', 'No change notes returned.'));
+    box.replaceChildren(frag);
+  }
+
+  function diffRow(op, side) {
+    const num = side === 'b' ? op.lb : side === 'a' ? op.la : (op.la ?? op.lb);
+    const mk = el('span', 'd-mk', op.t === 'add' ? '+' : op.t === 'del' ? '-' : '='); mk.setAttribute('aria-hidden', 'true');
+    const sr = el('span', 'sr-only', op.t === 'add' ? 'Added: ' : op.t === 'del' ? 'Removed: ' : 'Unchanged: ');
+    return el('div', 'dl dl-' + op.t, null, [el('span', 'd-ln', num != null ? String(num) : ''), mk, el('span', 'd-code', null, [sr, document.createTextNode(op.s || ' ')])]);
+  }
+
+  function renderDiff() {
+    const ops = diffLines(S.src, S.rev);
+    $('diff-stats').replaceChildren(el('span', 'ds-add', '+' + ops.filter((o) => o.t === 'add').length + ' added'), el('span', 'ds-del', '-' + ops.filter((o) => o.t === 'del').length + ' removed'), el('span', 'muted', '=' + ops.filter((o) => o.t === 'eq').length + ' unchanged'));
+    if (!ops.length) return $('diff-body').replaceChildren(el('div', 'sm muted', 'No diff lines.'));
+    if (S.diffMode === 'unified') return $('diff-body').replaceChildren(el('div', 'diff-u col', null, ops.map((o) => diffRow(o, 'u'))));
+    const col = (hd, keep, side) => el('div', 'diff-col col', null, [el('div', 'diff-col-hd', hd), ...ops.filter((o) => o.t === keep || o.t === 'eq').map((o) => diffRow(o, side))]);
+    $('diff-body').replaceChildren(el('div', 'diff-s', null, [col('Before', 'del', 'b'), col('After', 'add', 'a')]));
+  }
+
+  function banner(tone, role, icId, title, sub, btnTxt, fn) {
+    const ic = icon(icId); ic.classList.add('bn-ic');
+    const txt = el('div', 'wrap', null, [el('strong', '', title)]);
+    if (sub) { const sp = el('span', 'sm', sub); sp.style.display = 'block'; txt.append(sp); }
+    const kids = [el('div', 'banner-b', null, [ic, txt])];
+    if (btnTxt && fn) { const b = el('button', 'btn btn-sm', btnTxt); b.type = 'button'; b.onclick = fn; kids.push(b); }
+    const n = el('div', 'banner row-sb bn-' + tone, null, kids); n.setAttribute('role', role); return n;
+  }
+
+  const $$ = (s) => document.querySelectorAll(s);
+  const setA = (id, k, v) => v == null ? $(id).removeAttribute(k) : $(id).setAttribute(k, String(v));
+  const rejectFile = (name, why) => { S.dzErr = 'Rejected ' + name + ': ' + why; render(); };
+
+  function renderBadges() {
+    $('hd-pass').textContent = 'Pass ' + S.pass;
+    const [lbl, cls] = S.stale ? ['Stale', 'badge b-warn'] : S.busy ? ['Running', 'badge b-info'] : S.err ? ['Error', 'badge b-err'] : S.restored ? ['Restored', 'badge b-info'] : S.hasResult ? ['Finished', 'badge b-ok'] : ['Ready', 'badge'];
+    ['hd-status', 'insp-status'].forEach((id) => { $(id).className = cls; $(id).textContent = lbl; });
+    $('insp-turns').textContent = String(S.turns);
+    $('insp-locks').textContent = S.locks.size ? Array.from(S.locks).join(', ') : 'None';
+  }
+
+  function renderLauncher() {
+    $('tab-inst').textContent = 'Installed (' + (S.installed ? 1 : 0) + ')'; $('tab-avail').textContent = 'Available (' + (S.installed ? 0 : 1) + ')';
+    setA('tab-inst', 'aria-selected', S.tab === 'installed'); setA('tab-avail', 'aria-selected', S.tab === 'available');
+    const q = S.query.trim().toLowerCase(), hit = ((S.tab === 'installed' && S.installed) || (S.tab === 'available' && !S.installed)) && (!q || 'prose polisher writing prose style editing declarative a2ui'.includes(q));
+    if (!hit) return $('l-grid').replaceChildren(el('div', 'empty-box box', q ? 'No apps match "' + S.query.trim() + '".' : S.tab === 'available' ? 'All installed pack apps are added.' : 'No apps installed. Switch to Available to add Prose Polisher.'));
+    const btn = el('button', 'btn btn-pri', S.installed ? 'Open Prose Polisher' : 'Add app'); btn.type = 'button';
+    btn.onclick = () => { if (!S.installed) { S.installed = true; S.tab = 'installed'; $('l-notice').replaceChildren(); applyPreset('idle'); } S.view = 'app'; render(); };
+    $('l-grid').replaceChildren(el('article', 'tile col', null, [
+      el('div', 'row-g', null, [el('span', 'app-ic', null, [icon('i-pen')]), el('div', 'col', null, [el('h2', 'sec-h wrap', 'Prose Polisher'), el('span', 'sm muted wrap', 'writing · Declarative A2UI')])]),
+      el('p', 'sm muted wrap', 'Revise plain UTF-8 drafts in place with diffs, change notes, and multi-pass rewrites.'),
+      el('p', 'sm muted mono wrap', 'Topics: writing, prose, style, editing'), btn
+    ]));
+  }
+
+  function render() {
+    const inApp = S.view === 'app' && S.installed;
+    show('nav-item-prose', S.installed); $('nav-count').textContent = S.installed ? '1' : '0';
+    show('view-app', inApp); show('view-launcher', !inApp);
+    setA('nav-prose', 'aria-current', inApp ? 'page' : null); setA('nav-launcher', 'aria-current', !inApp ? 'page' : null);
+    renderLauncher(); renderBadges();
+
+    const bs = $('banner-slot'); bs.replaceChildren();
+    if (S.stale) bs.append(banner('warn', 'status', 'i-warn', 'Pack refreshed on disk (app_changed).', 'Session state cleared to avoid mismatched runs.', 'Reload app', () => { applyPreset('idle'); S.info = 'Reloaded Prose Polisher to the latest revision.'; render(); }));
+    else if (S.busy) bs.append(banner('info', 'status', 'i-clock', 'Running via AG-UI · Waiting for Dude…', 'RUN_STARTED active. Submit stays disabled while busy; tab switches preserve the run.'));
+    else if (S.err) bs.append(banner('err', 'alert', 'i-alert', 'Run error (session_idle_without_result)', S.err, 'Try again', runPass));
+    else if (S.restored) bs.append(banner('info', 'status', 'i-loop', 'Session snapshot restored from server memory.', 'Your unsent local edit on Focus note stayed protected (userEditedPaths).'));
+    else if (S.info) bs.append(banner('info', 'status', 'i-loop', S.info));
+
+    const da = $('dz-alert'); da.replaceChildren();
+    if (S.dzErr) { const box = el('div', 'alert-box sm', null, [icon('i-alert'), el('span', '', S.dzErr)]); box.setAttribute('role', 'alert'); da.append(box); }
+
+    const fs = $('file-slot'); fs.replaceChildren();
+    if (S.file) {
+      const rm = el('button', 'btn btn-sm', 'Remove'); rm.type = 'button'; rm.disabled = S.busy;
+      rm.onclick = () => { S.file = null; S.src = ''; S.dzErr = ''; render(); };
+      fs.append(el('div', 'file-row box row-sb', null, [el('div', 'row-g', null, [icon('i-file'), el('span', 'sm mono wrap', S.file.name), el('span', 'sm muted wrap', S.file.mimeType + ' · ' + fmtB(bytes(S.src)) + ' · ' + (S.src ? S.src.split('\n').length : 0) + ' lines')]), rm]));
+    }
+
+    syncField('src-text', S.src, S.busy); $('src-bytes').textContent = fmtB(bytes(S.src)) + ' / 262,144 B';
+    syncField('focus-in', S.focus, S.busy); $('focus-bytes').textContent = fmtB(bytes(S.focus)) + ' / 8,192 B';
+    show('focus-lock', S.locks.has('/draft/focusNote'));
+    $$('input[name="pass-mode"]').forEach((r) => { r.checked = r.value === S.mode; r.disabled = S.busy; });
+    $('rewrite-btn').disabled = S.busy || S.stale; $('rewrite-lbl').textContent = S.busy ? 'Rewriting via AG-UI…' : 'Rewrite with Dude';
+
+    show('out-empty', !S.hasResult); show('out-pop', S.hasResult);
+    if (S.hasResult) {
+      $('out-meta').textContent = 'Pass ' + S.pass + ' · ' + S.meta;
+      renderMd($('md-out'), S.notes); renderDiff();
+      syncField('rev-text', S.rev, S.busy); $('rev-bytes').textContent = fmtB(bytes(S.rev)); show('rev-lock', S.locks.has('/draft/revised'));
+      $('dl-lbl').textContent = 'Download ' + deriveName(S.file?.name);
+      $('use-revised').disabled = S.busy || S.stale; $('copy-btn').disabled = S.busy; $('dl-btn').disabled = S.busy;
+    } else $('out-meta').textContent = S.busy ? 'Waiting for ACTIVITY_SNAPSHOT…' : 'Waiting for first AG-UI pass';
+
+    setA('dm-unified', 'aria-pressed', S.diffMode === 'unified'); setA('dm-split', 'aria-pressed', S.diffMode === 'split');
+    const fb = $('fb-slot'); fb.replaceChildren();
+    if (S.fb) fb.append(el('div', 'fb box sm ' + (S.fb.ok ? 'fb-ok' : 'fb-err'), S.fb.text));
+    $('preview-state').value = S.preset;
+  }
+
+  function applyPreset(p) {
+    if (S.timer) { clearTimeout(S.timer); S.timer = null; }
+    Object.assign(S, { preset: p, installed: true, view: 'app', dzErr: '', fb: null, busy: false, stale: false, err: '', restored: false, info: '', locks: new Set(), pass: 1, mode: 'full', turns: 1, file: { name: rn.name, mimeType: rn.mimeType }, src: rn.content, focus: '', rev: '', notes: '', hasResult: false });
+    if (p === 'idle') Object.assign(S, { turns: 0, file: null, src: '' });
+    else if (p === 'running') Object.assign(S, { focus: 'Keep `.sync-cache` v1 and version 4.2 exact.', busy: true });
+    else if (p === 'result') Object.assign(S, { rev: rn.full[0], notes: rn.full[1], meta: 'Full pass · AG-UI snapshot', hasResult: true });
+    else if (p === 'error') Object.assign(S, { focus: 'Preserve version numbers.', err: 'Dude finished the turn without returning an app update. Your draft is preserved.' });
+    else if (p === 'restored') Object.assign(S, { focus: 'Keep version 4.2 deprecation notice verbatim for Pass 2.', rev: rn.full[0], notes: rn.full[1], meta: 'Full pass · Rehydrated snapshot', hasResult: true, restored: true, locks: new Set(['/draft/focusNote']) });
+    else if (p === 'stale') S.stale = true;
+    render();
+  }
+
+  function runPass() {
+    if (S.busy || S.stale) return;
+    if (!S.src.trim()) return (S.dzErr = 'Add a plain UTF-8 draft or sample first.', render());
+    if (bytes(S.src) > MAX_FILE) return (S.dzErr = 'Draft exceeds 256 KiB limit.', render());
+    if (bytes(S.focus) > MAX_FOCUS) return (S.dzErr = 'Focus note exceeds 8,192 B limit.', render());
+    Object.assign(S, { dzErr: '', err: '', restored: false, info: '', fb: null, busy: true, preset: 'running' }); render();
+    S.timer = setTimeout(() => {
+      S.timer = null;
+      const r = simRewrite(S.src, S.mode, S.focus, S.pass), ml = S.mode === 'plain' ? 'Plain language' : S.mode === 'tropes' ? 'AI trope removal' : 'Full pass';
+      Object.assign(S, { rev: r.text, notes: r.notes, hasResult: true, busy: false, turns: S.turns + 1, preset: 'result', meta: ml + ' · Simulated preview', fb: { ok: true, text: 'Simulated AG-UI run complete (Pass ' + S.pass + ').' } });
+      S.locks.delete('/draft/revised'); render();
+    }, 450);
+  }
+
+  const BIN_ERR = 'binary formats are not allowed. Drop plain UTF-8 .md, .markdown, or .txt (<= 256 KiB).';
+  const CLIP_TIP = ' Select Revised draft or use Download.';
+  function loadFile(file) {
+    if (!file) return;
+    const low = file.name.toLowerCase();
+    if (!/\.(md|markdown|txt)$/.test(low)) return rejectFile(file.name, BIN_ERR);
+    if (file.size > MAX_FILE) return rejectFile(file.name, 'exceeds 256 KiB limit.');
+    const fr = new FileReader();
+    fr.onload = () => {
+      const buf = new Uint8Array(fr.result);
+      if (buf.includes(0)) return rejectFile(file.name, 'binary NUL bytes detected.');
+      try { S.src = new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^\uFEFF/, ''); S.file = { name: file.name, mimeType: low.endsWith('.txt') ? 'text/plain' : 'text/markdown' }; S.dzErr = ''; S.fb = null; render(); }
+      catch { rejectFile(file.name, 'not valid UTF-8 text.'); }
+    };
+    fr.readAsArrayBuffer(file);
+  }
+
+  let trig = null;
+  const closeDrawers = () => {
+    const open = $('nav').classList.contains('open') || $('insp').classList.contains('open');
+    ['nav', 'insp', 'scrim'].forEach((id) => $(id).classList.remove('open'));
+    if (open && trig) { trig.focus(); trig = null; }
+  };
+  const openDrawer = (pane, t) => { closeDrawers(); trig = t; pane.classList.add('open'); $('scrim').classList.add('open'); pane.querySelector('.close-drawer')?.focus(); };
+
+  const dz = $('dz'), fi = $('file-in'), dlg = $('rm-dlg');
+  const clicks = {
+    'apps-toggle': (e) => { const exp = e.currentTarget.getAttribute('aria-expanded') === 'true'; e.currentTarget.setAttribute('aria-expanded', String(!exp)); show('apps-list', !exp); },
+    'nav-prose': () => { S.view = 'app'; closeDrawers(); render(); },
+    'tab-inst': () => { S.tab = 'installed'; renderLauncher(); },
+    'tab-avail': () => { S.tab = 'available'; renderLauncher(); },
+    'open-insp': (e) => openDrawer($('insp'), e.currentTarget),
+    'choose-file': () => fi.click(),
+    'test-docx': () => rejectFile('quarterly-report.docx', BIN_ERR),
+    'rewrite-btn': runPass,
+    'dm-unified': () => { S.diffMode = 'unified'; render(); },
+    'dm-split': () => { S.diffMode = 'split'; render(); },
+    'use-revised': () => {
+      if (S.busy || S.stale || !S.hasResult) return;
+      const np = S.pass + 1;
+      Object.assign(S, { src: S.rev, pass: np, hasResult: false, restored: false, preset: 'idle', info: 'Promoted revised prose to Source draft for Pass ' + np + ' and released edit locks.' });
+      S.locks.clear(); render(); $('focus-in').focus();
+    },
+    'copy-btn': async () => {
+      if ($('sim-clipboard-fail').checked || !navigator.clipboard?.writeText) return (S.fb = { ok: false, text: 'Clipboard unavailable in this host.' + CLIP_TIP }, render());
+      try { await navigator.clipboard.writeText(S.rev); S.fb = { ok: true, text: 'Copied revised draft (' + fmtB(bytes(S.rev)) + ').' }; }
+      catch { S.fb = { ok: false, text: 'Clipboard permission denied.' + CLIP_TIP }; }
+      render();
+    },
+    'dl-btn': () => {
+      const b = bytes(S.rev); if (b > MAX_FILE) return (S.fb = { ok: false, text: 'Download refused: exceeds 256 KiB limit.' }, render());
+      const fn = deriveName(S.file?.name), url = URL.createObjectURL(new Blob([S.rev], { type: fn.endsWith('.txt') ? 'text/plain;charset=utf-8' : 'text/markdown;charset=utf-8' }));
+      const a = el('a'); a.href = url; a.download = fn; document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 100);
+      S.fb = { ok: true, text: 'Downloaded ' + fn + ' (' + fmtB(b) + '). Original file untouched.' }; render();
+    },
+    'insp-rm': () => { closeDrawers(); dlg.showModal?.(); },
+    'rm-cancel': () => dlg.close(),
+    'rm-ok': () => { dlg.close(); S.installed = false; S.view = 'launcher'; S.tab = 'available'; $('l-notice').replaceChildren(banner('info', 'status', 'i-loop', 'Removed Prose Polisher from Canvas Apps.', 'Session state cleared. Re-add it from Available below.')); render(); }
+  };
+  for (const [id, fn] of Object.entries(clicks)) on(id, 'click', fn);
+  ['nav-launcher', 'back-apps', 'insp-all'].forEach((id) => on(id, 'click', () => { S.view = 'launcher'; closeDrawers(); render(); }));
+  ['open-nav', 'open-nav-l'].forEach((id) => on(id, 'click', (e) => openDrawer($('nav'), e.currentTarget)));
+  ['close-nav', 'close-insp', 'scrim'].forEach((id) => on(id, 'click', closeDrawers));
+  on('preview-state', 'change', (e) => applyPreset(e.target.value));
+  on('preview-theme', 'change', (e) => applyTheme(e.target.value));
+  on('l-search', 'input', (e) => { S.query = e.target.value; renderLauncher(); });
+  on('file-in', 'change', (e) => { if (e.target.files?.[0]) loadFile(e.target.files[0]); e.target.value = ''; });
+  on('src-text', 'input', (e) => { S.src = e.target.value; S.dzErr = ''; $('src-bytes').textContent = fmtB(bytes(S.src)) + ' / 262,144 B'; if (S.hasResult) renderDiff(); });
+  on('focus-in', 'input', (e) => { S.focus = e.target.value; S.focus.trim() ? S.locks.add('/draft/focusNote') : S.locks.delete('/draft/focusNote'); $('focus-bytes').textContent = fmtB(bytes(S.focus)) + ' / 8,192 B'; show('focus-lock', S.locks.has('/draft/focusNote')); renderBadges(); });
+  on('rev-text', 'input', (e) => { S.rev = e.target.value; S.locks.add('/draft/revised'); $('rev-bytes').textContent = fmtB(bytes(S.rev)); show('rev-lock', true); renderDiff(); renderBadges(); });
+  $$('[data-density]').forEach((b) => b.onclick = () => { document.documentElement.setAttribute('data-density', b.dataset.density); $$('[data-density]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); });
+  $$('[data-sample]').forEach((b) => b.onclick = () => { if (S.busy) return; const s = SAMPLES[b.dataset.sample]; if (s) { S.file = { name: s.name, mimeType: s.mimeType }; S.src = s.content; S.dzErr = ''; render(); } });
+  $$('input[name="pass-mode"]').forEach((r) => r.onchange = (e) => { S.mode = e.target.value; });
+  ['dragenter', 'dragover'].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add('dragover'); }));
+  ['dragleave', 'drop'].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove('dragover'); }));
+  dz.ondrop = (e) => { if (e.dataTransfer?.files?.[0]) loadFile(e.dataTransfer.files[0]); };
+  document.onkeydown = (e) => { if (e.key === 'Escape') closeDrawers(); };
+
+  applyTheme('clearline-light');
+  render();
+})();
+</script>
+</body>
+</html>

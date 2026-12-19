@@ -1,6 +1,6 @@
 ---
 name: dude-pack-authoring-app-conventions
-description: "Use when authoring, updating, or validating a Dude pack Canvas mini-app: apps/ layout, provides.apps, app.json v1 schema, single-pack routes, offline CSP, /pack-app-bridge/bridge.mjs, --dude-* theme tokens, or file-drop and output limits. Do NOT use for general pack.md work without mini-apps (dude-pack-authoring-pack-conventions)."
+description: "Use when authoring, updating, or validating a Dude pack Canvas mini-app: declarative A2UI 1.0 surface JSON (kind: 'declarative'), dude:mini-app catalog, AG-UI 1.0 bidirectional runs, apps/ layout, provides.apps, app.json v1, routes, file-drop/output limits, or one-way kind: 'iframe' CSP, /pack-app-bridge/bridge.mjs, and --dude-* tokens. Do NOT use for general pack.md work without mini-apps (dude-pack-authoring-pack-conventions)."
 argument-hint: "the owning pack name and mini-app id or capability"
 ---
 
@@ -8,150 +8,152 @@ argument-hint: "the owning pack name and mini-app id or capability"
 
 ## Purpose
 
-Author, update, and validate optional Dude pack Canvas mini-apps against the `app.json` v1, offline sandbox, file-drop, theme-token, and host-bridge contracts.
+Author, update, and validate optional Dude pack Canvas mini-apps. Default new mini-apps to `kind: "declarative"` (A2UI 1.0 `surface` JSON + `dude:mini-app` catalog + AG-UI 1.0 bidirectional runs); use `kind: "iframe"` (one-way) only when custom rendering cannot use catalog widgets.
 
 ## Layout, Assets, and Limits
 
-- Source directory: `packs/<pack>/apps/dude-pack-<pack>-<app-id>/`; installed projection: `.github/apps/dude-pack-<pack>-<app-id>/`.
-- `pack.md` binding: declare exact directory names in optional `provides.apps`. When `apps/` on disk or `provides.apps` is non-empty, both sets must match exactly.
-- Directory hygiene: ship regular files and directories only; reject symlinks (`O_NOFOLLOW`, `nlink === 1`), hidden `.` entries, traversal, and unallowlisted extensions.
-- Static assets (`PACK_APP_STATIC_MIME`, 17 extensions): `.html`, `.htm`, `.mjs`, `.js`, `.css`, `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.woff`, `.woff2`, `.ttf`, `.otf`, `.json`, `.txt`.
-- Revision and raw `app.json`: Canvas hashes code-point-sorted relative paths and file bytes (including `app.json`) into a deterministic `sha256:<64-hex>` revision. `GET /pack-app/<pack>/<app-id>/app.json` returns `403 forbidden_asset`; read app metadata from the bridge `init` message (`payload.app`).
+- Source: `packs/<pack>/apps/dude-pack-<pack>-<app-id>/`; installed: `.github/apps/dude-pack-<pack>-<app-id>/`. Match `pack.md` `provides.apps` to `apps/` when either is non-empty.
+- Hygiene: regular files/dirs only; reject symlinks (`O_NOFOLLOW`, `nlink === 1`), dotfiles, traversal, and unallowlisted extensions. Revision is `sha256:<64-hex>` over code-point-sorted relative paths and bytes (including `app.json`).
+- Declarative (`kind: "declarative"`): ship `app.json` + `surface` `.json`; forbid `.html`, `.htm`, `.js`, `.mjs`, `.css` (`disallowed_asset_type`). `/api/pack-apps` returns validated `initialSurface`; `GET /pack-app/<pack>/<app-id>/*` returns `403 forbidden_asset`.
+- Iframe (`kind: "iframe"`): `PACK_APP_STATIC_MIME` (17): `.html`, `.htm`, `.mjs`, `.js`, `.css`, `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.woff`, `.woff2`, `.ttf`, `.otf`, `.json`, `.txt`. Raw `app.json` returns `403 forbidden_asset` (read bridge `init` `payload.app`); removed apps return `404 not_found`.
 
-| Limit (`PACK_APP_LIMITS`) | Value | Rule |
+| Limit | Value | Scope |
 | --- | --- | --- |
-| `maxManifestBytes` | `16,384` (16 KiB) | Max UTF-8 bytes for `app.json`. |
-| `maxAssetBytes` | `4,194,304` (4 MiB) | Max bytes for any single static asset. |
-| `maxAppTotalBytes` | `16,777,216` (16 MiB) | Max combined bytes across the app directory. |
-| `maxAppFiles` | `128` | Max regular files in the app directory. |
-| `maxAppDepth` | `8` | Max relative directory depth (including `entry`). |
-| `maxDropFileBytes` | `262,144` (256 KiB) | Max UTF-8 bytes per dropped file and combined per invocation. |
-| `maxDropFiles` | `4` | Max dropped files per invocation (`1` when `fileDrop.maxFiles` is omitted). |
-| `maxInputTextBytes` | `8,192` (8 KiB) | Max UTF-8 bytes for `invoke` `payload.input`. |
-| `maxInvokeBodyBytes` | `327,680` (320 KiB) | Max JSON body size for `POST /api/pack-apps/invoke`. |
+| `maxManifestBytes` / `surface` | `16,384` / `262,144` (256 KiB) | `app.json` / declarative `surface` JSON (`surface_too_large`). |
+| `maxAssetBytes` / `maxAppTotalBytes` | `4,194,304` / `16,777,216` | Single asset (4 MiB) / app dir (16 MiB); `maxAppFiles`: `128`, `maxAppDepth`: `8`. |
+| `maxDropFileBytes` / `maxDropFiles` | `262,144` / `4` | Per file & combined / count (default `1`); `maxInputTextBytes`: `8,192`. |
+| `maxRunBodyBytes` / `maxInvokeBodyBytes` | `327,680` (320 KiB) | `POST /api/ag-ui/runs` & `/api/pack-apps/invoke` (`256 KiB`/AG-UI payload). |
+| `A2UI_LIMITS.maxMiniAppStringLength` | `262,144` (256 KiB) | Mini-app `dataModel`/`action.context` strings (UTF-8 BOM `\uFEFF` OK; Inbox/regex: `4,096`). |
 
 ## Closed `app.json` v1 Schema and Route Ownership
 
-Reject unknown keys and prototype keys (`__proto__`, `constructor`, `prototype`) in `app.json` and every nested object.
+Reject unknown keys (`invalid_manifest`) and prototype keys (`__proto__`, `constructor`, `prototype` -> `forbidden_key`) anywhere. Single-line strings disallow blanks and control chars. Default new apps to `"kind": "declarative"`.
 
 | Key | Req | Rule |
 | --- | --- | --- |
-| `schemaVersion` | Yes | Literal integer `1`. |
-| `id` | Yes | Slug `/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/`, `1..64` chars; must equal `<app-id>` directory suffix. |
-| `pack` | Yes | Single owning pack `/^[a-z][a-z0-9-]*[a-z0-9]$/`; must match owning pack directory. |
-| `name` | Yes | Single-line non-blank string, no control chars, `1..80` chars. |
-| `category` | Yes | Single-line non-blank string, no control chars, `1..40` chars. |
-| `icon` | Yes | `PACK_APP_ICONS` (11): `pen`, `eye`, `palette`, `pack`, `tag`, `link`, `book`, `file`, `code`, `wrench`, `sparkles`. |
-| `description` | Yes | Single-line non-blank string, no control chars, `1..280` chars. |
-| `keywords` | Yes | `0..20` unique single-line non-blank strings, `1..40` chars each. |
-| `accepts` | Yes | Single-line non-blank string, no control chars, `1..160` chars. |
-| `entry` | Yes | Relative POSIX `.html` path (`1..256` chars, depth `<= 8`, no leading `/`, `\`, `..`, dot segments, `% ? # :`); must exist as a regular non-symlink file. |
-| `routes` | Yes | `1..8` unique `{ kind: "skill" \| "agent", name }` objects. |
-| `capabilities` | Yes | Closed `{ invokeRoutes: boolean, output: ("copy" \| "diff" \| "download")[], fileDrop?: { extensions, mimeTypes, maxBytes?, maxFiles? } }`. Unique `PACK_APP_OUTPUTS` (3): `copy`, `diff`, `download`. `maxBytes`: int `1..262144`; `maxFiles`: int `1..4` (defaults to `1` when omitted). |
-| `modes` | No | `1..8` unique `{ id, label, description }` objects (`id` slug `1..64`; `label` `1..60`; `description` `1..200`). |
+| `schemaVersion` / `kind` | Yes / No | `schemaVersion`: `1`. `kind` (`PACK_APP_KINDS`): `"declarative"` (default recommendation) or `"iframe"` (default if omitted). |
+| `id` / `pack` | Yes | `id`: `/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/` (`1..64`, matches `<app-id>`, `id_mismatch`); `pack`: `/^[a-z][a-z0-9-]*[a-z0-9]$/` (`pack_mismatch`). |
+| `name` / `category` / `description` / `accepts` | Yes | Single-line strings: `1..80`, `1..40`, `1..280`, `1..160` chars. |
+| `icon` / `keywords` | Yes | `icon` (`PACK_APP_ICONS`, 11): `pen`, `eye`, `palette`, `pack`, `tag`, `link`, `book`, `file`, `code`, `wrench`, `sparkles`. `keywords`: `0..20` unique (`1..40` chars). |
+| `surface` / `entry` | Cond | Mutually exclusive (`invalid_manifest`). `"declarative"` requires `surface` (relative `.json`, not `app.json`, `missing_surface`, `<= 256 KiB` A2UI 1.0 + capability valid); `"iframe"` (or omitted `kind`) requires `entry` (relative `.html`, `missing_entry`). Both: `1..256` chars, depth `<= 8`, no leading `/`, `\`, `..`, dotfiles, `% ? # :`. |
+| `routes` | Yes | `1..8` unique `{ kind: "skill" \| "agent", name }`. |
+| `capabilities` | Yes | Closed `{ invokeRoutes: boolean, output: ("copy" \| "diff" \| "download")[], fileDrop?: { extensions, mimeTypes, maxBytes?, maxFiles? } }`. Unique `PACK_APP_OUTPUTS` (3); `maxBytes`: `1..262144`; `maxFiles`: `1..4` (default `1`). |
+| `modes` | No | `1..8` unique `{ id, label, description }` (`id` slug `1..64`; `label` `1..60`; `description` `1..200`). |
 
-Single-pack route ownership (`validatePackAppRoute`):
-- Allowed pack routes: `dude-pack-<pack>-<slug>` (`skill` or `agent`) owned by the same `<pack>`.
-- Allowed core routes: `dude` (`kind: "agent"` only) or `dude-<slug>` (excluding `dude-pack-*` and `dude-local-*`).
-- Rejected routes: foreign `dude-pack-<other>-*`, `dude-local` / `dude-local-*`, and outside namespaces.
-- Live existence: declared routes must exist on disk at `.github/skills/<name>/SKILL.md` or `.github/agents/<name>.agent.md`.
+Routes (`validatePackAppRoute`): allow same-pack `dude-pack-<pack>-<slug>` (`skill`/`agent`) and core `dude` (`agent` only) or `dude-<slug>` (not `dude-pack-*`/`dude-local-*`); reject foreign `dude-pack-<other>-*` and `dude-local*` (`foreign_route`) or outside namespaces (`invalid_route`). Must exist at `.github/skills/dude-pack-<pack>-<slug>/SKILL.md` (or `.github/skills/<name>/SKILL.md`) or `.github/agents/dude-pack-<pack>-<slug>.agent.md` (`@dude-pack-<pack>-<slug>`).
 
-## Plain UTF-8 File-Drop Allowlist
+## Declarative A2UI 1.0 Surfaces and `dude:mini-app` Catalog (Default)
 
-`PACK_APP_FILE_DROP_ALLOWLIST` allows 10 extensions (optional `charset=utf-8` accepted on dropped MIME types):
+- Single-surface (`validateDeclarativeSurfaceBytes`): `surface` JSON (`<= 256 KiB` UTF-8, zero prototype keys) holds an A2UI 1.0 message array (`[{"version": "1.0", "createSurface": {...}}]` or `{"version": "1.0", "messages": [...]}`). Strict parse (`allowPartialDegradation: false`, `allowIncomplete: false`) requires one active surface `surfaceId: "<pack>:<id>"`, canonical `root`, and zero deleted/pending/degraded nodes (`invalid_surface`).
+- Composition: Basic Catalog (`https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json`: `Column`, `Row`, `List`, `Card`, `Divider`, `Text`, `Icon`, `Modal`, `Tabs`, `Button`, `ChoicePicker`, `CheckBox`, `TextField`, `Slider`, `DateTimeInput`) + `dude:mini-app` (`"@catalogId": "dude:mini-app"`), `{"@path": "/..."}` bindings, and `{"@call": "<fn>", "args": {...}}`. `A2UI_LIMITS`: `maxComponents: 64`, `maxDepth: 8`, `maxListItems: 50`, `maxChecksPerComponent: 8`, `maxDataModelDepth: 8`, `maxDataModelKeys: 128`.
+- Offline exclusions (all catalogs): `Image`, `Video`, `AudioPlayer` (`excluded_component`) and `openUrl` (`excluded_action`); rejected statically, degraded calmly mid-run.
 
-| Extensions | Permitted MIME Types |
-| --- | --- |
-| `.md`, `.markdown` | `text/markdown`, `text/plain` |
-| `.txt` | `text/plain` |
-| `.json` | `application/json`, `text/plain` |
-| `.yml`, `.yaml` | `text/yaml`, `application/x-yaml`, `text/plain` |
-| `.csv` | `text/csv`, `text/plain` |
-| `.css` | `text/css`, `text/plain` |
-| `.html` | `text/html`, `text/plain` |
-| `.xml` | `application/xml`, `text/xml`, `text/plain` |
+### `dude:mini-app` Components (`"@catalogId": "dude:mini-app"`)
 
-- Declare a subset of extensions and their permitted MIME types in `capabilities.fileDrop`. Server-side validation enforces declared limits and hard caps (`<= 256 KiB` per file and combined; `<= 4` files, defaulting to `1` if `maxFiles` is omitted).
-- The mini-app submits closed `{ name, mimeType, content }` objects in `invoke({ files })` with a plain basename `name` (`<= 128` chars, no `/`, `\`, `..`, `:`, leading `.`, or control chars). Canvas validates them server-side, forwards frozen read-only UTF-8 copies `{ name, extension, mimeType, byteLength, sha256, content }` to `@dude`, and returns only the invocation status payload (`{ status, receiptId?, applied: false, message? }`) to the iframe.
-- Reject binary files (such as `.docx` or PDFs), NUL or binary control bytes, invalid UTF-8, and path keys (`path`, `filePath`, `fullPath`, `savePath`, `targetPath`, `webkitRelativePath`).
+Closed prop sets (`invalid_component`); string props accept literals, `{"@path": ...}`, or `{"@call": ...}`. Capability mismatches fail static checks and degrade calmly in place at runtime.
 
-## Offline Sandbox, CSP, and Theme Tokens
+| Component | Required Props | Optional Props | Capability & Safety Rules |
+| --- | --- | --- | --- |
+| `FileDropZone` | `value` (`{"@path": "/..."}` array of `{ name, mimeType, content }`) | `label`, `hint`, `accept` (ext subset), `maxFiles` (`1..4`), `maxBytes` (`1..262144`), `samples` (`<= 8` `{ id, label, name, mimeType, content }`), `checks` | Requires `capabilities.fileDrop`; props/samples within manifest bounds; plain UTF-8 (`<= 256 KiB`, BOM OK). |
+| `DiffViewer` | `before`, `after` | `beforeLabel`, `afterLabel`, `emptyText` | Requires `"diff"` in `capabilities.output`. Bounded LCS (`n * m <= 250,000`, linear fallback), split/unified toggle, `-`/`+`/`=` + SR labels, plain text only. |
+| `MarkdownPreview` | `content` | `label`, `emptyText` | No extra capability. Offline Markdown (`allowLinks` off), zero remote media/HTML. |
+| `CopyAction` | `label`, `content` | `variant` (`primary` \| `secondary` \| `borderless` \| `default` \| `danger` \| `quiet`) | Requires `"copy"` in `capabilities.output`. Fail-closed direct click (`event.isTrusted === true`; never on render/snapshot), `<= 256 KiB`, honest feedback. |
+| `DownloadAction` | `label`, `content`, `filename` | `mimeType` (default `text/plain`), `variant` | Requires `"download"` in `capabilities.output`. Fail-closed direct click, `<= 256 KiB` plain UTF-8, safe basename, `DUDE_MINI_APP_OUTPUT_MIMES`, non-destructive Blob download. |
 
-- Iframe sandbox: Canvas mounts installed apps in `<iframe sandbox="allow-scripts" src="/pack-app/<pack>/<app-id>/<entry>">` with an opaque origin (no `allow-same-origin`, `allow-top-navigation`, `allow-popups`, or `allow-downloads`).
+### `dude:mini-app` Functions (`DUDE_MINI_APP_FUNCTIONS`)
+
+- `deriveFilename({ name?, suffix?, fallback? })`: pure basename sanitizer returning `<stem><suffix><ext>` (`<= 128` chars, safe basename), falling back to sanitized `fallback` or `"output.txt"`.
+- `setPaths({ updates?, clearPaths?, resetUserEdits?, when? })`: closed args (`updates`: `<= 32` strict `/` pointers -> bounded plain JSON, strings `<= 256 KiB`; `clearPaths`: `<= 32` strict `/` pointers; `resetUserEdits`: bool, default `false`; `when`: optional boolean). Applied locally by Canvas **only** on direct user-activated `Button` `action.functionCall` click (`isTrusted === true`); if `when` resolves to `false`, Canvas skips local mutation cleanly without modifying the data model or user-edit locks. Surface checks statically validate `setPaths` args (`when` as a boolean literal or dynamic expression; `invalid_pointer`, `invalid_component`, `unsafe_key`).
+
+## Plain UTF-8 File-Drop and Output Allowlists
+
+- `PACK_APP_FILE_DROP_ALLOWLIST` / `DUDE_MINI_APP_FILE_DROP_ALLOWLIST` (10 extensions, optional `charset=utf-8`; all also accept `text/plain`): `.md`/`.markdown` (`text/markdown`), `.txt`, `.json` (`application/json`), `.yml`/`.yaml` (`text/yaml`, `application/x-yaml`), `.csv` (`text/csv`), `.css` (`text/css`), `.html` (`text/html`), `.xml` (`application/xml`, `text/xml`).
+- `DUDE_MINI_APP_OUTPUT_MIMES` / `OUTPUT_MIME_ALLOWLIST` (10): `text/plain`, `text/markdown`, `application/json`, `text/yaml`, `application/x-yaml`, `text/csv`, `text/css`, `text/html`, `application/xml`, `text/xml`.
+- Rules: declare a subset in `capabilities.fileDrop`; plain basename (`1..128` chars, trimmed, no `/`, `\`, `..`, `:`, leading `.`, control chars); accept UTF-8 BOM (`\uFEFF`); reject binaries (`.docx`, PDFs), NUL/binary control bytes, lone surrogates, and path keys (`path`, `filePath`, `fullPath`, `savePath`, `targetPath`, `webkitRelativePath`, `overwritePath`, `outputPath`, `writePath`). Server passes frozen read-only `{ name, extension, mimeType, byteLength, sha256, content }` to `@dude` with zero workspace writes.
+
+## AG-UI 1.0 Bidirectional Run Lifecycle
+
+- Host-agnostic & in-memory: surfaces, catalog, and Canvas use only AG-UI 1.0 HTTP/SSE and A2UI 1.0 JSON (zero host SDK imports or transcript coupling). Identity: `threadId = "dude-canvas"`, `surfaceId = "<pack>:<id>"`; zero disk writes or `localStorage`.
+- `POST /api/ag-ui/runs` (same-origin, write-gated, `<= 320 KiB` `RunAgentInput`):
+  - `Button` `action.event: { name, context }` runs checks, locks submits while busy, collects bound `FileDropZone` files, extracts optional declared `mode`/`route`/`input`, and posts `forwardedProps: { a2uiAction, a2uiRendererCapabilities, dudeApp }` (`appRevision`, `surfaceId`, `userEditedPaths`).
+  - Pre-stream errors return JSON (`400`/`403`/`404`, `409` `run_busy`/`busy`/`blocked_by_pending`/`stale_revision`/`app_changed`/`identity_mismatch`, `413` `payload_too_large`, `503` `unavailable`/`capacity`).
+  - Streams **4 SSE events** (`data: <json>\n\n`; others like `ACTIVITY_DELTA`/`STATE_*`/`TEXT_MESSAGE_*` fail `unsupported_event`): `RUN_STARTED` (`threadId`, `runId`, `parentRunId?`), `ACTIVITY_SNAPSHOT` (`messageId`, `activityType: "a2ui-surface"`, `content: { a2ui_operations }`, `replace: true`, `dude:mini-app` registry; `maxOperationsPerSurface: 256`, `maxEventsPerRun: 64`), `RUN_FINISHED` (`threadId`, `runId`, `result?`), `RUN_ERROR` (`message`, `code?`, `threadId?`, `runId?`; guarantees `session_idle_without_result` on idle without `finish`/`fail`, plus `run_aborted`, `session_error`, `dispatch_failed`, `app_changed`).
+- `dude_mini_app_run`: host gets a pointer prompt (`runId`, `threadId`, `surfaceId`, `pack/appId`), never raw prose/files. `@dude` invokes flat-schema `dude_mini_app_run` bound to `(runId, sessionId, workspaceId, providerGeneration, appRevision)`: `read` (`routes`, `mode`/`modeLabel`, `input`, frozen `files`, `a2uiAction`, `a2uiRendererCapabilities`, `supportedCatalogIds`, `userEditedPaths`, `latestSnapshot`, `dataModel`), `emit` (`operations`, `1..128` ops for active `surfaceId`), `finish` (`operations?`, `summary? <= 512` B), `fail` (`errorMessage <= 2,048` B, `errorCode? <= 64` B). `@dude` leaves one status line in chat while results update the app.
+- Rehydration (`GET /api/ag-ui/surfaces`): returns `{ surfaces }` or `?threadId=<id>&surfaceId=<id>` (`{ found, entry }`) after reconciling live apps. Tab switches keep server snapshots + above-tab unsent edits; panel reloads restore server snapshots and clear unsent edits; session end or app refresh/removal evicts all state.
+- `userEditedPaths` & compaction: local edits protect RFC 6901 pointers (`<= 128`) from agent overwrites. Omitting `userEditedPaths` keeps server locks; sending an explicit array (including `[]` after `setPaths` `resetUserEdits: true`) releases prior locks. Turn start compacts prior completed history into one `createSurface` baseline (keeping `userEditedPaths`) so multi-pass runs stay within `256` ops and `256 KiB`.
+
+## Declarative Starter Skeleton
+
+`app.json` and `surface.json` under `packs/<pack>/apps/dude-pack-<pack>-<app-id>/` (zero HTML, JS, or CSS):
+
+```json
+{"schemaVersion":1,"kind":"declarative","id":"<app-id>","pack":"<pack>",
+ "name":"<App Name>","category":"<Category>","icon":"wrench",
+ "description":"<Short summary>","keywords":["<topic>"],
+ "accepts":"Plain UTF-8 Markdown or text draft","surface":"surface.json",
+ "routes":[{"kind":"skill","name":"dude-pack-<pack>-<slug>"}],
+ "capabilities":{"invokeRoutes":true,"output":["copy","diff","download"],
+   "fileDrop":{"extensions":[".md",".txt"],"mimeTypes":["text/markdown","text/plain"],"maxFiles":1}}}
+```
+
+```json
+[{"version":"1.0","createSurface":{
+  "surfaceId":"<pack>:<app-id>",
+  "catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+  "components":[
+    {"id":"root","component":"Column","children":["drop","note","run","diff","promote","out"]},
+    {"id":"drop","component":"FileDropZone","@catalogId":"dude:mini-app","label":"Draft","value":{"@path":"/draft/files"}},
+    {"id":"note","component":"TextField","label":"Focus note","value":{"@path":"/draft/note"}},
+    {"id":"run","component":"Button","label":"Run with Dude","variant":"primary",
+      "action":{"event":{"name":"run_pass","context":{"input":{"@path":"/draft/note"}}}}},
+    {"id":"diff","component":"DiffViewer","@catalogId":"dude:mini-app",
+      "before":{"@path":"/draft/files/0/content"},"after":{"@path":"/result/revised"}},
+    {"id":"promote","component":"Button","label":"Use revised as draft","variant":"secondary",
+      "action":{"functionCall":{"@call":"setPaths","args":{
+        "updates":{"/draft/files/0/content":{"@path":"/result/revised"}},
+        "clearPaths":["/result/revised"],"resetUserEdits":true}}}},
+    {"id":"out","component":"Row","children":["copy","save"]},
+    {"id":"copy","component":"CopyAction","@catalogId":"dude:mini-app","label":"Copy","content":{"@path":"/result/revised"}},
+    {"id":"save","component":"DownloadAction","@catalogId":"dude:mini-app","label":"Download",
+      "content":{"@path":"/result/revised"},"mimeType":"text/markdown",
+      "filename":{"@call":"deriveFilename","args":{"name":{"@path":"/draft/files/0/name"},"suffix":"-revised","fallback":"output.md"}}}
+  ],
+  "dataModel":{"draft":{"files":[],"note":""},"result":{"revised":""}}
+}}]
+```
+
+## Custom Sandboxed Iframe Apps (`kind: "iframe"`, One-Way)
+
+`kind: "iframe"` (and omitted `kind`) stays **one-way** for now; use only for custom rendering not covered by catalog widgets. Invocations hand off to `@dude` with fenced JSON and return `{ status, receiptId?, applied: false, message? }` without streaming results back.
+
+### Offline Sandbox, CSP, and Theme Tokens
+
+- Sandbox: `<iframe sandbox="allow-scripts" src="/pack-app/<pack>/<app-id>/<entry>">` (opaque origin; no `allow-same-origin`/`allow-top-navigation`/`allow-popups`/`allow-downloads`).
 - HTML CSP (`buildPackAppHtmlCsp`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `<base>` = `<origin>/pack-app/<pack>/<app-id>/`): `sandbox allow-scripts; default-src 'none'; script-src <base> <origin>/pack-app-bridge/bridge.mjs; style-src 'unsafe-inline' <base>; img-src data: <base>; font-src data: <base>; connect-src 'none'; worker-src 'none'; frame-src 'none'; child-src 'none'; object-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'`
-- Constraints: load JavaScript only from external `./` modules (`<script type="module" src="./app.mjs"></script>`) and `/pack-app-bridge/bridge.mjs`; use zero inline `<script>` or inline event handlers, zero `fetch()`/`XHR`/`WebSocket` or direct `/api/*` calls, and zero `localStorage` or `document.cookie` access.
-- Host-supplied Canvas theme variables: `init` (`payload.theme`) and `theme` (`payload`) deliver `{ appearance, theme, tokens }` (`appearance`: `"light"` or `"dark"` from Canvas; schema also allows `"system"`). Apply `tokens` via `document.documentElement.style.setProperty(k, v)` with neutral `:root` fallbacks; never couple a mini-app to a named visual system.
+- Constraints: external `./` ES modules and `/pack-app-bridge/bridge.mjs` only; zero inline `<script>`/handlers, `fetch()`/`XHR`/`WebSocket`/`/api/*`, `localStorage`, or `document.cookie`.
+- Theme tokens: `init` (`payload.theme`) & `theme` (`payload`) send `{ appearance, theme, tokens }` (`"light"`/`"dark"`, schema allows `"system"`). Apply via `document.documentElement.style.setProperty(k, v)` with neutral `:root` fallbacks; stay neutral to named visual systems.
 
 | Group (31 tokens) | `--dude-*` CSS Variables |
 | --- | --- |
 | Backgrounds (6) | `--dude-bg-surface`, `--dude-bg-sunken`, `--dude-bg-raised`, `--dude-bg-selected`, `--dude-bg-hover`, `--dude-bg-disabled` |
 | Foregrounds (4) | `--dude-fg-default`, `--dude-fg-muted`, `--dude-fg-disabled`, `--dude-fg-on-accent` |
 | Borders (4) | `--dude-border-default`, `--dude-border-muted`, `--dude-border-control`, `--dude-border-control-hover` |
-| Accent & focus (4) | `--dude-accent-emphasis`, `--dude-accent-emphasis-hover`, `--dude-accent-subtle`, `--dude-focus-ring` |
+| Accent/focus (4) | `--dude-accent-emphasis`, `--dude-accent-emphasis-hover`, `--dude-accent-subtle`, `--dude-focus-ring` |
 | Status (6) | `--dude-success-fg`, `--dude-success-subtle`, `--dude-attention-fg`, `--dude-attention-subtle`, `--dude-danger-fg`, `--dude-danger-subtle` |
 | Radii (3) | `--dude-radius-sm`, `--dude-radius-md`, `--dude-radius-lg` |
-| Typography (4) | `--dude-font-ui`, `--dude-font-mono`, `--dude-text-200`, `--dude-text-300` |
+| Type (4) | `--dude-font-ui`, `--dude-font-mono`, `--dude-text-200`, `--dude-text-300` |
 
-## Bridge Client API (`/pack-app-bridge/bridge.mjs`)
+### Bridge Client API (`/pack-app-bridge/bridge.mjs`)
 
-Import `createPackAppClient` and `PackAppBridgeError` from `/pack-app-bridge/bridge.mjs` (protocol `"dude-pack-app"`, version `1`, per-launch UUID v4 `channel`). The client binds immutably to the first valid `init` from `parentWindow` on an `http(s)://` origin and auto-posts `ready`.
+Import `createPackAppClient`, `PackAppBridgeError` (protocol `"dude-pack-app"` v1, UUID v4 `channel`); binds immutably to first valid `init` from `parentWindow` on `http(s)://`, auto-posts `ready`.
 
-| Method (`createPackAppClient(opts?)`) | Behavior |
-| --- | --- |
-| `isReady()`, `getChannel()`, `getParentOrigin()`, `ready()` | Inspect launch binding or explicitly resend `ready`. |
-| `invoke(payload, { requestId? })` -> `Promise<ResultPayload>` | Async. Posts `{ route?, mode?, input?, files? }` (auto-generates `req-<seq>` if omitted; requires `invokeRoutes: true` and declared `route`/`mode`; omitting `route` targets all declared routes). Resolves with `result.payload` or rejects with `PackAppBridgeError(code, message)`. |
-| `output(payload, { requestId? })` -> `Envelope` | Sync. Posts `{ intent: "copy", content, mimeType? }` or `{ intent: "download", content, filename, mimeType? }`; `"diff"` in `capabilities.output` renders inside the iframe and is not posted over `client.output()`. Pass `requestId` in the second options argument (not inside the closed first payload object, which rejects unknown keys) and subscribe to `onResult`/`onError` for host `ok` or errors (`clipboard_unavailable`, `download_unavailable`, `unsupported_output`). |
-| `onInit(fn)` | Subscribes `(payload, msg) => void`; replays cached `init` immediately for late listeners. Returns unsubscribe. |
-| `onTheme(fn)`, `onResult(fn)`, `onError(fn)` | Subscribes to `theme` (`(payload, msg)`), `result` (`(msg)`), or `error` (`(msg)`). Return unsubscribe. |
-| `dispose()` | Removes listener, clears callbacks, and rejects pending `invoke()` calls with `bridge_disposed`. |
-
-- Closed envelopes: App -> Host: `ready`, `invoke`, `output`. Host -> App: `init` (`{ app: { id, pack, name, revision, routes, capabilities, modes? }, theme? }`), `theme` (`{ appearance, theme?, tokens? }`), `result` (`requestId` + `{ status, receiptId?, applied?, message?, data? }`), `error` (`requestId?` + `{ code, message }`).
-- `BRIDGE_LIMITS`: `maxEnvelopeBytes` `327,680`, `maxOutputBytes` `262,144`, `maxInputTextBytes` `8,192`, `maxDropFileBytes` `262,144`, `maxDropFiles` `4`, `maxResultBytes` `262,144`, `maxErrorMessageLength` `512`, `maxFilenameLength` `128`, `maxThemeTokens` `64`, `maxDepth` `12`.
-- `OUTPUT_MIME_ALLOWLIST` (10): `text/plain`, `text/markdown`, `application/json`, `text/yaml`, `application/x-yaml`, `text/csv`, `text/css`, `text/html`, `application/xml`, `text/xml`. Download `filename` must be a plain basename (`<= 128` chars, no `/`, `\`, `..`, `:`, leading `.`, or control chars).
-- `RESULT_STATUS_VALUES` (6): `sent`, `blocked_by_pending`, `busy`, `unavailable`, `uncertain`, `ok`. Invocations hand off to `@dude` with fenced literal JSON data and return `applied: false`; show handoff status truthfully and never report a file write as applied.
-- Forbidden keys rejected recursively anywhere in an envelope: prototype (`forbidden_key`): `__proto__`, `constructor`, `prototype`; path (`external_path_rejected`): `path`, `filePath`, `fullPath`, `savePath`, `targetPath`, `webkitRelativePath`, `overwritePath`, `outputPath`, `writePath`; command (`forbidden_field`): `command`, `shell`, `prompt`, `exec`, `cwd`, `env`, `argv`, `args`.
-- Lifecycle errors to handle: `app_changed` (pack refreshed while open; reload app), `app_removed` (app or pack removed while open), `route_unavailable` (declared route missing on disk).
-
-## Minimal Starter Skeleton
-
-`app.json`, `index.html`, and `app.mjs` under `packs/<pack>/apps/dude-pack-<pack>-<app-id>/`:
-
-```json
-{
-  "schemaVersion": 1, "id": "<app-id>", "pack": "<pack>", "name": "<App Name>",
-  "category": "<Category>", "icon": "wrench", "description": "<Short summary>",
-  "keywords": ["<topic>"], "accepts": "Short text input", "entry": "index.html",
-  "routes": [{ "kind": "skill", "name": "dude-pack-<pack>-<slug>" }],
-  "capabilities": { "invokeRoutes": true, "output": ["copy"] }
-}
-```
-
-```html
-<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Pack Mini-App</title>
-<style>:root{--dude-bg-surface:#fff;--dude-fg-default:#201f1e}body{margin:16px;background:var(--dude-bg-surface);color:var(--dude-fg-default);font:var(--dude-text-300,14px)/1.4 var(--dude-font-ui,system-ui)}</style>
-</head><body><textarea id="in" rows="4"></textarea><button id="run" type="button">Send to Dude</button>
-<p id="out" role="status"></p><script type="module" src="./app.mjs"></script></body></html>
-```
-
-```js
-import { createPackAppClient } from '/pack-app-bridge/bridge.mjs';
-const client = createPackAppClient();
-const applyTheme = (t) => {
-  if (!t) return;
-  document.documentElement.style.colorScheme = t.appearance === 'dark' ? 'dark' : 'light';
-  for (const [k, v] of Object.entries(t.tokens ?? {})) document.documentElement.style.setProperty(k, v);
-};
-client.onInit((p) => applyTheme(p.theme));
-client.onTheme(applyTheme);
-document.getElementById('run').addEventListener('click', async () => {
-  const out = document.getElementById('out');
-  try { const r = await client.invoke({ input: document.getElementById('in').value }); out.textContent = `${r.status} (applied: ${Boolean(r.applied)})`; }
-  catch (e) { out.textContent = `${e.code || 'error'}: ${e.message}`; }
-});
-```
+- Methods (`createPackAppClient(opts?)`): `isReady()`, `getChannel()`, `getParentOrigin()`, `ready()`; `invoke(payload, { requestId? }) -> Promise<ResultPayload>` (`{ route?, mode?, input?, files? }`, auto `req-<seq>`, needs `invokeRoutes: true` & declared `route`/`mode`, omitted `route` targets all, rejects `PackAppBridgeError(code, message)`); `output(payload, { requestId? }) -> Envelope` (sync `{ intent: "copy", content, mimeType? }` or `{ intent: "download", content, filename, mimeType? }`, `"diff"` stays in-iframe, pass `requestId` in 2nd arg, watch `onResult`/`onError` for `ok`/`clipboard_unavailable`/`download_unavailable`/`unsupported_output`); `onInit(fn)` (replays cached `init`), `onTheme(fn)`, `onResult(fn)`, `onError(fn)` (return unsubscribe); `dispose()` (unbinds, rejects pending `invoke()` with `bridge_disposed`).
+- Envelopes: App -> Host `ready`, `invoke`, `output`; Host -> App `init` (`{ app: { id, pack, name, revision, routes, capabilities, modes? }, theme? }`), `theme` (`{ appearance, theme?, tokens? }`), `result` (`requestId` + `{ status, receiptId?, applied?, message?, data? }`), `error` (`requestId?` + `{ code, message }`).
+- `BRIDGE_LIMITS`: `maxEnvelopeBytes` `327,680`, `maxOutputBytes`/`maxDropFileBytes`/`maxResultBytes` `262,144`, `maxInputTextBytes` `8,192`, `maxDropFiles` `4`, `maxErrorMessageLength` `512`, `maxFilenameLength` `128`, `maxThemeTokens` `64`, `maxDepth` `12`.
+- `RESULT_STATUS_VALUES` (6): `sent`, `blocked_by_pending`, `busy`, `unavailable`, `uncertain`, `ok` (never mark writes applied). Forbidden keys: prototype (`forbidden_key`), path keys above (`external_path_rejected`), command (`forbidden_field`: `command`, `shell`, `prompt`, `exec`, `cwd`, `env`, `argv`, `args`). Lifecycle errors: `app_changed`, `app_removed`, `route_unavailable`.
 
 ## Reference and Verification
 
-- See `packs/writing/apps/dude-pack-writing-prose-polisher/` for full file-drop intake and Before/After line diff patterns.
-- Checklist: `provides.apps` matches `apps/`; `app.json` passes closed v1 schema and single-pack route ownership; no symlinks, dotfiles, inline scripts, `/api/*` fetches, or raw `app.json` reads; `--dude-*` fallbacks stay visually neutral; `applied: false` handoffs and `app_changed`/`app_removed`/`route_unavailable` errors display honestly.
-- Project and verify after editing authoritative `packs/<pack>/` files: run `node .github/skills/dude-compose/compose.mjs refresh <pack> --root .` for an installed pack with apps enabled, `compose.mjs add-app <pack> --root .` if installed with `--no-apps`, or `compose.mjs add <pack> --root .` for a new pack, then run `node .github/skills/dude-compose/compose.mjs verify --root .` and `node .github/skills/dude-lint/lint.mjs .` (or run `compose.mjs verify --root .` alone without installing).
+- Reference: `packs/writing/apps/dude-pack-writing-prose-polisher/` (`app.json` + `surface.json`, zero HTML/JS/CSS: `FileDropZone` samples, `ChoicePicker`, `DiffViewer`, `MarkdownPreview`, `setPaths`, `CopyAction`, `DownloadAction` + `deriveFilename`).
+- Verify `provides.apps`, closed `app.json` v1, placeholder routes (`@dude-pack-<pack>-<slug>`, `.github/skills/dude-pack-<pack>-<slug>/`), declarative zero-code + capability checks, iframe CSP + neutral `--dude-*` fallbacks, and honest error/handoff states.
+- Project/verify after editing `packs/<pack>/`: `node .github/skills/dude-compose/compose.mjs refresh <pack> --root .` (installed), `compose.mjs add-app <pack> --root .` (`--no-apps`), or `compose.mjs add <pack> --root .` (new), then `node .github/skills/dude-compose/compose.mjs verify --root .` and `node .github/skills/dude-lint/lint.mjs .` (or `compose.mjs verify --root .` alone).

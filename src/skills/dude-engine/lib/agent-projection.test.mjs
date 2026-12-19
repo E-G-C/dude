@@ -15,7 +15,7 @@ const CORE_AGENTS_DIRECTORY = fileURLToPath(new URL('../../../agents/', import.m
 const GENERATED_AGENTS_DIRECTORY = fileURLToPath(new URL('../../../../.github/agents/', import.meta.url));
 const CONFIG = loadAgentModelConfig(CONFIG_PATH);
 const COPILOT_TOOLS = Object.freeze([
-  'read', 'edit', 'search', 'execute', 'todo', 'agent', 'dude_needs_you', 'dude_a2a_propose', 'dude_a2a_conversation',
+  'read', 'edit', 'search', 'execute', 'todo', 'agent', 'dude_needs_you', 'dude_mini_app_run', 'dude_a2a_propose', 'dude_a2a_conversation',
   'workiq/*', 'workiq2/*',
 ]);
 const DEFAULT_TOOLS = Object.freeze(['read', 'edit', 'search', 'execute', 'todo', 'agent']);
@@ -583,7 +583,7 @@ test('projects the coordinator-only Needs You and A2A proposal/conversation gran
   const cases = [
     {
       stem: 'dude',
-      expectedTools: ['read', 'edit', 'search', 'execute', 'todo', 'agent', 'dude_needs_you', 'dude_a2a_propose', 'dude_a2a_conversation'],
+      expectedTools: ['read', 'edit', 'search', 'execute', 'todo', 'agent', 'dude_needs_you', 'dude_mini_app_run', 'dude_a2a_propose', 'dude_a2a_conversation'],
     },
     {
       stem: 'dude-spec-lead',
