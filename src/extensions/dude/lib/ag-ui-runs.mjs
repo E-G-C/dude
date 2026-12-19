@@ -17,7 +17,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { resolveMutationPath } from '../../../skills/dude-engine/lib/workspace-paths.mjs';
-import { A2UI_LIMITS, getPointer } from './a2ui.mjs';
+import {
+  A2UI_LIMITS,
+  deletePointer,
+  getPointer,
+  parseA2uiMessages,
+  parsePointer,
+  setPointer,
+} from './a2ui.mjs';
 import {
   AGUI_EVENT_TYPES,
   AGUI_LIMITS,
@@ -389,6 +396,70 @@ function isCreateSurfaceOperation(op) {
 }
 
 /**
+ * Clone `baseModel` (or `{}`) and overlay pointer entries sorted by RFC 6901
+ * segment depth ascending so ancestor edits precede descendant edits.
+ * `undefined` deletes the pointer; any other value prepares array ancestors
+ * (padding out-of-length canonical indices with `null` to prevent sparse holes
+ * and replacing array parents with `{}` for non-index or out-of-bounds segments)
+ * before writing via `setPointer`.
+ *
+ * @param {Readonly<Record<string, unknown>> | null | undefined} baseModel
+ * @param {Record<string, unknown> | null | undefined} valuesByPointer
+ * @returns {Record<string, unknown>}
+ */
+function overlayPointerValues(baseModel, valuesByPointer) {
+  /** @type {Record<string, unknown>} */
+  let out = isPlainObject(baseModel) ? structuredClone(baseModel) : {};
+  if (!isPlainObject(valuesByPointer)) return out;
+  const pointers = Object.getOwnPropertyNames(valuesByPointer)
+    .map((ptr) => ({ ptr, segments: parsePointer(ptr) }))
+    .sort((a, b) => a.segments.length - b.segments.length);
+  const pointerOpts = { maxStringBytes: AGUI_LIMITS.maxPayloadBytes };
+  for (const { ptr, segments } of pointers) {
+    const value = valuesByPointer[ptr];
+    if (value === undefined) {
+      out = deletePointer(out, ptr, pointerOpts);
+    } else {
+      for (let i = 0; i < segments.length; i += 1) {
+        const parentPtr = i === 0
+          ? '/'
+          : `/${segments.slice(0, i).map((s) => s.replace(/~/g, '~0').replace(/\//g, '~1')).join('/')}`;
+        const parentVal = getPointer(out, parentPtr);
+        const seg = segments[i];
+        if (Array.isArray(parentVal)) {
+          if (/^(?:0|[1-9]\d*)$/.test(seg) && Number(seg) < A2UI_LIMITS.maxListItems) {
+            const idx = Number(seg);
+            if (idx > parentVal.length) {
+              const padded = parentVal.slice();
+              while (padded.length < idx) padded.push(null);
+              out = setPointer(out, parentPtr, padded, pointerOpts);
+            }
+          } else {
+            out = setPointer(out, parentPtr, {}, pointerOpts);
+          }
+        }
+      }
+      out = setPointer(out, ptr, value, pointerOpts);
+    }
+  }
+  return out;
+}
+
+/**
+ * Sanitize an owned runtime error message for inclusion in tool refusal diagnostics.
+ * Collapses control characters and newlines to spaces, trims, and slices to 512 chars.
+ * @param {unknown} rawMessage
+ * @returns {string}
+ */
+function sanitizeRefusalMessage(rawMessage) {
+  if (typeof rawMessage !== 'string') return '';
+  return rawMessage
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu, ' ')
+    .trim()
+    .slice(0, 512);
+}
+
+/**
  * Build the minimal pointer-only run prompt dispatched to the host session.
  * Names ONLY `runId`, `threadId`, `surfaceId`, and `pack/appId` — never
  * embeds raw user prose, dropped-file contents, or action context.
@@ -487,8 +558,11 @@ export function classifyAguiRunError(error) {
  * @property {string} providerGeneration
  * @property {string} pack
  * @property {string} appId
+ * @property {'iframe' | 'declarative'} appKind
  * @property {string} appName
  * @property {string} appRevision
+ * @property {readonly unknown[] | null} initialSurface
+ * @property {Readonly<Record<string, unknown>> | null} initialDataModel
  * @property {readonly import('../../../skills/dude-engine/lib/pack-app.mjs').PackAppRoute[]} routes
  * @property {string | null} mode
  * @property {string | null} modeLabel
@@ -499,6 +573,8 @@ export function classifyAguiRunError(error) {
  * @property {string[]} userEditedPaths
  * @property {string} snapshotMessageId
  * @property {unknown[]} operations
+ * @property {number} emittedCount
+ * @property {number} refusedEmitCount
  * @property {number} eventCount
  * @property {Set<string>} usedToolCallIds
  * @property {boolean} dispatchStarted
@@ -1083,6 +1159,12 @@ export function createAguiRuns({
     const snapshotMessageId = `a2ui-${randomUUID()}`;
     /** @type {unknown[]} */
     let priorOperations = [];
+    const isDeclarativeSeed = verified.kind === 'declarative'
+      && Array.isArray(verified.initialSurface)
+      && verified.initialSurface.length > 0
+      && surfaceId === `${verified.pack}:${verified.appId}`;
+    /** @type {Readonly<Record<string, unknown>> | null} */
+    let initialDataModel = null;
 
     try {
       if (activeRuns.has(input.runId)) {
@@ -1094,6 +1176,21 @@ export function createAguiRuns({
       // materialized `createSurface` baseline so multi-turn iteration never hits the
       // 256-operation or 256 KiB payload ceiling while still preserving `userEditedPaths`.
       const rawBeforeStart = store.getRawSurface(input.threadId, surfaceId);
+      /** @type {Readonly<import('./a2ui.mjs').A2uiRawSurfaceState> | null} */
+      let seededRaw = null;
+      if (isDeclarativeSeed && verified.initialSurface) {
+        const parsedInitial = parseA2uiMessages(verified.initialSurface, {
+          registry,
+          allowPartialDegradation: true,
+          allowIncomplete: false,
+          maxPayloadBytes: AGUI_LIMITS.maxPayloadBytes,
+          maxStringBytes: AGUI_LIMITS.maxPayloadBytes,
+        });
+        seededRaw = Object.hasOwn(parsedInitial.rawSurfacesById, surfaceId)
+          ? parsedInitial.rawSurfacesById[surfaceId]
+          : null;
+        initialDataModel = seededRaw ? seededRaw.dataModel : null;
+      }
       if (rawBeforeStart) {
         const components = Object.values(rawBeforeStart.componentsById);
         /** @type {Record<string, unknown>} */
@@ -1104,6 +1201,40 @@ export function createAguiRuns({
           dataModel: rawBeforeStart.dataModel,
         };
         priorOperations = [{ version: '1.0', createSurface: createPayload }];
+      } else if (seededRaw) {
+        const components = Object.values(seededRaw.componentsById);
+        let seededDataModel = seededRaw.dataModel;
+        if (userEditedValues) {
+          try {
+            seededDataModel = overlayPointerValues(seededRaw.dataModel, userEditedValues);
+          } catch {
+            // Defer authoritative userEditedValues validation to store.startRun below;
+            // if valid on its own, fall back to the declared baseline and let applySnapshot overlay edits.
+            seededDataModel = seededRaw.dataModel;
+          }
+        }
+        /** @type {Record<string, unknown>} */
+        let seededCreateOp = {
+          version: '1.0',
+          createSurface: {
+            surfaceId,
+            catalogId: seededRaw.catalogId,
+            ...(components.length > 0 ? { components } : {}),
+            dataModel: seededDataModel,
+          },
+        };
+        if (Buffer.byteLength(JSON.stringify(seededCreateOp), 'utf8') > Math.floor(AGUI_LIMITS.maxPayloadBytes / 2)) {
+          seededCreateOp = {
+            version: '1.0',
+            createSurface: {
+              surfaceId,
+              catalogId: seededRaw.catalogId,
+              ...(components.length > 0 ? { components } : {}),
+              dataModel: seededRaw.dataModel,
+            },
+          };
+        }
+        priorOperations = [seededCreateOp];
       } else {
         priorOperations = [];
       }
@@ -1146,8 +1277,11 @@ export function createAguiRuns({
       providerGeneration,
       pack: verified.pack,
       appId: verified.appId,
+      appKind: verified.kind,
       appName: verified.name,
       appRevision: verified.appRevision,
+      initialSurface: isDeclarativeSeed ? verified.initialSurface : null,
+      initialDataModel,
       routes: verified.routes,
       mode: verified.mode,
       modeLabel: verified.modeLabel,
@@ -1158,6 +1292,8 @@ export function createAguiRuns({
       userEditedPaths: dudeApp.userEditedPaths ? [...dudeApp.userEditedPaths] : [],
       snapshotMessageId,
       operations: priorOperations,
+      emittedCount: 0,
+      refusedEmitCount: 0,
       eventCount: 1,
       usedToolCallIds: new Set(),
       dispatchStarted: false,
@@ -1277,6 +1413,7 @@ export function createAguiRuns({
 
     activeRun.snapshotMessageId = nextMessageId;
     activeRun.operations = nextOperations;
+    activeRun.emittedCount += 1;
     activeRun.eventCount += 1;
     broadcastEvent(activeRun, snapshot);
     publish();
@@ -1379,6 +1516,21 @@ export function createAguiRuns({
         const supportedCatalogIds = Array.isArray(rendererCatalogIds)
           ? registryCatalogIds.filter((cid) => rendererCatalogIds.includes(cid))
           : [...registryCatalogIds];
+        let readDataModel = liveEntry.dataModel;
+        if (liveEntry.latestSnapshot === null && activeRun.initialDataModel !== null) {
+          /** @type {Record<string, unknown>} */
+          const editedOverlay = {};
+          for (const ptr of liveEntry.userEditedPaths) {
+            editedOverlay[ptr] = Object.hasOwn(liveEntry.userEditedValues, ptr)
+              ? liveEntry.userEditedValues[ptr]
+              : undefined;
+          }
+          try {
+            readDataModel = overlayPointerValues(activeRun.initialDataModel, editedOverlay);
+          } catch {
+            readDataModel = liveEntry.dataModel;
+          }
+        }
         return toolResult({
           status: 'ok',
           runId: activeRun.runId,
@@ -1389,6 +1541,7 @@ export function createAguiRuns({
           providerGeneration: activeRun.providerGeneration,
           pack: activeRun.pack,
           appId: activeRun.appId,
+          appKind: activeRun.appKind,
           name: activeRun.appName,
           appRevision: activeRun.appRevision,
           routes: activeRun.routes,
@@ -1399,20 +1552,28 @@ export function createAguiRuns({
           a2uiAction: activeRun.a2uiAction,
           a2uiRendererCapabilities: activeRun.a2uiRendererCapabilities,
           supportedCatalogIds,
+          surfaceSeeded: activeRun.operations.length > 0,
+          initialSurface: activeRun.initialSurface,
           userEditedPaths: liveEntry.userEditedPaths,
           latestSnapshot: liveEntry.latestSnapshot,
-          dataModel: liveEntry.dataModel,
+          dataModel: readDataModel,
         });
       }
 
       if (op === 'emit') {
-        if (ownKeys.some((key) => key !== 'op' && key !== 'runId' && key !== 'operations')) {
-          throw new AguiError('invalid_input', 'op="emit" accepts only "op", "runId", and "operations".');
+        let applied;
+        try {
+          if (ownKeys.some((key) => key !== 'op' && key !== 'runId' && key !== 'operations')) {
+            throw new AguiError('invalid_input', 'op="emit" accepts only "op", "runId", and "operations".');
+          }
+          if (!Object.hasOwn(args, 'operations')) {
+            throw new AguiError('invalid_input', 'op="emit" requires "operations".');
+          }
+          applied = applyAndBroadcastOperations(activeRun, /** @type {unknown[]} */ (args.operations));
+        } catch (error) {
+          activeRun.refusedEmitCount += 1;
+          throw error;
         }
-        if (!Object.hasOwn(args, 'operations')) {
-          throw new AguiError('invalid_input', 'op="emit" requires "operations".');
-        }
-        const applied = applyAndBroadcastOperations(activeRun, /** @type {unknown[]} */ (args.operations));
         activeRun.usedToolCallIds.add(invocation.toolCallId);
         return toolResult({
           status: 'emitted',
@@ -1432,7 +1593,17 @@ export function createAguiRuns({
           : checkText(args.summary, 'summary', MAX_SUMMARY_BYTES);
 
         if (args.operations !== undefined) {
-          applyAndBroadcastOperations(activeRun, /** @type {unknown[]} */ (args.operations));
+          try {
+            applyAndBroadcastOperations(activeRun, /** @type {unknown[]} */ (args.operations));
+          } catch (error) {
+            activeRun.refusedEmitCount += 1;
+            throw error;
+          }
+        } else if (activeRun.emittedCount === 0 && (activeRun.a2uiAction !== null || activeRun.refusedEmitCount > 0)) {
+          throw new AguiError(
+            'no_operations_emitted',
+            'Cannot finish this mini-app run before at least one A2UI operation has been applied. Pass operations to op="emit" or op="finish", or call op="fail" if the run cannot complete.',
+          );
         }
 
         const resultPayload = summary !== undefined ? { summary } : undefined;
@@ -1492,6 +1663,9 @@ export function createAguiRuns({
         code: errorCode,
       });
     } catch (error) {
+      const isOwnedError = error instanceof AguiError
+        || error instanceof AguiRunError
+        || error instanceof PackAppsRuntimeError;
       const reason = error instanceof AguiError
         ? error.code
         : error instanceof AguiRunError
@@ -1499,7 +1673,18 @@ export function createAguiRuns({
           : error instanceof PackAppsRuntimeError
             ? error.code
             : 'invalid_input';
-      return toolResult({ status: 'refused', reason }, 'failure');
+      /** @type {Record<string, unknown>} */
+      const payload = { status: 'refused', reason };
+      if (isOwnedError) {
+        if (error instanceof AguiError && error.detailCode) {
+          payload.a2uiCode = error.detailCode;
+        }
+        const message = sanitizeRefusalMessage(error.message);
+        if (message.length > 0) {
+          payload.message = message;
+        }
+      }
+      return toolResult(payload, 'failure');
     }
   }
 
@@ -1590,7 +1775,7 @@ export function createAguiRuns({
     registry,
     tool: {
       name: TOOL_NAME,
-      description: 'Read verified routes, literal user input, read-only dropped file copies, and current surface state for an active Dude Canvas pack mini-app AG-UI run; emit validated A2UI 1.0 surface operations; and finish or fail the run. Strictly bound to the exact active runId, session, workspace, surfaceId, and installed app revision.',
+      description: 'Read verified routes, literal user input, read-only dropped file copies, and current surface state for an active Dude Canvas pack mini-app AG-UI run; emit validated A2UI 1.0 surface operations; and finish or fail the run. Pass final operations directly in finish, or wait for emit to return status="emitted" before calling finish (never in parallel). Strictly bound to the exact active runId, session, workspace, surfaceId, and installed app revision.',
       parameters: AGUI_RUN_TOOL_PARAMETERS,
       handler: invokeTool,
     },

@@ -4085,3 +4085,861 @@ test('117 T001 polish: custom dude:mini-app SSE streaming over HTTP, > 4 KiB BOM
   assert.equal(after12.dataModel.userLock, 'now-agent-updatable');
   assert.equal(after12.dataModel.removedField, 'now-restorable');
 });
+
+// ---------------------------------------------------------------------------
+// 19. Declarative Pass 1 seeding, refusal diagnostics, and empty-finish guard
+// ---------------------------------------------------------------------------
+
+/**
+ * Provision a disposable workspace with one installed declarative fixture mini-app
+ * (`notes/decl-helper`) and its declared `surface.json`.
+ * @param {import('node:test').TestContext} t
+ */
+function setupDeclarativeMiniAppWorkspace(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-agui-decl-test-'));
+  t.after(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const declSurface = [
+    {
+      version: '1.0',
+      createSurface: {
+        surfaceId: 'notes:decl-helper',
+        catalogId: DEFAULT_A2UI_CATALOG_ID,
+        components: [
+          { id: 'root', component: 'Column', children: ['drop', 'note', 'diff', 'notes'] },
+          { id: 'drop', component: 'FileDropZone', '@catalogId': DUDE_MINI_APP_CATALOG_ID, value: { '@path': '/draft/files' } },
+          { id: 'note', component: 'TextField', label: 'Focus note', value: { '@path': '/draft/focusNote' }, variant: 'longText' },
+          {
+            id: 'diff',
+            component: 'DiffViewer',
+            '@catalogId': DUDE_MINI_APP_CATALOG_ID,
+            before: { '@path': '/draft/files/0/content' },
+            after: { '@path': '/result/revised' },
+          },
+          {
+            id: 'notes',
+            component: 'MarkdownPreview',
+            '@catalogId': DUDE_MINI_APP_CATALOG_ID,
+            content: { '@path': '/result/notes' },
+          },
+        ],
+        dataModel: {
+          draft: {
+            files: [],
+            mode: 'standard',
+            focusNote: '',
+            optionalTag: 'default-tag',
+          },
+          result: {
+            notes: '',
+            revised: '',
+          },
+        },
+      },
+    },
+  ];
+
+  const manifest = {
+    schemaVersion: 1,
+    kind: 'declarative',
+    id: 'decl-helper',
+    pack: 'notes',
+    name: 'Declarative Helper',
+    category: 'Notes',
+    icon: 'pen',
+    description: 'Declarative fixture mini-app for Pass 1 seeding tests.',
+    keywords: ['notes', 'declarative', 'fixture'],
+    accepts: 'Plain Markdown or text notes',
+    surface: 'surface.json',
+    routes: [
+      { kind: 'skill', name: 'dude-pack-notes-format' },
+    ],
+    capabilities: {
+      invokeRoutes: true,
+      output: ['copy', 'diff', 'download'],
+      fileDrop: {
+        extensions: ['.md', '.txt'],
+        mimeTypes: ['text/markdown', 'text/plain'],
+        maxBytes: 262_144,
+        maxFiles: 2,
+      },
+    },
+    modes: [
+      { id: 'standard', label: 'Standard pass', description: 'Applies standard formatting.' },
+      { id: 'brief', label: 'Brief pass', description: 'Applies compact formatting.' },
+    ],
+  };
+
+  const relPath = '.github/apps/dude-pack-notes-decl-helper';
+  const appDir = path.join(root, '.github', 'apps', 'dude-pack-notes-decl-helper');
+  fs.mkdirSync(appDir, { recursive: true });
+  fs.writeFileSync(path.join(appDir, 'app.json'), JSON.stringify(manifest, null, 2), 'utf8');
+  fs.writeFileSync(path.join(appDir, 'surface.json'), JSON.stringify(declSurface, null, 2), 'utf8');
+
+  const skillAbs = path.join(root, '.github', 'skills', 'dude-pack-notes-format', 'SKILL.md');
+  fs.mkdirSync(path.dirname(skillAbs), { recursive: true });
+  fs.writeFileSync(skillAbs, '---\nname: dude-pack-notes-format\ndescription: Fixture skill.\n---\n# format\n', 'utf8');
+
+  const profileAbs = path.join(root, '.dude', 'metadata', 'profile.md');
+  fs.mkdirSync(path.dirname(profileAbs), { recursive: true });
+  fs.writeFileSync(
+    profileAbs,
+    serializeProfileDocument({
+      installed: {
+        notes: {
+          files: [relPath, '.github/skills/dude-pack-notes-format'].sort(),
+          source: { type: 'local', location: 'packs' },
+        },
+      },
+    }),
+    'utf8',
+  );
+
+  const installed = readInstalledPackApps(root);
+  assert.equal(installed.items.length, 1);
+  return { root, app: installed.items[0], declSurface };
+}
+
+test('declarative Pass 1 action run seeds initialSurface so updateDataModel-only emit succeeds, merges read dataModel, and guards large files', async (t) => {
+  const { root, app, declSurface } = setupDeclarativeMiniAppWorkspace(t);
+  const aguiRuns = createAguiRuns({ root });
+  t.after(() => aguiRuns.dispose());
+  aguiRuns.bindHost({
+    hostKind: 'custom',
+    sessionId: 'decl-pass1-session',
+    sendImmediate: async () => 'msg-decl-1',
+    readPendingQueue: async () => ({ items: [], steeringMessages: [] }),
+  });
+
+  const surfaceId = 'notes:decl-helper';
+  const droppedFile = { name: 'draft.md', mimeType: 'text/markdown', content: '# Draft\n\nOriginal paragraph.\n' };
+  const events = /** @type {any[]} */ ([]);
+  const handle = await aguiRuns.startRun(
+    makeMiniAppRunInput({
+      app,
+      threadId: 't-decl-1',
+      runId: 'r-decl-pass1',
+      surfaceId,
+      state: {
+        draft: {
+          files: [droppedFile],
+          focusNote: 'Keep technical identifiers exact.',
+        },
+      },
+      dudeAppOverrides: {
+        mode: 'standard',
+        input: 'Keep technical identifiers exact.',
+        files: [droppedFile],
+        userEditedPaths: ['/draft/files', '/draft/focusNote', '/draft/optionalTag'],
+      },
+      forwardedPropsOverrides: {
+        a2uiAction: createA2uiAction({
+          name: 'run_pass',
+          surfaceId,
+          sourceComponentId: 'run-btn',
+          context: { mode: 'standard' },
+        }),
+      },
+    }),
+    { onEvent: (ev) => events.push(ev) },
+  );
+
+  // op="read" returns declarative metadata, surfaceSeeded=true, initialSurface, and merged default + user-edited dataModel while latestSnapshot is still null.
+  const read1 = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'read', runId: 'r-decl-pass1' },
+    makeToolInvocation('decl-pass1-session'),
+  ));
+  assert.equal(read1.resultType, 'success');
+  assert.equal(read1.body.appKind, 'declarative');
+  assert.equal(read1.body.surfaceSeeded, true);
+  assert.deepEqual(read1.body.initialSurface, declSurface);
+  assert.equal(read1.body.latestSnapshot, null);
+  assert.deepEqual(read1.body.dataModel, {
+    draft: {
+      files: [droppedFile],
+      mode: 'standard',
+      focusNote: 'Keep technical identifiers exact.',
+    },
+    result: {
+      notes: '',
+      revised: '',
+    },
+  });
+
+  // First op="emit" with ONLY updateDataModel succeeds without resending createSurface!
+  const emit1 = parseToolResult(await aguiRuns.tool.handler(
+    {
+      op: 'emit',
+      runId: 'r-decl-pass1',
+      operations: [
+        {
+          version: '1.0',
+          updateDataModel: {
+            surfaceId,
+            path: '/result',
+            value: { notes: '- Tightened phrasing.', revised: '# Draft\n\nClear paragraph.\n' },
+          },
+        },
+        {
+          version: '1.0',
+          updateDataModel: {
+            surfaceId,
+            path: '/draft/focusNote',
+            value: 'agent-attempted-overwrite',
+          },
+        },
+      ],
+    },
+    makeToolInvocation('decl-pass1-session'),
+  ));
+  assert.equal(emit1.resultType, 'success');
+  assert.equal(emit1.body.status, 'emitted');
+  assert.equal(emit1.body.appliedOperationCount, 3);
+
+  const finish1 = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'finish', runId: 'r-decl-pass1', summary: 'Pass 1 done.' },
+    makeToolInvocation('decl-pass1-session'),
+  ));
+  assert.equal(finish1.resultType, 'success');
+  assert.equal(finish1.body.status, 'finished');
+  const terminal = await handle.done;
+  assert.equal(terminal.type, AGUI_EVENT_TYPES.RUN_FINISHED);
+
+  // Broadcast ACTIVITY_SNAPSHOT preserves the full declarative component tree and protected userEditedPaths.
+  const snapshots = events.filter((e) => e.type === AGUI_EVENT_TYPES.ACTIVITY_SNAPSHOT);
+  assert.equal(snapshots.length, 1);
+  assert.equal(snapshots[0].content.a2ui_operations.length, 3);
+  assert.equal(snapshots[0].content.a2ui_operations[0].createSurface.components.length, 5);
+  assert.equal(snapshots[0].content.a2ui_operations[0].createSurface.components[2].component, 'TextField');
+
+  const stored = aguiRuns.getSurface('t-decl-1', surfaceId);
+  assert.ok(stored);
+  assert.equal(stored.surface?.componentsById.diff?.component, 'DiffViewer');
+  assert.deepEqual(stored.dataModel.result, { notes: '- Tightened phrasing.', revised: '# Draft\n\nClear paragraph.\n' });
+  assert.equal(stored.dataModel.draft.focusNote, 'Keep technical identifiers exact.');
+  assert.equal(Object.hasOwn(stored.dataModel.draft, 'optionalTag'), false);
+
+  // Large-file guard (> maxPayloadBytes / 2): seeded createSurface stays compact so agent updateDataModel fits within maxPayloadBytes while store preserves userEditedPaths.
+  const largeDraftContent = `${'Line of large draft prose for payload guard testing.\n'.repeat(2_650)}`;
+  assert.ok(Buffer.byteLength(largeDraftContent, 'utf8') > Math.floor(AGUI_LIMITS.maxPayloadBytes / 2));
+  const largeRevisedContent = `${'Line of concise revised prose for payload guard test.\n'.repeat(1_550)}`;
+  const largeFile = { name: 'big.md', mimeType: 'text/markdown', content: largeDraftContent };
+  const largeEvents = /** @type {any[]} */ ([]);
+  const largeHandle = await aguiRuns.startRun(
+    makeMiniAppRunInput({
+      app,
+      threadId: 't-decl-large',
+      runId: 'r-decl-large',
+      surfaceId,
+      state: { draft: { files: [largeFile] } },
+      dudeAppOverrides: {
+        files: [largeFile],
+        userEditedPaths: ['/draft/files'],
+      },
+      forwardedPropsOverrides: {
+        a2uiAction: createA2uiAction({
+          name: 'run_pass',
+          surfaceId,
+          sourceComponentId: 'run-btn',
+        }),
+      },
+    }),
+    { onEvent: (ev) => largeEvents.push(ev) },
+  );
+  const largeFinish = parseToolResult(await aguiRuns.tool.handler(
+    {
+      op: 'finish',
+      runId: 'r-decl-large',
+      operations: [{
+        version: '1.0',
+        updateDataModel: {
+          surfaceId,
+          path: '/result',
+          value: { notes: '- Guarded large file cleanly.', revised: largeRevisedContent },
+        },
+      }],
+    },
+    makeToolInvocation('decl-pass1-session'),
+  ));
+  assert.equal(largeFinish.resultType, 'success', `large file updateDataModel failed: ${JSON.stringify(largeFinish.body)}`);
+  await largeHandle.done;
+  const largeSnap = largeEvents.find((e) => e.type === AGUI_EVENT_TYPES.ACTIVITY_SNAPSHOT);
+  assert.ok(largeSnap);
+  assert.deepEqual(largeSnap.content.a2ui_operations[0].createSurface.dataModel.draft.files, []);
+  const largeStored = aguiRuns.getSurface('t-decl-large', surfaceId);
+  assert.equal(largeStored?.dataModel.draft.files[0].content, largeDraftContent);
+  assert.equal(largeStored?.dataModel.result.revised, largeRevisedContent);
+});
+
+test('declarative Pass 1 with explicit createSurface still replaces the seeded surface cleanly', async (t) => {
+  const { root, app } = setupDeclarativeMiniAppWorkspace(t);
+  const aguiRuns = createAguiRuns({ root });
+  t.after(() => aguiRuns.dispose());
+  aguiRuns.bindHost({
+    hostKind: 'custom',
+    sessionId: 'decl-replace-session',
+    sendImmediate: async () => 'msg-decl-replace',
+    readPendingQueue: async () => ({ items: [], steeringMessages: [] }),
+  });
+
+  const surfaceId = 'notes:decl-helper';
+  const events = /** @type {any[]} */ ([]);
+  const handle = await aguiRuns.startRun(
+    makeMiniAppRunInput({
+      app,
+      threadId: 't-decl-replace',
+      runId: 'r-decl-replace',
+      surfaceId,
+      state: { draft: { focusNote: 'User protected note' } },
+      dudeAppOverrides: { userEditedPaths: ['/draft/focusNote'] },
+      forwardedPropsOverrides: {
+        a2uiAction: createA2uiAction({
+          name: 'run_pass',
+          surfaceId,
+          sourceComponentId: 'run-btn',
+        }),
+      },
+    }),
+    { onEvent: (ev) => events.push(ev) },
+  );
+
+  const replaceRes = parseToolResult(await aguiRuns.tool.handler(
+    {
+      op: 'finish',
+      runId: 'r-decl-replace',
+      operations: [{
+        version: '1.0',
+        createSurface: {
+          surfaceId,
+          catalogId: DEFAULT_A2UI_CATALOG_ID,
+          components: [
+            { id: 'root', component: 'Column', children: ['custom-heading'] },
+            { id: 'custom-heading', component: 'Text', text: 'Custom replaced surface', variant: 'h2' },
+          ],
+          dataModel: {
+            draft: { focusNote: 'overwrite-attempt' },
+            result: { notes: 'Replaced.', revised: 'Fresh output.' },
+          },
+        },
+      }],
+    },
+    makeToolInvocation('decl-replace-session'),
+  ));
+  assert.equal(replaceRes.resultType, 'success');
+  await handle.done;
+
+  const snap = events.find((e) => e.type === AGUI_EVENT_TYPES.ACTIVITY_SNAPSHOT);
+  assert.ok(snap);
+  assert.equal(snap.content.a2ui_operations.length, 1);
+  const stored = aguiRuns.getSurface('t-decl-replace', surfaceId);
+  assert.ok(stored);
+  assert.equal(stored.surface?.componentsById['custom-heading']?.component, 'Text');
+  assert.equal(stored.surface?.componentsById.diff, undefined);
+  assert.equal(stored.dataModel.draft.focusNote, 'User protected note');
+  assert.equal(stored.dataModel.result.revised, 'Fresh output.');
+});
+
+test('refusal diagnostics surface a2uiCode and sanitized message for owned errors on unseeded iframe and invalid updateDataModel', async (t) => {
+  const { root, app } = setupMiniAppWorkspace(t);
+  const aguiRuns = createAguiRuns({ root });
+  t.after(() => aguiRuns.dispose());
+  aguiRuns.bindHost({
+    hostKind: 'custom',
+    sessionId: 'diag-session',
+    sendImmediate: async () => 'msg-diag',
+    readPendingQueue: async () => ({ items: [], steeringMessages: [] }),
+  });
+
+  const surfaceId = 'notes:draft-helper';
+  const handle = await aguiRuns.startRun(
+    makeMiniAppRunInput({ app, threadId: 't-diag', runId: 'r-diag-1', surfaceId }),
+  );
+
+  // op="read" on unseeded iframe exposes appKind="iframe", surfaceSeeded=false, initialSurface=null.
+  const readRes = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'read', runId: 'r-diag-1' },
+    makeToolInvocation('diag-session'),
+  ));
+  assert.equal(readRes.resultType, 'success');
+  assert.equal(readRes.body.appKind, 'iframe');
+  assert.equal(readRes.body.surfaceSeeded, false);
+  assert.equal(readRes.body.initialSurface, null);
+
+  // Unseeded iframe emit with updateDataModel returns exact A2UI detailCode + message.
+  const unseededEmit = parseToolResult(await aguiRuns.tool.handler(
+    {
+      op: 'emit',
+      runId: 'r-diag-1',
+      operations: [{ version: '1.0', updateDataModel: { surfaceId, path: '/result', value: 'hello' } }],
+    },
+    makeToolInvocation('diag-session'),
+  ));
+  assert.equal(unseededEmit.resultType, 'failure');
+  assert.deepEqual(unseededEmit.body, {
+    status: 'refused',
+    reason: 'invalid_a2ui_operation',
+    a2uiCode: 'invalid_envelope',
+    message: 'Surface not active.',
+  });
+
+  // Seed surface, then emit invalid updateDataModel missing "value" -> includes message and a2uiCode.
+  const seedEmit = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'emit', runId: 'r-diag-1', operations: [makeCreateSurfaceOp(surfaceId)] },
+    makeToolInvocation('diag-session'),
+  ));
+  assert.equal(seedEmit.resultType, 'success');
+
+  const missingValueEmit = parseToolResult(await aguiRuns.tool.handler(
+    {
+      op: 'emit',
+      runId: 'r-diag-1',
+      operations: [{ version: '1.0', updateDataModel: { surfaceId, path: '/result' } }],
+    },
+    makeToolInvocation('diag-session'),
+  ));
+  assert.equal(missingValueEmit.resultType, 'failure');
+  assert.equal(missingValueEmit.body.status, 'refused');
+  assert.equal(missingValueEmit.body.reason, 'invalid_a2ui_operation');
+  assert.equal(missingValueEmit.body.a2uiCode, 'invalid_envelope');
+  assert.match(missingValueEmit.body.message, /value/i);
+
+  const finRes = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'finish', runId: 'r-diag-1', summary: 'Completed after diagnostics.' },
+    makeToolInvocation('diag-session'),
+  ));
+  assert.equal(finRes.resultType, 'success');
+  await handle.done;
+});
+
+test('empty finish guard refuses no-op finish on action runs and after refused emit while leaving the run active', async (t) => {
+  const { root, app } = setupMiniAppWorkspace(t);
+  const aguiRuns = createAguiRuns({ root });
+  t.after(() => aguiRuns.dispose());
+  aguiRuns.bindHost({
+    hostKind: 'custom',
+    sessionId: 'empty-finish-session',
+    sendImmediate: async () => 'msg-empty-finish',
+    readPendingQueue: async () => ({ items: [], steeringMessages: [] }),
+  });
+
+  const surfaceId = 'notes:draft-helper';
+
+  // Case A: action-triggered run (a2uiAction !== null) with zero emitted ops refuses empty finish and stays active.
+  const actionHandle1 = await aguiRuns.startRun(
+    makeMiniAppRunInput({
+      app,
+      threadId: 't-empty-a',
+      runId: 'r-empty-action-1',
+      surfaceId,
+      forwardedPropsOverrides: {
+        a2uiAction: createA2uiAction({
+          name: 'run_pass',
+          surfaceId,
+          sourceComponentId: 'btn-run',
+        }),
+      },
+    }),
+  );
+
+  const emptyFinish1 = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'finish', runId: 'r-empty-action-1', summary: 'Premature close' },
+    makeToolInvocation('empty-finish-session'),
+  ));
+  assert.equal(emptyFinish1.resultType, 'failure');
+  assert.equal(emptyFinish1.body.status, 'refused');
+  assert.equal(emptyFinish1.body.reason, 'no_operations_emitted');
+  assert.equal(typeof emptyFinish1.body.message, 'string');
+  assert.ok(emptyFinish1.body.message.length > 0);
+  assert.equal(aguiRuns.getSurface('t-empty-a', surfaceId)?.activeRun?.runId, 'r-empty-action-1');
+
+  // Subsequent emit + finish succeeds cleanly.
+  const okEmit1 = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'emit', runId: 'r-empty-action-1', operations: [makeCreateSurfaceOp(surfaceId)] },
+    makeToolInvocation('empty-finish-session'),
+  ));
+  assert.equal(okEmit1.resultType, 'success');
+  const okFinish1 = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'finish', runId: 'r-empty-action-1', summary: 'Finished after emit.' },
+    makeToolInvocation('empty-finish-session'),
+  ));
+  assert.equal(okFinish1.resultType, 'success');
+  await actionHandle1.done;
+
+  // Case B: action-triggered run recovers via single-step finish WITH operations after refused empty finish.
+  const actionHandle2 = await aguiRuns.startRun(
+    makeMiniAppRunInput({
+      app,
+      threadId: 't-empty-b',
+      runId: 'r-empty-action-2',
+      surfaceId,
+      forwardedPropsOverrides: {
+        a2uiAction: createA2uiAction({
+          name: 'run_pass',
+          surfaceId,
+          sourceComponentId: 'btn-run',
+        }),
+      },
+    }),
+  );
+  const emptyFinish2 = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'finish', runId: 'r-empty-action-2' },
+    makeToolInvocation('empty-finish-session'),
+  ));
+  assert.equal(emptyFinish2.resultType, 'failure');
+  assert.equal(emptyFinish2.body.reason, 'no_operations_emitted');
+  assert.equal(aguiRuns.getSurface('t-empty-b', surfaceId)?.activeRun?.runId, 'r-empty-action-2');
+
+  const directFinish2 = parseToolResult(await aguiRuns.tool.handler(
+    {
+      op: 'finish',
+      runId: 'r-empty-action-2',
+      operations: [makeCreateSurfaceOp(surfaceId)],
+      summary: 'One-step finish.',
+    },
+    makeToolInvocation('empty-finish-session'),
+  ));
+  assert.equal(directFinish2.resultType, 'success');
+  await actionHandle2.done;
+
+  // Case C: non-action run after a refused emit also refuses empty finish with no_operations_emitted and stays active.
+  const nonActionHandle = await aguiRuns.startRun(
+    makeMiniAppRunInput({
+      app,
+      threadId: 't-empty-c',
+      runId: 'r-empty-nonaction',
+      surfaceId,
+    }),
+  );
+  const badEmit = parseToolResult(await aguiRuns.tool.handler(
+    {
+      op: 'emit',
+      runId: 'r-empty-nonaction',
+      operations: [{ version: '1.0', updateDataModel: { surfaceId, path: '/x', value: 1 } }],
+    },
+    makeToolInvocation('empty-finish-session'),
+  ));
+  assert.equal(badEmit.resultType, 'failure');
+  assert.equal(badEmit.body.reason, 'invalid_a2ui_operation');
+
+  const refusedEmptyFinish = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'finish', runId: 'r-empty-nonaction' },
+    makeToolInvocation('empty-finish-session'),
+  ));
+  assert.equal(refusedEmptyFinish.resultType, 'failure');
+  assert.equal(refusedEmptyFinish.body.reason, 'no_operations_emitted');
+  assert.equal(typeof refusedEmptyFinish.body.message, 'string');
+  assert.ok(refusedEmptyFinish.body.message.length > 0);
+  assert.equal(aguiRuns.getSurface('t-empty-c', surfaceId)?.activeRun?.runId, 'r-empty-nonaction');
+
+  const recoveredFinish = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'finish', runId: 'r-empty-nonaction', operations: [makeCreateSurfaceOp(surfaceId)] },
+    makeToolInvocation('empty-finish-session'),
+  ));
+  assert.equal(recoveredFinish.resultType, 'success');
+  await nonActionHandle.done;
+
+  // Case D: after a no_operations_emitted refusal on an action run, op="fail" still terminates cleanly with RUN_ERROR.
+  const failEvents = /** @type {any[]} */ ([]);
+  const failActionHandle = await aguiRuns.startRun(
+    makeMiniAppRunInput({
+      app,
+      threadId: 't-empty-d',
+      runId: 'r-empty-action-fail',
+      surfaceId,
+      forwardedPropsOverrides: {
+        a2uiAction: createA2uiAction({
+          name: 'run_pass',
+          surfaceId,
+          sourceComponentId: 'btn-run',
+        }),
+      },
+    }),
+    { onEvent: (ev) => failEvents.push(ev) },
+  );
+  const refusedFinishBeforeFail = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'finish', runId: 'r-empty-action-fail' },
+    makeToolInvocation('empty-finish-session'),
+  ));
+  assert.equal(refusedFinishBeforeFail.resultType, 'failure');
+  assert.equal(refusedFinishBeforeFail.body.reason, 'no_operations_emitted');
+  assert.equal(aguiRuns.getSurface('t-empty-d', surfaceId)?.activeRun?.runId, 'r-empty-action-fail');
+
+  const failRes = parseToolResult(await aguiRuns.tool.handler(
+    {
+      op: 'fail',
+      runId: 'r-empty-action-fail',
+      errorMessage: 'Unable to produce valid surface updates.',
+      errorCode: 'pass_aborted',
+    },
+    makeToolInvocation('empty-finish-session'),
+  ));
+  assert.equal(failRes.resultType, 'success');
+  assert.equal(failRes.body.status, 'failed');
+  assert.equal(failRes.body.code, 'pass_aborted');
+  const failTerminal = await failActionHandle.done;
+  assert.equal(failTerminal.type, AGUI_EVENT_TYPES.RUN_ERROR);
+  assert.equal(failTerminal.code, 'pass_aborted');
+  assert.equal(failTerminal.message, 'Unable to produce valid surface updates.');
+  assert.ok(failEvents.some((e) => e.type === AGUI_EVENT_TYPES.RUN_ERROR && e.code === 'pass_aborted'));
+  assert.equal(aguiRuns.getSurface('t-empty-d', surfaceId)?.activeRun, null);
+
+  // Case E: on a non-action run, an invalid op="finish" with operations increments refusedEmitCount
+  // so a subsequent empty op="finish" without operations is refused with no_operations_emitted.
+  const invalidFinishHandle = await aguiRuns.startRun(
+    makeMiniAppRunInput({
+      app,
+      threadId: 't-empty-e',
+      runId: 'r-empty-nonaction-finish-err',
+      surfaceId,
+    }),
+  );
+  const badFinishWithOps = parseToolResult(await aguiRuns.tool.handler(
+    {
+      op: 'finish',
+      runId: 'r-empty-nonaction-finish-err',
+      operations: [{ version: '1.0', updateDataModel: { surfaceId, path: '/x', value: 1 } }],
+    },
+    makeToolInvocation('empty-finish-session'),
+  ));
+  assert.equal(badFinishWithOps.resultType, 'failure');
+  assert.equal(badFinishWithOps.body.reason, 'invalid_a2ui_operation');
+  assert.equal(aguiRuns.getSurface('t-empty-e', surfaceId)?.activeRun?.runId, 'r-empty-nonaction-finish-err');
+
+  const refusedEmptyAfterBadFinish = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'finish', runId: 'r-empty-nonaction-finish-err' },
+    makeToolInvocation('empty-finish-session'),
+  ));
+  assert.equal(refusedEmptyAfterBadFinish.resultType, 'failure');
+  assert.equal(refusedEmptyAfterBadFinish.body.reason, 'no_operations_emitted');
+  assert.equal(typeof refusedEmptyAfterBadFinish.body.message, 'string');
+  assert.ok(refusedEmptyAfterBadFinish.body.message.length > 0);
+  assert.equal(aguiRuns.getSurface('t-empty-e', surfaceId)?.activeRun?.runId, 'r-empty-nonaction-finish-err');
+
+  const recoveredAfterBadFinish = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'finish', runId: 'r-empty-nonaction-finish-err', operations: [makeCreateSurfaceOp(surfaceId)] },
+    makeToolInvocation('empty-finish-session'),
+  ));
+  assert.equal(recoveredAfterBadFinish.resultType, 'success');
+  await invalidFinishHandle.done;
+});
+
+test('declarative Pass 1 array-parent preparation handles out-of-length indices without sparse holes, non-index array pointers, secondary surfaceId, and read merge fallback', async (t) => {
+  const { root, app } = setupDeclarativeMiniAppWorkspace(t);
+  const aguiRuns = createAguiRuns({ root });
+  t.after(() => aguiRuns.dispose());
+  aguiRuns.bindHost({
+    hostKind: 'custom',
+    sessionId: 'decl-array-parent-session',
+    sendImmediate: async () => 'msg-decl-array-parent',
+    readPendingQueue: async () => ({ items: [], steeringMessages: [] }),
+  });
+
+  const surfaceId = 'notes:decl-helper';
+
+  // 1. Out-of-length protected array pointer against baseline files: [] pads with null (no sparse holes) on read and emit+finish.
+  const sparseEvents = /** @type {any[]} */ ([]);
+  const sparseHandle = await aguiRuns.startRun(
+    makeMiniAppRunInput({
+      app,
+      threadId: 't-decl-array-pad',
+      runId: 'r-decl-array-pad',
+      surfaceId,
+      state: {
+        draft: {
+          files: [null, { content: 'second' }],
+        },
+      },
+      dudeAppOverrides: {
+        userEditedPaths: ['/draft/files/1/content'],
+      },
+      forwardedPropsOverrides: {
+        a2uiAction: createA2uiAction({
+          name: 'run_pass',
+          surfaceId,
+          sourceComponentId: 'run-btn',
+        }),
+      },
+    }),
+    { onEvent: (ev) => sparseEvents.push(ev) },
+  );
+
+  const sparseRead = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'read', runId: 'r-decl-array-pad' },
+    makeToolInvocation('decl-array-parent-session'),
+  ));
+  assert.equal(sparseRead.resultType, 'success', `read failed: ${JSON.stringify(sparseRead.body)}`);
+  assert.equal(sparseRead.body.surfaceSeeded, true);
+  assert.ok(Array.isArray(sparseRead.body.dataModel.draft.files));
+  assert.equal(0 in sparseRead.body.dataModel.draft.files, true, 'index 0 must be padded with null, not a sparse hole');
+  assert.equal(sparseRead.body.dataModel.draft.files[0], null);
+  assert.deepEqual(sparseRead.body.dataModel.draft.files, [null, { content: 'second' }]);
+
+  const sparseEmit = parseToolResult(await aguiRuns.tool.handler(
+    {
+      op: 'emit',
+      runId: 'r-decl-array-pad',
+      operations: [{
+        version: '1.0',
+        updateDataModel: {
+          surfaceId,
+          path: '/result/notes',
+          value: '- Processed second slot.',
+        },
+      }],
+    },
+    makeToolInvocation('decl-array-parent-session'),
+  ));
+  assert.equal(sparseEmit.resultType, 'success', `emit failed: ${JSON.stringify(sparseEmit.body)}`);
+  const sparseFinish = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'finish', runId: 'r-decl-array-pad', summary: 'Padded array pass complete.' },
+    makeToolInvocation('decl-array-parent-session'),
+  ));
+  assert.equal(sparseFinish.resultType, 'success');
+  const sparseTerminal = await sparseHandle.done;
+  assert.equal(sparseTerminal.type, AGUI_EVENT_TYPES.RUN_FINISHED);
+
+  const sparseSnap = sparseEvents.find((e) => e.type === AGUI_EVENT_TYPES.ACTIVITY_SNAPSHOT);
+  assert.ok(sparseSnap);
+  const seededFiles = sparseSnap.content.a2ui_operations[0].createSurface.dataModel.draft.files;
+  assert.equal(0 in seededFiles, true);
+  assert.deepEqual(seededFiles, [null, { content: 'second' }]);
+  const sparseStored = aguiRuns.getSurface('t-decl-array-pad', surfaceId);
+  assert.ok(sparseStored);
+  assert.equal(0 in sparseStored.dataModel.draft.files, true);
+  assert.deepEqual(sparseStored.dataModel.draft.files, [null, { content: 'second' }]);
+  assert.equal(sparseStored.dataModel.result.notes, '- Processed second slot.');
+
+  // 2. Protected non-index pointer under an array baseline replaces array parent with {} on read and updateDataModel-only emit.
+  const nonIdxEvents = /** @type {any[]} */ ([]);
+  const nonIdxHandle = await aguiRuns.startRun(
+    makeMiniAppRunInput({
+      app,
+      threadId: 't-decl-array-nonidx',
+      runId: 'r-decl-array-nonidx',
+      surfaceId,
+      state: {
+        draft: {
+          files: { extra: 'x' },
+        },
+      },
+      dudeAppOverrides: {
+        userEditedPaths: ['/draft/files/extra'],
+      },
+      forwardedPropsOverrides: {
+        a2uiAction: createA2uiAction({
+          name: 'run_pass',
+          surfaceId,
+          sourceComponentId: 'run-btn',
+        }),
+      },
+    }),
+    { onEvent: (ev) => nonIdxEvents.push(ev) },
+  );
+
+  const nonIdxRead = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'read', runId: 'r-decl-array-nonidx' },
+    makeToolInvocation('decl-array-parent-session'),
+  ));
+  assert.equal(nonIdxRead.resultType, 'success', `non-index read failed: ${JSON.stringify(nonIdxRead.body)}`);
+  assert.deepEqual(nonIdxRead.body.dataModel.draft.files, { extra: 'x' });
+
+  const nonIdxEmit = parseToolResult(await aguiRuns.tool.handler(
+    {
+      op: 'emit',
+      runId: 'r-decl-array-nonidx',
+      operations: [{
+        version: '1.0',
+        updateDataModel: {
+          surfaceId,
+          path: '/result/revised',
+          value: 'Revised with object files parent.',
+        },
+      }],
+    },
+    makeToolInvocation('decl-array-parent-session'),
+  ));
+  assert.equal(nonIdxEmit.resultType, 'success', `non-index emit failed: ${JSON.stringify(nonIdxEmit.body)}`);
+  const nonIdxFinish = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'finish', runId: 'r-decl-array-nonidx', summary: 'Non-index pass complete.' },
+    makeToolInvocation('decl-array-parent-session'),
+  ));
+  assert.equal(nonIdxFinish.resultType, 'success');
+  await nonIdxHandle.done;
+
+  const nonIdxSnap = nonIdxEvents.find((e) => e.type === AGUI_EVENT_TYPES.ACTIVITY_SNAPSHOT);
+  assert.ok(nonIdxSnap);
+  assert.deepEqual(nonIdxSnap.content.a2ui_operations[0].createSurface.dataModel.draft.files, { extra: 'x' });
+  const nonIdxStored = aguiRuns.getSurface('t-decl-array-nonidx', surfaceId);
+  assert.deepEqual(nonIdxStored?.dataModel.draft.files, { extra: 'x' });
+  assert.equal(nonIdxStored?.dataModel.result.revised, 'Revised with object files parent.');
+
+  // 3. Non-default secondary surfaceId on a declarative app stays unseeded (surfaceSeeded=false, initialSurface=null).
+  const secondarySurfaceId = `${surfaceId}:alt`;
+  const secondaryHandle = await aguiRuns.startRun(
+    makeMiniAppRunInput({
+      app,
+      threadId: 't-decl-secondary',
+      runId: 'r-decl-secondary',
+      surfaceId: secondarySurfaceId,
+      dudeAppOverrides: { surfaceId: secondarySurfaceId },
+    }),
+  );
+  const secondaryRead = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'read', runId: 'r-decl-secondary' },
+    makeToolInvocation('decl-array-parent-session'),
+  ));
+  assert.equal(secondaryRead.resultType, 'success');
+  assert.equal(secondaryRead.body.appKind, 'declarative');
+  assert.equal(secondaryRead.body.surfaceId, secondarySurfaceId);
+  assert.equal(secondaryRead.body.surfaceSeeded, false);
+  assert.equal(secondaryRead.body.initialSurface, null);
+
+  const secondaryUnseededEmit = parseToolResult(await aguiRuns.tool.handler(
+    {
+      op: 'emit',
+      runId: 'r-decl-secondary',
+      operations: [{ version: '1.0', updateDataModel: { surfaceId: secondarySurfaceId, path: '/x', value: 1 } }],
+    },
+    makeToolInvocation('decl-array-parent-session'),
+  ));
+  assert.equal(secondaryUnseededEmit.resultType, 'failure');
+  assert.equal(secondaryUnseededEmit.body.reason, 'invalid_a2ui_operation');
+
+  const secondaryFinish = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'finish', runId: 'r-decl-secondary', operations: [makeCreateSurfaceOp(secondarySurfaceId)] },
+    makeToolInvocation('decl-array-parent-session'),
+  ));
+  assert.equal(secondaryFinish.resultType, 'success');
+  await secondaryHandle.done;
+
+  // 4. op="read" falls back to liveEntry.dataModel cleanly if overlaying edited paths onto initialDataModel exceeds maxDataModelKeys.
+  /** @type {Record<string, number>} */
+  const manyKeys = {};
+  for (let i = 0; i < 125; i += 1) manyKeys[`k${i}`] = i;
+  const overflowHandle = await aguiRuns.startRun(
+    makeMiniAppRunInput({
+      app,
+      threadId: 't-decl-read-fallback',
+      runId: 'r-decl-read-fallback',
+      surfaceId,
+      state: { userOverflow: manyKeys },
+      dudeAppOverrides: {
+        userEditedPaths: ['/userOverflow'],
+      },
+    }),
+  );
+  const overflowRead = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'read', runId: 'r-decl-read-fallback' },
+    makeToolInvocation('decl-array-parent-session'),
+  ));
+  assert.equal(overflowRead.resultType, 'success', `overflow read failed: ${JSON.stringify(overflowRead.body)}`);
+  assert.deepEqual(overflowRead.body.dataModel, { userOverflow: manyKeys });
+  const overflowFinish = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'finish', runId: 'r-decl-read-fallback' },
+    makeToolInvocation('decl-array-parent-session'),
+  ));
+  assert.equal(overflowFinish.resultType, 'success');
+  await overflowHandle.done;
+});

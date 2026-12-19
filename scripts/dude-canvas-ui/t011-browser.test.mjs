@@ -59,7 +59,7 @@ const BROWSER = process.env.DUDE_CANVAS_BROWSER
   ?? '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 const REQUIRED = process.env.DUDE_CANVAS_BROWSER_REQUIRED === '1';
 const DEADLINE = 20_000;
-const PUBLISHED_APP_SHA256 = 'dc10f2dc29aaaa993061ff73ea5acf654707912728a31aa659b29111a5556508';
+const PUBLISHED_APP_SHA256 = '6f6aeb53c73397725d9385598517ea069614e8bfbbd4c87486f33f9b14a28601';
 /*
  * 085 App theme: every Canvas server here serves `/` with the one Canvas
  * preference, read from this owned, project-relative home, never the real
