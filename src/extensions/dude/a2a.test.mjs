@@ -4633,8 +4633,8 @@ test('the extension joins once, registers the A2A tools beside Needs You and Can
     assert.equal(report.joins, 1, 'one normal joinSession');
     assert.deepEqual(report.optionKeys, ['canvases', 'onEvent', 'tools'], 'no hooks, permission handler, or tool filters');
     assert.deepEqual(report.toolNames, [
-      'dude_needs_you', 'dude_a2a_propose', 'dude_a2a_ask', 'dude_a2a_receive', 'dude_a2a_reply', 'dude_a2a_verify', 'dude_a2a_conversation',
-    ], 'Needs You first, then the A2A propose, ask, receive, reply, verify, and conversation tools');
+      'dude_needs_you', 'dude_mini_app_run', 'dude_a2a_propose', 'dude_a2a_ask', 'dude_a2a_receive', 'dude_a2a_reply', 'dude_a2a_verify', 'dude_a2a_conversation',
+    ], 'Needs You first, then the mini-app run and A2A propose, ask, receive, reply, verify, and conversation tools');
     assert.deepEqual(report.canvasIds, ['dude']);
     assert.equal(report.importsAtStart, 0, 'the SDK runtime is not loaded at startup');
     assert.deepEqual(

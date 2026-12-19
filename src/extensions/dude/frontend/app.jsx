@@ -16,7 +16,7 @@ import { currentRequests, matchesRequestScope, NeedsYou, Notice } from './needs-
 import { DEFAULT_NEW_WORK_DRAFT, NewWork, NewWorkContext, newWorkContextTitle } from './new-work.jsx';
 import { AttachmentEditor } from './attachment-editor.jsx';
 import { loadReviewEngine, ReviewHistory, ReviewWorkspace } from './review.jsx';
-import { CATALOG_KINDS, importPermission, requestKey, useCanvasData } from './use-canvas-data.js';
+import { authorityKey, CATALOG_KINDS, importPermission, requestKey, useCanvasData } from './use-canvas-data.js';
 import { AppearanceLivePreview, PackActionDialog, Settings } from './settings.jsx';
 import { catalogCoverageText } from './pack-sources.jsx';
 import { githubSessionSaid } from './accounts.jsx';
@@ -341,6 +341,8 @@ function App() {
   const [reviewed, setReviewed] = useState(null), [history, setHistory] = useState(null), [message, setMessage] = useState('');
   // 104: Pack Apps launcher state (strictly two-option Installed | Available defaulting to Installed) and shared action dialog.
   const [appsView, setAppsView] = useState(DEFAULT_APPS_VIEW);
+  // 117: Above-tab in-memory unsent-edit buffer for declarative mini-apps (zero disk or localStorage persistence).
+  const [declarativeDrafts, setDeclarativeDrafts] = useState({});
   const [appReloadSeq, setAppReloadSeq] = useState(0);
   const [pendingAppReload, setPendingAppReload] = useState(null);
   const [appAction, setAppAction] = useState(null);
@@ -388,7 +390,7 @@ function App() {
   const accountsActive = settingsActive && settingsSection === 'accounts';
   const importActive = settingsActive && settingsSection === 'packs' && packsSub === 'import';
   const data = useCanvasData(selection, { packsActive: settingsActive || Boolean(settingsReturn) });
-  const root = useRef(null), scroll = useRef(0), main = useRef(null), focusNext = useRef(null), opening = useRef(null);
+  const root = useRef(null), authority = useRef(''), needsCoverage = useRef(''), scroll = useRef(0), main = useRef(null), focusNext = useRef(null), opening = useRef(null);
   const reviewReturn = useRef(null), historyRead = useRef(null), latestData = useRef(data);
   const search = useRef(null), position = useRef(null), resultsId = useId();
   latestData.current = data;
@@ -441,13 +443,27 @@ function App() {
       setMessage(''); setReadKeys(new Set()); setMemo({});
       setSettingsReturn(null);
       setSettingsSection('appearance'); setPacksSub('installed');
-      setAppsView(DEFAULT_APPS_VIEW); setPendingAppReload(null); setAppAction(null); setPackTarget(null); openedAppSnapshot.current = null;
+      setAppsView(DEFAULT_APPS_VIEW); setDeclarativeDrafts({}); setPendingAppReload(null); setAppAction(null); setPackTarget(null); openedAppSnapshot.current = null;
+      authority.current = ''; needsCoverage.current = '';
       reviewReturn.current = null;
       setFindOpen(false); setReveal(null); setDrawer(null); position.current = null;
       scroll.current = 0; focusNext.current = 'heading';
     }
     if (data.rootKey) root.current = data.rootKey;
   }, [data.rootKey, cancelHistory]);
+  const currentAuthority = authorityKey(data.needs);
+  const currentCoverage = data.needs?.coverage?.state ?? '';
+  useEffect(() => {
+    const authorityChanged = Boolean(authority.current && currentAuthority && authority.current !== currentAuthority);
+    const coverageEnded = Boolean(
+      needsCoverage.current && needsCoverage.current !== 'unavailable' && currentCoverage === 'unavailable',
+    );
+    if (authorityChanged || coverageEnded) {
+      setDeclarativeDrafts({});
+    }
+    if (currentAuthority) authority.current = currentAuthority;
+    if (currentCoverage) needsCoverage.current = currentCoverage;
+  }, [currentAuthority, currentCoverage]);
   useEffect(() => {
     if (!promotedContext || !selection || selection.specPath !== null) return;
     const oldScope = JSON.stringify([data.rootKey, selection.ideaPath, null]);
@@ -919,10 +935,38 @@ function App() {
   const openedApp = appsView.open
     ? (installedApps.find(a => a.key === appsView.open) ?? openedAppSnapshot.current)
     : null;
+  const handleDeclarativeDraftChange = useCallback((key, nextDraft) => {
+    setDeclarativeDrafts(previous => {
+      if (nextDraft == null) {
+        if (!Object.hasOwn(previous, key)) return previous;
+        const next = { ...previous };
+        delete next[key];
+        return next;
+      }
+      return { ...previous, [key]: nextDraft };
+    });
+  }, []);
+  useEffect(() => {
+    if (!data.packApps || data.issues.packApps || data.packApps.coverage?.state === 'unavailable') return;
+    const liveRevs = new Map((data.packApps.items ?? []).map(item => [item.key, item.revision]));
+    setDeclarativeDrafts(previous => {
+      const keys = Object.keys(previous);
+      if (keys.length === 0) return previous;
+      let changed = false;
+      const next = {};
+      for (const key of keys) {
+        const entry = previous[key];
+        const liveRev = liveRevs.get(key);
+        if (liveRev && entry && entry.appRevision === liveRev) next[key] = entry;
+        else changed = true;
+      }
+      return changed ? next : previous;
+    });
+  }, [data.packApps, data.issues.packApps]);
   useEffect(() => {
     if (!pendingAppReload) return;
     if (appsView.open !== pendingAppReload) { setPendingAppReload(null); return; }
-    const live = installedApps.find(a => a.key === pendingAppReload && a.framePath);
+    const live = installedApps.find(a => a.key === pendingAppReload && (a.framePath || a.initialSurface));
     if (!live) return;
     openedAppSnapshot.current = live;
     setPendingAppReload(null);
@@ -1096,9 +1140,11 @@ function App() {
                 }} scroll={scroll} position={position} onOpen={openWork} onNew={newIdea} resultsId={resultsId} search={search} />
               : value === 'apps' ? <>
                 {openedApp ? <PackAppHost key={`${openedApp.key}:${appReloadSeq}`} app={openedApp} data={data} theme={themeState}
+                  draft={declarativeDrafts[openedApp.key] ?? null} onDraftChange={handleDeclarativeDraftChange}
                   onBack={closePackApp} onReload={() => {
                     const live = installedApps.find(a => a.key === appsView.open);
                     if (live) openedAppSnapshot.current = live;
+                    if (appsView.open) handleDeclarativeDraftChange(appsView.open, null);
                     setAppReloadSeq(s => s + 1);
                   }}
                   onInstallApp={(app, trigger) => requestPackAppAction('add-app', app, trigger)} />

@@ -39,7 +39,10 @@ const EXPECTED_REVIEW_STATIC = Object.freeze([
 const PACKAGE_SECTION_START = '----- BEGIN BUNDLED PACKAGE LICENSE -----';
 const PACKAGE_SECTION_END = '----- END BUNDLED PACKAGE LICENSE -----';
 const SCOPED_DEPENDENCY_SKIP = 'requires installed scoped dependencies; run `npm ci --prefix scripts/dude-canvas-ui` (intentionally outside recursive tests)';
-const APP_GZIP_BUDGET_BYTES = 378_880;
+// 390 KiB: recalibrated from 371 KiB (+19 KiB) for 117-pack-mini-app-results declarative mini-app
+// host (`DeclarativeAppHost`), core-owned `dude:mini-app` catalog, and AG-UI SSE client
+// (+19,884 B combined gzip -9 -n: 377,945 B -> 397,829 B, keeping 1,531 B >= 1,024 B BSD/GNU gzip margin).
+const APP_GZIP_BUDGET_BYTES = 399_360;
 const LEGACY_FRAMEWORK_PATTERN = /@fluentui|@griffel|\btabster\b|\bkeyborg\b/i;
 
 /** @param {string} relative */
@@ -161,16 +164,13 @@ function buildFixture() {
   const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-build-'));
   const repo = path.join(sandbox, 'repo');
   fs.cpSync(FRONTEND_ROOT, path.join(repo, 'src', 'extensions', 'dude', 'frontend'), { recursive: true });
-  write(
-    repo,
-    'src/extensions/dude/lib/a2ui.mjs',
-    fs.readFileSync(path.join(ROOT, 'src', 'extensions', 'dude', 'lib', 'a2ui.mjs')),
-  );
-  write(
-    repo,
-    'src/extensions/dude/lib/request-display.mjs',
-    fs.readFileSync(path.join(ROOT, 'src', 'extensions', 'dude', 'lib', 'request-display.mjs')),
-  );
+  for (const libFile of ['a2ui.mjs', 'ag-ui.mjs', 'mini-app-catalog.mjs', 'request-display.mjs']) {
+    write(
+      repo,
+      `src/extensions/dude/lib/${libFile}`,
+      fs.readFileSync(path.join(ROOT, 'src', 'extensions', 'dude', 'lib', libFile)),
+    );
+  }
   write(
     repo,
     'scripts/dude-canvas-ui/build.mjs',
@@ -745,10 +745,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 131_476, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 139_675, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    'ce0baff4f77d6b15d4c477155f1ce3a86866f88a02203a2899f75c02fcc902f3',
+    '97bb4bb9acad73fbcda00b61d26c24b53a29de2eabe42561d6241dda925fa169',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);
@@ -768,10 +768,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_170_361, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_244_659, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    '23843029e1e2a9b9e7b9845904e0594514311d39c6963ae61b354f4ff5bce215',
+    'dc10f2dc29aaaa993061ff73ea5acf654707912728a31aa659b29111a5556508',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');
@@ -984,7 +984,8 @@ test('shipped runtime combined gzip -9 -n budget and complete legal notice are a
   assertCombinedGzipBudget(appGzip.stdout.length, cssGzip.stdout.length, 'system gzip -9 -n');
   const combinedGzipBytes = appGzip.stdout.length + cssGzip.stdout.length;
   // Combining 099 (Rich New Work Intake), 114 (Attachment Image Annotation + Inbox titles),
-  // and 104 (Pack Apps Launcher) keeps the recalibrated 370 KiB combined gzip ceiling strictly enforced.
+  // 104 (Pack Apps Launcher), 118 (A2UI 1.0 parser upgrade), and 117 (Declarative Mini-Apps
+  // host + dude:mini-app catalog) keeps the recalibrated 390 KiB combined gzip ceiling strictly enforced.
   assert.ok(
     APP_GZIP_BUDGET_BYTES - combinedGzipBytes >= 0,
     `expected non-negative headroom inside ${APP_GZIP_BUDGET_BYTES}-byte combined gzip budget; got ${APP_GZIP_BUDGET_BYTES - combinedGzipBytes} bytes`,
@@ -1405,7 +1406,7 @@ test('074 About reads through the shared helper, bound to the hook lifetime and 
     'either the hook lifetime or the caller exit aborts the read');
   assert.match(reader, /return json\('\/api\/about', \{ signal: link\.signal \}\)\.finally\(link\.off\);/);
   assert.match(reader, /\}, \[\]\);/, 'a stable reader cannot rerun an entry read');
-  assert.match(hook, /respond, capture, packAction, requestImport, openReview, readHistory, readAbout,\s*readCatalog, lifecycleAction, invokePackApp, readNewWorkIssues, readNewWorkFiles, attachmentContentUrl,\s*uploadNewWorkAttachment, replaceNewWorkAttachment, removeNewWorkAttachment, submitNewWork \};/);
+  assert.match(hook, /respond, capture, packAction, requestImport, openReview, readHistory, readAbout,\s*readCatalog, lifecycleAction, invokePackApp, readAguiSurface, startAguiRun, readNewWorkIssues, readNewWorkFiles, attachmentContentUrl,\s*uploadNewWorkAttachment, replaceNewWorkAttachment, removeNewWorkAttachment, submitNewWork \};/);
   // 072 replaces the footer's "About · Read only" with the recorded installed version, and the
   // channel row's label with "Update channel"; the rest of About's copy is unchanged. The footer's
   // version is a template literal, so its fixed parts are what the published bundle keeps.

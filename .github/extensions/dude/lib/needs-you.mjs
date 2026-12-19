@@ -34,6 +34,12 @@ import {
   parseA2uiSurface,
   validateA2uiSubmission,
 } from './a2ui.mjs';
+import {
+  createCopilotHostAdapter,
+  isHostSessionAdapter,
+  isHostSessionEvent,
+  normalizeCopilotEvent,
+} from './copilot-host-adapter.mjs';
 import { PackAppsRuntimeError, verifyPackAppInvocation } from './pack-apps.mjs';
 import { readNowProjection } from './projection.mjs';
 import { REVIEW_LIMITS } from './review/data.mjs';
@@ -61,10 +67,35 @@ export const NEEDS_YOU_LIMITS = Object.freeze({
   operationMs: 5_000,
 });
 
-/** @typedef {import('@github/copilot-sdk').ToolInvocation} ToolInvocation */
-/** @typedef {import('@github/copilot-sdk').ToolResultObject} ToolResult */
-/** @typedef {import('@github/copilot-sdk').CopilotSession} Session */
-/** @typedef {import('@github/copilot-sdk').SessionEvent} SessionEvent */
+/** @typedef {import('./copilot-host-adapter.mjs').HostSessionAdapter} HostSessionAdapter */
+/** @typedef {import('./copilot-host-adapter.mjs').HostSessionEvent} HostSessionEvent */
+/**
+ * @typedef {object} ToolInvocation
+ * @property {string} sessionId
+ * @property {string} toolCallId
+ * @property {string} toolName
+ * @property {AbortSignal} [signal]
+ */
+/**
+ * @typedef {object} ToolBinaryResult
+ * @property {'image'} type
+ * @property {string} mimeType
+ * @property {string} data
+ * @property {string} [description]
+ */
+/**
+ * @typedef {object} ToolResult
+ * @property {'success'|'failure'|'rejected'} resultType
+ * @property {string} textResultForLlm
+ * @property {ToolBinaryResult[]} [binaryResultsForLlm]
+ */
+/**
+ * @typedef {object} HostToolDefinition
+ * @property {string} name
+ * @property {string} description
+ * @property {Record<string, unknown>} parameters
+ * @property {(args: unknown, invocation: ToolInvocation) => Promise<ToolResult>} handler
+ */
 /** @typedef {'onboarding'|'fact'|'preview'|'manual_observation'|'permission'|'scope_choice'} RequestClass */
 /** @typedef {{kind:'session'}|{kind:'idea',ideaPath:string}|{kind:'feature',ideaPath:string,specPath:string}} Scope */
 /** @typedef {{path:string,revision:string}} FileRevision */
@@ -1415,7 +1446,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
   const workspaceRoot = path.resolve(root);
   const providerGeneration = randomUUID();
   const workspaceId = digest(workspaceRoot);
-  /** @type {Session|null} */
+  /** @type {HostSessionAdapter|null} */
   let session = null;
   let unavailable = 'session_not_joined';
   let closed = false;
@@ -1429,10 +1460,12 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
   let retainedBytes = 0;
   const lifetime = new AbortController();
   // One bounded acquisition may precede allocation. Capture, import,
-  // lifecycle, pack mini-app, and rich New Work preparations share this
-  // exclusion, including a capture whose queue read started before it.
-  /** @type {'import'|'lifecycle'|'pack_app'|'new_work'|null} */
+  // lifecycle, pack mini-app, rich New Work, and AG-UI run preparations share
+  // this exclusion, including a capture whose queue read started before it.
+  /** @type {'import'|'lifecycle'|'pack_app'|'new_work'|'ag_ui'|null} */
   let preparing = null;
+  /** @type {{ token: symbol, sessionId: string, released: boolean } | null} */
+  let externalSendSlot = null;
   /** @type {Map<string,RequestState|CaptureState|ImportState|LifecycleActionState|PackAppActionState|NewWorkState>} */
   const records = new Map();
   /** @type {Set<(hint:'needs-you'|'workspace')=>void>} */
@@ -1712,7 +1745,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
   async function pendingInput(signal) {
     const current = available();
     const bound = AbortSignal.any([AbortSignal.timeout(NEEDS_YOU_LIMITS.operationMs), ...(signal ? [signal] : [])]);
-    const raw = await bounded(current.rpc.queue.pendingItems(), bound);
+    const raw = await bounded(current.readPendingQueue(), bound);
     const queue = object(raw, ['items', 'steeringMessages'], ['inFlightSteeringCount', 'withdrawableTurnMessageId']);
     if (!Array.isArray(queue.items) || !Array.isArray(queue.steeringMessages)) throw new NeedsYouError('operation_unavailable', 503);
     if (queue.withdrawableTurnMessageId !== undefined && typeof queue.withdrawableTurnMessageId !== 'string') {
@@ -1722,9 +1755,9 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     if (typeof inFlight !== 'number' || !Number.isSafeInteger(inFlight)
       || inFlight < 0 || inFlight > queue.steeringMessages.length) throw new NeedsYouError('operation_unavailable', 503);
     // Presence only. Do not retain, parse or log outside prose or queue payloads.
-    // The SDK says leading in-flight steering entries already emitted a
-    // user.message. That event invalidates old waiters, not a fresh publication
-    // made by the owner after consuming that input.
+    // Leading in-flight steering entries already emitted a user message event.
+    // That event invalidates old waiters, not a fresh publication made by the
+    // owner after consuming that input.
     return queue.items.length > 0 || queue.steeringMessages.length > inFlight;
   }
   /** @param {RequestState[]} pending */
@@ -2131,7 +2164,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
    * @returns {'import'|'lifecycle'|'pack_app'|'new_work'|null}
    */
   function sendExclusion() {
-    if (preparing) return preparing;
+    if (preparing && preparing !== 'ag_ui') return preparing;
     const other = idleAction();
     return other && other.kind !== 'capture' ? other.kind : null;
   }
@@ -2140,6 +2173,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     const current = available();
     const other = idleAction(except);
     if (other) throw unreconciled(other.kind);
+    if (externalSendSlot) throw new NeedsYouError('idle_required');
     if (!boundary || idleEventId !== boundary || lifecycleRevision !== epoch || waiters().length) {
       throw new NeedsYouError('idle_required');
     }
@@ -2179,7 +2213,10 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
       ...(signal ? [signal] : [])]);
     if (body.op === 'prepare') {
       object(body, ['op', 'importSource']);
-      if (preparing) throw unreconciled(preparing);
+      if (preparing) {
+        if (preparing === 'ag_ui') throw new NeedsYouError('idle_required');
+        throw unreconciled(preparing);
+      }
       const boundary = idleEventId, epoch = lifecycleRevision;
       const sessionId = idleBoundary(boundary, epoch).sessionId;
       preparing = 'import';
@@ -2245,7 +2282,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     idleProbeRevision += 1;
     record.sendStarted = true;
     try {
-      const messageId = await bounded(current.send({ prompt, mode: 'immediate' }), bound);
+      const messageId = await bounded(current.sendImmediate(prompt), bound);
       if (typeof messageId !== 'string' || !messageId || messageId.length > 256 || record.phase !== 'admitted') {
         throw new NeedsYouError('import_send_uncertain', 502);
       }
@@ -2254,7 +2291,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
       return importView(record);
     } catch {
       if (!closed) { record.phase = 'uncertain'; record.reason = 'import_send_uncertain'; }
-      // SDK errors can include the prompt. Expose only this owned classification.
+      // Host transport errors can include the prompt. Expose only this owned classification.
       throw new NeedsYouError('import_send_uncertain', 502);
     } finally { publish(); }
   }
@@ -2265,6 +2302,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     object(value, [], ['requestHandle']);
     const excluding = sendExclusion();
     if (excluding) throw unreconciled(excluding);
+    if (preparing === 'ag_ui' || externalSendSlot) throw new NeedsYouError('idle_required');
     const body = /** @type {{requestHandle?:unknown}} */ (value);
     const pending = waiters();
     // New idea explicitly selects idle, not the implicit sole-waiter legacy
@@ -2297,6 +2335,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     available();
     const excludingAfterQueue = sendExclusion();
     if (excludingAfterQueue) throw unreconciled(excludingAfterQueue);
+    if (preparing === 'ag_ui' || externalSendSlot) throw new NeedsYouError('idle_required');
     if (!waiter && idleEventId !== boundary) throw new NeedsYouError('idle_required');
     // A concurrent preparation may have allocated during the queue read.
     if ([...records.values()].some((entry) => entry.kind === 'capture'
@@ -2429,7 +2468,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     if (existingPending) {
       return lifecycleResult('blocked_by_pending', null, action, target, promptSummary, `${existingPending.kind}_unreconciled`);
     }
-    if (preparing) {
+    if (preparing || externalSendSlot) {
       return lifecycleResult('busy', null, action, target, promptSummary, 'session_busy');
     }
     const boundary = idleEventId;
@@ -2473,6 +2512,9 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
       const afterPending = idleAction();
       if (afterPending) {
         return lifecycleResult('blocked_by_pending', null, action, target, promptSummary, `${afterPending.kind}_unreconciled`);
+      }
+      if (externalSendSlot) {
+        return lifecycleResult('busy', null, action, target, promptSummary, 'session_busy');
       }
       if (queued || idleEventId !== boundary || lifecycleRevision !== epoch || session.sessionId !== currentSessionId) {
         return lifecycleResult('busy', null, action, target, promptSummary, queued ? 'queued_input_present' : 'session_not_idle');
@@ -2523,7 +2565,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     const sendBound = AbortSignal.any([lifetime.signal, AbortSignal.timeout(NEEDS_YOU_LIMITS.operationMs),
       ...(signal ? [signal] : [])]);
     try {
-      const messageId = await bounded(current.send({ prompt, mode: 'immediate' }), sendBound);
+      const messageId = await bounded(current.sendImmediate(prompt), sendBound);
       if (typeof messageId !== 'string' || !messageId || messageId.length > 256 || record.phase !== 'sending') {
         throw new NeedsYouError('lifecycle_send_uncertain', 502);
       }
@@ -2536,7 +2578,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     } catch {
       record.phase = 'uncertain';
       record.reason = 'lifecycle_send_uncertain';
-      // SDK errors can include the prompt. Expose only this owned classification.
+      // Host transport errors can include the prompt. Expose only this owned classification.
       return lifecycleResult('uncertain', handle, action, target, promptSummary, 'lifecycle_send_uncertain');
     } finally {
       publish();
@@ -2595,7 +2637,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     if (existingPending) {
       return packAppResult('blocked_by_pending', null, initialVerified, initialSummary, `${existingPending.kind}_unreconciled`);
     }
-    if (preparing) {
+    if (preparing || externalSendSlot) {
       return packAppResult('busy', null, initialVerified, initialSummary, 'session_busy');
     }
     const boundary = idleEventId;
@@ -2645,6 +2687,9 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
       const afterPending = idleAction();
       if (afterPending) {
         return packAppResult('blocked_by_pending', null, verified, promptSummary, `${afterPending.kind}_unreconciled`);
+      }
+      if (externalSendSlot) {
+        return packAppResult('busy', null, verified, promptSummary, 'session_busy');
       }
       if (queued || idleEventId !== boundary || lifecycleRevision !== epoch || session.sessionId !== currentSessionId) {
         return packAppResult('busy', null, verified, promptSummary, queued ? 'queued_input_present' : 'session_not_idle');
@@ -2703,7 +2748,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     const sendBound = AbortSignal.any([lifetime.signal, AbortSignal.timeout(NEEDS_YOU_LIMITS.operationMs),
       ...(signal ? [signal] : [])]);
     try {
-      const messageId = await bounded(current.send({ prompt, mode: 'immediate' }), sendBound);
+      const messageId = await bounded(current.sendImmediate(prompt), sendBound);
       if (typeof messageId !== 'string' || !messageId || messageId.length > 256 || record.phase !== 'sending') {
         throw new NeedsYouError('pack_app_send_uncertain', 502);
       }
@@ -2716,7 +2761,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     } catch {
       record.phase = 'uncertain';
       record.reason = 'pack_app_send_uncertain';
-      // SDK errors can include the prompt or file contents. Expose only this owned classification.
+      // Host transport errors can include the prompt or file contents. Expose only this owned classification.
       return packAppResult('uncertain', handle, verified, promptSummary, 'pack_app_send_uncertain');
     } finally {
       publish();
@@ -2781,7 +2826,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     if (existingPending) {
       return newWorkResult('blocked_by_pending', null, parsed.mode, parsed.action, `${existingPending.kind}_unreconciled`);
     }
-    if (preparing) {
+    if (preparing || externalSendSlot) {
       return newWorkResult('busy', null, parsed.mode, parsed.action, 'session_busy');
     }
     const boundary = idleEventId;
@@ -2827,6 +2872,9 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
       const afterPending = idleAction();
       if (afterPending) {
         return newWorkResult('blocked_by_pending', null, parsed.mode, parsed.action, `${afterPending.kind}_unreconciled`);
+      }
+      if (externalSendSlot) {
+        return newWorkResult('busy', null, parsed.mode, parsed.action, 'session_busy');
       }
       if (queued || idleEventId !== boundary || lifecycleRevision !== epoch || session.sessionId !== currentSessionId) {
         return newWorkResult('busy', null, parsed.mode, parsed.action, queued ? 'queued_input_present' : 'session_not_idle');
@@ -2930,7 +2978,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     const sendBound = AbortSignal.any([lifetime.signal, AbortSignal.timeout(NEEDS_YOU_LIMITS.operationMs),
       ...(signal ? [signal] : [])]);
     try {
-      const messageId = await bounded(current.send({ prompt, mode: 'immediate' }), sendBound);
+      const messageId = await bounded(current.sendImmediate(prompt), sendBound);
       if (typeof messageId !== 'string' || !messageId || messageId.length > 256 || record.phase !== 'sending') {
         throw new NeedsYouError('new_work_send_uncertain', 502);
       }
@@ -2943,7 +2991,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     } catch {
       record.phase = 'uncertain';
       record.reason = 'new_work_send_uncertain';
-      // SDK errors can include the prompt. Expose only this owned classification.
+      // Host transport errors can include the prompt. Expose only this owned classification.
       return newWorkResult('uncertain', handle, parsed.mode, parsed.action, 'new_work_send_uncertain');
     } finally {
       publish();
@@ -2990,13 +3038,17 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     }
     const epoch = lifecycleRevision;
     try {
-      if (!capture.idleEventId || idleEventId !== capture.idleEventId || waiters().length) throw new NeedsYouError('idle_required');
+      if (!capture.idleEventId || idleEventId !== capture.idleEventId || waiters().length || externalSendSlot) {
+        throw new NeedsYouError('idle_required');
+      }
       const outside = await pendingInput(signal);
       available();
       signal?.throwIfAborted();
       if (capture.phase !== 'sending' || capture.receipt.acknowledgment || capture.receipt.acknowledging
         || epoch !== lifecycleRevision) throw new NeedsYouError('operation_unavailable', 503);
-      if (outside || idleEventId !== capture.idleEventId || waiters().length) throw new NeedsYouError('idle_required');
+      if (outside || idleEventId !== capture.idleEventId || waiters().length || externalSendSlot) {
+        throw new NeedsYouError('idle_required');
+      }
       // The final freshness check and idle consumption must stay synchronous.
       idleEventId = null;
       idleProbeRevision += 1;
@@ -3017,7 +3069,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     ].join('\n');
     capture.promptRevision = digest(prompt);
     try {
-      const messageId = await bounded(current.send({ prompt, mode: 'immediate' }),
+      const messageId = await bounded(current.sendImmediate(prompt),
         AbortSignal.timeout(NEEDS_YOU_LIMITS.operationMs));
       if (typeof messageId !== 'string' || !messageId || messageId.length > 256) throw new NeedsYouError('capture_send_uncertain', 502);
       if (capture.phase !== 'sending') throw new NeedsYouError('capture_send_uncertain', 502);
@@ -3028,7 +3080,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
         receipt: receiptView(capture.receipt), saved: false, applied: false };
     } catch {
       capture.phase = 'uncertain'; capture.reason = 'capture_send_uncertain';
-      // SDK exceptions may contain the prompt. Only this owned classification leaves.
+      // Host transport exceptions may contain the prompt. Only this owned classification leaves.
       throw new NeedsYouError('capture_send_uncertain', 502);
     } finally { publish(); }
   }
@@ -3190,19 +3242,19 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
         reason: error instanceof NeedsYouError ? error.code : 'provider_unavailable' }, 'failure');
     }
   }
-  /** @param {SessionEvent} event */
-  function onEvent(event) {
-    if (closed || event.agentId) return;
-    if (event.type === 'session.context_changed' && path.resolve(event.data.cwd) !== workspaceRoot) {
+  /** @param {HostSessionEvent | null | undefined} hostEvent */
+  function onHostEvent(hostEvent) {
+    if (closed || !hostEvent || !isHostSessionEvent(hostEvent)) return;
+    if (hostEvent.type === 'context_changed' && path.resolve(hostEvent.cwd) !== workspaceRoot) {
       dispose('workspace_changed');
       return;
     }
-    if (event.type === 'session.shutdown') { dispose('session_ended'); return; }
-    if (['abort', 'session.error', 'assistant.turn_start', 'user.message', 'pending_messages.modified'].includes(event.type)) {
+    if (hostEvent.type === 'shutdown') { dispose('session_ended'); return; }
+    if (['abort', 'error', 'turn_start', 'user_message', 'pending_modified'].includes(hostEvent.type)) {
       lifecycleRevision += 1;
       idleEventId = null;
-      if (event.type === 'abort') idleBlockedByAbort = true;
-      else if (event.type === 'assistant.turn_start' || event.type === 'user.message') idleBlockedByAbort = false;
+      if (hostEvent.type === 'abort') idleBlockedByAbort = true;
+      else if (hostEvent.type === 'turn_start' || hostEvent.type === 'user_message') idleBlockedByAbort = false;
       for (const record of records.values()) {
         if (record.kind === 'capture' && record.phase === 'issued' && !record.waiterHandle) {
           record.phase = 'unavailable'; record.reason = 'idle_required';
@@ -3211,14 +3263,14 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
           record.phase = 'stale'; record.reason = 'idle_required'; record.receipt.freshness = 'stale';
           publish();
         }
-        if (isSendAction(record) && record.phase === 'delivered' && event.type === 'assistant.turn_start') {
+        if (isSendAction(record) && record.phase === 'delivered' && hostEvent.type === 'turn_start') {
           record.phase = 'waiting_owner';
           publish();
         }
       }
     }
-    if (event.type === 'abort' || event.type === 'session.error') {
-      for (const record of waiters()) invalidate(record, event.type === 'abort' ? 'cancelled' : 'unavailable');
+    if (hostEvent.type === 'abort' || hostEvent.type === 'error') {
+      for (const record of waiters()) invalidate(record, hostEvent.type === 'abort' ? 'cancelled' : 'unavailable');
       for (const record of records.values()) {
         if (record.kind === 'capture' && record.phase === 'sending') {
           record.phase = 'uncertain';
@@ -3235,36 +3287,36 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
         }
       }
       publish();
-    } else if (event.type === 'pending_messages.modified') {
+    } else if (hostEvent.type === 'pending_modified') {
       // Capture exact current waiters before the asynchronous queue read.
       const pending = waiters();
       if (pending.length) void yieldForOutsideInput(pending);
-    } else if (event.type === 'user.message') {
+    } else if (hostEvent.type === 'user_message') {
       for (const record of records.values()) {
         if (((record.kind === 'capture' && record.phase === 'sending')
           || ((record.kind === 'lifecycle' || record.kind === 'pack_app' || record.kind === 'new_work')
             && record.phase === 'sending' && record.sendStarted)
           || (isSendAction(record) && record.phase === 'admitted' && record.sendStarted))
-          && record.promptRevision === digest(event.data.content)) {
-          if (!event.data.messageId) {
+          && record.promptRevision === digest(hostEvent.content)) {
+          if (!hostEvent.messageId) {
             record.phase = 'uncertain';
             record.reason = record.kind === 'capture' && record.origin === 'new_work'
               ? 'new_work_send_uncertain'
               : `${record.kind}_send_uncertain`;
             publish();
           } else {
-            record.observed = { messageId: event.data.messageId, delivery: event.data.delivery ?? 'unknown' };
+            record.observed = { messageId: hostEvent.messageId, delivery: hostEvent.delivery ?? 'unknown' };
             reconcileSend(record);
           }
         }
       }
       // Already-delivered outside input also invalidates, without interpreting it.
       for (const record of waiters()) invalidate(record, 'outside_input_available');
-    } else if (event.type === 'session.idle') {
-      const aborted = Boolean(event.data?.aborted);
+    } else if (hostEvent.type === 'idle') {
+      const aborted = hostEvent.aborted;
       idleBlockedByAbort = aborted;
       idleProbeRevision += 1;
-      idleEventId = session && !aborted && !waiters().length ? event.id : null;
+      idleEventId = session && !aborted && !waiters().length ? hostEvent.id : null;
       for (const record of records.values()) {
         if (record.kind === 'lifecycle' || record.kind === 'pack_app' || record.kind === 'new_work') {
           if (record.phase === 'sent' && idleEventId) {
@@ -3285,10 +3337,26 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
       publish(healthy ? 'workspace' : 'needs-you');
     }
   }
+  /**
+   * Backward-compatible event entry point accepting either a normalized
+   * `HostSessionEvent` or a raw Copilot event translated through the thin
+   * Copilot adapter.
+   * @param {unknown} event
+   */
+  function onEvent(event) {
+    if (closed) return;
+    if (isHostSessionEvent(event)) {
+      onHostEvent(event);
+      return;
+    }
+    const normalized = normalizeCopilotEvent(event);
+    if (normalized) onHostEvent(normalized);
+  }
   /** @param {ProviderEnd} [reason] */
   function dispose(reason = 'provider_ended') {
     if (closed) return;
     closed = true; unavailable = reason; idleEventId = null; idleBlockedByAbort = false;
+    externalSendSlot = null;
     idleProbeRevision += 1;
     lifetime.abort();
     for (const record of waiters()) invalidate(record, 'unavailable');
@@ -3401,34 +3469,30 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
   function canProbeIdle() {
     return !closed && !unavailable && Boolean(session)
       && idleEventId === null && !idleBlockedByAbort
-      && !waiters().length && !preparing && !idleAction()
+      && !waiters().length && !preparing && !externalSendSlot && !idleAction()
       && !hasSentLifecycleAction() && !hasAcknowledgingReceipt();
   }
   /**
    * Deduplicated, fail-closed idle probe for sessions that are already idle
-   * when the extension joins or before any `session.idle` event arrives.
+   * when the extension joins or before any idle lifecycle event arrives.
    */
   function probeIdle() {
     if (idleProbe) return idleProbe;
     if (!canProbeIdle()) return Promise.resolve();
     const current = session;
     if (!current) return Promise.resolve();
-    const metadata = /** @type {{ activity?: () => unknown, isProcessing?: () => unknown } | undefined} */ (
-      /** @type {any} */ (current.rpc)?.metadata
-    );
-    const readActivity = typeof metadata?.activity === 'function' ? metadata.activity : null;
-    const readProcessing = typeof metadata?.isProcessing === 'function' ? metadata.isProcessing : null;
+    const probe = current.probeIdleMetadata;
+    const readActivity = typeof probe?.activity === 'function' ? probe.activity : null;
+    const readProcessing = typeof probe?.isProcessing === 'function' ? probe.isProcessing : null;
     if (!readActivity && !readProcessing) return Promise.resolve();
     const epoch = lifecycleRevision;
     const probeEpoch = idleProbeRevision;
     const bound = AbortSignal.any([lifetime.signal, AbortSignal.timeout(NEEDS_YOU_LIMITS.operationMs)]);
-    /** @param {() => unknown} fn */
-    const callMetadata = async (fn) => fn.call(metadata);
     const run = (async () => {
       try {
         const [activity, proc, queued] = await Promise.all([
-          readActivity ? bounded(callMetadata(readActivity), bound) : null,
-          readProcessing ? bounded(callMetadata(readProcessing), bound) : null,
+          readActivity ? bounded(readActivity(), bound) : null,
+          readProcessing ? bounded(readProcessing(), bound) : null,
           pendingInput(bound),
         ]);
         if (readActivity && (!isObject(activity) || activity.hasActiveWork !== false
@@ -3440,13 +3504,134 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
         idleEventId = `probe:${randomUUID()}`;
         publish();
       } catch {
-        // Fail closed: any RPC throw, timeout, or malformed response leaves idleEventId unchanged.
+        // Fail closed: any probe throw, timeout, or malformed response leaves idleEventId unchanged.
       } finally {
         if (idleProbe === run) idleProbe = null;
       }
     })();
     idleProbe = run;
     return run;
+  }
+  /**
+   * Acquire the shared host session send slot for an external host-agnostic
+   * coordinator (such as `ag-ui-runs.mjs`), enforcing root-identity,
+   * pending-waiter, idle-boundary, queued-input, and send-exclusion invariants.
+   *
+   * @param {{ signal?: AbortSignal }} [options]
+   * @returns {Promise<
+   *   { ok: true, host: HostSessionAdapter, sessionId: string, release: () => void } |
+   *   { ok: false, status: 'blocked_by_pending' | 'busy' | 'unavailable', reason: string }
+   * >}
+   */
+  async function acquireHostSendSlot({ signal } = {}) {
+    if (closed || !session || unavailable) {
+      return { ok: false, status: 'unavailable', reason: unavailable || 'provider_unavailable' };
+    }
+    try { checkRoot(); }
+    catch { throw new NeedsYouError('identity_mismatch'); }
+    if (waiters().length > 0) {
+      return { ok: false, status: 'blocked_by_pending', reason: 'pending_request' };
+    }
+    if (preparing === 'import') {
+      return { ok: false, status: 'blocked_by_pending', reason: 'import_unreconciled' };
+    }
+    const existingPending = idleAction();
+    if (existingPending) {
+      return { ok: false, status: 'blocked_by_pending', reason: `${existingPending.kind}_unreconciled` };
+    }
+    if (preparing || externalSendSlot) {
+      return { ok: false, status: 'busy', reason: 'session_busy' };
+    }
+    const boundary = idleEventId;
+    const epoch = lifecycleRevision;
+    if (!boundary) {
+      return { ok: false, status: 'busy', reason: 'session_not_idle' };
+    }
+    const current = session;
+    const currentSessionId = current.sessionId;
+    const bound = AbortSignal.any([lifetime.signal, AbortSignal.timeout(NEEDS_YOU_LIMITS.operationMs),
+      ...(signal ? [signal] : [])]);
+    preparing = 'ag_ui';
+    try {
+      let queued;
+      try {
+        queued = await pendingInput(bound);
+      } catch (error) {
+        if (closed || !session || unavailable) {
+          return { ok: false, status: 'unavailable', reason: unavailable || 'provider_unavailable' };
+        }
+        if (error instanceof NeedsYouError && error.code === 'identity_mismatch') throw error;
+        return { ok: false, status: 'unavailable', reason: 'operation_unavailable' };
+      }
+      if (closed || !session || unavailable) {
+        return { ok: false, status: 'unavailable', reason: unavailable || 'provider_unavailable' };
+      }
+      try { checkRoot(); }
+      catch { throw new NeedsYouError('identity_mismatch'); }
+      if (signal?.aborted || bound.aborted) {
+        return { ok: false, status: 'unavailable', reason: 'operation_unavailable' };
+      }
+      if (waiters().length > 0) {
+        return { ok: false, status: 'blocked_by_pending', reason: 'pending_request' };
+      }
+      const afterPending = idleAction();
+      if (afterPending) {
+        return { ok: false, status: 'blocked_by_pending', reason: `${afterPending.kind}_unreconciled` };
+      }
+      if (externalSendSlot) {
+        return { ok: false, status: 'busy', reason: 'session_busy' };
+      }
+      if (queued || idleEventId !== boundary || lifecycleRevision !== epoch || session.sessionId !== currentSessionId) {
+        return { ok: false, status: 'busy', reason: queued ? 'queued_input_present' : 'session_not_idle' };
+      }
+      const slot = { token: Symbol('ag-ui-send-slot'), sessionId: currentSessionId, released: false };
+      idleEventId = null;
+      idleProbeRevision += 1;
+      externalSendSlot = slot;
+      publish();
+      return {
+        ok: true,
+        host: current,
+        sessionId: currentSessionId,
+        release() {
+          if (slot.released) return;
+          slot.released = true;
+          if (externalSendSlot?.token === slot.token) {
+            externalSendSlot = null;
+            idleProbeRevision += 1;
+            publish();
+          }
+        },
+      };
+    } finally {
+      preparing = null;
+    }
+  }
+  /** @param {HostSessionAdapter | null} adapter */
+  function bindHost(adapter) {
+    if (session || closed) { dispose('session_changed'); return; }
+    // Keep the existing read-only Canvas usable if the host cannot supply the
+    // required identity/queue/send APIs. There is no live-success fallback.
+    if (!isHostSessionAdapter(adapter)) {
+      unavailable = 'session_capability_unavailable';
+      return;
+    }
+    session = adapter;
+    unavailable = '';
+    publish();
+    void probeIdle();
+  }
+  /**
+   * Backward-compatible session binding shim accepting either a narrow
+   * `HostSessionAdapter` or a raw Copilot session object.
+   * @param {unknown} joined
+   */
+  function bindSession(joined) {
+    if (isHostSessionAdapter(joined)) {
+      bindHost(joined);
+      return;
+    }
+    bindHost(createCopilotHostAdapter(joined));
   }
   async function refresh() {
     if (closed || unavailable) return read();
@@ -3484,33 +3669,23 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     return read();
   }
   return {
-    /** @type {import('@github/copilot-sdk').Tool} */
+    /** @type {HostToolDefinition} */
     tool: {
       name: 'dude_needs_you',
       description: 'Publish one current owner-qualified human request and wait for its Canvas response, or acknowledge a prior receipt after owner recognition/application and a fresh canonical reread. Only request/acknowledge; six closed human classes. An import_result acknowledgment uses the exact Canvas import receipt binding, the owner\'s actual outcome and mutation, and complete canonical project-local file paths; Applied needs each one verified now, and it cannot acknowledge a capture. Scope selectors are exact paths in this joined workspace; session/generation/tool-call/cancellation identity is provider-bound. Defer never captures. Annotation feedback requires sealed report plus actual PNG, not approval. No workflow writes or operation execution.',
       parameters: NEEDS_YOU_PARAMETERS,
       handler: invoke,
     },
-    /** @param {Session} joined */
-    bindSession(joined) {
-      if (session || closed) { dispose('session_changed'); return; }
-      // Keep the existing read-only Canvas usable if the host cannot supply the
-      // required identity/queue/send APIs. There is no live-success fallback.
-      if (!joined.sessionId || typeof joined.send !== 'function'
-        || typeof joined.rpc?.queue?.pendingItems !== 'function') {
-        unavailable = 'session_capability_unavailable';
-        return;
-      }
-      session = joined;
-      unavailable = '';
-      publish();
-      void probeIdle();
-    },
+    bindHost,
+    bindSession,
     /** @param {string} candidate */
     matchesRoot(candidate) { return path.resolve(candidate) === workspaceRoot; },
     /** @param {(hint:'needs-you'|'workspace')=>void} listener */
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    onEvent, read, refresh, respond, issueCaptureReceipt, captureIdea, requestImport, requestLifecycleAction, requestPackAppAction, submitNewWork, dispose,
+    onHostEvent,
+    onEvent,
+    acquireHostSendSlot,
+    read, refresh, respond, issueCaptureReceipt, captureIdea, requestImport, requestLifecycleAction, requestPackAppAction, submitNewWork, dispose,
     openReview: (value, options) => reviewOperation('open', value, options),
     saveReview: (value, options) => reviewOperation('save', value, options),
     sealReview: (value, options) => reviewOperation('seal', value, options),

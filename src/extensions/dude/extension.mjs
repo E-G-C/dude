@@ -44,9 +44,12 @@
 
 import { createA2a } from './lib/a2a.mjs';
 import { loadExtensionSdk } from './lib/a2a-sdk-loader.mjs';
+import { createAguiRuns } from './lib/ag-ui-runs.mjs';
 import { createBundleUpgrade } from './lib/bundle-upgrade.mjs';
 import { closeInstance, openInstance } from './lib/canvas-server.mjs';
+import { createCopilotHostAdapter, normalizeCopilotEvent } from './lib/copilot-host-adapter.mjs';
 import { createGitHubSession } from './lib/github-session.mjs';
+import { createMiniAppA2uiRegistry } from './lib/mini-app-catalog.mjs';
 import { createNeedsYou } from './lib/needs-you.mjs';
 import { createIntakeStagingStore } from './lib/new-work-intake.mjs';
 import { createReview } from './lib/review.mjs';
@@ -59,6 +62,7 @@ const { createCanvas, joinSession } = /** @type {typeof import('@github/copilot-
 const root = process.cwd();
 const intakeStaging = createIntakeStagingStore({ root });
 const needsYou = createNeedsYou({ root, reviewAdapter: createReview({ root }), intakeStaging });
+const aguiRuns = createAguiRuns({ root, needsYou, registry: createMiniAppA2uiRegistry() });
 const a2a = createA2a({ root, extension: { loader: joined.provenance, pid: process.pid } });
 // Made before the join, like the other providers, so a Canvas opened at any
 // moment gets it; it does nothing until `startSessionCheck` below.
@@ -88,17 +92,28 @@ async function logToSession(message) {
 
 /**
  * Needs You handles every event first, exactly as before, and its errors still
- * propagate. A2A then observes the same event; its handler never throws, so it
- * can neither suppress nor replace a Needs You result or error. The session's
- * end then ends the GitHub sign-in, which never throws either.
+ * propagate. AG-UI runs and A2A then observe the same event; neither throws, so
+ * neither can suppress nor replace a Needs You result or error. The session's
+ * end then disposes AG-UI runs, GitHub sign-in, and intake staging cleanly.
  * @param {import('@github/copilot-sdk').SessionEvent} event
  */
 function onEvent(event) {
+  /** @type {import('./lib/copilot-host-adapter.mjs').HostSessionEvent | null} */
+  let hostEvent = null;
   try {
-    needsYou.onEvent(event);
+    hostEvent = normalizeCopilotEvent(event);
+    if (hostEvent) needsYou.onHostEvent(hostEvent);
   } finally {
+    if (hostEvent) {
+      try {
+        aguiRuns.onHostEvent(hostEvent);
+      } catch {
+        // AG-UI event observation must never mask Needs You or block A2A/shutdown.
+      }
+    }
     a2a.onEvent(event);
     if (event.type === 'session.shutdown' && !event.agentId) {
+      aguiRuns.dispose('session_ended');
       githubSession.end();
       intakeStaging.dispose();
     }
@@ -106,7 +121,11 @@ function onEvent(event) {
 }
 
 const session = await joinSession({
-  tools: [needsYou.tool, ...a2a.tools],
+  tools: [
+    /** @type {import('@github/copilot-sdk').Tool} */ (/** @type {unknown} */ (needsYou.tool)),
+    /** @type {import('@github/copilot-sdk').Tool} */ (/** @type {unknown} */ (aguiRuns.tool)),
+    ...a2a.tools,
+  ],
   onEvent,
   canvases: [
     createCanvas({
@@ -116,7 +135,9 @@ const session = await joinSession({
       open: async (ctx) => {
         const target = exactTarget(ctx);
         const readInput = { root, ...(target === undefined ? {} : { target }) };
-        const instance = await openInstance(
+        const instance = await /** @type {(...args: unknown[]) => ReturnType<typeof openInstance>} */ (
+          /** @type {unknown} */ (openInstance)
+        )(
           ctx.instanceId,
           logToSession,
           null,
@@ -125,6 +146,7 @@ const session = await joinSession({
           updates,
           githubSession,
           intakeStaging,
+          aguiRuns,
         );
         await logToSession(`Dude canvas ${ctx.instanceId}: open at ${instance.url}`);
         return { title: 'Dude', status: 'Work and Needs you', url: instance.url };
@@ -137,7 +159,9 @@ const session = await joinSession({
     }),
   ],
 });
-needsYou.bindSession(session);
+const hostAdapter = createCopilotHostAdapter(session);
+needsYou.bindHost(hostAdapter);
+aguiRuns.bindHost(hostAdapter);
 a2a.bindSession(session);
 // Not awaited: joining is complete, and the check reports only through Canvas.
 void updates.startSessionCheck();

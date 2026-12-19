@@ -4,6 +4,7 @@ import {
   A2UI_EXCLUDED_COMPONENTS,
   A2UI_LIMITS,
   evaluateA2uiChecks,
+  getA2uiPath,
   getPointer,
   parseA2uiSurface,
   resolveDynamic,
@@ -15,11 +16,28 @@ import { DEFAULT_A2UI_RENDERER_REGISTRY } from './catalog.jsx';
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_EXPANDED_NODES = A2UI_LIMITS.maxComponents * 4;
 
-function getChildIds(node, protocolRegistry) {
-  if (!node || node.degraded === true) return [];
-  const desc = protocolRegistry?.components && Object.hasOwn(protocolRegistry.components, node.component)
-    ? protocolRegistry.components[node.component]
+function lookupProtocolDescriptor(node, protocolRegistry, surfaceCatalogId) {
+  const comp = typeof node?.component === 'string' ? node.component : '';
+  if (!comp || !protocolRegistry) return null;
+  const explicitCid = typeof node['@catalogId'] === 'string' ? node['@catalogId'] : undefined;
+  if (explicitCid !== undefined && explicitCid !== protocolRegistry.catalogId) {
+    const cat = protocolRegistry.catalogs && Object.hasOwn(protocolRegistry.catalogs, explicitCid)
+      ? protocolRegistry.catalogs[explicitCid]
+      : null;
+    return cat?.components && Object.hasOwn(cat.components, comp) ? cat.components[comp] : null;
+  }
+  if (surfaceCatalogId && protocolRegistry.catalogs && Object.hasOwn(protocolRegistry.catalogs, surfaceCatalogId)) {
+    const cat = protocolRegistry.catalogs[surfaceCatalogId];
+    if (cat?.components && Object.hasOwn(cat.components, comp)) return cat.components[comp];
+  }
+  return protocolRegistry.components && Object.hasOwn(protocolRegistry.components, comp)
+    ? protocolRegistry.components[comp]
     : null;
+}
+
+function getChildIds(node, protocolRegistry, surfaceCatalogId) {
+  if (!node || node.degraded === true) return [];
+  const desc = lookupProtocolDescriptor(node, protocolRegistry, surfaceCatalogId);
   if (desc && typeof desc.getChildren === 'function') {
     return desc.getChildren(node).filter((cid) => typeof cid === 'string');
   }
@@ -36,9 +54,38 @@ function getChildIds(node, protocolRegistry) {
       if (tab && typeof tab.child === 'string') out.push(tab.child);
     }
   }
-  if (typeof node.trigger === 'string') out.push(node.trigger);
-  if (typeof node.content === 'string') out.push(node.content);
+  const explicitCid = typeof node['@catalogId'] === 'string' ? node['@catalogId'] : undefined;
+  const isBasicModal = node.component === 'Modal' && (!explicitCid || explicitCid === protocolRegistry?.catalogId);
+  if (isBasicModal) {
+    if (typeof node.trigger === 'string') out.push(node.trigger);
+    if (typeof node.content === 'string') out.push(node.content);
+  }
   return out;
+}
+
+function resolveRenderer(node, activeRegistry, surfaceCatalogId) {
+  const compName = typeof node?.component === 'string' ? node.component : '';
+  if (!compName || Object.hasOwn(A2UI_EXCLUDED_COMPONENTS, compName)) return null;
+  const explicitCid = typeof node['@catalogId'] === 'string' ? node['@catalogId'] : undefined;
+  if (explicitCid !== undefined) {
+    const cat = activeRegistry.catalogs && Object.hasOwn(activeRegistry.catalogs, explicitCid)
+      ? activeRegistry.catalogs[explicitCid]
+      : null;
+    if (cat?.components && Object.hasOwn(cat.components, compName)) {
+      return cat.components[compName];
+    }
+    if (explicitCid === activeRegistry.protocolRegistry?.catalogId) {
+      return Object.hasOwn(activeRegistry.components, compName) ? activeRegistry.components[compName] : null;
+    }
+    return null;
+  }
+  if (surfaceCatalogId && activeRegistry.catalogs && Object.hasOwn(activeRegistry.catalogs, surfaceCatalogId)) {
+    const cat = activeRegistry.catalogs[surfaceCatalogId];
+    if (cat?.components && Object.hasOwn(cat.components, compName)) {
+      return cat.components[compName];
+    }
+  }
+  return Object.hasOwn(activeRegistry.components, compName) ? activeRegistry.components[compName] : null;
 }
 
 /**
@@ -59,7 +106,7 @@ export function exceedsA2uiExpandedLimit(
     if (expanded > limit) return true;
     const node = parsed.componentsById[id];
     if (!node || node.degraded === true) return false;
-    const children = getChildIds(node, protocolRegistry);
+    const children = getChildIds(node, protocolRegistry, parsed.catalogId);
     if (children.length === 0) return false;
     ancestors.add(id);
     for (const cid of children) {
@@ -153,6 +200,9 @@ export function A2uiSurface({
   disabled = false,
   showValidation = false,
   errorsByComponentId,
+  maxStringBytes = A2UI_LIMITS.maxStringLength,
+  maxPayloadBytes,
+  surfaceContext,
   fallback = null,
   className,
 }) {
@@ -160,12 +210,20 @@ export function A2uiSurface({
     ? registry
     : DEFAULT_A2UI_RENDERER_REGISTRY;
 
+  const effectiveMaxPayloadBytes = maxPayloadBytes !== undefined
+    ? maxPayloadBytes
+    : (maxStringBytes > A2UI_LIMITS.maxStringLength
+      ? Math.max(A2UI_LIMITS.maxPayloadBytes, maxStringBytes + A2UI_LIMITS.maxPayloadBytes)
+      : A2UI_LIMITS.maxPayloadBytes);
+
   const parsedState = useMemo(() => {
     if (!surface) return { ok: false, surface: null, error: 'missing_surface' };
     try {
       const parsed = parseA2uiSurface(surface, {
         registry: activeRegistry.protocolRegistry,
         allowPartialDegradation: true,
+        maxPayloadBytes: effectiveMaxPayloadBytes,
+        maxStringBytes,
       });
       if (exceedsA2uiExpandedLimit(parsed, activeRegistry.protocolRegistry)) {
         return { ok: false, surface: null, error: 'expanded_limit_exceeded' };
@@ -174,7 +232,7 @@ export function A2uiSurface({
     } catch {
       return { ok: false, surface: null, error: 'invalid_surface' };
     }
-  }, [surface, activeRegistry.protocolRegistry]);
+  }, [surface, activeRegistry.protocolRegistry, effectiveMaxPayloadBytes, maxStringBytes]);
 
   const normalized = parsedState.surface;
   const model = useMemo(() => {
@@ -187,11 +245,16 @@ export function A2uiSurface({
   const checkErrors = useMemo(() => {
     if (!normalized || !showValidation) return null;
     try {
-      return evaluateA2uiChecks(normalized, model, activeRegistry.protocolRegistry).errorsByComponentId;
+      return evaluateA2uiChecks(
+        normalized,
+        model,
+        activeRegistry.protocolRegistry,
+        { maxStringBytes },
+      ).errorsByComponentId;
     } catch {
       return null;
     }
-  }, [normalized, showValidation, model, activeRegistry.protocolRegistry]);
+  }, [normalized, showValidation, model, activeRegistry.protocolRegistry, maxStringBytes]);
 
   const mergedErrors = useMemo(
     () => mergeErrorMaps(checkErrors, errorsByComponentId),
@@ -199,21 +262,28 @@ export function A2uiSurface({
   );
 
   const resolve = useCallback(
-    (expr) => {
+    (expr, catalogId) => {
       try {
-        return resolveDynamic(expr, model, activeRegistry.protocolRegistry);
+        return resolveDynamic(
+          expr,
+          model,
+          activeRegistry.protocolRegistry,
+          0,
+          catalogId ?? normalized?.catalogId,
+        );
       } catch {
         return undefined;
       }
     },
-    [model, activeRegistry.protocolRegistry],
+    [model, activeRegistry.protocolRegistry, normalized?.catalogId],
   );
 
   const getValue = useCallback(
     (binding) => {
-      if (binding && typeof binding === 'object' && typeof binding.path === 'string') {
+      const ptr = getA2uiPath(binding);
+      if (ptr !== null) {
         try {
-          return getPointer(model, binding.path);
+          return getPointer(model, ptr);
         } catch {
           return undefined;
         }
@@ -226,15 +296,16 @@ export function A2uiSurface({
   const setValue = useCallback(
     (binding, nextValue) => {
       if (disabled || typeof onChange !== 'function') return;
-      if (!binding || typeof binding !== 'object' || typeof binding.path !== 'string') return;
+      const ptr = getA2uiPath(binding);
+      if (ptr === null) return;
       try {
-        const updated = setPointer(model, binding.path, nextValue);
-        onChange(updated);
+        const updated = setPointer(model, ptr, nextValue, { maxStringBytes });
+        onChange(updated, ptr);
       } catch {
         // Ignore out-of-bounds pointer writes cleanly without crashing the surface.
       }
     },
-    [disabled, onChange, model],
+    [disabled, onChange, model, maxStringBytes],
   );
 
   if (!parsedState.ok || !normalized) {
@@ -248,19 +319,18 @@ export function A2uiSurface({
     if (!node) return null;
 
     const nodeKey = keySuffix !== undefined ? `${id}:${keySuffix}` : id;
-    const compName = node.component;
-    if (
-      node.degraded === true
-      || Object.hasOwn(A2UI_EXCLUDED_COMPONENTS, compName)
-      || !Object.hasOwn(activeRegistry.components, compName)
-    ) {
+    const Renderer = node.degraded === true ? null : resolveRenderer(node, activeRegistry, normalized.catalogId);
+    if (!Renderer) {
       return <DegradedNode key={nodeKey} node={node} />;
     }
 
-    const Renderer = activeRegistry.components[compName];
     const nextAncestors = new Set(ancestors);
     nextAncestors.add(id);
     const nodeErrors = Object.hasOwn(mergedErrors, id) ? mergedErrors[id] : [];
+    const explicitCid = typeof node['@catalogId'] === 'string' ? node['@catalogId'] : undefined;
+    const nodeResolve = explicitCid && explicitCid !== normalized.catalogId
+      ? (expr) => resolve(expr, explicitCid)
+      : resolve;
 
     return (
       <Renderer
@@ -272,7 +342,9 @@ export function A2uiSurface({
         errors={nodeErrors}
         errorsByComponentId={mergedErrors}
         protocolRegistry={activeRegistry.protocolRegistry}
-        resolve={resolve}
+        surfaceContext={surfaceContext}
+        maxStringBytes={maxStringBytes}
+        resolve={nodeResolve}
         getValue={getValue}
         setValue={setValue}
         renderChild={(childId, childKeySuffix) => renderNode(childId, nextAncestors, childKeySuffix)}

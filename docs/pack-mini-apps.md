@@ -2,211 +2,270 @@
 
 [Back to root README](../README.md) | [Docs index](README.md) | [Commands](commands.md)
 
-Optional Dude packs can ship small, task-focused Canvas mini-apps alongside their
-agents, skills, instructions, and prompts. Each mini-app runs inside an offline
-sandboxed iframe in Canvas and hands structured work to `@dude` through a typed
-host bridge, keeping user files untouched on disk.
+Optional Dude packs can ship focused Canvas mini-apps alongside their agents,
+skills, instructions, and prompts. New mini-apps should use
+`kind: "declarative"`, which defines the interface in a single A2UI 1.0 JSON
+file (`surface.json`) rendered natively by Canvas with zero pack HTML, CSS, or
+JavaScript. Declarative apps exchange structured actions and results with
+`@dude` over AG-UI 1.0 runs so users inspect output and run follow-up passes in
+place while original files stay untouched on disk.
 
-Human pack authors can use this guide for layout, workflow, and runtime rules.
-AI specialists building or validating a mini-app should load the compact
-`dude-pack-authoring-app-conventions` skill from
+Packs that need custom rendering outside the built-in widget catalog can still
+use `kind: "iframe"` (an offline sandboxed iframe backed by a typed host
+bridge). Custom iframe apps remain one-way for now: they hand work to `@dude`
+and display a delivery receipt without streaming structured results back into
+the frame.
+
+This guide covers layout, authoring workflow, declarative surfaces, bidirectional
+runs, and iframe sandboxing for human pack authors. AI specialists building or
+validating a mini-app should load `dude-pack-authoring-app-conventions` from
 [`packs/authoring/skills/dude-pack-authoring-app-conventions/SKILL.md`](../packs/authoring/skills/dude-pack-authoring-app-conventions/SKILL.md),
-which holds the full field tables, all 31 theme variables, and a minimal starter
-skeleton.
+which holds the compact field tables, declarative starter skeleton, and all 31
+theme variables.
 
 ## Where mini-apps live
 
-Keep authoritative source files inside the owning pack under the catalog folder:
+Keep authoritative files inside the owning pack under the catalog directory:
 
 - Authoritative source: `packs/<pack>/apps/dude-pack-<pack>-<app-id>/`
 - Manifest entry in `packs/<pack>/pack.md`: list each directory name under
   optional `provides.apps`
 - Installed projection: `.github/apps/dude-pack-<pack>-<app-id>/`
 
-When a pack contains any directory under `apps/` or declares a non-empty
-`provides.apps` list, both sets must match exactly. Never edit files directly
-under `.github/apps/`; edit source files under `packs/<pack>/` and project them
-with Compose (`refresh <pack>` when installed with apps enabled,
-`add-app <pack>` when installed with `--no-apps`, or `add <pack>` for an
-uninstalled pack; see [Verify your pack](#verify-your-pack)).
+When a pack has directories under `apps/` or lists entries in `provides.apps`,
+both sets must match exactly. Edit source files under `packs/<pack>/` instead
+of `.github/apps/`, then project changes with Compose (`refresh <pack>` when
+installed with apps enabled, `add-app <pack>` when installed with `--no-apps`,
+or `add <pack>` for an uninstalled pack; see
+[Verify your pack](#verify-your-pack)).
 
-## Quickstart
+## Quickstart (declarative default)
 
-Follow these steps to add a mini-app to an existing or new pack:
+Follow these steps to add a declarative mini-app to a pack:
 
-1. Create `packs/<pack>/apps/dude-pack-<pack>-<app-id>/` using regular files and
-   subdirectories only. Omit symlinks, hidden dot-prefixed entries, and file
-   types outside the static allowlist.
-2. Add `app.json` with `schemaVersion: 1`, display metadata, `entry` (a relative
-   `.html` path), `routes`, `capabilities`, and optional `modes`.
-3. Add your HTML entry, stylesheet, and external ES module script
-   (`<script type="module" src="./app.mjs"></script>`). Import
-   `createPackAppClient` from `/pack-app-bridge/bridge.mjs` to receive app
-   metadata, sync host theme tokens, send invocations, and trigger copy or
-   download actions.
-4. Add `dude-pack-<pack>-<app-id>` to `provides.apps` in `packs/<pack>/pack.md`.
-5. Project the pack according to its install state (`refresh`, `add-app`, or
+1. Create `packs/<pack>/apps/dude-pack-<pack>-<app-id>/` containing regular
+   files only. Omit symlinks, hidden dot-prefixed entries, and any `.html`,
+   `.htm`, `.js`, `.mjs`, or `.css` files.
+2. Add `app.json` with `"schemaVersion": 1`, `"kind": "declarative"`, display
+   metadata, `"surface": "surface.json"`, `"routes"`, `"capabilities"`, and
+   optional `"modes"`.
+3. Add `surface.json` containing an A2UI 1.0 `createSurface` message array for
+   `surfaceId: "<pack>:<app-id>"`. Compose layout and form controls from the
+   Basic Catalog together with domain widgets from `"@catalogId": "dude:mini-app"`.
+4. List `dude-pack-<pack>-<app-id>` under `provides.apps` in
+   `packs/<pack>/pack.md`.
+5. Project the pack for its current install state (`refresh`, `add-app`, or
    `add`) and run the checks in [Verify your pack](#verify-your-pack), or run
-   `compose.mjs verify --root .` alone to validate without installing the pack
-   locally.
+   `compose.mjs verify --root .` alone to validate without installing locally.
 
-## Manifest, route ownership, and file-drop limits
+## Manifest, route ownership, and limits
 
-`app.json` uses a closed v1 schema: Canvas rejects unknown keys and prototype
-keys (`__proto__`, `constructor`, `prototype`) at every level.
+`app.json` uses a closed v1 schema. Canvas and Compose reject unknown keys and
+prototype keys (`__proto__`, `constructor`, `prototype`) anywhere in the file.
 
-Required identity and launcher fields are `schemaVersion` (`1`), `id` (slug
-matching `<app-id>`), `pack` (owning `<pack>`), `name`, `category`, `icon` (one
-of 11 built-in icon names: `pen`, `eye`, `palette`, `pack`, `tag`, `link`,
-`book`, `file`, `code`, `wrench`, `sparkles`), `description`, `keywords`
-(`0..20`), `accepts`, and `entry` (a relative POSIX `.html` path, depth up to
-`8`).
+Required identity and launcher keys are `schemaVersion` (`1`), `id` (lowercase
+slug matching `<app-id>`), `pack` (owning `<pack>`), `name`, `category`,
+`icon` (one of 11 built-in tokens: `pen`, `eye`, `palette`, `pack`, `tag`,
+`link`, `book`, `file`, `code`, `wrench`, `sparkles`), `description`,
+`keywords` (`0..20`), and `accepts`.
+
+Choose one app kind and its matching file pointer (`surface` and `entry` are
+mutually exclusive):
+
+- `kind: "declarative"` (recommended default): requires `surface`, a relative
+  POSIX `.json` path (not `app.json`, depth up to `8`), and forbids `entry`.
+- `kind: "iframe"` (also the backward-compatible default when `kind` is
+  omitted): requires `entry`, a relative POSIX `.html` path (depth up to `8`),
+  and forbids `surface`.
 
 Alongside display metadata, declare:
 
 - `routes`: `1..8` unique `{ kind: "skill" | "agent", name }` targets.
-- `capabilities`: `{ invokeRoutes, output, fileDrop? }`, where `invokeRoutes` is
-  a boolean, `output` lists unique intents from `copy`, `diff`, and `download`,
+- `capabilities`: `{ invokeRoutes, output, fileDrop? }`, where `invokeRoutes`
+  is boolean, `output` lists unique values from `copy`, `diff`, and `download`,
   and `fileDrop` is optional.
 - `modes` (optional): `1..8` unique `{ id, label, description }` presets when
-  the interface offers multiple passes.
+  the app offers multiple passes.
 
 ### Single-pack route ownership
 
 A mini-app can route work only to its own pack (`dude-pack-<pack>-<slug>`,
-either `skill` or `agent`) or to core Dude (`dude` as `kind: "agent"` only, or
-`dude-<slug>`). Canvas and `compose` reject routes targeting foreign packs
-(`dude-pack-<other>-*`), project-local overrides (`dude-local-*`), or outside
-namespaces. Every declared route must also exist on disk at
-`.github/skills/<name>/SKILL.md` or `.github/agents/<name>.agent.md` once the
-pack is installed.
+`skill` or `agent`) or to core Dude (`dude` as `kind: "agent"` only, or
+`dude-<slug>`). Validation rejects routes targeting sibling packs
+(`dude-pack-<other>-*`), project-local files (`dude-local-*`), or outside
+namespaces. Once installed, every declared route must exist on disk at
+`.github/skills/<name>/SKILL.md` or `.github/agents/<name>.agent.md`.
 
 ### Directory and payload limits
 
 | Area | Hard limit |
 | --- | --- |
 | `app.json` manifest | `16 KiB` UTF-8 |
-| Single static asset | `4 MiB` |
+| Declarative `surface` JSON | `256 KiB` UTF-8; `.html`, `.htm`, `.js`, `.mjs`, `.css` forbidden |
+| Single iframe static asset | `4 MiB` across 17 allowlisted web extensions |
 | Whole app directory | `16 MiB`, `128` regular files, max depth `8` |
-| Allowed static extensions (17) | `.html`, `.htm`, `.mjs`, `.js`, `.css`, `.svg`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.woff`, `.woff2`, `.ttf`, `.otf`, `.json`, `.txt` |
-| `invoke` `input` text | `8 KiB` UTF-8 |
-| `invoke` request body | `320 KiB` JSON |
-| `output` content (`copy` or `download`) | `256 KiB` UTF-8 |
+| Mini-app data-model / action string | `256 KiB` UTF-8 (Inbox and regex checks stay at `4,096` bytes) |
+| Invocation `input` text | `8 KiB` UTF-8 |
+| Run or invoke request body | `320 KiB` JSON (`256 KiB` per AG-UI payload) |
+| Export content (`copy` or `download`) | `256 KiB` UTF-8 |
 
-To spot pack refreshes while an app is open, Canvas computes a deterministic
-`sha256:` revision across every file in the directory (`app.json` included),
-ordered by relative path.
+Canvas hashes every file in the app directory (including `app.json`) in sorted
+relative-path order into a `sha256:` revision so open apps detect pack updates
+reliably.
 
-### Plain UTF-8 file drop
+### Plain UTF-8 file drop and non-destructive output
 
-Mini-apps that accept user files opt in through `capabilities.fileDrop` using a
-subset of 10 plain-text extensions (`.md`, `.markdown`, `.txt`, `.json`, `.yml`,
-`.yaml`, `.csv`, `.css`, `.html`, `.xml`) and their permitted MIME types.
+Mini-apps opt into file intake through `capabilities.fileDrop` using a subset
+of 10 plain-text extensions (`.md`, `.markdown`, `.txt`, `.json`, `.yml`,
+`.yaml`, `.csv`, `.css`, `.html`, `.xml`) and matching media types. Non-destructive
+exports (`copy`, `download`) use the matching 10-entry plain-text MIME list.
 
-The mini-app reads user-dropped files inside the iframe and submits
-`{ name, mimeType, content }` objects in `client.invoke({ files })`. Canvas
-validates them server-side (plain basenames, UTF-8 text, no path fields, and
-caps of `256 KiB` per file and combined per invocation, with at most `4` files
-and `maxFiles` defaulting to `1` when omitted) and forwards frozen read-only
-UTF-8 copies (`{ name, extension, mimeType, byteLength, sha256, content }`) to
-`@dude`, leaving original workspace files untouched. Canvas blocks binary
-documents (including PDFs and `.docx` files), malformed UTF-8, NUL or binary
-control bytes, and filesystem path keys (`path`, `filePath`, `fullPath`,
-`savePath`, `targetPath`, `webkitRelativePath`).
+Both declarative `FileDropZone` widgets and iframe invocations enforce plain
+basenames (up to `128` characters, no directory separators or traversal), valid
+UTF-8 text (including files starting with a UTF-8 BOM `\uFEFF`), and size caps
+of `256 KiB` per file and combined per request with at most `4` files (`maxFiles`
+defaults to `1`). Server validation rejects binary formats such as PDFs and
+`.docx` archives, NUL or binary control bytes, lone surrogates, and filesystem
+path keys (`path`, `filePath`, `fullPath`, `savePath`, `targetPath`,
+`webkitRelativePath`, `overwritePath`, `outputPath`, `writePath`). The server
+hands `@dude` frozen read-only UTF-8 copies
+(`{ name, extension, mimeType, byteLength, sha256, content }`) and never writes
+back to user workspace files.
 
-## Sandbox, bridge lifecycle, and theming
+## Declarative surfaces and the `dude:mini-app` catalog
 
-### Offline iframe sandbox
+Canvas parses each declarative `surface` file strictly at install, verification,
+lint, and discovery time. Every declarative surface must define one active
+A2UI 1.0 surface with `surfaceId: "<pack>:<app-id>"`, a canonical `root`
+component, and zero degraded nodes. Offline exclusions (`Image`, `Video`,
+`AudioPlayer`, and `openUrl`) fail static validation and degrade calmly in place
+if emitted dynamically during a run.
 
-Canvas mounts each installed mini-app inside `<iframe sandbox="allow-scripts">`
-with an opaque origin (`allow-same-origin`, top navigation, popups, and direct
-downloads are disabled). HTML responses carry a strict Content Security Policy
-(CSP) with `default-src 'none'` and `connect-src 'none'`.
+Declarative apps never serve files over `/pack-app/<pack>/<app-id>/*` (direct
+requests return `403` `forbidden_asset`); `/api/pack-apps` delivers the
+validated `initialSurface` directly to Canvas.
 
-Write mini-app code for that isolation boundary:
+Compose surfaces using the 15 Basic Catalog components (`Column`, `Row`, `List`,
+`Card`, `Divider`, `Text`, `Icon`, `Modal`, `Tabs`, `Button`, `ChoicePicker`,
+`CheckBox`, `TextField`, `Slider`, `DateTimeInput`) plus five core-owned domain
+widgets under `"@catalogId": "dude:mini-app"`:
 
-- Load JavaScript only from local `./` ES modules and
-  `/pack-app-bridge/bridge.mjs`.
-- Skip inline `<script>` blocks and inline event attributes.
-- Make no `fetch()`, `XHR`, `WebSocket`, or direct `/api/*` calls, and do not
-  read `localStorage` or `document.cookie`.
-- Do not fetch `./app.json`; `GET /pack-app/<pack>/<app-id>/app.json` returns
-  `403` (`forbidden_asset`). Read manifest data from `payload.app` in the bridge
-  `init` event.
+| Widget | Purpose | Required manifest capability |
+| --- | --- | --- |
+| `FileDropZone` | Drag-and-drop, file picker, and up to `8` local UTF-8 sample drafts bound to a `/...` array of `{ name, mimeType, content }` | `capabilities.fileDrop` (widget bounds and samples must stay within manifest limits) |
+| `DiffViewer` | Aligned Before/After line diff with `Split` / `Unified` toggle, `-`/`+`/`=` visual and screen-reader markers, and bounded LCS computation | `"diff"` in `capabilities.output` |
+| `MarkdownPreview` | Offline formatted Markdown output with link navigation turned off and zero raw HTML execution | None |
+| `CopyAction` | Fail-closed user-click clipboard copy with inline status or fallback notice | `"copy"` in `capabilities.output` |
+| `DownloadAction` | Fail-closed user-click Blob download with sanitized basename and allowlisted plain-text MIME | `"download"` in `capabilities.output` |
 
-### Host bridge client (`/pack-app-bridge/bridge.mjs`)
+Two pure client-side helpers are also registered in `dude:mini-app`:
 
-Import `createPackAppClient` and `PackAppBridgeError` from
-`/pack-app-bridge/bridge.mjs`. The client locks onto the first valid `init`
-envelope from the parent Canvas window on an `http(s)://` origin and posts
-`ready` automatically.
+- `deriveFilename({ name?, suffix?, fallback? })`: builds a safe basename
+  `<stem><suffix><ext>` within `128` characters so download buttons derive
+  non-destructive names such as `sample-draft-polished.md`.
+- `setPaths({ updates?, clearPaths?, resetUserEdits?, when? })`: returns a
+  validated local data-model patch that Canvas applies only on a direct trusted
+  `Button` click (`event.isTrusted === true`). Pass an optional boolean `when`
+  guard (literal or dynamic expression) to skip local mutation cleanly when the
+  guard evaluates to `false`. Use `setPaths` to promote returned output into the
+  next pass's draft or clear stale results without spending an extra agent turn;
+  setting `resetUserEdits: true` releases prior client edit locks on the next
+  run.
 
-- `onInit(fn)` and `onTheme(fn)`: `onInit` receives `{ app, theme }` and
-  immediately replays the cached `init` payload to late listeners. `onTheme`
-  fires whenever the user changes Canvas appearance or theme.
-- `await client.invoke({ route?, mode?, input?, files? }, { requestId? })`:
-  async handoff (requires `capabilities.invokeRoutes: true`). Omitting the
-  second options argument auto-generates a `requestId`, and leaving out `route`
-  targets all declared routes. The Promise resolves with a status payload
-  (`sent`, `blocked_by_pending`, `busy`, `unavailable`, `uncertain`, or `ok`) or
-  rejects with `PackAppBridgeError`. Canvas fences user text and dropped file
-  copies as literal JSON data and routes the request to `@dude` with
-  `applied: false`. Display that returned status honestly, and never tell the
-  user that a file changed on disk.
-- `client.output({ intent, content, filename?, mimeType? }, { requestId? })`:
-  synchronous non-destructive output for `"copy"` or `"download"` returning the
-  validated outbound envelope. Mini-apps declaring `"diff"` in
-  `capabilities.output` render diffs locally inside the iframe instead of
-  posting them through `client.output()` (sending `"diff"` throws
-  `unsupported_output`). Both bridge intents accept optional plain-text MIME
-  types from the allowlist; `"download"` requires a plain basename for
-  `filename`, while `"copy"` omits `filename`. Supply `requestId` through the
-  options object in the second parameter (putting it inside the closed payload
-  object throws `PackAppBridgeError` with code `unknown_key`) and listen via
-  `onResult` and `onError` for host confirmation or failures
-  (`clipboard_unavailable`, `download_unavailable`, `unsupported_output`);
-  omitting the options argument suppresses those host callbacks.
-- Rejected keys and lifecycle errors: bridge validation recursively blocks
-  prototype, path, and shell or command keys (`command`, `shell`, `prompt`,
-  `exec`, `cwd`, `env`, `argv`, `args`). Handle `app_changed` (pack refreshed
-  while open; prompt to reload), `app_removed` (pack or app uninstalled while
-  open), and `route_unavailable` (declared route missing on disk).
+## Bidirectional AG-UI runs and session recovery
 
-### Host-forwarded `--dude-*` theme variables
+Declarative mini-apps communicate strictly through Canvas's host-agnostic
+AG-UI 1.0 HTTP/SSE endpoints and A2UI 1.0 operations, with zero host SDK imports
+in pack definitions or UI components.
 
-Canvas forwards `{ appearance, theme, tokens }` in both `init` (`payload.theme`)
-and live `theme` messages. Copy each token onto the root element with
-`document.documentElement.style.setProperty(name, value)` and set `colorScheme`
-from `appearance` (`"light"` or `"dark"`).
+When the user clicks a `Button` declaring `action.event`, Canvas validates
+client-side A2UI checks, disables submit controls while busy, collects files
+from any bound `FileDropZone`, and starts a same-origin write-gated run at
+`POST /api/ag-ui/runs`. The server streams four SSE event types:
 
-The host currently forwards 31 `--dude-*` CSS variables spanning backgrounds,
-foregrounds, borders, accent and focus rings, status colors, border radii, and
-UI or monospace typography (see `dude-pack-authoring-app-conventions` for the
-complete list). Provide neutral fallback values in `:root` so controls stay
-legible before `init` arrives. Treat `--dude-*` strictly as host-supplied theme
-tokens; never name or couple a mini-app to a specific visual system.
+- `RUN_STARTED`: transitions the workspace header to running state.
+- `ACTIVITY_SNAPSHOT`: delivers cumulative `a2ui-surface` operations
+  (`replace: true`) parsed against Basic Catalog plus `dude:mini-app` and
+  renders updates directly into the open surface.
+- `RUN_FINISHED`: releases the busy lock and marks the surface updated.
+- `RUN_ERROR`: releases the busy lock and shows an inline error notice while
+  leaving the user's draft untouched. If the host session turns idle before the
+  agent calls `finish` or `fail`, the server terminates the run with
+  `session_idle_without_result` so the app never hangs.
+
+During a run, the host session receives only a short pointer prompt containing
+`runId`, `threadId`, `surfaceId`, and `<pack>/<app-id>`, never raw user prose
+or dropped files. `@dude` reads verified routes, negotiated renderer capabilities,
+and read-only file copies through the flat-schema `dude_mini_app_run` tool
+(`op: "read"`), streams A2UI updates (`op: "emit"`), and concludes with
+`op: "finish"` or `op: "fail"`, leaving a single concise status line in chat.
+
+Session state stays strictly in memory (zero disk writes and zero
+`localStorage`):
+
+- **Tab switches**: Canvas keeps unsent local edits in an above-tab memory store
+  so switching to another view and returning restores both server results and
+  local edits. Pointers listed in `userEditedPaths` stay protected from agent
+  overwrites until explicitly cleared (for example by `setPaths` with
+  `resetUserEdits: true` sending `userEditedPaths: []`).
+- **Panel reloads**: `GET /api/ag-ui/surfaces` rehydrates active runs or latest
+  completed surface snapshots from server memory while browser-only unsent edits
+  clear cleanly.
+- **Multi-pass compaction**: at each new turn boundary, the server compacts
+  prior completed operations into one `createSurface` baseline so repeated
+  passes stay inside operation and byte ceilings.
+- **Live pack updates**: refreshing or uninstalling the owning pack evicts stale
+  server surfaces and client drafts immediately and displays a reload or removal
+  banner without restarting Canvas.
+
+## Custom sandboxed iframe apps (`kind: "iframe"`, one-way)
+
+Use `kind: "iframe"` only when custom rendering cannot be built from Basic
+Catalog and `dude:mini-app` widgets. Iframe mini-apps remain one-way for now
+and keep the full offline isolation contract:
+
+- **Sandbox and CSP**: Canvas mounts the HTML `entry` inside
+  `<iframe sandbox="allow-scripts">` with an opaque origin and strict CSP
+  (`default-src 'none'`, `connect-src 'none'`). Load scripts solely from `./`
+  ES modules and `/pack-app-bridge/bridge.mjs`. Omit inline `<script>` tags,
+  inline handlers, `fetch()`, `XHR`, `WebSocket`, `localStorage`, and
+  `document.cookie`. Never fetch `./app.json` (`403` `forbidden_asset`); read
+  manifest metadata from `init` `payload.app`.
+- **Host bridge (`/pack-app-bridge/bridge.mjs`)**: import
+  `createPackAppClient` and `PackAppBridgeError`. Listen with `onInit` and
+  `onTheme`, send one-way work handoffs with `await client.invoke({ route?,
+  mode?, input?, files? }, { requestId? })` (displaying the returned `sent`,
+  `blocked_by_pending`, `busy`, `unavailable`, `uncertain`, or `ok` status
+  honestly with `applied: false`), and request host-mediated `"copy"` or
+  `"download"` exports via `client.output({ intent, content, filename?,
+  mimeType? }, { requestId? })` (passing `requestId` in the second argument and
+  rendering `"diff"` locally inside the iframe). Handle `app_changed`,
+  `app_removed`, and `route_unavailable` errors cleanly.
+- **Theme variables**: copy each forwarded `--dude-*` CSS variable from `init`
+  and `theme` messages onto `document.documentElement.style` and set
+  `colorScheme` from `appearance`. Supply neutral `:root` fallbacks and keep
+  styling independent of any named visual system.
 
 ## Shipped example and Compose CLI lifecycle
 
 Inspect [`packs/writing/apps/dude-pack-writing-prose-polisher/`](../packs/writing/apps/dude-pack-writing-prose-polisher/)
-(`app.json`, `index.html`, `styles.css`, `app.mjs`) for a complete shipped
-mini-app demonstrating drag-and-drop plain UTF-8 file intake, mode switching,
-side-by-side Before/After line diff rendering, and `copy` / `download` output
-handling.
+(`app.json` and `surface.json`, zero HTML, CSS, or JavaScript) for the shipped
+declarative reference mini-app covering plain UTF-8 file drop, local sample
+drafts, pass-mode selection, bidirectional AG-UI rewrites, Before/After diffs,
+change notes, multi-pass promotion via `setPaths`, and non-destructive `copy`
+and derived-filename `download` actions.
 
-By default, `compose.mjs add <pack>` installs a pack's mini-apps alongside its
-other artifacts. Users can skip mini-apps at install time with `--no-apps`, add
-or remove only `.github/apps/dude-pack-<pack>-*` later with `add-app` or
-`remove-app` without overwriting customized skills or agents, and keep that
-opt-out across `refresh`. See
-[Pack discovery in Commands](commands.md#pack-discovery) for the full Compose
-CLI flags and dry-run behavior.
+By default, `compose.mjs add <pack>` installs a pack's mini-apps with its other
+artifacts. Users can opt out at install time with `--no-apps`, add or remove
+`.github/apps/dude-pack-<pack>-*` later with `add-app` or `remove-app` without
+overwriting customized skills or agents, and preserve that opt-out across
+`refresh`. See [Pack discovery in Commands](commands.md#pack-discovery) for the
+full Compose CLI flags and dry-run behavior.
 
 ## Verify your pack
 
-After editing authoritative files under `packs/<pack>/`, choose the Compose
-projection command that matches the pack's install state from the repository
-root:
+After editing files under `packs/<pack>/`, run the Compose projection command
+that fits the pack's install state from the repository root:
 
 - Installed pack with apps enabled:
   `node .github/skills/dude-compose/compose.mjs refresh <pack> --root .`
@@ -215,15 +274,15 @@ root:
 - New (uninstalled) pack:
   `node .github/skills/dude-compose/compose.mjs add <pack> --root .`
 
-Then run the verification checks from the repository root:
+Run both verification checks from the repository root:
 
 ```bash
 node .github/skills/dude-compose/compose.mjs verify --root .
 node .github/skills/dude-lint/lint.mjs .
 ```
 
-To validate a new pack without installing it locally, skip the projection step
-and run `node .github/skills/dude-compose/compose.mjs verify --root .` alone.
-`verify` temp-installs every catalog pack on top of core and checks for zero
+To validate a new pack without installing it locally, run
+`node .github/skills/dude-compose/compose.mjs verify --root .` by itself.
+`verify` temp-installs each catalog pack on top of core and checks for zero
 failures and zero leftovers, while `dude-lint` validates installed projections,
-`app.json`, live route targets, and reference hygiene.
+manifests, declarative surfaces, live route targets, and reference hygiene.

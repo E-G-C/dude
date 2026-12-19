@@ -278,8 +278,8 @@ const DEVELOPMENT_ABOUT = Object.freeze({
   rows: installedAboutRows('Development (main), based on v1.3.0', 'Development (main)'),
   footer: 'About · Development (main), based on v1.3.0',
 });
-const SOURCE_CSS_SHA256 = 'ce0baff4f77d6b15d4c477155f1ce3a86866f88a02203a2899f75c02fcc902f3';
-const SOURCE_APP_SHA256 = '23843029e1e2a9b9e7b9845904e0594514311d39c6963ae61b354f4ff5bce215';
+const SOURCE_CSS_SHA256 = '97bb4bb9acad73fbcda00b61d26c24b53a29de2eabe42561d6241dda925fa169';
+const SOURCE_APP_SHA256 = 'dc10f2dc29aaaa993061ff73ea5acf654707912728a31aa659b29111a5556508';
 const TASKS_PATH = path.posix.join(path.posix.dirname(SPEC_PATH), 'tasks.md');
 const DONE_IDEA_PATH = '.dude/ideas/052-dude-canvas-ui.md';
 const DONE_SPEC_PATH = '.dude/specs/052-dude-canvas-ui/spec.md';
@@ -4373,7 +4373,7 @@ async function listen(server) {
 }
 
 const RAW_DUDE_TOOLS = Object.freeze([
-  'read', 'edit', 'search', 'execute', 'todo', 'agent', 'dude_needs_you', 'dude_a2a_propose', 'dude_a2a_conversation',
+  'read', 'edit', 'search', 'execute', 'todo', 'agent', 'dude_needs_you', 'dude_mini_app_run', 'dude_a2a_propose', 'dude_a2a_conversation',
 ]);
 const RAW_SPEC_LEAD_TOOLS = Object.freeze(['read', 'edit', 'search']);
 

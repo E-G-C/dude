@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "submissionId": "bef3d0c7-3ecd-4160-8c67-f49d2c986e31",
+  "scope": {
+    "kind": "feature",
+    "ideaPath": ".dude/ideas/117-pack-mini-app-results.md",
+    "specPath": ".dude/specs/117-pack-mini-app-results/spec.md"
+  },
+  "preview": {
+    "artifact": {
+      "path": ".dude/specs/117-pack-mini-app-results/design/declarative-mini-apps.html",
+      "revision": "sha256:24e539c84203a71b0ded587d7b83d1db1d8e1319036c0602aeb932b61c08ee42"
+    },
+    "assets": []
+  },
+  "requestRef": "preview-117-declarative-mini-apps-r3",
+  "requestRevision": "sha256:24e539c84203a71b0ded587d7b83d1db1d8e1319036c0602aeb932b61c08ee42",
+  "state": {
+    "annotations": [],
+    "notes": "",
+    "tool": "select",
+    "selectedId": null,
+    "caret": null,
+    "view": null,
+    "palette": null
+  }
+}

@@ -542,8 +542,12 @@ test('T011 published Canvas runtime is byte-identical to source while frontend a
   const runtime = [
     'extension.mjs',
     'lib/a2ui.mjs',
+    'lib/ag-ui.mjs',
+    'lib/ag-ui-runs.mjs',
     'lib/canvas-server.mjs',
+    'lib/copilot-host-adapter.mjs',
     'lib/github-session.mjs',
+    'lib/mini-app-catalog.mjs',
     'lib/new-work-intake.mjs',
     'lib/projection.mjs',
     'lib/needs-you.mjs',
@@ -566,10 +570,13 @@ test('T011 published Canvas runtime is byte-identical to source while frontend a
   }
   assert.equal(
     sha256(fs.readFileSync(path.join(repoRoot, 'src/extensions/dude/ui/assets/app.js'))),
-    '23843029e1e2a9b9e7b9845904e0594514311d39c6963ae61b354f4ff5bce215',
+    'dc10f2dc29aaaa993061ff73ea5acf654707912728a31aa659b29111a5556508',
   );
   assert.equal(has(repoRoot, '.github/extensions/dude/frontend'), false);
   assert.equal(has(repoRoot, '.github/extensions/dude/a2ui.test.mjs'), false);
+  assert.equal(has(repoRoot, '.github/extensions/dude/ag-ui.test.mjs'), false);
+  assert.equal(has(repoRoot, '.github/extensions/dude/ag-ui-runs.test.mjs'), false);
+  assert.equal(has(repoRoot, '.github/extensions/dude/mini-app-catalog.test.mjs'), false);
   assert.equal(has(repoRoot, '.github/extensions/dude/needs-you.test.mjs'), false);
   assert.equal(has(repoRoot, '.github/extensions/dude/new-work-intake.test.mjs'), false);
   assert.equal(has(repoRoot, '.github/extensions/dude/lib/github-session.test.mjs'), false);

@@ -19,6 +19,7 @@ export const A2UI_LIMITS = Object.freeze({
   maxRegexPatternLength: 160,
   maxRegexInputLength: 4096,
   maxStringLength: 4096,
+  maxMiniAppStringLength: 262_144,
   maxDataModelDepth: 8,
   maxDataModelKeys: 128,
 });
@@ -67,10 +68,10 @@ export class A2uiError extends Error {
 }
 
 const UTF8_ENCODER = new TextEncoder();
-const UTF8_DECODER = new TextDecoder('utf-8', { fatal: false });
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const CONTROL_CHAR_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u;
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:/@-]*$/;
+const ARRAY_IDX_RE = /^(?:0|[1-9]\d*)$/;
 
 const CHOICE_PICKER_VARIANTS = new Set(['radio', 'checkboxes', 'select', 'chips']);
 const TEXT_FIELD_VARIANTS = new Set(['shortText', 'longText', 'number', 'email', 'obscured']);
@@ -85,9 +86,30 @@ function utf8Bytes(value) {
   return UTF8_ENCODER.encode(value).length;
 }
 
+/**
+ * Detect lone UTF-16 surrogates that cannot be encoded as valid UTF-8.
+ * Accepts valid UTF-8 strings starting with a BOM (`\uFEFF`) without allocation.
+ * @param {string} value
+ * @returns {boolean}
+ */
+function hasLoneSurrogate(value) {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xD800 && code <= 0xDBFF) {
+      if (i + 1 >= value.length) return true;
+      const next = value.charCodeAt(i + 1);
+      if (next < 0xDC00 || next > 0xDFFF) return true;
+      i += 1;
+    } else if (code >= 0xDC00 && code <= 0xDFFF) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** @param {string} value */
 function isValidUtf8String(value) {
-  return UTF8_DECODER.decode(UTF8_ENCODER.encode(value)) === value;
+  return !hasLoneSurrogate(value);
 }
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
@@ -163,14 +185,35 @@ function deepFreeze(value) {
 }
 
 /**
+ * Resolve and validate an optional per-call string byte ceiling (`1..maxMiniAppStringLength`),
+ * defaulting to `A2UI_LIMITS.maxStringLength` (`4,096`) for Inbox and regex checks.
+ * @param {unknown} value
+ * @returns {number}
+ */
+function resolveMaxStringBytes(value) {
+  if (value === undefined) return A2UI_LIMITS.maxStringLength;
+  if (typeof value !== 'number' || !Number.isInteger(value)
+    || value < 1 || value > A2UI_LIMITS.maxMiniAppStringLength) {
+    throw new A2uiError(
+      'invalid_envelope',
+      `maxStringBytes must be an integer in 1..${A2UI_LIMITS.maxMiniAppStringLength}.`,
+    );
+  }
+  return value;
+}
+
+/**
  * Deeply validate and clone a plain data-model JSON value within strict bounds.
  * @param {unknown} value
- * @param {{ depth?: number, state?: { keys: number } }} [ctx]
+ * @param {{ depth?: number, state?: { keys: number }, maxStringBytes?: number }} [ctx]
  * @returns {unknown}
  */
 function cloneDataModelValue(value, ctx = {}) {
   const depth = ctx.depth ?? 0;
   const state = ctx.state ?? { keys: 0 };
+  const maxStringBytes = ctx.maxStringBytes === undefined
+    ? A2UI_LIMITS.maxStringLength
+    : resolveMaxStringBytes(ctx.maxStringBytes);
   if (value === null) return null;
   const t = typeof value;
   if (t === 'boolean') return value;
@@ -181,7 +224,7 @@ function cloneDataModelValue(value, ctx = {}) {
     return value;
   }
   if (t === 'string') {
-    if (utf8Bytes(value) > A2UI_LIMITS.maxStringLength || CONTROL_CHAR_RE.test(value) || !isValidUtf8String(value)) {
+    if (utf8Bytes(value) > maxStringBytes || CONTROL_CHAR_RE.test(value) || !isValidUtf8String(value)) {
       throw new A2uiError('invalid_data_model', 'Data model string exceeds bounds or contains invalid characters.');
     }
     return value;
@@ -196,7 +239,7 @@ function cloneDataModelValue(value, ctx = {}) {
     if (value.length > A2UI_LIMITS.maxListItems) {
       throw new A2uiError('invalid_data_model', `Data model array exceeds maximum items (${A2UI_LIMITS.maxListItems}).`);
     }
-    return value.map((item) => cloneDataModelValue(item, { depth: depth + 1, state }));
+    return value.map((item) => cloneDataModelValue(item, { depth: depth + 1, state, maxStringBytes }));
   }
   if (!isPlainObject(value)) {
     throw new A2uiError('invalid_data_model', 'Data model must contain plain objects only.');
@@ -211,7 +254,7 @@ function cloneDataModelValue(value, ctx = {}) {
     }
     const entry = value[key];
     if (entry !== undefined) {
-      out[key] = cloneDataModelValue(entry, { depth: depth + 1, state });
+      out[key] = cloneDataModelValue(entry, { depth: depth + 1, state, maxStringBytes });
     }
   }
   return out;
@@ -220,14 +263,20 @@ function cloneDataModelValue(value, ctx = {}) {
 /**
  * Validate and clone a top-level dataModel object.
  * @param {unknown} value
+ * @param {{ maxStringBytes?: number }} [opts]
  * @returns {Record<string, unknown>}
  */
-function cloneDataModelObject(value) {
+function cloneDataModelObject(value, opts = {}) {
+  const maxStringBytes = resolveMaxStringBytes(opts.maxStringBytes);
   if (value === undefined) return {};
   if (!isPlainObject(value)) {
     throw new A2uiError('invalid_data_model', 'Data model root must be a plain object.');
   }
-  return /** @type {Record<string, unknown>} */ (cloneDataModelValue(value, { depth: 0, state: { keys: 0 } }));
+  return /** @type {Record<string, unknown>} */ (cloneDataModelValue(value, {
+    depth: 0,
+    state: { keys: 0 },
+    maxStringBytes,
+  }));
 }
 
 /**
@@ -313,7 +362,7 @@ export function getPointer(dataModel, pointer) {
   for (const segment of segments) {
     if (current === null || current === undefined || typeof current !== 'object') return undefined;
     if (Array.isArray(current)) {
-      if (!/^(?:0|[1-9]\d*)$/.test(segment)) return undefined;
+      if (!ARRAY_IDX_RE.test(segment)) return undefined;
       const idx = Number(segment);
       if (idx >= current.length) return undefined;
       current = current[idx];
@@ -331,21 +380,28 @@ export function getPointer(dataModel, pointer) {
  * @param {unknown} dataModel
  * @param {string} pointer
  * @param {unknown} value
+ * @param {{ maxStringBytes?: number }} [opts]
  * @returns {Record<string, unknown>}
  */
-export function setPointer(dataModel, pointer, value) {
+export function setPointer(dataModel, pointer, value, opts) {
+  if (opts !== undefined && !isPlainObject(opts)) {
+    throw new A2uiError('invalid_envelope', 'setPointer options must be a plain object.');
+  }
+  const maxStringBytes = resolveMaxStringBytes(opts?.maxStringBytes);
   const segments = parsePointer(pointer);
   if (segments.length === 0) {
-    return cloneDataModelObject(value);
+    return cloneDataModelObject(value, { maxStringBytes });
   }
-  const root = cloneDataModelObject(dataModel ?? {});
-  const nextVal = value === undefined ? undefined : cloneDataModelValue(value, { depth: segments.length, state: { keys: 0 } });
+  const root = cloneDataModelObject(dataModel ?? {}, { maxStringBytes });
+  const nextVal = value === undefined
+    ? undefined
+    : cloneDataModelValue(value, { depth: segments.length, state: { keys: 0 }, maxStringBytes });
   /** @type {any} */
   let current = root;
   for (let i = 0; i < segments.length - 1; i += 1) {
     const seg = segments[i];
     if (Array.isArray(current)) {
-      if (!/^(?:0|[1-9]\d*)$/.test(seg)) {
+      if (!ARRAY_IDX_RE.test(seg)) {
         throw new A2uiError('invalid_pointer', `Invalid array index "${seg}" in pointer "${pointer}".`);
       }
       const idx = Number(seg);
@@ -365,7 +421,7 @@ export function setPointer(dataModel, pointer, value) {
   }
   const last = segments[segments.length - 1];
   if (Array.isArray(current)) {
-    if (!/^(?:0|[1-9]\d*)$/.test(last)) {
+    if (!ARRAY_IDX_RE.test(last)) {
       throw new A2uiError('invalid_pointer', `Invalid array index "${last}" in pointer "${pointer}".`);
     }
     const idx = Number(last);
@@ -379,7 +435,49 @@ export function setPointer(dataModel, pointer, value) {
     current[last] = nextVal;
   }
   // Re-verify aggregate key/depth bounds on the updated model.
-  return cloneDataModelObject(root);
+  return cloneDataModelObject(root, { maxStringBytes });
+}
+
+/**
+ * Immutably delete the value at RFC 6901 `pointer` from a cloned copy of `dataModel`.
+ * Deleting the root pointer (`""` or `"/"`) resets the model to `{}`.
+ * Never mutates the caller's `dataModel`.
+ * @param {unknown} dataModel
+ * @param {string} pointer
+ * @param {{ maxStringBytes?: number }} [opts]
+ * @returns {Record<string, unknown>}
+ */
+export function deletePointer(dataModel, pointer, opts) {
+  if (opts !== undefined && !isPlainObject(opts)) {
+    throw new A2uiError('invalid_envelope', 'deletePointer options must be a plain object.');
+  }
+  const maxStringBytes = resolveMaxStringBytes(opts?.maxStringBytes);
+  const segments = parsePointer(pointer);
+  if (segments.length === 0) return {};
+  const root = cloneDataModelObject(dataModel ?? {}, { maxStringBytes });
+  /** @type {any} */
+  let current = root;
+  for (let i = 0; i < segments.length - 1; i += 1) {
+    const seg = segments[i];
+    if (!current || typeof current !== 'object') return root;
+    if (Array.isArray(current)) {
+      const idx = ARRAY_IDX_RE.test(seg) ? Number(seg) : -1;
+      if (idx < 0 || idx >= current.length) return root;
+      current = current[idx];
+    } else if (isPlainObject(current) && Object.hasOwn(current, seg)) {
+      current = current[seg];
+    } else {
+      return root;
+    }
+  }
+  const last = segments[segments.length - 1];
+  if (Array.isArray(current)) {
+    const idx = ARRAY_IDX_RE.test(last) ? Number(last) : -1;
+    if (idx >= 0 && idx < current.length) current.splice(idx, 1);
+  } else if (isPlainObject(current) && Object.hasOwn(current, last)) {
+    delete current[last];
+  }
+  return root;
 }
 
 const MAX_REGEX_QUANTIFIER_BOUND = 64;
@@ -1147,6 +1245,23 @@ function parseIsoDateTime(str) {
 }
 
 /**
+ * Validate a strict ISO-8601 / RFC 3339 timestamp (`YYYY-MM-DDTHH:MM:SS(.frac)?(Z|[+-]HH:MM)`).
+ * @param {string} str
+ * @returns {boolean}
+ */
+function isValidIsoTimestamp(str) {
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/.exec(str);
+  if (!m) return false;
+  if (parseIsoDate(m[1]) === null || parseIsoTime(m[2]) === null) return false;
+  if (m[3] !== 'Z') {
+    const oh = Number(m[3].slice(1, 3));
+    const om = Number(m[3].slice(4, 6));
+    if (oh > 23 || om > 59) return false;
+  }
+  return true;
+}
+
+/**
  * Parse a DateTimeInput value according to `enableDate` / `enableTime`.
  * @param {string} str
  * @param {boolean} enableDate
@@ -1384,22 +1499,81 @@ const DEFAULT_COMPONENTS = Object.freeze({
  */
 
 /**
- * @typedef {object} A2uiRegistry
+ * @typedef {(args: Record<string, unknown>, ctx?: { dataModel?: Record<string, unknown> }) => unknown} A2uiFunction
+ */
+
+/**
+ * @typedef {object} A2uiCatalogEntry
  * @property {string} catalogId
  * @property {Readonly<Record<string, Readonly<A2uiComponentDescriptor>>>} components
- * @property {Readonly<Record<string, (args: Record<string, unknown>, ctx?: { dataModel?: Record<string, unknown> }) => unknown>>} functions
+ * @property {Readonly<Record<string, A2uiFunction>>} functions
+ */
+
+/**
+ * @typedef {object} A2uiRegistry
+ * @property {string} catalogId
+ * @property {readonly string[]} supportedCatalogIds
+ * @property {Readonly<Record<string, Readonly<A2uiComponentDescriptor>>>} components
+ * @property {Readonly<Record<string, A2uiFunction>>} functions
+ * @property {Readonly<Record<string, Readonly<A2uiCatalogEntry>>>} catalogs
  * @property {typeof A2UI_EXCLUDED_COMPONENTS} excludedComponents
  * @property {typeof A2UI_EXCLUDED_FUNCTIONS} excludedFunctions
  */
 
 /**
+ * Validate and copy component descriptors into `target`, rejecting excluded offline capabilities.
+ * @param {unknown} rawComponents
+ * @param {Record<string, Readonly<A2uiComponentDescriptor>>} target
+ */
+function mergeRegistryComponents(rawComponents, target) {
+  if (!isPlainObject(rawComponents)) {
+    throw new A2uiError('invalid_envelope', 'Registry component extensions must be a plain object.');
+  }
+  for (const key of Object.getOwnPropertyNames(rawComponents)) {
+    assertSafeKey(key);
+    if (Object.hasOwn(A2UI_EXCLUDED_COMPONENTS, key)) {
+      throw new A2uiError('excluded_component', `Component "${key}" is excluded under Canvas offline policy.`);
+    }
+    const desc = rawComponents[key];
+    if (!isPlainObject(desc)) {
+      throw new A2uiError('invalid_component', `Component descriptor for "${key}" must be an object.`);
+    }
+    target[key] = Object.freeze({ kind: 'interactive', ...desc });
+  }
+}
+
+/**
+ * Validate and copy function entries into `target`, rejecting excluded offline capabilities.
+ * @param {unknown} rawFunctions
+ * @param {Record<string, A2uiFunction>} target
+ */
+function mergeRegistryFunctions(rawFunctions, target) {
+  if (!isPlainObject(rawFunctions)) {
+    throw new A2uiError('invalid_envelope', 'Registry function extensions must be a plain object.');
+  }
+  for (const key of Object.getOwnPropertyNames(rawFunctions)) {
+    assertSafeKey(key);
+    if (Object.hasOwn(A2UI_EXCLUDED_FUNCTIONS, key)) {
+      throw new A2uiError('excluded_action', `Function "${key}" is excluded under Canvas offline policy.`);
+    }
+    const fn = rawFunctions[key];
+    if (typeof fn !== 'function') {
+      throw new A2uiError('invalid_envelope', `Registry function "${key}" must be callable.`);
+    }
+    target[key] = /** @type {A2uiFunction} */ (fn);
+  }
+}
+
+/**
  * Create a surface-agnostic internal A2UI v1.0 component & function registry.
- * Accepts optional internal overrides/extensions on top of the frozen Basic Catalog defaults.
- * Excluded offline-policy capabilities (`Image`, `Video`, `AudioPlayer`, `openUrl`) cannot be re-enabled.
+ * Accepts optional internal overrides/extensions and named custom `catalogs` on top of
+ * the frozen Basic Catalog defaults. Excluded offline-policy capabilities (`Image`,
+ * `Video`, `AudioPlayer`, `openUrl`) cannot be re-enabled in any catalog.
  * @param {{
  *   catalogId?: string,
  *   components?: Record<string, A2uiComponentDescriptor>,
- *   functions?: Record<string, (args: Record<string, unknown>, ctx?: { dataModel?: Record<string, unknown> }) => unknown>,
+ *   functions?: Record<string, A2uiFunction>,
+ *   catalogs?: Record<string, { components?: Record<string, A2uiComponentDescriptor>, functions?: Record<string, A2uiFunction> }>,
  * }} [extensions]
  * @returns {Readonly<A2uiRegistry>}
  */
@@ -1414,45 +1588,59 @@ export function createA2uiRegistry(extensions = {}) {
   /** @type {Record<string, Readonly<A2uiComponentDescriptor>>} */
   const components = { ...DEFAULT_COMPONENTS };
   if (extensions.components !== undefined) {
-    if (!isPlainObject(extensions.components)) {
-      throw new A2uiError('invalid_envelope', 'Registry component extensions must be a plain object.');
-    }
-    for (const key of Object.getOwnPropertyNames(extensions.components)) {
-      assertSafeKey(key);
-      if (Object.hasOwn(A2UI_EXCLUDED_COMPONENTS, key)) {
-        throw new A2uiError('excluded_component', `Component "${key}" is excluded under Canvas offline policy.`);
-      }
-      const desc = extensions.components[key];
-      if (!isPlainObject(desc)) {
-        throw new A2uiError('invalid_component', `Component descriptor for "${key}" must be an object.`);
-      }
-      components[key] = Object.freeze({ kind: 'interactive', ...desc });
-    }
+    mergeRegistryComponents(extensions.components, components);
   }
 
-  /** @type {Record<string, (args: Record<string, unknown>, ctx?: { dataModel?: Record<string, unknown> }) => unknown>} */
+  /** @type {Record<string, A2uiFunction>} */
   const functions = { ...DEFAULT_FUNCTIONS };
   if (extensions.functions !== undefined) {
-    if (!isPlainObject(extensions.functions)) {
-      throw new A2uiError('invalid_envelope', 'Registry function extensions must be a plain object.');
+    mergeRegistryFunctions(extensions.functions, functions);
+  }
+
+  /** @type {Record<string, Readonly<A2uiCatalogEntry>>} */
+  const catalogs = {};
+  /** @type {string[]} */
+  const supportedCatalogIds = [catalogId];
+
+  if (extensions.catalogs !== undefined) {
+    if (!isPlainObject(extensions.catalogs)) {
+      throw new A2uiError('invalid_envelope', 'Registry catalogs must be a plain object.');
     }
-    for (const key of Object.getOwnPropertyNames(extensions.functions)) {
-      assertSafeKey(key);
-      if (Object.hasOwn(A2UI_EXCLUDED_FUNCTIONS, key)) {
-        throw new A2uiError('excluded_action', `Function "${key}" is excluded under Canvas offline policy.`);
+    for (const cid of Object.getOwnPropertyNames(extensions.catalogs)) {
+      assertSafeKey(cid);
+      checkString(cid, { maxBytes: 512, code: 'invalid_envelope' });
+      const rawCat = extensions.catalogs[cid];
+      if (!isPlainObject(rawCat)) {
+        throw new A2uiError('invalid_envelope', `Catalog "${cid}" definition must be a plain object.`);
       }
-      const fn = extensions.functions[key];
-      if (typeof fn !== 'function') {
-        throw new A2uiError('invalid_envelope', `Registry function "${key}" must be callable.`);
+      assertKeys(rawCat, ['components', 'functions']);
+      /** @type {Record<string, Readonly<A2uiComponentDescriptor>>} */
+      const catComponents = {};
+      if (rawCat.components !== undefined) {
+        mergeRegistryComponents(rawCat.components, catComponents);
+        if (cid === catalogId) Object.assign(components, catComponents);
       }
-      functions[key] = fn;
+      /** @type {Record<string, A2uiFunction>} */
+      const catFunctions = {};
+      if (rawCat.functions !== undefined) {
+        mergeRegistryFunctions(rawCat.functions, catFunctions);
+        if (cid === catalogId) Object.assign(functions, catFunctions);
+      }
+      catalogs[cid] = Object.freeze({
+        catalogId: cid,
+        components: Object.freeze(catComponents),
+        functions: Object.freeze(catFunctions),
+      });
+      if (!supportedCatalogIds.includes(cid)) supportedCatalogIds.push(cid);
     }
   }
 
   return Object.freeze({
     catalogId,
+    supportedCatalogIds: Object.freeze(supportedCatalogIds),
     components: Object.freeze(components),
     functions: Object.freeze(functions),
+    catalogs: Object.freeze(catalogs),
     excludedComponents: A2UI_EXCLUDED_COMPONENTS,
     excludedFunctions: A2UI_EXCLUDED_FUNCTIONS,
   });
@@ -1460,43 +1648,175 @@ export function createA2uiRegistry(extensions = {}) {
 
 const DEFAULT_REGISTRY = createA2uiRegistry();
 
-/** @param {unknown} value @returns {value is { path: string }} */
-function isPathBinding(value) {
-  return isPlainObject(value) && typeof value.path === 'string' && Object.keys(value).length === 1;
-}
-
-/** @param {unknown} value @returns {value is { call: string, args?: Record<string, unknown>, returnType?: string }} */
-function isFunctionCallExpr(value) {
-  if (!isPlainObject(value) || typeof value.call !== 'string') return false;
-  return Object.keys(value).every((k) => k === 'call' || k === 'args' || k === 'returnType');
+/** @param {string | undefined} cid @param {Readonly<A2uiRegistry>} registry */
+function isCustomCatalogId(cid, registry) {
+  return cid !== undefined && cid !== registry.catalogId && cid !== DEFAULT_A2UI_CATALOG_ID;
 }
 
 /**
- * Resolve a dynamic A2UI v1.0 value: literal, `{ path }` pointer, or `{ call, args }` expression.
+ * Return `true` when `node` resolves to a custom (non-Basic) catalog component,
+ * matching `normalizeComponent`'s exact catalog resolution rules.
+ * @param {Readonly<Record<string, unknown>>} node
+ * @param {Readonly<A2uiRegistry>} registry
+ * @param {string} [surfaceCatalogId]
+ * @returns {boolean}
+ */
+function isCustomCatalogNode(node, registry, surfaceCatalogId) {
+  const cid = typeof node['@catalogId'] === 'string' ? node['@catalogId'] : undefined;
+  if (isCustomCatalogId(cid, registry)) return true;
+  const comp = typeof node.component === 'string' ? node.component : '';
+  return (
+    cid === undefined
+    && Boolean(comp)
+    && isCustomCatalogId(surfaceCatalogId, registry)
+    && Boolean(registry.catalogs)
+    && Object.hasOwn(registry.catalogs, /** @type {string} */ (surfaceCatalogId))
+    && Object.hasOwn(registry.catalogs[/** @type {string} */ (surfaceCatalogId)].components, comp)
+  );
+}
+
+/**
+ * Look up a component descriptor honoring per-component `@catalogId` and surface `catalogId`.
+ * @param {Readonly<Record<string, unknown>>} node
+ * @param {Readonly<A2uiRegistry>} registry
+ * @param {string} [surfaceCatalogId]
+ * @returns {Readonly<A2uiComponentDescriptor> | undefined}
+ */
+function lookupComponentDescriptor(node, registry, surfaceCatalogId) {
+  const comp = typeof node.component === 'string' ? node.component : '';
+  if (!comp) return undefined;
+  const cid = typeof node['@catalogId'] === 'string' ? node['@catalogId'] : undefined;
+  if (cid !== undefined) {
+    if (!isCustomCatalogId(cid, registry)) {
+      return Object.hasOwn(registry.components, comp) ? registry.components[comp] : undefined;
+    }
+    const cat = registry.catalogs && Object.hasOwn(registry.catalogs, cid) ? registry.catalogs[cid] : undefined;
+    return cat && Object.hasOwn(cat.components, comp) ? cat.components[comp] : undefined;
+  }
+  if (surfaceCatalogId && registry.catalogs && Object.hasOwn(registry.catalogs, surfaceCatalogId)) {
+    const cat = registry.catalogs[surfaceCatalogId];
+    if (Object.hasOwn(cat.components, comp)) return cat.components[comp];
+  }
+  return Object.hasOwn(registry.components, comp) ? registry.components[comp] : undefined;
+}
+
+/**
+ * Look up a client-side function honoring optional active `catalogId` before default catalog.
+ * @param {string} callName
+ * @param {Readonly<A2uiRegistry>} registry
+ * @param {string} [catalogId]
+ * @returns {A2uiFunction | undefined}
+ */
+function lookupFunction(callName, registry, catalogId) {
+  if (catalogId && registry.catalogs && Object.hasOwn(registry.catalogs, catalogId)) {
+    const catFns = registry.catalogs[catalogId].functions;
+    if (Object.hasOwn(catFns, callName)) return catFns[callName];
+  }
+  if (Object.hasOwn(registry.functions, callName)) return registry.functions[callName];
+  return undefined;
+}
+
+/**
+ * Return `true` when `value` is an A2UI path binding: official v1.0 `{ "@path": string }`
+ * or legacy `{ "path": string }` with a single own key.
+ * @param {unknown} value
+ * @returns {value is ({ '@path': string } | { path: string })}
+ */
+export function isA2uiPathBinding(value) {
+  if (!isPlainObject(value)) return false;
+  const keys = Object.keys(value);
+  if (keys.length !== 1) return false;
+  const key = keys[0];
+  return (key === '@path' || key === 'path') && typeof value[key] === 'string';
+}
+
+/**
+ * Extract the RFC 6901 pointer from an official `{ "@path": ... }` or legacy `{ "path": ... }` binding.
+ * @param {unknown} value
+ * @returns {string | null}
+ */
+export function getA2uiPath(value) {
+  if (!isA2uiPathBinding(value)) return null;
+  return typeof value['@path'] === 'string'
+    ? value['@path']
+    : /** @type {{ path: string }} */ (value).path;
+}
+
+/**
+ * Return `true` when `value` is an A2UI function call expression: official v1.0
+ * `{ "@call": string, args?, returnType? }` or legacy `{ "call": string, args?, returnType? }`.
+ * Rejects objects mixing `"@call"` and `"call"`.
+ * @param {unknown} value
+ * @returns {value is ({ '@call': string, args?: Record<string, unknown>, returnType?: string }
+ *   | { call: string, args?: Record<string, unknown>, returnType?: string })}
+ */
+export function isA2uiFunctionCall(value) {
+  if (!isPlainObject(value)) return false;
+  const hasAt = Object.hasOwn(value, '@call');
+  const hasLegacy = Object.hasOwn(value, 'call');
+  if (hasAt === hasLegacy) return false;
+  const callKey = hasAt ? '@call' : 'call';
+  if (typeof value[callKey] !== 'string') return false;
+  return Object.keys(value).every((k) => k === callKey || k === 'args' || k === 'returnType');
+}
+
+/** @param {Record<string, unknown>} value @returns {string} */
+function getA2uiCallName(value) {
+  return typeof value['@call'] === 'string'
+    ? value['@call']
+    : /** @type {string} */ (value.call);
+}
+
+/**
+ * Reject objects that mix `@path`+`path`, mix `@call`+`call`, or misuse reserved `@path`/`@call` keys.
+ * @param {Record<string, unknown>} value
+ */
+function assertNoMixedExprKeys(value) {
+  if (Object.hasOwn(value, '@path') && Object.hasOwn(value, 'path')) {
+    throw new A2uiError('invalid_component', 'Expression cannot mix "@path" and "path".');
+  }
+  if (Object.hasOwn(value, '@call') && Object.hasOwn(value, 'call')) {
+    throw new A2uiError('invalid_component', 'Expression cannot mix "@call" and "call".');
+  }
+  if (Object.hasOwn(value, '@path') && !isA2uiPathBinding(value)) {
+    throw new A2uiError('invalid_component', 'Invalid "@path" binding object.');
+  }
+  if (Object.hasOwn(value, '@call') && !isA2uiFunctionCall(value)) {
+    throw new A2uiError('invalid_component', 'Invalid "@call" function expression.');
+  }
+}
+
+/**
+ * Resolve a dynamic A2UI v1.0 value: literal, `{ "@path" | "path" }` pointer, or `{ "@call" | "call", args }` expression.
  * @param {unknown} expr
  * @param {Record<string, unknown>} dataModel
  * @param {Readonly<A2uiRegistry>} [registry]
  * @param {number} [depth]
+ * @param {string} [catalogId]
  * @returns {unknown}
  */
-export function resolveDynamic(expr, dataModel, registry = DEFAULT_REGISTRY, depth = 0) {
+export function resolveDynamic(expr, dataModel, registry = DEFAULT_REGISTRY, depth = 0, catalogId) {
   if (depth > A2UI_LIMITS.maxDepth * 2) {
     throw new A2uiError('max_depth_exceeded', 'Dynamic expression nesting exceeded safe bound.');
   }
   if (expr === null || expr === undefined || typeof expr !== 'object') return expr;
   if (Array.isArray(expr)) {
-    return expr.map((item) => resolveDynamic(item, dataModel, registry, depth + 1));
+    return expr.map((item) => resolveDynamic(item, dataModel, registry, depth + 1, catalogId));
   }
-  if (isPathBinding(expr)) {
-    return getPointer(dataModel, expr.path);
+  if (!isPlainObject(expr)) return expr;
+  assertNoMixedExprKeys(expr);
+  const ptr = getA2uiPath(expr);
+  if (ptr !== null) {
+    return getPointer(dataModel, ptr);
   }
-  if (isFunctionCallExpr(expr)) {
-    const callName = expr.call;
+  if (isA2uiFunctionCall(expr)) {
+    const callName = getA2uiCallName(expr);
     assertSafeKey(callName);
     if (Object.hasOwn(registry.excludedFunctions, callName)) {
       throw new A2uiError('excluded_action', registry.excludedFunctions[/** @type {'openUrl'} */ (callName)].reason);
     }
-    if (!Object.hasOwn(registry.functions, callName)) return undefined;
+    const fn = lookupFunction(callName, registry, catalogId);
+    if (!fn) return undefined;
     const rawArgs = expr.args ?? {};
     if (!isPlainObject(rawArgs)) {
       throw new A2uiError('invalid_component', `Arguments for function "${callName}" must be a plain object.`);
@@ -1505,20 +1825,17 @@ export function resolveDynamic(expr, dataModel, registry = DEFAULT_REGISTRY, dep
     const resolvedArgs = {};
     for (const key of Object.getOwnPropertyNames(rawArgs)) {
       assertSafeKey(key);
-      resolvedArgs[key] = resolveDynamic(rawArgs[key], dataModel, registry, depth + 1);
+      resolvedArgs[key] = resolveDynamic(rawArgs[key], dataModel, registry, depth + 1, catalogId);
     }
-    return registry.functions[callName](resolvedArgs, { dataModel });
+    return fn(resolvedArgs, { dataModel });
   }
-  if (isPlainObject(expr)) {
-    /** @type {Record<string, unknown>} */
-    const resolvedObj = {};
-    for (const key of Object.getOwnPropertyNames(expr)) {
-      assertSafeKey(key);
-      resolvedObj[key] = resolveDynamic(expr[key], dataModel, registry, depth + 1);
-    }
-    return resolvedObj;
+  /** @type {Record<string, unknown>} */
+  const resolvedObj = {};
+  for (const key of Object.getOwnPropertyNames(expr)) {
+    assertSafeKey(key);
+    resolvedObj[key] = resolveDynamic(expr[key], dataModel, registry, depth + 1, catalogId);
   }
-  return expr;
+  return resolvedObj;
 }
 
 /**
@@ -1526,14 +1843,15 @@ export function resolveDynamic(expr, dataModel, registry = DEFAULT_REGISTRY, dep
  * @param {unknown} expr
  * @param {Readonly<A2uiRegistry>} registry
  * @param {number} [depth]
+ * @param {number} [maxStringBytes]
  */
-function validateDynamicExpr(expr, registry, depth = 0) {
+function validateDynamicExpr(expr, registry, depth = 0, maxStringBytes = A2UI_LIMITS.maxStringLength) {
   if (depth > A2UI_LIMITS.maxDepth * 2) {
     throw new A2uiError('max_depth_exceeded', 'Dynamic expression exceeds maximum nesting depth.');
   }
   if (expr === null || expr === undefined) return;
   if (typeof expr === 'string') {
-    checkString(expr, { allowEmpty: true });
+    checkString(expr, { allowEmpty: true, maxBytes: maxStringBytes });
     return;
   }
   if (typeof expr === 'boolean') return;
@@ -1545,41 +1863,47 @@ function validateDynamicExpr(expr, registry, depth = 0) {
     if (expr.length > A2UI_LIMITS.maxListItems) {
       throw new A2uiError('max_list_items_exceeded', 'Expression array exceeds maxListItems.');
     }
-    for (const item of expr) validateDynamicExpr(item, registry, depth + 1);
-    return;
-  }
-  if (isPathBinding(expr)) {
-    parsePointer(expr.path);
-    return;
-  }
-  if (isFunctionCallExpr(expr)) {
-    assertSafeKey(expr.call);
-    if (Object.hasOwn(registry.excludedFunctions, expr.call)) {
-      throw new A2uiError('excluded_action', registry.excludedFunctions[/** @type {'openUrl'} */ (expr.call)].reason);
-    }
-    if (expr.args !== undefined && !isPlainObject(expr.args)) {
-      throw new A2uiError('invalid_component', `Function "${expr.call}" args must be an object.`);
-    }
-    const args = expr.args ?? {};
-    if (expr.call === 'regex' && typeof args.pattern === 'string') {
-      if (compileLinearRegex(args.pattern) === null) {
-        throw new A2uiError('unsafe_regex', 'Unsafe or oversized regular expression rejected.');
-      }
-    }
-    for (const key of Object.getOwnPropertyNames(args)) {
-      assertSafeKey(key);
-      validateDynamicExpr(args[key], registry, depth + 1);
-    }
+    for (const item of expr) validateDynamicExpr(item, registry, depth + 1, maxStringBytes);
     return;
   }
   if (isPlainObject(expr)) {
+    assertNoMixedExprKeys(expr);
+    const ptr = getA2uiPath(expr);
+    if (ptr !== null) {
+      parsePointer(ptr);
+      return;
+    }
+    if (isA2uiFunctionCall(expr)) {
+      const callName = getA2uiCallName(expr);
+      assertSafeKey(callName);
+      if (Object.hasOwn(registry.excludedFunctions, callName)) {
+        throw new A2uiError('excluded_action', registry.excludedFunctions[/** @type {'openUrl'} */ (callName)].reason);
+      }
+      if (expr.returnType !== undefined) {
+        checkString(expr.returnType, { maxBytes: 64 });
+      }
+      if (expr.args !== undefined && !isPlainObject(expr.args)) {
+        throw new A2uiError('invalid_component', `Function "${callName}" args must be an object.`);
+      }
+      const args = expr.args ?? {};
+      if (callName === 'regex' && typeof args.pattern === 'string') {
+        if (compileLinearRegex(args.pattern) === null) {
+          throw new A2uiError('unsafe_regex', 'Unsafe or oversized regular expression rejected.');
+        }
+      }
+      for (const key of Object.getOwnPropertyNames(args)) {
+        assertSafeKey(key);
+        validateDynamicExpr(args[key], registry, depth + 1, maxStringBytes);
+      }
+      return;
+    }
     const keys = Object.getOwnPropertyNames(expr);
     if (keys.length > A2UI_LIMITS.maxDataModelKeys) {
       throw new A2uiError('invalid_component', 'Expression object exceeds maxDataModelKeys.');
     }
     for (const key of keys) {
       assertSafeKey(key);
-      validateDynamicExpr(expr[key], registry, depth + 1);
+      validateDynamicExpr(expr[key], registry, depth + 1, maxStringBytes);
     }
     return;
   }
@@ -1587,34 +1911,50 @@ function validateDynamicExpr(expr, registry, depth = 0) {
 }
 
 /**
- * Validate optional dynamic string (literal string, `{ path }`, or `{ call, args }`).
+ * Validate optional dynamic string (literal string, `{ "@path" | "path" }`, or `{ "@call" | "call", args }`).
  * @param {unknown} value
  * @param {Readonly<A2uiRegistry>} registry
- * @param {{ required?: boolean, allowEmpty?: boolean }} [opts]
+ * @param {{ required?: boolean, allowEmpty?: boolean, maxStringBytes?: number }} [opts]
  */
 function normalizeDynamicString(value, registry, opts = {}) {
+  const maxStringBytes = opts.maxStringBytes ?? A2UI_LIMITS.maxStringLength;
   if (value === undefined) {
     if (opts.required) throw new A2uiError('invalid_component', 'Missing required text/label field.');
     return undefined;
   }
   if (typeof value === 'string') {
-    return checkString(value, { allowEmpty: opts.allowEmpty === true });
+    return checkString(value, { allowEmpty: opts.allowEmpty === true, maxBytes: maxStringBytes });
   }
-  if (isPathBinding(value) || isFunctionCallExpr(value)) {
-    validateDynamicExpr(value, registry);
+  if (isPlainObject(value)) assertNoMixedExprKeys(value);
+  if (isA2uiPathBinding(value) || isA2uiFunctionCall(value)) {
+    validateDynamicExpr(value, registry, 0, maxStringBytes);
     return cloneExpr(value);
   }
   throw new A2uiError('invalid_component', 'Expected string or dynamic expression.');
 }
 
 /**
- * Safely clone a validated dynamic expression or literal.
+ * Safely clone a validated dynamic expression or literal, normalizing official v1.0
+ * `{ "@path" }` and `{ "@call" }` bindings onto internal `{ path }` / `{ call }` shapes
+ * so untouched frontend renderers stay compatible.
  * @param {unknown} value
  * @returns {unknown}
  */
 function cloneExpr(value) {
   if (value === null || value === undefined || typeof value !== 'object') return value;
   if (Array.isArray(value)) return value.map(cloneExpr);
+  if (isPlainObject(value)) {
+    assertNoMixedExprKeys(value);
+    const ptr = getA2uiPath(value);
+    if (ptr !== null) return { path: ptr };
+    if (isA2uiFunctionCall(value)) {
+      /** @type {Record<string, unknown>} */
+      const out = { call: getA2uiCallName(value) };
+      if (value.args !== undefined) out.args = cloneExpr(value.args);
+      if (value.returnType !== undefined) out.returnType = cloneExpr(value.returnType);
+      return out;
+    }
+  }
   /** @type {Record<string, unknown>} */
   const out = {};
   for (const key of Object.getOwnPropertyNames(value)) {
@@ -1626,7 +1966,7 @@ function cloneExpr(value) {
 
 /**
  * Normalize a component's `checks` array. Supports both canonical A2UI v1.0
- * `{ condition, message }` and shorthand `{ call, args?, message }`.
+ * `{ condition, message }` and shorthand `{ "@call" | "call", args?, message }`.
  * @param {unknown} rawChecks
  * @param {string | null} boundPath
  * @param {Readonly<A2uiRegistry>} registry
@@ -1643,12 +1983,22 @@ function normalizeChecks(rawChecks, boundPath, registry) {
     if (!isPlainObject(entry)) {
       throw new A2uiError('invalid_component', 'Check entry must be a plain object.');
     }
+    if (Object.hasOwn(entry, '@call') && Object.hasOwn(entry, 'call')) {
+      throw new A2uiError('invalid_component', 'Check cannot mix "@call" and "call".');
+    }
     const message = checkString(entry.message, { maxBytes: 512 });
     /** @type {unknown} */
     let condition;
     if (Object.hasOwn(entry, 'condition')) {
+      assertKeys(entry, ['condition', 'message'], 'invalid_component');
+      validateDynamicExpr(entry.condition, registry);
       condition = cloneExpr(entry.condition);
-    } else if (typeof entry.call === 'string') {
+    } else if (Object.hasOwn(entry, '@call') || Object.hasOwn(entry, 'call')) {
+      assertKeys(entry, ['@call', 'call', 'args', 'returnType', 'message'], 'invalid_component');
+      const callName = Object.hasOwn(entry, '@call') ? entry['@call'] : entry.call;
+      if (typeof callName !== 'string') {
+        throw new A2uiError('invalid_component', 'Check call name must be a string.');
+      }
       const rawArgs = entry.args === undefined ? {} : entry.args;
       if (!isPlainObject(rawArgs)) {
         throw new A2uiError('invalid_component', 'Check args must be a plain object.');
@@ -1657,11 +2007,15 @@ function normalizeChecks(rawChecks, boundPath, registry) {
       if (!Object.hasOwn(clonedArgs, 'value') && boundPath !== null) {
         clonedArgs.value = { path: boundPath };
       }
-      condition = { call: entry.call, args: clonedArgs };
+      condition = compact({
+        call: callName,
+        args: clonedArgs,
+        returnType: entry.returnType !== undefined ? checkString(entry.returnType, { maxBytes: 64 }) : undefined,
+      });
+      validateDynamicExpr(condition, registry);
     } else {
       throw new A2uiError('invalid_component', 'Check must specify a condition or call.');
     }
-    validateDynamicExpr(condition, registry);
     return { condition, message };
   });
 }
@@ -1690,9 +2044,11 @@ function normalizeChildIds(raw, requireNonEmpty = false) {
  */
 function extractValueBinding(raw) {
   if (Object.hasOwn(raw, 'value') && raw.value !== undefined) {
-    if (isPathBinding(raw.value)) {
-      parsePointer(raw.value.path);
-      return { value: { path: raw.value.path }, boundPath: raw.value.path };
+    if (isPlainObject(raw.value)) assertNoMixedExprKeys(raw.value);
+    const ptr = getA2uiPath(raw.value);
+    if (ptr !== null) {
+      parsePointer(ptr);
+      return { value: { path: ptr }, boundPath: ptr };
     }
     return { value: cloneExpr(raw.value), boundPath: null };
   }
@@ -1750,14 +2106,15 @@ function checkEnum(raw, allowed, fallback) {
  * Extract common interactive fields (`label`, `hint`, `placeholder`, `value`, `checks`).
  * @param {Record<string, unknown>} raw
  * @param {Readonly<A2uiRegistry>} registry
- * @param {{ requireLabel?: boolean, withPlaceholder?: boolean }} [opts]
+ * @param {{ requireLabel?: boolean, withPlaceholder?: boolean, maxStringBytes?: number }} [opts]
  */
 function normalizeInteractive(raw, registry, opts = {}) {
+  const maxStringBytes = opts.maxStringBytes ?? A2UI_LIMITS.maxStringLength;
   const label = normalizeDynamicString(raw.label, registry, { required: opts.requireLabel });
   const hint = normalizeDynamicString(raw.hint, registry);
   const placeholder = opts.withPlaceholder ? normalizeDynamicString(raw.placeholder, registry) : undefined;
   const { value, boundPath } = extractValueBinding(raw);
-  if (value !== undefined && boundPath === null) validateDynamicExpr(value, registry);
+  if (value !== undefined && boundPath === null) validateDynamicExpr(value, registry, 0, maxStringBytes);
   const checks = normalizeChecks(raw.checks, boundPath, registry);
   return { label, hint, placeholder, value, checks: checks.length ? checks : undefined };
 }
@@ -1772,19 +2129,109 @@ function componentOutcome(node, childIds = [], degradedEntry = null, submitActio
   return { node, childIds, degradedEntry, submitAction };
 }
 
+const CUSTOM_SKIP_KEYS = new Set(['id', 'component', '@catalogId', 'value', 'bind', 'checks', 'children', 'child']);
+
+/**
+ * Normalize a custom (non-Basic-Catalog) component definition, enforcing safe expressions and offline exclusions.
+ * @param {Record<string, unknown>} raw
+ * @param {string} id
+ * @param {string} component
+ * @param {Readonly<A2uiComponentDescriptor>} desc
+ * @param {Readonly<A2uiRegistry>} registry
+ * @param {number} [maxStringBytes]
+ */
+function normalizeCustomComponent(raw, id, component, desc, registry, maxStringBytes = A2UI_LIMITS.maxStringLength) {
+  /** @type {Record<string, unknown>} */
+  const cloned = { id, component };
+  for (const key of Object.getOwnPropertyNames(raw)) {
+    if (CUSTOM_SKIP_KEYS.has(key)) continue;
+    assertSafeKey(key);
+    validateDynamicExpr(raw[key], registry, 0, maxStringBytes);
+    cloned[key] = cloneExpr(raw[key]);
+  }
+  const { value, boundPath } = extractValueBinding(raw);
+  if (value !== undefined) {
+    if (boundPath === null) validateDynamicExpr(value, registry, 0, maxStringBytes);
+    cloned.value = value;
+  }
+  if (raw.checks !== undefined) cloned.checks = normalizeChecks(raw.checks, boundPath, registry);
+  /** @type {string[]} */
+  let childIds = [];
+  if (typeof desc.getChildren === 'function') {
+    if (raw.children !== undefined) {
+      validateDynamicExpr(raw.children, registry, 0, maxStringBytes);
+      cloned.children = cloneExpr(raw.children);
+    }
+    if (raw.child !== undefined) {
+      validateDynamicExpr(raw.child, registry, 0, maxStringBytes);
+      cloned.child = cloneExpr(raw.child);
+    }
+    const rawChildIds = desc.getChildren(cloned);
+    if (!Array.isArray(rawChildIds)) {
+      throw new A2uiError('invalid_component', `Custom component "${component}" getChildren must return an array.`);
+    }
+    if (rawChildIds.length > A2UI_LIMITS.maxListItems) {
+      throw new A2uiError('max_list_items_exceeded', `Children list exceeds maxListItems (${A2UI_LIMITS.maxListItems}).`);
+    }
+    childIds = rawChildIds.map((c) => checkId(c));
+  } else if (Array.isArray(raw.children) || (isPlainObject(raw.children) && Array.isArray(raw.children.explicitList))) {
+    childIds = normalizeChildIds(raw.children);
+    cloned.children = childIds;
+  } else if (typeof raw.child === 'string') {
+    childIds = [checkId(raw.child)];
+    cloned.child = childIds[0];
+  }
+  return { node: cloned, childIds };
+}
+
 /**
  * Validate and normalize one component definition against the active registry.
  * @param {Record<string, unknown>} raw
  * @param {Readonly<A2uiRegistry>} registry
  * @param {boolean} allowPartialDegradation
  * @param {boolean} isRoot
+ * @param {string} [surfaceCatalogId]
+ * @param {number} [maxStringBytes]
  */
-function normalizeComponent(raw, registry, allowPartialDegradation, isRoot) {
+function normalizeComponent(
+  raw,
+  registry,
+  allowPartialDegradation,
+  isRoot,
+  surfaceCatalogId,
+  maxStringBytes = A2UI_LIMITS.maxStringLength,
+) {
   const id = checkId(raw.id);
   const component = checkString(raw.component, { maxBytes: 120 });
   assertSafeKey(component);
 
-  // Explicit offline-policy excluded component (`Image`, `Video`, `AudioPlayer`).
+  /** @type {string | undefined} */
+  let componentCatalogId;
+  if (raw['@catalogId'] !== undefined) {
+    componentCatalogId = checkString(raw['@catalogId'], { maxBytes: 512 });
+    assertSafeKey(componentCatalogId);
+  }
+
+  /**
+   * @param {Record<string, unknown>} node
+   * @param {string[]} [childIds]
+   * @param {A2uiDegradedNode | null} [degradedEntry]
+   * @param {string | null} [submitAction]
+   */
+  const finish = (node, childIds = [], degradedEntry = null, submitAction = null) => componentOutcome(
+    componentCatalogId !== undefined ? { ...node, '@catalogId': componentCatalogId } : node,
+    childIds,
+    degradedEntry,
+    submitAction,
+  );
+
+  /** @param {string} reason */
+  const degradeUnsupported = (reason) => {
+    if (!allowPartialDegradation || isRoot) throw new A2uiError('invalid_component', reason);
+    return finish({ id, component, degraded: true, excluded: false, reason }, [], { id, component, excluded: false, reason });
+  };
+
+  // Explicit offline-policy excluded component (`Image`, `Video`, `AudioPlayer`) in ANY catalog.
   if (Object.hasOwn(registry.excludedComponents, component)) {
     const info = registry.excludedComponents[/** @type {keyof typeof A2UI_EXCLUDED_COMPONENTS} */ (component)];
     if (!allowPartialDegradation || isRoot) throw new A2uiError('excluded_component', info.reason);
@@ -1795,63 +2242,86 @@ function normalizeComponent(raw, registry, allowPartialDegradation, isRoot) {
         : typeof raw.detail === 'string' && raw.detail.trim()
           ? checkString(raw.detail, { maxBytes: 512 })
           : undefined;
-    return componentOutcome(
+    return finish(
       compact({ id, component, degraded: true, excluded: true, reason: info.reason, detail }),
       [],
       { id, component, excluded: true, reason: info.reason },
     );
   }
 
+  if (isCustomCatalogId(componentCatalogId, registry)) {
+    const catId = /** @type {string} */ (componentCatalogId);
+    const cat = registry.catalogs && Object.hasOwn(registry.catalogs, catId) ? registry.catalogs[catId] : undefined;
+    if (!cat) return degradeUnsupported(`Unsupported catalog "${catId}" for component "${component}" omitted.`);
+    if (!Object.hasOwn(cat.components, component)) {
+      return degradeUnsupported(`Unsupported component "${component}" in catalog "${catId}" omitted.`);
+    }
+    const custom = normalizeCustomComponent(raw, id, component, cat.components[component], registry, maxStringBytes);
+    return finish(custom.node, custom.childIds);
+  }
+
+  if (
+    componentCatalogId === undefined
+    && isCustomCatalogId(surfaceCatalogId, registry)
+    && registry.catalogs
+    && Object.hasOwn(registry.catalogs, /** @type {string} */ (surfaceCatalogId))
+    && Object.hasOwn(registry.catalogs[/** @type {string} */ (surfaceCatalogId)].components, component)
+  ) {
+    const custom = normalizeCustomComponent(
+      raw,
+      id,
+      component,
+      registry.catalogs[/** @type {string} */ (surfaceCatalogId)].components[component],
+      registry,
+      maxStringBytes,
+    );
+    return finish(custom.node, custom.childIds);
+  }
+
   // Unknown component type not present in the active registry.
   if (!Object.hasOwn(registry.components, component)) {
-    const reason = `Unsupported component "${component}" omitted.`;
-    if (!allowPartialDegradation || isRoot) throw new A2uiError('invalid_component', reason);
-    return componentOutcome(
-      { id, component, degraded: true, excluded: false, reason },
-      [],
-      { id, component, excluded: false, reason },
-    );
+    return degradeUnsupported(`Unsupported component "${component}" omitted.`);
   }
 
   switch (component) {
     case 'Column': {
       const children = normalizeChildIds(raw.children, true);
-      return componentOutcome({ id, component, children }, children);
+      return finish({ id, component, children }, children);
     }
     case 'Row': {
       const children = normalizeChildIds(raw.children, true);
       const align = checkEnum(raw.align, ALIGN_VALUES, undefined);
-      return componentOutcome(compact({ id, component, children, align }), children);
+      return finish(compact({ id, component, children, align }), children);
     }
     case 'List': {
       const children = normalizeChildIds(raw.children, true);
       const direction = checkEnum(raw.direction, LIST_DIRECTIONS, 'vertical');
       const align = checkEnum(raw.align, ALIGN_VALUES, undefined);
-      return componentOutcome(compact({ id, component, children, direction, align }), children);
+      return finish(compact({ id, component, children, direction, align }), children);
     }
     case 'Card': {
       const child = checkId(raw.child);
       const title = normalizeDynamicString(raw.title, registry);
-      return componentOutcome(compact({ id, component, child, title }), [child]);
+      return finish(compact({ id, component, child, title }), [child]);
     }
     case 'Divider': {
       const axis = checkEnum(raw.axis, DIVIDER_AXES, 'horizontal');
-      return componentOutcome({ id, component, axis });
+      return finish({ id, component, axis });
     }
     case 'Text': {
-      const text = normalizeDynamicString(raw.text, registry, { required: true, allowEmpty: true });
+      const text = normalizeDynamicString(raw.text, registry, { required: true, allowEmpty: true, maxStringBytes });
       const variant = checkEnum(raw.variant, TEXT_VARIANTS, 'body');
-      return componentOutcome({ id, component, text, variant });
+      return finish({ id, component, text, variant });
     }
     case 'Icon': {
       const name = normalizeDynamicString(raw.name, registry, { required: true });
-      return componentOutcome({ id, component, name });
+      return finish({ id, component, name });
     }
     case 'Modal': {
       const trigger = checkId(raw.trigger !== undefined ? raw.trigger : raw.entryPointChild);
       const content = checkId(raw.content !== undefined ? raw.content : raw.contentChild);
       const title = normalizeDynamicString(raw.title, registry);
-      return componentOutcome(compact({ id, component, trigger, content, title }), [trigger, content]);
+      return finish(compact({ id, component, trigger, content, title }), [trigger, content]);
     }
     case 'Tabs': {
       if (!Array.isArray(raw.tabItems) || raw.tabItems.length === 0) {
@@ -1867,7 +2337,7 @@ function normalizeComponent(raw, registry, allowPartialDegradation, isRoot) {
           child: checkId(item.child),
         };
       });
-      return componentOutcome({ id, component, tabItems }, tabItems.map((t) => t.child));
+      return finish({ id, component, tabItems }, tabItems.map((t) => t.child));
     }
     case 'Button': {
       const label = normalizeDynamicString(raw.label, registry);
@@ -1875,7 +2345,7 @@ function normalizeComponent(raw, registry, allowPartialDegradation, isRoot) {
       if (raw.degraded === true && raw.excluded === true && raw.action === undefined) {
         const info = registry.excludedFunctions.openUrl;
         if (!allowPartialDegradation || isRoot) throw new A2uiError('excluded_action', info.reason);
-        return componentOutcome(
+        return finish(
           compact({ id, component, degraded: true, excluded: true, reason: info.reason, label }),
           [],
           { id, component: 'Button:openUrl', excluded: true, reason: info.reason },
@@ -1890,19 +2360,23 @@ function normalizeComponent(raw, registry, allowPartialDegradation, isRoot) {
         throw new A2uiError('invalid_component', 'Button requires action.');
       }
       if (isPlainObject(raw.action.functionCall)) {
-        const call = checkString(raw.action.functionCall.call, { maxBytes: 120 });
+        assertNoMixedExprKeys(raw.action.functionCall);
+        if (!isA2uiFunctionCall(raw.action.functionCall)) {
+          throw new A2uiError('invalid_component', 'Invalid Button action.functionCall.');
+        }
+        const call = checkString(getA2uiCallName(raw.action.functionCall), { maxBytes: 120 });
         assertSafeKey(call);
         if (Object.hasOwn(registry.excludedFunctions, call)) {
           const info = registry.excludedFunctions[/** @type {'openUrl'} */ (call)];
           if (!allowPartialDegradation || isRoot) throw new A2uiError('excluded_action', info.reason);
-          return componentOutcome(
+          return finish(
             compact({ id, component, degraded: true, excluded: true, reason: info.reason, label }),
             [],
             { id, component: 'Button:openUrl', excluded: true, reason: info.reason },
           );
         }
-        validateDynamicExpr(raw.action.functionCall, registry);
-        return componentOutcome(
+        validateDynamicExpr(raw.action.functionCall, registry, 0, maxStringBytes);
+        return finish(
           compact({ id, component, variant, child, label, action: { functionCall: cloneExpr(raw.action.functionCall) } }),
           child !== undefined ? [child] : [],
         );
@@ -1914,7 +2388,7 @@ function normalizeComponent(raw, registry, allowPartialDegradation, isRoot) {
       if (Object.hasOwn(registry.excludedFunctions, name)) {
         const info = registry.excludedFunctions[/** @type {'openUrl'} */ (name)];
         if (!allowPartialDegradation || isRoot) throw new A2uiError('excluded_action', info.reason);
-        return componentOutcome(
+        return finish(
           compact({ id, component, degraded: true, excluded: true, reason: info.reason, label }),
           [],
           { id, component: 'Button:openUrl', excluded: true, reason: info.reason },
@@ -1926,13 +2400,10 @@ function normalizeComponent(raw, registry, allowPartialDegradation, isRoot) {
         if (!isPlainObject(raw.action.event.context)) {
           throw new A2uiError('invalid_component', 'Button event context must be an object.');
         }
-        for (const k of Object.getOwnPropertyNames(raw.action.event.context)) {
-          assertSafeKey(k);
-          validateDynamicExpr(raw.action.event.context[k], registry);
-        }
+        validateDynamicExpr(raw.action.event.context, registry, 0, maxStringBytes);
         context = /** @type {Record<string, unknown>} */ (cloneExpr(raw.action.event.context));
       }
-      return componentOutcome(
+      return finish(
         compact({ id, component, variant, child, label, action: { event: compact({ name, context }) } }),
         child !== undefined ? [child] : [],
         null,
@@ -1975,18 +2446,18 @@ function normalizeComponent(raw, registry, allowPartialDegradation, isRoot) {
         maxAllowedSelections = raw.maxAllowedSelections;
       }
       const base = normalizeInteractive(raw, registry, { withPlaceholder: true });
-      return componentOutcome(compact({
+      return finish(compact({
         id, component, variant, options, filterable: raw.filterable, maxAllowedSelections, ...base,
       }));
     }
     case 'CheckBox': {
       const base = normalizeInteractive(raw, registry, { requireLabel: true });
-      return componentOutcome(compact({ id, component, ...base }));
+      return finish(compact({ id, component, ...base }));
     }
     case 'TextField': {
       const variant = checkEnum(raw.variant, TEXT_FIELD_VARIANTS, 'shortText');
-      const base = normalizeInteractive(raw, registry, { withPlaceholder: true });
-      return componentOutcome(compact({ id, component, variant, ...base }));
+      const base = normalizeInteractive(raw, registry, { withPlaceholder: true, maxStringBytes });
+      return finish(compact({ id, component, variant, ...base }));
     }
     case 'Slider': {
       const min = raw.min === undefined ? 0 : raw.min;
@@ -2004,7 +2475,7 @@ function normalizeComponent(raw, registry, allowPartialDegradation, isRoot) {
       }
       const unit = raw.unit === undefined ? undefined : checkString(raw.unit, { maxBytes: 64 });
       const base = normalizeInteractive(raw, registry);
-      return componentOutcome(compact({ id, component, min, max, step, unit, ...base }));
+      return finish(compact({ id, component, min, max, step, unit, ...base }));
     }
     case 'DateTimeInput': {
       if (raw.enableDate !== undefined && typeof raw.enableDate !== 'boolean') {
@@ -2027,29 +2498,175 @@ function normalizeComponent(raw, registry, allowPartialDegradation, isRoot) {
         throw new A2uiError('invalid_component', 'Invalid DateTimeInput min/max bounds.');
       }
       const base = normalizeInteractive(raw, registry);
-      return componentOutcome(compact({ id, component, enableDate, enableTime, min, max, ...base }));
+      return finish(compact({ id, component, enableDate, enableTime, min, max, ...base }));
     }
     default: {
-      const desc = registry.components[component];
-      const cloned = /** @type {Record<string, unknown>} */ (cloneExpr(raw));
-      cloned.id = id;
-      cloned.component = component;
-      const { value, boundPath } = extractValueBinding(raw);
-      if (value !== undefined) cloned.value = value;
-      if (raw.checks !== undefined) cloned.checks = normalizeChecks(raw.checks, boundPath, registry);
-      let childIds = /** @type {string[]} */ ([]);
-      if (typeof desc.getChildren === 'function') {
-        childIds = desc.getChildren(cloned).map((c) => checkId(c));
-      } else if (Array.isArray(raw.children)) {
-        childIds = normalizeChildIds(raw.children);
-        cloned.children = childIds;
-      } else if (typeof raw.child === 'string') {
-        childIds = [checkId(raw.child)];
-        cloned.child = childIds[0];
-      }
-      return componentOutcome(cloned, childIds);
+      const custom = normalizeCustomComponent(raw, id, component, registry.components[component], registry, maxStringBytes);
+      return finish(custom.node, custom.childIds);
     }
   }
+}
+
+const DEFAULT_MULTI_SURFACE_MAX_PAYLOAD_BYTES = 256 * 1024;
+const MAX_MULTI_SURFACE_OPERATIONS = 256;
+const MAX_MULTI_SURFACES = 32;
+
+/**
+ * Plain prototype-safe deep clone of validated JSON values (preserves raw wire keys).
+ * @param {unknown} value
+ * @returns {unknown}
+ */
+function cloneRawJson(value) {
+  if (value === null || value === undefined || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(cloneRawJson);
+  /** @type {Record<string, unknown>} */
+  const out = {};
+  for (const key of Object.getOwnPropertyNames(value)) {
+    assertSafeKey(key);
+    out[key] = cloneRawJson(/** @type {Record<string, unknown>} */ (value)[key]);
+  }
+  return out;
+}
+
+/**
+ * Assert JSON-serializability and UTF-8 byte ceiling on `input`.
+ * @param {unknown} input
+ * @param {number} maxBytes
+ */
+function assertPayloadWithinBytes(input, maxBytes) {
+  assertSafeInput(input);
+  let serialized;
+  try {
+    serialized = JSON.stringify(input);
+  } catch {
+    throw new A2uiError('invalid_envelope', 'A2UI payload must be JSON-serializable.');
+  }
+  if (serialized === undefined) {
+    throw new A2uiError('invalid_envelope', 'A2UI payload must be a JSON object or array.');
+  }
+  if (utf8Bytes(serialized) > maxBytes) {
+    throw new A2uiError('payload_too_large', `A2UI payload exceeds ${maxBytes} bytes.`);
+  }
+}
+
+/**
+ * Validate and apply a batch of raw components onto `rawComponents`, checking duplicate IDs and `maxComponents`.
+ * @param {Map<string, Record<string, unknown>>} rawComponents
+ * @param {unknown[]} components
+ */
+function applyRawComponents(rawComponents, components) {
+  const batchIds = new Set();
+  for (const comp of components) {
+    if (!isPlainObject(comp)) throw new A2uiError('invalid_component', 'Component must be an object.');
+    const cid = checkId(comp.id);
+    if (batchIds.has(cid)) throw new A2uiError('duplicate_component', `Duplicate component "${cid}".`);
+    batchIds.add(cid);
+    rawComponents.set(cid, /** @type {Record<string, unknown>} */ (cloneRawJson(comp)));
+    if (rawComponents.size > A2UI_LIMITS.maxComponents) {
+      throw new A2uiError('max_components_exceeded', 'Surface exceeds maxComponents.');
+    }
+  }
+}
+
+/**
+ * @typedef {{ surfaceId: string, catalogId: string, rawComponents: Map<string, Record<string, unknown>>, dataModel: Record<string, unknown> }} MutableRawSurface
+ * @typedef {{ surfaces: Map<string, MutableRawSurface>, deleted: Set<string>, seenSurfaceId: string | null }} MutableMessageState
+ */
+
+/**
+ * Apply an ordered list of A2UI v1.0 messages onto mutable multi-surface state.
+ * @param {MutableMessageState} state
+ * @param {unknown[]} messages
+ * @param {Readonly<A2uiRegistry>} registry
+ * @param {{ singleSurface: boolean, maxStringBytes: number }} opts
+ */
+function applyMessageList(state, messages, registry, opts) {
+  const maxMsgs = opts.singleSurface ? A2UI_LIMITS.maxComponents * 2 : MAX_MULTI_SURFACE_OPERATIONS;
+  const maxStringBytes = opts.maxStringBytes;
+  if (messages.length > maxMsgs) {
+    throw new A2uiError('max_components_exceeded', 'Too many A2UI messages.');
+  }
+
+  for (const msg of messages) {
+    if (!isPlainObject(msg)) throw new A2uiError('invalid_envelope', 'A2UI message must be an object.');
+    if (msg.version !== '1.0') throw new A2uiError('unsupported_version', 'Expected A2UI message version "1.0".');
+    const actionKeys = Object.keys(msg).filter((k) => k !== 'version');
+    if (actionKeys.length !== 1) throw new A2uiError('invalid_envelope', 'A2UI message needs one operation.');
+    const op = actionKeys[0];
+    const payload = msg[op];
+    if (!isPlainObject(payload)) throw new A2uiError('invalid_envelope', `Invalid "${op}" payload.`);
+    const sid = checkId(payload.surfaceId, 'invalid_envelope');
+    if (opts.singleSurface && state.seenSurfaceId !== null && state.seenSurfaceId !== sid) {
+      throw new A2uiError('multiple_surfaces', 'Only one active surfaceId is permitted.');
+    }
+    state.seenSurfaceId = sid;
+
+    if (op === 'createSurface') {
+      assertKeys(payload, ['surfaceId', 'catalogId', 'sendDataModel', 'theme', 'components', 'dataModel']);
+      if (!opts.singleSurface && !state.surfaces.has(sid) && state.surfaces.size >= MAX_MULTI_SURFACES) {
+        throw new A2uiError('max_components_exceeded', `Too many active surfaces (max ${MAX_MULTI_SURFACES}).`);
+      }
+      const catalogId = payload.catalogId === undefined
+        ? registry.catalogId
+        : checkString(payload.catalogId, { maxBytes: 512, code: 'invalid_envelope' });
+      /** @type {Map<string, Record<string, unknown>>} */
+      const rawComponents = new Map();
+      if (payload.components !== undefined) {
+        if (!Array.isArray(payload.components)) {
+          throw new A2uiError('invalid_envelope', 'createSurface.components must be an array.');
+        }
+        applyRawComponents(rawComponents, payload.components);
+      }
+      const dataModel = payload.dataModel === undefined
+        ? {}
+        : cloneDataModelObject(payload.dataModel, { maxStringBytes });
+      state.deleted.delete(sid);
+      state.surfaces.set(sid, { surfaceId: sid, catalogId, rawComponents, dataModel });
+    } else if (op === 'updateComponents') {
+      assertKeys(payload, ['surfaceId', 'components']);
+      const entry = state.surfaces.get(sid);
+      if (!entry || !Array.isArray(payload.components)) {
+        throw new A2uiError('invalid_envelope', 'Invalid updateComponents message.');
+      }
+      applyRawComponents(entry.rawComponents, payload.components);
+    } else if (op === 'updateDataModel') {
+      assertKeys(payload, ['surfaceId', 'path', 'value']);
+      const entry = state.surfaces.get(sid);
+      if (!entry) throw new A2uiError('invalid_envelope', 'Surface not active.');
+      if (!Object.hasOwn(payload, 'value') || payload.value === undefined) {
+        throw new A2uiError('invalid_envelope', 'updateDataModel requires an explicit "value" field.');
+      }
+      const ptr = payload.path === undefined
+        ? '/'
+        : checkString(payload.path, { allowEmpty: true, maxBytes: 512, code: 'invalid_pointer' });
+      entry.dataModel = payload.value === null
+        ? deletePointer(entry.dataModel, ptr, { maxStringBytes })
+        : setPointer(entry.dataModel, ptr, payload.value, { maxStringBytes });
+    } else if (op === 'deleteSurface') {
+      assertKeys(payload, ['surfaceId']);
+      if (!state.surfaces.has(sid)) throw new A2uiError('surface_deleted', 'Surface is not active.');
+      state.surfaces.delete(sid);
+      state.deleted.add(sid);
+    } else {
+      throw new A2uiError('invalid_envelope', `Unknown A2UI message "${op}".`);
+    }
+  }
+}
+
+/**
+ * Unpack a v1.0 message-array envelope (`A2uiMessage[]` or `{ version: '1.0', messages }`).
+ * @param {unknown} input
+ * @returns {unknown[] | null}
+ */
+function extractMessageArray(input) {
+  if (Array.isArray(input)) return input;
+  if (isPlainObject(input) && Object.hasOwn(input, 'messages')) {
+    if (input.version !== '1.0') throw new A2uiError('unsupported_version', 'Expected A2UI version "1.0".');
+    assertKeys(input, ['version', 'messages']);
+    if (!Array.isArray(input.messages)) throw new A2uiError('invalid_envelope', 'Envelope messages must be an array.');
+    return input.messages;
+  }
+  return null;
 }
 
 /**
@@ -2057,98 +2674,20 @@ function normalizeComponent(raw, registry, allowPartialDegradation, isRoot) {
  * or a previously normalized surface into raw surface parts.
  * @param {unknown} input
  * @param {Readonly<A2uiRegistry>} registry
- * @returns {{ surfaceId: string, catalogId: string, rawComponents: Map<string, Record<string, unknown>>, dataModel: Record<string, unknown> }}
+ * @param {number} maxStringBytes
+ * @returns {MutableRawSurface}
  */
-function unpackEnvelope(input, registry) {
-  /** @type {unknown[] | null} */
-  let messages = null;
-  if (Array.isArray(input)) {
-    messages = input;
-  } else if (isPlainObject(input) && Object.hasOwn(input, 'messages')) {
-    if (input.version !== '1.0') throw new A2uiError('unsupported_version', 'Expected A2UI version "1.0".');
-    assertKeys(input, ['version', 'messages']);
-    if (!Array.isArray(input.messages)) throw new A2uiError('invalid_envelope', 'Envelope messages must be an array.');
-    messages = input.messages;
-  }
-
+function unpackEnvelope(input, registry, maxStringBytes) {
+  const messages = extractMessageArray(input);
   if (messages !== null) {
     if (messages.length === 0) throw new A2uiError('invalid_envelope', 'A2UI message sequence is empty.');
-    if (messages.length > A2UI_LIMITS.maxComponents * 2) {
-      throw new A2uiError('max_components_exceeded', 'Too many A2UI messages.');
-    }
-    /** @type {string | null} */
-    let activeSurfaceId = null;
-    /** @type {string | null} */
-    let seenSurfaceId = null;
-    let deleted = false;
-    let catalogId = registry.catalogId;
-    /** @type {Map<string, Record<string, unknown>>} */
-    const rawComponents = new Map();
-    /** @type {Record<string, unknown>} */
-    let dataModel = {};
-
-    for (const msg of messages) {
-      if (!isPlainObject(msg)) throw new A2uiError('invalid_envelope', 'A2UI message must be an object.');
-      if (msg.version !== '1.0') throw new A2uiError('unsupported_version', 'Expected A2UI message version "1.0".');
-      const actionKeys = Object.keys(msg).filter((k) => k !== 'version');
-      if (actionKeys.length !== 1) throw new A2uiError('invalid_envelope', 'A2UI message needs one operation.');
-      const op = actionKeys[0];
-      const payload = msg[op];
-      if (!isPlainObject(payload)) throw new A2uiError('invalid_envelope', `Invalid "${op}" payload.`);
-      const sid = checkId(payload.surfaceId, 'invalid_envelope');
-      if (seenSurfaceId !== null && seenSurfaceId !== sid) {
-        throw new A2uiError('multiple_surfaces', 'Only one active surfaceId is permitted.');
-      }
-      seenSurfaceId = sid;
-
-      if (op === 'createSurface') {
-        assertKeys(payload, ['surfaceId', 'catalogId', 'sendDataModel', 'theme']);
-        activeSurfaceId = sid;
-        deleted = false;
-        rawComponents.clear();
-        dataModel = {};
-        if (payload.catalogId !== undefined) {
-          catalogId = checkString(payload.catalogId, { maxBytes: 512, code: 'invalid_envelope' });
-        }
-      } else if (op === 'updateComponents') {
-        assertKeys(payload, ['surfaceId', 'components']);
-        if (activeSurfaceId !== sid || !Array.isArray(payload.components)) {
-          throw new A2uiError('invalid_envelope', 'Invalid updateComponents message.');
-        }
-        const batchIds = new Set();
-        for (const comp of payload.components) {
-          if (!isPlainObject(comp)) throw new A2uiError('invalid_component', 'Component must be an object.');
-          const cid = checkId(comp.id);
-          if (batchIds.has(cid)) throw new A2uiError('duplicate_component', `Duplicate component "${cid}".`);
-          batchIds.add(cid);
-          rawComponents.set(cid, comp);
-          if (rawComponents.size > A2UI_LIMITS.maxComponents) {
-            throw new A2uiError('max_components_exceeded', 'Surface exceeds maxComponents.');
-          }
-        }
-      } else if (op === 'updateDataModel') {
-        assertKeys(payload, ['surfaceId', 'path', 'value']);
-        if (activeSurfaceId !== sid) throw new A2uiError('invalid_envelope', 'Surface not active.');
-        const ptr = payload.path === undefined
-          ? '/'
-          : checkString(payload.path, { allowEmpty: true, maxBytes: 512, code: 'invalid_pointer' });
-        dataModel = setPointer(dataModel, ptr, payload.value);
-      } else if (op === 'deleteSurface') {
-        assertKeys(payload, ['surfaceId']);
-        if (activeSurfaceId !== sid) throw new A2uiError('surface_deleted', 'Surface is not active.');
-        activeSurfaceId = null;
-        deleted = true;
-        rawComponents.clear();
-        dataModel = {};
-      } else {
-        throw new A2uiError('invalid_envelope', `Unknown A2UI message "${op}".`);
-      }
-    }
-
-    if (deleted || activeSurfaceId === null) {
+    /** @type {MutableMessageState} */
+    const state = { surfaces: new Map(), deleted: new Set(), seenSurfaceId: null };
+    applyMessageList(state, messages, registry, { singleSurface: true, maxStringBytes });
+    if (state.deleted.size > 0 || state.surfaces.size !== 1) {
       throw new A2uiError('surface_deleted', 'A2UI surface was deleted or never created.');
     }
-    return { surfaceId: activeSurfaceId, catalogId, rawComponents, dataModel };
+    return /** @type {MutableRawSurface} */ (state.surfaces.values().next().value);
   }
 
   if (!isPlainObject(input)) throw new A2uiError('invalid_envelope', 'A2UI payload must be an object or array.');
@@ -2171,7 +2710,12 @@ function unpackEnvelope(input, registry) {
       rawComponents.set(key, comp);
       if (rawComponents.size > A2UI_LIMITS.maxComponents) throw new A2uiError('max_components_exceeded', 'Surface exceeds maxComponents.');
     }
-    return { surfaceId, catalogId, rawComponents, dataModel: cloneDataModelObject(input.initialDataModel) };
+    return {
+      surfaceId,
+      catalogId,
+      rawComponents,
+      dataModel: cloneDataModelObject(input.initialDataModel, { maxStringBytes }),
+    };
   }
 
   assertKeys(input, ['version', 'surfaceId', 'catalogId', 'components', 'dataModel', 'initialDataModel']);
@@ -2193,70 +2737,24 @@ function unpackEnvelope(input, registry) {
     rawComponents.set(cid, comp);
   }
   const rawDm = Object.hasOwn(input, 'dataModel') ? input.dataModel : input.initialDataModel;
-  return { surfaceId, catalogId, rawComponents, dataModel: cloneDataModelObject(rawDm) };
+  return {
+    surfaceId,
+    catalogId,
+    rawComponents,
+    dataModel: cloneDataModelObject(rawDm, { maxStringBytes }),
+  };
 }
 
 /**
- * @typedef {object} A2uiDegradedNode
- * @property {string} id
- * @property {string} component
- * @property {boolean} excluded
- * @property {string} reason
- */
-
-/**
- * @typedef {object} A2uiSurface
- * @property {'1.0'} version
- * @property {string} surfaceId
- * @property {string} catalogId
- * @property {'root'} rootId
- * @property {Readonly<Record<string, Readonly<Record<string, unknown>>>>} componentsById
- * @property {Readonly<Record<string, unknown>>} initialDataModel
- * @property {readonly Readonly<A2uiDegradedNode>[]} degradedNodes
- * @property {readonly string[]} submitActions
- */
-
-/**
- * Parse, strictly validate, and deeply freeze an A2UI v1.0 surface.
- *
- * Accepts either a single-surface v1.0 envelope (`{ version: '1.0', surfaceId, components, dataModel? }`),
- * a message-array envelope (`{ version: '1.0', messages: [...] }` or `[...]`), or an already-normalized surface.
- *
- * @param {unknown} input
- * @param {{ registry?: Readonly<A2uiRegistry>, allowPartialDegradation?: boolean } | Readonly<A2uiRegistry>} [options]
+ * Validate, normalize, verify DAG invariants, and deeply freeze one raw surface.
+ * @param {MutableRawSurface} rawSurface
+ * @param {Readonly<A2uiRegistry>} registry
+ * @param {boolean} allowPartialDegradation
+ * @param {number} maxStringBytes
  * @returns {Readonly<A2uiSurface>}
  */
-export function parseA2uiSurface(input, options) {
-  /** @type {Readonly<A2uiRegistry>} */
-  let registry = DEFAULT_REGISTRY;
-  let allowPartialDegradation = true;
-  if (options && typeof options === 'object') {
-    if ('components' in options && 'functions' in options && 'catalogId' in options) {
-      registry = /** @type {Readonly<A2uiRegistry>} */ (options);
-    } else {
-      const opts = /** @type {{ registry?: Readonly<A2uiRegistry>, allowPartialDegradation?: boolean }} */ (options);
-      if (opts.registry) registry = opts.registry;
-      if (opts.allowPartialDegradation === false) allowPartialDegradation = false;
-    }
-  }
-
-  // Verify safe plain keys and non-circular structure before serializing.
-  assertSafeInput(input);
-
-  let serialized;
-  try {
-    serialized = JSON.stringify(input);
-  } catch {
-    throw new A2uiError('invalid_envelope', 'A2UI payload must be JSON-serializable.');
-  }
-  if (serialized === undefined) {
-    throw new A2uiError('invalid_envelope', 'A2UI payload must be a JSON object or array.');
-  }
-  if (utf8Bytes(serialized) > A2UI_LIMITS.maxPayloadBytes) {
-    throw new A2uiError('payload_too_large', `A2UI payload exceeds ${A2UI_LIMITS.maxPayloadBytes} bytes.`);
-  }
-
-  const { surfaceId, catalogId, rawComponents, dataModel } = unpackEnvelope(input, registry);
+function finalizeSurface(rawSurface, registry, allowPartialDegradation, maxStringBytes) {
+  const { surfaceId, catalogId, rawComponents, dataModel } = rawSurface;
   if (!rawComponents.has('root')) {
     throw new A2uiError('missing_root', 'A2UI surface must contain a canonical "root" component.');
   }
@@ -2279,14 +2777,14 @@ export function parseA2uiSurface(input, options) {
 
   /** @param {Record<string, unknown>} rawNode */
   function markPruned(rawNode) {
-    const stack = collectChildIds(rawNode, registry);
+    const stack = collectChildIds(rawNode, registry, catalogId);
     while (stack.length > 0) {
       const cid = /** @type {string} */ (stack.pop());
       if (prunedIds.has(cid)) continue;
       const childRaw = rawComponents.get(cid);
       if (!childRaw) continue;
       prunedIds.add(cid);
-      for (const next of collectChildIds(childRaw, registry)) {
+      for (const next of collectChildIds(childRaw, registry, catalogId)) {
         if (!prunedIds.has(next)) stack.push(next);
       }
     }
@@ -2318,7 +2816,7 @@ export function parseA2uiSurface(input, options) {
     }
     let normalized = normalizedCache.get(id);
     if (!normalized) {
-      normalized = normalizeComponent(raw, registry, allowPartialDegradation, id === 'root');
+      normalized = normalizeComponent(raw, registry, allowPartialDegradation, id === 'root', catalogId, maxStringBytes);
       normalizedCache.set(id, normalized);
       componentsById[id] = normalized.node;
       if (normalized.node.degraded === true) markPruned(raw);
@@ -2357,22 +2855,433 @@ export function parseA2uiSurface(input, options) {
     catalogId,
     rootId: 'root',
     componentsById,
-    initialDataModel: dataModel,
+    initialDataModel: cloneDataModelObject(dataModel, { maxStringBytes }),
     degradedNodes,
     submitActions,
   }));
 }
 
 /**
+ * Resolve shared parser options.
+ * @param {unknown} options
+ * @param {number} defaultMaxBytes
+ */
+function resolveParseOptions(options, defaultMaxBytes) {
+  /** @type {Readonly<A2uiRegistry>} */
+  let registry = DEFAULT_REGISTRY;
+  let allowPartialDegradation = true;
+  let allowIncomplete = false;
+  let maxPayloadBytes = defaultMaxBytes;
+  let maxStringBytes = A2UI_LIMITS.maxStringLength;
+  if (options && typeof options === 'object') {
+    if ('components' in options && 'functions' in options && 'catalogId' in options) {
+      registry = /** @type {Readonly<A2uiRegistry>} */ (options);
+    } else {
+      const opts = /** @type {{
+        registry?: Readonly<A2uiRegistry>,
+        allowPartialDegradation?: boolean,
+        allowIncomplete?: boolean,
+        maxPayloadBytes?: number,
+        maxStringBytes?: number,
+      }} */ (options);
+      if (opts.registry) registry = opts.registry;
+      if (opts.allowPartialDegradation === false) allowPartialDegradation = false;
+      if (opts.allowIncomplete === true) allowIncomplete = true;
+      if (opts.maxPayloadBytes !== undefined) {
+        if (typeof opts.maxPayloadBytes !== 'number' || !Number.isFinite(opts.maxPayloadBytes) || opts.maxPayloadBytes <= 0) {
+          throw new A2uiError('invalid_envelope', 'maxPayloadBytes must be a positive number.');
+        }
+        maxPayloadBytes = opts.maxPayloadBytes;
+      }
+      if (opts.maxStringBytes !== undefined) {
+        maxStringBytes = resolveMaxStringBytes(opts.maxStringBytes);
+      }
+    }
+  }
+  return { registry, allowPartialDegradation, allowIncomplete, maxPayloadBytes, maxStringBytes };
+}
+
+/**
+ * @typedef {object} A2uiDegradedNode
+ * @property {string} id
+ * @property {string} component
+ * @property {boolean} excluded
+ * @property {string} reason
+ */
+
+/**
+ * @typedef {object} A2uiSurface
+ * @property {'1.0'} version
+ * @property {string} surfaceId
+ * @property {string} catalogId
+ * @property {'root'} rootId
+ * @property {Readonly<Record<string, Readonly<Record<string, unknown>>>>} componentsById
+ * @property {Readonly<Record<string, unknown>>} initialDataModel
+ * @property {readonly Readonly<A2uiDegradedNode>[]} degradedNodes
+ * @property {readonly string[]} submitActions
+ */
+
+/**
+ * @typedef {object} A2uiRawSurfaceState
+ * @property {string} surfaceId
+ * @property {string} catalogId
+ * @property {Readonly<Record<string, Readonly<Record<string, unknown>>>>} componentsById
+ * @property {Readonly<Record<string, unknown>>} dataModel
+ */
+
+/**
+ * @typedef {object} A2uiMessageParseResult
+ * @property {'1.0'} version
+ * @property {Readonly<Record<string, Readonly<A2uiSurface>>>} surfacesById
+ * @property {readonly string[]} deletedSurfaceIds
+ * @property {readonly string[]} pendingSurfaceIds
+ * @property {Readonly<Record<string, Readonly<A2uiRawSurfaceState>>>} rawSurfacesById
+ */
+
+/**
+ * @typedef {object} A2uiActionEnvelope
+ * @property {'1.0'} version
+ * @property {{
+ *   name: string,
+ *   surfaceId: string,
+ *   sourceComponentId: string,
+ *   timestamp: string,
+ *   context: Readonly<Record<string, unknown>>,
+ * }} action
+ */
+
+/**
+ * Parse, strictly validate, and deeply freeze a single A2UI v1.0 surface.
+ *
+ * Accepts either a single-surface v1.0 envelope (`{ version: '1.0', surfaceId, components, dataModel? }`),
+ * a single-surface message-array envelope (`{ version: '1.0', messages: [...] }` or `[...]`),
+ * or an already-normalized surface. Strictly rejects multi-surface envelopes (`multiple_surfaces`).
+ *
+ * @param {unknown} input
+ * @param {{ registry?: Readonly<A2uiRegistry>, allowPartialDegradation?: boolean, maxPayloadBytes?: number, maxStringBytes?: number } | Readonly<A2uiRegistry>} [options]
+ * @returns {Readonly<A2uiSurface>}
+ */
+export function parseA2uiSurface(input, options) {
+  const { registry, allowPartialDegradation, maxPayloadBytes, maxStringBytes } = resolveParseOptions(
+    options,
+    A2UI_LIMITS.maxPayloadBytes,
+  );
+  assertPayloadWithinBytes(input, maxPayloadBytes);
+  const rawSurface = unpackEnvelope(input, registry, maxStringBytes);
+  return finalizeSurface(rawSurface, registry, allowPartialDegradation, maxStringBytes);
+}
+
+/**
+ * Freeze working multi-surface state into an immutable `A2uiMessageParseResult`.
+ * @param {MutableMessageState} state
+ * @param {Readonly<A2uiRegistry>} registry
+ * @param {boolean} allowPartialDegradation
+ * @param {boolean} allowIncomplete
+ * @param {number} maxStringBytes
+ * @returns {Readonly<A2uiMessageParseResult>}
+ */
+function buildMultiSurfaceResult(state, registry, allowPartialDegradation, allowIncomplete, maxStringBytes) {
+  /** @type {Record<string, Readonly<A2uiSurface>>} */
+  const surfacesById = {};
+  /** @type {string[]} */
+  const pendingSurfaceIds = [];
+  /** @type {Record<string, A2uiRawSurfaceState>} */
+  const rawSurfacesById = {};
+
+  for (const [sid, entry] of state.surfaces.entries()) {
+    /** @type {Record<string, Record<string, unknown>>} */
+    const rawComponentsObj = {};
+    for (const [cid, comp] of entry.rawComponents.entries()) {
+      rawComponentsObj[cid] = /** @type {Record<string, unknown>} */ (cloneRawJson(comp));
+    }
+    rawSurfacesById[sid] = {
+      surfaceId: sid,
+      catalogId: entry.catalogId,
+      componentsById: rawComponentsObj,
+      dataModel: cloneDataModelObject(entry.dataModel, { maxStringBytes }),
+    };
+    if (!entry.rawComponents.has('root')) {
+      if (allowIncomplete) {
+        pendingSurfaceIds.push(sid);
+      } else {
+        throw new A2uiError('missing_root', `A2UI surface "${sid}" must contain a canonical "root" component.`);
+      }
+    } else {
+      surfacesById[sid] = finalizeSurface(entry, registry, allowPartialDegradation, maxStringBytes);
+    }
+  }
+
+  return deepFreeze(/** @type {A2uiMessageParseResult} */ ({
+    version: '1.0',
+    surfacesById,
+    deletedSurfaceIds: [...state.deleted],
+    pendingSurfaceIds,
+    rawSurfacesById,
+  }));
+}
+
+/**
+ * Hydrate mutable multi-surface working state from a previous `A2uiMessageParseResult` (never mutating caller input).
+ * @param {unknown} previousState
+ * @param {Readonly<A2uiRegistry>} registry
+ * @param {number} maxStringBytes
+ * @returns {MutableMessageState}
+ */
+function hydrateMultiSurfaceState(previousState, registry, maxStringBytes) {
+  /** @type {MutableMessageState} */
+  const state = { surfaces: new Map(), deleted: new Set(), seenSurfaceId: null };
+  if (previousState === null || previousState === undefined) return state;
+  assertSafeInput(previousState);
+  if (!isPlainObject(previousState)) {
+    throw new A2uiError('invalid_envelope', 'Previous A2UI state must be a plain object or null.');
+  }
+  const rawMap = previousState.rawSurfacesById;
+  if (rawMap !== undefined) {
+    if (!isPlainObject(rawMap)) {
+      throw new A2uiError('invalid_envelope', 'Previous state rawSurfacesById must be a plain object.');
+    }
+    for (const sid of Object.getOwnPropertyNames(rawMap)) {
+      checkId(sid, 'invalid_envelope');
+      if (state.surfaces.size >= MAX_MULTI_SURFACES) {
+        throw new A2uiError('max_components_exceeded', `Too many active surfaces (max ${MAX_MULTI_SURFACES}).`);
+      }
+      const rawEntry = rawMap[sid];
+      if (!isPlainObject(rawEntry) || !isPlainObject(rawEntry.componentsById)) {
+        throw new A2uiError('invalid_envelope', `Invalid raw surface state for "${sid}".`);
+      }
+      const catalogId = rawEntry.catalogId === undefined
+        ? registry.catalogId
+        : checkString(rawEntry.catalogId, { maxBytes: 512, code: 'invalid_envelope' });
+      /** @type {Map<string, Record<string, unknown>>} */
+      const rawComponents = new Map();
+      for (const cid of Object.getOwnPropertyNames(rawEntry.componentsById)) {
+        checkId(cid);
+        const comp = rawEntry.componentsById[cid];
+        if (!isPlainObject(comp) || comp.id !== cid) {
+          throw new A2uiError('invalid_component', `Component "${cid}" mismatch in previous state.`);
+        }
+        rawComponents.set(cid, /** @type {Record<string, unknown>} */ (cloneRawJson(comp)));
+        if (rawComponents.size > A2UI_LIMITS.maxComponents) {
+          throw new A2uiError('max_components_exceeded', 'Surface exceeds maxComponents.');
+        }
+      }
+      state.surfaces.set(sid, {
+        surfaceId: sid,
+        catalogId,
+        rawComponents,
+        dataModel: cloneDataModelObject(rawEntry.dataModel, { maxStringBytes }),
+      });
+    }
+  }
+  if (Array.isArray(previousState.deletedSurfaceIds)) {
+    for (const sid of previousState.deletedSurfaceIds) {
+      const validSid = checkId(sid, 'invalid_envelope');
+      if (!state.surfaces.has(validSid)) state.deleted.add(validSid);
+    }
+  }
+  return state;
+}
+
+/**
+ * Parse and validate an A2UI v1.0 multi-surface message stream (`A2uiMessage[]` or `{ version: '1.0', messages }`).
+ * Supports independent per-`surfaceId` component graphs and data models, `deleteSurface`, and optional
+ * `allowIncomplete` pre-`root` progressive accumulation.
+ *
+ * @param {unknown} input
+ * @param {{
+ *   registry?: Readonly<A2uiRegistry>,
+ *   allowPartialDegradation?: boolean,
+ *   allowIncomplete?: boolean,
+ *   maxPayloadBytes?: number,
+ *   maxStringBytes?: number,
+ * }} [options]
+ * @returns {Readonly<A2uiMessageParseResult>}
+ */
+export function parseA2uiMessages(input, options) {
+  const { registry, allowPartialDegradation, allowIncomplete, maxPayloadBytes, maxStringBytes } = resolveParseOptions(
+    options,
+    DEFAULT_MULTI_SURFACE_MAX_PAYLOAD_BYTES,
+  );
+  assertPayloadWithinBytes(input, maxPayloadBytes);
+  const messages = extractMessageArray(input);
+  if (messages === null || messages.length === 0) {
+    throw new A2uiError('invalid_envelope', 'A2UI message stream must be a non-empty message list.');
+  }
+  /** @type {MutableMessageState} */
+  const state = { surfaces: new Map(), deleted: new Set(), seenSurfaceId: null };
+  applyMessageList(state, messages, registry, { singleSurface: false, maxStringBytes });
+  return buildMultiSurfaceResult(state, registry, allowPartialDegradation, allowIncomplete, maxStringBytes);
+}
+
+/**
+ * Incrementally apply new A2UI v1.0 operations onto prior raw multi-surface state without replaying
+ * already-applied operations or mutating `previousState`.
+ *
+ * @param {Readonly<A2uiMessageParseResult> | null | undefined} previousState
+ * @param {unknown} operations
+ * @param {{
+ *   registry?: Readonly<A2uiRegistry>,
+ *   allowPartialDegradation?: boolean,
+ *   allowIncomplete?: boolean,
+ *   maxPayloadBytes?: number,
+ *   maxStringBytes?: number,
+ * }} [options]
+ * @returns {Readonly<A2uiMessageParseResult>}
+ */
+export function applyA2uiOperations(previousState, operations, options) {
+  const { registry, allowPartialDegradation, allowIncomplete, maxPayloadBytes, maxStringBytes } = resolveParseOptions(
+    options,
+    DEFAULT_MULTI_SURFACE_MAX_PAYLOAD_BYTES,
+  );
+  assertPayloadWithinBytes(operations, maxPayloadBytes);
+  const opList = extractMessageArray(operations);
+  if (opList === null) {
+    throw new A2uiError('invalid_envelope', 'A2UI operations must be an array or v1.0 message envelope.');
+  }
+  const state = hydrateMultiSurfaceState(previousState, registry, maxStringBytes);
+  applyMessageList(state, opList, registry, { singleSurface: false, maxStringBytes });
+  return buildMultiSurfaceResult(state, registry, allowPartialDegradation, allowIncomplete, maxStringBytes);
+}
+
+/**
+ * Validate and deeply freeze an official A2UI v1.0 renderer-to-agent `action` envelope:
+ * `{ version: '1.0', action: { name, surfaceId, sourceComponentId, timestamp, context } }`.
+ *
+ * @param {unknown} raw
+ * @param {{
+ *   surface?: Readonly<A2uiSurface>,
+ *   requireDeclaredAction?: boolean,
+ *   registry?: Readonly<A2uiRegistry>,
+ *   maxPayloadBytes?: number,
+ *   maxStringBytes?: number,
+ * }} [options]
+ * @returns {Readonly<A2uiActionEnvelope>}
+ */
+export function validateA2uiAction(raw, options = {}) {
+  if (!isPlainObject(options)) {
+    throw new A2uiError('invalid_envelope', 'Action validation options must be a plain object.');
+  }
+  const maxBytes = options.maxPayloadBytes === undefined
+    ? A2UI_LIMITS.maxPayloadBytes
+    : options.maxPayloadBytes;
+  if (typeof maxBytes !== 'number' || !Number.isFinite(maxBytes) || maxBytes <= 0) {
+    throw new A2uiError('invalid_envelope', 'maxPayloadBytes must be a positive number.');
+  }
+  const maxStringBytes = resolveMaxStringBytes(options.maxStringBytes);
+  assertPayloadWithinBytes(raw, maxBytes);
+  if (!isPlainObject(raw)) {
+    throw new A2uiError('invalid_envelope', 'A2UI action envelope must be a plain object.');
+  }
+  if (raw.version !== '1.0') {
+    throw new A2uiError('unsupported_version', 'Expected A2UI action version "1.0".');
+  }
+  assertKeys(raw, ['version', 'action']);
+  if (!isPlainObject(raw.action)) {
+    throw new A2uiError('invalid_envelope', 'A2UI action payload must be a plain object.');
+  }
+  assertKeys(raw.action, ['name', 'surfaceId', 'sourceComponentId', 'timestamp', 'context']);
+
+  const name = checkId(raw.action.name, 'invalid_envelope');
+  const excludedFns = options.registry?.excludedFunctions ?? A2UI_EXCLUDED_FUNCTIONS;
+  if (Object.hasOwn(A2UI_EXCLUDED_FUNCTIONS, name) || Object.hasOwn(excludedFns, name)) {
+    const info = A2UI_EXCLUDED_FUNCTIONS[/** @type {'openUrl'} */ (name)]
+      ?? excludedFns[/** @type {'openUrl'} */ (name)];
+    throw new A2uiError('excluded_action', info.reason);
+  }
+  const surfaceId = checkId(raw.action.surfaceId, 'invalid_envelope');
+  const sourceComponentId = checkId(raw.action.sourceComponentId, 'invalid_envelope');
+  const timestamp = checkString(raw.action.timestamp, { maxBytes: 64, code: 'invalid_envelope' });
+  if (!isValidIsoTimestamp(timestamp)) {
+    throw new A2uiError('invalid_envelope', 'Action timestamp must be a valid ISO-8601 date-time string.');
+  }
+  const context = cloneDataModelObject(raw.action.context, { maxStringBytes });
+
+  if (options.surface !== undefined) {
+    const surface = options.surface;
+    if (!isPlainObject(surface) || typeof surface.surfaceId !== 'string' || !isPlainObject(surface.componentsById)) {
+      throw new A2uiError('invalid_envelope', 'Invalid surface supplied to validateA2uiAction.');
+    }
+    if (surface.surfaceId !== surfaceId) {
+      throw new A2uiError('invalid_envelope', `Action surfaceId "${surfaceId}" does not match surface "${surface.surfaceId}".`);
+    }
+    if (!Object.hasOwn(surface.componentsById, sourceComponentId)) {
+      throw new A2uiError('missing_component', `Action sourceComponentId "${sourceComponentId}" does not exist on surface "${surfaceId}".`);
+    }
+    const sourceNode = surface.componentsById[sourceComponentId];
+    if (isPlainObject(sourceNode) && sourceNode.degraded === true) {
+      throw new A2uiError('excluded_component', `Action source component "${sourceComponentId}" is degraded.`);
+    }
+    if (options.requireDeclaredAction !== false) {
+      const declared = Array.isArray(surface.submitActions) && surface.submitActions.includes(name);
+      if (!declared) {
+        throw new A2uiError('invalid_envelope', `Action "${name}" is not declared on surface "${surfaceId}".`);
+      }
+      const registry = options.registry ?? DEFAULT_REGISTRY;
+      if (
+        isPlainObject(sourceNode)
+        && sourceNode.component === 'Button'
+        && !isCustomCatalogNode(sourceNode, registry, surface.catalogId)
+        && !(
+          isPlainObject(sourceNode.action)
+          && isPlainObject(sourceNode.action.event)
+          && sourceNode.action.event.name === name
+        )
+      ) {
+        throw new A2uiError('invalid_envelope', `Action "${name}" does not match Button "${sourceComponentId}".`);
+      }
+    }
+  }
+
+  return deepFreeze(/** @type {A2uiActionEnvelope} */ ({
+    version: '1.0',
+    action: { name, surfaceId, sourceComponentId, timestamp, context },
+  }));
+}
+
+/**
+ * Construct and validate an official A2UI v1.0 renderer-to-agent `action` envelope.
+ * @param {{
+ *   name: string,
+ *   surfaceId: string,
+ *   sourceComponentId: string,
+ *   context?: Record<string, unknown>,
+ *   timestamp?: string,
+ * }} params
+ * @param {{
+ *   surface?: Readonly<A2uiSurface>,
+ *   requireDeclaredAction?: boolean,
+ *   registry?: Readonly<A2uiRegistry>,
+ *   maxPayloadBytes?: number,
+ *   maxStringBytes?: number,
+ * }} [options]
+ * @returns {Readonly<A2uiActionEnvelope>}
+ */
+export function createA2uiAction(params, options = {}) {
+  if (!isPlainObject(params)) {
+    throw new A2uiError('invalid_envelope', 'Action parameters must be a plain object.');
+  }
+  assertKeys(params, ['name', 'surfaceId', 'sourceComponentId', 'context', 'timestamp']);
+  return validateA2uiAction({
+    version: '1.0',
+    action: {
+      name: params.name,
+      surfaceId: params.surfaceId,
+      sourceComponentId: params.sourceComponentId,
+      timestamp: params.timestamp === undefined ? new Date().toISOString() : params.timestamp,
+      context: params.context === undefined ? {} : params.context,
+    },
+  }, options);
+}
+
+/**
  * Extract referenced child IDs from a raw or normalized component node.
  * @param {Readonly<Record<string, unknown>>} node
  * @param {Readonly<A2uiRegistry>} registry
+ * @param {string} [surfaceCatalogId]
  * @returns {string[]}
  */
-function collectChildIds(node, registry) {
-  const comp = typeof node.component === 'string' && Object.hasOwn(registry.components, node.component)
-    ? registry.components[node.component]
-    : undefined;
+function collectChildIds(node, registry, surfaceCatalogId) {
+  const comp = lookupComponentDescriptor(node, registry, surfaceCatalogId);
   if (comp && typeof comp.getChildren === 'function') {
     return comp.getChildren(/** @type {Record<string, unknown>} */ (node)).filter((c) => typeof c === 'string');
   }
@@ -2408,7 +3317,7 @@ function traverseSurface(surface, visitor, registry = DEFAULT_REGISTRY) {
     if (!node) return;
     visitor(node);
     if (node.degraded === true) return;
-    for (const cid of collectChildIds(node, registry)) visit(cid);
+    for (const cid of collectChildIds(node, registry, surface.catalogId)) visit(cid);
   }
   visit(surface.rootId);
 }
@@ -2419,14 +3328,17 @@ const BUILTIN_INPUT_COMPONENTS = new Set(['ChoicePicker', 'CheckBox', 'TextField
  * Return `true` when `node` is an active (non-degraded) interactive control with a path binding.
  * @param {Readonly<Record<string, unknown>>} node
  * @param {Readonly<A2uiRegistry>} registry
+ * @param {string} [surfaceCatalogId]
  * @returns {boolean}
  */
-function isWritableInputNode(node, registry) {
-  if (node.degraded === true || !isPathBinding(node.value)) return false;
+function isWritableInputNode(node, registry, surfaceCatalogId) {
+  if (node.degraded === true || !isA2uiPathBinding(node.value)) return false;
   const comp = /** @type {string} */ (node.component);
-  if (BUILTIN_INPUT_COMPONENTS.has(comp)) return true;
-  if (comp === 'Tabs' || comp === 'Button') return false;
-  return Object.hasOwn(registry.components, comp) && registry.components[comp].kind === 'interactive';
+  const custom = isCustomCatalogNode(node, registry, surfaceCatalogId);
+  if (!custom && BUILTIN_INPUT_COMPONENTS.has(comp)) return true;
+  if (!custom && (comp === 'Tabs' || comp === 'Button')) return false;
+  const desc = lookupComponentDescriptor(node, registry, surfaceCatalogId);
+  return Boolean(desc && desc.kind === 'interactive');
 }
 
 /**
@@ -2440,7 +3352,7 @@ export function hasInteractiveA2uiControls(surface, registry = DEFAULT_REGISTRY)
   if (Array.isArray(surface.submitActions) && surface.submitActions.length > 0) return true;
   let found = false;
   traverseSurface(surface, (node) => {
-    if (!found && isWritableInputNode(node, registry)) found = true;
+    if (!found && isWritableInputNode(node, registry, surface.catalogId)) found = true;
   }, registry);
   return found;
 }
@@ -2488,8 +3400,10 @@ function buildWritableTrie(surface, registry) {
   /** @type {WritableTrieNode} */
   const root = { writable: false, children: new Map() };
   traverseSurface(surface, (node) => {
-    if (!isWritableInputNode(node, registry)) return;
-    const segments = parsePointer(/** @type {{ path: string }} */ (node.value).path);
+    if (!isWritableInputNode(node, registry, surface.catalogId)) return;
+    const ptr = getA2uiPath(node.value);
+    if (ptr === null) return;
+    const segments = parsePointer(ptr);
     if (segments.length === 0) return;
     let cur = root;
     for (const seg of segments) {
@@ -2517,9 +3431,10 @@ function buildWritableTrie(surface, registry) {
  * @param {Readonly<Record<string, unknown>>} initial
  * @param {WritableTrieNode} trieRoot
  * @param {(componentId: string, label: string, message: string) => void} addError
+ * @param {number} [maxStringBytes]
  * @returns {Record<string, unknown>}
  */
-function reconcileDataModel(submitted, initial, trieRoot, addError) {
+function reconcileDataModel(submitted, initial, trieRoot, addError, maxStringBytes = A2UI_LIMITS.maxStringLength) {
   /** @param {string} seg */
   const encodeSeg = (seg) => seg.replace(/~/g, '~0').replace(/\//g, '~1');
 
@@ -2547,7 +3462,7 @@ function reconcileDataModel(submitted, initial, trieRoot, addError) {
       if (hasSub && !deepEqual(subVal, initVal)) {
         addError('root', 'Submission', `Read-only dataModel field "${ptrTrail}" cannot be modified.`);
       }
-      return { include: true, value: cloneDataModelValue(initVal) };
+      return { include: true, value: cloneDataModelValue(initVal, { maxStringBytes }) };
     }
 
     // Intermediate container along one or more writable paths.
@@ -2587,7 +3502,7 @@ function reconcileDataModel(submitted, initial, trieRoot, addError) {
     if (Array.isArray(subVal)) {
       if (hasInit && !Array.isArray(initVal)) {
         addError('root', 'Submission', `Unexpected array for dataModel field "${ptrTrail}".`);
-        return { include: true, value: cloneDataModelValue(initVal) };
+        return { include: true, value: cloneDataModelValue(initVal, { maxStringBytes }) };
       }
       const initArr = hasInit && Array.isArray(initVal) ? initVal : null;
       const maxLen = Math.max(subVal.length, initArr ? initArr.length : 0);
@@ -2616,7 +3531,7 @@ function reconcileDataModel(submitted, initial, trieRoot, addError) {
     if (isPlainObject(subVal)) {
       if (hasInit && !isPlainObject(initVal)) {
         addError('root', 'Submission', `Unexpected object for dataModel field "${ptrTrail}".`);
-        return { include: true, value: cloneDataModelValue(initVal) };
+        return { include: true, value: cloneDataModelValue(initVal, { maxStringBytes }) };
       }
       const initObj = hasInit && isPlainObject(initVal) ? initVal : null;
       const keys = new Set(Object.keys(subVal));
@@ -2672,15 +3587,26 @@ function reconcileDataModel(submitted, initial, trieRoot, addError) {
 }
 
 /**
+ * Determine the effective catalogId for resolving functions on `node`.
+ * @param {Readonly<Record<string, unknown>>} node
+ * @param {string} [surfaceCatalogId]
+ * @returns {string | undefined}
+ */
+function nodeCatalogId(node, surfaceCatalogId) {
+  return typeof node['@catalogId'] === 'string' ? node['@catalogId'] : surfaceCatalogId;
+}
+
+/**
  * Resolve a component's human-readable label string.
  * @param {Readonly<Record<string, unknown>>} node
  * @param {Record<string, unknown>} dataModel
  * @param {Readonly<A2uiRegistry>} registry
+ * @param {string} [surfaceCatalogId]
  * @returns {string}
  */
-function resolveLabel(node, dataModel, registry) {
+function resolveLabel(node, dataModel, registry, surfaceCatalogId) {
   if (node.label !== undefined) {
-    const resolved = resolveDynamic(node.label, dataModel, registry);
+    const resolved = resolveDynamic(node.label, dataModel, registry, 0, nodeCatalogId(node, surfaceCatalogId));
     if (typeof resolved === 'string' && resolved.trim()) return resolved.trim();
   }
   return String(node.id);
@@ -2691,14 +3617,16 @@ function resolveLabel(node, dataModel, registry) {
  * @param {Readonly<A2uiSurface>} surface
  * @param {Record<string, unknown>} dataModel
  * @param {Readonly<A2uiRegistry>} [registry]
+ * @param {{ maxStringBytes?: number }} [options]
  * @returns {{
  *   valid: boolean,
  *   errorsByComponentId: Record<string, string[]>,
  *   errors: Array<{ componentId: string, label: string, message: string }>,
  * }}
  */
-export function evaluateA2uiChecks(surface, dataModel, registry = DEFAULT_REGISTRY) {
-  const model = cloneDataModelObject(dataModel ?? {});
+export function evaluateA2uiChecks(surface, dataModel, registry = DEFAULT_REGISTRY, options = {}) {
+  const maxStringBytes = resolveMaxStringBytes(options?.maxStringBytes);
+  const model = cloneDataModelObject(dataModel ?? {}, { maxStringBytes });
   /** @type {Record<string, string[]>} */
   const errorsByComponentId = {};
   /** @type {Array<{ componentId: string, label: string, message: string }>} */
@@ -2707,11 +3635,12 @@ export function evaluateA2uiChecks(surface, dataModel, registry = DEFAULT_REGIST
   traverseSurface(surface, (node) => {
     if (node.degraded === true || !Array.isArray(node.checks) || node.checks.length === 0) return;
     const id = /** @type {string} */ (node.id);
-    const label = resolveLabel(node, model, registry);
+    const catId = nodeCatalogId(node, surface.catalogId);
+    const label = resolveLabel(node, model, registry, surface.catalogId);
     for (const check of node.checks) {
       let passed = false;
       try {
-        passed = Boolean(resolveDynamic(check.condition, model, registry));
+        passed = Boolean(resolveDynamic(check.condition, model, registry, 0, catId));
       } catch {
         passed = false;
       }
@@ -2751,23 +3680,26 @@ function inspectStructuredState(surface, dataModel, registry = DEFAULT_REGISTRY)
   let interactiveCount = 0;
 
   traverseSurface(surface, (node) => {
-    if (!isWritableInputNode(node, registry)) return;
+    if (!isWritableInputNode(node, registry, surface.catalogId)) return;
+    const ptr = getA2uiPath(node.value);
+    if (ptr === null) return;
     const comp = /** @type {string} */ (node.component);
+    const isCustomCatalog = isCustomCatalogNode(node, registry, surface.catalogId);
     interactiveCount += 1;
-    const val = getPointer(dataModel, /** @type {{ path: string }} */ (node.value).path);
-    const initial = getPointer(surface.initialDataModel, /** @type {{ path: string }} */ (node.value).path);
+    const val = getPointer(dataModel, ptr);
+    const initial = getPointer(surface.initialDataModel, ptr);
     const changed = !deepEqual(val, initial);
 
     let nonEmpty = false;
-    if (comp === 'ChoicePicker') {
+    if (!isCustomCatalog && comp === 'ChoicePicker') {
       nonEmpty = (typeof val === 'string' && val.length > 0) || (Array.isArray(val) && val.length > 0);
-    } else if (comp === 'CheckBox') {
+    } else if (!isCustomCatalog && comp === 'CheckBox') {
       nonEmpty = val === true || (val === false && initial === true) || (val === false && initial === undefined);
-    } else if (comp === 'TextField') {
+    } else if (!isCustomCatalog && comp === 'TextField') {
       nonEmpty = (typeof val === 'string' && val.trim().length > 0) || (typeof val === 'number' && Number.isFinite(val));
-    } else if (comp === 'Slider') {
+    } else if (!isCustomCatalog && comp === 'Slider') {
       nonEmpty = typeof val === 'number' && Number.isFinite(val);
-    } else if (comp === 'DateTimeInput') {
+    } else if (!isCustomCatalog && comp === 'DateTimeInput') {
       nonEmpty = typeof val === 'string' && val.trim().length > 0;
     } else {
       nonEmpty = val !== undefined && val !== null && val !== '' && !(Array.isArray(val) && val.length === 0);
@@ -2775,7 +3707,7 @@ function inspectStructuredState(surface, dataModel, registry = DEFAULT_REGISTRY)
 
     if (nonEmpty) hasAnyValue = true;
     if (changed && nonEmpty) hasStructuredChanges = true;
-    if (changed && comp === 'CheckBox' && typeof val === 'boolean') hasStructuredChanges = true;
+    if (changed && !isCustomCatalog && comp === 'CheckBox' && typeof val === 'boolean') hasStructuredChanges = true;
     // Also detect non-empty tampered/invalid values even when they match non-standard types.
     if (changed && val !== undefined && val !== null && val !== '' && !(Array.isArray(val) && val.length === 0)) {
       hasStructuredChanges = true;
@@ -2792,7 +3724,7 @@ function inspectStructuredState(surface, dataModel, registry = DEFAULT_REGISTRY)
  * @param {Readonly<A2uiSurface>} surface
  * @param {unknown} dataModel
  * @param {unknown} [text]
- * @param {{ allowNoteOnly?: boolean, registry?: Readonly<A2uiRegistry> }} [options]
+ * @param {{ allowNoteOnly?: boolean, registry?: Readonly<A2uiRegistry>, maxStringBytes?: number }} [options]
  * @returns {{
  *   ok: boolean,
  *   dataModel: Record<string, unknown>,
@@ -2803,6 +3735,7 @@ function inspectStructuredState(surface, dataModel, registry = DEFAULT_REGISTRY)
 export function validateA2uiSubmission(surface, dataModel, text, options = {}) {
   const registry = options.registry ?? DEFAULT_REGISTRY;
   const allowNoteOnly = options.allowNoteOnly === true;
+  const maxStringBytes = resolveMaxStringBytes(options.maxStringBytes);
 
   /** @type {Record<string, string[]>} */
   const errorsByComponentId = {};
@@ -2819,7 +3752,7 @@ export function validateA2uiSubmission(surface, dataModel, text, options = {}) {
   let cloned;
   try {
     assertSafeInput(dataModel);
-    cloned = cloneDataModelObject(dataModel);
+    cloned = cloneDataModelObject(dataModel, { maxStringBytes });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Invalid dataModel.';
     addError('root', 'Submission', msg);
@@ -2838,9 +3771,9 @@ export function validateA2uiSubmission(surface, dataModel, text, options = {}) {
 
   // Reconcile submitted keys against writable bound pointers and immutable server initialDataModel.
   const writableTrie = buildWritableTrie(surface, registry);
-  let authoritativeModel = reconcileDataModel(cloned, surface.initialDataModel ?? {}, writableTrie, addError);
+  let authoritativeModel = reconcileDataModel(cloned, surface.initialDataModel ?? {}, writableTrie, addError, maxStringBytes);
   try {
-    authoritativeModel = cloneDataModelObject(authoritativeModel);
+    authoritativeModel = cloneDataModelObject(authoritativeModel, { maxStringBytes });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Invalid dataModel.';
     addError('root', 'Submission', msg);
@@ -2849,13 +3782,16 @@ export function validateA2uiSubmission(surface, dataModel, text, options = {}) {
 
   // Validate types, declared option membership, and domain bounds on every active control.
   traverseSurface(surface, (node) => {
-    if (!isWritableInputNode(node, registry)) return;
+    if (!isWritableInputNode(node, registry, surface.catalogId)) return;
+    const ptr = getA2uiPath(node.value);
+    if (ptr === null) return;
     const id = /** @type {string} */ (node.id);
     const comp = /** @type {string} */ (node.component);
-    const label = resolveLabel(node, authoritativeModel, registry);
-    const val = getPointer(authoritativeModel, /** @type {{ path: string }} */ (node.value).path);
+    const isCustomCatalog = isCustomCatalogNode(node, registry, surface.catalogId);
+    const label = resolveLabel(node, authoritativeModel, registry, surface.catalogId);
+    const val = getPointer(authoritativeModel, ptr);
 
-    if (comp === 'ChoicePicker') {
+    if (!isCustomCatalog && comp === 'ChoicePicker') {
       const allowed = new Set(
         /** @type {Array<{ value: string }>} */ (node.options).map((o) => o.value),
       );
@@ -2899,20 +3835,20 @@ export function validateA2uiSubmission(surface, dataModel, text, options = {}) {
       return;
     }
 
-    if (comp === 'CheckBox') {
+    if (!isCustomCatalog && comp === 'CheckBox') {
       if (val !== undefined && val !== null && typeof val !== 'boolean') {
         addError(id, label, 'CheckBox value must be a boolean.');
       }
       return;
     }
 
-    if (comp === 'TextField') {
+    if (!isCustomCatalog && comp === 'TextField') {
       if (val === undefined || val === null) return;
       if (node.variant === 'number') {
         if (typeof val === 'number') {
           if (!Number.isFinite(val)) addError(id, label, 'Enter a valid number.');
         } else if (typeof val === 'string') {
-          if (utf8Bytes(val) > A2UI_LIMITS.maxStringLength) {
+          if (utf8Bytes(val) > maxStringBytes) {
             addError(id, label, 'Input exceeds maximum length.');
           } else if (val.trim().length > 0 && !Number.isFinite(Number(val.trim()))) {
             addError(id, label, 'Enter a valid number.');
@@ -2926,7 +3862,7 @@ export function validateA2uiSubmission(surface, dataModel, text, options = {}) {
         addError(id, label, 'TextField value must be a string.');
         return;
       }
-      if (utf8Bytes(val) > A2UI_LIMITS.maxStringLength || CONTROL_CHAR_RE.test(val) || !isValidUtf8String(val)) {
+      if (utf8Bytes(val) > maxStringBytes || CONTROL_CHAR_RE.test(val) || !isValidUtf8String(val)) {
         addError(id, label, 'TextField value exceeds bounds or contains invalid characters.');
         return;
       }
@@ -2936,7 +3872,7 @@ export function validateA2uiSubmission(surface, dataModel, text, options = {}) {
       return;
     }
 
-    if (comp === 'Slider') {
+    if (!isCustomCatalog && comp === 'Slider') {
       if (val === undefined || val === null) return;
       if (typeof val !== 'number' || !Number.isFinite(val)) {
         addError(id, label, 'Slider value must be a finite number.');
@@ -2957,7 +3893,7 @@ export function validateA2uiSubmission(surface, dataModel, text, options = {}) {
       return;
     }
 
-    if (comp === 'DateTimeInput') {
+    if (!isCustomCatalog && comp === 'DateTimeInput') {
       if (val === undefined || val === null || val === '') return;
       if (typeof val !== 'string') {
         addError(id, label, 'DateTimeInput value must be an ISO string.');
@@ -2981,8 +3917,8 @@ export function validateA2uiSubmission(surface, dataModel, text, options = {}) {
       return;
     }
 
-    // Custom registered component validator hook.
-    const desc = Object.hasOwn(registry.components, comp) ? registry.components[comp] : undefined;
+    // Custom registered component validator hook (including `@catalogId` catalogs).
+    const desc = lookupComponentDescriptor(node, registry, surface.catalogId);
     if (desc && typeof desc.validate === 'function') {
       const errMsg = desc.validate(/** @type {Record<string, unknown>} */ (node), val, authoritativeModel);
       if (typeof errMsg === 'string' && errMsg) {
@@ -3003,7 +3939,7 @@ export function validateA2uiSubmission(surface, dataModel, text, options = {}) {
   }
 
   // Evaluate declared component checks against authoritative model (with read-only server values).
-  const checkResult = evaluateA2uiChecks(surface, authoritativeModel, registry);
+  const checkResult = evaluateA2uiChecks(surface, authoritativeModel, registry, { maxStringBytes });
   if (!checkResult.valid) {
     return {
       ok: false,
@@ -3031,26 +3967,32 @@ export function validateA2uiSubmission(surface, dataModel, text, options = {}) {
  * @param {Record<string, unknown>} dataModel
  * @param {string} [text]
  * @param {Readonly<A2uiRegistry>} [registry]
+ * @param {{ maxStringBytes?: number }} [options]
  * @returns {Array<{ label: string, value: string }>}
  */
-export function buildA2uiSummary(surface, dataModel, text, registry = DEFAULT_REGISTRY) {
-  const model = cloneDataModelObject(dataModel ?? {});
+export function buildA2uiSummary(surface, dataModel, text, registry = DEFAULT_REGISTRY, options = {}) {
+  const maxStringBytes = resolveMaxStringBytes(options?.maxStringBytes);
+  const model = cloneDataModelObject(dataModel ?? {}, { maxStringBytes });
   /** @type {Array<{ label: string, value: string }>} */
   const rows = [];
   const state = inspectStructuredState(surface, model, registry);
   const noteOnlyFallback = typeof text === 'string' && text.trim().length > 0
     && !state.hasStructuredChanges
-    && !evaluateA2uiChecks(surface, model, registry).valid;
+    && !evaluateA2uiChecks(surface, model, registry, { maxStringBytes }).valid;
 
   traverseSurface(surface, (node) => {
-    if (!isWritableInputNode(node, registry)) return;
+    if (!isWritableInputNode(node, registry, surface.catalogId)) return;
+    const ptr = getA2uiPath(node.value);
+    if (ptr === null) return;
     const comp = /** @type {string} */ (node.component);
-    const label = resolveLabel(node, model, registry);
-    const val = getPointer(model, /** @type {{ path: string }} */ (node.value).path);
-    const initial = getPointer(surface.initialDataModel, /** @type {{ path: string }} */ (node.value).path);
+    const isCustomCatalog = isCustomCatalogNode(node, registry, surface.catalogId);
+    const catId = nodeCatalogId(node, surface.catalogId);
+    const label = resolveLabel(node, model, registry, surface.catalogId);
+    const val = getPointer(model, ptr);
+    const initial = getPointer(surface.initialDataModel, ptr);
     if (noteOnlyFallback && deepEqual(val, initial)) return;
 
-    if (comp === 'ChoicePicker') {
+    if (!isCustomCatalog && comp === 'ChoicePicker') {
       const options = /** @type {Array<{ value: string, label: unknown }>} */ (node.options);
       const selectedValues = Array.isArray(val)
         ? val.filter((v) => typeof v === 'string')
@@ -3062,7 +4004,7 @@ export function buildA2uiSummary(surface, dataModel, text, registry = DEFAULT_RE
         .map((v) => {
           const match = options.find((o) => o.value === v);
           if (!match) return null;
-          const resolved = resolveDynamic(match.label, model, registry);
+          const resolved = resolveDynamic(match.label, model, registry, 0, catId);
           return typeof resolved === 'string' && resolved.trim() ? resolved.trim() : v;
         })
         .filter((v) => v !== null);
@@ -3072,7 +4014,7 @@ export function buildA2uiSummary(surface, dataModel, text, registry = DEFAULT_RE
       return;
     }
 
-    if (comp === 'CheckBox') {
+    if (!isCustomCatalog && comp === 'CheckBox') {
       if (val === true) {
         rows.push({ label, value: 'Yes' });
       } else if (val === false && (initial === true || initial === undefined)) {
@@ -3081,7 +4023,7 @@ export function buildA2uiSummary(surface, dataModel, text, registry = DEFAULT_RE
       return;
     }
 
-    if (comp === 'TextField') {
+    if (!isCustomCatalog && comp === 'TextField') {
       if (typeof val === 'number' && Number.isFinite(val)) {
         rows.push({ label, value: String(val) });
       } else if (typeof val === 'string' && val.trim().length > 0) {
@@ -3090,7 +4032,7 @@ export function buildA2uiSummary(surface, dataModel, text, registry = DEFAULT_RE
       return;
     }
 
-    if (comp === 'Slider') {
+    if (!isCustomCatalog && comp === 'Slider') {
       if (typeof val === 'number' && Number.isFinite(val)) {
         const formatted = String(DEFAULT_FUNCTIONS.formatNumber({ value: val }));
         const suffix = typeof node.unit === 'string' && node.unit ? ` ${node.unit}` : '';
@@ -3099,7 +4041,7 @@ export function buildA2uiSummary(surface, dataModel, text, registry = DEFAULT_RE
       return;
     }
 
-    if (comp === 'DateTimeInput') {
+    if (!isCustomCatalog && comp === 'DateTimeInput') {
       if (typeof val === 'string' && val.trim().length > 0) {
         const enableDate = Boolean(node.enableDate);
         const enableTime = Boolean(node.enableTime);
@@ -3117,7 +4059,7 @@ export function buildA2uiSummary(surface, dataModel, text, registry = DEFAULT_RE
       return;
     }
 
-    const desc = Object.hasOwn(registry.components, comp) ? registry.components[comp] : undefined;
+    const desc = lookupComponentDescriptor(node, registry, surface.catalogId);
     if (desc && typeof desc.summarize === 'function') {
       const custom = desc.summarize(/** @type {Record<string, unknown>} */ (node), val, model);
       if (custom) rows.push(custom);
@@ -3156,6 +4098,8 @@ export function renderA2uiTextFallback(surface, registry = DEFAULT_REGISTRY) {
     const node = Object.hasOwn(surface.componentsById, id) ? surface.componentsById[id] : undefined;
     if (!node) return;
     const comp = /** @type {string} */ (node.component);
+    const isCustomCatalog = isCustomCatalogNode(node, registry, surface.catalogId);
+    const catId = nodeCatalogId(node, surface.catalogId);
 
     if (node.degraded === true) {
       const detail = typeof node.detail === 'string' && node.detail ? `: ${clean(node.detail)}` : '';
@@ -3163,116 +4107,118 @@ export function renderA2uiTextFallback(surface, registry = DEFAULT_REGISTRY) {
       return;
     }
 
-    if (comp === 'Text') {
-      const resolved = resolveDynamic(node.text, model, registry);
-      if (typeof resolved === 'string' && resolved.trim()) {
-        lines.push(clean(resolved));
-      }
-      return;
-    }
-
-    if (comp === 'ChoicePicker') {
-      itemNum += 1;
-      const label = clean(resolveLabel(node, model, registry));
-      const multi = isMultiChoicePicker(node);
-      const modeHint = !multi
-        ? 'choose one'
-        : typeof node.maxAllowedSelections === 'number'
-          ? `choose up to ${node.maxAllowedSelections}`
-          : 'choose any';
-      lines.push(`${itemNum}. ${label} (${modeHint})`);
-      if (node.hint !== undefined) {
-        const hint = resolveDynamic(node.hint, model, registry);
-        if (typeof hint === 'string' && hint.trim()) lines.push(`   ${clean(hint)}`);
-      }
-      const options = /** @type {Array<{ label: unknown, description?: unknown }>} */ (node.options);
-      options.forEach((opt, idx) => {
-        const optLabel = resolveDynamic(opt.label, model, registry);
-        const optDesc = opt.description !== undefined ? resolveDynamic(opt.description, model, registry) : '';
-        const descSuffix = typeof optDesc === 'string' && optDesc.trim() ? ` — ${clean(optDesc)}` : '';
-        lines.push(`   ${idx + 1}) ${clean(String(optLabel ?? ''))}${descSuffix}`);
-      });
-      lines.push('');
-      return;
-    }
-
-    if (comp === 'CheckBox') {
-      itemNum += 1;
-      const label = clean(resolveLabel(node, model, registry));
-      lines.push(`${itemNum}. ${label} [Yes/No]`);
-      lines.push('');
-      return;
-    }
-
-    if (comp === 'TextField') {
-      itemNum += 1;
-      const label = clean(resolveLabel(node, model, registry));
-      const hint = node.hint !== undefined ? resolveDynamic(node.hint, model, registry) : '';
-      const hintSuffix = typeof hint === 'string' && hint.trim() ? ` (${clean(hint)})` : '';
-      lines.push(`${itemNum}. ${label}${hintSuffix}`);
-      lines.push('');
-      return;
-    }
-
-    if (comp === 'Slider') {
-      itemNum += 1;
-      const label = clean(resolveLabel(node, model, registry));
-      const stepPart = typeof node.step === 'number' ? `, step ${node.step}` : '';
-      const unitPart = typeof node.unit === 'string' && node.unit ? ` ${clean(node.unit)}` : '';
-      lines.push(`${itemNum}. ${label} (range ${node.min}-${node.max}${unitPart}${stepPart})`);
-      lines.push('');
-      return;
-    }
-
-    if (comp === 'DateTimeInput') {
-      itemNum += 1;
-      const label = clean(resolveLabel(node, model, registry));
-      const fmt = node.enableDate && node.enableTime
-        ? 'YYYY-MM-DDTHH:MM'
-        : node.enableDate
-          ? 'YYYY-MM-DD'
-          : 'HH:MM';
-      const bounds = [];
-      if (typeof node.min === 'string') bounds.push(`min ${node.min}`);
-      if (typeof node.max === 'string') bounds.push(`max ${node.max}`);
-      const boundPart = bounds.length ? `, ${bounds.join(', ')}` : '';
-      lines.push(`${itemNum}. ${label} (${fmt}${boundPart})`);
-      lines.push('');
-      return;
-    }
-
-    if (comp === 'Tabs' && Array.isArray(node.tabItems)) {
-      for (const tab of node.tabItems) {
-        const title = resolveDynamic(tab.title, model, registry);
-        if (typeof title === 'string' && title.trim()) {
-          lines.push(`[${clean(title)}]`);
+    if (!isCustomCatalog) {
+      if (comp === 'Text') {
+        const resolved = resolveDynamic(node.text, model, registry, 0, catId);
+        if (typeof resolved === 'string' && resolved.trim()) {
+          lines.push(clean(resolved));
         }
-        walk(tab.child);
+        return;
       }
-      return;
-    }
 
-    if (comp === 'Card') {
-      if (node.title !== undefined) {
-        const title = resolveDynamic(node.title, model, registry);
-        if (typeof title === 'string' && title.trim()) lines.push(clean(title));
+      if (comp === 'ChoicePicker') {
+        itemNum += 1;
+        const label = clean(resolveLabel(node, model, registry, surface.catalogId));
+        const multi = isMultiChoicePicker(node);
+        const modeHint = !multi
+          ? 'choose one'
+          : typeof node.maxAllowedSelections === 'number'
+            ? `choose up to ${node.maxAllowedSelections}`
+            : 'choose any';
+        lines.push(`${itemNum}. ${label} (${modeHint})`);
+        if (node.hint !== undefined) {
+          const hint = resolveDynamic(node.hint, model, registry, 0, catId);
+          if (typeof hint === 'string' && hint.trim()) lines.push(`   ${clean(hint)}`);
+        }
+        const options = /** @type {Array<{ label: unknown, description?: unknown }>} */ (node.options);
+        options.forEach((opt, idx) => {
+          const optLabel = resolveDynamic(opt.label, model, registry, 0, catId);
+          const optDesc = opt.description !== undefined ? resolveDynamic(opt.description, model, registry, 0, catId) : '';
+          const descSuffix = typeof optDesc === 'string' && optDesc.trim() ? ` — ${clean(optDesc)}` : '';
+          lines.push(`   ${idx + 1}) ${clean(String(optLabel ?? ''))}${descSuffix}`);
+        });
+        lines.push('');
+        return;
       }
-      if (typeof node.child === 'string') walk(node.child);
-      return;
+
+      if (comp === 'CheckBox') {
+        itemNum += 1;
+        const label = clean(resolveLabel(node, model, registry, surface.catalogId));
+        lines.push(`${itemNum}. ${label} [Yes/No]`);
+        lines.push('');
+        return;
+      }
+
+      if (comp === 'TextField') {
+        itemNum += 1;
+        const label = clean(resolveLabel(node, model, registry, surface.catalogId));
+        const hint = node.hint !== undefined ? resolveDynamic(node.hint, model, registry, 0, catId) : '';
+        const hintSuffix = typeof hint === 'string' && hint.trim() ? ` (${clean(hint)})` : '';
+        lines.push(`${itemNum}. ${label}${hintSuffix}`);
+        lines.push('');
+        return;
+      }
+
+      if (comp === 'Slider') {
+        itemNum += 1;
+        const label = clean(resolveLabel(node, model, registry, surface.catalogId));
+        const stepPart = typeof node.step === 'number' ? `, step ${node.step}` : '';
+        const unitPart = typeof node.unit === 'string' && node.unit ? ` ${clean(node.unit)}` : '';
+        lines.push(`${itemNum}. ${label} (range ${node.min}-${node.max}${unitPart}${stepPart})`);
+        lines.push('');
+        return;
+      }
+
+      if (comp === 'DateTimeInput') {
+        itemNum += 1;
+        const label = clean(resolveLabel(node, model, registry, surface.catalogId));
+        const fmt = node.enableDate && node.enableTime
+          ? 'YYYY-MM-DDTHH:MM'
+          : node.enableDate
+            ? 'YYYY-MM-DD'
+            : 'HH:MM';
+        const bounds = [];
+        if (typeof node.min === 'string') bounds.push(`min ${node.min}`);
+        if (typeof node.max === 'string') bounds.push(`max ${node.max}`);
+        const boundPart = bounds.length ? `, ${bounds.join(', ')}` : '';
+        lines.push(`${itemNum}. ${label} (${fmt}${boundPart})`);
+        lines.push('');
+        return;
+      }
+
+      if (comp === 'Tabs' && Array.isArray(node.tabItems)) {
+        for (const tab of node.tabItems) {
+          const title = resolveDynamic(tab.title, model, registry, 0, catId);
+          if (typeof title === 'string' && title.trim()) {
+            lines.push(`[${clean(title)}]`);
+          }
+          walk(tab.child);
+        }
+        return;
+      }
+
+      if (comp === 'Card') {
+        if (node.title !== undefined) {
+          const title = resolveDynamic(node.title, model, registry, 0, catId);
+          if (typeof title === 'string' && title.trim()) lines.push(clean(title));
+        }
+        if (typeof node.child === 'string') walk(node.child);
+        return;
+      }
+
+      if (comp === 'Modal') {
+        if (typeof node.trigger === 'string') walk(node.trigger);
+        if (typeof node.content === 'string') walk(node.content);
+        return;
+      }
+
+      if (comp === 'Divider') {
+        if (lines.length && lines[lines.length - 1] !== '') lines.push('');
+        return;
+      }
     }
 
-    if (comp === 'Modal') {
-      if (typeof node.trigger === 'string') walk(node.trigger);
-      if (typeof node.content === 'string') walk(node.content);
-      return;
-    }
-
-    if (comp === 'Divider') {
-      if (lines.length && lines[lines.length - 1] !== '') lines.push('');
-      return;
-    }
-
-    const desc = Object.hasOwn(registry.components, comp) ? registry.components[comp] : undefined;
+    const desc = lookupComponentDescriptor(node, registry, surface.catalogId);
     if (desc && typeof desc.getChildren === 'function') {
       for (const cid of desc.getChildren(/** @type {Record<string, unknown>} */ (node))) {
         if (typeof cid === 'string') walk(cid);

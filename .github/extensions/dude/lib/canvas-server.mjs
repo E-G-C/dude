@@ -36,6 +36,8 @@ import {
   readWorkIndex,
   refreshNowProjection,
 } from './projection.mjs';
+import { AGUI_LIMITS, encodeAguiSseEvent } from './ag-ui.mjs';
+import { classifyAguiRunError } from './ag-ui-runs.mjs';
 import { NEEDS_YOU_LIMITS, NeedsYouError } from './needs-you.mjs';
 import {
   PackAppsRuntimeError,
@@ -701,6 +703,28 @@ function hasDotPathSegment(rawUrl) {
 }
 
 /**
+ * AG-UI 1.0 loopback HTTP/SSE run transport and read-only in-memory surface
+ * rehydration routes (118).
+ */
+const AGUI_RUNS_ROUTE = '/api/ag-ui/runs';
+const AGUI_SURFACES_ROUTE = '/api/ag-ui/surfaces';
+/**
+ * Bounded per-subscriber SSE write buffer cap: comfortably exceeds a single
+ * valid 256 KiB AG-UI snapshot frame while disconnecting stalled readers.
+ */
+const MAX_AGUI_SSE_BUFFER_BYTES = 1024 * 1024;
+const AGUI_QUERY_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:/@-]*$/;
+const AGUI_UNSAFE_QUERY_IDS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** @param {string} value */
+function isValidAguiQueryId(value) {
+  return value.length > 0
+    && Buffer.byteLength(value, 'utf8') <= AGUI_LIMITS.maxIdBytes
+    && !AGUI_UNSAFE_QUERY_IDS.has(value)
+    && AGUI_QUERY_ID_RE.test(value);
+}
+
+/**
  * Rich New Work intake loopback routes (Features 099 and 114).
  */
 const NEW_WORK_ISSUES_ROUTE = '/api/new-work/issues';
@@ -745,14 +769,15 @@ const NEW_WORK_CONTENT_REV_RE = /^(?:0|[1-9][0-9]{0,9})$/;
 /**
  * The workspace-changing actions an old Canvas stops at the update write gate:
  * every Needs You response, capture and Review write, lifecycle actions, pack
- * mini-app invocations, rich New Work staging/replacement/submission, imports,
- * saved sources and pack actions.
+ * mini-app invocations and AG-UI runs, rich New Work staging/replacement/
+ * submission, imports, saved sources and pack actions.
  */
 const GATED_ROUTES = Object.freeze([
   '/api/needs-you/respond', '/api/needs-you/capture-receipt', '/api/needs-you/capture',
   '/api/needs-you/review/open', '/api/needs-you/review/save', '/api/needs-you/review/seal',
   LIFECYCLE_ACTION_ROUTE,
   PACK_APPS_INVOKE_ROUTE,
+  AGUI_RUNS_ROUTE,
   NEW_WORK_ATTACHMENTS_ROUTE,
   NEW_WORK_ATTACHMENTS_REPLACE_ROUTE,
   NEW_WORK_ATTACHMENTS_REMOVE_ROUTE,
@@ -917,6 +942,9 @@ function inertPage(state, read) {
  * @property {(()=>void)|null} unsubscribeGitHub
  * @property {ReturnType<import('./new-work-intake.mjs').createIntakeStagingStore>|null} intakeStaging Session- or instance-scoped upload staging store.
  * @property {boolean} ownsIntakeStaging Whether this instance created `intakeStaging` and must dispose it on close.
+ * @property {ReturnType<import('./ag-ui-runs.mjs').createAguiRuns>|null} aguiRuns Session-scoped AG-UI mini-app run coordinator.
+ * @property {(()=>void)|null} unsubscribeAgui
+ * @property {Set<()=>void>} aguiStreams Open AG-UI SSE response close/detach handlers.
  */
 /**
  * One coalesced pack read. `forgotten` is the signal of the GitHub access a
@@ -1779,6 +1807,13 @@ async function handlePackAction(instance, res, body) {
       const { outcome } = await running;
       const stopped = signal.aborted;
       if (!outcome.ok) reportRefusal(instance, access.github, outcome.reason);
+      if (apply.went && (bound.operation === 'refresh' || bound.operation === 'remove' || bound.operation === 'remove-app')) {
+        try {
+          instance.aguiRuns?.reconcileInstalledApps();
+        } catch {
+          // Best-effort in-memory eviction; never mask the pack action outcome.
+        }
+      }
       if (res.destroyed) return;
       if (!apply.went && apply.refused) sendJson(res, 409, { error: apply.refused });
       else if (!apply.went && apply.changed) sendJson(res, 409, { error: 'changed' });
@@ -1900,6 +1935,249 @@ async function handleGitHubSession(instance, req, res) {
   const state = op === 'start' ? session.start() : op === 'cancel' ? session.cancel()
     : op === 'sign-out' ? session.signOut() : session.read();
   if (!res.destroyed) sendJson(res, 200, state);
+}
+
+/**
+ * `POST /api/ag-ui/runs` — same-origin, write-gated AG-UI 1.0 HTTP/SSE run
+ * endpoint. Pre-stream validation, authority, write-gate, and host-slot
+ * refusals return closed JSON HTTP errors before opening SSE headers. Once
+ * admitted, streams `RUN_STARTED` -> `ACTIVITY_SNAPSHOT`* -> `RUN_FINISHED` |
+ * `RUN_ERROR` as `data: <json>\n\n` frames and detaches client disconnects
+ * cleanly without cancelling the active in-memory run.
+ *
+ * @param {CanvasInstance} instance
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ */
+async function handleAguiRuns(instance, req, res) {
+  const rawUrl = req.url ?? '';
+  if (req.method !== 'POST' || rawUrl !== AGUI_RUNS_ROUTE) {
+    sendJson(res, 404, { error: 'Not found.' });
+    return;
+  }
+  if (req.headers.origin !== new URL(instance.url).origin) {
+    sendJson(res, 403, { error: 'Same-origin action required.' });
+    return;
+  }
+  if (req.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
+    sendJson(res, 415, { error: 'JSON action required.' });
+    return;
+  }
+  requireOpenWriteGate(instance);
+
+  let body;
+  try {
+    body = await readJsonBody(req, PACK_APP_LIMITS.maxInvokeBodyBytes);
+  } catch (error) {
+    if (res.headersSent || res.destroyed) return;
+    if (error instanceof NeedsYouError && error.status === 413) {
+      sendJson(
+        res,
+        413,
+        { error: 'payload_too_large', message: `Request body exceeds the ${PACK_APP_LIMITS.maxInvokeBodyBytes}-byte limit.` },
+        { Connection: 'close' },
+      );
+      return;
+    }
+    sendJson(res, 400, { error: 'invalid_input', message: 'Request body must be valid UTF-8 JSON.' });
+    return;
+  }
+
+  requireOpenWriteGate(instance);
+  if (res.destroyed || res.writableEnded || res.closed) return;
+
+  const aguiRuns = instance.aguiRuns;
+  const root = instance.readInput?.root;
+  if (!aguiRuns || !root || instance.signal.aborted) {
+    sendJson(res, 503, { error: 'unavailable', message: 'AG-UI runtime is unavailable.' });
+    return;
+  }
+  if (!aguiRuns.matchesRoot(root) || (instance.needsYou && !instance.needsYou.matchesRoot(root))) {
+    sendJson(res, 409, { error: 'identity_mismatch', message: 'Workspace root identity mismatch.' });
+    return;
+  }
+
+  const disconnected = new AbortController();
+  let detached = false;
+  let streamStarted = false;
+  let streamClosed = false;
+  /** @type {Awaited<ReturnType<NonNullable<CanvasInstance['aguiRuns']>['startRun']>> | null} */
+  let handle = null;
+
+  const cleanupListeners = () => {
+    res.off('close', onDisconnect);
+    res.off('error', onDisconnect);
+    instance.aguiStreams.delete(closeStream);
+  };
+
+  /** Detach only this HTTP subscriber; never cancels or aborts the active run. */
+  const onDisconnect = () => {
+    if (detached) return;
+    detached = true;
+    if (!streamStarted) disconnected.abort();
+    handle?.detach();
+    cleanupListeners();
+  };
+
+  /** Called by `stopInstance` on server shutdown (or write/backpressure failure) to close open AG-UI responses cleanly. */
+  const closeStream = () => {
+    detached = true;
+    streamClosed = true;
+    if (!streamStarted) disconnected.abort();
+    handle?.detach();
+    cleanupListeners();
+    if (res.destroyed || res.writableEnded || res.closed) return;
+    try {
+      if (!res.headersSent) {
+        sendJson(
+          res,
+          503,
+          { error: 'unavailable', message: 'AG-UI runtime is unavailable.' },
+          { Connection: 'close' },
+        );
+      } else {
+        res.end();
+      }
+    } catch {
+      res.destroy();
+    }
+  };
+
+  /** Called when the run reaches its terminal event and closes subscribers. */
+  const finishStream = () => {
+    if (streamClosed) return;
+    streamClosed = true;
+    cleanupListeners();
+    if (!res.destroyed && !res.writableEnded && !res.closed) res.end();
+  };
+
+  res.once('close', onDisconnect);
+  res.once('error', onDisconnect);
+  instance.aguiStreams.add(closeStream);
+
+  // Hold a commit slot only through pre-stream admission and bounded prompt dispatch.
+  const release = holdCommit();
+  try {
+    handle = await aguiRuns.startRun(body, {
+      signal: AbortSignal.any([instance.signal, disconnected.signal]),
+      onEvent(event) {
+        if (detached || streamClosed || res.destroyed || res.writableEnded || res.closed) return;
+        try {
+          const frame = encodeAguiSseEvent(event, { registry: aguiRuns.registry });
+          if (!streamStarted) {
+            streamStarted = true;
+            res.writeHead(200, {
+              'Cache-Control': 'no-cache, no-store',
+              Connection: 'keep-alive',
+              'Content-Type': 'text/event-stream; charset=utf-8',
+              'X-Content-Type-Options': 'nosniff',
+            });
+            if (typeof res.flushHeaders === 'function') res.flushHeaders();
+          }
+          if (!res.write(frame) && res.writableLength > MAX_AGUI_SSE_BUFFER_BYTES) {
+            closeStream();
+          }
+        } catch {
+          closeStream();
+        }
+      },
+      onClose() {
+        finishStream();
+      },
+    });
+  } catch (error) {
+    cleanupListeners();
+    if (res.headersSent) {
+      if (!res.destroyed && !res.writableEnded) {
+        try { res.end(); } catch { res.destroy(); }
+      }
+      return;
+    }
+    if (res.destroyed || res.writableEnded || res.closed || detached) return;
+    const classified = classifyAguiRunError(error);
+    sendJson(
+      res,
+      classified.status,
+      { error: classified.code, message: classified.message },
+      instance.signal.aborted ? { Connection: 'close' } : undefined,
+    );
+    return;
+  } finally {
+    release();
+  }
+
+  if (detached || streamClosed || res.destroyed || res.writableEnded || res.closed) {
+    handle.detach();
+    cleanupListeners();
+  }
+}
+
+/**
+ * `GET /api/ag-ui/surfaces` — read-only in-memory AG-UI surface rehydration
+ * endpoint. Enforces exact GET with zero request body and either no query
+ * parameters (`{ surfaces: [...] }`) or exact `?threadId=<id>&surfaceId=<id>`
+ * (`{ found: boolean, entry: ... | null }`). Reconciles installed pack
+ * mini-apps before reading so updated or removed apps evict immediately.
+ *
+ * @param {CanvasInstance} instance
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ */
+function handleAguiSurfaces(instance, req, res) {
+  const rawUrl = req.url ?? '';
+  const pathPart = rawUrl.split('?', 1)[0];
+  if (req.method !== 'GET' || pathPart !== AGUI_SURFACES_ROUTE) {
+    sendJson(res, 404, { error: 'Not found.' });
+    return;
+  }
+  if (rawUrl.includes('#') || rawUrl.length > MAX_BODY_BYTES
+    || Number(req.headers['content-length'] ?? 0) !== 0 || req.headers['transfer-encoding']) {
+    sendJson(res, 400, { error: 'invalid_input' });
+    return;
+  }
+
+  /** @type {string | null} */
+  let threadId = null;
+  /** @type {string | null} */
+  let surfaceId = null;
+  if (rawUrl.includes('?')) {
+    const query = new URL(rawUrl, instance.url).searchParams;
+    const keys = [...query.keys()];
+    if (keys.length !== 2 || !query.has('threadId') || !query.has('surfaceId') || new Set(keys).size !== 2) {
+      sendJson(res, 400, { error: 'invalid_input' });
+      return;
+    }
+    threadId = query.get('threadId') ?? '';
+    surfaceId = query.get('surfaceId') ?? '';
+    if (!isValidAguiQueryId(threadId) || !isValidAguiQueryId(surfaceId)) {
+      sendJson(res, 400, { error: 'invalid_input' });
+      return;
+    }
+  }
+
+  const aguiRuns = instance.aguiRuns;
+  const root = instance.readInput?.root;
+  if (!aguiRuns || !root || instance.signal.aborted) {
+    sendJson(res, 503, { error: 'unavailable', message: 'AG-UI runtime is unavailable.' });
+    return;
+  }
+  if (!aguiRuns.matchesRoot(root) || (instance.needsYou && !instance.needsYou.matchesRoot(root))) {
+    sendJson(res, 409, { error: 'identity_mismatch', message: 'Workspace root identity mismatch.' });
+    return;
+  }
+
+  aguiRuns.reconcileInstalledApps();
+  if (aguiRuns.read().unavailable === 'workspace_changed') {
+    sendJson(res, 409, { error: 'identity_mismatch', message: 'Workspace root identity changed.' });
+    return;
+  }
+
+  if (threadId !== null && surfaceId !== null) {
+    const entry = aguiRuns.getSurface(threadId, surfaceId);
+    sendJson(res, 200, { found: entry !== null, entry });
+    return;
+  }
+  sendJson(res, 200, { surfaces: aguiRuns.listSurfaces() });
 }
 
 /**
@@ -2249,6 +2527,16 @@ async function handleRequest(instance, req, res) {
         sendJson(res, /** @type {Record<string, number>} */ (PACK_APP_ACTION_STATUS)[result.status] ?? 503, result);
       }
     } finally { release(); }
+    return;
+  }
+
+  if (pathname === AGUI_RUNS_ROUTE) {
+    await handleAguiRuns(instance, req, res);
+    return;
+  }
+
+  if (pathname === AGUI_SURFACES_ROUTE) {
+    handleAguiSurfaces(instance, req, res);
     return;
   }
 
@@ -2632,13 +2920,17 @@ function safeLogger(log) {
  * @param {CanvasInstance['updates']} updates
  * @param {CanvasInstance['githubSession']} githubSession
  * @param {CanvasInstance['intakeStaging']} intakeStaging
+ * @param {CanvasInstance['aguiRuns']} [aguiRuns]
  * @returns {Promise<CanvasInstance>}
  */
-async function startInstance(instanceId, log, projection, readInput, signal, needsYou, updates, githubSession, intakeStaging) {
+async function startInstance(instanceId, log, projection, readInput, signal, needsYou, updates, githubSession, intakeStaging, aguiRuns = null) {
   if (needsYou && (!readInput || !needsYou.matchesRoot(readInput.root))) {
     throw new NeedsYouError('identity_mismatch');
   }
   if (updates && (!readInput || !updates.matchesRoot(readInput.root))) {
+    throw new NeedsYouError('identity_mismatch');
+  }
+  if (aguiRuns && (!readInput || !aguiRuns.matchesRoot(readInput.root))) {
     throw new NeedsYouError('identity_mismatch');
   }
   let initialProjection = projection;
@@ -2670,6 +2962,9 @@ async function startInstance(instanceId, log, projection, readInput, signal, nee
     unsubscribeGitHub: null,
     intakeStaging,
     ownsIntakeStaging: false,
+    aguiRuns,
+    unsubscribeAgui: null,
+    aguiStreams: new Set(),
   };
 
   instance.server.on('request', (req, res) => {
@@ -2700,11 +2995,16 @@ async function startInstance(instanceId, log, projection, readInput, signal, nee
       const packAppInvokeRoute = req.url?.startsWith(PACK_APPS_INVOKE_ROUTE) ?? false;
       const packAppAssetRoute = req.url?.startsWith(PACK_APP_ASSET_PREFIX) ?? false;
       const newWorkRoute = req.url?.startsWith('/api/new-work') ?? false;
+      const aguiRoute = (req.url?.startsWith(AGUI_RUNS_ROUTE) || req.url?.startsWith(AGUI_SURFACES_ROUTE)) ?? false;
       const providerRequest = sourcesRoute || actionRoute || lifecycleActionRoute || packAppInvokeRoute || newWorkRoute
         || Object.keys(PROVIDER_REQUEST_ROUTES).some((route) => req.url?.startsWith(route));
       if (res.headersSent) res.end();
       // The update write gate's refusal, asked again after a gated action was admitted.
       else if (error instanceof UpdateError) sendJson(res, error.status, { error: error.code });
+      else if (aguiRoute) {
+        const classified = classifyAguiRunError(error);
+        sendJson(res, classified.status, { error: classified.code, message: classified.message });
+      }
       else if (error instanceof PackAppsRuntimeError && (packAppAssetRoute || packAppInvokeRoute)) {
         sendJson(res, error.status, { error: error.code, message: error.message });
       }
@@ -2774,6 +3074,7 @@ async function startInstance(instanceId, log, projection, readInput, signal, nee
   instance.unsubscribeUpdates = updates?.subscribe(() => invalidate('updates')) ?? null;
   // Every panel of the session rereads the GitHub sign-in when it changes; no pack read follows.
   instance.unsubscribeGitHub = githubSession?.subscribe(() => invalidate('github-session')) ?? null;
+  instance.unsubscribeAgui = aguiRuns?.subscribe(() => invalidate('ag-ui')) ?? null;
   return instance;
 }
 
@@ -2788,15 +3089,16 @@ async function startInstance(instanceId, log, projection, readInput, signal, nee
  * @param {CanvasInstance['updates']} [updates] the extension's one update controller
  * @param {CanvasInstance['githubSession']} [githubSession] the extension's one GitHub sign-in
  * @param {CanvasInstance['intakeStaging']} [intakeStaging] the extension's shared upload staging store
+ * @param {CanvasInstance['aguiRuns']} [aguiRuns] the extension's shared AG-UI mini-app run coordinator
  * @returns {Promise<CanvasInstance>}
  */
 export function openInstance(instanceId, log, projection = null, readInput = null, needsYou = null, updates = null,
-  githubSession = null, intakeStaging = null) {
+  githubSession = null, intakeStaging = null, aguiRuns = null) {
   let entry = instances.get(instanceId);
   if (!entry) {
     const controller = new AbortController();
     const starting = startInstance(instanceId, log, projection, readInput, controller.signal, needsYou, updates,
-      githubSession, intakeStaging);
+      githubSession, intakeStaging, aguiRuns);
     const ownedEntry = {
       controller,
       pending: starting,
@@ -2808,9 +3110,12 @@ export function openInstance(instanceId, log, projection = null, readInput = nul
     entry = ownedEntry;
     instances.set(instanceId, ownedEntry);
   }
-  if (needsYou) {
+  if (needsYou || aguiRuns) {
     return entry.pending.then((instance) => {
-      if (instance.needsYou !== needsYou || !readInput || !needsYou.matchesRoot(readInput.root)) {
+      if (needsYou && (instance.needsYou !== needsYou || !readInput || !needsYou.matchesRoot(readInput.root))) {
+        throw new NeedsYouError('identity_mismatch');
+      }
+      if (aguiRuns && (instance.aguiRuns !== aguiRuns || !readInput || !aguiRuns.matchesRoot(readInput.root))) {
         throw new NeedsYouError('identity_mismatch');
       }
       return instance;
@@ -2832,8 +3137,12 @@ async function stopInstance(instance) {
   // Closing one panel ends only its subscription; the session's sign-in goes on.
   instance.unsubscribeGitHub?.();
   instance.unsubscribeGitHub = null;
+  instance.unsubscribeAgui?.();
+  instance.unsubscribeAgui = null;
   for (const client of instance.eventClients) client.end();
   instance.eventClients.clear();
+  for (const closeStream of [...instance.aguiStreams]) closeStream();
+  instance.aguiStreams.clear();
   // Also await an acquisition whose last HTTP reader already disconnected.
   await instance.packRead?.promise.catch(() => null);
   await instance.catalogRead?.promise.catch(() => null);

@@ -932,5 +932,24 @@
       "T004@115d4f04": "x"
     },
     "updated_at": "2026-12-17T03:44:40.000Z"
+  },
+  ".dude/specs/117-pack-mini-app-results/tasks.md": {
+    "glyphs": {
+      "T001@f1a7c201": "x",
+      "T002@b4d9e812": "x",
+      "T003@c8e2d943": "x",
+      "T004@d3f6a514": "x"
+    },
+    "updated_at": "2026-12-18T22:23:44.000Z"
+  },
+  ".dude/specs/118-agui-a2ui-runtime/tasks.md": {
+    "glyphs": {
+      "T001@118a01e1": "x",
+      "T002@118b02d2": "x",
+      "T003@118c03c3": "x",
+      "T004@118d04b4": "x",
+      "T005@118e05a5": "x"
+    },
+    "updated_at": "2026-12-18T14:32:37.000Z"
   }
 }

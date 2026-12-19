@@ -1580,7 +1580,7 @@ test('104 T001 readPackApps discovers read-only local available apps without fra
   assert.equal(brokenCatRes.catalogCoverage.reason, 'catalog_unavailable');
 });
 
-test('104 T001 real writing-pack Prose Polisher passes validation, CSP-safe serving, mode routing, and output helpers', async (t) => {
+test('104 T001 real writing-pack Prose Polisher passes declarative validation, refuses iframe asset serving (403), and routes modes cleanly', async (t) => {
   const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
   const realWritingPack = path.join(repoRoot, 'packs', 'writing');
   const workspace = makeRealTempDir(t, 'dude-104-real-writing-');
@@ -1603,29 +1603,45 @@ test('104 T001 real writing-pack Prose Polisher passes validation, CSP-safe serv
   const app = discovered.items[0];
   assert.equal(app.pack, 'writing');
   assert.equal(app.id, 'prose-polisher');
+  assert.equal(app.kind, 'declarative');
+  assert.equal(app.entry, null);
+  assert.equal(app.framePath, null);
+  assert.equal(app.surface, 'surface.json');
+  assert.equal(Array.isArray(app.initialSurface), true);
+  assert.equal(app.initialSurface.length, 1);
+  assert.equal(Object.isFrozen(app.initialSurface), true);
   assert.equal(app.name, 'Prose Polisher');
   assert.equal(app.category, 'Writing');
   assert.equal(app.icon, 'pen');
   assert.deepEqual(app.capabilities.fileDrop?.extensions, ['.md', '.markdown', '.txt']);
   assert.deepEqual(app.modes.map((m) => m.id), ['full', 'plain', 'tropes']);
 
-  // Verify served HTML, CSS, and JS satisfy offline sandbox CSP and omit .docx claims.
-  const html = readPackAppAsset(workspace, 'writing', 'prose-polisher', 'index.html', TEST_ORIGIN);
-  const css = readPackAppAsset(workspace, 'writing', 'prose-polisher', 'styles.css', TEST_ORIGIN);
-  const js = readPackAppAsset(workspace, 'writing', 'prose-polisher', 'app.mjs', TEST_ORIGIN);
-  assert.equal(html.csp, buildPackAppHtmlCsp(TEST_ORIGIN, 'writing', 'prose-polisher'));
-  assert.equal(css.csp, null);
-  assert.equal(js.csp, null);
-  const htmlText = html.bytes.toString('utf8');
-  const cssText = css.bytes.toString('utf8');
-  const jsText = js.bytes.toString('utf8');
-  assert.doesNotMatch(htmlText, /<script(?![^>]*\bsrc=)/i, 'zero inline scripts');
-  assert.doesNotMatch(htmlText, /https?:\/\//i, 'zero external URLs in HTML');
-  assert.doesNotMatch(htmlText, /\.docx/i, 'zero .docx claim in HTML');
-  assert.doesNotMatch(cssText, /linear-gradient|radial-gradient|conic-gradient|backdrop-filter|box-shadow|https?:\/\//i);
-  assert.match(cssText, /@media\s*\(forced-colors:\s*active\)/);
-  assert.match(cssText, /@media\s*\(max-width:\s*680px\)/);
-  assert.match(jsText, /from ['"]\/pack-app-bridge\/bridge\.mjs['"]/);
+  // Verify projected directory ships strictly app.json + surface.json (zero HTML/CSS/JS/MJS).
+  const projectedFiles = fs.readdirSync(path.join(workspace, '.github', 'apps', 'dude-pack-writing-prose-polisher')).sort();
+  assert.deepEqual(projectedFiles, ['app.json', 'surface.json']);
+  const surfaceText = fs.readFileSync(
+    path.join(workspace, '.github', 'apps', 'dude-pack-writing-prose-polisher', 'surface.json'),
+    'utf8',
+  );
+  assert.doesNotMatch(surfaceText, /\.docx/i, 'zero .docx claim in declarative surface');
+  assert.equal(
+    surfaceText.replace(/https:\/\/a2ui\.org\/specification\/v1_0\/catalogs\/basic\/catalog\.json/g, '').match(/https?:\/\//i),
+    null,
+    'zero external URLs in declarative surface beyond standard A2UI catalogId URI',
+  );
+
+  // Declarative apps must refuse readPackAppAsset with 403 forbidden_asset.
+  for (const assetPath of ['surface.json', 'index.html', 'app.json']) {
+    assert.throws(
+      () => readPackAppAsset(workspace, 'writing', 'prose-polisher', assetPath, TEST_ORIGIN),
+      (err) => err instanceof PackAppsRuntimeError && err.code === 'forbidden_asset' && err.status === 403,
+      `declarative Prose Polisher must refuse '${assetPath}' with 403 forbidden_asset`,
+    );
+  }
+
+  // Verify dude-lint passes with 0 failures while declarative Prose Polisher is installed.
+  const lintInstalled = runCliScript(LINT_SCRIPT_PATH, [workspace]);
+  assert.equal(lintInstalled.status, 0, lintInstalled.output);
 
   // Verify full, plain, and tropes route invocations.
   const draft = { name: 'release-notes-draft.md', mimeType: 'text/markdown', content: '# Notes\n\nPlain text.\n' };
@@ -1663,4 +1679,174 @@ test('104 T001 real writing-pack Prose Polisher passes validation, CSP-safe serv
   assert.equal(removed.status, 0, removed.output);
   const lint = runCliScript(LINT_SCRIPT_PATH, [workspace]);
   assert.equal(lint.status, 0, lint.output);
+});
+
+test('117 T001 readPackApps exposes declarative kind + initialSurface with null framePath, refuses asset serving with 403, and preserves iframe apps', async (t) => {
+  const root = makeTempWorkspace(t);
+  seedMinimalCoreWorkspace(root);
+
+  const declSurface = [
+    {
+      version: '1.0',
+      createSurface: {
+        surfaceId: 'notes:decl-helper',
+        catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+        components: [
+          { id: 'root', component: 'Column', children: ['drop', 'diff', 'copy', 'dl', 'notes'] },
+          { id: 'drop', component: 'FileDropZone', '@catalogId': 'dude:mini-app', value: { '@path': '/draft/files' } },
+          { id: 'diff', component: 'DiffViewer', '@catalogId': 'dude:mini-app', before: { '@path': '/a' }, after: { '@path': '/b' } },
+          { id: 'copy', component: 'CopyAction', '@catalogId': 'dude:mini-app', label: 'Copy', content: { '@path': '/b' } },
+          { id: 'dl', component: 'DownloadAction', '@catalogId': 'dude:mini-app', label: 'Save', content: { '@path': '/b' }, filename: 'out.md' },
+          { id: 'notes', component: 'MarkdownPreview', '@catalogId': 'dude:mini-app', content: { '@path': '/n' } },
+        ],
+        dataModel: { draft: { files: [] }, a: '', b: '', n: '' },
+      },
+    },
+  ];
+
+  // Install one declarative app (`notes/decl-helper`) and one iframe app (`writing/prose-polisher`).
+  const declManifest = validManifest({
+    kind: 'declarative',
+    id: 'decl-helper',
+    pack: 'notes',
+    name: 'Declarative Helper',
+    surface: 'surface.json',
+    routes: [{ kind: 'skill', name: 'dude-pack-notes-format' }],
+  });
+  delete declManifest.entry;
+
+  const declAppRel = '.github/apps/dude-pack-notes-decl-helper';
+  const declAppAbs = path.join(root, ...declAppRel.split('/'));
+  fs.mkdirSync(declAppAbs, { recursive: true });
+  fs.writeFileSync(path.join(declAppAbs, 'app.json'), JSON.stringify(declManifest, null, 2), 'utf8');
+  fs.writeFileSync(path.join(declAppAbs, 'surface.json'), JSON.stringify(declSurface, null, 2), 'utf8');
+  writeSkillRoute(root, 'dude-pack-notes-format');
+
+  const iframeApp = writeAppDir(root, 'writing', 'prose-polisher');
+  writeSkillRoute(root, 'dude-pack-writing-style');
+  writeSkillRoute(root, 'dude-pack-writing-avoid-ai-tropes');
+
+  // Also seed an uninstalled declarative app in local `packs/` catalog for available discovery.
+  const availPackDir = path.join(root, 'packs', 'preview');
+  const availAppDir = path.join(availPackDir, 'apps', 'dude-pack-preview-viewer');
+  fs.mkdirSync(availAppDir, { recursive: true });
+  fs.mkdirSync(path.join(availPackDir, 'skills', 'dude-pack-preview-run'), { recursive: true });
+  fs.writeFileSync(
+    path.join(availPackDir, 'skills', 'dude-pack-preview-run', 'SKILL.md'),
+    '---\nname: dude-pack-preview-run\ndescription: "Run preview."\n---\n# preview\n',
+  );
+  fs.writeFileSync(
+    path.join(availPackDir, 'pack.md'),
+    '---\nname: preview\ndescription: "Preview pack."\nprovides:\n  apps:\n    - dude-pack-preview-viewer\n---\n# preview\n',
+  );
+  const availManifest = validManifest({
+    kind: 'declarative',
+    id: 'viewer',
+    pack: 'preview',
+    name: 'Preview Viewer',
+    surface: 'surface.json',
+    routes: [{ kind: 'skill', name: 'dude-pack-preview-run' }],
+  });
+  delete availManifest.entry;
+  fs.writeFileSync(path.join(availAppDir, 'app.json'), JSON.stringify(availManifest, null, 2), 'utf8');
+  fs.writeFileSync(
+    path.join(availAppDir, 'surface.json'),
+    JSON.stringify([{
+      version: '1.0',
+      createSurface: {
+        surfaceId: 'preview:viewer',
+        components: [{ id: 'root', component: 'Text', text: 'Preview' }],
+      },
+    }]),
+    'utf8',
+  );
+
+  writeProfile(root, {
+    installed: {
+      notes: {
+        files: [declAppRel, '.github/skills/dude-pack-notes-format'],
+        source: { type: 'local', location: 'packs' },
+      },
+      writing: {
+        files: [
+          iframeApp.relPath,
+          '.github/skills/dude-pack-writing-avoid-ai-tropes',
+          '.github/skills/dude-pack-writing-style',
+        ],
+        source: { type: 'local', location: 'packs' },
+      },
+    },
+  });
+
+  const discovered = readPackApps(root);
+  assert.equal(discovered.coverage.state, 'current');
+  assert.equal(discovered.items.length, 2);
+
+  const declItem = discovered.items.find((i) => i.key === 'notes/decl-helper');
+  assert.ok(declItem);
+  assert.equal(declItem.kind, 'declarative');
+  assert.equal(declItem.entry, null);
+  assert.equal(declItem.framePath, null);
+  assert.equal(declItem.surface, 'surface.json');
+  assert.deepEqual(declItem.initialSurface, declSurface);
+  assert.equal(Object.isFrozen(declItem.initialSurface), true);
+
+  const iframeItem = discovered.items.find((i) => i.key === 'writing/prose-polisher');
+  assert.ok(iframeItem);
+  assert.equal(iframeItem.kind, 'iframe');
+  assert.equal(iframeItem.entry, 'index.html');
+  assert.equal(iframeItem.framePath, '/pack-app/writing/prose-polisher/index.html');
+
+  // Available uninstalled declarative app exposes kind: 'declarative' without framePath or initialSurface.
+  assert.equal(discovered.available.length, 1);
+  assert.equal(discovered.available[0].key, 'preview/viewer');
+  assert.equal(discovered.available[0].kind, 'declarative');
+  assert.equal('framePath' in discovered.available[0], false);
+  assert.equal('initialSurface' in discovered.available[0], false);
+
+  // readPackAppAsset MUST refuse declarative apps with 403 forbidden_asset (for surface.json, index.html, and app.json).
+  for (const assetPath of ['surface.json', 'index.html', 'app.json']) {
+    assert.throws(
+      () => readPackAppAsset(root, 'notes', 'decl-helper', assetPath, TEST_ORIGIN),
+      (err) => err instanceof PackAppsRuntimeError && err.code === 'forbidden_asset' && err.status === 403,
+      `expected 403 forbidden_asset for declarative asset '${assetPath}'`,
+    );
+  }
+  // Iframe asset serving still succeeds cleanly.
+  const iframeHtml = readPackAppAsset(root, 'writing', 'prose-polisher', 'index.html', TEST_ORIGIN);
+  assert.equal(iframeHtml.mime, 'text/html; charset=utf-8');
+  assert.ok(iframeHtml.csp);
+
+  // verifyPackAppInvocation succeeds on installed declarative app.
+  const verified = verifyPackAppInvocation(root, {
+    pack: 'notes',
+    appId: 'decl-helper',
+    appRevision: declItem.revision,
+    input: 'Tighten intro.',
+    files: [{ name: 'note.md', mimeType: 'text/markdown', content: '\uFEFF# Hello\n' }],
+  });
+  assert.equal(verified.pack, 'notes');
+  assert.equal(verified.appId, 'decl-helper');
+  assert.equal(verified.files[0].content, '\uFEFF# Hello\n');
+
+  // Live HTTP Canvas server returns declarative metadata via /api/pack-apps and 403 on /pack-app/notes/decl-helper/surface.json.
+  const needsYou = createNeedsYou({ root });
+  const instance = await openInstance(`t001-decl-${randomUUID()}`, async () => {}, null, { root }, needsYou);
+  t.after(async () => {
+    await closeInstance(instance.instanceId);
+    needsYou.dispose();
+  });
+  const origin = new URL(instance.url).origin;
+  const apiRes = await fetch(`${origin}/api/pack-apps`);
+  assert.equal(apiRes.status, 200);
+  const apiBody = await apiRes.json();
+  const httpDecl = apiBody.items.find((/** @type {any} */ i) => i.key === 'notes/decl-helper');
+  assert.equal(httpDecl.kind, 'declarative');
+  assert.equal(httpDecl.framePath, null);
+  assert.deepEqual(httpDecl.initialSurface, declSurface);
+
+  const assetRes = await fetch(`${origin}/pack-app/notes/decl-helper/surface.json`);
+  assert.equal(assetRes.status, 403);
+  const assetBody = await assetRes.json();
+  assert.equal(assetBody.error, 'forbidden_asset');
 });
