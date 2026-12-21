@@ -39,10 +39,11 @@ const EXPECTED_REVIEW_STATIC = Object.freeze([
 const PACKAGE_SECTION_START = '----- BEGIN BUNDLED PACKAGE LICENSE -----';
 const PACKAGE_SECTION_END = '----- END BUNDLED PACKAGE LICENSE -----';
 const SCOPED_DEPENDENCY_SKIP = 'requires installed scoped dependencies; run `npm ci --prefix scripts/dude-canvas-ui` (intentionally outside recursive tests)';
-// 390 KiB: recalibrated from 371 KiB (+19 KiB) for 117-pack-mini-app-results declarative mini-app
-// host (`DeclarativeAppHost`), core-owned `dude:mini-app` catalog, and AG-UI SSE client
-// (+19,884 B combined gzip -9 -n: 377,945 B -> 397,829 B, keeping 1,531 B >= 1,024 B BSD/GNU gzip margin).
-const APP_GZIP_BUDGET_BYTES = 399_360;
+// 402 KiB: recalibrated from 390 KiB (+12 KiB) for 119-canvas-brainstorm-questions
+// (`BrainstormQuestions` component, inline answering/editing, pending batch bar, optional choices,
+// advisory recommendations, Assumptions CRUD, and flat hairline `.dude-rqa*` styles;
+// +11,129 B combined gzip -9 -n: 397,856 B -> 408,985 B, keeping 2,663 B >= 2,048 B BSD/GNU gzip margin).
+const APP_GZIP_BUDGET_BYTES = 411_648;
 const LEGACY_FRAMEWORK_PATTERN = /@fluentui|@griffel|\btabster\b|\bkeyborg\b/i;
 
 /** @param {string} relative */
@@ -745,10 +746,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 139_675, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 154_254, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    '97bb4bb9acad73fbcda00b61d26c24b53a29de2eabe42561d6241dda925fa169',
+    '90bccdb32c221feeeaf912ecfe85e6db24ab95561500e3f1cda30df072ef9992',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);
@@ -768,10 +769,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_244_741, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_288_805, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    '6f6aeb53c73397725d9385598517ea069614e8bfbbd4c87486f33f9b14a28601',
+    'd048169538781f13eef2b109f2e6dd663750b3fe891651911592d2333ae16c5a',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');
@@ -1034,6 +1035,7 @@ function t011Sources() {
     theme: read('src/extensions/dude/frontend/theme.js'),
     workbench: read('src/extensions/dude/frontend/workbench.jsx'),
     featureView: read('src/extensions/dude/frontend/feature-view.jsx'),
+    brainstormQuestions: read('src/extensions/dude/frontend/brainstorm-questions.jsx'),
     teamCatalog: read('src/extensions/dude/frontend/team-catalog.jsx'),
     diagrams: read('src/extensions/dude/frontend/diagrams.jsx'),
     cssBundle: fs.readFileSync(path.join(ASSET_ROOT, 'app.css'), 'utf8'),
@@ -1272,7 +1274,7 @@ function assertT011StableNavigation() {
 }
 
 function assertT011CurrentWorkAuthority() {
-  const { app, featureView } = t011Sources();
+  const { app, featureView, brainstormQuestions } = t011Sources();
   const orientation = app.slice(app.indexOf('function currentOrientation'), app.indexOf('function inboxStats'));
   assert.match(orientation, /sameContext\(projection\?\.selected, context\)/);
   assert.match(orientation, /candidate\.contentIdentity === source\.contentIdentity/);
@@ -1282,7 +1284,10 @@ function assertT011CurrentWorkAuthority() {
   assert.match(featureView, /In progress is recorded state, not proof that an agent is working now\./);
   assert.match(featureView, /Completed claims no verification or release\./);
   assert.match(featureView, /Closed without a definition package; it was not necessarily implemented\./);
-  assert.match(featureView, /These are not Inbox requests; answer with Keep brainstorming\./);
+  assert.match(featureView, /<BrainstormQuestions\b/);
+  assert.match(brainstormQuestions, /Recorded questions and assumptions/);
+  assert.match(brainstormQuestions, /Recorded in this ledger, not Inbox requests\./);
+  assert.doesNotMatch(brainstormQuestions, /dangerouslySetInnerHTML/);
   assert.match(app, /Its exact identity, <code>\{selection\.ideaPath\}<\/code>, is retained\. No other record has been selected\./);
 }
 

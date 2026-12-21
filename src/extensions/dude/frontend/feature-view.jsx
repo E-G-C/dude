@@ -9,6 +9,7 @@ import { Textarea } from './components/ui/textarea.jsx';
 import { currentRequests, Notice, previewEligibility } from './needs-you.jsx';
 import { lifecycleBlocker } from './use-canvas-data.js';
 import { Markdown } from './markdown.jsx';
+import { BrainstormQuestions, EMPTY_BQ } from './brainstorm-questions.jsx';
 import {
   BoardColumn, Glyph, Ico, LANE, LifecycleTimeline, phaseGroups, Pill, plural, PrerequisiteGraph, ProcessLoopDiagram, Segmented, SegmentedProgressBar,
   shortKey, StagePill, TASK_WORD, taskCounts, TaskFlowDiagram, When, Words,
@@ -62,7 +63,34 @@ function fingerprint(data, row, p) {
   if (!isHealthyRead(data, row, p)) return null;
   const rowSources = row.sources ?? indexItemFor(data, row)?.sources ?? [];
   return JSON.stringify([row.stage ?? null, row.lane ?? null, countTuple(row.counts), p.stage ?? null, p.authority ?? null,
-    p.design?.status ?? null, countTuple(p.tasks), sourceIdentities(p.sources), sourceIdentities(rowSources)]);
+    p.design?.status ?? null, countTuple(p.tasks), p.brainstorm ?? null, sourceIdentities(p.sources), sourceIdentities(rowSources)]);
+}
+
+function statusQuestionSummary(stage, p) {
+  const q = p?.brainstorm?.questions;
+  if (!q) return '';
+  if (stage === 'Captured') {
+    if (q.state === 'fallback') return 'Question count unavailable (unrecognized Open Questions format).';
+    if (q.state === 'parsed' && q.counts) {
+      if (q.counts.total === 0) return 'No open questions recorded.';
+      if (q.counts.unanswered === 0) return `All ${plural(q.counts.total, 'recorded question')} answered · 0 open.`;
+      return `${q.counts.answered} of ${plural(q.counts.total, 'recorded question')} answered · ${q.counts.unanswered} open.`;
+    }
+  } else if (stage === 'Defined' && q.state === 'parsed' && q.counts?.total > 0) {
+    return `${q.counts.answered} of ${plural(q.counts.total, 'recorded question')} answered${q.counts.unanswered > 0 ? ` · ${q.counts.unanswered} open` : ''}.`;
+  }
+  return '';
+}
+
+function capturedStepSub(p) {
+  const q = p?.brainstorm?.questions;
+  if (q?.state === 'fallback') return 'Brainstorming · count unavailable';
+  if (q?.state === 'parsed' && q.counts) {
+    return q.counts.unanswered > 0
+      ? `Brainstorming · ${q.counts.unanswered} of ${plural(q.counts.total, 'question')} open`
+      : 'Waiting to be defined';
+  }
+  return p?.unansweredQuestions > 0 ? `${plural(p.unansweredQuestions, 'question')} open` : 'Waiting to be defined';
 }
 
 function StatusCard({ data, row, p, design, requests, preview, view, onView, onInbox, onRequest, onReview }) {
@@ -101,7 +129,8 @@ function StatusCard({ data, row, p, design, requests, preview, view, onView, onI
     design?.status ? `Design status is ${design.status}; execution waits for design approval, the only required gate.`
       : 'Execution waits for design approval, the only required gate.']
     : STATUS[stage] || ['up', 'Stage unavailable', 'Unknown', p?.progress?.stage.reason || row.reason || ''];
-  const context = `${c?.total ? `${c.done} of ${plural(c.total, 'task')} done. ` : ''}${stage === 'Blocked' ? p?.blockers?.[0]?.reason || '' : note}`;
+  const questionContext = statusQuestionSummary(stage, p);
+  const context = `${c?.total ? `${c.done} of ${plural(c.total, 'task')} done. ` : ''}${questionContext ? `${questionContext} ` : ''}${stage === 'Blocked' ? p?.blockers?.[0]?.reason || '' : note}`.trim();
   const currentFp = fingerprint(data, row, p);
   const applied = Boolean(act?.phase === 'sent' && act.before !== null && act.before !== undefined && currentFp !== null && currentFp !== act.before);
   const previewAction = view.compose || view.confirm || act?.action || list[0];
@@ -395,7 +424,7 @@ function lifecycleSteps(row, p, design, preview, has) {
     : gate ? ['paused', 'Paused · design gate'] : stage === 'Blocked' ? ['blk', `${plural(c?.blocked ?? 0, 'task')} blocked`]
       : stage === 'In progress' ? ['cur', current ? `${shortKey(current.taskKey)} in progress` : 'In progress'] : ['up', 'Ready to start'];
   return [
-    step('cap', 'Captured', captured ? 'cur' : 'done', captured ? (p?.unansweredQuestions ? `${plural(p.unansweredQuestions, 'question')} open` : 'Waiting to be defined') : '', 'overview'),
+    step('cap', 'Captured', captured ? 'cur' : 'done', captured ? capturedStepSub(p) : '', 'overview'),
     step('def', 'Defined', stage && !captured ? 'done' : 'up', captured ? 'Not started' : stage ? '' : 'Stage unavailable', 'spec'),
     ...(design || gate || preview ? [step('design', 'Design approval', design?.status === 'approved' ? 'done' : gate ? 'gate' : 'up',
       design ? designWord(design.status) : gate ? 'Approval required' : 'Review requested', 'design')] : []),
@@ -407,6 +436,16 @@ function lifecycleSteps(row, p, design, preview, has) {
 /** The selected work item: header, Lifecycle Timeline, and five views. */
 export function FeatureView({ data, row, links, p, view, onView, onOpen, onInbox, onRequest, onReview, onHistory, onHistoryReady }) {
   const id = useId();
+  const itemKey = `${row.ideaPath}\0${row.specPath ?? ''}`;
+  const bqByItemRef = useRef(new Map());
+  bqByItemRef.current.set(itemKey, view.bq ? { ...EMPTY_BQ, ...view.bq } : EMPTY_BQ);
+  const patchBqFor = (targetItemKey, targetOnView, updater) => {
+    const prev = bqByItemRef.current.get(targetItemKey) ?? EMPTY_BQ;
+    const next = typeof updater === 'function' ? updater(prev) : { ...prev, ...updater };
+    if (next === prev) return;
+    bqByItemRef.current.set(targetItemKey, next);
+    targetOnView({ bq: next });
+  };
   const stage = p?.stage ?? row.stage, c = p?.tasks || row.counts;
   const design = p?.design && p.design.status !== 'unavailable' ? p.design : null;
   const preview = previewEligibility(row.context, data), requests = currentRequests(row.context, data);
@@ -435,12 +474,14 @@ export function FeatureView({ data, row, links, p, view, onView, onOpen, onInbox
       {tab === 'overview' ? <>
         <StatusCard data={data} row={row} p={p} design={design} requests={requests} preview={preview} view={view} onView={onView}
           onInbox={onInbox} onRequest={() => onRequest(row.context)} onReview={onReview} />
+        <BrainstormQuestions key={itemKey} data={data} row={row} p={p} view={view} onView={onView}
+          itemKey={itemKey} onPatchBq={patchBqFor} onInbox={onInbox}
+          readFingerprint={fingerprint(data, row, p)}
+          onKeepBrainstorming={() => onView({ compose: 'brainstorm', confirm: null, note: view.compose === 'brainstorm' ? view.note : '' })} />
         {p && <ProgressReport progress={p.progress} data={data} />}
         <section className="dude-section"><h2>Captured intent</h2>
           <IntentBlocks text={row.context.intent?.text || 'The captured intent could not be read.'} />
           {row.context.intent?.truncated && <span className="dude-quiet">Excerpt only. The work record holds the full text.</span>}</section>
-        <section className="dude-section"><h2>Recorded questions</h2><p>{p?.unansweredQuestions == null ? 'Not exposed by this read.'
-          : `${plural(p.unansweredQuestions, 'recorded question')} unanswered. These are not Inbox requests; answer with Keep brainstorming.`}</p></section>
         <section className="dude-section"><h2>Declared prerequisites</h2>{links.prereqs(row).length || links.dependents(row).length
           ? <PrerequisiteGraph focus={row} links={links} onOpen={other => onOpen(other.context)} label={`Prerequisite graph for ${row.number} ${row.title}`} />
           : <p className="dude-quiet">No <code>depends-on:</code> prerequisites are declared for this work item.</p>}</section>

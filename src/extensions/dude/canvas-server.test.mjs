@@ -17744,3 +17744,217 @@ test('114 T001 HTTP GET /api/new-work/attachments/content and POST /api/new-work
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+/*
+ * 119 T001: Brainstorm ledger projection (GET /api/now, GET /api/work-index)
+ * and structured brainstorm handoffs (POST /api/actions/lifecycle).
+ */
+test('119 T001 HTTP routes return brainstorm ledger + index question counts/state and validate brainstorm update/recommend handoffs', async () => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'dude-canvas-119-t001-'));
+  const writeFile = (/** @type {string} */ rel, /** @type {string} */ content) => {
+    const abs = path.join(root, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content);
+  };
+  const draftPath = '.dude/ideas/119-brainstorm-ui.md';
+  const fallbackPath = '.dude/ideas/120-fallback-notes.md';
+  writeFile(draftPath, [
+    '---',
+    'title: Brainstorm UI',
+    'slug: brainstorm-ui',
+    'status: draft',
+    'spec_path:',
+    '---',
+    '',
+    '## Idea',
+    '',
+    'Answer brainstorming questions in Canvas.',
+    '',
+    '## Open Questions',
+    '',
+    '1. Should v1 support inline answers? Multi-sentence detail follows.',
+    '   Options:',
+    '   - **Inline**: Directly beneath each question.',
+    '   - **Modal**: Separate popup.',
+    '   Recommendation: Inline',
+    '   Rationale: Keeps question visible while answering.',
+    '   Answer:',
+    '2. Keep Inbox separate?',
+    '   Answer: Yes, strictly separate.',
+    '',
+    '## Assumptions',
+    '',
+    '- No direct file writes from Canvas in v1.',
+    '',
+  ].join('\n'));
+  writeFile(fallbackPath, [
+    '---',
+    'title: Fallback notes',
+    'slug: fallback-notes',
+    'status: draft',
+    'spec_path:',
+    '---',
+    '',
+    '## Idea',
+    '',
+    'Fallback notes.',
+    '',
+    '## Open Questions',
+    '',
+    'Unnumbered custom notes without numbered questions.',
+    '',
+    '## Assumptions',
+    '',
+    'No user-supplied assumptions recorded.',
+    '',
+  ].join('\n'));
+
+  /** @type {Array<{ prompt: string, mode: string }>} */
+  const sends = [];
+  let seq = 0;
+  const provider = createNeedsYou({ root });
+  provider.bindSession(/** @type {any} */ ({
+    sessionId: 'session-119-t001',
+    rpc: { queue: { pendingItems: async () => ({ items: [], steeringMessages: [], inFlightSteeringCount: 0 }) } },
+    send: async (/** @type {{ prompt: string, mode: string }} */ input) => {
+      sends.push(input);
+      const messageId = `http-119-msg-${++seq}`;
+      provider.onEvent(/** @type {any} */ ({
+        id: `http-119-user-${seq}`,
+        type: 'user.message',
+        data: { content: input.prompt, messageId, delivery: 'idle' },
+      }));
+      return messageId;
+    },
+  }));
+  const idle = () => provider.onEvent(/** @type {any} */ ({
+    id: `http-119-idle-${++seq}`,
+    type: 'session.idle',
+    data: { aborted: false },
+  }));
+
+  const instanceId = `119-t001-${randomUUID()}`;
+  const bd = installBdFixture([{ output: [] }, { output: [] }, { output: [] }, { output: [] }]);
+  const beforeDraft = fs.readFileSync(path.join(root, ...draftPath.split('/')), 'utf8');
+  await bd.run(async () => {
+    const initialProjection = await readNowProjection({ root, target: draftPath });
+    const instance = await openInstance(instanceId, () => {}, initialProjection, { root, target: draftPath }, provider);
+    const origin = new URL(instance.url).origin;
+    const postLifecycle = (/** @type {unknown} */ body) => call(instance.url, {
+      path: '/api/actions/lifecycle',
+      method: 'POST',
+      headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+    try {
+      // 1. GET /api/projection exposes brainstorm alongside unansweredQuestions
+      const nowRes = await call(instance.url, { path: '/api/projection' });
+      assert.equal(nowRes.status, 200);
+      const nowBody = await nowRes.json();
+      assert.equal(nowBody.projection.unansweredQuestions, 1);
+      assert.equal(nowBody.projection.brainstorm.source.path, draftPath);
+      assert.deepEqual(nowBody.projection.brainstorm.questions.counts, { total: 2, answered: 1, unanswered: 1 });
+      assert.equal(nowBody.projection.brainstorm.questions.items[0].options.length, 2);
+      assert.deepEqual(nowBody.projection.brainstorm.questions.items[0].recommendation, {
+        text: 'Inline',
+        rationale: 'Keeps question visible while answering.',
+      });
+      assert.deepEqual(nowBody.projection.brainstorm.assumptions.items, [
+        { index: 1, text: 'No direct file writes from Canvas in v1.' },
+      ]);
+
+      // 2. GET /api/work-index exposes questionCounts and questionState for parsed and fallback items
+      const indexRes = await call(instance.url, { path: '/api/work-index' });
+      assert.equal(indexRes.status, 200);
+      const indexBody = await indexRes.json();
+      const byPath = new Map(indexBody.items.map((/** @type {any} */ item) => [item.ideaPath, item]));
+      assert.deepEqual(byPath.get(draftPath)?.questionCounts, { total: 2, answered: 1, unanswered: 1 });
+      assert.equal(byPath.get(draftPath)?.questionState, 'parsed');
+      assert.equal(byPath.get(fallbackPath)?.questionCounts, null);
+      assert.equal(byPath.get(fallbackPath)?.questionState, 'fallback');
+
+      // 3. POST /api/actions/lifecycle brainstorm mode: 'update' (202)
+      idle();
+      const updateRes = await postLifecycle({
+        action: 'brainstorm',
+        target: { kind: 'idea', ideaPath: draftPath },
+        brainstorm: {
+          mode: 'update',
+          answers: [{ number: 1, prompt: 'Should v1 support inline answers?', text: 'Inline.', action: 'answer' }],
+          assumptions: [{ action: 'add', text: 'Keep drafts tab-local.' }],
+        },
+      });
+      assert.equal(updateRes.status, 202);
+      const updateBody = await updateRes.json();
+      assert.equal(updateBody.status, 'sent');
+      assert.equal(updateBody.applied, false);
+      assert.equal(updateBody.promptSummary, `Record 1 answer and 1 assumption on ${draftPath}`);
+      const updateSent = /** @type {string} */ (sends.at(-1)?.prompt).split('\n');
+      assert.match(updateSent.slice(0, -1).join('\n'), /Delegate a normal brainstorm refresh/);
+      assert.equal(JSON.parse(/** @type {string} */ (updateSent.at(-1))).brainstorm.mode, 'update');
+
+      // 4. POST /api/actions/lifecycle brainstorm mode: 'recommend' (question + all_open, 202)
+      idle();
+      const recQRes = await postLifecycle({
+        action: 'brainstorm',
+        target: { kind: 'idea', ideaPath: draftPath },
+        brainstorm: {
+          mode: 'recommend',
+          scope: 'question',
+          number: 1,
+          prompt: 'Should v1 support inline answers?',
+          guidance: 'Favor simplest local UX.',
+        },
+      });
+      assert.equal(recQRes.status, 202);
+      const recQSent = /** @type {string} */ (sends.at(-1)?.prompt).split('\n');
+      assert.match(recQSent.slice(0, -1).join('\n'), /leave Answer: blank/);
+      assert.deepEqual(JSON.parse(/** @type {string} */ (recQSent.at(-1))).brainstorm, {
+        mode: 'recommend',
+        scope: 'question',
+        number: 1,
+        prompt: 'Should v1 support inline answers?',
+        guidance: 'Favor simplest local UX.',
+      });
+
+      idle();
+      const recAllRes = await postLifecycle({
+        action: 'brainstorm',
+        target: { kind: 'idea', ideaPath: draftPath },
+        brainstorm: { mode: 'recommend', scope: 'all_open' },
+      });
+      assert.equal(recAllRes.status, 202);
+
+      // 5. 400 validation refusals send nothing and mutate no files
+      idle();
+      const sendsBeforeBad = sends.length;
+      for (const badBody of [
+        { action: 'define', target: { kind: 'idea', ideaPath: draftPath }, brainstorm: { mode: 'recommend', scope: 'all_open' } },
+        { action: 'brainstorm', target: { kind: 'idea', ideaPath: draftPath }, brainstorm: { mode: 'update', answers: [] } },
+        { action: 'brainstorm', target: { kind: 'idea', ideaPath: draftPath }, brainstorm: { mode: 'recommend', scope: 'all_open', number: 1 } },
+        {
+          action: 'brainstorm',
+          target: { kind: 'idea', ideaPath: draftPath },
+          brainstorm: {
+            mode: 'update',
+            answers: [
+              { number: 1, prompt: 'Q1?', text: 'A', action: 'answer' },
+              { number: 1, prompt: 'Q1?', text: 'B', action: 'edit' },
+            ],
+          },
+        },
+      ]) {
+        const res = await postLifecycle(badBody);
+        assert.equal(res.status, 400);
+        assert.equal((await res.json()).error, 'invalid_input');
+      }
+      assert.equal(sends.length, sendsBeforeBad);
+      assert.equal(fs.readFileSync(path.join(root, ...draftPath.split('/')), 'utf8'), beforeDraft);
+    } finally {
+      provider.dispose();
+      await closeInstance(instanceId);
+    }
+  });
+  fs.rmSync(root, { recursive: true, force: true });
+});
