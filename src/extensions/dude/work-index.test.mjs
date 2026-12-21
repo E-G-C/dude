@@ -1466,8 +1466,8 @@ test('T011 work index publishes the exact flat DTO with complete 50-draft and 41
     const counted = first.items.find(({ ideaPath }) => ideaPath === features[0].ideaPath);
     assert.deepEqual(Object.keys(counted).sort(), [
       'availability', 'basis', 'classificationWords', 'dependsOn', 'epic',
-      'group', 'ideaPath', 'lane', 'sources', 'specPath', 'stage',
-      'taskCounts', 'workDomain', 'workIntent',
+      'group', 'ideaPath', 'lane', 'questionCounts', 'questionState',
+      'sources', 'specPath', 'stage', 'taskCounts', 'workDomain', 'workIntent',
     ]);
     assert.equal(counted.stage, 'Blocked');
     assert.equal(counted.workIntent, null);
@@ -1475,6 +1475,8 @@ test('T011 work index publishes the exact flat DTO with complete 50-draft and 41
     assert.deepEqual(counted.classificationWords, []);
     assert.deepEqual(counted.dependsOn, []);
     assert.equal(counted.epic, null);
+    assert.equal(counted.questionCounts, null);
+    assert.equal(counted.questionState, 'unavailable');
     assert.deepEqual(Object.keys(counted.availability).sort(), ['reason', 'state']);
     assert.deepEqual(Object.keys(counted.taskCounts).sort(), [
       'blocked', 'done', 'inProgress', 'open', 'total',
