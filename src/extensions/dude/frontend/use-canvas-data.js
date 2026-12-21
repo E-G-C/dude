@@ -874,7 +874,7 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
   };
   const postJson = b => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
 
-  const lifecycleAction = async ({ action, target, confirmed, note } = {}) => {
+  const lifecycleAction = async ({ action, target, confirmed, note, brainstorm } = {}) => {
     const out = (status, httpStatus, body = null, code = null, reason = null) => ({ status, httpStatus,
       receiptId: str(body?.receiptId), action: body?.action ?? action ?? null, target: body?.target ?? target ?? null,
       promptSummary: str(body?.promptSummary), applied: false,
@@ -885,7 +885,10 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     locks.current.add('lifecycle');
     work.current.epoch += 1;
     try {
-      const r = await nwFetch('/api/actions/lifecycle', postJson({ action, target, confirmed, note }));
+      const payload = brainstorm === undefined
+        ? { action, target, confirmed, note }
+        : { action, target, confirmed, note, brainstorm };
+      const r = await nwFetch('/api/actions/lifecycle', postJson(payload));
       return classifyPost(r.status, r.body, (st, hs, b, err, msg) => out(st, hs, b, err === 'uncertain' || err === 'connection_lost' ? null : err, msg));
     } finally { locks.current.delete('lifecycle'); queue(true); }
   };

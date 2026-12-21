@@ -6,7 +6,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Spinner } from './components/ui/spinner.jsx';
 import { currentRequests, Notice } from './needs-you.jsx';
 import {
-  BoardColumn, LANE, plural, PrerequisiteGraph, Segmented, SegmentedProgressBar, StagePill, Words, workstreams,
+  BoardColumn, Ico, LANE, plural, PrerequisiteGraph, Segmented, SegmentedProgressBar, StagePill, Words, workstreams,
 } from './diagrams.jsx';
 
 /*
@@ -34,6 +34,8 @@ export function rowsFor(data) {
     return { context, ideaPath: context.ideaPath, specPath: context.specPath, slug: context.slug,
       number: context.ideaPath.match(/^\.dude\/ideas\/(\d{3})-/)?.[1] || '', title: context.title || 'Title unavailable',
       stage, open: stage ? !DONE.has(stage) : null, counts: item?.availability.state === 'current' ? item.taskCounts : null,
+      questionCounts: item?.availability.state === 'current' ? (item.questionCounts ?? null) : null,
+      questionState: item?.availability.state === 'current' ? (item.questionState ?? 'unavailable') : 'unavailable',
       lane: item?.lane ?? null, words: item?.classificationWords || [], intent: item?.workIntent, domain: item?.workDomain,
       dependsOn: item?.dependsOn || [], epic: item?.epic || null, reason: candidate?.availability.reason };
   }).sort((a, b) => (a.number ? Number(a.number) : Infinity) - (b.number ? Number(b.number) : Infinity)
@@ -101,7 +103,15 @@ export function Workbench({ data, rows, links, selection, wb, onWb, scroll, posi
     'aria-current': selection?.ideaPath === row.ideaPath && selection.specPath === row.specPath ? 'true' : undefined });
   const meta = row => {
     const before = links.prereqs(row).filter(other => !DONE.has(other.stage)).map(other => other.number);
+    const qc = row.stage === 'Captured' ? (row.questionState === 'fallback'
+      ? <span className="dude-rqa-wb-tag dude-rqa-wb-warn"><Ico n="warn" />Format fallback</span>
+      : row.questionState === 'parsed' && row.questionCounts && row.questionCounts.total > 0
+        ? (row.questionCounts.unanswered > 0
+          ? <span className="dude-rqa-wb-tag dude-rqa-wb-open">{plural(row.questionCounts.unanswered, 'open question')}</span>
+          : <span className="dude-rqa-wb-tag dude-rqa-wb-ok"><Ico n="done" />0 open questions</span>)
+        : null) : null;
     return <span className="dude-meta"><StagePill stage={row.stage} />
+      {qc}
       {currentRequests(row.context, data).length > 0 && <span className="dude-wait-flag"><Inbox aria-hidden="true" className="size-3.5 shrink-0" />Waiting for you</span>}
       {before.length > 0 && <span>Waiting on {before.join(', ')}</span>}
       <SegmentedProgressBar c={row.counts} /></span>;

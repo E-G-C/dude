@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 
 import {
   checkProjectionFreshness,
+  countOpenQuestions,
   initialProjectionFreshness,
+  parseBrainstormLedger,
   readNowProjection,
   readWorkIndex,
   refreshNowProjection,
@@ -4831,3 +4833,705 @@ test('089 T003 duplicate lifecycle numbers retain independent classification, st
   }
 });
 
+test('119 T001 parseBrainstormLedger parses multi-sentence prompts, answer variants, Options, advisory Recommendation/Rationale, Working assumption, and ### subheadings', () => {
+  const ideaPath = '.dude/ideas/119-parser-variants.md';
+  const markdown = [
+    '---',
+    'title: Parser variants',
+    'slug: parser-variants',
+    'status: draft',
+    'spec_path:',
+    '---',
+    '',
+    '## Idea',
+    '',
+    'Test ledger.',
+    '',
+    '```markdown',
+    '## Open Questions',
+    '',
+    '1. Hidden fenced question?',
+    '   Answer: Hidden fenced answer.',
+    '```',
+    '',
+    '<!--',
+    '## Open Questions',
+    '1. Hidden comment question?',
+    '-->',
+    '',
+    '## Open Questions',
+    '',
+    '### Active',
+    '',
+    '1. Should this support Tracked Execution, or Lightweight only? The existing route is Lightweight-only.',
+    '   Additional indented prompt detail.',
+    '   Options:',
+    '   - **Both lanes**: Support Lightweight and Tracked.',
+    '   - **Lightweight only:** Keep v1 narrow.',
+    '   - **Deferred** — Decide later.',
+    '   - **Custom** - User specifies.',
+    '   - **Bare bold**',
+    '   - Plain choice without bold',
+    '   Recommendation: Support both lanes in v1',
+    '   Rationale: Both lanes already share read-only projection contracts.',
+    '   Answer:',
+    '2. Should repository commits be aggregated as a separate source?',
+    '   Working assumption: keep v1 Coordinator-only under YAGNI.',
+    '3. Which option fits inline syntax?',
+    '   - **Options:**',
+    '     - **Recommendation**: Include proposals upfront.',
+    '     - **Answer**: Only show user answers.',
+    '   - **Recommendation:** Include proposals upfront.',
+    '   - **Answer:**',
+    '4. Question with inline options text?',
+    '   Options: **Direct**: Handle inline option text.',
+    '   - **Secondary**: Follow-up bullet.',
+    '     Extra wrapped detail.',
+    '   Rationale: Stray rationale without recommendation stays null.',
+    '   Answer:   ',
+    '',
+    '### Resolved',
+    '',
+    '5. Is no-space Answer syntax accepted?',
+    '   Answer:yes, preserve exact wording.',
+    '6. Does multi-line bold Answer preserve paragraphs and nested bullets?',
+    '   - **Answer:** First paragraph.',
+    '     - Bullet A',
+    '       - Sub-bullet A1',
+    '     - Bullet B',
+    '',
+    '     Second paragraph.',
+    '   Recommendation: Earlier proposal that is now superseded.',
+    '   Rationale: Superseded once user answered.',
+    '7. Does NBSP after Answer trim cleanly?',
+    '   Answer:\u00a0Trimmed NBSP answer.',
+    '',
+    'Interstitial unindented note must not bleed into Q7.',
+    '',
+    '## Assumptions',
+    '',
+    'Working assumptions, not user answers:',
+    '',
+    '- Keep v1 local-first',
+    '  with zero direct file writes.',
+    '* Avoid new dependencies.',
+    '1. Support numbered assumptions too.',
+    '',
+    '<!-- dude:managed:start -->',
+    '## Brainstorm Notes',
+    '',
+    '1. Managed note list item must not be parsed as a question.',
+    '<!-- dude:managed:end -->',
+    '',
+  ].join('\n');
+
+  const bytes = Buffer.from(markdown, 'utf8');
+  const parsed = parseBrainstormLedger(bytes, ideaPath);
+
+  assert.equal(parsed.source.path, ideaPath);
+  assert.equal(parsed.questions.state, 'parsed');
+  assert.equal(parsed.questions.truncated, false);
+  assert.equal(parsed.questions.rawExcerpt, null);
+  assert.deepEqual(parsed.questions.counts, { total: 7, answered: 3, unanswered: 4 });
+  assert.equal(countOpenQuestions(bytes), 4);
+
+  const [q1, q2, q3, q4, q5, q6, q7] = parsed.questions.items;
+  assert.equal(q1.number, 1);
+  assert.equal(
+    q1.prompt,
+    'Should this support Tracked Execution, or Lightweight only? The existing route is Lightweight-only.\nAdditional indented prompt detail.',
+  );
+  assert.equal(q1.answer, null, 'blank Answer: stays unanswered despite Recommendation:');
+  assert.deepEqual(q1.options, [
+    { label: 'Both lanes', detail: 'Support Lightweight and Tracked.' },
+    { label: 'Lightweight only', detail: 'Keep v1 narrow.' },
+    { label: 'Deferred', detail: 'Decide later.' },
+    { label: 'Custom', detail: 'User specifies.' },
+    { label: 'Bare bold', detail: null },
+    { label: 'Plain choice without bold', detail: null },
+  ]);
+  assert.deepEqual(q1.recommendation, {
+    text: 'Support both lanes in v1',
+    rationale: 'Both lanes already share read-only projection contracts.',
+  });
+
+  assert.equal(q2.number, 2);
+  assert.equal(q2.prompt, 'Should repository commits be aggregated as a separate source?');
+  assert.equal(q2.answer, null, 'Working assumption: must never set answer');
+  assert.equal(q2.recommendation, null);
+
+  assert.equal(q3.number, 3);
+  assert.deepEqual(q3.options, [
+    { label: 'Recommendation', detail: 'Include proposals upfront.' },
+    { label: 'Answer', detail: 'Only show user answers.' },
+  ]);
+  assert.deepEqual(q3.recommendation, { text: 'Include proposals upfront.', rationale: null });
+  assert.equal(q3.answer, null);
+
+  assert.equal(q4.number, 4);
+  assert.deepEqual(q4.options, [
+    { label: 'Direct', detail: 'Handle inline option text.' },
+    { label: 'Secondary', detail: 'Follow-up bullet. Extra wrapped detail.' },
+  ]);
+  assert.equal(q4.recommendation, null, 'stray Rationale without Recommendation yields null');
+  assert.equal(q4.answer, null);
+
+  assert.equal(q5.number, 5);
+  assert.equal(q5.answer, 'yes, preserve exact wording.');
+
+  assert.equal(q6.number, 6);
+  assert.equal(
+    q6.answer,
+    'First paragraph.\n- Bullet A\n  - Sub-bullet A1\n- Bullet B\n\nSecond paragraph.',
+  );
+  assert.deepEqual(q6.recommendation, {
+    text: 'Earlier proposal that is now superseded.',
+    rationale: 'Superseded once user answered.',
+  });
+
+  assert.equal(q7.number, 7);
+  assert.equal(q7.answer, 'Trimmed NBSP answer.', 'unindented interstitial note does not bleed into answer');
+
+  assert.equal(parsed.assumptions.state, 'parsed');
+  assert.equal(parsed.assumptions.truncated, false);
+  assert.equal(parsed.assumptions.rawExcerpt, null);
+  assert.deepEqual(parsed.assumptions.items, [
+    { index: 1, text: 'Keep v1 local-first\nwith zero direct file writes.' },
+    { index: 2, text: 'Avoid new dependencies.' },
+    { index: 3, text: 'Support numbered assumptions too.' },
+  ]);
+});
+
+test('119 T001 parseBrainstormLedger handles empty placeholders, unrecognized fallback without invented zero counts, unavailable headings, and strict bounds', () => {
+  const mk = (/** @type {string} */ body) => parseBrainstormLedger(Buffer.from(body, 'utf8'), '.dude/ideas/001-test.md');
+
+  // Empty Open Questions variants
+  for (const emptyQuestions of [
+    '',
+    'None.',
+    '- None.',
+    'No current open questions.',
+    'No open questions remain; scope follows settled answers.',
+    'For definition; no answer is needed to capture this idea.\n\nNo open questions remain; scope follows `.dude/ideas/117-pack-mini-app-results.md`.',
+  ]) {
+    const res = mk(`## Open Questions\n\n${emptyQuestions}\n\n## Assumptions\n\nNo user-supplied assumptions recorded.\n`);
+    assert.equal(res.questions.state, 'parsed', emptyQuestions);
+    assert.deepEqual(res.questions.items, []);
+    assert.deepEqual(res.questions.counts, { total: 0, answered: 0, unanswered: 0 });
+    assert.equal(res.questions.rawExcerpt, null);
+    assert.equal(res.assumptions.state, 'parsed');
+    assert.deepEqual(res.assumptions.items, []);
+  }
+
+  // Empty Assumptions placeholder variants
+  for (const emptyAssumptions of [
+    '',
+    'None.',
+    '- None.',
+    'No assumptions.',
+    'No additional assumptions have been provided.',
+    'No additional user assumptions supplied.',
+    'No user-supplied assumptions recorded.',
+  ]) {
+    const res = mk(`## Open Questions\n\nNone.\n\n## Assumptions\n\n${emptyAssumptions}\n`);
+    assert.equal(res.assumptions.state, 'parsed', emptyAssumptions);
+    assert.deepEqual(res.assumptions.items, []);
+    assert.equal(res.assumptions.rawExcerpt, null);
+  }
+
+  // Unrecognized prose in Open Questions -> fallback with counts: null (never 0!)
+  const longProse = `### Q1: Unnumbered heading format\n\n${'x'.repeat(9_000)}`;
+  const fallbackQ = mk(`## Open Questions\n\n${longProse}\n\n## Assumptions\n\nNo user-supplied assumptions recorded. Background host support has not been established.\n`);
+  assert.equal(fallbackQ.questions.state, 'fallback');
+  assert.deepEqual(fallbackQ.questions.items, []);
+  assert.equal(fallbackQ.questions.counts, null, 'fallback must never invent 0 unanswered');
+  assert.equal(fallbackQ.questions.rawExcerpt?.truncated, true);
+  assert.equal(fallbackQ.questions.rawExcerpt?.text.length, 8_192);
+  assert.equal(countOpenQuestions(Buffer.from(`## Open Questions\n\n${longProse}\n`)), null);
+
+  assert.equal(fallbackQ.assumptions.state, 'fallback');
+  assert.deepEqual(fallbackQ.assumptions.items, []);
+  assert.deepEqual(fallbackQ.assumptions.rawExcerpt, {
+    text: 'No user-supplied assumptions recorded. Background host support has not been established.',
+    truncated: false,
+  });
+
+  // Missing and duplicate headings -> unavailable
+  const missing = mk('## Idea\n\nNo questions or assumptions headings.\n');
+  assert.equal(missing.questions.state, 'unavailable');
+  assert.equal(missing.questions.counts, null);
+  assert.equal(missing.assumptions.state, 'unavailable');
+
+  const duplicate = mk('## Open Questions\n\nNone.\n\n## Open Questions\n\n1. Second?\n\n## Assumptions\n\n- A\n\n## Assumptions\n\n- B\n');
+  assert.equal(duplicate.questions.state, 'unavailable');
+  assert.equal(duplicate.questions.counts, null);
+  assert.equal(duplicate.assumptions.state, 'unavailable');
+
+  // Strict bounds: 70 questions (35 answered), 15 options, 70 assumptions, field > 4096 chars
+  const manyQuestions = Array.from({ length: 70 }, (_, idx) => {
+    const n = idx + 1;
+    const prompt = n === 1 ? `Q1 ${'p'.repeat(4_200)}` : `Question ${n}?`;
+    const opts = n === 1
+      ? ['   Options:', ...Array.from({ length: 15 }, (_, o) => `   - **Opt ${o + 1}**: detail ${o + 1}`)].join('\n')
+      : '';
+    const ans = n % 2 === 0 ? `   Answer: Answer ${n}` : '   Answer:';
+    return [`${n}. ${prompt}`, opts, ans].filter(Boolean).join('\n');
+  }).join('\n');
+  const manyAssumptions = Array.from({ length: 70 }, (_, idx) => `- Assumption ${idx + 1}`).join('\n');
+  const bounded = mk(`## Open Questions\n\n${manyQuestions}\n\n## Assumptions\n\n${manyAssumptions}\n`);
+  assert.equal(bounded.questions.state, 'parsed');
+  assert.equal(bounded.questions.items.length, 64);
+  assert.equal(bounded.questions.truncated, true);
+  assert.deepEqual(bounded.questions.counts, { total: 70, answered: 35, unanswered: 35 });
+  assert.equal(bounded.questions.items[0].prompt.length, 4_096);
+  assert.equal(bounded.questions.items[0].options.length, 12);
+  assert.equal(bounded.assumptions.state, 'parsed');
+  assert.equal(bounded.assumptions.items.length, 64);
+  assert.equal(bounded.assumptions.truncated, true);
+});
+
+test('119 T001 readNowProjection exposes brainstorm across lifecycle branches and readWorkIndex attaches questionCounts/questionState without altering projection.contexts', async () => {
+  const root = temporaryRoot();
+  try {
+    const openDraft = draft(root, '001', 'open-draft');
+    const openDraftOriginal = [
+      '---',
+      'title: Open draft',
+      'slug: open-draft',
+      'status: draft',
+      'spec_path:',
+      '---',
+      '',
+      '## Idea',
+      '',
+      'Open draft body.',
+      '',
+      '## Open Questions',
+      '',
+      '1. Pick layout. Detail follows after period.',
+      '   Options:',
+      '   - **Inline**: Direct answers.',
+      '   Recommendation: Inline',
+      '   Rationale: Faster flow.',
+      '   Answer:',
+      '2. Keep batching?',
+      '   Answer: Yes.',
+      '',
+      '## Assumptions',
+      '',
+      '- Local-first only.',
+      '',
+    ].join('\n');
+    write(root, openDraft, openDraftOriginal);
+
+    const fallbackDraft = draft(root, '002', 'fallback-draft');
+    write(root, fallbackDraft, [
+      '---',
+      'title: Fallback draft',
+      'slug: fallback-draft',
+      'status: draft',
+      'spec_path:',
+      '---',
+      '',
+      '## Idea',
+      '',
+      'Fallback draft body.',
+      '',
+      '## Open Questions',
+      '',
+      'Unnumbered notes that cannot be parsed as numbered questions.',
+      '',
+      '## Assumptions',
+      '',
+      'No user-supplied assumptions recorded.',
+      '',
+    ].join('\n'));
+
+    const allAnswered = define(root, '003', 'all-answered', {
+      tasks: '- [~] T001@aaaaaaaa Active task\n',
+    });
+    write(root, allAnswered.ideaPath, [
+      '---',
+      'title: All answered',
+      'slug: all-answered',
+      'status: defined',
+      `spec_path: ${allAnswered.specPath}`,
+      '---',
+      '',
+      '## Idea',
+      '',
+      'All answered body.',
+      '',
+      '## Open Questions',
+      '',
+      '1. Question one?',
+      '   Answer: Done one.',
+      '2. Question two?',
+      '   Answer: Done two.',
+      '',
+      '## Assumptions',
+      '',
+      'No user-supplied assumptions recorded.',
+      '',
+    ].join('\n'));
+
+    const resolvedOne = resolved(root, '004', 'resolved-one');
+    const unavailableDraft = draft(root, '005', 'no-questions-heading');
+    write(root, unavailableDraft, [
+      '---',
+      'title: No heading',
+      'slug: no-questions-heading',
+      'status: draft',
+      'spec_path:',
+      '---',
+      '',
+      '## Idea',
+      '',
+      'Missing section.',
+      '',
+    ].join('\n'));
+
+    const brokenTasks = define(root, '006', 'broken-tasks', {
+      questions: '1. Missing task question?\n   Answer:',
+    });
+    fs.rmSync(path.join(root, brokenTasks.tasksPath));
+
+    const pDraft = await readNowProjection({ root, target: openDraft }, emptyTrackedBoard);
+    const pAnswered = await readNowProjection({ root, target: allAnswered.ideaPath }, emptyTrackedBoard);
+    const pResolved = await readNowProjection({ root, target: resolvedOne }, emptyTrackedBoard);
+    const pBroken = await readNowProjection({ root, target: brokenTasks.ideaPath }, emptyTrackedBoard);
+    const pTracked = await readNowProjection({ root, target: allAnswered.ideaPath }, {
+      runBd: async (args) => ({
+        status: 0,
+        stdout: JSON.stringify(args[0] === 'list' ? [{
+          id: 'bd-1',
+          type: 'task',
+          status: 'in_progress',
+          title: 'Tracked task',
+          description: `spec: ${allAnswered.specPath}\nTask: T001@aaaaaaaa`,
+        }] : []),
+        stderr: '',
+      }),
+    });
+
+    assertComplete(pDraft);
+    assert.equal(pDraft.unansweredQuestions, 1);
+    assert.equal(pDraft.brainstorm?.source.path, openDraft);
+    assert.deepEqual(pDraft.brainstorm?.questions.counts, { total: 2, answered: 1, unanswered: 1 });
+    assert.deepEqual(pDraft.brainstorm?.assumptions.items, [{ index: 1, text: 'Local-first only.' }]);
+
+    assertComplete(pAnswered);
+    assert.equal(pAnswered.unansweredQuestions, 0);
+    assert.deepEqual(pAnswered.brainstorm?.questions.counts, { total: 2, answered: 2, unanswered: 0 });
+
+    assertComplete(pResolved);
+    assert.equal(pResolved.unansweredQuestions, 0);
+    assert.equal(pResolved.brainstorm?.questions.state, 'parsed');
+    assert.deepEqual(pResolved.brainstorm?.questions.counts, { total: 0, answered: 0, unanswered: 0 });
+
+    assert.equal(pBroken.complete, false);
+    assert.equal(pBroken.brainstorm?.source.path, brokenTasks.ideaPath);
+    assert.deepEqual(pBroken.brainstorm?.questions.counts, { total: 1, answered: 0, unanswered: 1 });
+
+    assertComplete(pTracked);
+    assert.equal(pTracked.authority, 'tracked');
+    assert.deepEqual(pTracked.brainstorm?.questions.counts, { total: 2, answered: 2, unanswered: 0 });
+
+    // Work Index exposes questionCounts + questionState with zero extra disk reads
+    const indexObserved = await observeReadPaths(() => readWorkIndex({ root }, emptyTrackedBoard));
+    const index = indexObserved.result;
+    const ideaPaths = [
+      openDraft,
+      fallbackDraft,
+      allAnswered.ideaPath,
+      resolvedOne,
+      unavailableDraft,
+      brokenTasks.ideaPath,
+    ];
+    for (const ideaPath of ideaPaths) {
+      assert.equal(
+        indexObserved.readPaths.filter((candidate) => candidate === path.resolve(root, ideaPath)).length,
+        7,
+        `readWorkIndex must reuse captured ideaBytes for ${ideaPath} with zero extra disk reads`,
+      );
+    }
+    const allowedSpecReads = new Set([
+      path.resolve(root, allAnswered.specPath),
+      path.resolve(root, allAnswered.tasksPath),
+      path.resolve(root, brokenTasks.specPath),
+    ]);
+    assert.deepEqual(
+      indexObserved.readPaths.filter(
+        (candidate) => candidate.startsWith(path.resolve(root, '.dude/specs')) && !allowedSpecReads.has(candidate),
+      ),
+      [],
+      'readWorkIndex must not read specs for draft or resolved ideas when computing question counts',
+    );
+    const byPath = new Map(index.items.map((item) => [item.ideaPath, item]));
+    assert.deepEqual(byPath.get(openDraft)?.questionCounts, { total: 2, answered: 1, unanswered: 1 });
+    assert.equal(byPath.get(openDraft)?.questionState, 'parsed');
+    assert.equal(byPath.get(fallbackDraft)?.questionCounts, null);
+    assert.equal(byPath.get(fallbackDraft)?.questionState, 'fallback');
+    assert.deepEqual(byPath.get(allAnswered.ideaPath)?.questionCounts, { total: 2, answered: 2, unanswered: 0 });
+    assert.equal(byPath.get(allAnswered.ideaPath)?.questionState, 'parsed');
+    assert.deepEqual(byPath.get(resolvedOne)?.questionCounts, { total: 0, answered: 0, unanswered: 0 });
+    assert.equal(byPath.get(resolvedOne)?.questionState, 'parsed');
+    assert.equal(byPath.get(unavailableDraft)?.questionCounts, null);
+    assert.equal(byPath.get(unavailableDraft)?.questionState, 'unavailable');
+
+    // Editing a question answer updates brainstorm/index counts without mutating projection.contexts
+    write(root, openDraft, openDraftOriginal.replace('   Answer:\n', '   Answer: Inline.\n'));
+    const pDraftAfter = await readNowProjection({ root, target: openDraft }, emptyTrackedBoard);
+    const indexAfter = await readWorkIndex({ root }, emptyTrackedBoard);
+    assert.equal(pDraftAfter.unansweredQuestions, 0);
+    assert.deepEqual(pDraftAfter.brainstorm?.questions.counts, { total: 2, answered: 2, unanswered: 0 });
+    assert.deepEqual(pDraftAfter.contexts, pDraft.contexts, 'answering a question must never alter projection.contexts');
+    assert.deepEqual(
+      indexAfter.items.find((item) => item.ideaPath === openDraft)?.questionCounts,
+      { total: 2, answered: 2, unanswered: 0 },
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('119 T001 review regression: nested numbered lists, nested assumption sub-items, same-indent option labels, nested field continuations, wrapped option text, and surrogate-safe bounds', () => {
+  const mk = (/** @type {string} */ body) => parseBrainstormLedger(Buffer.from(body, 'utf8'), '.dude/ideas/119-regressions.md');
+
+  // 1. 3-space indented numbered list inside a multi-line Answer: must not split into phantom questions
+  const nestedNumberedAnswer = mk([
+    '## Open Questions',
+    '',
+    '1. What is the phased rollout sequence?',
+    '   Answer:',
+    '   1. Phase 1 ships the deterministic ledger parser.',
+    '   2. Phase 2 ships the approved Canvas UI.',
+    '',
+    '## Assumptions',
+    '',
+    'None.',
+    '',
+  ].join('\n'));
+  assert.equal(nestedNumberedAnswer.questions.state, 'parsed');
+  assert.deepEqual(nestedNumberedAnswer.questions.counts, { total: 1, answered: 1, unanswered: 0 });
+  assert.equal(nestedNumberedAnswer.questions.items.length, 1);
+  assert.equal(
+    nestedNumberedAnswer.questions.items[0].answer,
+    '1. Phase 1 ships the deterministic ledger parser.\n2. Phase 2 ships the approved Canvas UI.',
+  );
+
+  // 2. 2- and 3-space nested sub-bullets and numbered items inside ## Assumptions stay inside parent
+  const nestedAssumptions = mk([
+    '## Open Questions',
+    '',
+    'None.',
+    '',
+    '## Assumptions',
+    '',
+    '- Keep v1 local-first:',
+    '  - 2-space nested bullet stays attached.',
+    '   - 3-space nested bullet stays attached.',
+    '  1. 2-space nested numbered item stays attached.',
+    '   2. 3-space nested numbered item stays attached.',
+    '- Separate top-level assumption.',
+    '',
+  ].join('\n'));
+  assert.equal(nestedAssumptions.assumptions.state, 'parsed');
+  assert.equal(nestedAssumptions.assumptions.items.length, 2);
+  assert.deepEqual(nestedAssumptions.assumptions.items, [
+    {
+      index: 1,
+      text: [
+        'Keep v1 local-first:',
+        '- 2-space nested bullet stays attached.',
+        ' - 3-space nested bullet stays attached.',
+        '1. 2-space nested numbered item stays attached.',
+        ' 2. 3-space nested numbered item stays attached.',
+      ].join('\n'),
+    },
+    {
+      index: 2,
+      text: 'Separate top-level assumption.',
+    },
+  ]);
+
+  // 3. Canonical non-bulleted Options: followed by same-indent Recommendation/Answer bullets (with and without trailing Answer:)
+  const sameIndentOptionLabels = mk([
+    '## Open Questions',
+    '',
+    '1. Which entry opens first without a trailing Answer line?',
+    '   Options:',
+    '   - **Recommendation**: Advisory proposal first.',
+    '   - **Answer**: Blank free-text input first.',
+    '2. Which entry opens first with a trailing Answer line?',
+    '   Options:',
+    '   - **Recommendation**: Advisory proposal first.',
+    '   - **Answer**: Blank free-text input first.',
+    '   Recommendation: Advisory proposal first.',
+    '   Answer:',
+    '3. Does a dedented bulleted Answer after deeper-indented option bullets still record the answer?',
+    '   Options:',
+    '     - **Recommendation**: Advisory proposal first.',
+    '     - **Answer**: Blank free-text input first.',
+    '   - **Answer:** Advisory proposal first.',
+    '',
+    '## Assumptions',
+    '',
+    'None.',
+    '',
+  ].join('\n'));
+  assert.equal(sameIndentOptionLabels.questions.state, 'parsed');
+  assert.deepEqual(sameIndentOptionLabels.questions.counts, { total: 3, answered: 1, unanswered: 2 });
+  const [optNoAnswer, optWithAnswer, optDedentedAnswer] = sameIndentOptionLabels.questions.items;
+  assert.deepEqual(optNoAnswer.options, [
+    { label: 'Recommendation', detail: 'Advisory proposal first.' },
+    { label: 'Answer', detail: 'Blank free-text input first.' },
+  ]);
+  assert.equal(optNoAnswer.recommendation, null, 'same-indent option bullets must not fabricate recommendation');
+  assert.equal(optNoAnswer.answer, null, 'same-indent option bullets must not fabricate accepted answer');
+
+  assert.deepEqual(optWithAnswer.options, [
+    { label: 'Recommendation', detail: 'Advisory proposal first.' },
+    { label: 'Answer', detail: 'Blank free-text input first.' },
+  ]);
+  assert.deepEqual(optWithAnswer.recommendation, {
+    text: 'Advisory proposal first.',
+    rationale: null,
+  });
+  assert.equal(optWithAnswer.answer, null);
+
+  assert.deepEqual(optDedentedAnswer.options, [
+    { label: 'Recommendation', detail: 'Advisory proposal first.' },
+    { label: 'Answer', detail: 'Blank free-text input first.' },
+  ]);
+  assert.equal(optDedentedAnswer.answer, 'Advisory proposal first.');
+
+  // 4. Deeper-indented nested bullets inside multi-line - **Answer:**, Recommendation:, and Rationale:
+  const nestedReservedLabels = mk([
+    '## Open Questions',
+    '',
+    '1. How should nested reserved labels inside Answer, Recommendation, and Rationale behave?',
+    '   - **Answer:** Preserve all nested bullets verbatim:',
+    '     - **Recommendation:** stays inside answer',
+    '     - **Answer:** does not wipe or overwrite answer',
+    '     - Options: does not fabricate options',
+    '     - Rationale: does not fabricate rationale',
+    '     - Working assumption: does not drop remaining answer lines',
+    '   Recommendation: Advisory summary:',
+    '     - **Recommendation:** stays inside recommendation',
+    '     - **Answer:** stays inside recommendation',
+    '     - Options: stays inside recommendation',
+    '     - Rationale: stays inside recommendation',
+    '     - Working assumption: stays inside recommendation',
+    '   Rationale: Why this recommendation holds:',
+    '     - **Recommendation:** stays inside rationale',
+    '     - **Answer:** stays inside rationale',
+    '     - Options: stays inside rationale',
+    '     - Rationale: stays inside rationale',
+    '     - Working assumption: stays inside rationale',
+    '2. Does an unanswered question with nested Answer inside Recommendation/Rationale stay unanswered?',
+    '   Recommendation: Advisory only:',
+    '     - **Answer:** nested bullet must never fabricate a user answer',
+    '   Rationale: Detailed note:',
+    '     - **Answer:** nested bullet must never fabricate a user answer',
+    '',
+    '## Assumptions',
+    '',
+    'None.',
+    '',
+  ].join('\n'));
+  assert.equal(nestedReservedLabels.questions.state, 'parsed');
+  assert.deepEqual(nestedReservedLabels.questions.counts, { total: 2, answered: 1, unanswered: 1 });
+  const [nestedQ1, nestedQ2] = nestedReservedLabels.questions.items;
+  assert.equal(
+    nestedQ1.answer,
+    [
+      'Preserve all nested bullets verbatim:',
+      '- **Recommendation:** stays inside answer',
+      '- **Answer:** does not wipe or overwrite answer',
+      '- Options: does not fabricate options',
+      '- Rationale: does not fabricate rationale',
+      '- Working assumption: does not drop remaining answer lines',
+    ].join('\n'),
+  );
+  assert.deepEqual(nestedQ1.options, []);
+  assert.deepEqual(nestedQ1.recommendation, {
+    text: [
+      'Advisory summary:',
+      '- **Recommendation:** stays inside recommendation',
+      '- **Answer:** stays inside recommendation',
+      '- Options: stays inside recommendation',
+      '- Rationale: stays inside recommendation',
+      '- Working assumption: stays inside recommendation',
+    ].join('\n'),
+    rationale: [
+      'Why this recommendation holds:',
+      '- **Recommendation:** stays inside rationale',
+      '- **Answer:** stays inside rationale',
+      '- Options: stays inside rationale',
+      '- Rationale: stays inside rationale',
+      '- Working assumption: stays inside rationale',
+    ].join('\n'),
+  });
+  assert.equal(nestedQ2.answer, null, 'nested Answer bullet inside Recommendation/Rationale must stay unanswered');
+  assert.deepEqual(nestedQ2.recommendation, {
+    text: 'Advisory only:\n- **Answer:** nested bullet must never fabricate a user answer',
+    rationale: 'Detailed note:\n- **Answer:** nested bullet must never fabricate a user answer',
+  });
+
+  // 5. Wrapped non-bullet continuation line inside an option bullet (including reserved label prefixes)
+  const wrappedOptionContinuation = mk([
+    '## Open Questions',
+    '',
+    '1. Which option handles wrapped descriptions?',
+    '   Options:',
+    '   - **Guided**: Starts with prompts and shows',
+    '     Recommendation: or Answer: labels inline without leaving options.',
+    '   - **Plain**: Free-text only.',
+    '     Working assumption: wrapped continuation stays on Plain.',
+    '   Answer:',
+    '',
+    '## Assumptions',
+    '',
+    'None.',
+    '',
+  ].join('\n'));
+  assert.equal(wrappedOptionContinuation.questions.state, 'parsed');
+  assert.deepEqual(wrappedOptionContinuation.questions.counts, { total: 1, answered: 0, unanswered: 1 });
+  assert.equal(wrappedOptionContinuation.questions.items[0].recommendation, null);
+  assert.equal(wrappedOptionContinuation.questions.items[0].answer, null);
+  assert.deepEqual(wrappedOptionContinuation.questions.items[0].options, [
+    {
+      label: 'Guided',
+      detail: 'Starts with prompts and shows Recommendation: or Answer: labels inline without leaving options.',
+    },
+    {
+      label: 'Plain',
+      detail: 'Free-text only. Working assumption: wrapped continuation stays on Plain.',
+    },
+  ]);
+
+  // 6. Surrogate-pair boundary truncation safety for boundBrainstormText (4096) and brainstormFallbackExcerpt (8192)
+  const fieldBoundary = mk([
+    '## Open Questions',
+    '',
+    `1. ${'a'.repeat(4_095)}😀tail`,
+    `   Answer: ${'b'.repeat(4_094)}😀tail`,
+    '',
+    '## Assumptions',
+    '',
+    `${'c'.repeat(8_191)}😀fallback-tail`,
+    '',
+  ].join('\n'));
+  assert.equal(fieldBoundary.questions.state, 'parsed');
+  assert.equal(fieldBoundary.questions.items[0].prompt.length, 4_095, 'backs off 1 code unit rather than splitting a surrogate pair at 4096');
+  assert.equal(fieldBoundary.questions.items[0].prompt.isWellFormed(), true);
+  assert.equal(fieldBoundary.questions.items[0].answer?.length, 4_096, 'preserves a complete surrogate pair ending at 4096');
+  assert.equal(fieldBoundary.questions.items[0].answer?.isWellFormed(), true);
+  assert.equal(fieldBoundary.questions.items[0].answer?.endsWith('😀'), true);
+
+  assert.equal(fieldBoundary.assumptions.state, 'fallback');
+  assert.equal(fieldBoundary.assumptions.rawExcerpt?.truncated, true);
+  assert.equal(fieldBoundary.assumptions.rawExcerpt?.text.length, 8_191, 'backs off 1 code unit rather than splitting a surrogate pair at 8192');
+  assert.equal(fieldBoundary.assumptions.rawExcerpt?.text.isWellFormed(), true);
+});

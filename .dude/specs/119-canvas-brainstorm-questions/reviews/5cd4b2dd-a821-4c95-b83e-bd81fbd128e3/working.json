@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "submissionId": "5cd4b2dd-a821-4c95-b83e-bd81fbd128e3",
+  "scope": {
+    "kind": "feature",
+    "ideaPath": ".dude/ideas/119-canvas-brainstorm-questions.md",
+    "specPath": ".dude/specs/119-canvas-brainstorm-questions/spec.md"
+  },
+  "preview": {
+    "artifact": {
+      "path": ".dude/specs/119-canvas-brainstorm-questions/design/canvas-brainstorm-questions.html",
+      "revision": "sha256:111ddeff5d00b3efba0f8508b816f7715dbb47f668c0213c5de25f4ffe7b254b"
+    },
+    "assets": []
+  },
+  "requestRef": "design-preview:119-canvas-brainstorm-questions:r1",
+  "requestRevision": "sha256:111ddeff5d00b3efba0f8508b816f7715dbb47f668c0213c5de25f4ffe7b254b",
+  "state": {
+    "annotations": [],
+    "notes": "",
+    "tool": "select",
+    "selectedId": null,
+    "caret": null,
+    "view": null,
+    "palette": null
+  }
+}

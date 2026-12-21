@@ -3687,7 +3687,7 @@ test('T012 anchoring regression: nested-scroll Open comment clips then recovers 
         )));
         assert.equal(
           productAppSha256,
-          '6f6aeb53c73397725d9385598517ea069614e8bfbbd4c87486f33f9b14a28601',
+          'd048169538781f13eef2b109f2e6dd663750b3fe891651911592d2333ae16c5a',
           'the exact-source regression executes the current published product UI',
         );
         const exactHarnessOptions = {
@@ -38681,6 +38681,1089 @@ test('117 T004 Combined 118+117 real-pack declarative E2E acceptance & Design Cl
     assert.deepEqual(runtimeErrors, [], 'Final: zero runtime exceptions');
   } finally {
     await close();
+  }
+});
+
+test('119 T002: Canvas Brainstorming Questions UI end-to-end flows (Captured expanded vs Defined collapsed, progressive disclosure, in-place option recommendation, single send + read-back, multi-item batch + monotonic add/remove + Clear, inline edit, advisory actions, on-demand recommendations with guidance, secondary counts, Inbox separation, fallback/empty, tab-switch/busy/uncertain draft preservation)', {
+  timeout: 240_000,
+  concurrency: false,
+}, async context => {
+  if (!t010BrowserReady(context)) return;
+
+  const { createNeedsYou, createReview, openInstance, closeInstance } = await load089Modules();
+  const savedPref = fs.existsSync(PREFERENCE_FILE) ? fs.readFileSync(PREFERENCE_FILE) : null;
+  let prefRestored = false;
+  const restorePref = () => {
+    if (prefRestored) return;
+    prefRestored = true;
+    if (savedPref === null) fs.rmSync(PREFERENCE_FILE, { recursive: true, force: true });
+    else {
+      fs.mkdirSync(path.dirname(PREFERENCE_FILE), { recursive: true });
+      fs.writeFileSync(PREFERENCE_FILE, savedPref);
+    }
+  };
+  fs.rmSync(PREFERENCE_FILE, { recursive: true, force: true });
+
+  const tempRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dude-119-e2e-')));
+  const workspaceRoot = path.join(tempRoot, 'ws');
+  const writeWs = (rel, content) => {
+    const abs = path.join(workspaceRoot, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content, 'utf8');
+    return abs;
+  };
+
+  // Seed realistic ledgers covering Captured (options+rec, free-text+working-assumption, upfront rec, answered+superseded),
+  // Defined (collapsed disclosure), Empty, Fallback (unrecognized Markdown), and All-Answered Captured.
+  const idea019Rel = '.dude/ideas/019-brainstorm-ui.md';
+  const idea019Lines = [
+    '---',
+    'title: Brainstorm questions UI',
+    'slug: brainstorm-ui',
+    'status: draft',
+    '---',
+    '',
+    '## Idea',
+    '',
+    'Let users inspect, answer, batch-submit, and edit recorded brainstorming questions directly on Overview.',
+    '',
+    '## Open Questions',
+    '',
+    '1. How should Canvas persist question answers? Keep the boundary explicit for v1.',
+    '   - Options:',
+    '     - **Route through active Dude session handoff**: Keeps all writes routed through Dude without direct local edits.',
+    '     - **Write directly to local idea file**: Mutates `.dude/ideas/*` from the browser server.',
+    '     - **Copy a chat snippet**: Asks the user to paste manually.',
+    '   - Recommendation: Route through active Dude session handoff',
+    '   - Rationale: Keeps canonical write authority with Dude and avoids concurrent file edits.',
+    '2. Where should secondary open-question counts appear in Canvas?',
+    '   - Working assumption: Status card and Workbench Captured rows.',
+    '3. Should upfront recommendations mark a question answered automatically?',
+    '   - Recommendation: Keep recommendations strictly advisory until the user explicitly submits an answer.',
+    '   - Rationale: Advisory proposals must never silently count as user decisions.',
+    '4. How should multi-line recorded answers display?',
+    '   - Recommendation: Collapse every recorded answer behind a button.',
+    '   - Rationale: Earlier draft thought before read-by-default prose was chosen.',
+    '   - Answer: Render multi-line prose read-by-default.',
+    '     Preserve paragraph breaks and provide a quiet inline Edit control.',
+    '',
+    '## Assumptions',
+    '',
+    '- Existing idea ledgers without choices or recommendations render cleanly with free-text inputs.',
+    '- Inbox remains strictly for live blocking requests.',
+    '',
+    '## Coordinator Log',
+    '',
+    '- 2026-12-20 - brainstorm: Captured initial brainstorming questions.',
+    '',
+  ].join('\n');
+  const idea019Abs = writeWs(idea019Rel, idea019Lines);
+
+  writeWs('.dude/ideas/020-defined-feature.md', [
+    '---',
+    'title: Defined feature record',
+    'slug: defined-feature',
+    'status: defined',
+    'spec_path: .dude/specs/020-defined-feature/spec.md',
+    '---',
+    '',
+    '## Idea',
+    '',
+    'Already defined feature with resolved questions.',
+    '',
+    '## Open Questions',
+    '',
+    '1. Which storage engine should v1 target?',
+    '   - Answer: SQLite in local workspace storage.',
+    '2. Should exports support CSV?',
+    '   - Answer: Yes, RFC 4180 CSV.',
+    '',
+    '## Assumptions',
+    '',
+    '- Single-user desktop runtime.',
+    '',
+    '## Coordinator Log',
+    '',
+    '- 2026-12-19 - define: Defined feature package.',
+    '',
+  ].join('\n'));
+  writeWs('.dude/specs/020-defined-feature/spec.md', '---\ntitle: Defined feature record\nslug: defined-feature\n---\n# Defined feature record\n\nReady for work.\n');
+  writeWs('.dude/specs/020-defined-feature/plan.md', '# Plan\n\nImplement storage.\n');
+  writeWs('.dude/specs/020-defined-feature/tasks.md', '# Tasks\n\n## Phase 1: Core\n\n- [ ] T001@20202020 Implement storage layer\n');
+
+  writeWs('.dude/ideas/021-empty-captured.md', [
+    '---',
+    'title: Empty captured idea',
+    'slug: empty-captured',
+    'status: draft',
+    '---',
+    '',
+    '## Idea',
+    '',
+    'Captured idea with zero open questions and no user-supplied assumptions.',
+    '',
+    '## Open Questions',
+    '',
+    'None.',
+    '',
+    '## Assumptions',
+    '',
+    'No user-supplied assumptions recorded.',
+    '',
+    '## Coordinator Log',
+    '',
+    '- 2026-12-18 - brainstorm: Captured clean empty ledger.',
+    '',
+  ].join('\n'));
+
+  writeWs('.dude/ideas/022-fallback-captured.md', [
+    '---',
+    'title: Fallback format idea',
+    'slug: fallback-captured',
+    'status: draft',
+    '---',
+    '',
+    '## Idea',
+    '',
+    'Ledger with unnumbered Open Questions prose and plain Assumptions paragraph.',
+    '',
+    '## Open Questions',
+    '',
+    'We still need to decide on retention windows and archive encryption without a numbered list.',
+    '',
+    '## Assumptions',
+    '',
+    'We assume existing backups remain untouched while evaluating archive formats.',
+    '',
+    '## Coordinator Log',
+    '',
+    '- 2026-12-17 - brainstorm: Captured freeform notes.',
+    '',
+  ].join('\n'));
+
+  writeWs('.dude/ideas/023-all-answered-captured.md', [
+    '---',
+    'title: All answered captured idea',
+    'slug: all-answered-captured',
+    'status: draft',
+    '---',
+    '',
+    '## Idea',
+    '',
+    'Captured idea whose recorded questions are all answered.',
+    '',
+    '## Open Questions',
+    '',
+    '1. Which default port range should we use?',
+    '   - Answer: Ephemeral loopback port 0.',
+    '2. Should logs rotate daily?',
+    '   - Answer: Yes, retain 7 days.',
+    '',
+    '## Assumptions',
+    '',
+    '- Local loopback only.',
+    '',
+    '## Coordinator Log',
+    '',
+    '- 2026-12-16 - brainstorm: Answered all questions.',
+    '',
+  ].join('\n'));
+
+  writeWs('.dude/ideas/024-inflight-a.md', [
+    '---',
+    'title: In-flight send item A',
+    'slug: inflight-a',
+    'status: draft',
+    '---',
+    '',
+    '## Idea',
+    '',
+    'Verify in-flight send isolation when switching work items via Find work.',
+    '',
+    '## Open Questions',
+    '',
+    '1. Which serialization format should item A use?',
+    '2. Which retry ceiling should item A enforce?',
+    '3. Which telemetry key should item A emit?',
+    '',
+    '## Assumptions',
+    '',
+    '- Item A baseline assumption.',
+    '',
+    '## Coordinator Log',
+    '',
+    '- 2026-12-15 - brainstorm: Seeded item A.',
+    '',
+  ].join('\n'));
+
+  writeWs('.dude/ideas/025-inflight-b.md', [
+    '---',
+    'title: In-flight send item B',
+    'slug: inflight-b',
+    'status: draft',
+    '---',
+    '',
+    '## Idea',
+    '',
+    'Second work item opened via Find work while item A send is in flight.',
+    '',
+    '## Open Questions',
+    '',
+    '1. Which storage directory should item B target?',
+    '',
+    '## Assumptions',
+    '',
+    '- Item B baseline assumption.',
+    '',
+    '## Coordinator Log',
+    '',
+    '- 2026-12-14 - brainstorm: Seeded item B.',
+    '',
+  ].join('\n'));
+
+  const releaseTracking = emptyTrackedBoardFixture({ root: workspaceRoot });
+  const adapter = createReview({ root: workspaceRoot });
+  const sends = [];
+  let failNextSend = false;
+  let heldSend = null;
+  const holdReleases = [];
+  const armHeldSend = () => {
+    let enteredResolve;
+    let releaseResolve;
+    const entered = new Promise(resolve => { enteredResolve = resolve; });
+    const release = new Promise(resolve => { releaseResolve = resolve; });
+    holdReleases.push(releaseResolve);
+    heldSend = { entered, enteredResolve, release, releaseResolve };
+    return heldSend;
+  };
+  const session = {
+    sessionId: `t119-session-${randomUUID()}`,
+    send: async input => {
+      if (failNextSend) {
+        failNextSend = false;
+        throw new Error('simulated transport drop');
+      }
+      if (heldSend) {
+        const currentHold = heldSend;
+        heldSend = null;
+        currentHold.enteredResolve();
+        await currentHold.release;
+      }
+      sends.push(input);
+      const msgId = `msg-119-${sends.length}`;
+      provider.onEvent({
+        id: randomUUID(),
+        type: 'user.message',
+        data: { content: input.prompt, messageId: msgId, delivery: 'idle' },
+      });
+      return msgId;
+    },
+    rpc: {
+      queue: {
+        pendingItems: async () => ({ items: [], steeringMessages: [], inFlightSteeringCount: 0 }),
+      },
+    },
+  };
+  const provider = createNeedsYou({ root: workspaceRoot, reviewAdapter: adapter });
+  provider.bindSession(/** @type {any} */ (session));
+  provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+
+  const instanceId = `t119-e2e-${randomUUID()}`;
+  let instance = null;
+  let driver = null;
+  const controllers = [];
+  const runtimeErrors = [];
+  const consoleErrors = [];
+
+  const replaceField = async (page, selector, text) => {
+    await clickSettingsControl(page, `document.querySelector(${JSON.stringify(selector)})`);
+    await evaluate(page, `(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      el.focus();
+      el.setSelectionRange(0, el.value.length);
+    })()`);
+    await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace' });
+    await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace' });
+    if (text) await page.send('Input.insertText', { text });
+    await until(() => evaluate(page, `document.querySelector(${JSON.stringify(selector)})?.value === ${JSON.stringify(text)}`),
+      `field ${selector} updated`);
+  };
+
+  const openWorkRow = async (page, ideaPath) => {
+    await clickRailTab(page, 'overview');
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-work-path="${ideaPath}"]'))`), `row ${ideaPath} visible`);
+    await clickSettingsControl(page, `document.querySelector('[data-work-path="${ideaPath}"]')`);
+    await until(() => evaluate(page, `(() => {
+      const rqa = document.querySelector('[data-brainstorm-questions]');
+      const panel = document.querySelector('#dude-panel-context');
+      if (!rqa || !panel) return false;
+      if (panel.innerText.includes('Reading this exact work item')) return false;
+      if (rqa.innerText.includes('not exposed by this read')) return false;
+      return true;
+    })()`), `work item ${ideaPath} projection loaded`);
+  };
+
+  const switchViaFindWork = async (page, titleSubstring) => {
+    await clickSettingsControl(page, `document.querySelector('header button[aria-label^="Find work"]')`);
+    await until(() => evaluate(page, `[...document.querySelectorAll('ul[aria-label="Matching work and catalogs"] [role="option"]')].some(el => el.textContent.includes(${JSON.stringify(titleSubstring)}))`),
+      `Find work lists ${titleSubstring}`);
+    await clickSettingsControl(page, `[...document.querySelectorAll('ul[aria-label="Matching work and catalogs"] [role="option"]')].find(el => el.textContent.includes(${JSON.stringify(titleSubstring)}))`);
+    await until(() => evaluate(page, `(() => {
+      const h1 = document.querySelector('#dude-panel-context h1.dude-title');
+      const rqa = document.querySelector('[data-brainstorm-questions]');
+      const panel = document.querySelector('#dude-panel-context');
+      if (!h1 || !h1.textContent.includes(${JSON.stringify(titleSubstring)})) return false;
+      if (!rqa || !panel) return false;
+      if (panel.innerText.includes('Reading this exact work item')) return false;
+      if (rqa.innerText.includes('not exposed by this read')) return false;
+      return true;
+    })()`), `switched via Find work to ${titleSubstring}`);
+  };
+
+  try {
+    instance = await openInstance(instanceId, () => {}, null, { root: workspaceRoot }, provider);
+    driver = await startBrowser(null, { signal: context?.signal });
+    const { page } = driver;
+    const origin = new URL(instance.url).origin;
+
+    page.on('Runtime.exceptionThrown', event => {
+      runtimeErrors.push(event.exceptionDetails?.exception?.description ?? event.exceptionDetails?.text ?? 'exception');
+    });
+    page.on('Runtime.consoleAPICalled', event => {
+      if (event.type === 'error') {
+        consoleErrors.push(event.args?.map(a => a.value ?? a.description).join(' ') ?? 'console.error');
+      }
+    });
+
+    // Spy on POST /api/actions/lifecycle JSON bodies while forwarding unmodified to the real Canvas server.
+    await page.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(() => {
+        window.__t119LifecyclePosts = [];
+        window.__t119LifecycleDoneCount = 0;
+        const origFetch = window.fetch.bind(window);
+        window.fetch = async (input, init) => {
+          const url = typeof input === 'string' ? input : input?.url || '';
+          const isLifecycle = url.endsWith('/api/actions/lifecycle') && init?.method === 'POST' && typeof init.body === 'string';
+          if (isLifecycle) {
+            window.__t119LifecyclePosts.push(JSON.parse(init.body));
+          }
+          try {
+            return await origFetch(input, init);
+          } finally {
+            if (isLifecycle) window.__t119LifecycleDoneCount += 1;
+          }
+        };
+      })();`,
+    });
+
+    await navigate(page, null, 1440, 'light', origin, 900);
+    await until(() => evaluate(page, `document.body.innerText.includes('Connected') && Boolean(document.querySelector('[data-work-path="${idea019Rel}"]'))`),
+      'Canvas connected and Workbench loaded');
+
+    // 1. Secondary counts on Workbench List & Board views + zero fake 0 on fallback + strict Inbox separation!
+    const wbListMeta = await evaluate(page, `({
+      r019: document.querySelector('[data-work-path=".dude/ideas/019-brainstorm-ui.md"]')?.innerText ?? '',
+      r022: document.querySelector('[data-work-path=".dude/ideas/022-fallback-captured.md"]')?.innerText ?? '',
+      r023: document.querySelector('[data-work-path=".dude/ideas/023-all-answered-captured.md"]')?.innerText ?? '',
+    })`);
+    assert.ok(wbListMeta.r019.includes('3 open questions'), `Workbench List 019 shows 3 open questions: ${wbListMeta.r019}`);
+    assert.ok(wbListMeta.r022.includes('Format fallback'), `Workbench List 022 shows Format fallback: ${wbListMeta.r022}`);
+    assert.equal(wbListMeta.r022.includes('0 open'), false, `Workbench List 022 never invents 0 open: ${wbListMeta.r022}`);
+    assert.ok(wbListMeta.r023.includes('0 open questions'), `Workbench List 023 shows 0 open questions: ${wbListMeta.r023}`);
+
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="View"] button')].find(b => b.textContent.trim() === 'Board')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-board [data-work-path=".dude/ideas/019-brainstorm-ui.md"]'))`), 'Workbench Board view rendered');
+    const wbBoardMeta = await evaluate(page, `({
+      r019: document.querySelector('.dude-board [data-work-path=".dude/ideas/019-brainstorm-ui.md"]')?.innerText ?? '',
+      r022: document.querySelector('.dude-board [data-work-path=".dude/ideas/022-fallback-captured.md"]')?.innerText ?? '',
+      r023: document.querySelector('.dude-board [data-work-path=".dude/ideas/023-all-answered-captured.md"]')?.innerText ?? '',
+    })`);
+    assert.ok(wbBoardMeta.r019.includes('3 open questions'), `Workbench Board 019 shows 3 open questions`);
+    assert.ok(wbBoardMeta.r022.includes('Format fallback') && !wbBoardMeta.r022.includes('0 open'), `Workbench Board 022 shows Format fallback without fake 0`);
+    assert.ok(wbBoardMeta.r023.includes('0 open questions'), `Workbench Board 023 shows 0 open questions`);
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="View"] button')].find(b => b.textContent.trim() === 'List')`);
+
+    // Strict Inbox separation: zero requests created from ledger questions.
+    await clickRailTab(page, 'needs');
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-needs')?.innerText.includes('Nothing is waiting on you.')`), 'Inbox confirms zero requests from ledger questions');
+
+    // 2. Open Captured item 019: verify expanded section, StatusCard & timeline counts, progressive disclosure,
+    //    Q1 inline recommendation-on-option without duplicate advisory, hidden textarea until Custom/Customize!
+    await openWorkRow(page, idea019Rel);
+    const captured019State = await evaluate(page, `(() => {
+      const rqa = document.querySelector('[data-brainstorm-questions]');
+      const statusCard = document.querySelector('.dude-status-card');
+      const timeline = document.querySelector('.dude-timeline');
+      const headerButtons = [...rqa.querySelectorAll('.dude-rqa-head button')].map(b => b.textContent.trim());
+      return {
+        tagName: rqa.tagName,
+        statusText: statusCard?.innerText ?? '',
+        timelineText: timeline?.innerText ?? '',
+        rqaText: rqa.innerText,
+        headerButtons,
+        q1State: rqa.querySelector('[data-bq-question="1"]')?.getAttribute('data-bq-state'),
+        q2State: rqa.querySelector('[data-bq-question="2"]')?.getAttribute('data-bq-state'),
+        q3State: rqa.querySelector('[data-bq-question="3"]')?.getAttribute('data-bq-state'),
+        q4State: rqa.querySelector('[data-bq-question="4"]')?.getAttribute('data-bq-state'),
+        q1DuplicateAdvisory: rqa.querySelectorAll('[data-bq-advisory="1"]').length,
+        q1RecOptionCount: rqa.querySelectorAll('[data-bq-question="1"] [data-bq-choice-rec="true"]').length,
+        q1TextareaInitiallyVisible: Boolean(rqa.querySelector('[data-bq-qinput="1"]')),
+        q4SupersededOpen: Boolean(rqa.querySelector('[data-bq-question="4"] details.dude-rqa-superseded')?.open),
+        q4SupersededSummary: rqa.querySelector('[data-bq-question="4"] details.dude-rqa-superseded summary')?.textContent?.trim() ?? '',
+      };
+    })()`);
+    assert.equal(captured019State.tagName, 'SECTION', 'Captured item renders expanded <section>');
+    assert.ok(captured019State.statusText.includes('1 of 4 recorded questions answered · 3 open.'), `StatusCard shows canonical count: ${captured019State.statusText}`);
+    assert.ok(captured019State.timelineText.includes('Brainstorming · 3 of 4 questions open'), `Captured timeline step shows canonical count: ${captured019State.timelineText}`);
+    assert.ok(captured019State.rqaText.includes('1 answered · 3 open'), 'RQA header shows 1 answered · 3 open');
+    assert.ok(captured019State.rqaText.includes('Recorded in this ledger, not Inbox requests.'), 'RQA shows Inbox boundary subtitle');
+    assert.equal(captured019State.headerButtons.includes('Keep brainstorming'), false, 'No duplicate Keep brainstorming button in RQA header');
+    assert.ok(captured019State.headerButtons.includes('Recommend for all open'), 'RQA header shows Recommend for all open');
+    assert.equal(captured019State.q1State, 'expanded', 'First open question Q1 expanded by default');
+    assert.equal(captured019State.q2State, 'collapsed', 'Q2 collapsed by default');
+    assert.equal(captured019State.q3State, 'collapsed', 'Q3 collapsed by default');
+    assert.equal(captured019State.q4State, 'answered', 'Q4 answered read-by-default');
+    assert.equal(captured019State.q1DuplicateAdvisory, 0, 'Q1 with matching option renders ZERO duplicate advisory box');
+    assert.equal(captured019State.q1RecOptionCount, 1, 'Q1 highlights matching recommended option in place');
+    assert.equal(captured019State.q1TextareaInitiallyVisible, false, 'Q1 hides textarea until Custom answer or Customize wording');
+    assert.equal(captured019State.q4SupersededOpen, false, 'Q4 earlier recommendation tucked inside collapsed details');
+    assert.equal(captured019State.q4SupersededSummary, 'Earlier recommendation (superseded by your answer)');
+
+    // Q1 option selection -> Customize wording -> Custom answer toggles textarea cleanly.
+    await clickSettingsControl(page, `document.querySelector('[data-bq-opt="1:0"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-bq-customize="1"]')) && !document.querySelector('[data-bq-qinput="1"]')`),
+      'Selecting Q1 option keeps textarea hidden and shows Customize wording');
+    await clickSettingsControl(page, `document.querySelector('[data-bq-customize="1"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-bq-qinput="1"]')?.value === 'Route through active Dude session handoff'`),
+      'Customize wording reveals pre-filled textarea');
+    await clickSettingsControl(page, `document.querySelector('[data-bq-opt="1:custom"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-bq-qinput="1"]')?.value === ''`),
+      'Choosing Custom answer clears option label and reveals blank textarea');
+
+    // Expand Q3 and test upfront recommendation Use recommendation / Edit / Write my own (strict open-count invariance).
+    await clickSettingsControl(page, `document.querySelector('[data-bq-expand="3"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-bq-advisory="3"]'))`), 'Q3 expanded with slim advisory block');
+    await clickSettingsControl(page, `document.querySelector('[data-bq-rec-use="3"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-bq-qinput="3"]')?.value.includes('Keep recommendations strictly advisory')`),
+      'Use recommendation loads text into draft');
+    assert.ok(await evaluate(page, `document.querySelector('[data-brainstorm-questions] .dude-rqa-rec-hint')?.innerText.includes('Recommendation loaded into your draft')`),
+      'Use recommendation shows draft-loaded hint');
+    assert.equal(sends.length, 0, 'Use recommendation NEVER auto-submits');
+    assert.ok(await evaluate(page, `document.querySelector('[data-brainstorm-questions]').innerText.includes('1 answered · 3 open')`),
+      'Use recommendation keeps open count strictly invariant');
+    await replaceField(page, '[data-bq-qinput="3"]', 'Manual edit clears recommendation hint');
+    await until(() => evaluate(page, `!document.querySelector('[data-brainstorm-questions] .dude-rqa-rec-hint')`),
+      'Manual draft edit clears Recommendation loaded into your draft hint');
+    await clickSettingsControl(page, `document.querySelector('[data-bq-rec-own="3"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-bq-qinput="3"]')?.value === ''`), 'Write my own clears Q3 draft');
+    await clickSettingsControl(page, `document.querySelector('[data-bq-rec-edit="3"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-bq-qinput="3"]')?.value.includes('Keep recommendations strictly advisory')`),
+      'Edit pre-fills Q3 draft');
+
+    // 3. Single-question Send answer on Q1 + zero direct file write + canonical read-back transition!
+    const idea019BeforeSha = sha256(fs.readFileSync(idea019Abs));
+    await clickSettingsControl(page, `document.querySelector('[data-bq-opt="1:0"]')`);
+    await clickSettingsControl(page, `document.querySelector('[data-bq-send="1"]')`);
+    await until(() => sends.length === 1, 'Q1 single answer sent to Dude session');
+    await until(() => evaluate(page, `document.querySelector('[data-brainstorm-questions]').innerText.includes('Sent to Dude · waiting for canonical read-back')`),
+      'Waiting-for-read-back notice displayed');
+
+    assert.equal(sha256(fs.readFileSync(idea019Abs)), idea019BeforeSha, 'Zero direct workspace file writes from Canvas');
+    const post1 = await evaluate(page, `window.__t119LifecyclePosts[0]`);
+    assert.equal(post1.action, 'brainstorm');
+    assert.deepEqual(post1.target, { kind: 'idea', ideaPath: idea019Rel });
+    assert.equal(post1.brainstorm.mode, 'update');
+    assert.equal(post1.brainstorm.answers.length, 1);
+    assert.equal(post1.brainstorm.answers[0].number, 1);
+    assert.equal(post1.brainstorm.answers[0].action, 'answer');
+    assert.equal(post1.brainstorm.answers[0].text, 'Route through active Dude session handoff');
+
+    // Simulate Dude recording Q1's answer to canonical ledger & finishing its turn -> canonical read-back confirmed!
+    const updated019 = idea019Lines.replace(
+      '   - Rationale: Keeps canonical write authority with Dude and avoids concurrent file edits.\n',
+      '   - Rationale: Keeps canonical write authority with Dude and avoids concurrent file edits.\n   - Answer: Route through active Dude session handoff\n',
+    );
+    fs.writeFileSync(idea019Abs, updated019, 'utf8');
+    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+    await clickSettingsControl(page, `document.querySelector('header button[aria-label="Refresh"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-brainstorm-questions]').innerText.includes('Recorded update read back from ledger')
+      && document.querySelector('[data-brainstorm-questions]').innerText.includes('2 answered · 2 open')
+      && document.querySelector('[data-bq-question="1"]')?.getAttribute('data-bq-state') === 'answered'`),
+      'Canonical read-back confirmed and counts updated to 2 answered · 2 open');
+
+    // 4. Multi-item batch staging (Q2 auto-expanded as next open question + Q4 inline edit + A1 inline edit + two new assumptions with chip remove) + Send all!
+    assert.equal(await evaluate(page, `document.querySelector('[data-bq-question="2"]')?.getAttribute('data-bq-state')`), 'expanded',
+      'Q2 auto-expanded as the next first open question after Q1 read-back');
+    await replaceField(page, '[data-bq-qinput="2"]', 'Show canonical counts on Status, timeline, and Workbench Captured rows.');
+    await clickSettingsControl(page, `document.querySelector('[data-bq-batch="2"]')`);
+
+    await clickSettingsControl(page, `document.querySelector('[data-bq-edit="4"]')`);
+    await replaceField(page, '[data-bq-qinput="4"]', 'Render multi-line prose read-by-default with quiet inline Edit.');
+    await clickSettingsControl(page, `document.querySelector('[data-bq-batch="4"]')`);
+
+    await clickSettingsControl(page, `document.querySelector('[data-bq-aedit-btn="1"]')`);
+    await replaceField(page, '[data-bq-aedit="1"]', 'Existing ledgers without choices render cleanly with zero migration prompts.');
+    await clickSettingsControl(page, `document.querySelector('[data-bq-abatch="1"]')`);
+
+    // Add two new assumptions, remove the first (#1), add a third (#3) to verify monotonic IDs never collide!
+    await clickSettingsControl(page, `document.querySelector('[data-bq-add-assump-toggle]')`);
+    await replaceField(page, '[data-bq-anew]', 'Temporary assumption to remove');
+    await clickSettingsControl(page, `document.querySelector('[data-bq-anew-batch]')`);
+
+    await clickSettingsControl(page, `document.querySelector('[data-bq-add-assump-toggle]')`);
+    await replaceField(page, '[data-bq-anew]', 'Zero direct writes from Canvas in v1.');
+    await clickSettingsControl(page, `document.querySelector('[data-bq-anew-batch]')`);
+
+    await clickSettingsControl(page, `document.querySelector('[data-bq-chip-rm="assump-add:1"]')`);
+    await clickSettingsControl(page, `document.querySelector('[data-bq-add-assump-toggle]')`);
+    await replaceField(page, '[data-bq-anew]', 'Monotonic batch IDs avoid key collision.');
+    await clickSettingsControl(page, `document.querySelector('[data-bq-anew-batch]')`);
+
+    await clickSettingsControl(page, `document.querySelector('[data-bq-batch-toggle]')`);
+    const batchSummary = await evaluate(page, `({
+      text: document.querySelector('[data-bq-batch-bar]')?.innerText ?? '',
+      chips: [...document.querySelectorAll('[data-bq-chip-rm]')].map(b => b.getAttribute('data-bq-chip-rm')),
+    })`);
+    assert.ok(batchSummary.text.includes('5 staged for brainstorm'), `Batch bar shows 5 staged: ${batchSummary.text}`);
+    assert.deepEqual(batchSummary.chips, ['q:2', 'q:4', 'assump-edit:1', 'assump-add:2', 'assump-add:3'],
+      'Monotonic IDs preserve exact non-colliding staged chips');
+
+    // Send all (5) in ONE single POST /api/actions/lifecycle request!
+    await clickSettingsControl(page, `document.querySelector('[data-bq-batch-send]')`);
+    await until(() => sends.length === 2, 'Combined 5-item batch sent in one turn');
+    await until(() => evaluate(page, `!document.querySelector('[data-bq-batch-bar]')`), 'Batch bar cleared after confirmed sent');
+    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+
+    const post2 = await evaluate(page, `window.__t119LifecyclePosts[1]`);
+    assert.equal(post2.brainstorm.mode, 'update');
+    assert.deepEqual(post2.brainstorm.answers.map(a => [a.number, a.action]), [[2, 'answer'], [4, 'edit']]);
+    assert.deepEqual(post2.brainstorm.assumptions.map(a => a.action), ['edit', 'add', 'add']);
+    assert.equal(post2.brainstorm.assumptions[0].index, 1);
+    assert.ok(post2.brainstorm.assumptions[0].previousText.includes('Existing idea ledgers'));
+
+    // Also verify Clear button empties a scratch batch cleanly without sending.
+    await clickSettingsControl(page, `document.querySelector('[data-bq-add-assump-toggle]')`);
+    await replaceField(page, '[data-bq-anew]', 'Scratch assumption for Clear test');
+    await clickSettingsControl(page, `document.querySelector('[data-bq-anew-batch]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-bq-batch-bar]'))`), 'Scratch batch staged');
+    await clickSettingsControl(page, `document.querySelector('[data-bq-batch-clear]')`);
+    await until(() => evaluate(page, `!document.querySelector('[data-bq-batch-bar]')`), 'Clear emptied batch');
+    assert.equal(sends.length, 2, 'Clear sent nothing');
+
+    // 5. On-demand recommendation requests: per-question + header Recommend for all open with guiding notes!
+    await clickSettingsControl(page, `document.querySelector('[data-bq-qrec-toggle="2"]')`);
+    await replaceField(page, '[data-bq-qrec-input="2"]', 'Prefer flat hairline placement');
+    await clickSettingsControl(page, `document.querySelector('[data-bq-qrec-send="2"]')`);
+    await until(() => sends.length === 3, 'Per-question recommendation request sent');
+    const post3 = await evaluate(page, `window.__t119LifecyclePosts[2]`);
+    assert.equal(post3.brainstorm.mode, 'recommend');
+    assert.equal(post3.brainstorm.scope, 'question');
+    assert.equal(post3.brainstorm.number, 2);
+    assert.equal(post3.brainstorm.guidance, 'Prefer flat hairline placement');
+    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+
+    await clickSettingsControl(page, `document.querySelector('[data-bq-rec-all-toggle]')`);
+    await replaceField(page, '[data-bq-rec-all-input]', 'Optimize for low risk');
+    await clickSettingsControl(page, `document.querySelector('[data-bq-rec-all-send]')`);
+    await until(() => sends.length === 4, 'Recommend for all open sent');
+    const post4 = await evaluate(page, `window.__t119LifecyclePosts[3]`);
+    assert.deepEqual(post4.brainstorm, { mode: 'recommend', scope: 'all_open', guidance: 'Optimize for low risk' });
+    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+
+    // 6. Regression 2 (Blocking 2): Cross-item & tab-switch isolation during in-flight sendBrainstorm.
+    await openWorkRow(page, '.dude/ideas/024-inflight-a.md');
+    await clickSettingsControl(page, `document.querySelector('[data-bq-expand="2"]')`);
+    await replaceField(page, '[data-bq-qinput="2"]', 'Keep A Q2 unsent draft intact');
+    await clickSettingsControl(page, `document.querySelector('[data-bq-expand="3"]')`);
+    await replaceField(page, '[data-bq-qinput="3"]', 'Staged A Q3 batch answer');
+    await clickSettingsControl(page, `document.querySelector('[data-bq-batch="3"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-bq-batch-bar]'))`), 'Item A Q3 staged in batch');
+    await replaceField(page, '[data-bq-qinput="1"]', 'CBOR framing for A');
+
+    const holdA = armHeldSend();
+    const doneBeforeA = await evaluate(page, `window.__t119LifecycleDoneCount`);
+    await clickSettingsControl(page, `document.querySelector('[data-bq-send="1"]')`);
+    await holdA.entered;
+
+    // Switch directly from Work Item A to Work Item B via Find work while Item A's send is still in flight.
+    await switchViaFindWork(page, 'In-flight send item B');
+    await replaceField(page, '[data-bq-qinput="1"]', 'Item B independent draft');
+
+    // Resolve Item A's in-flight send while viewing Item B.
+    holdA.releaseResolve();
+    await until(() => evaluate(page, `window.__t119LifecycleDoneCount > ${doneBeforeA}`), 'Item A delayed lifecycle POST completed');
+    await evaluate(page, `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+
+    const itemBAfterAResolved = await evaluate(page, `({
+      q1Draft: document.querySelector('[data-bq-qinput="1"]')?.value ?? '',
+      rqaText: document.querySelector('[data-brainstorm-questions]')?.innerText ?? '',
+      hasBatchBar: Boolean(document.querySelector('[data-bq-batch-bar]')),
+    })`);
+    assert.equal(itemBAfterAResolved.q1Draft, 'Item B independent draft', 'Item B draft survives Item A send resolution untouched');
+    assert.equal(itemBAfterAResolved.hasBatchBar, false, 'Item B has zero staged batch bleed from Item A');
+    assert.equal(itemBAfterAResolved.rqaText.includes('Sent to Dude'), false, 'Item B has zero act status bleed from Item A');
+    assert.equal(itemBAfterAResolved.rqaText.includes('CBOR framing for A'), false, 'Item B has zero payload text bleed from Item A');
+
+    // Return to Item A via Find work: verify Q1 shows waiting-for-read-back while Q2 draft & Q3 staged batch survived.
+    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+    await switchViaFindWork(page, 'In-flight send item A');
+    const itemAAfterReturn = await evaluate(page, `({
+      rqaText: document.querySelector('[data-brainstorm-questions]')?.innerText ?? '',
+      q2Draft: document.querySelector('[data-bq-qinput="2"]')?.value ?? '',
+      chips: [...document.querySelectorAll('[data-bq-chip-rm]')].map(b => b.getAttribute('data-bq-chip-rm')),
+    })`);
+    assert.ok(itemAAfterReturn.rqaText.includes('Sent to Dude · waiting for canonical read-back'),
+      `Item A Q1 shows waiting-for-read-back: ${itemAAfterReturn.rqaText}`);
+    assert.equal(itemAAfterReturn.q2Draft, 'Keep A Q2 unsent draft intact', 'Item A Q2 unsent draft survived cross-item switch + send');
+    assert.deepEqual(itemAAfterReturn.chips, ['q:3'], 'Item A Q3 staged batch item survived cross-item switch + send');
+
+    // Also verify same-item Overview -> Activity -> Overview while a send is in flight on Item B.
+    await switchViaFindWork(page, 'In-flight send item B');
+    assert.equal(await evaluate(page, `document.querySelector('[data-bq-qinput="1"]')?.value`), 'Item B independent draft',
+      'Item B draft still present after switching back from Item A');
+    await clickSettingsControl(page, `document.querySelector('header button[aria-label="Refresh"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-bq-send="1"]')?.getAttribute('aria-disabled') !== 'true' && !document.querySelector('[data-bq-send="1"]')?.disabled`),
+      'Item B send enabled once session idle');
+    const holdB = armHeldSend();
+    const doneBeforeB = await evaluate(page, `window.__t119LifecycleDoneCount`);
+    await clickSettingsControl(page, `document.querySelector('[data-bq-send="1"]')`);
+    await holdB.entered;
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].find(t => t.textContent.includes('Activity'))`);
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-context [role="tabpanel"]')?.innerText.includes('Coordinator Log')`),
+      'Switched Item B to Activity tab while send is in flight');
+    holdB.releaseResolve();
+    await until(() => evaluate(page, `window.__t119LifecycleDoneCount > ${doneBeforeB}`), 'Item B delayed lifecycle POST completed while on Activity');
+    await evaluate(page, `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].find(t => t.textContent.includes('Overview'))`);
+    await until(() => evaluate(page, `document.querySelector('[data-brainstorm-questions]')?.innerText.includes('Sent to Dude · waiting for canonical read-back')`),
+      'Item B Overview reflects waiting-for-read-back after resolving while on Activity tab');
+    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+
+    // Return to 019 for tab-switch draft preservation & busy / Inbox-blocked / uncertain delivery preservation!
+    await openWorkRow(page, idea019Rel);
+    const preservedDraft = 'Tab-local draft that must survive tab switches, busy, and uncertain delivery.';
+    await replaceField(page, '[data-bq-qinput="3"]', preservedDraft);
+    await clickSettingsControl(page, `document.querySelector('[data-bq-batch="3"]')`);
+    // Switch Overview -> Activity -> Overview.
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].find(t => t.textContent.includes('Activity'))`);
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-context [role="tabpanel"]')?.innerText.includes('Coordinator Log')`), 'Switched to Activity tab');
+    await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].find(t => t.textContent.includes('Overview'))`);
+    await until(() => evaluate(page, `document.querySelector('[data-bq-qinput="3"]')?.value === ${JSON.stringify(preservedDraft)}
+      && Boolean(document.querySelector('[data-bq-batch-bar]'))`), 'Draft and staged batch survived tab switch');
+
+    // Publish live Inbox request -> blocks sends with focusableWhenDisabled + aria-describedby while keeping drafts intact!
+    const ctrl = new AbortController();
+    controllers.push(ctrl);
+    const reqPromise = provider.tool.handler({
+      op: 'request',
+      request: {
+        owner: 'dude',
+        requestRef: 't119-blocker',
+        scope: { kind: 'session' },
+        source: { kind: 'session', revision: provider.read().providerGeneration },
+        revision: 'r1',
+        class: 'fact',
+        prompt: 'Live blocking request for Inbox check',
+        whyHuman: 'Testing Inbox send blocker.',
+        unblocks: 'Session idle state.',
+        blocking: true,
+        fields: { input: { kind: 'text' } },
+      },
+    }, {
+      sessionId: session.sessionId,
+      toolName: 'dude_needs_you',
+      toolCallId: `t119-block-${randomUUID()}`,
+      signal: ctrl.signal,
+    });
+    await until(() => evaluate(page, `document.querySelector('[data-bq-batch-send]')?.getAttribute('aria-disabled') === 'true'`),
+      'Live Inbox request disables send buttons');
+    const disabledFocusCheck = await evaluate(page, `(() => {
+      const btn = document.querySelector('[data-bq-batch-send]');
+      btn.focus();
+      const descId = btn.getAttribute('aria-describedby');
+      return {
+        focused: document.activeElement === btn,
+        descText: descId ? document.getElementById(descId)?.innerText ?? '' : '',
+        draftIntact: document.querySelector('[data-bq-qinput="3"]')?.value === ${JSON.stringify(preservedDraft)},
+      };
+    })()`);
+    assert.equal(disabledFocusCheck.focused, true, 'Disabled send button stays focusable (Base UI focusableWhenDisabled)');
+    assert.ok(disabledFocusCheck.descText.includes('Inbox'), `aria-describedby explains Inbox blocker: ${disabledFocusCheck.descText}`);
+    assert.equal(disabledFocusCheck.draftIntact, true, 'Draft preserved while Inbox-blocked');
+
+    // Clear Inbox blocker & return to idle, then simulate uncertain delivery (session.send throws) -> preserves draft & batch, zero auto-replay!
+    ctrl.abort();
+    await reqPromise.catch(() => {});
+    provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+    await clickSettingsControl(page, `document.querySelector('header button[aria-label="Refresh"]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-bq-batch-send]')?.getAttribute('aria-disabled') !== 'true' && !document.querySelector('[data-bq-batch-send]')?.disabled`),
+      'Send re-enabled once session idle');
+
+    const sendsBeforeUncertain = sends.length;
+    failNextSend = true;
+    await clickSettingsControl(page, `document.querySelector('[data-bq-batch-send]')`);
+    await until(() => evaluate(page, `document.querySelector('[data-brainstorm-questions]')?.innerText.includes('Delivery uncertain')`),
+      'Uncertain delivery warning displayed');
+    const uncertainCheck = await evaluate(page, `({
+      draft: document.querySelector('[data-bq-qinput="3"]')?.value ?? '',
+      hasBatch: Boolean(document.querySelector('[data-bq-batch-bar]')),
+    })`);
+    assert.equal(uncertainCheck.draft, preservedDraft, 'Draft preserved after uncertain delivery');
+    assert.equal(uncertainCheck.hasBatch, true, 'Staged batch preserved after uncertain delivery');
+    await new Promise(r => setTimeout(r, 150));
+    assert.equal(sends.length, sendsBeforeUncertain, 'Zero automatic replay after uncertain delivery');
+
+    // 7. Defined item 020 (collapsed <details>, expanding omits duplicate heading), Empty 021, and Fallback 022!
+    await openWorkRow(page, '.dude/ideas/020-defined-feature.md');
+    const definedCollapsed = await evaluate(page, `(() => {
+      const el = document.querySelector('[data-brainstorm-questions]');
+      return {
+        tagName: el.tagName,
+        open: el.open,
+        summary: el.querySelector('summary')?.textContent?.trim() ?? '',
+      };
+    })()`);
+    assert.equal(definedCollapsed.tagName, 'DETAILS', 'Defined item renders collapsed <details>');
+    assert.equal(definedCollapsed.open, false, 'Defined disclosure collapsed by default');
+    assert.ok(definedCollapsed.summary.includes('Recorded questions and assumptions') && definedCollapsed.summary.includes('2 answered · 0 open'),
+      `Defined summary carries counts: ${definedCollapsed.summary}`);
+    await clickSettingsControl(page, `document.querySelector('[data-brainstorm-questions] > summary')`);
+    await until(() => evaluate(page, `document.querySelector('[data-brainstorm-questions]')?.open === true`), 'Defined disclosure expanded');
+    const definedExpanded = await evaluate(page, `({
+      duplicateH2: document.querySelectorAll('[data-brainstorm-questions] h2').length,
+      bodyText: document.querySelector('[data-brainstorm-questions]').innerText,
+    })`);
+    assert.equal(definedExpanded.duplicateH2, 0, 'Expanded Defined disclosure omits duplicate Recorded questions and assumptions h2');
+    assert.ok(definedExpanded.bodyText.includes('SQLite in local workspace storage.'), 'Defined recorded answer readable');
+
+    // Regression 1 (Blocking 1 + assumption validation polish): verify expanded Defined disclosure computed CSS & assumption limit wording.
+    await clickSettingsControl(page, `document.querySelector('[data-bq-add-assump-toggle]')`);
+    await replaceField(page, '[data-bq-anew]', 'x'.repeat(4097));
+    await clickSettingsControl(page, `document.querySelector('[data-bq-anew-batch]')`);
+    const overLimitMsg = await evaluate(page, `document.querySelector('[data-bq-assumptions] .dude-rqa-err')?.innerText ?? ''`);
+    assert.ok(overLimitMsg.startsWith('Assumption exceeds the 4,096-byte limit'), `Assumption limit wording starts cleanly: ${overLimitMsg}`);
+    await replaceField(page, '[data-bq-anew]', 'Verify batch details list inside Defined disclosure');
+    await clickSettingsControl(page, `document.querySelector('[data-bq-anew-batch]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-bq-batch-bar]'))`), 'Staged batch item inside Defined disclosure');
+    await clickSettingsControl(page, `document.querySelector('[data-bq-batch-toggle]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-rqa-batch-details'))`), 'Expanded staged batch details inside Defined disclosure');
+    const definedStyles = await evaluate(page, `(() => {
+      const body = document.querySelector('.dude-rqa-disclosure-body');
+      const assumpList = document.querySelector('.dude-rqa-assump-list');
+      const batchDetails = document.querySelector('.dude-rqa-batch-details');
+      const assumpH3 = document.querySelector('.dude-rqa-assumptions h3');
+      return {
+        bodyMarginTop: getComputedStyle(body).marginTop,
+        assumpListStyleType: getComputedStyle(assumpList).listStyleType,
+        assumpPaddingInlineStart: getComputedStyle(assumpList).paddingInlineStart,
+        batchListStyleType: getComputedStyle(batchDetails).listStyleType,
+        batchPaddingInlineStart: getComputedStyle(batchDetails).paddingInlineStart,
+        assumpH3Weight: getComputedStyle(assumpH3).fontWeight,
+      };
+    })()`);
+    assert.equal(definedStyles.bodyMarginTop, '0px', 'Defined disclosure body has margin-top: 0px (beats .dude-disclosure > summary ~ *)');
+    assert.equal(definedStyles.assumpListStyleType, 'none', 'Defined assumptions list suppresses disc marker (beats .dude-disclosure ul)');
+    assert.equal(definedStyles.assumpPaddingInlineStart, '0px', 'Defined assumptions list zeroes padding-inline-start (beats .dude-disclosure ul)');
+    assert.equal(definedStyles.batchListStyleType, 'none', 'Defined batch details list suppresses disc marker (beats .dude-disclosure ul)');
+    assert.equal(definedStyles.batchPaddingInlineStart, '0px', 'Defined batch details list zeroes padding-inline-start (beats .dude-disclosure ul)');
+    assert.equal(definedStyles.assumpH3Weight, '600', 'Defined Assumptions heading renders with semibold 600 weight');
+
+    await openWorkRow(page, '.dude/ideas/021-empty-captured.md');
+    const emptyText = await evaluate(page, `document.querySelector('[data-brainstorm-questions]').innerText`);
+    assert.ok(emptyText.includes('No open questions recorded.'), 'Empty state renders cleanly');
+    assert.ok(emptyText.includes('No user-supplied assumptions recorded.'), 'Empty assumptions state renders cleanly');
+
+    await openWorkRow(page, '.dude/ideas/022-fallback-captured.md');
+    const fallbackState = await evaluate(page, `({
+      statusText: document.querySelector('.dude-status-card')?.innerText ?? '',
+      timelineText: document.querySelector('.dude-timeline')?.innerText ?? '',
+      rqaText: document.querySelector('[data-brainstorm-questions]').innerText,
+      rawCount: document.querySelectorAll('[data-brainstorm-questions] pre.dude-rqa-raw').length,
+    })`);
+    assert.ok(fallbackState.statusText.includes('Question count unavailable'), `Fallback StatusCard withholds fake 0: ${fallbackState.statusText}`);
+    assert.ok(fallbackState.timelineText.includes('Brainstorming · count unavailable'), `Fallback timeline withholds fake 0: ${fallbackState.timelineText}`);
+    assert.ok(fallbackState.rqaText.includes('Unrecognized Open Questions format'), 'Fallback notice shown');
+    assert.equal(fallbackState.rawCount, 2, 'Both Open Questions and Assumptions fallback show bounded read-only <pre> excerpts');
+
+    assert.deepEqual(consoleErrors, [], 'Zero console errors across 119 interactive flows');
+    assert.deepEqual(runtimeErrors, [], 'Zero runtime exceptions across 119 interactive flows');
+  } finally {
+    for (const release of holdReleases) { try { release(); } catch {} }
+    for (const c of controllers) { try { c.abort(); } catch {} }
+    try {
+      if (driver) await cleanupBrowserDriver(driver);
+    } finally {
+      try {
+        if (instance) await closeInstance(instanceId);
+      } finally {
+        provider.dispose();
+        await releaseTracking();
+        restorePref();
+        fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+      }
+    }
+  }
+});
+
+test('119 T002: Brainstorming Questions multi-theme WCAG 2.2 AA (all 9 themes + deficient fallback), forced-colors: active, responsive geometry (1440/768/360/200% zoom, 0 overflow, >= 24x24px targets) & approved Round 2 mockup SHA-256', {
+  timeout: 240_000,
+  concurrency: false,
+}, async context => {
+  if (!t010BrowserReady(context)) return;
+
+  const APPROVED_119_MOCKUP = path.join(ROOT, '.dude', 'specs', '119-canvas-brainstorm-questions', 'design', 'canvas-brainstorm-questions.html');
+  const APPROVED_119_SHA256 = '60374bd9d41b15533d7b5bbdf26cceded54bc846ffca79e50b37f42fb33d958a';
+  assert.equal(approvedLfDesignSha256(fs.readFileSync(APPROVED_119_MOCKUP)), APPROVED_119_SHA256,
+    'Approved Round 2 canonical mockup SHA-256 matches spec.md');
+
+  const { createNeedsYou, createReview, openInstance, closeInstance } = await load089Modules();
+  const savedPref = fs.existsSync(PREFERENCE_FILE) ? fs.readFileSync(PREFERENCE_FILE) : null;
+  let prefRestored = false;
+  const restorePref = () => {
+    if (prefRestored) return;
+    prefRestored = true;
+    if (savedPref === null) fs.rmSync(PREFERENCE_FILE, { recursive: true, force: true });
+    else {
+      fs.mkdirSync(path.dirname(PREFERENCE_FILE), { recursive: true });
+      fs.writeFileSync(PREFERENCE_FILE, savedPref);
+    }
+  };
+  fs.rmSync(PREFERENCE_FILE, { recursive: true, force: true });
+
+  const tempRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dude-119-a11y-')));
+  const workspaceRoot = path.join(tempRoot, 'ws');
+  const writeWs = (rel, content) => {
+    const abs = path.join(workspaceRoot, ...rel.split('/'));
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content, 'utf8');
+  };
+
+  writeWs('.dude/ideas/019-visual-check.md', [
+    '---',
+    'title: Visual verification idea',
+    'slug: visual-check',
+    'status: draft',
+    '---',
+    '',
+    '## Idea',
+    '',
+    'Verify flat hairline styling, WCAG 2.2 AA contrast, forced-colors, and responsive reflow.',
+    '',
+    '## Open Questions',
+    '',
+    '1. Which handoff mode should Canvas use for question answers?',
+    '   - Options:',
+    '     - **Route through active Dude session handoff**: Preserves single-writer safety.',
+    '     - **Direct file write**: Edits workspace files from Canvas.',
+    '   - Recommendation: Route through active Dude session handoff',
+    '   - Rationale: Keeps canonical writes inside Dude.',
+    '2. Should advisory recommendations remain visually distinct?',
+    '   - Recommendation: Render a dashed left-ruled advisory block with explicit not-saved copy.',
+    '   - Rationale: Prevents mistaking suggestions for user answers.',
+    '3. How are recorded answers displayed?',
+    '   - Recommendation: Collapse recorded answers.',
+    '   - Answer: Show read-by-default prose with inline Edit.',
+    '',
+    '## Assumptions',
+    '',
+    '- All Canvas themes and GitHub-app host palettes stay WCAG 2.2 AA.',
+    '',
+    '## Coordinator Log',
+    '',
+    '- 2026-12-20 - brainstorm: Seeded visual check fixture.',
+    '',
+  ].join('\n'));
+
+  const releaseTracking = emptyTrackedBoardFixture({ root: workspaceRoot });
+  const provider = createNeedsYou({ root: workspaceRoot, reviewAdapter: createReview({ root: workspaceRoot }) });
+  const session = {
+    sessionId: `t119-a11y-${randomUUID()}`,
+    send: async () => 'msg-a11y',
+    rpc: { queue: { pendingItems: async () => ({ items: [], steeringMessages: [], inFlightSteeringCount: 0 }) } },
+  };
+  provider.bindSession(/** @type {any} */ (session));
+  provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+
+  const instanceId = `t119-a11y-${randomUUID()}`;
+  let instance = null;
+  let driver = null;
+  const foreignRequests = [];
+  const consoleErrors = [];
+  const runtimeErrors = [];
+
+  try {
+    instance = await openInstance(instanceId, () => {}, null, { root: workspaceRoot }, provider);
+    driver = await startBrowser(null, { signal: context?.signal });
+    const { page } = driver;
+    const origin = new URL(instance.url).origin;
+
+    page.on('Runtime.exceptionThrown', event => {
+      runtimeErrors.push(event.exceptionDetails?.exception?.description ?? event.exceptionDetails?.text ?? 'exception');
+    });
+    page.on('Runtime.consoleAPICalled', event => {
+      if (event.type === 'error') consoleErrors.push(event.args?.map(a => a.value ?? a.description).join(' ') ?? 'console.error');
+    });
+    page.on('Network.requestWillBeSent', event => {
+      const url = event.request?.url ?? '';
+      if (url && !url.startsWith(origin) && !/^(?:data|about|blob):/.test(url)) foreignRequests.push(url);
+    });
+
+    await navigate(page, null, 1440, 'light', origin, 900);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-work-path=".dude/ideas/019-visual-check.md"]'))`), 'Workbench ready');
+    await clickSettingsControl(page, `document.querySelector('[data-work-path=".dude/ideas/019-visual-check.md"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-brainstorm-questions]'))`), '019 Overview rendered');
+
+    // Expand Q2 (advisory block) AND stage Q1 into batch bar so every surface is rendered during theme/forced-colors/viewport sweeps!
+    await clickSettingsControl(page, `document.querySelector('[data-bq-opt="1:0"]')`);
+    await clickSettingsControl(page, `document.querySelector('[data-bq-batch="1"]')`);
+    await clickSettingsControl(page, `document.querySelector('[data-bq-expand="2"]')`);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[data-bq-batch-bar]')) && Boolean(document.querySelector('[data-bq-advisory="2"]'))`),
+      'Batch bar, in-place option recommendation, and slim advisory block all mounted');
+
+    const themeMatrix = [
+      { label: 'clearline-light', followAppTheme: false, theme: 'clearline', mode: 'light', host: null, bg: '#ffffff', fg: '#201f1e' },
+      { label: 'clearline-dark', followAppTheme: false, theme: 'clearline', mode: 'dark', host: null, bg: '#2b2a29', fg: '#ffffff' },
+      { label: 'dude-light', followAppTheme: false, theme: 'dude', mode: 'light', host: null, bg: '#f9fbfa', fg: '#13211e' },
+      { label: 'dude-dark', followAppTheme: false, theme: 'dude', mode: 'dark', host: null, bg: '#1c2423', fg: '#e2edea' },
+      { label: 'strata-light', followAppTheme: false, theme: 'strata', mode: 'light', host: null, bg: '#ffffff', fg: '#14161a' },
+      { label: 'strata-dark', followAppTheme: false, theme: 'strata', mode: 'dark', host: null, bg: '#181b20', fg: '#edeff3' },
+      { label: 'github-app-light', followAppTheme: true, theme: 'clearline', mode: 'light', host: 'app-light', bg: '#fbfaff', fg: '#37306b' },
+      { label: 'github-app-dark', followAppTheme: true, theme: 'clearline', mode: 'dark', host: 'app-dark', bg: '#2d2b55', fg: '#ffffff' },
+      { label: 'github-app-deficient', followAppTheme: true, theme: 'clearline', mode: 'dark', host: 'deficient', bg: '#34325a', fg: null },
+    ];
+
+    for (const entry of themeMatrix) {
+      await setAppThemeHost(page, entry.host ?? 'none');
+      storeAppThemeChoice({ followAppTheme: entry.followAppTheme, theme: entry.theme, mode: entry.mode });
+      await evaluate(page, `window.dispatchEvent(new Event('focus'))`);
+      await until(async () => {
+        const cur = await evaluate(page, `(() => {${T085_KIT}
+          const root = document.querySelector('[data-dude-canvas-root]');
+          const bg = kit.hex(kit.surface(root));
+          const fg = kit.hex(kit.over(kit.token('dude-fg-default'), kit.surface(root)));
+          kit.done();
+          return { bg, fg };
+        })()`);
+        return cur.bg === entry.bg && (entry.fg === null || cur.fg === entry.fg);
+      }, `119 theme switch to ${entry.label}`);
+      await settleAboutAnimations(page);
+
+      const textSweep = await t085TextSweep(page);
+      assert.deepEqual(textSweep.failures, [], `119 (${entry.label}): WCAG 2.2 AA text contrast sweep (${textSweep.count} runs, min ${textSweep.min})`);
+
+      const audit = await evaluate(page, `(() => {${T085_KIT}
+        const rqa = document.querySelector('[data-brainstorm-questions]');
+        const root = document.querySelector('[data-dude-canvas-root]');
+        const sendBtn = rqa.querySelector('[data-bq-batch-send]');
+        const textarea = rqa.querySelector('[data-bq-qinput="2"]');
+        const rqaBg = kit.surface(rqa);
+        const btnBg = kit.surface(sendBtn);
+        const btnFg = kit.over(kit.rgba(getComputedStyle(sendBtn).color), btnBg);
+        const taBorder = kit.over(kit.rgba(getComputedStyle(textarea).borderTopColor), rqaBg);
+        const focusRing = kit.over(kit.token('dude-focus-ring'), kit.surface(root));
+        const gradients = [], blurs = [], shadows = [];
+        for (const el of rqa.querySelectorAll('*')) {
+          if (!el.getClientRects().length) continue;
+          const cs = getComputedStyle(el);
+          if (/gradient\\(/i.test(cs.backgroundImage || '')) gradients.push(el.className || el.tagName);
+          if (cs.backdropFilter && cs.backdropFilter !== 'none') blurs.push(el.className || el.tagName);
+          if (cs.boxShadow && cs.boxShadow !== 'none') shadows.push({ cls: el.className || el.tagName, sh: cs.boxShadow });
+        }
+        const res = {
+          btnFill: Math.round(kit.ratio(btnBg, rqaBg) * 100) / 100,
+          btnText: Math.round(kit.ratio(btnFg, btnBg) * 100) / 100,
+          taBorder: Math.round(kit.ratio(taBorder, rqaBg) * 100) / 100,
+          focusRing: Math.round(kit.ratio(focusRing, kit.surface(root)) * 100) / 100,
+          gradients, blurs, shadows,
+        };
+        kit.done();
+        return res;
+      })()`);
+      assert.ok(audit.btnFill >= 3.0, `119 (${entry.label}): primary CTA fill >= 3.0 (${audit.btnFill})`);
+      assert.ok(audit.btnText >= 4.5, `119 (${entry.label}): primary CTA text >= 4.5 (${audit.btnText})`);
+      assert.ok(audit.taBorder >= 3.0, `119 (${entry.label}): textarea border >= 3.0 (${audit.taBorder})`);
+      assert.ok(audit.focusRing >= 3.0, `119 (${entry.label}): focus ring >= 3.0 (${audit.focusRing})`);
+      assert.deepEqual(audit.gradients, [], `119 (${entry.label}): zero gradients`);
+      assert.deepEqual(audit.blurs, [], `119 (${entry.label}): zero backdrop-filter`);
+      assert.deepEqual(audit.shadows, [], `119 (${entry.label}): zero decorative shadows`);
+    }
+
+    // Restore Clearline Light cleanly.
+    await setAppThemeHost(page, 'none');
+    storeAppThemeChoice({ followAppTheme: false, theme: 'clearline', mode: 'light' });
+    await evaluate(page, `window.dispatchEvent(new Event('focus'))`);
+    await until(async () => (await t085Background(page)) === '#ffffff', 'Restored Clearline light');
+
+    // forced-colors: active audit!
+    await page.send('Emulation.setEmulatedMedia', {
+      media: '',
+      features: [{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'forced-colors', value: 'active' }],
+    });
+    await settleBrowserWork(page);
+    const forced = await evaluate(page, `(() => {
+      const rqa = document.querySelector('[data-brainstorm-questions]');
+      return {
+        matches: window.matchMedia('(forced-colors: active)').matches,
+        batchBorder: getComputedStyle(rqa.querySelector('.dude-rqa-batch')).borderTopWidth,
+        advisoryBorder: getComputedStyle(rqa.querySelector('.dude-rqa-advisory')).borderLeftStyle,
+        chipBorder: getComputedStyle(rqa.querySelector('.dude-rqa-chip')).borderTopWidth,
+      };
+    })()`);
+    assert.deepEqual(forced, { matches: true, batchBorder: '1px', advisoryBorder: 'dashed', chipBorder: '1px' },
+      'forced-colors: active draws crisp borders on batch bar, advisory block, and chips');
+    await page.send('Emulation.setEmulatedMedia', {
+      media: '',
+      features: [{ name: 'prefers-color-scheme', value: 'light' }, { name: 'forced-colors', value: 'none' }],
+    });
+    await settleBrowserWork(page);
+
+    // Responsive geometry matrix: 1440x900, 768x900, 360x900, and 200% zoom (720x450 @ DPR 2)!
+    for (const [label, width, height, dpr] of [
+      ['1440x900', 1440, 900, 1],
+      ['768x900', 768, 900, 1],
+      ['360x900', 360, 900, 1],
+      ['200pct-720x450', 720, 450, 2],
+    ]) {
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dpr, mobile: false });
+      await settleBrowserWork(page);
+      const vp = await evaluate(page, `(() => {
+        const rqa = document.querySelector('[data-brainstorm-questions]');
+        const detail = document.querySelector('#dude-panel-context');
+        const smallTargets = [];
+        for (const el of rqa.querySelectorAll('button, textarea, input:not([aria-hidden="true"]), summary, [role="radio"]')) {
+          if (!el.getClientRects().length || el.closest('[hidden], .dude-visually-hidden') || el.getAttribute('aria-hidden') === 'true') continue;
+          const r = el.getBoundingClientRect();
+          if (r.width < 23.5 || r.height < 23.5) {
+            smallTargets.push({ tag: el.tagName, text: (el.textContent || el.getAttribute('aria-label') || '').trim().slice(0, 28), w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 });
+          }
+        }
+        return {
+          docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          detailOverflow: detail ? detail.scrollWidth - detail.clientWidth : 0,
+          smallTargets,
+        };
+      })()`);
+      assert.ok(vp.docOverflow <= 0, `119 (${label}): zero document horizontal overflow (got ${vp.docOverflow})`);
+      assert.ok(vp.detailOverflow <= 0, `119 (${label}): zero panel horizontal overflow (got ${vp.detailOverflow})`);
+      assert.deepEqual(vp.smallTargets, [], `119 (${label}): every interactive target >= 24x24px`);
+    }
+
+    assert.deepEqual(foreignRequests, [], 'Zero external network requests');
+    assert.deepEqual(consoleErrors, [], 'Zero console errors');
+    assert.deepEqual(runtimeErrors, [], 'Zero runtime exceptions');
+  } finally {
+    try {
+      if (driver) await cleanupBrowserDriver(driver);
+    } finally {
+      try {
+        if (instance) await closeInstance(instanceId);
+      } finally {
+        provider.dispose();
+        await releaseTracking();
+        restorePref();
+        fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+      }
+    }
   }
 });
 }

@@ -1,0 +1,2726 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Canvas Brainstorming Questions UI — Feature 119 Phase 1 Mockup</title>
+<link rel="icon" href="data:,">
+<!--
+  FEATURE 119: CANVAS BRAINSTORMING QUESTIONS UI — PHASE 1 OFFLINE MOCKUP
+  Visual baseline: Canvas flat 1px Clearline hairline workspace (052 / 089 / 113).
+  Standalone offline HTML5: zero external network, CDN, font, image, or script requests.
+
+  URL query or hash params (hash overrides query):
+    ?scenario=captured|defined|workbench|empty|fallback|busy|readback
+    &theme=clearline|dude|strata|github-app|github-app-deficient
+    &mode=light|dark &density=comfortable|compact
+    &strip=open|closed &batch=0|1 &view=list|board
+-->
+<style>
+/* =====================================================================
+   0. Page and mock-only preview bar (outside .app)
+   ===================================================================== */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex; flex-direction: column; overflow: hidden;
+  background: #e6e6e3; color: #201f1e;
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+body[data-mode="dark"] { background: #1d1f1f; color: #e6e6e4; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled, [aria-disabled="true"] { cursor: default; }
+[hidden] { display: none !important; }
+.vh {
+  position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+
+.mockstrip {
+  flex: none; position: relative; z-index: 60;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+  padding: 6px 10px; border-bottom: 1px dashed #666662;
+  background: #f2f2ef; color: #201f1e;
+  font: 12px/1.35 system-ui, -apple-system, sans-serif;
+  min-width: 0; max-width: 100%; max-height: 44vh; overflow-y: auto; overflow-x: hidden;
+}
+body[data-mode="dark"] .mockstrip { background: #262828; color: #e6e6e4; border-bottom-color: #9e9e9a; }
+.mockstrip .mk-title { font-weight: 700; white-space: normal; overflow-wrap: anywhere; }
+.mockstrip label {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px;
+  min-height: 28px; max-width: 100%; min-width: 0;
+}
+.mockstrip select, .mockstrip .mk {
+  min-height: 28px; min-width: 28px; padding: 3px 8px;
+  border: 1px solid #666662; border-radius: 4px;
+  background: #ffffff; color: #201f1e; font-size: 12px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  max-width: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: left;
+}
+.mockstrip .mk .ic { width: 14px; height: 14px; flex: none; }
+.mockstrip .mk[aria-pressed="true"],
+.mockstrip .mk.mk-hi {
+  background: #fff4ce; border-color: #7a5800; color: #3d2c00; font-weight: 600;
+}
+.mockstrip .mk:disabled {
+  background: #e9e9e6; border-style: dashed; border-color: #666662; color: #545450;
+}
+body[data-mode="dark"] .mockstrip select,
+body[data-mode="dark"] .mockstrip .mk { background: #2f3131; color: #f0f0ee; border-color: #9e9e9a; }
+body[data-mode="dark"] .mockstrip .mk[aria-pressed="true"],
+body[data-mode="dark"] .mockstrip .mk.mk-hi { background: #45391a; color: #ffe7a8; border-color: #ffb900; }
+body[data-mode="dark"] .mockstrip .mk:disabled {
+  background: #232525; border-style: dashed; border-color: #9e9e9a; color: #b6b6b2;
+}
+.mockstrip .mk-more { display: contents; }
+.mockstrip.closed .mk-more { display: none; }
+.mockstrip :focus-visible { outline: 2px solid #005a9e; outline-offset: 1px; }
+body[data-mode="dark"] .mockstrip :focus-visible { outline-color: #75b6e7; }
+
+.mk-dev { flex: 0 1 auto; max-width: 100%; min-width: 0; }
+.mk-dev[open] { flex: 1 0 100%; }
+.mk-dev > summary {
+  display: inline-flex; align-items: center; gap: 4px;
+  min-height: 28px; min-width: 28px; padding: 3px 8px;
+  border: 1px solid #666662; border-radius: 4px;
+  background: #ffffff; color: #201f1e; cursor: pointer; font-weight: 600;
+  list-style: none; max-width: 100%; overflow-wrap: anywhere;
+}
+body[data-mode="dark"] .mk-dev > summary { background: #2f3131; color: #f0f0ee; border-color: #9e9e9a; }
+.mk-dev > summary::-webkit-details-marker { display: none; }
+.mk-dev > summary .ic { width: 14px; height: 14px; flex: none; transition: transform 120ms; }
+.mk-dev[open] > summary .ic { transform: rotate(90deg); }
+.mk-dev-body {
+  margin-top: 6px; padding: 8px 10px; border: 1px dashed #666662; border-radius: 4px;
+  background: #ffffff; color: #201f1e; display: grid; gap: 6px;
+  width: 100%; max-width: min(100%, 920px); max-height: 220px;
+  overflow-y: auto; overflow-x: hidden; min-width: 0; overflow-wrap: anywhere;
+}
+body[data-mode="dark"] .mk-dev-body { background: #1f2121; color: #ebebea; border-color: #9e9e9a; }
+.mk-dev-body ol { margin: 0; padding-left: 18px; display: grid; gap: 4px; min-width: 0; }
+
+@media (max-width: 480px) {
+  .mockstrip { padding: 5px 6px; gap: 4px 6px; }
+  .mockstrip label { flex: 1 1 135px; }
+  .mockstrip select { width: 100%; }
+}
+
+.stage {
+  position: relative; flex: 1; min-height: 0; min-width: 0;
+  display: flex; align-items: stretch; overflow: hidden;
+}
+
+/* =====================================================================
+   1. Canvas type, density, focus (exact shipped --d-* hairline tokens)
+   ===================================================================== */
+.app {
+  --t-md: var(--fs);
+  --t-sm: max(12px, calc(var(--fs) - 1px));
+  --t-xs: max(12px, calc(var(--fs) - 2px));
+  --t-h1: calc(var(--fs) + 6px);
+  --t-h2: calc(var(--fs) + 2px);
+  --t-h3: var(--fs);
+  --ctl: 32px; --row: 36px; --hdr: 46px; --pad: 18px; --gap: 12px;
+  position: relative; flex: 1; display: flex; flex-direction: column;
+  min-width: 0; min-height: 0; overflow: hidden;
+  background: var(--d-bg-surface); color: var(--d-fg-default);
+  font-family: var(--d-font-ui); font-size: var(--fs); line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.app[data-mode="light"] { color-scheme: light; }
+.app[data-mode="dark"] { color-scheme: dark; }
+.app[data-density="compact"] { --ctl: 28px; --row: 30px; --hdr: 42px; --pad: 12px; --gap: 8px; }
+.app button { color: inherit; }
+.mono, code, kbd, pre { font-family: var(--d-font-mono); }
+code { font-size: 0.91em; overflow-wrap: anywhere; }
+.muted { color: var(--d-fg-muted); }
+.app :focus { outline: none; }
+.app :focus-visible { outline: 2px solid var(--d-focus-ring); outline-offset: 2px; }
+.app [tabindex="-1"]:is(h1, h2, h3, section, article):focus-visible { outline: none; }
+svg.ic {
+  width: 15px; height: 15px; flex: none; fill: none;
+  stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
+}
+svg.ic .f { fill: currentColor; stroke: none; }
+h1, h2, h3, h4, p, ul, ol, dl, dd, fieldset, legend, pre { margin: 0; }
+ul.plain, ol.plain { list-style: none; padding: 0; }
+
+/* =====================================================================
+   2. Chrome: top bar, two-pane flat hairline shell, drawer, status bar
+   ===================================================================== */
+.skip {
+  position: absolute; left: 8px; top: -80px; z-index: 90;
+  padding: 6px 10px; border: 1px solid var(--d-border-control);
+  border-radius: var(--d-r-ctl); background: var(--d-bg-raised); color: var(--d-fg-default);
+}
+.skip:focus { top: 8px; }
+
+.topbar {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
+  min-height: var(--hdr); padding: 6px 12px;
+  border-bottom: 1px solid var(--d-border-control); background: var(--d-bg-surface); min-width: 0;
+}
+.tb-left {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
+  flex: 1 1 180px; min-width: 0;
+}
+.tb-brand {
+  font-weight: 600; font-size: var(--t-sm); color: var(--d-fg-muted);
+  white-space: normal; overflow-wrap: anywhere;
+}
+.tb-sep { color: var(--d-fg-muted); }
+.tb-title {
+  font-size: var(--t-h2); font-weight: 600; min-width: 0;
+  overflow-wrap: anywhere; white-space: normal;
+}
+.tb-right {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
+  gap: 6px; margin-left: auto; min-width: 0; max-width: 100%;
+}
+
+.shell {
+  position: relative; flex: 1; min-height: 0; min-width: 0;
+  display: flex; align-items: stretch; overflow: hidden;
+}
+.pane {
+  position: relative; min-width: 0; min-height: 0;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.pane.nav {
+  flex: none; width: 252px;
+  background: var(--d-bg-nav); border-right: 1px solid var(--d-border-control);
+}
+.pane.center { flex: 1 1 auto; background: var(--d-bg-surface); }
+.pane.nav.drawer {
+  position: absolute; top: 0; bottom: 0; left: 0; z-index: 50;
+  width: min(276px, calc(100% - 24px));
+  border-right: 1px solid var(--d-border-control);
+}
+.backdrop { position: absolute; inset: 0; z-index: 40; background: var(--d-scrim); }
+.scroll { flex: 1 1 auto; min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden; }
+
+.statusbar {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px;
+  min-height: 28px; padding: 4px 12px;
+  border-top: 1px solid var(--d-border-control); background: var(--d-bg-nav);
+  color: var(--d-fg-muted); font-size: var(--t-xs); min-width: 0;
+}
+.statusbar .sb { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.statusbar .sb b { color: var(--d-fg-default); font-weight: 600; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--d-fg-muted); flex: none; }
+.dot.ok { background: var(--d-success-fg); }
+.dot.warn { background: var(--d-attention-fg); }
+.dot.info { background: var(--d-info-fg); }
+
+/* =====================================================================
+   3. Controls (WCAG 2.2 AA >= 3:1 control borders, >= 24x24px targets)
+   ===================================================================== */
+.ib {
+  display: inline-flex; flex: none; align-items: center; justify-content: center;
+  min-width: var(--ctl); min-height: var(--ctl); padding: 4px 6px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-raised); color: var(--d-fg-default);
+}
+.ib:hover:not(:disabled) { background: var(--d-bg-hover-solid); }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: var(--ctl); min-width: 28px; padding: 4px 11px;
+  border: var(--d-bw) solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-raised); color: var(--d-fg-default);
+  font-size: var(--t-sm); font-weight: var(--d-w-med); line-height: 1.3;
+  white-space: normal; overflow-wrap: anywhere; text-align: center; max-width: 100%;
+}
+.btn.sm { min-height: 28px; padding: 3px 9px; font-size: var(--t-xs); }
+.btn:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--d-bg-hover-solid); }
+.btn:active:not(:disabled):not([aria-disabled="true"]) { background: var(--d-bg-pressed); }
+.btn[aria-expanded="true"],
+.btn[aria-pressed="true"] { background: var(--d-bg-selected); border-color: var(--d-accent-emphasis); }
+.btn.primary {
+  border-color: var(--d-accent-emphasis); background: var(--d-accent-emphasis);
+  color: var(--d-fg-onAccent); font-weight: 600;
+}
+.btn.primary:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--d-accent-emphasis-hover); border-color: var(--d-accent-emphasis-hover);
+}
+.btn.quiet {
+  background: var(--d-bg-surface);
+}
+.btn:disabled, .btn[aria-disabled="true"] {
+  background: var(--d-bg-sunken); color: var(--d-fg-muted);
+  border-style: dashed; border-color: var(--d-border-control);
+}
+.btn.primary:disabled, .btn.primary[aria-disabled="true"] {
+  background: var(--d-bg-sunken); color: var(--d-fg-muted);
+  border-style: dashed; border-color: var(--d-border-control);
+}
+
+.inchip {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: var(--ctl); min-width: 28px; padding: 4px 10px;
+  border: var(--d-bw) solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-raised); color: var(--d-fg-default);
+  font-size: var(--t-sm); white-space: normal; overflow-wrap: anywhere; max-width: 100%;
+}
+.inchip:hover { background: var(--d-bg-hover-solid); }
+.inchip[aria-current="page"] { background: var(--d-bg-selected); border-color: var(--d-accent-emphasis); font-weight: 600; }
+.inchip .cnt { font-weight: 600; }
+.inchip .cnt.warn { color: var(--d-attention-fg); }
+
+.pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  min-height: 22px; padding: 1px 8px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-pill-r);
+  background: var(--d-bg-sunken); color: var(--d-fg-default);
+  font-size: var(--t-xs); font-weight: 600; line-height: 1.3;
+  white-space: normal; overflow-wrap: anywhere; max-width: 100%;
+}
+.pill.ok { background: var(--d-success-subtle); color: var(--d-success-fg); border-color: var(--d-success-fg); }
+.pill.warn { background: var(--d-attention-subtle); color: var(--d-attention-fg); border-color: var(--d-attention-fg); }
+.pill.info { background: var(--d-info-subtle); color: var(--d-info-fg); border-color: var(--d-info-fg); }
+.pill.err { background: var(--d-danger-subtle); color: var(--d-danger-fg); border-color: var(--d-danger-fg); }
+.pill.accent { background: var(--d-accent-subtle); color: var(--d-accent-fg); border-color: var(--d-accent-emphasis); }
+
+.input, .textarea {
+  display: block; width: 100%; max-width: 100%; min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-raised); color: var(--d-fg-default);
+  font-size: var(--t-sm); line-height: 1.45;
+}
+.input { min-height: var(--ctl); }
+.textarea { min-height: 76px; resize: vertical; }
+.input::placeholder, .textarea::placeholder { color: var(--d-fg-muted); opacity: 1; }
+
+.field-label {
+  display: block; font-size: var(--t-xs); font-weight: 600; color: var(--d-fg-default);
+  margin-bottom: 4px;
+}
+.field-err {
+  margin-top: 4px; font-size: var(--t-xs); font-weight: 600; color: var(--d-danger-fg);
+  display: flex; align-items: center; gap: 5px;
+}
+
+/* =====================================================================
+   4. Left navigation rail
+   ===================================================================== */
+.nav-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 10px 10px 6px; border-bottom: 1px solid var(--d-divider);
+}
+.nav-head-title { font-size: var(--t-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--d-fg-muted); }
+.nav-sec { padding: 8px 8px 6px; display: grid; gap: 3px; }
+.nav-sec + .nav-sec { border-top: 1px solid var(--d-divider); }
+.nav-sec-lbl {
+  padding: 4px 8px 2px; font-size: var(--t-xs); font-weight: 600; color: var(--d-fg-muted);
+}
+.nav-row {
+  display: flex; align-items: flex-start; gap: 8px; width: 100%; min-width: 0;
+  min-height: var(--row); padding: 6px 8px; text-align: left;
+  border: 1px solid transparent; border-radius: var(--d-r-ctl);
+  background: transparent; color: var(--d-fg-default); font-size: var(--t-sm);
+}
+.nav-row:hover { background: var(--d-bg-hover-solid); }
+.nav-row[aria-current="page"] {
+  background: var(--d-bg-selected); border-color: var(--d-border-control); font-weight: 600;
+}
+.nav-row .nl { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.nav-row .nsub {
+  display: block; font-size: var(--t-xs); font-weight: 400; color: var(--d-fg-muted);
+  margin-top: 1px; overflow-wrap: anywhere;
+}
+.nav-row .nc {
+  flex: none; font-size: var(--t-xs); font-weight: 600;
+  padding: 1px 6px; border: 1px solid var(--d-border-control); border-radius: var(--d-pill-r);
+  background: var(--d-bg-raised); color: var(--d-fg-default);
+}
+.nav-row .nc.warn { background: var(--d-attention-subtle); color: var(--d-attention-fg); border-color: var(--d-attention-fg); }
+
+/* =====================================================================
+   5. Workspace main layout, Header, Lifecycle Timeline, Tabs
+   ===================================================================== */
+.wrap {
+  width: 100%; max-width: 960px; margin: 0 auto;
+  padding: var(--pad); display: flex; flex-direction: column; gap: var(--gap); min-width: 0;
+}
+.item-header {
+  display: flex; flex-direction: column; gap: 6px;
+  padding-bottom: var(--gap); border-bottom: 1px solid var(--d-divider); min-width: 0;
+}
+.item-title {
+  font-size: var(--t-h1); font-weight: 600; line-height: 1.25;
+  overflow-wrap: anywhere; min-width: 0;
+}
+.item-num { color: var(--d-fg-muted); font-family: var(--d-font-mono); font-weight: 600; margin-right: 4px; }
+.item-meta {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+  font-size: var(--t-xs); color: var(--d-fg-muted); min-width: 0;
+}
+
+/* Lifecycle timeline (flat 1px Clearline step bar) */
+.timeline {
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-surface); padding: 10px 12px; display: grid; gap: 8px; min-width: 0;
+}
+.tl-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 4px 10px; font-size: var(--t-xs); color: var(--d-fg-muted);
+}
+.tl-head strong { color: var(--d-fg-default); font-weight: 600; }
+.tl-steps {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr));
+  gap: 6px; min-width: 0;
+}
+.tl-step {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  min-height: 44px; padding: 7px 9px; text-align: left;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-surface); color: var(--d-fg-default); min-width: 0; width: 100%;
+}
+.tl-step:hover { background: var(--d-bg-hover-solid); }
+.tl-step.cur {
+  background: var(--d-accent-subtle); border-color: var(--d-accent-emphasis);
+  border-left-width: 3px;
+}
+.tl-step.done { background: var(--d-bg-sunken); }
+.tl-step .tl-top {
+  display: flex; align-items: center; gap: 5px; font-size: var(--t-sm); font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.tl-step.cur .tl-top { color: var(--d-accent-fg); }
+.tl-step.done .tl-top { color: var(--d-success-fg); }
+.tl-step .tl-sub { font-size: var(--t-xs); color: var(--d-fg-muted); overflow-wrap: anywhere; }
+
+/* Tabs */
+.tabs {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
+  border-bottom: 1px solid var(--d-border-control); min-width: 0;
+}
+.tabs [role="tab"] {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: var(--ctl); min-width: 28px; padding: 6px 12px;
+  border: 1px solid transparent; border-bottom: 2px solid transparent;
+  border-radius: var(--d-r-ctl) var(--d-r-ctl) 0 0;
+  background: transparent; color: var(--d-fg-muted);
+  font-size: var(--t-sm); font-weight: 600; margin-bottom: -1px;
+  white-space: normal; overflow-wrap: anywhere;
+}
+.tabs [role="tab"]:hover { background: var(--d-bg-hover-solid); color: var(--d-fg-default); }
+.tabs [role="tab"][aria-selected="true"] {
+  color: var(--d-fg-default); background: var(--d-bg-surface);
+  border-color: var(--d-border-control); border-bottom-color: var(--d-accent-emphasis);
+}
+.tab-cnt {
+  padding: 0 6px; border: 1px solid var(--d-border-control); border-radius: var(--d-pill-r);
+  font-size: var(--t-xs); background: var(--d-bg-sunken); color: var(--d-fg-default);
+}
+
+/* =====================================================================
+   6. Sections, Status Card, Notices, Disclosures
+   ===================================================================== */
+.section {
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-surface); padding: 14px; display: flex; flex-direction: column;
+  gap: 10px; min-width: 0;
+}
+.section.status-card { background: var(--d-bg-sunken); }
+.sec-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px 10px; min-width: 0;
+}
+.sec-head-left { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.sec-head h2 { font-size: var(--t-h2); font-weight: 600; overflow-wrap: anywhere; }
+.sec-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+
+.status-summary { font-size: var(--t-md); font-weight: 600; color: var(--d-fg-default); overflow-wrap: anywhere; }
+.status-count {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+  font-size: var(--t-sm); color: var(--d-fg-default);
+}
+.prose { font-size: var(--t-sm); color: var(--d-fg-default); overflow-wrap: anywhere; }
+.prose-muted { font-size: var(--t-sm); color: var(--d-fg-muted); overflow-wrap: anywhere; }
+
+.notice {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 9px 11px; border: 1px solid var(--d-border-control); border-left-width: 3px;
+  border-radius: var(--d-r-ctl); background: var(--d-bg-sunken); color: var(--d-fg-default);
+  font-size: var(--t-sm); min-width: 0; overflow-wrap: anywhere;
+}
+.notice .ic { margin-top: 2px; flex: none; }
+.notice-body { flex: 1 1 auto; min-width: 0; display: grid; gap: 4px; }
+.notice.info { background: var(--d-info-subtle); border-color: var(--d-info-fg); }
+.notice.info .ic { color: var(--d-info-fg); }
+.notice.warn { background: var(--d-attention-subtle); border-color: var(--d-attention-fg); }
+.notice.warn .ic { color: var(--d-attention-fg); }
+.notice.err { background: var(--d-danger-subtle); border-color: var(--d-danger-fg); }
+.notice.err .ic { color: var(--d-danger-fg); }
+.notice.ok { background: var(--d-success-subtle); border-color: var(--d-success-fg); }
+.notice.ok .ic { color: var(--d-success-fg); }
+
+.boundary-note {
+  display: flex; align-items: flex-start; gap: 7px;
+  padding: 7px 10px; border: 1px solid var(--d-border-control);
+  border-radius: var(--d-r-ctl); background: var(--d-bg-sunken);
+  font-size: var(--t-xs); color: var(--d-fg-muted); min-width: 0; overflow-wrap: anywhere;
+}
+.boundary-note .ic { color: var(--d-fg-muted); margin-top: 1px; }
+
+/* Inline sub-composer (Keep brainstorming, Recommend guiding note, Add assumption) */
+.sub-composer {
+  display: grid; gap: 8px; padding: 10px 12px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-surface); min-width: 0;
+}
+.action-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0;
+}
+
+/* =====================================================================
+   7. Recorded Questions, Advisory Recommendations, Choices, Batch Bar
+   ===================================================================== */
+.batch-bar {
+  display: grid; gap: 8px; padding: 10px 12px;
+  border: 1px solid var(--d-accent-emphasis); border-left-width: 3px;
+  border-radius: var(--d-r-ctl); background: var(--d-accent-subtle);
+  color: var(--d-fg-default); min-width: 0;
+}
+.batch-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px;
+}
+.batch-title {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: var(--t-sm); font-weight: 700; color: var(--d-accent-fg);
+}
+.batch-list { display: grid; gap: 5px; min-width: 0; }
+.batch-item {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px;
+  padding: 6px 8px; border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-surface); font-size: var(--t-xs); min-width: 0;
+}
+.batch-item-txt { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.batch-item-txt strong { color: var(--d-fg-default); }
+
+/* Flat hairline question list (no decorative card-in-card nesting) */
+.q-list {
+  display: flex; flex-direction: column;
+  border-top: 1px solid var(--d-border-control); min-width: 0;
+}
+.q-row {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 14px 0; border-bottom: 1px solid var(--d-border-control); min-width: 0;
+}
+.q-row:last-child { border-bottom: 0; padding-bottom: 2px; }
+.q-top {
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;
+  gap: 6px 10px; min-width: 0;
+}
+.q-prompt-wrap {
+  display: flex; align-items: flex-start; gap: 8px; flex: 1 1 160px; min-width: 0;
+}
+.q-num {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  min-width: 30px; height: 24px; padding: 0 6px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-sm);
+  background: var(--d-bg-sunken); color: var(--d-fg-default);
+  font-family: var(--d-font-mono); font-size: var(--t-xs); font-weight: 700;
+}
+.q-prompt {
+  font-size: var(--t-md); font-weight: 600; color: var(--d-fg-default);
+  overflow-wrap: anywhere; min-width: 0;
+}
+.q-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+
+/* Advisory recommendation block: unmistakably distinct from recorded user answers */
+.advisory {
+  display: grid; gap: 7px; padding: 10px 12px;
+  border: 1px dashed var(--d-info-fg); border-left: 3px solid var(--d-info-fg);
+  border-radius: var(--d-r-ctl); background: var(--d-info-subtle);
+  color: var(--d-fg-default); min-width: 0;
+}
+.advisory-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  font-size: var(--t-xs); font-weight: 700; color: var(--d-info-fg);
+  overflow-wrap: anywhere;
+}
+.advisory-text { font-size: var(--t-sm); color: var(--d-fg-default); overflow-wrap: anywhere; }
+.advisory-rationale { font-size: var(--t-xs); color: var(--d-fg-muted); overflow-wrap: anywhere; }
+
+/* Optional discrete choices fieldset */
+.choices-fs {
+  border: 0; padding: 0; display: grid; gap: 6px; min-width: 0;
+}
+.choices-fs legend {
+  font-size: var(--t-xs); font-weight: 600; color: var(--d-fg-muted); margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+.choice-opt {
+  display: flex; align-items: flex-start; gap: 8px;
+  min-height: var(--ctl); padding: 7px 10px;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-raised); color: var(--d-fg-default);
+  cursor: pointer; min-width: 0;
+}
+.choice-opt:hover { background: var(--d-bg-hover-solid); }
+.choice-opt.selected {
+  background: var(--d-accent-subtle); border-color: var(--d-accent-emphasis);
+}
+.choice-opt input[type="radio"] {
+  appearance: none; -webkit-appearance: none;
+  flex: none; position: relative; display: grid; place-items: center;
+  width: 24px; height: 24px; min-width: 24px; min-height: 24px; margin: -2px 0 0 -2px;
+  border: 0; border-radius: 50%; background: transparent; cursor: pointer;
+}
+.choice-opt input[type="radio"]::before {
+  content: ""; width: 16px; height: 16px; border-radius: 50%;
+  border: 2px solid var(--d-border-control); background: var(--d-bg-raised);
+}
+.choice-opt input[type="radio"]:checked::before {
+  border-color: var(--d-accent-emphasis);
+}
+.choice-opt input[type="radio"]:checked::after {
+  content: ""; position: absolute; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--d-accent-emphasis);
+}
+.rb-preview {
+  display: grid; gap: 4px; padding: 8px 10px;
+  border: 1px dashed var(--d-info-fg); border-left: 3px solid var(--d-info-fg);
+  border-radius: var(--d-r-ctl); background: var(--d-info-subtle);
+  font-size: var(--t-xs); color: var(--d-fg-default); min-width: 0; overflow-wrap: anywhere;
+}
+.rb-preview-lbl {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-weight: 700; color: var(--d-info-fg);
+}
+.rec-hint {
+  margin-top: 4px; font-size: var(--t-xs); color: var(--d-info-fg);
+  display: flex; align-items: center; gap: 5px; overflow-wrap: anywhere;
+}
+.choice-copy { display: grid; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.choice-lbl { font-size: var(--t-sm); font-weight: 600; color: var(--d-fg-default); overflow-wrap: anywhere; }
+.choice-desc { font-size: var(--t-xs); color: var(--d-fg-muted); overflow-wrap: anywhere; }
+
+/* Recorded user answer (read-by-default) */
+.recorded-answer {
+  display: grid; gap: 8px; padding: 10px 12px;
+  border: 1px solid var(--d-border-control); border-left: 3px solid var(--d-success-fg);
+  border-radius: var(--d-r-ctl); background: var(--d-bg-sunken); min-width: 0;
+}
+.recorded-answer-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px;
+}
+.recorded-answer-lbl {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: var(--t-xs); font-weight: 700; color: var(--d-success-fg);
+}
+.recorded-answer-body {
+  font-size: var(--t-sm); color: var(--d-fg-default);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+
+/* Superseded earlier recommendation disclosure */
+.superseded, .rqa-disclosure {
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-surface); min-width: 0;
+}
+.superseded > summary, .rqa-disclosure > summary {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 36px; padding: 7px 12px; cursor: pointer; list-style: none;
+  font-size: var(--t-sm); font-weight: 600; color: var(--d-fg-default);
+  overflow-wrap: anywhere;
+}
+.superseded > summary { min-height: 30px; padding: 5px 10px; font-size: var(--t-xs); color: var(--d-fg-muted); }
+.superseded > summary::-webkit-details-marker,
+.rqa-disclosure > summary::-webkit-details-marker { display: none; }
+.disc-left { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.superseded > summary .chev,
+.rqa-disclosure > summary .chev { transition: transform 120ms; }
+.superseded[open] > summary .chev,
+.rqa-disclosure[open] > summary .chev { transform: rotate(90deg); }
+.superseded-body {
+  padding: 8px 10px 10px; border-top: 1px solid var(--d-divider);
+  display: grid; gap: 4px; font-size: var(--t-xs); color: var(--d-fg-muted);
+  overflow-wrap: anywhere;
+}
+.rqa-disclosure-body {
+  padding: 12px 14px 14px; border-top: 1px solid var(--d-border-control);
+  display: flex; flex-direction: column; gap: 10px; min-width: 0;
+}
+
+/* Assumptions subsection */
+.assumptions {
+  padding-top: 12px; border-top: 1px solid var(--d-border-control);
+  display: flex; flex-direction: column; gap: 8px; min-width: 0;
+}
+.assump-list { display: grid; gap: 6px; min-width: 0; }
+.assump-row {
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px;
+  padding: 8px 10px; border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-sunken); min-width: 0;
+}
+.assump-txt { flex: 1 1 200px; font-size: var(--t-sm); color: var(--d-fg-default); overflow-wrap: anywhere; }
+.assump-id {
+  font-family: var(--d-font-mono); font-size: var(--t-xs); font-weight: 700;
+  color: var(--d-fg-muted); margin-right: 6px;
+}
+
+/* Fallback raw excerpt */
+.raw-excerpt {
+  padding: 10px 12px; border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-sunken); color: var(--d-fg-default);
+  font-size: var(--t-xs); line-height: 1.5;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 220px; overflow-y: auto; overflow-x: hidden; max-width: 100%;
+}
+
+/* =====================================================================
+   8. Activity log, Workbench List & Board, Inbox view
+   ===================================================================== */
+.events { display: grid; gap: 8px; min-width: 0; }
+.event-row {
+  padding: 8px 10px; border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-sunken); display: grid; gap: 3px; font-size: var(--t-sm); min-width: 0;
+}
+.event-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: var(--t-xs); color: var(--d-fg-muted); }
+
+.wb-list {
+  display: flex; flex-direction: column;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  overflow: hidden; min-width: 0;
+}
+.wb-row {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+  width: 100%; min-height: 46px; padding: 10px 12px; text-align: left;
+  border: 0; border-bottom: 1px solid var(--d-border-control);
+  background: var(--d-bg-surface); color: var(--d-fg-default); min-width: 0;
+}
+.wb-row:last-child { border-bottom: 0; }
+.wb-row:hover { background: var(--d-bg-hover-solid); }
+.wb-row-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 8px; flex: 1 1 220px; min-width: 0; }
+.wb-row-title { font-size: var(--t-sm); font-weight: 600; overflow-wrap: anywhere; }
+.wb-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+
+.wb-board {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 10px; align-items: start; min-width: 0;
+}
+.wb-col {
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-sunken); padding: 10px; display: grid; gap: 8px; min-width: 0;
+}
+.wb-col-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding-bottom: 6px; border-bottom: 1px solid var(--d-border-control);
+  font-size: var(--t-sm); font-weight: 700;
+}
+.wb-card {
+  display: grid; gap: 6px; width: 100%; padding: 9px 10px; text-align: left;
+  border: 1px solid var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-raised); color: var(--d-fg-default); min-width: 0;
+}
+.wb-card:hover { background: var(--d-bg-hover-solid); }
+
+.empty-state {
+  padding: 16px 14px; border: 1px dashed var(--d-border-control); border-radius: var(--d-r-ctl);
+  background: var(--d-bg-sunken); display: grid; gap: 8px; min-width: 0;
+}
+
+@media (max-width: 480px) {
+  .wrap { padding: 12px 10px; }
+  .section { padding: 11px 10px; }
+  .rqa-disclosure-body { padding: 10px; }
+  .tl-steps { grid-template-columns: 1fr; }
+  .wb-board { grid-template-columns: 1fr; }
+}
+
+/* =====================================================================
+   9. Forced colors (Windows / macOS High Contrast) & reduced motion
+   ===================================================================== */
+@media (forced-colors: active) {
+  .app :focus-visible, .mockstrip :focus-visible { outline: 2px solid Highlight; }
+  .btn, .ib, .inchip, .input, .textarea, .pill, .section, .timeline, .tl-step,
+  .notice, .boundary-note, .sub-composer, .batch-bar, .batch-item, .q-num,
+  .advisory, .choice-opt, .recorded-answer, .rb-preview, .superseded, .rqa-disclosure,
+  .assump-row, .raw-excerpt, .event-row, .wb-list, .wb-row, .wb-col, .wb-card,
+  .empty-state, .pane.nav, .topbar, .statusbar, .mk-dev > summary, .mk-dev-body {
+    border-color: CanvasText;
+  }
+  .choice-opt input[type="radio"]::before {
+    forced-color-adjust: none; border-color: CanvasText; background: Canvas;
+  }
+  .choice-opt input[type="radio"]:checked::before {
+    forced-color-adjust: none; border-color: Highlight; background: Canvas;
+  }
+  .choice-opt input[type="radio"]:checked::after {
+    forced-color-adjust: none; background: Highlight;
+  }
+  .btn.primary:not(:disabled):not([aria-disabled="true"]) {
+    forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight;
+  }
+  .btn:disabled, .btn[aria-disabled="true"] {
+    forced-color-adjust: none; background: Canvas; color: GrayText; border-color: GrayText;
+  }
+  .advisory { border-style: dashed; border-left: 3px solid Highlight; }
+  .recorded-answer { border-left: 3px solid CanvasText; }
+  .batch-bar { border-color: Highlight; border-left: 3px solid Highlight; }
+  .choice-opt.selected,
+  .tl-step.cur,
+  .nav-row[aria-current="page"],
+  .tabs [role="tab"][aria-selected="true"],
+  .btn[aria-expanded="true"],
+  .btn[aria-pressed="true"] {
+    outline: 2px solid Highlight; outline-offset: -2px;
+  }
+  .dot { forced-color-adjust: none; background: CanvasText; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+<defs>
+  <symbol id="i-menu" viewBox="0 0 16 16"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></symbol>
+  <symbol id="i-panel-left" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 2.75v10.5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></symbol>
+  <symbol id="i-chev-right" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5"/></symbol>
+  <symbol id="i-inbox" viewBox="0 0 16 16"><path d="M2.25 9.25 4 3.25h8l1.75 6v3.5a1 1 0 0 1-1 1h-9.5a1 1 0 0 1-1-1z"/><path d="M2.25 9.25H5.5l.75 1.5h3.5l.75-1.5h3.25"/></symbol>
+  <symbol id="i-list" viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h10"/></symbol>
+  <symbol id="i-board" viewBox="0 0 16 16"><rect x="2" y="2.5" width="3.5" height="11" rx=".8"/><rect x="6.25" y="2.5" width="3.5" height="8" rx=".8"/><rect x="10.5" y="2.5" width="3.5" height="9.5" rx=".8"/></symbol>
+  <symbol id="i-doc" viewBox="0 0 16 16"><path d="M4 2.25h5.5L13 5.75v8H4z"/><path d="M9.5 2.25v3.5H13M6 8.5h4.5M6 11h3"/></symbol>
+  <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M8 7.25v3.5"/><circle class="f" cx="8" cy="5.25" r=".8"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 16 16"><path d="M8 2.25 14.25 13H1.75z"/><path d="M8 6.5v3"/><circle class="f" cx="8" cy="11.1" r=".75"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M8 5v3.5"/><circle class="f" cx="8" cy="11" r=".8"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M8 4.75V8l2.25 1.5"/></symbol>
+  <symbol id="i-send" viewBox="0 0 16 16"><path d="M2.5 7.75 13.5 2.5 10.25 13.5 7.75 9z"/><path d="M7.75 9 13.5 2.5"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 16 16"><path d="M11 2.5l2.5 2.5-7.5 7.5H3.5V10z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.25v9.5M3.25 8h9.5"/></symbol>
+  <symbol id="i-batch" viewBox="0 0 16 16"><path d="M2.5 5.25 8 2.5l5.5 2.75L8 8z"/><path d="M2.5 8.5 8 11.25l5.5-2.75"/><path d="M2.5 11.25 8 14l5.5-2.75"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 16 16"><path d="M8 2l1.4 4.1L13.5 7.5l-4.1 1.4L8 13l-1.4-4.1L2.5 7.5l4.1-1.4z"/></symbol>
+  <symbol id="i-back" viewBox="0 0 16 16"><path d="M13 8H3.5M7.5 4l-4 4 4 4"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.45-3.55M13 2.75v3h-3"/></symbol>
+</defs>
+</svg>
+
+<div id="strip-root"></div>
+<div class="stage" id="stage"><div class="app" id="app"></div></div>
+<div id="live" class="vh" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+
+/* =====================================================================
+   1. Utilities
+   ===================================================================== */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ic = (id, cls = '') => `<svg class="ic${cls ? ` ${cls}` : ''}" aria-hidden="true" focusable="false"><use href="#i-${id}"></use></svg>`;
+const plural = (n, w, many = `${w}s`) => `${n} ${n === 1 ? w : many}`;
+const announce = (msg) => { const l = $('#live'); if (!l) return; l.textContent = ''; setTimeout(() => { l.textContent = msg; }, 20); };
+const clip = (s, n = 72) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}...` : t; };
+
+/* =====================================================================
+   2. Exact 9-Theme Canvas Palette + Shipped WCAG 2.2 AA Enforcement
+   ===================================================================== */
+const THEMES = {
+  clearline: {
+    id: 'clearline', name: 'Clearline',
+    fonts: {
+      ui: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+      mono: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace',
+    },
+    shape: { radiusSm: '2px', radiusMd: '4px', radiusLg: '8px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#F3F2F1', 'bg.nav': '#F3F2F1', 'bg.surface': '#FFFFFF', 'bg.raised': '#FFFFFF', 'bg.sunken': '#F3F2F1',
+        'bg.hover': 'rgba(32, 31, 30, 0.06)', 'bg.selected': '#EDEBE9',
+        'fg.default': '#201F1E', 'fg.muted': '#605E5C', 'fg.subtle': '#605E5C', 'fg.onAccent': '#FFFFFF', 'fg.link': '#0065B3',
+        'border.default': '#E1DFDD', 'border.muted': '#EDEBE9', 'border.control': '#767676',
+        'accent.fg': '#0065B3', 'accent.emphasis': '#0067B8', 'accent.subtle': '#DEECF9', 'focus.ring': '#005A9E',
+        'success.fg': '#107C10', 'success.subtle': '#DFF6DD', 'attention.fg': '#7A5800', 'attention.subtle': '#FFF4CE',
+        'danger.fg': '#A4262C', 'danger.subtle': '#FDE7E9', 'info.fg': '#0067B8', 'info.subtle': '#DEECF9',
+        scrim: 'rgba(32, 31, 30, 0.4)',
+      },
+      dark: {
+        'bg.canvas': '#1B1A19', 'bg.nav': '#1B1A19', 'bg.surface': '#2B2A29', 'bg.raised': '#323130', 'bg.sunken': '#1B1A19',
+        'bg.hover': 'rgba(255, 255, 255, 0.07)', 'bg.selected': '#3B3A39',
+        'fg.default': '#FFFFFF', 'fg.muted': '#C8C6C4', 'fg.subtle': '#C8C6C4', 'fg.onAccent': '#000000', 'fg.link': '#75B6E7',
+        'border.default': '#737373', 'border.muted': '#484644', 'border.control': '#A19F9D',
+        'accent.fg': '#75B6E7', 'accent.emphasis': '#297FC3', 'accent.subtle': '#20384D', 'focus.ring': '#75B6E7',
+        'success.fg': '#83BC08', 'success.subtle': '#054B16', 'attention.fg': '#FFB900', 'attention.subtle': '#45391A',
+        'danger.fg': '#F4734E', 'danger.subtle': '#4A2724', 'info.fg': '#75B6E7', 'info.subtle': '#20384D',
+        scrim: 'rgba(0, 0, 0, 0.55)',
+      },
+    },
+  },
+  dude: {
+    id: 'dude', name: 'Dude',
+    fonts: {
+      ui: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+      mono: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace',
+    },
+    shape: { radiusSm: '6px', radiusMd: '6px', radiusLg: '8px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#E7EDEB', 'bg.nav': '#EEF3F1', 'bg.surface': '#F9FBFA', 'bg.raised': '#FFFFFF', 'bg.sunken': '#EBF0EE',
+        'bg.hover': 'rgba(14, 64, 58, 0.06)', 'bg.selected': '#DAEDE9',
+        'fg.default': '#13211E', 'fg.muted': '#44544F', 'fg.subtle': '#52625D', 'fg.onAccent': '#FFFFFF', 'fg.link': '#0A6660',
+        'border.default': '#D3DDDA', 'border.muted': '#E1E8E5', 'border.control': '#71847F',
+        'accent.fg': '#0A6660', 'accent.emphasis': '#0E7A72', 'accent.subtle': '#D2EBE6', 'focus.ring': '#0A5C56',
+        'success.fg': '#1D6F33', 'success.subtle': '#DCF0E1', 'attention.fg': '#984307', 'attention.subtle': '#FBE9D6',
+        'danger.fg': '#B3261E', 'danger.subtle': '#FBE3DF', 'info.fg': '#1E5EAD', 'info.subtle': '#DFE9F8',
+        scrim: 'rgba(10, 22, 20, 0.28)',
+      },
+      dark: {
+        'bg.canvas': '#161D1C', 'bg.nav': '#222B2A', 'bg.surface': '#1C2423', 'bg.raised': '#27302F', 'bg.sunken': '#182020',
+        'bg.hover': 'rgba(190, 255, 240, 0.06)', 'bg.selected': '#213D39',
+        'fg.default': '#E2EDEA', 'fg.muted': '#A0B2AD', 'fg.subtle': '#94A7A1', 'fg.onAccent': '#0B1F1C', 'fg.link': '#7FC6BC',
+        'border.default': '#34433F', 'border.muted': '#2B3633', 'border.control': '#7B918B',
+        'accent.fg': '#7FC6BC', 'accent.emphasis': '#5BA89E', 'accent.subtle': '#1F3A36', 'focus.ring': '#9DD5CC',
+        'success.fg': '#71CF86', 'success.subtle': '#12301B', 'attention.fg': '#EEA56C', 'attention.subtle': '#3A2A1C',
+        'danger.fg': '#F09189', 'danger.subtle': '#3D2321', 'info.fg': '#8DB5E8', 'info.subtle': '#1C2B3D',
+        scrim: 'rgba(6, 12, 11, 0.50)',
+      },
+    },
+  },
+  strata: {
+    id: 'strata', name: 'Strata',
+    fonts: {
+      ui: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+      mono: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace',
+    },
+    shape: { radiusSm: '2px', radiusMd: '4px', radiusLg: '4px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#FFFFFF', 'bg.nav': '#F4F6F8', 'bg.surface': '#FFFFFF', 'bg.raised': '#FFFFFF', 'bg.sunken': '#EDEFF3',
+        'bg.hover': '#F4F6F8', 'bg.selected': '#E7EEFF',
+        'fg.default': '#14161A', 'fg.muted': '#565C66', 'fg.subtle': '#565C66', 'fg.onAccent': '#FFFFFF', 'fg.link': '#1348E8',
+        'border.default': '#828994', 'border.muted': '#E3E6EA', 'border.control': '#828994',
+        'accent.fg': '#1348E8', 'accent.emphasis': '#1348E8', 'accent.subtle': '#E7EEFF', 'focus.ring': '#7A2FE0',
+        'success.fg': '#00603A', 'success.subtle': '#DFF6EA', 'attention.fg': '#6B4A00', 'attention.subtle': '#FFF3D6',
+        'danger.fg': '#A32410', 'danger.subtle': '#FFE8E3', 'info.fg': '#005C63', 'info.subtle': '#DEF4F7',
+        scrim: 'rgba(20, 22, 26, 0.45)',
+      },
+      dark: {
+        'bg.canvas': '#101215', 'bg.nav': '#1E2228', 'bg.surface': '#181B20', 'bg.raised': '#181B20', 'bg.sunken': '#141719',
+        'bg.hover': '#1E2228', 'bg.selected': '#141F3D',
+        'fg.default': '#EDEFF3', 'fg.muted': '#A2A9B4', 'fg.subtle': '#A2A9B4', 'fg.onAccent': '#101215', 'fg.link': '#6A9BFF',
+        'border.default': '#828994', 'border.muted': '#2A2F36', 'border.control': '#828994',
+        'accent.fg': '#6A9BFF', 'accent.emphasis': '#6A9BFF', 'accent.subtle': '#141F3D', 'focus.ring': '#B98CFF',
+        'success.fg': '#7DE0B0', 'success.subtle': '#0C2E20', 'attention.fg': '#FFD97A', 'attention.subtle': '#33260A',
+        'danger.fg': '#FFAE99', 'danger.subtle': '#361510', 'info.fg': '#7FDDE6', 'info.subtle': '#0A2A2E',
+        scrim: 'rgba(0, 0, 0, 0.6)',
+      },
+    },
+  },
+  'github-app': {
+    id: 'github-app', name: 'GitHub app',
+    fonts: {
+      ui: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif',
+      mono: '"Monaspace Neon", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+    },
+    shape: { radiusSm: '6px', radiusMd: '6px', radiusLg: '8px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#FBFAFF', 'bg.nav': '#F3F2F9', 'bg.surface': '#FBFAFF', 'bg.raised': '#FBFAFF', 'bg.sunken': '#F3F2F9',
+        'bg.hover': '#EFEEF6', 'bg.selected': '#E3E2ED',
+        'fg.default': '#37306B', 'fg.muted': '#665A94', 'fg.subtle': '#665A94', 'fg.onAccent': '#FFFFFF', 'fg.link': '#4A2FA1',
+        'border.default': '#DAD6E6', 'border.muted': '#DAD6E6', 'border.control': '#665A94',
+        'accent.fg': '#4A2FA1', 'accent.emphasis': '#4A2FA1', 'accent.subtle': '#E0DCF1', 'focus.ring': '#4A2FA1',
+        'success.fg': '#0E700E', 'success.subtle': '#D7E5DB', 'attention.fg': '#726600', 'attention.subtle': '#E6E4D9',
+        'danger.fg': '#BA2F32', 'danger.subtle': '#F1DCE0', 'info.fg': '#4A2FA1', 'info.subtle': '#E0DCF1',
+        scrim: 'rgba(0, 0, 0, 0.4)',
+      },
+      dark: {
+        'bg.canvas': '#2D2B55', 'bg.nav': '#35335C', 'bg.surface': '#2D2B55', 'bg.raised': '#2D2B55', 'bg.sunken': '#35335C',
+        'bg.hover': '#3A385F', 'bg.selected': '#464469',
+        'fg.default': '#FFFFFF', 'fg.muted': '#BDB8D2', 'fg.subtle': '#BDB8D2', 'fg.onAccent': '#2D2B55', 'fg.link': '#B8AFEC',
+        'border.default': '#4E4B70', 'border.muted': '#4E4B70', 'border.control': '#BDB8D2',
+        'accent.fg': '#B8AFEC', 'accent.emphasis': '#A397E6', 'accent.subtle': '#3F3B6B', 'focus.ring': '#A397E6',
+        'success.fg': '#84C684', 'success.subtle': '#3A425C', 'attention.fg': '#C8CC00', 'attention.subtle': '#444348',
+        'danger.fg': '#EBA4A6', 'danger.subtle': '#4A3D61', 'info.fg': '#B8AFEC', 'info.subtle': '#423F6C',
+        scrim: 'rgba(0, 0, 0, 0.55)',
+      },
+    },
+  },
+  'github-app-deficient': {
+    id: 'github-app-deficient', name: 'GitHub app (deficient fallback)',
+    fonts: {
+      ui: '-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif',
+      mono: '"Monaspace Neon", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace',
+    },
+    shape: { radiusSm: '6px', radiusMd: '6px', radiusLg: '8px', borderWidth: '1px' },
+    modes: {
+      light: {
+        'bg.canvas': '#ECEAF6', 'bg.nav': '#E4E2F1', 'bg.surface': '#ECEAF6', 'bg.raised': '#ECEAF6', 'bg.sunken': '#E4E2F1',
+        'bg.hover': '#DFDCEF', 'bg.selected': '#D4D0E8',
+        'fg.default': '#8E8AA8', 'fg.muted': '#9A96B4', 'fg.subtle': '#9A96B4', 'fg.onAccent': '#FFFFFF', 'fg.link': '#827AC2',
+        'border.default': '#CBC7DE', 'border.muted': '#D6D2E6', 'border.control': '#9A96B4',
+        'accent.fg': '#827AC2', 'accent.emphasis': '#827AC2', 'accent.subtle': '#DFDCF2', 'focus.ring': '#827AC2',
+        'success.fg': '#107C10', 'success.subtle': '#DFF6DD', 'attention.fg': '#7A5800', 'attention.subtle': '#FFF4CE',
+        'danger.fg': '#A4262C', 'danger.subtle': '#FDE7E9', 'info.fg': '#0067B8', 'info.subtle': '#DEECF9',
+        scrim: 'rgba(0, 0, 0, 0.4)',
+      },
+      dark: {
+        'bg.canvas': '#393760', 'bg.nav': '#34325A', 'bg.surface': '#34325A', 'bg.raised': '#34325A', 'bg.sunken': '#38365F',
+        'bg.hover': '#3A3862', 'bg.selected': '#403E68',
+        'fg.default': '#8F8BAB', 'fg.muted': '#6F6B8F', 'fg.subtle': '#6F6B8F', 'fg.onAccent': '#FFFFFF', 'fg.link': '#5A52A8',
+        'border.default': '#45426A', 'border.muted': '#45426A', 'border.control': '#6F6B8F',
+        'accent.fg': '#5A52A8', 'accent.emphasis': '#5A52A8', 'accent.subtle': '#3E3B6B', 'focus.ring': '#5A52A8',
+        'success.fg': '#83BC08', 'success.subtle': '#054B16', 'attention.fg': '#FFB900', 'attention.subtle': '#45391A',
+        'danger.fg': '#F4734E', 'danger.subtle': '#4A2724', 'info.fg': '#75B6E7', 'info.subtle': '#20384D',
+        scrim: 'rgba(0, 0, 0, 0.55)',
+      },
+    },
+  },
+};
+
+const SIG = {
+  clearline: { pill: '999px', wMed: 600 },
+  dude: { pill: '999px', wMed: 500 },
+  strata: { pill: 'var(--d-r-sm)', wMed: 500 },
+  'github-app': { pill: '999px', wMed: 500 },
+  'github-app-deficient': { pill: '999px', wMed: 500 },
+};
+
+const BLACK = [0, 0, 0];
+const WHITE = [255, 255, 255];
+const chan = (v) => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+const lum = (c) => 0.2126 * chan(c[0]) + 0.7152 * chan(c[1]) + 0.0722 * chan(c[2]);
+const ratio = (a, b) => { const x = lum(a); const y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+const worst = (color, surfaces) => Math.min(...surfaces.map((s) => ratio(color, s)));
+const hex2rgb = (h) => { let m = h.replace('#', ''); if (m.length === 3) m = [...m].map((c) => c + c).join(''); return [0, 2, 4].map((i) => parseInt(m.slice(i, i + 2), 16)); };
+function parseColor(s) {
+  s = String(s).trim();
+  if (s.startsWith('#')) return [...hex2rgb(s), 1];
+  const p = s.slice(s.indexOf('(') + 1, s.indexOf(')')).split(/[ ,/]+/).filter(Boolean).map(Number);
+  return [p[0], p[1], p[2], p[3] ?? 1];
+}
+const overC = (top, under) => (top[3] >= 1 ? top.slice(0, 3) : top.slice(0, 3).map((v, i) => v * top[3] + under[i] * (1 - top[3])));
+const mixC = (a, b, t) => a.slice(0, 3).map((v, i) => v + (b[i] - v) * t);
+const roundC = (c) => c.slice(0, 3).map((v) => Math.round(Math.max(0, Math.min(255, v))));
+const toHex = (c) => `#${roundC(c).map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+
+function replacementFor(color, surfaces, min, toward = null) {
+  const need = min + 0.06;
+  if (worst(color, surfaces) >= need) return null;
+  const extreme = worst(WHITE, surfaces) >= worst(BLACK, surfaces) ? WHITE : BLACK;
+  const targets = toward && worst(toward, surfaces) >= need ? [toward, extreme] : [extreme];
+  for (const target of targets) {
+    for (let step = 1; step <= 100; step += 1) {
+      const cand = roundC(mixC(color, target, step / 100));
+      if (worst(cand, surfaces) >= need) return cand;
+    }
+  }
+  return extreme;
+}
+
+function themeVars(id, mode) {
+  const t = THEMES[id] || THEMES.clearline;
+  const tone = mode === 'dark' ? 'dark' : 'light';
+  const m = t.modes[tone];
+  const s = SIG[t.id] || SIG.clearline;
+  const surface = parseColor(m['bg.surface']).slice(0, 3);
+  const solid = (k) => overC(parseColor(m[k]), surface);
+  const hv = parseColor(m['bg.hover']);
+  const hoverSolid = roundC(overC(hv, surface));
+  const inkRaw = solid('fg.default');
+  const pressedSolid = roundC(hv[3] < 1
+    ? overC([hv[0], hv[1], hv[2], Math.min(1, hv[3] * 1.8)], surface)
+    : mixC(hoverSolid, inkRaw, 0.06));
+  const planes = ['bg.surface', 'bg.nav', 'bg.raised', 'bg.sunken', 'bg.selected', 'bg.canvas'].map(solid);
+  planes.push(hoverSolid, pressedSolid);
+  const statusSurfaces = ['success.subtle', 'attention.subtle', 'danger.subtle', 'info.subtle', 'accent.subtle'].map(solid);
+  const allSurfaces = [...planes, ...statusSurfaces];
+  const fit = (k, min, on = allSurfaces, toward = null) => {
+    const base = solid(k);
+    return toHex(replacementFor(base, on, min, toward) || base);
+  };
+  const fgDefaultHex = fit('fg.default', 4.5, allSurfaces);
+  const fgDefaultRgb = parseColor(fgDefaultHex).slice(0, 3);
+  const emphBase = solid('accent.emphasis');
+  const emphFit = replacementFor(emphBase, allSurfaces, 3.0) || emphBase;
+  const emphHover = roundC(mixC(emphFit, fgDefaultRgb, 0.12));
+  const onAccentCandidates = [solid('fg.onAccent'), surface, fgDefaultRgb, WHITE, BLACK];
+  const onAccentRgb = onAccentCandidates.find((c) => worst(c, [emphFit, emphHover]) >= 4.56) || BLACK;
+
+  const v = {};
+  for (const [k, val] of Object.entries(m)) v[`--d-${k.replace(/\./g, '-')}`] = val;
+  v['--d-bg-hover-solid'] = toHex(hoverSolid);
+  v['--d-bg-pressed'] = toHex(pressedSolid);
+  v['--d-fg-default'] = fgDefaultHex;
+  v['--d-fg-muted'] = fit('fg.muted', 4.5, allSurfaces, fgDefaultRgb);
+  v['--d-fg-subtle'] = fit('fg.subtle', 4.5, allSurfaces, fgDefaultRgb);
+  v['--d-fg-link'] = fit('fg.link', 4.5, allSurfaces);
+  v['--d-border-control'] = fit('border.control', 3.0, allSurfaces, fgDefaultRgb);
+  v['--d-focus-ring'] = fit('focus.ring', 3.0, allSurfaces);
+  v['--d-accent-fg'] = fit('accent.fg', 4.5, allSurfaces);
+  v['--d-accent-emphasis'] = toHex(emphFit);
+  v['--d-accent-emphasis-hover'] = toHex(emphHover);
+  v['--d-fg-onAccent'] = toHex(onAccentRgb);
+  v['--d-success-fg'] = fit('success.fg', 4.5, [...planes, solid('success.subtle')]);
+  v['--d-attention-fg'] = fit('attention.fg', 4.5, [...planes, solid('attention.subtle')]);
+  v['--d-danger-fg'] = fit('danger.fg', 4.5, [...planes, solid('danger.subtle')]);
+  v['--d-info-fg'] = fit('info.fg', 4.5, [...planes, solid('info.subtle')]);
+  v['--d-r-sm'] = t.shape.radiusSm;
+  v['--d-r-ctl'] = t.shape.radiusMd;
+  v['--d-r-menu'] = t.shape.radiusLg;
+  v['--d-bw'] = t.shape.borderWidth;
+  v['--d-font-ui'] = t.fonts.ui;
+  v['--d-font-mono'] = t.fonts.mono;
+  v['--d-pill-r'] = s.pill;
+  v['--d-w-med'] = String(s.wMed);
+  v['--d-divider'] = v['--d-border-control'];
+  v['--fs'] = '14px';
+  return v;
+}
+
+/* =====================================================================
+   3. Realistic Buildable Scenario Data
+   ===================================================================== */
+function makeSeedItems() {
+  return {
+    '119': {
+      id: '119', number: '119', slug: 'canvas-brainstorm-questions',
+      title: 'Canvas Brainstorming Questions UI',
+      stage: 'Captured', lane: 'Design proposal',
+      ideaPath: '.dude/ideas/119-canvas-brainstorm-questions.md',
+      latestDate: 'Dec 19, 2026',
+      intent: 'Let users read, answer, batch-submit, edit, and request advisory recommendations for recorded brainstorming questions and assumptions on a work item Overview without dropping into raw Markdown files or chat.',
+      fallback: null,
+      questions: [
+        {
+          num: 1,
+          prompt: 'How should Canvas submit edits to recorded brainstorming questions and assumptions? Every update needs to keep the markdown ledger canonical without letting Canvas bypass Dude\'s session workflow.',
+          options: [
+            { id: 'handoff', label: 'Route through active Dude session handoff', detail: 'Send literal user text to Dude; confirm saved only after canonical read-back.' },
+            { id: 'direct', label: 'Write directly to the local markdown file', detail: 'Canvas edits .dude/ideas/<NNN>-<slug>.md on disk without the active session.' },
+            { id: 'queue', label: 'Queue local edits until next session turn', detail: 'Hold answers in browser storage until the user manually triggers sync.' },
+          ],
+          recommendation: {
+            text: 'Route through active Dude session handoff',
+            rationale: 'Keeps markdown formatting and Coordinator Log updates under one writer and prevents silent file conflicts.',
+          },
+          answer: null,
+        },
+        {
+          num: 2,
+          prompt: 'Where should secondary open-question counts appear so users can spot unfinished brainstorming without polluting Inbox?',
+          options: null,
+          recommendation: null,
+          answer: null,
+        },
+        {
+          num: 3,
+          prompt: 'What should happen when an idea ledger contains unrecognized unnumbered prose under Open Questions? Existing hand-edited ledgers vary slightly in Markdown structure.',
+          options: null,
+          recommendation: {
+            text: 'Show an honest format-fallback notice with a bounded read-only raw excerpt, and withhold any open-question count across Status, timeline, and Workbench.',
+            rationale: 'Avoids misleading 0 unanswered counts while preserving access to the recorded prose and Keep brainstorming.',
+          },
+          answer: null,
+        },
+        {
+          num: 4,
+          prompt: 'Should unanswered brainstorming questions ever appear inside Canvas Inbox as Waiting for you items?',
+          options: null,
+          recommendation: {
+            text: 'Keep recorded questions strictly on Overview and out of Inbox.',
+            rationale: 'Inbox tracks live blocking turns only.',
+            supersededOn: 'Dec 19, 2026',
+          },
+          answer: 'No. Keep Canvas Inbox strictly reserved for live blocking requests actively waiting on the user.\n- Recorded ledger questions stay on the work item Overview.\n- Open-question counts surface on Status, the Captured timeline step, and Workbench Captured rows.',
+        },
+      ],
+      assumptions: [
+        { id: 'A1', text: 'Existing idea ledgers without discrete choices or recommendations render unchanged with free-text inputs.' },
+        { id: 'A2', text: 'Canvas never writes directly to local markdown files in v1; every edit routes through the active Dude session.' },
+      ],
+      events: [
+        { date: 'Dec 19, 2026 · 10:15 PM', kind: 'brainstorm', text: 'Recorded 4 clarifying questions (Q1 and Q3 with advisory recommendations) and 2 assumptions.' },
+        { date: 'Dec 19, 2026 · 10:28 PM', kind: 'brainstorm', text: 'Recorded user answer for Q4 preserving strict Inbox separation.' },
+      ],
+    },
+    '117': {
+      id: '117', number: '117', slug: 'session-handoff-retry-guard',
+      title: 'Session Handoff Retry Guard',
+      stage: 'Captured', lane: 'Core runtime',
+      ideaPath: '.dude/ideas/117-session-handoff-retry-guard.md',
+      latestDate: 'Dec 18, 2026',
+      intent: 'Prevent automatic replay when a Canvas session handoff times out after delivery becomes uncertain.',
+      fallback: null,
+      questions: [
+        {
+          num: 1,
+          prompt: 'Should Canvas clear the user draft when handoff delivery times out?',
+          options: null, recommendation: null,
+          answer: 'No. Keep the draft intact and instruct the user to check with Dude in chat before retrying.',
+        },
+        {
+          num: 2,
+          prompt: 'How long should Canvas wait before classifying a silent handoff as uncertain?',
+          options: null, recommendation: null,
+          answer: 'Wait 15 seconds without an acknowledgement event, then display the uncertain-delivery warning.',
+        },
+      ],
+      assumptions: [
+        { id: 'A1', text: 'The active session does not guarantee idempotent handoff replay across reconnects.' },
+      ],
+      events: [
+        { date: 'Dec 18, 2026 · 4:10 PM', kind: 'brainstorm', text: 'All 2 clarifying questions answered; ready to define.' },
+      ],
+    },
+    '115': {
+      id: '115', number: '115', slug: 'legacy-ledger-import-notes',
+      title: 'Legacy Ledger Import Notes',
+      stage: 'Captured', lane: 'Tooling',
+      ideaPath: '.dude/ideas/115-legacy-ledger-import-notes.md',
+      latestDate: 'Dec 16, 2026',
+      intent: 'Document manual recovery guidance when importing hand-edited notes that predate numbered Open Questions.',
+      fallback: {
+        reason: 'Canvas found unnumbered prose under ## Open Questions instead of numbered items or an explicit empty marker.',
+        excerpt: '## Open Questions\n\nNeed to double-check whether legacy imports from older worktrees keep original dates.\nAlso review how manual recovery prints skipped headings:\n- skip duplicate sections cleanly\n- never fabricate a zero unanswered count when structure is unrecognized',
+      },
+      questions: [],
+      assumptions: [
+        { id: 'A1', text: 'Hand-edited ledgers remain readable in raw form without requiring automatic migration.' },
+      ],
+      events: [
+        { date: 'Dec 16, 2026 · 11:05 AM', kind: 'capture', text: 'Captured raw migration notes from older worktree.' },
+      ],
+    },
+    '120': {
+      id: '120', number: '120', slug: 'empty-brainstorm-intake-check',
+      title: 'Empty Brainstorm Intake Check',
+      stage: 'Captured', lane: 'Canvas UI',
+      ideaPath: '.dude/ideas/120-empty-brainstorm-intake-check.md',
+      latestDate: 'Dec 19, 2026',
+      intent: 'Verify that a newly captured idea with zero recorded questions and zero assumptions shows a quiet empty state and keeps Keep brainstorming and + Add assumption ready.',
+      fallback: null,
+      questions: [],
+      assumptions: [],
+      events: [
+        { date: 'Dec 19, 2026 · 11:02 PM', kind: 'capture', text: 'Initial idea ledger created with zero open questions.' },
+      ],
+    },
+    '113': {
+      id: '113', number: '113', slug: 'canvas-inbox-permission-form',
+      title: 'Canvas Inbox Permission Approvals',
+      stage: 'Defined', lane: 'Design approved',
+      ideaPath: '.dude/ideas/113-canvas-inbox-permission-form.md',
+      latestDate: 'Dec 17, 2026',
+      intent: 'Provide click-first permission approvals in Canvas Inbox with collapsed Technical details, deliberate unchecked assent, and zero-typing Decline.',
+      fallback: null,
+      questions: [
+        {
+          num: 1,
+          prompt: 'Should destructive permission prompts require literal typed confirmation inside Canvas?',
+          options: null, recommendation: null,
+          answer: 'No. Use an unchecked deliberate consent checkbox paired with Approve inside Canvas; keep typed confirmation for chat-only sessions.',
+        },
+        {
+          num: 2,
+          prompt: 'Where should full 64-character target revision hashes live in the approval form?',
+          options: null, recommendation: null,
+          answer: 'Place untruncated IDs and 64-character revisions inside a collapsed Technical details disclosure beneath Action summary.',
+        },
+        {
+          num: 3,
+          prompt: 'Should non-destructive plan confirmations use the permission approval class?',
+          options: null, recommendation: null,
+          answer: 'No. Route non-destructive approvals and prerequisite plan confirmations through click-first scope_choice.',
+        },
+        {
+          num: 4,
+          prompt: 'Should Declining require a typed reason before submitting?',
+          options: null, recommendation: null,
+          answer: 'No. Decline works with zero typing and offers an optional short note.',
+        },
+      ],
+      assumptions: [
+        { id: 'A1', text: 'Server-side validation still binds operation, targets, and confirmation underneath every click-first approval.' },
+      ],
+      events: [
+        { date: 'Dec 17, 2026 · 2:20 PM', kind: 'define', text: 'Promoted to Defined with spec.md, plan.md, and tasks.md; all 4 recorded questions resolved.' },
+      ],
+    },
+    '111': {
+      id: '111', number: '111', slug: 'workspace-asset-integrity-pin',
+      title: 'Workspace Asset Integrity Pin',
+      stage: 'In progress', lane: 'Core runtime',
+      tasks: { done: 3, total: 5 },
+      ideaPath: '.dude/ideas/111-workspace-asset-integrity-pin.md',
+      latestDate: 'Dec 19, 2026',
+      intent: 'Keep built Canvas assets deterministic and verify every committed integrity hash pin in CI.',
+      fallback: null,
+      questions: [
+        {
+          num: 1,
+          prompt: 'What cross-platform compression headroom should the asset budget enforce?',
+          options: null, recommendation: null,
+          answer: 'Require at least 1,024 bytes of combined compressed asset headroom.',
+        },
+      ],
+      assumptions: [],
+      events: [
+        { date: 'Dec 19, 2026 · 6:40 PM', kind: 'work', text: 'T003 completed; 3 of 5 execution tasks done.' },
+      ],
+    },
+  };
+}
+
+const ON_DEMAND_RECS = {
+  '119:1': {
+    text: 'Route through active Dude session handoff',
+    rationale: 'Preserves single-writer markdown ownership and Coordinator Log integrity.',
+  },
+  '119:2': {
+    text: 'Show canonical open-question counts on the Status card, the Captured lifecycle timeline step, and Workbench Captured rows (List and Board), keeping Inbox strictly for live blocking turns.',
+    rationale: 'Makes unfinished brainstorming visible where users scan work items without mixing ledger questions into Inbox.',
+  },
+  '119:3': {
+    text: 'Show an honest format-fallback notice with a bounded read-only raw excerpt, and withhold any open-question count across Status, timeline, and Workbench.',
+    rationale: 'Prevents invented 0 unanswered counts when Markdown formatting is non-standard.',
+  },
+};
+
+/* =====================================================================
+   4. Application & Preview State
+   ===================================================================== */
+const SCENARIO_OPTIONS = [
+  ['captured', 'Captured (Overview expanded)'],
+  ['defined', 'Defined (collapsed disclosure)'],
+  ['workbench', 'Workbench (List / Board)'],
+  ['empty', 'Empty (0 questions & assumptions)'],
+  ['fallback', 'Format fallback (raw excerpt)'],
+  ['busy', 'Busy / Blocked session'],
+  ['readback', 'Waiting for canonical read-back'],
+];
+const THEME_OPTIONS = [
+  ['clearline', 'Clearline'],
+  ['dude', 'Dude'],
+  ['strata', 'Strata'],
+  ['github-app', 'GitHub app'],
+  ['github-app-deficient', 'GitHub app (deficient fallback)'],
+];
+
+const M = {
+  scenario: 'captured',
+  theme: 'clearline',
+  mode: 'light',
+  density: 'comfortable',
+  strip: 'open',
+  batchParam: false,
+  wbView: 'list',
+  uncertain: false,
+};
+
+function freshDraftState() {
+  return {
+    qDrafts: {},        // { [num]: string }
+    qChoice: {},        // { [num]: optId | '__custom__' }
+    qEditing: {},       // { [num]: boolean }
+    qRecOpen: {},       // { [num]: boolean }
+    qRecNote: {},       // { [num]: string }
+    qRecApplied: {},    // { [num]: boolean }
+    qErr: {},           // { [num]: string }
+    recAllOpen: false,
+    recAllNote: '',
+    keepOpen: false,
+    keepDraft: '',
+    keepErr: '',
+    assumpEditing: {},  // { [id]: string }
+    assumpErr: {},      // { [id]: string }
+    addAssumpOpen: false,
+    addAssumpDraft: '',
+    addAssumpErr: '',
+    batch: [],          // [{ key, kind: 'q'|'assump-edit'|'assump-add', num?, assumpId?, label, text }]
+  };
+}
+
+let S = null;
+
+function freshState() {
+  return {
+    items: makeSeedItems(),
+    route: { kind: 'item', id: '119' }, // 'item' | 'workbench' | 'inbox'
+    lastItemId: '119',
+    tab: 'overview',                    // 'overview' | 'activity'
+    navOpen: true,
+    drawer: false,
+    drafts: {},                         // { [itemId]: freshDraftState() }
+    pendingReadback: null,              // { itemId, label, ops: [...] }
+    readbackConfirmed: null,            // { itemId, message }
+    sessionBusy: false,
+    uncertainDelivery: false,
+    definedExpanded: false,
+    focusKey: null,
+  };
+}
+
+function dState(itemId) {
+  if (!S.drafts[itemId]) S.drafts[itemId] = freshDraftState();
+  return S.drafts[itemId];
+}
+
+function itemCounts(item) {
+  if (item.fallback) return { fallback: true, total: null, answered: null, unanswered: null };
+  const total = item.questions.length;
+  const answered = item.questions.filter((q) => Boolean(q.answer && q.answer.trim())).length;
+  return { fallback: false, total, answered, unanswered: total - answered };
+}
+
+function seedBatch(itemId) {
+  const d = dState(itemId);
+  const item = S.items[itemId];
+  if (!item || item.id !== '119') return;
+  const q1Text = 'Route through active Dude session handoff';
+  d.qDrafts[1] = q1Text;
+  d.qChoice[1] = 'handoff';
+  const a1Text = 'Existing idea ledgers without discrete choices or recommendations render unchanged with free-text inputs and zero migration prompts.';
+  d.batch = [
+    { key: 'q:1', kind: 'q', num: 1, label: 'Q1 answer', text: q1Text },
+    { key: 'assump-edit:A1', kind: 'assump-edit', assumpId: 'A1', label: 'A1 assumption edit', text: a1Text },
+  ];
+}
+
+function applyScenario(scen, opts = {}) {
+  S = freshState();
+  M.scenario = scen;
+  M.uncertain = false;
+  if (opts.wbView) M.wbView = opts.wbView;
+  if (typeof opts.batch === 'boolean') M.batchParam = opts.batch;
+
+  if (scen === 'captured') {
+    S.route = { kind: 'item', id: '119' };
+    S.lastItemId = '119';
+    if (M.batchParam) seedBatch('119');
+  } else if (scen === 'defined') {
+    S.route = { kind: 'item', id: '113' };
+    S.lastItemId = '113';
+    S.definedExpanded = false;
+  } else if (scen === 'workbench') {
+    S.route = { kind: 'workbench', id: null };
+    S.lastItemId = '119';
+  } else if (scen === 'empty') {
+    S.route = { kind: 'item', id: '120' };
+    S.lastItemId = '120';
+  } else if (scen === 'fallback') {
+    S.route = { kind: 'item', id: '115' };
+    S.lastItemId = '115';
+  } else if (scen === 'busy') {
+    S.route = { kind: 'item', id: '119' };
+    S.lastItemId = '119';
+    S.sessionBusy = true;
+    if (opts.uncertain) S.uncertainDelivery = true;
+    const d = dState('119');
+    d.qDrafts[2] = 'Show canonical counts on Status, the Captured timeline step, and Workbench Captured rows.';
+    if (M.batchParam) seedBatch('119');
+  } else if (scen === 'readback') {
+    S.route = { kind: 'item', id: '119' };
+    S.lastItemId = '119';
+    const d = dState('119');
+    const q1Text = 'Route through active Dude session handoff';
+    d.qChoice[1] = 'handoff';
+    d.qDrafts[1] = q1Text;
+    if (M.batchParam) {
+      S.pendingReadback = {
+        itemId: '119',
+        label: 'Batch submission (Q1 answer, A1 assumption edit)',
+        ops: [
+          { kind: 'q', num: 1, text: q1Text },
+          { kind: 'assump-edit', assumpId: 'A1', text: 'Existing idea ledgers without discrete choices or recommendations render unchanged with free-text inputs and zero migration prompts.' },
+        ],
+      };
+    } else {
+      S.pendingReadback = {
+        itemId: '119',
+        label: 'Answer for Q1',
+        ops: [{ kind: 'q', num: 1, text: q1Text }],
+      };
+    }
+  }
+}
+
+function parseUrlParams() {
+  const q = new URLSearchParams(window.location.search);
+  const h = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  const merged = new URLSearchParams();
+  for (const [k, v] of q.entries()) merged.set(k, v);
+  for (const [k, v] of h.entries()) merged.set(k, v);
+
+  const th = merged.get('theme');
+  if (th && THEMES[th]) M.theme = th;
+  const md = merged.get('mode');
+  if (md === 'light' || md === 'dark') M.mode = md;
+  else if (M.theme === 'github-app-deficient') M.mode = 'dark';
+  const dn = merged.get('density');
+  if (dn === 'comfortable' || dn === 'compact') M.density = dn;
+  const st = merged.get('strip');
+  if (st === 'open' || st === 'closed') M.strip = st;
+  const vw = merged.get('view');
+  if (vw === 'list' || vw === 'board') M.wbView = vw;
+  const bt = merged.get('batch');
+  if (bt === '1') M.batchParam = true;
+  else if (bt === '0') M.batchParam = false;
+  const unc = merged.get('uncertain') === '1';
+
+  const sc = merged.get('scenario');
+  const validScen = SCENARIO_OPTIONS.some(([v]) => v === sc) ? sc : 'captured';
+  applyScenario(validScen, { uncertain: unc });
+}
+
+/* =====================================================================
+   5. Handoff & Canonical Read-Back Simulation
+   ===================================================================== */
+function isSendBlocked() {
+  return S.sessionBusy || Boolean(S.pendingReadback);
+}
+
+function sendBlockedReasonId(itemId) {
+  if (S.sessionBusy) return `busy-reason-${itemId}`;
+  if (S.pendingReadback) return `rb-reason-${itemId}`;
+  return '';
+}
+
+function startReadback(itemId, label, ops) {
+  S.readbackConfirmed = null;
+  S.pendingReadback = { itemId, label, ops };
+  announce(`${label} sent to Dude. Waiting for canonical read-back.`);
+  render();
+}
+
+function simulateCanonicalReadback() {
+  const rb = S.pendingReadback;
+  if (!rb) return;
+  const item = S.items[rb.itemId];
+  const d = dState(rb.itemId);
+  const summaryParts = [];
+
+  for (const op of rb.ops) {
+    if (op.kind === 'q') {
+      const q = item.questions.find((x) => x.num === op.num);
+      if (q) {
+        q.answer = op.text;
+        if (q.recommendation) q.recommendation.supersededOn = 'Dec 19, 2026';
+        delete d.qDrafts[op.num];
+        delete d.qChoice[op.num];
+        delete d.qEditing[op.num];
+        delete d.qRecApplied[op.num];
+        delete d.qErr[op.num];
+        summaryParts.push(`Q${op.num} recorded as answered`);
+      }
+    } else if (op.kind === 'assump-edit') {
+      const a = item.assumptions.find((x) => x.id === op.assumpId);
+      if (a) {
+        a.text = op.text;
+        delete d.assumpEditing[op.assumpId];
+        delete d.assumpErr[op.assumpId];
+        summaryParts.push(`${op.assumpId} updated`);
+      }
+    } else if (op.kind === 'assump-add') {
+      const nextId = `A${item.assumptions.length + 1}`;
+      item.assumptions.push({ id: nextId, text: op.text });
+      d.addAssumpOpen = false;
+      d.addAssumpDraft = '';
+      d.addAssumpErr = '';
+      summaryParts.push(`${nextId} added`);
+    } else if (op.kind === 'recommend') {
+      const targets = op.nums === 'all'
+        ? item.questions.filter((q) => !q.answer)
+        : item.questions.filter((q) => op.nums.includes(q.num) && !q.answer);
+      for (const q of targets) {
+        const key = `${item.id}:${q.num}`;
+        const preset = ON_DEMAND_RECS[key] || {
+          text: `Document a concise decision for Q${q.num} aligned with ${op.note ? `"${clip(op.note, 48)}"` : 'the captured intent'}.`,
+          rationale: op.note ? `Informed by your guiding note: "${clip(op.note, 70)}".` : 'Generated as an advisory suggestion; Answer remains blank until you submit.',
+        };
+        q.recommendation = {
+          text: preset.text,
+          rationale: op.note ? `${preset.rationale} Guiding note applied: "${clip(op.note, 64)}".` : preset.rationale,
+        };
+        delete d.qRecOpen[q.num];
+        delete d.qRecNote[q.num];
+      }
+      d.recAllOpen = false;
+      d.recAllNote = '';
+      summaryParts.push(`Advisory recommendations updated (${plural(targets.length, 'open question')}); Answer lines left blank`);
+    } else if (op.kind === 'keep') {
+      d.keepOpen = false;
+      d.keepDraft = '';
+      d.keepErr = '';
+      summaryParts.push('Brainstorming note recorded in Coordinator Log');
+    }
+  }
+
+  const msg = summaryParts.length ? summaryParts.join('; ') : `${rb.label} confirmed`;
+  item.events.unshift({
+    date: 'Dec 19, 2026 · 11:44 PM',
+    kind: 'brainstorm',
+    text: `Canonical read-back confirmed: ${msg}.`,
+  });
+  S.pendingReadback = null;
+  S.readbackConfirmed = { itemId: rb.itemId, message: `Canonical read-back confirmed: ${msg}.` };
+  announce(S.readbackConfirmed.message);
+  render();
+}
+
+function stageBatchItem(itemId, entry) {
+  const d = dState(itemId);
+  const idx = d.batch.findIndex((b) => b.key === entry.key);
+  if (idx >= 0) d.batch[idx] = entry;
+  else d.batch.push(entry);
+  announce(`${entry.label} added to pending batch (${d.batch.length} staged).`);
+  render();
+}
+
+/* =====================================================================
+   6. Renderers — Mockstrip (outside .app)
+   ===================================================================== */
+function renderMockstrip() {
+  const closed = M.strip === 'closed';
+  const hasRb = Boolean(S.pendingReadback);
+  const onWorkbench = S.route.kind === 'workbench';
+  const isBusy = S.sessionBusy || M.scenario === 'busy';
+  const root = $('#strip-root');
+
+  root.innerHTML = `<div class="mockstrip${closed ? ' closed' : ''}" role="region" aria-label="Mockup preview controls">
+    <span class="mk-title">Feature 119 Mockup</span>
+    <button type="button" class="mk" data-mk-act="strip" aria-expanded="${!closed}" data-fkey="mk-strip">
+      ${ic(closed ? 'chev-right' : 'close')}${closed ? 'Show controls' : 'Hide'}
+    </button>
+    <div class="mk-more">
+      <label>Scenario
+        <select data-mk="scenario" aria-label="Scenario">
+          ${SCENARIO_OPTIONS.map(([v, l]) => `<option value="${v}"${M.scenario === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}
+        </select>
+      </label>
+      <label>Theme
+        <select data-mk="theme" aria-label="Theme">
+          ${THEME_OPTIONS.map(([v, l]) => `<option value="${v}"${M.theme === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}
+        </select>
+      </label>
+      <label>Mode
+        <select data-mk="mode" aria-label="Color mode">
+          <option value="light"${M.mode === 'light' ? ' selected' : ''}>Light</option>
+          <option value="dark"${M.mode === 'dark' ? ' selected' : ''}>Dark</option>
+        </select>
+      </label>
+      <label>Density
+        <select data-mk="density" aria-label="Density">
+          <option value="comfortable"${M.density === 'comfortable' ? ' selected' : ''}>Comfortable</option>
+          <option value="compact"${M.density === 'compact' ? ' selected' : ''}>Compact</option>
+        </select>
+      </label>
+      ${onWorkbench ? `<button type="button" class="mk" data-mk-act="wb-view" aria-pressed="${M.wbView === 'board'}">
+        ${ic(M.wbView === 'board' ? 'board' : 'list')}View: ${M.wbView === 'board' ? 'Board' : 'List'}
+      </button>` : `<button type="button" class="mk" data-mk-act="batch-toggle" aria-pressed="${M.batchParam}">
+        ${ic('batch')}Sample batch: ${M.batchParam ? 'On' : 'Off'}
+      </button>`}
+      <button type="button" class="mk${hasRb ? ' mk-hi' : ''}" data-mk-act="readback" data-fkey="mk-readback"${hasRb ? '' : ' disabled'}>
+        ${ic('refresh')}Simulate canonical read-back
+      </button>
+      ${isBusy ? `<button type="button" class="mk" data-mk-act="uncertain" aria-pressed="${S.uncertainDelivery}" data-fkey="mk-uncertain">
+        ${ic('warn')}Simulate uncertain delivery
+      </button>` : ''}
+      <button type="button" class="mk" data-mk-act="reset">${ic('back')}Reset</button>
+      <details class="mk-dev">
+        <summary>${ic('chev-right')}Departures (D1-D3)</summary>
+        <div class="mk-dev-body">
+          <ol>
+            <li><strong>D1:</strong> Structured <code>Recorded questions and assumptions</code> section on Overview (expanded in Captured, collapsed disclosure in Defined+) plus canonical open-question counts on Status, timeline, and Workbench Captured rows.</li>
+            <li><strong>D2:</strong> Inline per-question answering, multi-item pending batch submission, read-by-default inline Edit on recorded answers, and inline Assumptions (add/edit) alongside Keep brainstorming.</li>
+            <li><strong>D3:</strong> Optional clickable choices paired with custom free-text input, visually distinct advisory recommendation blocks (Use recommendation / Edit / Write my own), and on-demand recommendation requests with optional guiding notes.</li>
+          </ol>
+        </div>
+      </details>
+    </div>
+  </div>`;
+}
+
+/* =====================================================================
+   7. Renderers — Canvas Shell, Nav Rail, Workbench, Inbox
+   ===================================================================== */
+function isCompactViewport() {
+  return window.innerWidth < 920;
+}
+
+function inboxWaitingCount() {
+  return S.sessionBusy ? 1 : 0;
+}
+
+function renderNav(compact) {
+  const waiting = inboxWaitingCount();
+  const order = ['120', '119', '117', '115', '113', '111'];
+  return `<nav class="pane nav${compact ? ' drawer' : ''}" id="nav-pane" aria-label="Canvas workspace navigation">
+    <div class="nav-head">
+      <span class="nav-head-title">Dude Canvas</span>
+      ${compact ? `<button type="button" class="ib" data-act="drawer-close" data-fkey="nav-close" aria-label="Close navigation">${ic('close')}</button>` : ''}
+    </div>
+    <div class="scroll">
+      <div class="nav-sec">
+        <button type="button" class="nav-row" data-act="open-workbench" data-fkey="nav-wb"${S.route.kind === 'workbench' ? ' aria-current="page"' : ''}>
+          ${ic('list')}<span class="nl">Workbench</span><span class="nc">${order.length}</span>
+        </button>
+        <button type="button" class="nav-row" data-act="open-inbox" data-fkey="nav-inbox"${S.route.kind === 'inbox' ? ' aria-current="page"' : ''}>
+          ${ic('inbox')}<span class="nl">Inbox<span class="nsub">${waiting ? 'Live request waiting' : 'Live requests only'}</span></span>
+          <span class="nc${waiting ? ' warn' : ''}">${waiting}</span>
+        </button>
+      </div>
+      <div class="nav-sec">
+        <div class="nav-sec-lbl">Work items</div>
+        ${order.map((id) => {
+          const it = S.items[id];
+          const c = itemCounts(it);
+          const cur = S.route.kind === 'item' && S.route.id === id;
+          let sub = it.stage;
+          if (it.stage === 'Captured') {
+            sub = c.fallback ? 'Captured · format fallback' : `Captured · ${plural(c.unanswered, 'open question')}`;
+          } else if (it.tasks) {
+            sub = `${it.stage} · ${it.tasks.done}/${it.tasks.total} tasks`;
+          }
+          return `<button type="button" class="nav-row" data-act="open-item" data-id="${id}" data-fkey="nav-item:${id}"${cur ? ' aria-current="page"' : ''}>
+            ${ic('doc')}
+            <span class="nl"><span class="mono">${it.number}</span> ${esc(it.title)}<span class="nsub">${esc(sub)}</span></span>
+          </button>`;
+        }).join('')}
+      </div>
+    </div>
+  </nav>`;
+}
+
+function renderTopbar(compact) {
+  const waiting = inboxWaitingCount();
+  let title = 'Workbench';
+  if (S.route.kind === 'inbox') title = 'Inbox';
+  else if (S.route.kind === 'item') {
+    const it = S.items[S.route.id];
+    title = `${it.number} ${it.title}`;
+  }
+  const navBtn = compact
+    ? `<button type="button" class="ib" data-act="drawer-open" data-fkey="nav-toggle" aria-label="Open navigation" aria-expanded="${S.drawer}">${ic('menu')}</button>`
+    : `<button type="button" class="ib" data-act="nav-toggle" data-fkey="nav-toggle" aria-label="${S.navOpen ? 'Hide navigation' : 'Show navigation'}" aria-expanded="${S.navOpen}">${ic('panel-left')}</button>`;
+
+  return `<header class="topbar">
+    <div class="tb-left">
+      ${navBtn}
+      <span class="tb-brand">Canvas</span>
+      <span class="tb-sep" aria-hidden="true">/</span>
+      <span class="tb-title">${esc(title)}</span>
+    </div>
+    <div class="tb-right">
+      <button type="button" class="inchip" data-act="open-inbox" data-fkey="tb-inbox"${S.route.kind === 'inbox' ? ' aria-current="page"' : ''}>
+        ${ic('inbox')}<span>Inbox</span>
+        <span class="cnt${waiting ? ' warn' : ''}">(${waiting})</span>
+      </button>
+    </div>
+  </header>`;
+}
+
+function renderWorkbench() {
+  const order = ['120', '119', '117', '115', '113', '111'];
+  const rows = order.map((id) => S.items[id]);
+
+  const countPill = (it) => {
+    const c = itemCounts(it);
+    if (it.stage === 'Captured') {
+      if (c.fallback) return `<span class="pill warn">${ic('warn')}Format fallback</span>`;
+      if (c.unanswered > 0) return `<span class="pill info">${ic('info')}${plural(c.unanswered, 'open question')}</span>`;
+      return `<span class="pill ok">${ic('check')}0 open questions</span>`;
+    }
+    if (it.stage === 'Defined') return `<span class="pill">${c.answered} answered · 0 open</span>`;
+    if (it.tasks) return `<span class="pill accent">${it.tasks.done}/${it.tasks.total} tasks</span>`;
+    return '';
+  };
+
+  const stagePill = (stage) => {
+    const cls = stage === 'Captured' ? 'info' : stage === 'Defined' ? 'ok' : 'accent';
+    return `<span class="pill ${cls}">${esc(stage)}</span>`;
+  };
+
+  const body = M.wbView === 'list'
+    ? `<div class="wb-list" role="region" aria-label="Workbench work items list">
+        ${rows.map((it) => `<button type="button" class="wb-row" data-act="open-item" data-id="${it.id}" data-fkey="wb-row:${it.id}">
+          <span class="wb-row-main">
+            <span class="item-num">${it.number}</span>
+            <span class="wb-row-title">${esc(it.title)}</span>
+          </span>
+          <span class="wb-row-meta">
+            ${stagePill(it.stage)}
+            ${countPill(it)}
+          </span>
+        </button>`).join('')}
+      </div>`
+    : `<div class="wb-board" role="region" aria-label="Workbench board by lifecycle stage">
+        ${['Captured', 'Defined', 'In progress'].map((st) => {
+          const list = rows.filter((r) => r.stage === st);
+          return `<section class="wb-col" aria-label="${st} column">
+            <div class="wb-col-head"><span>${esc(st)}</span><span class="pill">${list.length}</span></div>
+            ${list.map((it) => `<button type="button" class="wb-card" data-act="open-item" data-id="${it.id}" data-fkey="wb-card:${it.id}">
+              <span class="wb-row-title"><span class="item-num">${it.number}</span>${esc(it.title)}</span>
+              <span class="wb-row-meta">${countPill(it)}</span>
+            </button>`).join('')}
+          </section>`;
+        }).join('')}
+      </div>`;
+
+  return `<main class="wrap" id="main" tabindex="-1">
+    <header class="item-header">
+      <div class="sec-head">
+        <div class="sec-head-left">
+          <h1 class="item-title" tabindex="-1">Workbench</h1>
+          <span class="pill">${rows.length} work items</span>
+        </div>
+        <div class="sec-actions" role="group" aria-label="Workbench layout">
+          <button type="button" class="btn sm" data-act="set-wb-view" data-v="list" aria-pressed="${M.wbView === 'list'}" data-fkey="wb-v-list">${ic('list')}List</button>
+          <button type="button" class="btn sm" data-act="set-wb-view" data-v="board" aria-pressed="${M.wbView === 'board'}" data-fkey="wb-v-board">${ic('board')}Board</button>
+        </div>
+      </div>
+      <p class="prose-muted">Lifecycle numbers record capture chronology only. Captured rows surface canonical open-question counts and withhold counts when ledger formatting is unrecognized.</p>
+    </header>
+    ${body}
+  </main>`;
+}
+
+function renderInbox() {
+  const waiting = inboxWaitingCount();
+  const c119 = itemCounts(S.items['119']);
+  const backItem = S.items[S.lastItemId] || S.items['119'];
+  return `<main class="wrap" id="main" tabindex="-1">
+    <header class="item-header">
+      <div class="sec-head">
+        <div class="sec-head-left">
+          <h1 class="item-title" tabindex="-1">Inbox</h1>
+          <span class="pill${waiting ? ' warn' : ' ok'}">${waiting} waiting for you</span>
+        </div>
+        <div class="sec-actions">
+          <button type="button" class="btn sm" data-act="open-item" data-id="${backItem.id}" data-fkey="inbox-back">${ic('back')}Back to ${backItem.number} ${esc(backItem.title)}</button>
+          <button type="button" class="btn sm" data-act="open-workbench" data-fkey="inbox-wb">${ic('list')}Workbench</button>
+        </div>
+      </div>
+      <p class="prose-muted">Inbox holds only live blocking requests actively waiting on you. Recorded brainstorming questions stay on each work item's Overview.</p>
+    </header>
+    ${waiting ? `<section class="section">
+      <div class="sec-head">
+        <div class="sec-head-left">
+          <h2>Permission approval · 111 Workspace Asset Integrity Pin</h2>
+          <span class="pill warn">${ic('warn')}Waiting for you</span>
+        </div>
+      </div>
+      <p class="prose">The active Dude session is paused on this live Inbox request. Brainstorming sends on other work items remain disabled until this turn settles, while your unsent drafts stay intact.</p>
+      <div class="boundary-note">${ic('info')}<span>Zero recorded brainstorming questions from <code>119</code> (${plural(c119.unanswered, 'open question')}) appear in Inbox.</span></div>
+    </section>` : `<section class="empty-state">
+      <h2>No live requests are waiting on you</h2>
+      <p class="prose-muted">Recorded brainstorming questions from Captured work items (such as <strong>119 Canvas Brainstorming Questions UI</strong> · ${plural(c119.unanswered, 'open question')}) stay on each work item's Overview and never appear in Inbox.</p>
+      <div class="action-row">
+        <button type="button" class="btn primary sm" data-act="open-item" data-id="${backItem.id}" data-fkey="inbox-empty-back">Return to ${backItem.number} ${esc(backItem.title)}</button>
+        <button type="button" class="btn sm" data-act="open-workbench">Open Workbench</button>
+      </div>
+    </section>`}
+  </main>`;
+}
+
+/* =====================================================================
+   8. Renderers — Work Item (Timeline, Status Card, RQA Section, Activity)
+   ===================================================================== */
+function renderTimeline(item, counts) {
+  const cap = item.stage === 'Captured';
+  const def = item.stage === 'Defined';
+  const prog = item.stage === 'In progress';
+  const capSub = cap
+    ? (counts.fallback
+      ? 'Brainstorming · count unavailable'
+      : (counts.unanswered > 0 ? `Brainstorming · ${counts.unanswered} of ${counts.total} questions open` : 'Waiting to be defined'))
+    : '';
+  const steps = [
+    { id: 'cap', label: 'Captured', cls: cap ? 'cur' : 'done', sub: capSub || 'Recorded', tab: 'overview' },
+    { id: 'def', label: 'Defined', cls: def ? 'cur' : (prog ? 'done' : 'up'), sub: cap ? 'Not started' : 'Spec & plan recorded', tab: 'overview' },
+    { id: 'exec', label: item.tasks ? `In progress (${item.tasks.done}/${item.tasks.total})` : 'In progress', cls: prog ? 'cur' : 'up', sub: prog ? 'Active execution' : (def ? 'Ready to start' : 'No tasks yet'), tab: 'overview' },
+    { id: 'done', label: 'Completed', cls: 'up', sub: 'Not started', tab: 'activity' },
+  ];
+  return `<section class="timeline" aria-label="Lifecycle timeline for ${item.number} ${esc(item.title)}">
+    <div class="tl-head">
+      <strong>Lifecycle timeline</strong>
+      <span>Latest recorded event ${esc(item.latestDate)}</span>
+    </div>
+    <div class="tl-steps">
+      ${steps.map((st) => `<button type="button" class="tl-step ${st.cls}" data-act="set-tab" data-tab="${st.tab}" data-fkey="tl-${st.id}">
+        <span class="tl-top">${st.cls === 'done' ? ic('check') : (st.cls === 'cur' ? ic('clock') : '')}${esc(st.label)}</span>
+        <span class="tl-sub">${esc(st.sub)}</span>
+      </button>`).join('')}
+    </div>
+  </section>`;
+}
+
+function renderStatusCard(item, counts, d) {
+  const blocked = isSendBlocked();
+  const reasonId = sendBlockedReasonId(item.id);
+  let headline = `${item.stage} · active work item`;
+  if (item.stage === 'Captured') headline = 'Captured · ready to define or brainstorm';
+  else if (item.stage === 'Defined') headline = 'Defined · ready to start execution';
+  else if (item.stage === 'In progress') headline = `In progress · ${item.tasks.done} of ${item.tasks.total} tasks completed`;
+
+  let countLine = '';
+  if (item.stage === 'Captured') {
+    if (counts.fallback) {
+      countLine = `<div class="status-count"><span class="pill warn">${ic('warn')}Question count unavailable</span><span class="prose-muted">Unrecognized Markdown under <code>## Open Questions</code>; no count invented.</span></div>`;
+    } else if (counts.total === 0) {
+      countLine = `<div class="status-count"><span class="pill ok">${ic('check')}No open questions recorded</span><span class="prose-muted">Ready to define or continue brainstorming.</span></div>`;
+    } else {
+      countLine = `<div class="status-count"><span class="pill ${counts.unanswered ? 'info' : 'ok'}">${ic(counts.unanswered ? 'info' : 'check')}${counts.answered} of ${counts.total} recorded questions answered · ${counts.unanswered} open</span></div>`;
+    }
+  } else {
+    countLine = `<div class="status-count"><span class="pill ok">${ic('check')}${counts.answered} answered · ${counts.unanswered} unanswered</span><span class="prose-muted">Recorded questions stay available in the collapsed disclosure below.</span></div>`;
+  }
+
+  return `<section class="section status-card" aria-label="Status">
+    <div class="sec-head">
+      <div class="sec-head-left">
+        <h2>Status</h2>
+        <span class="pill">${esc(item.stage)}</span>
+      </div>
+      <div class="sec-actions">
+        <button type="button" class="btn sm" data-act="toggle-keep" aria-expanded="${d.keepOpen}" data-fkey="btn-keep">
+          ${ic('edit')}Keep brainstorming
+        </button>
+      </div>
+    </div>
+    <p class="status-summary">${esc(headline)}</p>
+    ${countLine}
+    <p class="prose-muted">Answer recorded questions inline below, or use Keep brainstorming for open-ended notes outside specific questions.</p>
+    ${d.keepOpen ? `<div class="sub-composer" id="keep-composer">
+      <div>
+        <label class="field-label" for="keep-input">Open-ended brainstorming note for Dude</label>
+        <textarea class="textarea" id="keep-input" data-bind="keep-draft" data-fkey="keep-input" placeholder="Share scope adjustments, edge cases, or constraints outside specific numbered questions...">${esc(d.keepDraft)}</textarea>
+        ${d.keepErr ? `<p class="field-err" role="alert">${ic('alert')}${esc(d.keepErr)}</p>` : ''}
+      </div>
+      <div class="action-row">
+        <button type="button" class="btn primary sm" data-act="send-keep" data-fkey="send-keep"${blocked ? ` disabled aria-disabled="true"${reasonId ? ` aria-describedby="${reasonId}"` : ''}` : ''}>
+          ${ic('send')}Send note to Dude
+        </button>
+        <button type="button" class="btn sm" data-act="toggle-keep">Cancel</button>
+      </div>
+    </div>` : ''}
+  </section>`;
+}
+
+function renderStateBanners(item) {
+  const out = [];
+  if (S.sessionBusy) {
+    out.push(`<div class="notice warn" id="busy-reason-${item.id}" role="status">
+      ${ic('warn')}
+      <div class="notice-body">
+        <strong>Session is busy. Your drafts stay here until Dude is idle.</strong>
+        <span>A live Inbox request is waiting on 111 Workspace Asset Integrity Pin. You can keep drafting answers and staging batch items; send actions re-enable once the session is ready.</span>
+        <div class="action-row">
+          <button type="button" class="btn sm" data-act="open-inbox" data-fkey="busy-inbox">${ic('inbox')}Open Inbox (1)</button>
+        </div>
+      </div>
+    </div>`);
+  }
+  if (S.uncertainDelivery) {
+    out.push(`<div class="notice err" role="alert">
+      ${ic('alert')}
+      <div class="notice-body">
+        <strong>Uncertain delivery — drafts retained without automatic resend</strong>
+        <span>Canvas could not confirm whether Dude received the last handoff. Your drafts and staged batch items stay intact here. Check with Dude in chat before sending again; Canvas will not automatically replay this turn.</span>
+      </div>
+    </div>`);
+  }
+  if (S.pendingReadback && S.pendingReadback.itemId === item.id) {
+    out.push(`<div class="notice info" id="rb-reason-${item.id}" role="status">
+      ${ic('clock')}
+      <div class="notice-body">
+        <strong>Sent to Dude · waiting for canonical read-back</strong>
+        <span>Waiting for recorded workspace update for <strong>${esc(S.pendingReadback.label)}</strong>. Changes are not marked saved until Canvas rereads <code>${esc(item.ideaPath)}</code>. Use <strong>Simulate canonical read-back</strong> in the preview bar above to complete read-back.</span>
+      </div>
+    </div>`);
+  }
+  if (S.readbackConfirmed && S.readbackConfirmed.itemId === item.id) {
+    out.push(`<div class="notice ok" role="status">
+      ${ic('check')}
+      <div class="notice-body">
+        <strong>${esc(S.readbackConfirmed.message)}</strong>
+      </div>
+    </div>`);
+  }
+  return out.join('');
+}
+
+function renderBatchBar(item, d) {
+  if (!d.batch.length) return '';
+  const blocked = isSendBlocked();
+  const reasonId = sendBlockedReasonId(item.id);
+  return `<section class="batch-bar" aria-label="Pending batch">
+    <div class="batch-head">
+      <span class="batch-title">${ic('batch')}Pending batch · ${d.batch.length} staged</span>
+      <div class="action-row">
+        <button type="button" class="btn primary sm" data-act="send-batch" data-fkey="send-batch"${blocked ? ` disabled aria-disabled="true"${reasonId ? ` aria-describedby="${reasonId}"` : ''}` : ''}>
+          ${ic('send')}Send all (${d.batch.length})
+        </button>
+        <button type="button" class="btn sm" data-act="clear-batch" data-fkey="clear-batch">Clear batch</button>
+      </div>
+    </div>
+    <ul class="plain batch-list">
+      ${d.batch.map((b) => `<li class="batch-item">
+        <span class="batch-item-txt"><strong>${esc(b.label)}:</strong> ${esc(clip(b.text, 92))}</span>
+        <button type="button" class="btn sm quiet" data-act="remove-batch" data-key="${esc(b.key)}" data-fkey="rm-batch:${esc(b.key)}">Remove</button>
+      </li>`).join('')}
+    </ul>
+  </section>`;
+}
+
+function pendingQuestionOp(itemId, num) {
+  const rb = S.pendingReadback;
+  if (!rb || rb.itemId !== itemId) return null;
+  return rb.ops.find((op) => (op.kind === 'q' && op.num === num)
+    || (op.kind === 'recommend' && (op.nums === 'all' || op.nums.includes(num)))) || null;
+}
+
+function renderQuestionRow(item, q, d) {
+  const answered = Boolean(q.answer && q.answer.trim());
+  const staged = d.batch.find((b) => b.key === `q:${q.num}`);
+  const pendingOp = pendingQuestionOp(item.id, q.num);
+  const waitingRb = Boolean(pendingOp);
+  const blocked = isSendBlocked();
+  const reasonId = sendBlockedReasonId(item.id);
+  const editing = Boolean(d.qEditing[q.num]);
+  const draft = d.qDrafts[q.num] !== undefined ? d.qDrafts[q.num] : (editing ? q.answer : '');
+  const err = d.qErr[q.num] || '';
+  const recOpen = Boolean(d.qRecOpen[q.num]);
+  const recNote = d.qRecNote[q.num] || '';
+  const recApplied = Boolean(d.qRecApplied[q.num]);
+
+  const badges = [
+    answered
+      ? `<span class="pill ok">${ic('check')}Answered</span>`
+      : `<span class="pill">${ic('info')}Unanswered</span>`,
+    staged ? `<span class="pill accent">${ic('batch')}Staged in batch</span>` : '',
+    waitingRb ? `<span class="pill info">${ic('clock')}Waiting for read-back</span>` : '',
+  ].filter(Boolean).join('');
+
+  let inner = '';
+
+  if (answered && !editing) {
+    inner = `<div class="recorded-answer">
+      <div class="recorded-answer-head">
+        <span class="recorded-answer-lbl">${ic('check')}Recorded answer</span>
+        <button type="button" class="btn sm" data-act="q-edit-start" data-num="${q.num}" data-fkey="q-edit:${q.num}">
+          ${ic('edit')}Edit
+        </button>
+      </div>
+      <div class="recorded-answer-body">${esc(q.answer)}</div>
+    </div>
+    ${q.recommendation ? `<details class="superseded">
+      <summary><span class="disc-left">${ic('chev-right', 'chev')}Earlier recommendation (superseded by your answer)</span></summary>
+      <div class="superseded-body">
+        <div><strong>Suggested earlier:</strong> ${esc(q.recommendation.text)}</div>
+        ${q.recommendation.rationale ? `<div>${esc(q.recommendation.rationale)}</div>` : ''}
+        <div>Superseded when your answer was recorded${q.recommendation.supersededOn ? ` on ${esc(q.recommendation.supersededOn)}` : ''}.</div>
+      </div>
+    </details>` : ''}`;
+  } else {
+    const advisoryHtml = (!answered && q.recommendation) ? `<div class="advisory" role="note" aria-label="Advisory recommendation for Q${q.num}">
+      <div class="advisory-head">${ic('spark')}<span>Advisory · Suggested by Dude (not saved as your answer)</span></div>
+      <p class="advisory-text">${esc(q.recommendation.text)}</p>
+      ${q.recommendation.rationale ? `<p class="advisory-rationale">Rationale: ${esc(q.recommendation.rationale)}</p>` : ''}
+      <div class="action-row">
+        <button type="button" class="btn sm" data-act="rec-use" data-num="${q.num}" data-fkey="rec-use:${q.num}">Use recommendation</button>
+        <button type="button" class="btn sm" data-act="rec-edit" data-num="${q.num}" data-fkey="rec-edit:${q.num}">Edit</button>
+        <button type="button" class="btn sm quiet" data-act="rec-own" data-num="${q.num}" data-fkey="rec-own:${q.num}">Write my own</button>
+      </div>
+    </div>` : '';
+
+    const choicesHtml = (!answered && q.options && q.options.length) ? (() => {
+      const sel = d.qChoice[q.num] || '';
+      return `<fieldset class="choices-fs">
+        <legend>Options (optional — pick one or write a custom answer)</legend>
+        ${q.options.map((opt) => {
+          const checked = sel === opt.id;
+          return `<label class="choice-opt${checked ? ' selected' : ''}">
+            <input type="radio" name="choice-${item.id}-${q.num}" value="${esc(opt.id)}"${checked ? ' checked' : ''} data-bind="q-choice" data-num="${q.num}" data-fkey="opt:${q.num}:${opt.id}">
+            <span class="choice-copy">
+              <span class="choice-lbl">${esc(opt.label)}</span>
+              ${opt.detail ? `<span class="choice-desc">${esc(opt.detail)}</span>` : ''}
+            </span>
+          </label>`;
+        }).join('')}
+        <label class="choice-opt${sel === '__custom__' ? ' selected' : ''}">
+          <input type="radio" name="choice-${item.id}-${q.num}" value="__custom__"${sel === '__custom__' ? ' checked' : ''} data-bind="q-choice" data-num="${q.num}" data-fkey="opt:${q.num}:custom">
+          <span class="choice-copy">
+            <span class="choice-lbl">Custom answer</span>
+            <span class="choice-desc">Write or customize your answer in the field below.</span>
+          </span>
+        </label>
+      </fieldset>`;
+    })() : '';
+
+    const recComposerHtml = (!answered && recOpen) ? `<div class="sub-composer">
+      <div>
+        <label class="field-label" for="q-rec-note-${q.num}">Optional guiding note for Q${q.num} recommendation</label>
+        <input class="input" id="q-rec-note-${q.num}" type="text" value="${esc(recNote)}" data-bind="q-rec-note" data-num="${q.num}" data-fkey="q-rec-input:${q.num}" placeholder="Optional constraint or preference (e.g., optimize for low risk)">
+      </div>
+      <div class="action-row">
+        <button type="button" class="btn primary sm" data-act="q-rec-send" data-num="${q.num}" data-fkey="q-rec-send:${q.num}"${blocked ? ` disabled aria-disabled="true"${reasonId ? ` aria-describedby="${reasonId}"` : ''}` : ''}>
+          ${ic('spark')}Request recommendation
+        </button>
+        <button type="button" class="btn sm" data-act="q-rec-toggle" data-num="${q.num}">Cancel</button>
+      </div>
+    </div>` : '';
+
+    const rbPreviewHtml = pendingOp ? `<div class="rb-preview" role="status">
+      <span class="rb-preview-lbl">${ic('clock')}${pendingOp.kind === 'recommend'
+        ? 'Recommendation request sent to Dude · waiting for canonical read-back'
+        : 'Submitted to Dude · waiting for canonical read-back (not marked answered yet)'}</span>
+      ${pendingOp.kind === 'q' ? `<span><strong>Submitted text:</strong> ${esc(pendingOp.text)}</span>` : '<span>Dude will add an advisory recommendation only and leave Answer: blank.</span>'}
+    </div>` : '';
+
+    inner = `${rbPreviewHtml}
+      ${advisoryHtml}
+      ${choicesHtml}
+      <div>
+        <label class="field-label" for="q-input-${q.num}">${editing ? `Edit recorded answer for Q${q.num}` : `Your answer for Q${q.num}`}</label>
+        <textarea class="textarea" id="q-input-${q.num}" data-bind="q-draft" data-num="${q.num}" data-fkey="q-input:${q.num}" placeholder="Type your answer for Q${q.num}...">${esc(draft)}</textarea>
+        ${recApplied ? `<p class="rec-hint" role="status">${ic('info')}Advisory recommendation loaded into your draft. Click Send answer or Add to batch to record it as your answer.</p>` : ''}
+        ${err ? `<p class="field-err" role="alert">${ic('alert')}${esc(err)}</p>` : ''}
+      </div>
+      <div class="action-row">
+        <button type="button" class="btn primary sm" data-act="q-send" data-num="${q.num}" data-fkey="q-send:${q.num}"${blocked ? ` disabled aria-disabled="true"${reasonId ? ` aria-describedby="${reasonId}"` : ''}` : ''}>
+          ${ic('send')}${editing ? 'Save edit' : 'Send answer'}
+        </button>
+        <button type="button" class="btn sm" data-act="q-batch" data-num="${q.num}" data-fkey="q-batch:${q.num}">
+          ${ic('batch')}${staged ? 'Update batch item' : 'Add to batch'}
+        </button>
+        ${editing
+          ? `<button type="button" class="btn sm quiet" data-act="q-edit-cancel" data-num="${q.num}">Cancel</button>`
+          : `<button type="button" class="btn sm quiet" data-act="q-rec-toggle" data-num="${q.num}" aria-expanded="${recOpen}" data-fkey="q-rec-btn:${q.num}">${ic('spark')}Ask Dude to recommend</button>`}
+      </div>
+      ${recComposerHtml}`;
+  }
+
+  return `<li class="q-row">
+    <div class="q-top">
+      <div class="q-prompt-wrap">
+        <span class="q-num">Q${q.num}</span>
+        <p class="q-prompt">${esc(q.prompt)}</p>
+      </div>
+      <div class="q-badges">${badges}</div>
+    </div>
+    ${inner}
+  </li>`;
+}
+
+function renderAssumptions(item, d) {
+  const blocked = isSendBlocked();
+  const reasonId = sendBlockedReasonId(item.id);
+  const countLbl = item.assumptions.length ? `${item.assumptions.length} recorded` : 'None recorded';
+
+  return `<section class="assumptions" aria-label="Assumptions">
+    <div class="sec-head">
+      <div class="sec-head-left">
+        <h3>Assumptions</h3>
+        <span class="pill">${countLbl}</span>
+      </div>
+      <div class="sec-actions">
+        <button type="button" class="btn sm" data-act="assump-add-toggle" aria-expanded="${d.addAssumpOpen}" data-fkey="assump-add-btn">
+          ${ic('plus')}Add assumption
+        </button>
+      </div>
+    </div>
+    ${item.assumptions.length ? `<ul class="plain assump-list">
+      ${item.assumptions.map((a) => {
+        const isEd = d.assumpEditing[a.id] !== undefined;
+        const staged = d.batch.find((b) => b.key === `assump-edit:${a.id}`);
+        if (isEd) {
+          return `<li class="sub-composer">
+            <div>
+              <label class="field-label" for="assump-ed-${a.id}">Edit assumption ${a.id}</label>
+              <textarea class="textarea" id="assump-ed-${a.id}" data-bind="assump-edit" data-aid="${a.id}" data-fkey="assump-input:${a.id}">${esc(d.assumpEditing[a.id])}</textarea>
+              ${d.assumpErr[a.id] ? `<p class="field-err" role="alert">${ic('alert')}${esc(d.assumpErr[a.id])}</p>` : ''}
+            </div>
+            <div class="action-row">
+              <button type="button" class="btn primary sm" data-act="assump-save" data-aid="${a.id}" data-fkey="assump-save:${a.id}"${blocked ? ` disabled aria-disabled="true"${reasonId ? ` aria-describedby="${reasonId}"` : ''}` : ''}>
+                ${ic('send')}Save
+              </button>
+              <button type="button" class="btn sm" data-act="assump-batch" data-aid="${a.id}" data-fkey="assump-batch:${a.id}">
+                ${ic('batch')}${staged ? 'Update batch item' : 'Add to batch'}
+              </button>
+              <button type="button" class="btn sm quiet" data-act="assump-cancel" data-aid="${a.id}">Cancel</button>
+            </div>
+          </li>`;
+        }
+        return `<li class="assump-row">
+          <div class="assump-txt">
+            <span class="assump-id">${a.id}</span>${esc(a.text)}
+            ${staged ? ` <span class="pill accent">${ic('batch')}Staged in batch</span>` : ''}
+          </div>
+          <button type="button" class="btn sm" data-act="assump-edit-start" data-aid="${a.id}" data-fkey="assump-ed-btn:${a.id}">
+            ${ic('edit')}Edit
+          </button>
+        </li>`;
+      }).join('')}
+    </ul>` : `<p class="prose-muted">No user-supplied assumptions recorded.</p>`}
+    ${d.addAssumpOpen ? `<div class="sub-composer">
+      <div>
+        <label class="field-label" for="assump-new-input">New assumption</label>
+        <textarea class="textarea" id="assump-new-input" data-bind="assump-new" data-fkey="assump-new-input" placeholder="Record an explicit assumption for this work item...">${esc(d.addAssumpDraft)}</textarea>
+        ${d.addAssumpErr ? `<p class="field-err" role="alert">${ic('alert')}${esc(d.addAssumpErr)}</p>` : ''}
+      </div>
+      <div class="action-row">
+        <button type="button" class="btn primary sm" data-act="assump-add-send" data-fkey="assump-add-send"${blocked ? ` disabled aria-disabled="true"${reasonId ? ` aria-describedby="${reasonId}"` : ''}` : ''}>
+          ${ic('send')}Add assumption
+        </button>
+        <button type="button" class="btn sm" data-act="assump-add-batch" data-fkey="assump-add-batch">
+          ${ic('batch')}Add to batch
+        </button>
+        <button type="button" class="btn sm quiet" data-act="assump-add-toggle">Cancel</button>
+      </div>
+    </div>` : ''}
+  </section>`;
+}
+
+function renderRqaInner(item, counts, d) {
+  const blocked = isSendBlocked();
+  const reasonId = sendBlockedReasonId(item.id);
+  const hasOpen = !counts.fallback && counts.unanswered > 0;
+
+  const headerControls = `<div class="sec-head">
+    <div class="sec-head-left">
+      <h2>Recorded questions and assumptions</h2>
+      ${counts.fallback
+        ? `<span class="pill warn">${ic('warn')}Format fallback</span>`
+        : `<span class="pill">${counts.answered} answered · ${counts.unanswered} unanswered</span>`}
+    </div>
+    <div class="sec-actions">
+      ${hasOpen ? `<button type="button" class="btn sm" data-act="rec-all-toggle" aria-expanded="${d.recAllOpen}" data-fkey="rec-all-btn">
+        ${ic('spark')}Recommend for all open
+      </button>` : ''}
+      <button type="button" class="btn sm quiet" data-act="jump-keep" data-fkey="rqa-keep">
+        ${ic('edit')}Keep brainstorming
+      </button>
+    </div>
+  </div>`;
+
+  const recAllComposer = (hasOpen && d.recAllOpen) ? `<div class="sub-composer">
+    <div>
+      <label class="field-label" for="rec-all-input">Optional guiding note for all ${counts.unanswered} open questions</label>
+      <input class="input" id="rec-all-input" type="text" value="${esc(d.recAllNote)}" data-bind="rec-all-note" data-fkey="rec-all-input" placeholder="Optional priorities or constraints for Dude's recommendations">
+    </div>
+    <p class="prose-muted">Dude writes advisory recommendations only and leaves every user <code>Answer:</code> line blank.</p>
+    <div class="action-row">
+      <button type="button" class="btn primary sm" data-act="rec-all-send" data-fkey="rec-all-send"${blocked ? ` disabled aria-disabled="true"${reasonId ? ` aria-describedby="${reasonId}"` : ''}` : ''}>
+        ${ic('spark')}Send recommendation request
+      </button>
+      <button type="button" class="btn sm" data-act="rec-all-toggle">Cancel</button>
+    </div>
+  </div>` : '';
+
+  const boundaryNote = `<div class="boundary-note">
+    ${ic('info')}
+    <span>Recorded in this idea's ledger. These are not Inbox requests; nothing waits on you until Dude asks.</span>
+  </div>`;
+
+  let questionsBody = '';
+  if (counts.fallback) {
+    questionsBody = `<div class="notice warn" role="status">
+      ${ic('warn')}
+      <div class="notice-body">
+        <strong>Unrecognized Open Questions format</strong>
+        <span>${esc(item.fallback.reason)} Structured question controls and open-question counts are withheld rather than showing an invented zero. Use Keep brainstorming to continue with Dude.</span>
+      </div>
+    </div>
+    <div>
+      <span class="field-label">Bounded read-only excerpt from <code>${esc(item.ideaPath)}</code></span>
+      <pre class="raw-excerpt">${esc(item.fallback.excerpt)}</pre>
+    </div>`;
+  } else if (item.questions.length === 0) {
+    questionsBody = `<div class="empty-state">
+      <strong>No open questions recorded</strong>
+      <p class="prose-muted">This Captured work item has zero recorded questions in <code>${esc(item.ideaPath)}</code>. Use Keep brainstorming to explore open questions with Dude, or record assumptions below.</p>
+    </div>`;
+  } else {
+    questionsBody = `<ol class="plain q-list">
+      ${item.questions.map((q) => renderQuestionRow(item, q, d)).join('')}
+    </ol>`;
+  }
+
+  return `${headerControls}
+    ${recAllComposer}
+    ${boundaryNote}
+    ${renderStateBanners(item)}
+    ${renderBatchBar(item, d)}
+    ${questionsBody}
+    ${renderAssumptions(item, d)}`;
+}
+
+function renderRqaSection(item, counts, d) {
+  if (item.stage === 'Captured') {
+    return `<section class="section" aria-label="Recorded questions and assumptions">
+      ${renderRqaInner(item, counts, d)}
+    </section>`;
+  }
+  const summaryLabel = counts.fallback
+    ? 'Recorded questions and assumptions (format fallback)'
+    : `Recorded questions and assumptions (${counts.answered} answered · ${counts.unanswered} unanswered)`;
+  return `<details class="rqa-disclosure"${S.definedExpanded ? ' open' : ''} data-act-toggle="defined-rqa">
+    <summary data-fkey="rqa-summary">
+      <span class="disc-left">${ic('chev-right', 'chev')}${esc(summaryLabel)}</span>
+      <span class="pill">${S.definedExpanded ? 'Expanded' : 'Collapsed'}</span>
+    </summary>
+    <div class="rqa-disclosure-body">
+      ${renderRqaInner(item, counts, d)}
+    </div>
+  </details>`;
+}
+
+function renderItemView() {
+  const item = S.items[S.route.id] || S.items['119'];
+  const counts = itemCounts(item);
+  const d = dState(item.id);
+  const draftCount = Object.values(d.qDrafts).filter((v) => String(v || '').trim()).length + d.batch.length;
+
+  const panelHtml = S.tab === 'overview'
+    ? `${renderStatusCard(item, counts, d)}
+       ${renderRqaSection(item, counts, d)}
+       <section class="section" aria-label="Captured intent">
+         <h2>Captured intent</h2>
+         <p class="prose">${esc(item.intent)}</p>
+       </section>`
+    : `<section class="section" aria-label="Activity">
+         <div class="sec-head">
+           <h2>Activity</h2>
+           ${draftCount ? `<span class="pill accent">${ic('batch')}${plural(draftCount, 'unsent draft')} preserved on Overview</span>` : ''}
+         </div>
+         <p class="prose-muted">Dated Coordinator Log entries from <code>${esc(item.ideaPath)}</code>.</p>
+         <ol class="plain events">
+           ${item.events.map((ev) => `<li class="event-row">
+             <span class="event-meta"><strong>${esc(ev.kind)}</strong><span>${esc(ev.date)}</span></span>
+             <span>${esc(ev.text)}</span>
+           </li>`).join('')}
+         </ol>
+       </section>`;
+
+  return `<main class="wrap" id="main" tabindex="-1">
+    <header class="item-header">
+      <h1 class="item-title" tabindex="-1"><span class="item-num">${item.number}</span>${esc(item.title)}</h1>
+      <p class="item-meta">
+        <span class="pill">${esc(item.stage)}</span>
+        <span class="pill">${esc(item.lane)}</span>
+        <code>${esc(item.ideaPath)}</code>
+      </p>
+    </header>
+    ${renderTimeline(item, counts)}
+    <div class="tabs" role="tablist" aria-label="Work item views">
+      <button type="button" role="tab" id="tab-overview" aria-controls="item-panel" aria-selected="${S.tab === 'overview'}" tabindex="${S.tab === 'overview' ? 0 : -1}" data-act="set-tab" data-tab="overview" data-fkey="tab:overview">Overview</button>
+      <button type="button" role="tab" id="tab-activity" aria-controls="item-panel" aria-selected="${S.tab === 'activity'}" tabindex="${S.tab === 'activity' ? 0 : -1}" data-act="set-tab" data-tab="activity" data-fkey="tab:activity">Activity <span class="tab-cnt">${item.events.length}</span></button>
+    </div>
+    <div role="tabpanel" id="item-panel" aria-labelledby="tab-${S.tab}" style="display:flex;flex-direction:column;gap:var(--gap);min-width:0;">
+      ${panelHtml}
+    </div>
+  </main>`;
+}
+
+function renderStatusbar() {
+  const dotCls = S.pendingReadback ? 'info' : (S.sessionBusy ? 'warn' : 'ok');
+  const sessionText = S.pendingReadback
+    ? 'Waiting for canonical read-back'
+    : (S.sessionBusy ? 'Session busy · waiting on Inbox request' : 'Session ready · active Dude session');
+  const th = THEMES[M.theme] || THEMES.clearline;
+  const activePath = S.route.kind === 'item' ? S.items[S.route.id].ideaPath : 'Workbench';
+  return `<footer class="statusbar">
+    <span class="sb"><span class="dot ${dotCls}" aria-hidden="true"></span><b>${esc(sessionText)}</b></span>
+    <span class="sb">Theme: <b>${esc(th.name)} (${esc(M.mode)})</b></span>
+    <span class="sb"><code>${esc(activePath)}</code></span>
+  </footer>`;
+}
+
+/* =====================================================================
+   9. Root Render & Focus Restoration
+   ===================================================================== */
+function applyTheme() {
+  const vars = themeVars(M.theme, M.mode);
+  const app = $('#app');
+  document.body.dataset.mode = M.mode;
+  app.dataset.theme = M.theme;
+  app.dataset.mode = M.mode;
+  app.dataset.density = M.density;
+  for (const [k, v] of Object.entries(vars)) app.style.setProperty(k, v);
+}
+
+function render() {
+  const ae = document.activeElement;
+  const prevKey = ae && ae.dataset ? ae.dataset.fkey : null;
+  let selRange = null;
+  if (ae && (ae.tagName === 'TEXTAREA' || (ae.tagName === 'INPUT' && ae.type === 'text'))) {
+    selRange = [ae.selectionStart, ae.selectionEnd];
+  }
+
+  applyTheme();
+  renderMockstrip();
+
+  const compact = isCompactViewport();
+  if (!compact && S.drawer) S.drawer = false;
+  const showNav = compact ? S.drawer : S.navOpen;
+  const centerHtml = S.route.kind === 'workbench'
+    ? renderWorkbench()
+    : (S.route.kind === 'inbox' ? renderInbox() : renderItemView());
+
+  $('#app').innerHTML = `
+    <a class="skip" href="#main">Skip to workspace</a>
+    ${renderTopbar(compact)}
+    <div class="shell">
+      ${showNav ? renderNav(compact) : ''}
+      ${compact && S.drawer ? '<div class="backdrop" data-act="drawer-close" aria-hidden="true"></div>' : ''}
+      <div class="pane center"><div class="scroll" id="center-scroll">${centerHtml}</div></div>
+    </div>
+    ${renderStatusbar()}
+  `;
+
+  const want = S.focusKey || prevKey;
+  S.focusKey = null;
+  if (want) {
+    const target = $(`[data-fkey="${CSS.escape(want)}"]`);
+    if (target && !target.disabled) {
+      target.focus({ preventScroll: true });
+      if (selRange && want === prevKey && typeof target.setSelectionRange === 'function') {
+        try { target.setSelectionRange(selRange[0], selRange[1]); } catch (_) {}
+      }
+    }
+  }
+}
+
+/* =====================================================================
+   10. Event Delegation (100% Functional Controls)
+   ===================================================================== */
+function activeItem() {
+  return S.route.kind === 'item' ? S.items[S.route.id] : null;
+}
+
+document.addEventListener('click', (e) => {
+  const mk = e.target.closest('[data-mk-act]');
+  if (mk) {
+    const a = mk.dataset.mkAct;
+    if (a === 'strip') { M.strip = M.strip === 'closed' ? 'open' : 'closed'; S.focusKey = 'mk-strip'; render(); }
+    else if (a === 'readback') { simulateCanonicalReadback(); }
+    else if (a === 'uncertain') {
+      S.uncertainDelivery = !S.uncertainDelivery;
+      S.focusKey = 'mk-uncertain';
+      announce(S.uncertainDelivery ? 'Uncertain delivery simulated; drafts retained.' : 'Uncertain delivery cleared.');
+      render();
+    } else if (a === 'wb-view') {
+      M.wbView = M.wbView === 'board' ? 'list' : 'board';
+      render();
+    } else if (a === 'batch-toggle') {
+      M.batchParam = !M.batchParam;
+      if (M.batchParam) seedBatch('119');
+      else dState('119').batch = [];
+      render();
+    } else if (a === 'reset') {
+      applyScenario(M.scenario);
+      announce('Mockup state reset.');
+      render();
+    }
+    return;
+  }
+
+  const el = e.target.closest('[data-act]');
+  if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return;
+  const act = el.dataset.act;
+
+  if (act === 'nav-toggle') { S.navOpen = !S.navOpen; S.focusKey = 'nav-toggle'; render(); return; }
+  if (act === 'drawer-open') { S.drawer = true; S.focusKey = 'nav-close'; render(); return; }
+  if (act === 'drawer-close') { S.drawer = false; S.focusKey = 'nav-toggle'; render(); return; }
+  if (act === 'open-workbench') { S.route = { kind: 'workbench', id: null }; S.drawer = false; render(); return; }
+  if (act === 'open-inbox') { S.route = { kind: 'inbox', id: null }; S.drawer = false; render(); return; }
+  if (act === 'set-wb-view') { M.wbView = el.dataset.v === 'board' ? 'board' : 'list'; S.focusKey = `wb-v-${M.wbView}`; render(); return; }
+  if (act === 'open-item') {
+    const id = el.dataset.id;
+    if (S.items[id]) {
+      S.route = { kind: 'item', id };
+      S.lastItemId = id;
+      S.tab = 'overview';
+      S.drawer = false;
+      render();
+    }
+    return;
+  }
+  if (act === 'set-tab') {
+    S.tab = el.dataset.tab === 'activity' ? 'activity' : 'overview';
+    S.focusKey = `tab:${S.tab}`;
+    render();
+    return;
+  }
+
+  const item = activeItem();
+  if (!item) return;
+  const d = dState(item.id);
+
+  if (act === 'toggle-keep') {
+    d.keepOpen = !d.keepOpen;
+    d.keepErr = '';
+    S.focusKey = d.keepOpen ? 'keep-input' : 'btn-keep';
+    render();
+  } else if (act === 'jump-keep') {
+    d.keepOpen = true;
+    d.keepErr = '';
+    S.focusKey = 'keep-input';
+    render();
+    const box = $('#keep-composer');
+    if (box) box.scrollIntoView({ block: 'nearest' });
+  } else if (act === 'send-keep') {
+    const txt = (d.keepDraft || '').trim();
+    if (!txt) { d.keepErr = 'Enter a brainstorming note before sending.'; S.focusKey = 'keep-input'; render(); return; }
+    d.keepErr = '';
+    startReadback(item.id, 'Keep brainstorming note', [{ kind: 'keep', text: txt }]);
+  } else if (act === 'rec-use' || act === 'rec-edit' || act === 'rec-own') {
+    const num = Number(el.dataset.num);
+    const q = item.questions.find((x) => x.num === num);
+    if (!q || !q.recommendation) return;
+    d.qErr[num] = '';
+    if (act === 'rec-own') {
+      d.qDrafts[num] = '';
+      delete d.qRecApplied[num];
+      if (q.options) d.qChoice[num] = '__custom__';
+      S.focusKey = `q-input:${num}`;
+      announce(`Cleared Q${num} input to write your own answer.`);
+    } else {
+      d.qDrafts[num] = q.recommendation.text;
+      d.qRecApplied[num] = act === 'rec-use';
+      if (q.options) {
+        const match = q.options.find((o) => o.label === q.recommendation.text);
+        d.qChoice[num] = match ? match.id : '__custom__';
+      }
+      S.focusKey = act === 'rec-edit' ? `q-input:${num}` : `q-send:${num}`;
+      announce(`Loaded advisory recommendation into Q${num} draft. Submit to record it as your answer.`);
+    }
+    render();
+  } else if (act === 'q-send') {
+    const num = Number(el.dataset.num);
+    const q = item.questions.find((x) => x.num === num);
+    const val = (d.qDrafts[num] !== undefined ? d.qDrafts[num] : (d.qEditing[num] ? q.answer : '')).trim();
+    if (!val) { d.qErr[num] = `Enter an answer for Q${num} before sending.`; S.focusKey = `q-input:${num}`; render(); return; }
+    d.qErr[num] = '';
+    delete d.qRecApplied[num];
+    startReadback(item.id, `Answer for Q${num}`, [{ kind: 'q', num, text: val }]);
+  } else if (act === 'q-batch') {
+    const num = Number(el.dataset.num);
+    const q = item.questions.find((x) => x.num === num);
+    const val = (d.qDrafts[num] !== undefined ? d.qDrafts[num] : (d.qEditing[num] ? q.answer : '')).trim();
+    if (!val) { d.qErr[num] = `Enter an answer for Q${num} before adding to batch.`; S.focusKey = `q-input:${num}`; render(); return; }
+    d.qErr[num] = '';
+    delete d.qRecApplied[num];
+    stageBatchItem(item.id, { key: `q:${num}`, kind: 'q', num, label: `Q${num} ${d.qEditing[num] ? 'answer revision' : 'answer'}`, text: val });
+  } else if (act === 'q-edit-start') {
+    const num = Number(el.dataset.num);
+    const q = item.questions.find((x) => x.num === num);
+    const staged = d.batch.find((b) => b.key === `q:${num}`);
+    d.qEditing[num] = true;
+    d.qDrafts[num] = staged ? staged.text : (q.answer || '');
+    d.qErr[num] = '';
+    S.focusKey = `q-input:${num}`;
+    render();
+  } else if (act === 'q-edit-cancel') {
+    const num = Number(el.dataset.num);
+    delete d.qEditing[num];
+    delete d.qDrafts[num];
+    delete d.qErr[num];
+    S.focusKey = `q-edit:${num}`;
+    render();
+  } else if (act === 'q-rec-toggle') {
+    const num = Number(el.dataset.num);
+    d.qRecOpen[num] = !d.qRecOpen[num];
+    S.focusKey = d.qRecOpen[num] ? `q-rec-input:${num}` : `q-rec-btn:${num}`;
+    render();
+  } else if (act === 'q-rec-send') {
+    const num = Number(el.dataset.num);
+    const note = (d.qRecNote[num] || '').trim();
+    startReadback(item.id, `Recommendation request for Q${num}`, [{ kind: 'recommend', nums: [num], note }]);
+  } else if (act === 'rec-all-toggle') {
+    d.recAllOpen = !d.recAllOpen;
+    S.focusKey = d.recAllOpen ? 'rec-all-input' : 'rec-all-btn';
+    render();
+  } else if (act === 'rec-all-send') {
+    const note = (d.recAllNote || '').trim();
+    startReadback(item.id, 'Recommendation request for all open questions', [{ kind: 'recommend', nums: 'all', note }]);
+  } else if (act === 'remove-batch') {
+    const key = el.dataset.key;
+    d.batch = d.batch.filter((b) => b.key !== key);
+    announce('Removed item from pending batch.');
+    render();
+  } else if (act === 'clear-batch') {
+    d.batch = [];
+    announce('Cleared pending batch.');
+    render();
+  } else if (act === 'send-batch') {
+    if (!d.batch.length) return;
+    const ops = d.batch.map((b) => ({ kind: b.kind, num: b.num, assumpId: b.assumpId, text: b.text }));
+    const label = `Batch submission (${d.batch.map((b) => b.label).join(', ')})`;
+    d.batch = [];
+    startReadback(item.id, label, ops);
+  } else if (act === 'assump-edit-start') {
+    const aid = el.dataset.aid;
+    const a = item.assumptions.find((x) => x.id === aid);
+    if (!a) return;
+    const staged = d.batch.find((b) => b.key === `assump-edit:${aid}`);
+    d.assumpEditing[aid] = staged ? staged.text : a.text;
+    d.assumpErr[aid] = '';
+    S.focusKey = `assump-input:${aid}`;
+    render();
+  } else if (act === 'assump-cancel') {
+    const aid = el.dataset.aid;
+    delete d.assumpEditing[aid];
+    delete d.assumpErr[aid];
+    S.focusKey = `assump-ed-btn:${aid}`;
+    render();
+  } else if (act === 'assump-save') {
+    const aid = el.dataset.aid;
+    const txt = (d.assumpEditing[aid] || '').trim();
+    if (!txt) { d.assumpErr[aid] = 'Assumption text cannot be empty.'; S.focusKey = `assump-input:${aid}`; render(); return; }
+    d.assumpErr[aid] = '';
+    startReadback(item.id, `Assumption ${aid} edit`, [{ kind: 'assump-edit', assumpId: aid, text: txt }]);
+  } else if (act === 'assump-batch') {
+    const aid = el.dataset.aid;
+    const txt = (d.assumpEditing[aid] || '').trim();
+    if (!txt) { d.assumpErr[aid] = 'Assumption text cannot be empty.'; S.focusKey = `assump-input:${aid}`; render(); return; }
+    delete d.assumpEditing[aid];
+    d.assumpErr[aid] = '';
+    stageBatchItem(item.id, { key: `assump-edit:${aid}`, kind: 'assump-edit', assumpId: aid, label: `${aid} assumption edit`, text: txt });
+  } else if (act === 'assump-add-toggle') {
+    d.addAssumpOpen = !d.addAssumpOpen;
+    d.addAssumpErr = '';
+    S.focusKey = d.addAssumpOpen ? 'assump-new-input' : 'assump-add-btn';
+    render();
+  } else if (act === 'assump-add-send') {
+    const txt = (d.addAssumpDraft || '').trim();
+    if (!txt) { d.addAssumpErr = 'Enter an assumption before submitting.'; S.focusKey = 'assump-new-input'; render(); return; }
+    d.addAssumpErr = '';
+    startReadback(item.id, 'New assumption', [{ kind: 'assump-add', text: txt }]);
+  } else if (act === 'assump-add-batch') {
+    const txt = (d.addAssumpDraft || '').trim();
+    if (!txt) { d.addAssumpErr = 'Enter an assumption before adding to batch.'; S.focusKey = 'assump-new-input'; render(); return; }
+    d.addAssumpErr = '';
+    const key = `assump-add:${d.batch.filter((b) => b.kind === 'assump-add').length + 1}`;
+    d.addAssumpDraft = '';
+    d.addAssumpOpen = false;
+    stageBatchItem(item.id, { key, kind: 'assump-add', label: 'New assumption', text: txt });
+  }
+});
+
+document.addEventListener('change', (e) => {
+  const mk = e.target.closest('[data-mk]');
+  if (mk) {
+    const k = mk.dataset.mk;
+    if (k === 'scenario') applyScenario(mk.value);
+    else if (k === 'theme') {
+      M.theme = mk.value;
+      if (M.theme === 'github-app-deficient') M.mode = 'dark';
+    } else if (k === 'mode') M.mode = mk.value;
+    else if (k === 'density') M.density = mk.value;
+    render();
+    return;
+  }
+
+  const el = e.target.closest('[data-bind="q-choice"]');
+  if (el) {
+    const item = activeItem();
+    if (!item) return;
+    const num = Number(el.dataset.num);
+    const q = item.questions.find((x) => x.num === num);
+    const d = dState(item.id);
+    d.qChoice[num] = el.value;
+    d.qErr[num] = '';
+    if (el.value === '__custom__') {
+      S.focusKey = `q-input:${num}`;
+    } else if (q && q.options) {
+      const opt = q.options.find((o) => o.id === el.value);
+      if (opt) d.qDrafts[num] = opt.label;
+      S.focusKey = `opt:${num}:${el.value}`;
+    }
+    render();
+  }
+});
+
+document.addEventListener('input', (e) => {
+  const el = e.target.closest('[data-bind]');
+  if (!el) return;
+  const item = activeItem();
+  if (!item) return;
+  const d = dState(item.id);
+  const b = el.dataset.bind;
+  if (b === 'q-draft') {
+    const num = Number(el.dataset.num);
+    d.qDrafts[num] = el.value;
+    d.qErr[num] = '';
+    const q = item.questions.find((x) => x.num === num);
+    if (q && q.options) {
+      const match = q.options.find((o) => o.label === el.value.trim());
+      const nextChoice = match ? match.id : (el.value.trim() ? '__custom__' : '');
+      if (d.qChoice[num] !== nextChoice) {
+        d.qChoice[num] = nextChoice;
+        const radios = $$(`input[name="choice-${item.id}-${num}"]`);
+        for (const r of radios) {
+          r.checked = r.value === nextChoice;
+          r.closest('.choice-opt')?.classList.toggle('selected', r.checked);
+        }
+      }
+    }
+  } else if (b === 'q-rec-note') {
+    d.qRecNote[Number(el.dataset.num)] = el.value;
+  } else if (b === 'rec-all-note') {
+    d.recAllNote = el.value;
+  } else if (b === 'keep-draft') {
+    d.keepDraft = el.value;
+    d.keepErr = '';
+  } else if (b === 'assump-edit') {
+    d.assumpEditing[el.dataset.aid] = el.value;
+    d.assumpErr[el.dataset.aid] = '';
+  } else if (b === 'assump-new') {
+    d.addAssumpDraft = el.value;
+    d.addAssumpErr = '';
+  }
+});
+
+document.addEventListener('toggle', (e) => {
+  const el = e.target;
+  if (el && el.dataset && el.dataset.actToggle === 'defined-rqa') {
+    S.definedExpanded = el.open;
+    const pill = el.querySelector('summary > .pill');
+    if (pill) pill.textContent = el.open ? 'Expanded' : 'Collapsed';
+  }
+}, true);
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && S.drawer) {
+    S.drawer = false;
+    S.focusKey = 'nav-toggle';
+    render();
+    return;
+  }
+  const tab = e.target.closest('[role="tab"]');
+  if (tab && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+    const list = $$('[role="tab"]', tab.closest('[role="tablist"]'));
+    const i = list.indexOf(tab);
+    if (i < 0) return;
+    e.preventDefault();
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? list.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + list.length) % list.length;
+    list[next].click();
+  }
+});
+
+let resizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(render, 60);
+});
+
+parseUrlParams();
+render();
+</script>
+</body>
+</html>

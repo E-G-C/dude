@@ -46,6 +46,11 @@ const DOCUMENT_EXCERPT_LIMIT = 64 * 1024;
 const EMPTY_TRACKED_IDENTITY = contentIdentity('[]');
 const INTENT_EXCERPT_LIMIT = 1_200;
 const DISPOSITION_EXCERPT_LIMIT = 4_000;
+const MAX_BRAINSTORM_QUESTIONS = 64;
+const MAX_BRAINSTORM_OPTIONS = 12;
+const MAX_BRAINSTORM_ASSUMPTIONS = 64;
+const MAX_BRAINSTORM_FIELD_CHARS = 4_096;
+const MAX_BRAINSTORM_FALLBACK_CHARS = 8_192;
 const CANONICAL_SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
 const TRACKED_PHASES_REASON = 'Tracked work does not expose task phases.';
 const TRACKED_STAGE_ABSENT_REASON = 'Tracked work is authoritative, but it has no exact executable task for this feature.';
@@ -776,46 +781,528 @@ function issueTitle(issue) {
   return meaningfulString(issue.title);
 }
 
+const BRAINSTORM_OPEN_QUESTIONS_EMPTY_RE = /^(?:-\s*)?None\.?$/i;
+const BRAINSTORM_OPEN_QUESTIONS_NONE_RE = /^No (?:current )?open questions\b/i;
+const BRAINSTORM_CAPTURE_LEADIN_RE = /^For definition;\s*no answer is needed to capture this idea\.?$/i;
+const BRAINSTORM_ASSUMPTIONS_EMPTY_RE = /^(?:-\s*)?(?:None\.?|No (?:additional )?(?:user-supplied |user )?assumptions(?: (?:recorded|supplied|have been provided))?\.?)$/i;
+const BRAINSTORM_FIELD_RE = /^[ \t]*([-*][ \t]+)?(?:\*\*)?(Answer|Options|Recommendation|Rationale)(?::\*\*|\*\*:|:)[ \t]*(.*)$/i;
+const BRAINSTORM_IGNORED_LABEL_RE = /^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?Working assumption(?::\*\*|\*\*:|:)/i;
+
+/**
+ * Truncate a string to at most `limit` UTF-16 code units without leaving a
+ * trailing lone high surrogate (`0xd800`–`0xdbff`).
+ * @param {string} value
+ * @param {number} limit
+ */
+function sliceSurrogateSafe(value, limit) {
+  if (value.length <= limit) return value;
+  let end = limit;
+  if (end > 0) {
+    const last = value.charCodeAt(end - 1);
+    if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  }
+  return value.slice(0, end);
+}
+
+/** @param {string} value @param {number} [limit] */
+function boundBrainstormText(value, limit = MAX_BRAINSTORM_FIELD_CHARS) {
+  return sliceSurrogateSafe(value.trim(), limit);
+}
+
+/** @param {string} value */
+function brainstormFallbackExcerpt(value) {
+  const trimmed = value.trim();
+  return {
+    text: sliceSurrogateSafe(trimmed, MAX_BRAINSTORM_FALLBACK_CHARS),
+    truncated: trimmed.length > MAX_BRAINSTORM_FALLBACK_CHARS,
+  };
+}
+
+/**
+ * Join an optional inline header fragment with indented continuation lines,
+ * stripping their shared leading whitespace while preserving nested bullets
+ * and paragraph breaks.
+ * @param {string} inlineText
+ * @param {string[]} continuationLines
+ */
+function joinMarkdownBlockLines(inlineText, continuationLines) {
+  const inline = inlineText.trim();
+  let end = continuationLines.length;
+  while (end > 0 && !continuationLines[end - 1].trim()) end -= 1;
+  let start = 0;
+  while (start < end && !continuationLines[start].trim()) start += 1;
+  if (start >= end) return inline;
+
+  const slice = continuationLines.slice(start, end);
+  let minIndent = Infinity;
+  for (const line of slice) {
+    if (!line.trim()) continue;
+    const indent = /^[ \t]*/.exec(line)?.[0].length ?? 0;
+    if (indent < minIndent) minIndent = indent;
+  }
+  if (!Number.isFinite(minIndent)) minIndent = 0;
+
+  const dedented = slice.map((line) => (line.trim() ? line.slice(minIndent).trimEnd() : ''));
+  const block = dedented.join('\n').trim();
+  if (!inline) return block;
+  return start > 0 ? `${inline}\n\n${block}` : `${inline}\n${block}`;
+}
+
+/**
+ * Parse one `Options:` bullet text into `{ label, detail }`.
+ * Supports optional bold lead-in (`**Label**: detail`, `**Label:** detail`,
+ * `**Label** — detail`, `**Label** – detail`, `**Label** - detail`, or `**Label**`).
+ * @param {string} raw
+ * @returns {{ label: string, detail: string | null }}
+ */
+function parseBrainstormOption(raw) {
+  const trimmed = raw.trim();
+  const colonInside = /^\*\*(.+?):\*\*[ \t]+(.+)$/.exec(trimmed);
+  if (colonInside) {
+    return {
+      label: boundBrainstormText(colonInside[1]),
+      detail: boundBrainstormText(colonInside[2]) || null,
+    };
+  }
+  const bold = /^\*\*(.+?)\*\*[ \t]*(?:[:—–-][ \t]+(.+))?$/.exec(trimmed);
+  if (bold) {
+    const label = boundBrainstormText(bold[1].replace(/:$/, ''));
+    const detail = bold[2] ? boundBrainstormText(bold[2]) : null;
+    if (label) return { label, detail: detail || null };
+  }
+  return { label: boundBrainstormText(trimmed), detail: null };
+}
+
+/**
+ * Extract the unique `## <heading>` section lines from visible Markdown,
+ * stopping at the next `## ` heading, `<!-- dude:managed:start -->`, or EOF.
+ * @param {string[]} visibleLines
+ * @param {string} heading
+ * @returns {string[] | null}
+ */
+function extractBrainstormSectionLines(visibleLines, heading) {
+  const headingRe = new RegExp(`^ {0,3}##[ \\t]+${heading}(?:[ \\t]+#+)?[ \\t]*$`);
+  const starts = [];
+  for (let index = 0; index < visibleLines.length; index += 1) {
+    if (headingRe.test(visibleLines[index])) starts.push(index);
+  }
+  if (starts.length !== 1) return null;
+  const start = starts[0] + 1;
+  let end = visibleLines.length;
+  for (let index = start; index < visibleLines.length; index += 1) {
+    const line = visibleLines[index];
+    if (/^ {0,3}##[ \t]+\S/.test(line) || line === '<!-- dude:managed:start -->') {
+      end = index;
+      break;
+    }
+  }
+  return visibleLines.slice(start, end);
+}
+
+/** @param {string} text */
+function isEmptyOpenQuestionsText(text) {
+  return !text
+    || BRAINSTORM_OPEN_QUESTIONS_EMPTY_RE.test(text)
+    || BRAINSTORM_OPEN_QUESTIONS_NONE_RE.test(text);
+}
+
+/**
+ * Parse a single numbered entry inside `## Open Questions`.
+ * @param {{ number: number, firstLine: string, bodyLines: string[] }} entry
+ */
+function parseBrainstormQuestionItem(entry) {
+  /** @type {'prompt'|'options'|'recommendation'|'rationale'|'answer'|'ignored'} */
+  let state = 'prompt';
+  /** @type {string[]} */
+  const promptLines = [];
+  let answerInline = '';
+  /** @type {string[]} */
+  const answerLines = [];
+  let recommendationInline = '';
+  /** @type {string[]} */
+  const recommendationLines = [];
+  let rationaleInline = '';
+  /** @type {string[]} */
+  const rationaleLines = [];
+  /** @type {Array<{ label: string, detail: string | null }>} */
+  const options = [];
+  /** @type {number | null} */
+  let activeFieldIndent = null;
+  /** @type {number | null} */
+  let optionsMarkerIndent = null;
+  let optionsMarkerBulleted = false;
+  /** @type {number | null} */
+  let optionBulletIndent = null;
+
+  /** @param {string} rawText */
+  const pushOption = (rawText) => {
+    if (options.length >= MAX_BRAINSTORM_OPTIONS) return;
+    const parsed = parseBrainstormOption(rawText);
+    if (parsed.label) options.push(parsed);
+  };
+
+  /** @param {string} extraText @param {string} separator */
+  const appendToLastOption = (extraText, separator) => {
+    const last = options.at(-1);
+    if (!last) return;
+    const fragment = extraText.trim();
+    if (!fragment) return;
+    if (last.detail !== null) {
+      last.detail = boundBrainstormText(`${last.detail}${separator}${fragment}`);
+    } else {
+      last.label = boundBrainstormText(`${last.label}${separator}${fragment}`);
+    }
+  };
+
+  const resetOptionsState = () => {
+    optionsMarkerIndent = null;
+    optionsMarkerBulleted = false;
+    optionBulletIndent = null;
+  };
+
+  for (const line of entry.bodyLines) {
+    if (!line.trim()) {
+      if (state === 'prompt') promptLines.push('');
+      else if (state === 'answer') answerLines.push('');
+      else if (state === 'recommendation') recommendationLines.push('');
+      else if (state === 'rationale') rationaleLines.push('');
+      continue;
+    }
+
+    const lineIndent = /^[ \t]*/.exec(line)?.[0].length ?? 0;
+    const indentedBullet = /^[ \t]+[-*][ \t]+(\S.*)$/.exec(line);
+    const minOptionBulletIndent = optionBulletIndent
+      ?? (optionsMarkerIndent === null
+        ? null
+        : (optionsMarkerBulleted ? optionsMarkerIndent + 1 : optionsMarkerIndent));
+    const isChildOptionBullet = state === 'options'
+      && indentedBullet !== null
+      && minOptionBulletIndent !== null
+      && lineIndent >= minOptionBulletIndent;
+    const isWrappedOptionContinuation = state === 'options'
+      && indentedBullet === null
+      && options.length > 0
+      && (
+        (optionBulletIndent !== null && lineIndent > optionBulletIndent)
+        || (optionBulletIndent === null && optionsMarkerIndent !== null && lineIndent > optionsMarkerIndent)
+      );
+    const isNestedFieldContinuation = (
+      state === 'answer'
+      || state === 'recommendation'
+      || state === 'rationale'
+      || state === 'ignored'
+    )
+      && activeFieldIndent !== null
+      && lineIndent > activeFieldIndent;
+    const isProtectedSubcontent = isChildOptionBullet
+      || isWrappedOptionContinuation
+      || isNestedFieldContinuation;
+
+    const fieldMatch = isProtectedSubcontent ? null : BRAINSTORM_FIELD_RE.exec(line);
+    if (fieldMatch) {
+      const hasBullet = Boolean(fieldMatch[1]);
+      const label = fieldMatch[2].toLowerCase();
+      const inline = fieldMatch[3] ?? '';
+      activeFieldIndent = lineIndent;
+      if (label === 'answer') {
+        state = 'answer';
+        resetOptionsState();
+        answerInline = inline;
+        answerLines.length = 0;
+      } else if (label === 'options') {
+        state = 'options';
+        optionsMarkerIndent = lineIndent;
+        optionsMarkerBulleted = hasBullet;
+        optionBulletIndent = null;
+        if (inline.trim()) {
+          const inlineBullet = /^[-*][ \t]+(\S.*)$/.exec(inline.trim());
+          pushOption(inlineBullet ? inlineBullet[1] : inline.trim());
+        }
+      } else if (label === 'recommendation') {
+        state = 'recommendation';
+        resetOptionsState();
+        recommendationInline = inline;
+        recommendationLines.length = 0;
+      } else if (label === 'rationale') {
+        state = 'rationale';
+        resetOptionsState();
+        rationaleInline = inline;
+        rationaleLines.length = 0;
+      }
+      continue;
+    }
+
+    if (!isProtectedSubcontent && BRAINSTORM_IGNORED_LABEL_RE.test(line)) {
+      state = 'ignored';
+      activeFieldIndent = lineIndent;
+      resetOptionsState();
+      continue;
+    }
+
+    // Unindented non-blank lines end the active sub-field so interstitial notes
+    // never bleed into a question's prompt, answer, or recommendation.
+    if (lineIndent === 0) {
+      state = 'ignored';
+      activeFieldIndent = null;
+      resetOptionsState();
+      continue;
+    }
+
+    if (state === 'prompt') {
+      promptLines.push(line);
+    } else if (state === 'answer') {
+      answerLines.push(line);
+    } else if (state === 'recommendation') {
+      recommendationLines.push(line);
+    } else if (state === 'rationale') {
+      rationaleLines.push(line);
+    } else if (state === 'options') {
+      if (isChildOptionBullet && indentedBullet) {
+        if (optionBulletIndent === null) optionBulletIndent = lineIndent;
+        if (lineIndent >= optionBulletIndent + 2 && options.length > 0) {
+          appendToLastOption(`- ${indentedBullet[1].trim()}`, '\n');
+        } else {
+          pushOption(indentedBullet[1]);
+        }
+      } else if (indentedBullet) {
+        // A dedented bullet outside the options list ends the options block.
+        state = 'ignored';
+        activeFieldIndent = lineIndent;
+        resetOptionsState();
+      } else if (options.length > 0) {
+        appendToLastOption(line, ' ');
+      }
+    }
+  }
+
+  const prompt = boundBrainstormText(joinMarkdownBlockLines(entry.firstLine, promptLines));
+  const answerText = boundBrainstormText(joinMarkdownBlockLines(answerInline, answerLines));
+  const answer = answerText ? answerText : null;
+  const recommendationText = boundBrainstormText(
+    joinMarkdownBlockLines(recommendationInline, recommendationLines),
+  );
+  const rationaleText = boundBrainstormText(joinMarkdownBlockLines(rationaleInline, rationaleLines));
+  const recommendation = recommendationText
+    ? { text: recommendationText, rationale: rationaleText || null }
+    : null;
+
+  return {
+    number: entry.number,
+    prompt,
+    answer,
+    options,
+    recommendation,
+  };
+}
+
+/**
+ * Deterministically parse `## Open Questions` and `## Assumptions` from one
+ * idea ledger using `scanMarkdownVisibility(..., 'generic')`.
+ * Advisory recommendations never count as user answers, and unrecognized
+ * formats return bounded `fallback` excerpts without inventing zero counts.
+ * @param {Buffer} bytes
+ * @param {string} ideaPath
+ */
+export function parseBrainstormLedger(bytes, ideaPath) {
+  /** @type {{ state: 'unavailable', items: [], counts: null, truncated: false, rawExcerpt: null }} */
+  const unavailableQuestions = {
+    state: 'unavailable',
+    items: [],
+    counts: null,
+    truncated: false,
+    rawExcerpt: null,
+  };
+  /** @type {{ state: 'unavailable', items: [], truncated: false, rawExcerpt: null }} */
+  const unavailableAssumptions = {
+    state: 'unavailable',
+    items: [],
+    truncated: false,
+    rawExcerpt: null,
+  };
+
+  let visibleLines;
+  try {
+    visibleLines = scanMarkdownVisibility(bytes, ideaPath, 'generic').lines.map((line) => line.text);
+  } catch {
+    return {
+      source: { path: ideaPath },
+      questions: unavailableQuestions,
+      assumptions: unavailableAssumptions,
+    };
+  }
+
+  // 1. ## Open Questions
+  let questions = /** @type {{
+    state: 'parsed' | 'fallback' | 'unavailable',
+    items: Array<{
+      number: number,
+      prompt: string,
+      answer: string | null,
+      options: Array<{ label: string, detail: string | null }>,
+      recommendation: { text: string, rationale: string | null } | null,
+    }>,
+    counts: { total: number, answered: number, unanswered: number } | null,
+    truncated: boolean,
+    rawExcerpt: { text: string, truncated: boolean } | null,
+  }} */ (unavailableQuestions);
+  const questionSection = extractBrainstormSectionLines(visibleLines, 'Open Questions');
+  if (questionSection !== null) {
+    /** @type {Array<{ number: number, firstLine: string, bodyLines: string[], indent: number }>} */
+    const entries = [];
+    /** @type {{ number: number, firstLine: string, bodyLines: string[], indent: number } | null} */
+    let current = null;
+    for (const line of questionSection) {
+      const numbered = /^( {0,3})(\d+)\.[ \t]+(\S.*)$/.exec(line);
+      if (numbered) {
+        const lineIndent = numbered[1].length;
+        if (current && lineIndent > current.indent) {
+          current.bodyLines.push(line);
+          continue;
+        }
+        current = {
+          number: Number(numbered[2]),
+          firstLine: numbered[3],
+          bodyLines: [],
+          indent: lineIndent,
+        };
+        entries.push(current);
+        continue;
+      }
+      if (/^ {0,3}###[ \t]+/.test(line)) {
+        current = null;
+        continue;
+      }
+      if (current) current.bodyLines.push(line);
+    }
+
+    if (entries.length === 0) {
+      const trimmed = questionSection.join('\n').trim();
+      const nonBlank = questionSection.map((line) => line.trim()).filter(Boolean);
+      const leadinFollowedByEmpty = nonBlank.length >= 2
+        && BRAINSTORM_CAPTURE_LEADIN_RE.test(nonBlank[0])
+        && isEmptyOpenQuestionsText(nonBlank.slice(1).join('\n').trim());
+      if (isEmptyOpenQuestionsText(trimmed) || leadinFollowedByEmpty) {
+        questions = {
+          state: 'parsed',
+          items: [],
+          counts: { total: 0, answered: 0, unanswered: 0 },
+          truncated: false,
+          rawExcerpt: null,
+        };
+      } else {
+        questions = {
+          state: 'fallback',
+          items: [],
+          counts: null,
+          truncated: false,
+          rawExcerpt: brainstormFallbackExcerpt(trimmed),
+        };
+      }
+    } else {
+      const parsedItems = [];
+      let answered = 0;
+      for (const entry of entries) {
+        const item = parseBrainstormQuestionItem(entry);
+        if (item.answer !== null) answered += 1;
+        if (parsedItems.length < MAX_BRAINSTORM_QUESTIONS) parsedItems.push(item);
+      }
+      const total = entries.length;
+      questions = {
+        state: 'parsed',
+        items: parsedItems,
+        counts: { total, answered, unanswered: total - answered },
+        truncated: total > MAX_BRAINSTORM_QUESTIONS,
+        rawExcerpt: null,
+      };
+    }
+  }
+
+  // 2. ## Assumptions
+  let assumptions = /** @type {{
+    state: 'parsed' | 'fallback' | 'unavailable',
+    items: Array<{ index: number, text: string }>,
+    truncated: boolean,
+    rawExcerpt: { text: string, truncated: boolean } | null,
+  }} */ (unavailableAssumptions);
+  const assumptionSection = extractBrainstormSectionLines(visibleLines, 'Assumptions');
+  if (assumptionSection !== null) {
+    const trimmed = assumptionSection.join('\n').trim();
+    if (!trimmed || BRAINSTORM_ASSUMPTIONS_EMPTY_RE.test(trimmed)) {
+      assumptions = {
+        state: 'parsed',
+        items: [],
+        truncated: false,
+        rawExcerpt: null,
+      };
+    } else {
+      /** @type {Array<{ firstLine: string, continuationLines: string[], indent: number }>} */
+      const listEntries = [];
+      /** @type {{ firstLine: string, continuationLines: string[], indent: number } | null} */
+      let current = null;
+      for (const line of assumptionSection) {
+        const itemMatch = /^( {0,3})(?:[-*]|\d+\.)[ \t]+(\S.*)$/.exec(line);
+        if (itemMatch) {
+          const lineIndent = itemMatch[1].length;
+          if (current && lineIndent > current.indent) {
+            current.continuationLines.push(line);
+            continue;
+          }
+          current = { firstLine: itemMatch[2], continuationLines: [], indent: lineIndent };
+          listEntries.push(current);
+          continue;
+        }
+        if (/^ {0,3}###[ \t]+/.test(line)) {
+          current = null;
+          continue;
+        }
+        if (!line.trim()) {
+          if (current) current.continuationLines.push('');
+          continue;
+        }
+        if (current && /^[ \t]+/.test(line)) {
+          current.continuationLines.push(line);
+        } else {
+          current = null;
+        }
+      }
+
+      if (listEntries.length > 0) {
+        const items = listEntries.slice(0, MAX_BRAINSTORM_ASSUMPTIONS).map((entry, idx) => ({
+          index: idx + 1,
+          text: boundBrainstormText(joinMarkdownBlockLines(entry.firstLine, entry.continuationLines)),
+        }));
+        assumptions = {
+          state: 'parsed',
+          items,
+          truncated: listEntries.length > MAX_BRAINSTORM_ASSUMPTIONS,
+          rawExcerpt: null,
+        };
+      } else {
+        assumptions = {
+          state: 'fallback',
+          items: [],
+          truncated: false,
+          rawExcerpt: brainstormFallbackExcerpt(trimmed),
+        };
+      }
+    }
+  }
+
+  return {
+    source: { path: ideaPath },
+    questions,
+    assumptions,
+  };
+}
+
 /**
  * Legacy Now orientation count, not current-request authority. A blank answer
  * can have an owner disposition; Needs You uses explicit live publications.
  * Unrecognized structure returns `null`.
  * @param {Buffer} bytes
  */
-function countOpenQuestions(bytes) {
-  let visible;
-  try {
-    visible = scanMarkdownVisibility(bytes, 'selected idea', 'generic').lines.map((line) => line.text);
-  } catch {
-    return null;
-  }
-  const starts = visible
-    .map((line, index) => /^##[ \t]+Open Questions(?:[ \t]+#+)?[ \t]*$/.test(line) ? index : -1)
-    .filter((index) => index >= 0);
-  if (starts.length !== 1) return null;
-  const start = starts[0] + 1;
-  let end = visible.length;
-  for (let index = start; index < visible.length; index += 1) {
-    if (/^##[ \t]+\S/.test(visible[index])) {
-      end = index;
-      break;
-    }
-  }
-  const section = visible.slice(start, end);
-  const text = section.join('\n').trim();
-  if (/^(?:-\s*)?None\.?$/i.test(text) || /^No current open questions\b/i.test(text)) return 0;
-
-  const questions = [];
-  for (let index = 0; index < section.length; index += 1) {
-    if (/^\s*\d+\.\s+.+\?\s*$/.test(section[index])) questions.push(index);
-  }
-  if (questions.length === 0) return text ? null : 0;
-  let unanswered = 0;
-  for (let index = 0; index < questions.length; index += 1) {
-    const body = section.slice(questions[index] + 1, questions[index + 1] ?? section.length);
-    if (!body.some((line) => /^\s*Answer:\s*\S/.test(line))) unanswered += 1;
-  }
-  return unanswered;
+export function countOpenQuestions(bytes) {
+  return parseBrainstormLedger(bytes, 'selected idea').questions.counts?.unanswered ?? null;
 }
 
 /**
@@ -1506,6 +1993,7 @@ function projectionBase() {
     nextReason: null,
     blockers: [],
     unansweredQuestions: null,
+    brainstorm: null,
     tasks: null,
     phases: [],
     taskDetails: emptyTaskDetails('not-applicable', 'Select a feature to inspect task definitions.'),
@@ -1986,6 +2474,7 @@ async function completeProjection(root, projection, sources, target, operation) 
       return failedProjection(failedBase, [conflict], {
         selected: projection.selected,
         unansweredQuestions: projection.unansweredQuestions,
+        brainstorm: projection.brainstorm,
         ...(unavailable && conflict.code === 'TRACKED_READINESS_UNAVAILABLE'
           ? { authority: 'tracked' }
           : {}),
@@ -2237,7 +2726,8 @@ export async function readWorkIndex({ root }, options = {}) {
   let items = [];
   const packageConsumers = new Map();
   const unavailable = (item, reason, state = 'unavailable') => ({
-    ...item, group: null, stage: null, taskCounts: null, availability: { state, reason },
+    ...item, group: null, stage: null, taskCounts: null, questionCounts: null,
+    questionState: /** @type {'unavailable'} */ ('unavailable'), availability: { state, reason },
   });
   try {
     operation.signal.throwIfAborted();
@@ -2254,6 +2744,22 @@ export async function readWorkIndex({ root }, options = {}) {
         ? { workIntent: null, workDomain: null, classificationWords: [], dependsOn: [] }
         : readIdeaMetadata(base.ideaBytes.get(context.ideaPath)),
     ]));
+    const ideaQuestions = new Map(base.contexts.map((context) => {
+      const bytes = context.coverage.state === 'unavailable'
+        ? null
+        : base.ideaBytes.get(context.ideaPath);
+      if (!bytes) {
+        return [context.ideaPath, {
+          questionCounts: null,
+          questionState: /** @type {'parsed'|'fallback'|'unavailable'} */ ('unavailable'),
+        }];
+      }
+      const parsed = parseBrainstormLedger(bytes, context.ideaPath);
+      return [context.ideaPath, {
+        questionCounts: parsed.questions.counts,
+        questionState: parsed.questions.state,
+      }];
+    }));
     const sharedOutcomeEpics = computeSharedOutcomeEpics(base.contexts.map((context) => ({
       ideaPath: context.ideaPath,
       slug: context.slug,
@@ -2264,10 +2770,17 @@ export async function readWorkIndex({ root }, options = {}) {
       const meta = ideaMeta.get(context.ideaPath) ?? {
         workIntent: null, workDomain: null, classificationWords: [], dependsOn: [],
       };
+      const questionInfo = ideaQuestions.get(context.ideaPath) ?? {
+        questionCounts: null,
+        questionState: /** @type {'parsed'|'fallback'|'unavailable'} */ ('unavailable'),
+      };
       return {
         ideaPath: context.ideaPath, specPath: context.specPath,
         lane: context.kind === 'idea' ? 'definition' : null,
-        basis: 'not-established', group: null, stage: null, taskCounts: null, sources: [],
+        basis: 'not-established', group: null, stage: null, taskCounts: null,
+        questionCounts: questionInfo.questionCounts,
+        questionState: questionInfo.questionState,
+        sources: [],
         workIntent: meta.workIntent,
         workDomain: meta.workDomain,
         classificationWords: meta.classificationWords,
@@ -2622,6 +3135,8 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
     const selected = selectedWith(null, null);
     const noSpecExcerpt = { state: 'absent', path: null, reason: 'No feature specification is linked to this work item.' };
     const noPlanExcerpt = { state: 'absent', path: null, reason: 'No feature plan is linked to this work item.' };
+    const brainstorm = parseBrainstormLedger(ideaBytes, idea.ideaPath);
+    const questions = brainstorm.questions.counts?.unanswered ?? null;
     // Later source reads can throw; retain the already-admitted identity.
     base = {
       ...base,
@@ -2632,8 +3147,9 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
       dependsOn: meta.dependsOn,
       specExcerpt: noSpecExcerpt,
       planExcerpt: noPlanExcerpt,
+      unansweredQuestions: questions,
+      brainstorm,
     };
-    const questions = countOpenQuestions(ideaBytes);
     const activity = coordinatorEvents.length > 0
       ? {
           total: coordinatorEvents.length,
@@ -2678,6 +3194,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
         taskDetails: emptyTaskDetails('not-applicable', 'This idea has no task definitions.'),
         nextReason: 'This idea is resolved.',
         unansweredQuestions: questions,
+        brainstorm,
         activity,
         latestEvent,
         diagnostics: inventoryDiagnostics,
@@ -2721,6 +3238,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
             ? { state: 'unavailable', path: planPath, reason: 'Plan availability depends on readable feature ownership.' }
             : noPlanExcerpt,
           unansweredQuestions: questions,
+          brainstorm,
           activity,
           latestEvent,
         });
@@ -2782,6 +3300,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
         specExcerpt,
         planExcerpt,
         unansweredQuestions: questions,
+        brainstorm,
         activity,
         latestEvent,
       });
@@ -2840,6 +3359,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
             : emptyTaskDetails('not-applicable', 'This idea has no task definitions.'),
           nextReason: 'Tracked work is authoritative, but it has no exact issue for this feature.',
           unansweredQuestions: questions,
+          brainstorm,
           activity,
           latestEvent,
           diagnostics,
@@ -2885,6 +3405,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
           specExcerpt,
           planExcerpt,
           unansweredQuestions: questions,
+          brainstorm,
           activity,
           latestEvent,
         });
@@ -2934,6 +3455,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
             specExcerpt,
             planExcerpt,
             unansweredQuestions: questions,
+            brainstorm,
             activity,
             latestEvent,
           });
@@ -2992,6 +3514,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
           specExcerpt,
           planExcerpt,
           unansweredQuestions: questions,
+          brainstorm,
           activity,
           latestEvent,
         });
@@ -3048,6 +3571,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
         nextReason: nextIssue ? null : 'No supported next tracked task is currently established.',
         blockers,
         unansweredQuestions: questions,
+        brainstorm,
         tasks,
         taskDetails: trackedTaskDetails(ordered, issues, ready, tracked.identity),
         activity,
@@ -3092,6 +3616,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
         taskDetails: emptyTaskDetails('not-applicable', 'This idea has no task definitions.'),
         nextReason: 'This feature is still an idea.',
         unansweredQuestions: questions,
+        brainstorm,
         activity,
         latestEvent,
         diagnostics: inventoryDiagnostics,
@@ -3132,6 +3657,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
         specExcerpt,
         planExcerpt,
         unansweredQuestions: questions,
+        brainstorm,
         activity,
         latestEvent,
       });
@@ -3169,6 +3695,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
         specExcerpt,
         planExcerpt,
         unansweredQuestions: questions,
+        brainstorm,
         activity,
         latestEvent,
       });
@@ -3218,6 +3745,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
         taskDetails: taskData.taskDetails,
         nextReason: 'No canonical task execution evidence exists yet.',
         unansweredQuestions: questions,
+        brainstorm,
         activity,
         latestEvent,
         diagnostics: inventoryDiagnostics,
@@ -3278,6 +3806,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
           : 'No canonical task is ready.',
       blockers,
       unansweredQuestions: questions,
+      brainstorm,
       tasks: taskData.counts,
       phases: taskData.phases,
       taskDetails: taskData.taskDetails,
