@@ -113,6 +113,10 @@ const ASSET_MIME_TYPES = Object.freeze({
   '/review/NOTICE.txt': 'text/plain; charset=utf-8',
 });
 
+/** Sealed review history: JSON metadata, and one verified PNG at a time. */
+const REVIEW_HISTORY_ROUTE = '/api/needs-you/review/history';
+const REVIEW_HISTORY_IMAGE_ROUTE = `${REVIEW_HISTORY_ROUTE}/image`;
+
 /** The viewport report is a few numbers; anything larger is not ours. */
 const MAX_BODY_BYTES = 4 * 1024;
 
@@ -2343,20 +2347,26 @@ async function handleRequest(instance, req, res) {
   }
 
   if (instance.needsYou && pathname.startsWith('/api/needs-you')) {
-    if (req.method === 'GET' && pathname === '/api/needs-you/review/history') {
+    // The list or one record as JSON, and one sealed image by position. The image
+    // needs all five keys; a caller never names a file.
+    if (req.method === 'GET' && (pathname === REVIEW_HISTORY_ROUTE || pathname === REVIEW_HISTORY_IMAGE_ROUTE)) {
       const query = new URL(req.url, instance.url).searchParams;
-      const keys = [...query.keys()];
+      const keys = [...query.keys()], image = pathname === REVIEW_HISTORY_IMAGE_ROUTE;
+      const required = ['ideaPath', 'specPath', ...(image ? ['submissionId', 'snapshotId', 'provenanceRevision'] : [])];
       if (req.url.split('?', 1)[0] !== pathname || req.url.includes('#')
-        || req.url.length > MAX_BODY_BYTES || !query.has('ideaPath') || !query.has('specPath')
-        || keys.some(key => !['ideaPath', 'specPath', 'submissionId'].includes(key))
+        || req.url.length > MAX_BODY_BYTES || !required.every(key => query.has(key))
+        || keys.some(key => !required.includes(key) && (image || key !== 'submissionId'))
         || new Set(keys).size !== keys.length) {
         sendJson(res, 400, { error: 'invalid_input' });
         return;
       }
-      sendJson(res, 200, await instance.needsYou.readReviewHistory({
-        scope: { kind: 'feature', ideaPath: query.get('ideaPath'), specPath: query.get('specPath') },
-        ...(query.has('submissionId') ? { submissionId: query.get('submissionId') } : {}),
-      }, { signal: instance.signal }));
+      const { ideaPath, specPath, ...selected } = Object.fromEntries(query);
+      const result = await instance.needsYou.readReviewHistory({
+        scope: { kind: 'feature', ideaPath, specPath }, ...selected,
+      }, { signal: instance.signal });
+      if (!image) { sendJson(res, 200, result); return; }
+      res.writeHead(200, { 'Cache-Control': 'no-store', 'Content-Type': 'image/png', 'X-Content-Type-Options': 'nosniff' });
+      res.end(result);
       return;
     }
     // No URL normalization, query parameters, arbitrary actions, or absent-Origin
@@ -3013,7 +3023,9 @@ async function startInstance(instanceId, log, projection, readInput, signal, nee
       }
       else if (error instanceof ReviewError && (req.url?.startsWith('/api/needs-you/review/')
         || req.url?.startsWith('/api/needs-you/respond') || req.url?.startsWith('/review-source/'))) {
-        sendJson(res, error.status, { error: error.code, message: error.message });
+        // A refused Send names the draft's failing screen, and the mark if one caused it.
+        const { snapshotId, annotationId } = error.detail ?? {};
+        sendJson(res, error.status, { error: error.code, message: error.message, ...(snapshotId && { snapshotId }), ...(annotationId && { annotationId }) });
       }
       else if (error instanceof NeedsYouError && (req.url?.startsWith('/api/needs-you') || providerRequest)) {
         sendJson(res, error.status, { error: error.code });

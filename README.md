@@ -339,8 +339,9 @@ without discussion, definition, or execution; Cancel keeps the draft in this
 tab. Ordinary Defer does not capture an idea or promise persistence. A saved
 idea requires owner acknowledgment and a reread of the canonical result.
 
-Review lets you annotate an exactly owned canonical HTML mock and send a
-numbered report with an actual PNG to its waiting agent. Comment text is
+Review lets you use a canonical HTML mockup with one verified owner, pause on
+the screens that matter, and mark up to eight of them. Send the waiting agent
+one numbered report with one labeled PNG for each marked screen. Comment text is
 optional: a numbered pin on a valid target sends its report and image without
 prose, and comments stay local until you send them. Feedback requests revision;
 approval stays separate and applies only to the current revision. Capture needs

@@ -39,11 +39,11 @@ const EXPECTED_REVIEW_STATIC = Object.freeze([
 const PACKAGE_SECTION_START = '----- BEGIN BUNDLED PACKAGE LICENSE -----';
 const PACKAGE_SECTION_END = '----- END BUNDLED PACKAGE LICENSE -----';
 const SCOPED_DEPENDENCY_SKIP = 'requires installed scoped dependencies; run `npm ci --prefix scripts/dude-canvas-ui` (intentionally outside recursive tests)';
-// 402 KiB: recalibrated from 390 KiB (+12 KiB) for 119-canvas-brainstorm-questions
-// (`BrainstormQuestions` component, inline answering/editing, pending batch bar, optional choices,
-// advisory recommendations, Assumptions CRUD, and flat hairline `.dude-rqa*` styles;
-// +11,129 B combined gzip -9 -n: 397,856 B -> 408,985 B, keeping 2,663 B >= 2,048 B BSD/GNU gzip margin).
-const APP_GZIP_BUDGET_BYTES = 411_648;
+// 406 KiB: recalibrated from 402 KiB (+4 KiB) for 100-canvas-interactive-review
+// (Play and Pause, the strip of screens, marks grouped by screen, `Start again`, the Send question,
+// and history cards; +3,521 B combined gzip -9 -n: 409,215 B -> 412,736 B, keeping 3,008 B >= 2,048 B
+// BSD/GNU gzip margin).
+const APP_GZIP_BUDGET_BYTES = 415_744;
 const LEGACY_FRAMEWORK_PATTERN = /@fluentui|@griffel|\btabster\b|\bkeyborg\b/i;
 
 /** @param {string} relative */
@@ -746,10 +746,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 154_254, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 159_441, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    '90bccdb32c221feeeaf912ecfe85e6db24ab95561500e3f1cda30df072ef9992',
+    'aa240ac6b60dab45af054cf4bd8ae9d67dcba4c0b3b1a14e95e5a61640c870a3',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);
@@ -769,10 +769,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_288_805, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_295_294, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    'd048169538781f13eef2b109f2e6dd663750b3fe891651911592d2333ae16c5a',
+    '6bb4f7d01a70cb3d84b047af5c4c7b6bd06e13a3c1e5838203ce3764b13abd0b',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');
@@ -984,12 +984,10 @@ test('shipped runtime combined gzip -9 -n budget and complete legal notice are a
   assertPortableGzipStream(cssGzip.stdout, repeatedCssGzip.stdout, css, 'system gzip -9 -n app.css');
   assertCombinedGzipBudget(appGzip.stdout.length, cssGzip.stdout.length, 'system gzip -9 -n');
   const combinedGzipBytes = appGzip.stdout.length + cssGzip.stdout.length;
-  // Combining 099 (Rich New Work Intake), 114 (Attachment Image Annotation + Inbox titles),
-  // 104 (Pack Apps Launcher), 118 (A2UI 1.0 parser upgrade), and 117 (Declarative Mini-Apps
-  // host + dude:mini-app catalog) keeps the recalibrated 390 KiB combined gzip ceiling strictly enforced.
+  // 100: at least 1 KiB stays free, so that a small fix does not have to raise the ceiling.
   assert.ok(
-    APP_GZIP_BUDGET_BYTES - combinedGzipBytes >= 0,
-    `expected non-negative headroom inside ${APP_GZIP_BUDGET_BYTES}-byte combined gzip budget; got ${APP_GZIP_BUDGET_BYTES - combinedGzipBytes} bytes`,
+    APP_GZIP_BUDGET_BYTES - combinedGzipBytes >= 1_024,
+    `expected at least 1,024 bytes of headroom inside ${APP_GZIP_BUDGET_BYTES}-byte combined gzip budget; got ${APP_GZIP_BUDGET_BYTES - combinedGzipBytes} bytes`,
   );
   const legalText = legal.toString('utf8');
   assert.match(legalText, /Bundled license information/);
@@ -1372,9 +1370,9 @@ function assertT011ClosedForms() {
   assert.match(featureView, /const ACTIONS = \{ define: 'Define', ship: 'Ship', work: 'Start work', flag: 'Flag', reopen: 'Reopen', brainstorm: 'Keep brainstorming',\s*track: 'Track in Beads' \}/);
   assert.match(featureView, /<details className="dude-disclosure"><summary>Session prompt<\/summary>/);
   assert.match(teamCatalog, /Save memory update/);
-  assert.match(review, /sending\.current = true/);
+  assert.match(review, /sending\.current \?\?= send\(\)/);
   assert.match(review, /await data\.respond\(entry\.record, sealed\.response\)/);
-  assert.match(review, /This report and image belong to the recorded source revision/);
+  assert.match(review, /This report and its images belong to the recorded source revision/);
   assert.match(hook, /body: \{ requestHandle: intended \}/);
   assert.match(hook, /const intended = record\?\.requestHandle \?\? null/);
   assert.match(hook, /locks\.current\.add\('lifecycle'\)/);
@@ -1531,54 +1529,18 @@ test('T012 comment drawer names local capture without claiming delivery', () => 
     review.indexOf('</Drawer>') + '</Drawer>'.length,
   );
 
-  // Act
-  const liveRegionCount = (drawer.match(/\brole="status"/g) ?? []).length;
-  const sentWords = [...drawer.matchAll(/\bsent\b/gi)].map((match) => match[0].toLowerCase());
-
-  // Assert
+  // Assert: 100 lists every locked screen here, and the row under the mock says what is saved.
   assert.ok(drawer.startsWith('<Drawer ') && drawer.endsWith('</Drawer>'));
-  assert.match(
-    drawer,
-    /<Badge[^>]*variant="info">Not sent<\/Badge>/,
-  );
-  assert.match(
-    drawer,
-    /Comments are kept as you type\. Sending them is a separate action\./,
-  );
-  assert.match(
-    review,
-    /state\.dirty \? `Comment kept on annotation \$\{selectedNumber\}\. Markup not saved yet\.`\s*: `Comment kept on annotation \$\{selectedNumber\}\. Markup saved\.`/,
-  );
-  assert.match(
-    drawer,
-    /title="Close this list\. Your comments stay on their annotations\."/,
-  );
-  assert.match(
-    drawer,
-    /<Button variant="default" data-review-comments-done=""[\s\S]*?>Done<\/Button>/,
-  );
-  assert.match(
-    drawer,
-    /title="Close this list\. Comments stay on their annotations\. Sending them is a separate action\."/,
-  );
-  assert.match(
-    review,
-    /const finishComments = \(\) => \{\s*setDrawerReturnFocus\(true\);\s*setInspector\(false\);\s*requestAnimationFrame\(\(\) => commentsAction\.current\?\.focus\(\{ preventScroll: true \}\)\);\s*\}/,
-    'Done closes first and then restores focus to the Comments count',
-  );
-  assert.equal(liveRegionCount, 1, 'the footer is the drawer’s sole live region');
-  assert.doesNotMatch(drawer, /<Badge[^>]*\brole="status"/,
-    'the static Not sent badge must not become a second announcer');
-  assert.deepEqual(sentWords, ['sent'],
-    'the only exact “sent” word in drawer source is the negated badge');
+  assert.deepEqual(drawer.match(/[^.>]*\bsent\b[^.<]*\./gi), [' This screen stays in the draft and is not sent.'],
+    'the only word about sending is that an unmarked screen is not sent');
   assert.doesNotMatch(drawer, /\b(?:submitted|delivered|approved)\b/i);
+  assert.doesNotMatch(drawer, /role="(?:status|alert)"/, 'the list has no announcer of its own');
   for (const exact of [
-    'Not sent',
-    'Comment kept on annotation ',
-    'Markup not saved yet.',
-    'Markup saved.',
-    'Close this list. Your comments stay on their annotations.',
-    'Close this list. Comments stay on their annotations. Sending them is a separate action.',
+    'No marks. This screen stays in the draft and is not sent.',
+    'Save the whole draft now. This does not send feedback.',
+    'Markup is already saved. Your work is kept as you go, so there is nothing waiting to save.',
+    'Unsaved changes',
+    'Not saved',
   ]) {
     assert.equal(bundle.includes(exact), true, `published app.js retains exact honest copy: ${exact}`);
   }

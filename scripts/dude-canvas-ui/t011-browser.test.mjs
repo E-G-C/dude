@@ -42,16 +42,11 @@ import { isDeepStrictEqual } from 'node:util';
 import { NEEDS_YOU_LIMITS, createNeedsYou } from '../../src/extensions/dude/lib/needs-you.mjs';
 import { createReview } from '../../src/extensions/dude/lib/review.mjs';
 import { findBrowser } from '../../src/extensions/dude/lib/review/browser.mjs';
-import { buildReport, jsonBytes } from '../../src/extensions/dude/lib/review/data.mjs';
+import { ReviewError, buildReport, jsonBytes } from '../../src/extensions/dude/lib/review/data.mjs';
 import { decodePng } from '../../src/extensions/dude/lib/review/png.mjs';
 import { closeInstance, openInstance } from '../../src/extensions/dude/lib/canvas-server.mjs';
 import { cmdAdd, cmdStatus } from '../../src/skills/dude-compose/compose.mjs';
 import { renderDevelopmentBaseRelease } from '../../src/skills/dude-engine/lib/development-base-release.mjs';
-import {
-  createInspector,
-  imageIsStatic,
-  validScrolls,
-} from '../../src/extensions/dude/ui/review/inspector.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..');
@@ -59,7 +54,7 @@ const BROWSER = process.env.DUDE_CANVAS_BROWSER
   ?? '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 const REQUIRED = process.env.DUDE_CANVAS_BROWSER_REQUIRED === '1';
 const DEADLINE = 20_000;
-const PUBLISHED_APP_SHA256 = 'd048169538781f13eef2b109f2e6dd663750b3fe891651911592d2333ae16c5a';
+const PUBLISHED_APP_SHA256 = '6bb4f7d01a70cb3d84b047af5c4c7b6bd06e13a3c1e5838203ce3764b13abd0b';
 /*
  * 085 App theme: every Canvas server here serves `/` with the one Canvas
  * preference, read from this owned, project-relative home, never the real
@@ -136,10 +131,10 @@ function createIdea(root, number, slug, status = 'draft', tasks = null) {
   };
 }
 
-/** @param {string} root @param {{ideaPath:string,specPath:string}} scope */
-function createPreview(root, scope) {
+/** @param {string} root @param {{ideaPath:string,specPath:string}} scope @param {string} [source] */
+function createPreview(root, scope, source) {
   const artifactPath = `${path.posix.dirname(scope.specPath)}/design/mock.html`;
-  const html = [
+  const html = source ?? [
     '<!doctype html><html lang="en"><head><meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width">',
     '<title>T011 exact review fixture</title><style>',
@@ -600,1210 +595,6 @@ async function observeRuntime(page, expression, route = {}) {
   return result.result?.value;
 }
 
-/**
- * Subscribe the owned page to flattened child targets before Review entry,
- * then bind an isolated, read-only inspector to the exact mounted source
- * iframe. The tuple is revalidated for every observation.
- * @param {Cdp} page
- */
-async function createReviewSourceObserver(page) {
-  const attachments = new Map();
-  const asynchronous = new Set();
-  const setupErrors = [];
-  const invalidations = [];
-  const lifecycle = [];
-  const removers = [];
-  let binding = null;
-  let closing = false;
-
-  const remember = (type, value, sessionId = null) => {
-    if (lifecycle.length < 400) lifecycle.push({
-      order:lifecycle.length + 1,
-      type,
-      sessionId:sessionId ?? null,
-      value,
-    });
-  };
-  const schedule = work => {
-    const pending = Promise.resolve().then(work).catch(error => {
-      setupErrors.push(error);
-    }).finally(() => asynchronous.delete(pending));
-    asynchronous.add(pending);
-  };
-  const invalidate = (reason, detail = {}) => {
-    if (!closing) invalidations.push({
-      order:invalidations.length + 1,
-      reason,
-      detail,
-    });
-  };
-  const waitForSetup = async () => {
-    while (asynchronous.size) await Promise.allSettled([...asynchronous]);
-    if (setupErrors.length === 1) throw setupErrors[0];
-    if (setupErrors.length > 1) {
-      throw new AggregateError(setupErrors, 'Review source target setup failed.');
-    }
-  };
-
-  removers.push(page.on('Target.attachedToTarget', (event, parentSession) => {
-    if (parentSession && !attachments.has(parentSession)) return;
-    const record = {
-      attached:true,
-      attachedOrder:lifecycle.length + 1,
-      parentSession:parentSession ?? null,
-      sessionId:event.sessionId,
-      targetId:event.targetInfo.targetId,
-      targetInfo:structuredClone(event.targetInfo),
-      initialized:false,
-    };
-    attachments.set(event.sessionId, record);
-    remember('Target.attachedToTarget', {
-      sessionId:event.sessionId,
-      targetInfo:structuredClone(event.targetInfo),
-      waitingForDebugger:event.waitingForDebugger,
-    }, parentSession);
-    if (event.targetInfo.type !== 'iframe') return;
-    schedule(async () => {
-      await page.send('Page.enable', {}, event.sessionId);
-      await page.send('Runtime.enable', {}, event.sessionId);
-      await page.send('Target.setAutoAttach', {
-        autoAttach:true,
-        flatten:true,
-        waitForDebuggerOnStart:false,
-      }, event.sessionId);
-      record.initialized = true;
-    });
-  }));
-  removers.push(page.on('Target.targetInfoChanged', (event, sessionId) => {
-    const record = [...attachments.values()]
-      .find(candidate => candidate.targetId === event.targetInfo.targetId);
-    if (record) record.targetInfo = structuredClone(event.targetInfo);
-    remember('Target.targetInfoChanged', structuredClone(event.targetInfo), sessionId);
-    if (binding && record?.sessionId === binding.sessionId
-      && event.targetInfo.url !== binding.url) {
-      invalidate('target-url-changed', {
-        expected:binding.url,
-        actual:event.targetInfo.url,
-      });
-    }
-  }));
-  removers.push(page.on('Target.detachedFromTarget', (event, parentSession) => {
-    const record = attachments.get(event.sessionId);
-    if (record) record.attached = false;
-    remember('Target.detachedFromTarget', structuredClone(event), parentSession);
-    if (binding?.sessionId === event.sessionId) {
-      invalidate('owning-session-detached', { targetId:event.targetId ?? null });
-    }
-  }));
-  removers.push(page.on('Page.frameNavigated', (event, sessionId) => {
-    remember('Page.frameNavigated', structuredClone(event.frame), sessionId);
-    if (binding && sessionId === binding.sessionId && event.frame.id === binding.frameId
-      && (event.frame.loaderId !== binding.loaderId || event.frame.url !== binding.url)) {
-      invalidate('owning-frame-navigated', {
-        expected:{ loaderId:binding.loaderId, url:binding.url },
-        actual:{ loaderId:event.frame.loaderId, url:event.frame.url },
-      });
-    }
-  }));
-  removers.push(page.on('Page.frameDetached', (event, sessionId) => {
-    remember('Page.frameDetached', structuredClone(event), sessionId);
-    if (binding && sessionId === binding.sessionId && event.frameId === binding.frameId) {
-      invalidate('owning-frame-detached', { reason:event.reason ?? null });
-    }
-  }));
-  removers.push(page.on('Runtime.executionContextDestroyed', (event, sessionId) => {
-    remember('Runtime.executionContextDestroyed', structuredClone(event), sessionId);
-    if (binding && sessionId === binding.sessionId
-      && event.executionContextId === binding.executionContextId) {
-      invalidate('isolated-context-destroyed');
-    }
-  }));
-  removers.push(page.on('Runtime.executionContextsCleared', (event, sessionId) => {
-    remember('Runtime.executionContextsCleared', structuredClone(event), sessionId);
-    if (binding && sessionId === binding.sessionId) {
-      invalidate('owning-contexts-cleared');
-    }
-  }));
-
-  await page.send('Target.setAutoAttach', {
-    autoAttach:true,
-    flatten:true,
-    waitForDebuggerOnStart:false,
-  });
-
-  const resolveOwner = async () => {
-    await page.send('DOM.enable');
-    const { root } = await page.send('DOM.getDocument', { depth:1 });
-    const { nodeId } = await page.send('DOM.querySelector', {
-      nodeId:root.nodeId,
-      selector:'.dude-review-frame iframe',
-    });
-    if (!nodeId) return null;
-    const [{ node }, owner] = await Promise.all([
-      page.send('DOM.describeNode', { nodeId }),
-      observeRuntime(page, `(() => {
-        const iframe = document.querySelector('.dude-review-frame iframe');
-        if (!iframe) return null;
-        return {
-          src:iframe.src,
-          attributeSrc:iframe.getAttribute('src'),
-          title:iframe.title,
-        };
-      })()`),
-    ]);
-    if (!node.frameId || !owner?.src) return null;
-    const attributes = Object.fromEntries(Array.from(
-      { length:(node.attributes?.length ?? 0) / 2 },
-      (_, index) => [
-        node.attributes[index * 2],
-        node.attributes[index * 2 + 1],
-      ],
-    ));
-    return {
-      frameId:node.frameId,
-      nodeId,
-      backendNodeId:node.backendNodeId,
-      resolvedSrc:owner.src,
-      attributeSrc:owner.attributeSrc,
-      describedSrc:attributes.src ?? null,
-      title:owner.title,
-    };
-  };
-  const frameFromTree = (tree, frameId) => {
-    if (tree.frame.id === frameId) return tree.frame;
-    for (const child of tree.childFrames ?? []) {
-      const frame = frameFromTree(child, frameId);
-      if (frame) return frame;
-    }
-    return null;
-  };
-  const validateBinding = async () => {
-    await waitForSetup();
-    if (!binding) throw new Error('Review source observer is not bound.');
-    if (invalidations.length) {
-      throw new Error(`Review source observer was invalidated: ${
-        JSON.stringify(invalidations.at(-1))}`);
-    }
-    const owner = await resolveOwner();
-    const record = attachments.get(binding.sessionId);
-    if (!owner || !record?.attached
-      || owner.frameId !== binding.frameId
-      || owner.resolvedSrc !== binding.url
-      || record.targetId !== binding.targetId
-      || record.targetInfo.url !== binding.url) {
-      throw new Error(`Review source owner/session binding changed: ${JSON.stringify({
-        owner,
-        attached:record?.attached ?? null,
-        targetId:record?.targetId ?? null,
-        targetUrl:record?.targetInfo.url ?? null,
-        binding,
-      })}`);
-    }
-    const { frameTree } = await page.send('Page.getFrameTree', {}, binding.sessionId);
-    const frame = frameFromTree(frameTree, binding.frameId);
-    if (!frame || frame.loaderId !== binding.loaderId || frame.url !== binding.url) {
-      throw new Error(`Review source frame tuple changed: ${JSON.stringify({
-        expected:{ frameId:binding.frameId, loaderId:binding.loaderId, url:binding.url },
-        actual:frame,
-      })}`);
-    }
-    const href = await observeRuntime(page, 'location.href', {
-      sessionId:binding.sessionId,
-      contextId:binding.executionContextId,
-    });
-    if (href !== binding.url) {
-      throw new Error(`Review source isolated context changed URL: ${href}`);
-    }
-    return { owner, frame, href };
-  };
-
-  return {
-    async bind() {
-      if (binding) return structuredClone(binding);
-      const viewed = await until(async () => {
-        await waitForSetup();
-        const owner = await resolveOwner();
-        if (!owner) return null;
-        const candidates = [];
-        for (const record of attachments.values()) {
-          if (!record.attached || !record.initialized
-            || record.targetInfo.type !== 'iframe') continue;
-          const { frameTree } = await page.send('Page.getFrameTree', {}, record.sessionId);
-          const frame = frameFromTree(frameTree, owner.frameId);
-          if (frame && frame.loaderId && frame.url === owner.resolvedSrc
-            && record.targetInfo.url === owner.resolvedSrc) {
-            candidates.push({ owner, record, frame });
-          }
-        }
-        return candidates.length === 1 ? candidates[0] : null;
-      }, 'one exact attached Review source target');
-      const { executionContextId } = await page.send('Page.createIsolatedWorld', {
-        frameId:viewed.frame.id,
-        worldName:`dude-t012-observer-${randomUUID()}`,
-        grantUniveralAccess:false,
-      }, viewed.record.sessionId);
-      if (!Number.isInteger(executionContextId)) {
-        throw new Error('Review source isolated world has no execution context id.');
-      }
-      binding = {
-        targetId:viewed.record.targetId,
-        sessionId:viewed.record.sessionId,
-        frameId:viewed.frame.id,
-        loaderId:viewed.frame.loaderId,
-        executionContextId,
-        url:viewed.owner.resolvedSrc,
-        ownerBackendNodeId:viewed.owner.backendNodeId,
-      };
-      await observeRuntime(page, `(() => {
-        window.__t012ReviewObserver?.cleanup?.();
-        const describe = node => {
-          if (node === window) return 'window';
-          if (node === document) return 'document';
-          if (!(node instanceof Element)) return String(node);
-          const parts = [node.localName];
-          if (node.id) parts.push('#' + node.id);
-          if (node.classList.contains('dude-review-overlay')) {
-            parts.push('.dude-review-overlay');
-          }
-          if (node.hasAttribute('data-review-engine-host')) {
-            parts.push('[data-review-engine-host]');
-          }
-          if (node.hasAttribute('data-review-workspace')) {
-            parts.push('[data-review-workspace]');
-          }
-          const label = node.getAttribute('aria-label');
-          if (label) parts.push('[aria-label="' + label + '"]');
-          return parts.join('');
-        };
-        const time = () => performance.timeOrigin + performance.now();
-        const probe = {
-          wheel:[],
-          mousemove:[],
-          scroll:[],
-          replies:[],
-        };
-        const wheel = event => {
-          if (probe.wheel.length >= 80) return;
-          const path = event.composedPath();
-          const record = {
-            order:probe.wheel.length + 1,
-            time:time(),
-            isTrusted:event.isTrusted,
-            clientX:event.clientX,
-            clientY:event.clientY,
-            deltaX:event.deltaX,
-            deltaY:event.deltaY,
-            deltaMode:event.deltaMode,
-            target:describe(event.target),
-            hit:describe(document.elementFromPoint(event.clientX, event.clientY)),
-            targetClasses:event.target instanceof Element
-              ? [...event.target.classList] : [],
-            path:path.map(describe),
-            pathClasses:path.map(node => (
-              node instanceof Element ? [...node.classList] : []
-            )),
-            focus:describe(document.activeElement),
-            defaultPreventedAtCapture:event.defaultPrevented,
-            defaultPreventedAfterDispatch:null,
-          };
-          probe.wheel.push(record);
-          queueMicrotask(() => {
-            record.defaultPreventedAfterDispatch = event.defaultPrevented;
-          });
-        };
-        const mousemove = event => {
-          if (probe.mousemove.length >= 120) return;
-          const path = event.composedPath();
-          probe.mousemove.push({
-            order:probe.mousemove.length + 1,
-            time:time(),
-            isTrusted:event.isTrusted,
-            clientX:event.clientX,
-            clientY:event.clientY,
-            target:describe(event.target),
-            hit:describe(document.elementFromPoint(event.clientX, event.clientY)),
-            targetClasses:event.target instanceof Element
-              ? [...event.target.classList] : [],
-            path:path.map(describe),
-            pathClasses:path.map(node => (
-              node instanceof Element ? [...node.classList] : []
-            )),
-            focus:describe(document.activeElement),
-          });
-        };
-        const scroll = event => {
-          if (probe.scroll.length >= 120) return;
-          probe.scroll.push({
-            order:probe.scroll.length + 1,
-            time:time(),
-            isTrusted:event.isTrusted,
-            target:describe(event.target),
-            scrollX,
-            scrollY,
-          });
-        };
-        const reply = event => {
-          const iframe = document.querySelector('.dude-review-frame iframe');
-          const data = event.data;
-          if (!iframe || event.source !== iframe.contentWindow || event.origin !== 'null'
-            || !data || probe.replies.length >= 300) return;
-          const result = data.result;
-          probe.replies.push({
-            order:probe.replies.length + 1,
-            time:time(),
-            type:data.type,
-            channel:typeof data.channel === 'string' ? data.channel : null,
-            id:Number.isSafeInteger(data.id) ? data.id : null,
-            keys:Object.keys(data).sort(),
-            error:typeof data.error === 'string' ? data.error : null,
-            viewport:result?.viewport ? structuredClone(result.viewport) : null,
-            signature:typeof result?.signature === 'string' ? result.signature : null,
-            scrolls:Array.isArray(result?.scrolls) ? structuredClone(result.scrolls) : null,
-            targets:Array.isArray(result?.targets)
-              ? result.targets.map(target => ({
-                selector:target.selector,
-                label:target.label,
-              })) : null,
-            element:result?.element ? {
-              selector:result.element.selector,
-              text:result.element.text,
-              rect:structuredClone(result.element.rect),
-              visible:result.visible,
-              clip:structuredClone(result.clip),
-            } : null,
-          });
-        };
-        document.addEventListener('wheel', wheel, {capture:true, passive:true});
-        document.addEventListener('mousemove', mousemove, {capture:true, passive:true});
-        document.addEventListener('scroll', scroll, {capture:true, passive:true});
-        window.addEventListener('message', reply, {capture:true, passive:true});
-        window.__t012ReviewObserver = {
-          probe,
-          cleanup() {
-            document.removeEventListener('wheel', wheel, true);
-            document.removeEventListener('mousemove', mousemove, true);
-            document.removeEventListener('scroll', scroll, true);
-            window.removeEventListener('message', reply, true);
-            delete window.__t012ReviewObserver;
-          },
-        };
-        return true;
-      })()`);
-      await observeRuntime(page, `(() => {
-        globalThis.__t012SourceObserver?.cleanup?.();
-        const inspector = (${createInspector.toString()})(
-          document,
-          window,
-          (${imageIsStatic.toString()}),
-          (${validScrolls.toString()})
-        );
-        const describe = node => {
-          if (node === window) return 'window';
-          if (node === document) return 'document';
-          if (!(node instanceof Element)) return String(node);
-          const label = node.getAttribute('aria-label');
-          return node.localName + (node.id ? '#' + node.id : '')
-            + (label ? '[aria-label="' + label + '"]' : '');
-        };
-        const time = () => performance.timeOrigin + performance.now();
-        const probe = {
-          wheel:[],
-          mousemove:[],
-          scroll:[],
-          queries:[],
-          frameCount:0,
-          lastFrameTime:null,
-        };
-        let frameRequest = null;
-        const frame = timestamp => {
-          probe.frameCount += 1;
-          probe.lastFrameTime = timestamp;
-          frameRequest = requestAnimationFrame(frame);
-        };
-        frameRequest = requestAnimationFrame(frame);
-        const wheel = event => {
-          if (probe.wheel.length >= 80) return;
-          const record = {
-            order:probe.wheel.length + 1,
-            time:time(),
-            isTrusted:event.isTrusted,
-            clientX:event.clientX,
-            clientY:event.clientY,
-            deltaX:event.deltaX,
-            deltaY:event.deltaY,
-            deltaMode:event.deltaMode,
-            target:describe(event.target),
-            hit:describe(document.elementFromPoint(event.clientX, event.clientY)),
-            path:event.composedPath().map(describe),
-            focus:describe(document.activeElement),
-            defaultPreventedAtCapture:event.defaultPrevented,
-            defaultPreventedAfterDispatch:null,
-          };
-          probe.wheel.push(record);
-          queueMicrotask(() => {
-            record.defaultPreventedAfterDispatch = event.defaultPrevented;
-          });
-        };
-        const mousemove = event => {
-          if (probe.mousemove.length >= 120) return;
-          probe.mousemove.push({
-            order:probe.mousemove.length + 1,
-            time:time(),
-            isTrusted:event.isTrusted,
-            clientX:event.clientX,
-            clientY:event.clientY,
-            target:describe(event.target),
-            hit:describe(document.elementFromPoint(event.clientX, event.clientY)),
-            path:event.composedPath().map(describe),
-            focus:describe(document.activeElement),
-          });
-        };
-        const scroll = event => {
-          if (probe.scroll.length >= 120) return;
-          probe.scroll.push({
-            order:probe.scroll.length + 1,
-            time:time(),
-            isTrusted:event.isTrusted,
-            target:describe(event.target),
-            scrollX,
-            scrollY,
-          });
-        };
-        const query = event => {
-          const data = event.data;
-          if (event.source !== parent || event.origin === 'null' || !data
-            || data.type !== 'dude-review-query' || probe.queries.length >= 300) return;
-          probe.queries.push({
-            order:probe.queries.length + 1,
-            time:time(),
-            type:data.type,
-            channel:typeof data.channel === 'string' ? data.channel : null,
-            id:Number.isSafeInteger(data.id) ? data.id : null,
-            op:typeof data.op === 'string' ? data.op : null,
-            keys:Object.keys(data).sort(),
-            point:data.point ? structuredClone(data.point) : null,
-            delta:data.delta ? structuredClone(data.delta) : null,
-            selector:typeof data.selector === 'string' ? data.selector : null,
-            key:typeof data.key === 'string' ? data.key : null,
-            x:Number.isFinite(data.x) ? data.x : null,
-            y:Number.isFinite(data.y) ? data.y : null,
-          });
-        };
-        document.addEventListener('wheel', wheel, {capture:true, passive:true});
-        document.addEventListener('mousemove', mousemove, {capture:true, passive:true});
-        document.addEventListener('scroll', scroll, {capture:true, passive:true});
-        window.addEventListener('message', query, {capture:true, passive:true});
-        globalThis.__t012SourceObserver = {
-          inspector,
-          probe,
-          cleanup() {
-            cancelAnimationFrame(frameRequest);
-            document.removeEventListener('wheel', wheel, true);
-            document.removeEventListener('mousemove', mousemove, true);
-            document.removeEventListener('scroll', scroll, true);
-            window.removeEventListener('message', query, true);
-            delete globalThis.__t012SourceObserver;
-          },
-        };
-        return true;
-      })()`, {
-        sessionId:binding.sessionId,
-        contextId:binding.executionContextId,
-      });
-      await validateBinding();
-      return structuredClone(binding);
-    },
-    async snapshot(checkpoint) {
-      const validated = await validateBinding();
-      const route = {
-        sessionId:binding.sessionId,
-        contextId:binding.executionContextId,
-      };
-      const [owner, source] = await Promise.all([
-        observeRuntime(page, `(() => {
-          const iframe = document.querySelector('.dude-review-frame iframe');
-          const frame = iframe?.closest('.dude-review-frame');
-          const overlay = document.querySelector('.dude-review-overlay');
-          const host = document.querySelector('[data-review-engine-host]');
-          const rect = node => node?.getBoundingClientRect().toJSON() || null;
-          const focus = document.activeElement;
-          return {
-            probe:structuredClone(window.__t012ReviewObserver?.probe || null),
-            iframe:{
-              src:iframe?.src || null,
-              attributeSrc:iframe?.getAttribute('src') || null,
-              rect:rect(iframe),
-              frameRect:rect(frame),
-              overlayRect:rect(overlay),
-              hostRect:rect(host),
-              pinned:frame?.classList.contains('dude-review-frame-pinned') || false,
-              clientWidth:frame?.clientWidth ?? null,
-              clientHeight:frame?.clientHeight ?? null,
-            },
-            focus:{
-              tag:focus?.tagName || null,
-              id:focus?.id || null,
-              role:focus?.getAttribute?.('role') || null,
-              ariaLabel:focus?.getAttribute?.('aria-label') || null,
-              text:focus?.innerText?.trim().slice(0, 120) || null,
-            },
-            boxDisabled:document.querySelector('[aria-label="Box (B)"]')?.matches(':disabled,[aria-disabled="true"]') ?? null,
-          };
-        })()`),
-        observeRuntime(page, `(async () => {
-          const observed = globalThis.__t012SourceObserver;
-          if (!observed) throw new Error('Source observer is unavailable.');
-          const view = await observed.inspector.readView();
-          const heading = observed.inspector.describeSelector('#heading');
-          const focus = document.activeElement;
-          return {
-            href:location.href,
-            readyState:document.readyState,
-            probe:structuredClone(observed.probe),
-            view,
-            heading,
-            focus:{
-              tag:focus?.tagName || null,
-              id:focus?.id || null,
-              role:focus?.getAttribute?.('role') || null,
-              ariaLabel:focus?.getAttribute?.('aria-label') || null,
-              text:focus?.innerText?.trim().slice(0, 120) || null,
-            },
-          };
-        })()`, route),
-      ]);
-      return {
-        checkpoint,
-        capturedAt:new Date().toISOString(),
-        identity:{ ...structuredClone(binding), validated },
-        owner,
-        source,
-      };
-    },
-    async close() {
-      if (closing) return { alreadyClosed:true };
-      closing = true;
-      const errors = [];
-      const sessions = [...attachments.values()].filter(record => record.attached);
-      if (binding) {
-        try {
-          await observeRuntime(page, 'window.__t012ReviewObserver?.cleanup?.(); true');
-        } catch (error) { errors.push(error); }
-        try {
-          await observeRuntime(page, 'globalThis.__t012SourceObserver?.cleanup?.(); true', {
-            sessionId:binding.sessionId,
-            contextId:binding.executionContextId,
-          });
-        } catch (error) { errors.push(error); }
-      }
-      for (const record of sessions.slice().reverse()) {
-        if (record.targetInfo.type !== 'iframe') continue;
-        try {
-          await page.send('Target.setAutoAttach', {
-            autoAttach:false,
-            flatten:true,
-            waitForDebuggerOnStart:false,
-          }, record.sessionId);
-        } catch (error) { errors.push(error); }
-      }
-      try {
-        await page.send('Target.setAutoAttach', {
-          autoAttach:false,
-          flatten:true,
-          waitForDebuggerOnStart:false,
-        });
-      } catch (error) { errors.push(error); }
-      // Disabling root auto-attachment detaches its flattened children on this
-      // Edge version. Keep the event listeners through that command so only a
-      // session still reported attached needs an explicit detach.
-      for (const record of sessions.filter(candidate => candidate.attached).reverse()) {
-        try {
-          await page.send('Target.detachFromTarget', {
-            sessionId:record.sessionId,
-          }, record.parentSession ?? undefined);
-          record.attached = false;
-        } catch (error) { errors.push(error); }
-      }
-      for (const remove of removers.splice(0)) remove();
-      const summary = {
-        binding:binding ? structuredClone(binding) : null,
-        attachedSessions:sessions.map(record => ({
-          targetId:record.targetId,
-          sessionId:record.sessionId,
-          type:record.targetInfo.type,
-          detached:!record.attached,
-        })),
-        invalidations:structuredClone(invalidations),
-        lifecycle:structuredClone(lifecycle),
-        errors:errors.map(error => error.message),
-      };
-      if (errors.length === 1) throw errors[0];
-      if (errors.length > 1) {
-        throw new AggregateError(errors, 'Review source observer cleanup failed.');
-      }
-      return summary;
-    },
-  };
-}
-
-/** @param {Awaited<ReturnType<typeof createReviewSourceObserver>>} observer */
-async function qualifyReviewSourceObserver(observer) {
-  const before = await observer.snapshot('qualification-before');
-  const after = await until(async () => {
-    const value = await observer.snapshot('qualification-after');
-    return value.source.probe.frameCount > before.source.probe.frameCount
-      ? value : null;
-  }, 'progressing stable Review source observer');
-  const stable = (left, right) => JSON.stringify(left) === JSON.stringify(right);
-  const parentEvents = ['wheel', 'mousemove', 'scroll'];
-  const sourceEvents = ['wheel', 'mousemove', 'scroll'];
-  const checks = {
-    identity:stable(before.identity.targetId, after.identity.targetId)
-      && stable(before.identity.sessionId, after.identity.sessionId)
-      && stable(before.identity.frameId, after.identity.frameId)
-      && stable(before.identity.loaderId, after.identity.loaderId)
-      && stable(before.identity.executionContextId, after.identity.executionContextId)
-      && stable(before.identity.url, after.identity.url),
-    exactSource:before.owner.iframe.src === before.identity.url
-      && after.owner.iframe.src === after.identity.url
-      && before.source.href === before.identity.url
-      && after.source.href === after.identity.url,
-    progress:after.source.probe.frameCount > before.source.probe.frameCount
-      && after.source.probe.lastFrameTime > before.source.probe.lastFrameTime,
-    sourceView:stable(before.source.view, after.source.view),
-    heading:stable(before.source.heading, after.source.heading),
-    sourceFocus:stable(before.source.focus, after.source.focus),
-    parentFocus:stable(before.owner.focus, after.owner.focus),
-    geometry:stable(before.owner.iframe, after.owner.iframe),
-    noParentInput:parentEvents.every(name => (
-      before.owner.probe[name].length === after.owner.probe[name].length
-    )),
-    noSourceInput:sourceEvents.every(name => (
-      before.source.probe[name].length === after.source.probe[name].length
-    )),
-  };
-  return {
-    before,
-    after,
-    checks,
-    passed:Object.values(checks).every(Boolean),
-  };
-}
-
-/** Pair source-observed bridge requests with exact-iframe parent replies. */
-function reviewBridgeSnapshot(observation) {
-  const queries = observation.source.probe.queries;
-  const replies = observation.owner.probe.replies;
-  const correlations = [];
-  for (const query of queries) {
-    const reply = replies.find(candidate => (
-      candidate.channel === query.channel && candidate.id === query.id
-    ));
-    if (reply) correlations.push({ query, reply });
-  }
-  const views = correlations.filter(({ reply }) => (
-    reply.type === 'dude-review-result'
-      && !reply.error
-      && reply.viewport
-      && Array.isArray(reply.targets)
-  ));
-  return {
-    queries:queries.length,
-    replies:replies.length,
-    correlations,
-    latestView:views.at(-1) ?? null,
-  };
-}
-
-/** @param {Cdp} page */
-async function shortPanelWheelPoints(page) {
-  return observeRuntime(page, `(() => {
-    const describe = node => ({
-      tag:node?.tagName || null,
-      id:node?.id || null,
-      ariaLabel:node?.getAttribute?.('aria-label') || null,
-      reviewOverlay:Boolean(node?.closest?.('.dude-review-overlay')),
-      reviewEngineHost:Boolean(node?.closest?.('[data-review-engine-host]')),
-      reviewWorkspace:Boolean(node?.closest?.('[data-review-workspace]')),
-    });
-    const host = document.querySelector('[data-review-engine-host]');
-    const outsideRect = host?.parentElement?.parentElement?.getBoundingClientRect();
-    const overlay = document.querySelector('.dude-review-overlay');
-    const overlayRect = overlay?.getBoundingClientRect();
-    if (!outsideRect || !overlayRect) return null;
-    const outside = {
-      x:outsideRect.left + outsideRect.width / 2,
-      y:outsideRect.top + 20,
-    };
-    const candidates = [
-      [.5,.5],[.75,.5],[.25,.5],[.75,.75],[.25,.75],
-    ].map(([x, y]) => ({
-      x:overlayRect.left + overlayRect.width * x,
-      y:overlayRect.top + overlayRect.height * y,
-    }));
-    const overlayPoint = candidates.find(point => (
-      document.elementFromPoint(point.x, point.y)?.closest?.('.dude-review-overlay')
-    )) || null;
-    return {
-      outside:{
-        ...outside,
-        hit:describe(document.elementFromPoint(outside.x, outside.y)),
-      },
-      overlay:overlayPoint ? {
-        ...overlayPoint,
-        hit:describe(document.elementFromPoint(overlayPoint.x, overlayPoint.y)),
-      } : null,
-      outsideRect:outsideRect.toJSON(),
-      overlayRect:overlayRect.toJSON(),
-    };
-  })()`);
-}
-
-/**
- * Dispatch one controlled native wheel and retain both requested delivery and
- * the actual parent/source event paths.
- * @param {Cdp} page
- * @param {Awaited<ReturnType<typeof createReviewSourceObserver>>} observer
- * @param {'standalone'|'positioned'|'overlay-negative'} variant
- */
-async function dispatchObservedReviewWheel(page, observer, variant) {
-  // A fractional fixture resize can have an inspector reread queued for the
-  // next source frame even when its client size is already admitted. Separate
-  // that work from the wheel experiment by observing an idle, progressing
-  // source and complete query/reply pairs, not just a responsive CDP channel.
-  await settleFocusPaint(page);
-  let idleKey = null, idleFrame = null;
-  const pre = await until(async () => {
-    const value = await observer.snapshot('pre-wheel');
-    const bridge = reviewBridgeSnapshot(value);
-    const key = JSON.stringify([value.source.view.signature,
-      value.source.probe.queries.length, value.owner.probe.replies.length]);
-    if (key !== idleKey) {
-      idleKey = key;
-      idleFrame = value.source.probe.frameCount;
-    }
-    const complete = bridge.correlations.length === bridge.queries;
-    return !value.owner.boxDisabled && complete
-      && value.source.probe.frameCount >= idleFrame + 2 ? value : null;
-  }, `${variant} source and bridge quiescent before native wheel`);
-  const points = await shortPanelWheelPoints(page);
-  const point = variant === 'overlay-negative' ? points?.overlay : points?.outside;
-  const marker = {
-    parentWheel:pre.owner.probe.wheel.length,
-    parentMousemove:pre.owner.probe.mousemove.length,
-    sourceWheel:pre.source.probe.wheel.length,
-    sourceMousemove:pre.source.probe.mousemove.length,
-    sourceScroll:pre.source.probe.scroll.length,
-    sourceQuery:pre.source.probe.queries.length,
-    parentReply:pre.owner.probe.replies.length,
-  };
-  const synthesized = variant !== 'standalone';
-  const request = {
-    order:1,
-    requestedAt:new Date().toISOString(),
-    type:synthesized ? 'synthesizeScrollGesture' : 'mouseWheel',
-    x:point.x,
-    y:point.y,
-    deltaX:0,
-    deltaY:360,
-    ...(synthesized ? {
-      yDistance:-360,
-      gestureSourceType:'mouse',
-      preventFling:true,
-    } : {}),
-    variant,
-  };
-  if (synthesized) {
-    await page.send('Page.bringToFront');
-    await page.send('Input.synthesizeScrollGesture', {
-      x:point.x,
-      y:point.y,
-      yDistance:-360,
-      gestureSourceType:'mouse',
-      preventFling:true,
-    });
-  } else {
-    await page.send('Input.dispatchMouseEvent', {
-      type:'mouseWheel',
-      x:point.x,
-      y:point.y,
-      deltaX:0,
-      deltaY:360,
-    });
-  }
-  let priorKey = null;
-  let stableFrame = null;
-  const post = await until(async () => {
-    const value = await observer.snapshot('post-wheel');
-    const parentEvents = value.owner.probe.wheel.slice(marker.parentWheel);
-    const sourceEvents = value.source.probe.wheel.slice(marker.sourceWheel);
-    const parentDelivered = Math.abs(parentEvents.reduce((sum, event) => sum + event.deltaY, 0) - request.deltaY) < 0.01;
-    const sourceDelivered = Math.abs(sourceEvents.reduce((sum, event) => sum + event.deltaY, 0) - request.deltaY) < 0.01;
-    if (!parentDelivered && !sourceDelivered || value.owner.boxDisabled) return null;
-    const bridge = reviewBridgeSnapshot(value);
-    if (bridge.correlations.length !== bridge.queries) return null;
-    const key = JSON.stringify({
-      signature:value.source.view.signature,
-      scrollX:value.source.view.viewport.scrollX,
-      scrollY:value.source.view.viewport.scrollY,
-      latestBridgeId:bridge.latestView?.reply.id ?? null,
-      latestBridgeScrollY:bridge.latestView?.reply.viewport.scrollY ?? null,
-      queries:bridge.queries,
-      replies:bridge.replies,
-    });
-    if (key !== priorKey) stableFrame = value.source.probe.frameCount;
-    priorKey = key;
-    const changed = value.source.view.viewport.scrollY
-      !== pre.source.view.viewport.scrollY;
-    const bridgeCaughtUp = !changed || (
-      bridge.latestView
-      && bridge.latestView.reply.viewport.scrollY
-        === value.source.view.viewport.scrollY
-    );
-    return value.source.probe.frameCount >= stableFrame + 2 && bridgeCaughtUp ? value : null;
-  }, `${variant} native wheel delivery and settled source`).catch(async error => {
-    const last = await observer.snapshot('timeout-wheel').catch(() => null);
-    const pSum = last?.owner?.probe?.wheel?.slice(marker.parentWheel).reduce((s, e) => s + e.deltaY, 0);
-    const sSum = last?.source?.probe?.wheel?.slice(marker.sourceWheel).reduce((s, e) => s + e.deltaY, 0);
-    throw new Error(`${error.message}; point=${JSON.stringify(point)} pSum=${pSum} sSum=${sSum} boxDisabled=${last?.owner?.boxDisabled} pCount=${last?.owner?.probe?.wheel?.slice(marker.parentWheel).length} sCount=${last?.source?.probe?.wheel?.slice(marker.sourceWheel).length}`, { cause: error });
-  });
-  const parentEvents = post.owner.probe.wheel.slice(marker.parentWheel);
-  const sourceEvents = post.source.probe.wheel.slice(marker.sourceWheel);
-  const receivedByOverlay = event => event.pathClasses.some(classes => (
-    classes.includes('dude-review-overlay')
-  ));
-  const receiver = {
-    parentEvents,
-    sourceEvents,
-    sourceScrollEvents:post.source.probe.scroll.slice(marker.sourceScroll),
-    paths:[
-      ...parentEvents.map(event => ({ world:'parent', path:event.path })),
-      ...sourceEvents.map(event => ({ world:'source', path:event.path })),
-    ],
-    overlay:parentEvents.some(receivedByOverlay),
-    outsideOverlay:parentEvents.some(event => !receivedByOverlay(event)),
-    source:Boolean(sourceEvents.length),
-  };
-  return {
-    variant,
-    points,
-    request,
-    marker,
-    pre,
-    post,
-    bridge:reviewBridgeSnapshot(post),
-    receiver,
-  };
-}
-
-/** Inspect only the listbox linked by the Review element combobox. */
-function reviewChooserSnapshot(page) {
-  return observeRuntime(page, `(() => {
-    const label = [...document.querySelectorAll('label')]
-      .find(node => node.textContent.trim() === 'Choose an element');
-    const chooser = label && document.getElementById(label.htmlFor);
-    const controls = (chooser?.getAttribute('aria-controls') || '')
-      .split(/\\s+/).filter(Boolean);
-    const linked = controls.map(id => document.getElementById(id))
-      .filter(node => node?.getAttribute('role') === 'listbox');
-    const listbox = linked.find(node => node.getClientRects().length)
-      || linked[0]
-      || null;
-    const options = listbox ? [...listbox.querySelectorAll('[role="option"]')]
-      .map(node => ({
-        id:node.id || null,
-        label:node.textContent.trim(),
-        value:node.getAttribute('value')
-          || node.getAttribute('data-option-value')
-          || null,
-        visible:Boolean(node.getClientRects().length),
-        selected:node.getAttribute('aria-selected'),
-      })) : [];
-    const focus = document.activeElement;
-    return {
-      labelFor:label?.htmlFor || null,
-      chooserId:chooser?.id || null,
-      ariaControls:controls,
-      ariaExpanded:chooser?.getAttribute('aria-expanded') || null,
-      ariaActiveDescendant:chooser?.getAttribute('aria-activedescendant') || null,
-      linkedListboxCount:linked.length,
-      linkedListboxId:listbox?.id || null,
-      linkedListboxVisible:Boolean(listbox?.getClientRects().length),
-      labels:options.filter(option => option.visible).map(option => option.label),
-      options,
-      focus:focus === chooser ? 'chooser'
-        : focus?.getAttribute?.('role')
-          || focus?.getAttribute?.('aria-label')
-          || focus?.tagName
-          || null,
-    };
-  })()`);
-}
-
-/**
- * Open the actual Review picker, inspect its aria-controls-linked listbox, and
- * close it without selecting or issuing a product bridge command.
- * @param {Cdp} page
- */
-async function observeReviewChooser(page) {
-  await clickAtCurrentPosition(page, button('Notes and more'));
-  await until(() => observeRuntime(page, `Boolean(document.querySelector(
-    '[data-slot="popover-content"][aria-label="Notes and more"]'
-  )?.getClientRects().length)`), 'observed Notes and more surface');
-  const focusPath = [];
-  for (let step = 0; step < 80; step += 1) {
-    if (await observeRuntime(page, `document.activeElement === (${field('Choose an element')})`)) {
-      break;
-    }
-    await pressNavigationKey(page, 'Tab');
-    focusPath.push(await observeRuntime(page, `document.activeElement?.getAttribute('aria-label')
-      || document.activeElement?.getAttribute('role')
-      || document.activeElement?.innerText?.trim()
-      || document.activeElement?.tagName`));
-  }
-  const before = await reviewChooserSnapshot(page);
-  await press(page, 'Enter');
-  const opened = await until(async () => {
-    const value = await reviewChooserSnapshot(page);
-    return value.ariaExpanded === 'true'
-      && value.linkedListboxCount === 1
-      && value.linkedListboxVisible
-      ? value : null;
-  }, 'aria-controls-linked Review element listbox');
-  await press(page, 'Escape');
-  await until(async () => {
-    const value = await reviewChooserSnapshot(page);
-    return value.ariaExpanded !== 'true' ? value : null;
-  }, 'closed Review element listbox');
-  await press(page, 'Escape');
-  await until(() => observeRuntime(page, `!document.querySelector(
-    '[data-slot="popover-content"][aria-label="Notes and more"]'
-  )?.getClientRects().length
-    && document.activeElement === (${button('Notes and more')})`),
-  'closed observed Notes and more surface with focus returned to its trigger');
-  return {
-    focusPath,
-    before,
-    opened,
-    after:{
-      focus:await observeRuntime(page, `document.activeElement?.getAttribute('aria-label')
-        || document.activeElement?.innerText?.trim()
-        || document.activeElement?.tagName
-        || null`),
-    },
-  };
-}
-
-const SHORT_PANEL_FIXTURE = Object.freeze({
-  viewport:Object.freeze({width:1000, height:300, dpr:2}),
-  normalizationDelta:0.5,
-});
-
-/**
- * Admit the renderer's natural viewport, then deliberately exercise
- * half-pixel pinning. Font/layout rounding is not a product contract. The
- * fixture height applies only while unpinned, never overriding the real lock.
- * @param {Cdp} page
- * @param {Record<string,any>} record
- * @param {{width:number,height:number,dpr:number}} [expected]
- */
-async function prepareFractionalReviewPanel(page, record, expected = SHORT_PANEL_FIXTURE.viewport) {
-  await viewport(page, expected.width, 'light', expected.height, expected.dpr);
-  const observe = () => observeRuntime(page, `(() => {
-    const frame = document.querySelector('.dude-review-frame');
-    if (!frame) return null;
-    const expected = ${JSON.stringify(expected)};
-    const rect = frame.getBoundingClientRect();
-    const viewBox = document.querySelector('.dude-review-overlay')?.getAttribute('viewBox')
-      || null;
-    const boxDisabled = document.querySelector('[aria-label="Box (B)"]')?.matches(':disabled,[aria-disabled="true"]') ?? null;
-    const style = getComputedStyle(frame);
-    const parentStyle = getComputedStyle(frame.parentElement);
-    return {
-      viewport:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio},
-      frame:{
-        clientWidth:frame.clientWidth,
-        clientHeight:frame.clientHeight,
-        offsetWidth:frame.offsetWidth,
-        offsetHeight:frame.offsetHeight,
-        rect:rect.toJSON(),
-        clientRect:frame.getClientRects()[0]?.toJSON() || null,
-        computed:{
-          width:style.width,
-          height:style.height,
-          flex:style.flex,
-          boxSizing:style.boxSizing,
-          borderTopWidth:style.borderTopWidth,
-          borderBottomWidth:style.borderBottomWidth,
-          paddingTop:style.paddingTop,
-          paddingBottom:style.paddingBottom,
-        },
-        parent:{
-          clientWidth:frame.parentElement.clientWidth,
-          clientHeight:frame.parentElement.clientHeight,
-          offsetWidth:frame.parentElement.offsetWidth,
-          offsetHeight:frame.parentElement.offsetHeight,
-          rect:frame.parentElement.getBoundingClientRect().toJSON(),
-          computed:{
-            width:parentStyle.width,
-            height:parentStyle.height,
-            boxSizing:parentStyle.boxSizing,
-            borderTopWidth:parentStyle.borderTopWidth,
-            borderBottomWidth:parentStyle.borderBottomWidth,
-            paddingTop:parentStyle.paddingTop,
-            paddingBottom:parentStyle.paddingBottom,
-          },
-        },
-        pinned:frame.classList.contains('dude-review-frame-pinned'),
-      },
-      viewBox,
-      boxDisabled,
-      admitted:innerWidth === expected.width
-        && innerHeight === expected.height
-        && devicePixelRatio === expected.dpr
-        && frame.clientWidth > 0
-        && frame.clientHeight > 0
-        && rect.width === frame.clientWidth
-        && rect.top >= 0 && rect.bottom <= innerHeight
-        && !frame.classList.contains('dude-review-frame-pinned')
-        && viewBox === '0 0 ' + frame.clientWidth + ' ' + frame.clientHeight
-        && !boxDisabled,
-    };
-  })()`);
-  const natural = await until(async () => {
-    const observation = await observe();
-    record.naturalShortPanelObservation = observation;
-    return observation?.admitted ? observation : null;
-  }, `${record.variant} natural viewport admitted at native DPR2`);
-  const rawHeight = natural.frame.clientHeight - SHORT_PANEL_FIXTURE.normalizationDelta;
-  record.fractionalFixture = {
-    before: { rect: natural.frame.rect, clientHeight: natural.frame.clientHeight },
-    arrangedHeight: rawHeight,
-  };
-  await evaluate(page, `(() => {
-    const style = document.createElement('style');
-    style.textContent = '.dude-review-frame:not(.dude-review-frame-pinned) { height: ${rawHeight}px; }';
-    document.head.append(style);
-  })()`);
-  return until(async () => {
-    const observation = await observe();
-    record.shortPanelObservation = observation;
-    record.lastShortPanel = observation;
-    // All three variants compare only this geometry schema, not diagnostics.
-    return observation?.admitted
-      && observation.frame.clientWidth === natural.frame.clientWidth
-      && observation.frame.clientHeight === natural.frame.clientHeight
-      && observation.frame.rect.height === rawHeight ? {
-        viewport:observation.viewport,
-        frame:{
-          clientWidth:observation.frame.clientWidth,
-          clientHeight:observation.frame.clientHeight,
-          rect:observation.frame.rect,
-        },
-        viewBox:observation.viewBox,
-      } : null;
-  }, `${record.variant} deliberately fractional unpinned panel`);
-}
-
-/**
- * A fresh-fixture control uses the same production bundle, source bytes,
- * geometry, observer, and picker instrumentation as the retained positive.
- * @param {'standalone'|'overlay-negative'} variant
- * @param {Record<string,any>} record
- */
-async function runShortPanelWheelControl(variant, record) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), `dude-canvas-t012-${variant}-`));
-  let fixture;
-  let publication;
-  let browserState;
-  let observer;
-  const runtimeErrors = [];
-  record.variant = variant;
-  record.root = root;
-  record.stage = 'fixture';
-  try {
-    const feature = createIdea(
-      root,
-      900,
-      'floating-toolbar-regression',
-      'defined',
-      '# Tasks\n\n- [x] T001@aaaaaaaa Closed fixture remains review-eligible.\n',
-    );
-    const preview = createPreview(root, /** @type {any} */ (feature));
-    record.sourceRevision = preview.artifact.revision;
-    fixture = await createFixture(root);
-    const scope = {
-      kind:'feature',
-      ideaPath:feature.ideaPath,
-      specPath:feature.specPath,
-    };
-    const request = requestFor(fixture, 'preview', preview, scope);
-    request.prompt = 'Review the synthetic floating-toolbar workspace mock.';
-    publication = await publish(fixture, request);
-    browserState = await startBrowser(2);
-    record.browser = browserState.version.Browser ?? browserState.version;
-    record.browserPid = browserState.browser.pid;
-    record.profile = browserState.profile;
-    const { page } = browserState;
-    page.on('Runtime.exceptionThrown', event => runtimeErrors.push(event));
-    await viewport(page, 1000, 'light', 900, 2);
-    await page.send('Page.navigate', { url:fixture.instance.url });
-    await visible(page, 'Connected');
-    await choose(page, 'Show', 'Closed');
-    await until(() => evaluate(page, `document.querySelectorAll('[data-work-path]').length === 1`), '1 closed work item');
-    await click(page, `document.querySelector('[data-work-path="${feature.ideaPath}"]')`);
-    await until(() => evaluate(page, `Boolean(document.querySelector('[aria-label="Work item views"]'))`), 'feature workspace loaded');
-    observer = await createReviewSourceObserver(page);
-    record.stage = 'subscribed-before-review';
-    await openFeatureReview(page);
-    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-      && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`),
-    `${variant} focused Review engine`, 60_000);
-    record.binding = await observer.bind();
-    record.shortPanel = await prepareFractionalReviewPanel(page, record);
-    record.qualification = await qualifyReviewSourceObserver(observer);
-    record.stage = record.qualification.passed ? 'qualified' : 'qualification-failed';
-    if (!record.qualification.passed) return record;
-    record.wheel = await dispatchObservedReviewWheel(page, observer, variant);
-    record.stage = 'wheel-observed';
-    record.chooser = await observeReviewChooser(page);
-    record.runtimeErrors = structuredClone(runtimeErrors);
-    record.stage = 'complete';
-    return record;
-  } finally {
-    const cleanupErrors = [];
-    const observerSummary = await Promise.resolve()
-      .then(() => observer?.close())
-      .catch(error => { cleanupErrors.push(error); return null; });
-    if (publication) {
-      publication.controller.abort();
-      await publication.result.catch(() => {});
-    }
-    if (browserState) {
-      await cleanupBrowserDriver(browserState).catch(error => cleanupErrors.push(error));
-    }
-    if (fixture) {
-      await fixture.close().catch(error => cleanupErrors.push(error));
-    } else {
-      try { fs.rmSync(root, { recursive:true, force:true }); }
-      catch (error) { cleanupErrors.push(error); }
-    }
-    record.cleanup = {
-      observer:observerSummary,
-      rootExists:fs.existsSync(root),
-      profileExists:browserState ? fs.existsSync(browserState.profile) : null,
-      browserAlive:browserState?.browser.pid
-        ? browserPidAlive(browserState.browser.pid)
-        : null,
-      errors:cleanupErrors.map(error => error.message),
-    };
-    if (cleanupErrors.length === 1) throw cleanupErrors[0];
-    if (cleanupErrors.length > 1) {
-      throw new AggregateError(cleanupErrors, `${variant} control cleanup failed.`);
-    }
-  }
-}
-
 async function startBrowser(deviceScaleFactor = 1, stabilizeHeadlessTimeline = false, captureParity = false) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-t011-profile-'));
   const browser = spawn(BROWSER, [
@@ -2170,6 +961,139 @@ async function click(page, expression) {
     `native press must reach the hit-tested target: ${JSON.stringify(delivered)}`);
 }
 
+/**
+ * 100: Review opens in Play, where the mock takes the input. Pause locks the
+ * screen that is shown, and only then do the tools mark it. A Review that was
+ * left in Pause is only waited for.
+ * @param {Cdp} page
+ */
+async function pauseReview(page) {
+  const mode = `document.querySelector('[data-review-tools] [aria-keyshortcuts="P"]')`;
+  await until(() => evaluate(page, `Boolean(${mode}) && !${mode}.matches('[aria-disabled="true"]')`), 'Review ready to play or pause', 60_000);
+  if (await evaluate(page, `document.querySelector('[data-review-workspace]').dataset.reviewMode === 'play'`)) await click(page, mode);
+  await until(() => evaluate(page, `Boolean(document.querySelector('[data-review-tools] [aria-label="Box (B)"]:not([aria-disabled="true"])'))`),
+    'a locked screen under its tools', 60_000);
+}
+
+/** The saved state that Review always shows below the mock. @param {Cdp} page */
+async function markupSaved(page) {
+  await until(() => evaluate(page, `/^Saved/.test(document.querySelector('.dude-review-footer')?.innerText.trim())`), 'saved markup', 30_000);
+}
+
+/** 100: Send names the screens it includes and asks once. @param {Cdp} page */
+async function sendAnnotations(page) {
+  await click(page, button('Send annotations'));
+  await click(page, `[...document.querySelectorAll('[role="alertdialog"] button')].find(node => node.innerText.trim() === 'Send annotations')`);
+}
+
+/** 100: Review shows the exact revision once its mock plays, which is what an approval needs. @param {Cdp} page @param {string} label */
+async function reviewPlays(page, label) {
+  await until(() => evaluate(page, `document.querySelector('[data-review-workspace]')?.dataset.reviewMode === 'play'
+    && document.querySelector('[data-review-tools] [aria-keyshortcuts="P"]')?.getAttribute('aria-disabled') !== 'true'`), label, 60_000);
+}
+
+/** 100: a mock with something to repeat. "Roll" shows a number that no replay can show again. */
+const STEPS_MOCK = [
+  '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Team settings</title><style>',
+  'body{margin:0;font:16px/1.5 system-ui;background:#fff;color:#242424}h1{margin:0;padding:24px 32px 0;font-size:24px}',
+  'button,p{position:absolute;top:80px;height:40px;margin:0;font:inherit}#members{left:32px;width:140px}#roll{left:192px;width:80px}',
+  '#list{left:32px;top:140px;width:240px;height:60px;border:2px solid #0f6cbd}</style></head>',
+  '<body><h1>Team settings</h1><button id="members">Members</button><button id="roll">Roll</button><p id="list">Three settings</p><script>',
+  'let opened = 0;members.onclick = () => { list.textContent = `Members, opened ${++opened} times`; };',
+  'roll.onclick = () => { list.textContent = String(Math.random()); };</script></body></html>',
+].join('');
+const MEMBERS = [100, 100], ROLL = [230, 100], LIST = [[24, 132], [290, 210]];
+
+/** From the locked screen back into the mock, until it takes a press again. @param {Cdp} page */
+async function playOn(page) {
+  await click(page, button('Play the mockup'));
+  await reviewPlays(page, 'Play again');
+  await settleFocusPaint(page);
+}
+
+/** @param {string} label */
+const reviewTool = label => `document.querySelector('[data-review-tools] [aria-label="${label}"]')`;
+
+/**
+ * 100: one published design preview, opened in Review from its closed work item.
+ * @param {import('node:test').TestContext} context
+ * @param {string} slug
+ * @param {{html?:string,width?:number,height?:number,wrap?:(adapter:any)=>any}} options
+ * @param {(review:any) => Promise<void>} run
+ */
+async function withReview(context, slug, { html, width = 1440, height = 900, wrap }, run) {
+  if (!browserReady(context)) return;
+  const board = installEmptyBoard(), root = fs.mkdtempSync(path.join(os.tmpdir(), `dude-canvas-${slug}-`));
+  let fixture, publication, driver;
+  try {
+    const feature = createIdea(root, 906, slug, 'defined', '# Tasks\n\n- [x] T001@dddddddd Closed fixture remains review-eligible.\n');
+    const preview = createPreview(root, /** @type {any} */ (feature), html);
+    fixture = await createFixture(root, null, wrap);
+    publication = await publish(fixture, requestFor(fixture, 'preview', preview, { kind: 'feature', ideaPath: feature.ideaPath, specPath: feature.specPath }));
+    driver = await startBrowser(1, true);
+    const { page } = driver, errors = [], saves = [];
+    page.on('Runtime.exceptionThrown', event => errors.push(event.exceptionDetails));
+    page.on('Network.requestWillBeSent', event => { if (event.request.url.endsWith('/api/needs-you/review/save')) saves.push(event.requestId); });
+    await viewport(page, width, 'light', height);
+    await page.send('Page.navigate', { url: fixture.instance.url });
+    await visible(page, 'Connected');
+    await choose(page, 'Show', 'Closed');
+    await click(page, `document.querySelector('[data-work-path="${feature.ideaPath}"]')`);
+    await openFeatureReview(page);
+    await reviewPlays(page, `${slug} plays`);
+    await settleFocusPaint(page);
+    const reviews = path.join(root, ...path.posix.dirname(/** @type {string} */ (feature.specPath)).split('/'), 'reviews');
+    const file = name => path.join(reviews, fs.readdirSync(reviews)[0], name);
+    await run({
+      page, feature, fixture, publication, saves,
+      bytes: () => (fs.existsSync(reviews) ? fs.readFileSync(file('working.json'), 'utf8') : null),
+      saved: () => (fs.existsSync(reviews) ? JSON.parse(fs.readFileSync(file('working.json'), 'utf8')).state : null),
+      /** Another panel saved this draft in the meantime. */
+      newer: change => {
+        const working = JSON.parse(fs.readFileSync(file('working.json'), 'utf8'));
+        change(working.state);
+        fs.writeFileSync(file('working.json'), jsonBytes(working));
+      },
+      notice: () => evaluate(page, `document.querySelector('[data-review-feedback]')?.innerText.replace(/\\s+/g, ' ').trim() ?? ''`),
+      names: () => evaluate(page, `[...document.querySelectorAll('[data-review-snapshots] .dude-screen-name')].map(node => node.getAttribute('aria-label'))`),
+      focus: () => evaluate(page, `(() => { const node = document.activeElement; return (node.getAttribute('aria-label') || node.labels?.[0]?.innerText || node.innerText || node.className).replace(/\\s+/g, ' ').trim(); })()`),
+      ask: async label => {
+        await until(() => evaluate(page, `Boolean(document.querySelector('[role="alertdialog"]'))`), `the question before ${label}`);
+        await click(page, `[...document.querySelectorAll('[role="alertdialog"] button')].find(node => node.innerText.trim() === ${JSON.stringify(label)})`);
+      },
+    });
+    assert.deepEqual(errors, []);
+  } finally {
+    if (publication) { publication.controller.abort(); await publication.result.catch(() => {}); }
+    if (driver) await cleanupBrowserDriver(driver);
+    if (fixture) await fixture.close();
+    await board.close();
+  }
+}
+
+/** Press, move, and release the mouse at places of the shown screen. Without an end it is one click. @param {Cdp} page @param {number[]} from @param {number[]} [to] */
+async function onScreen(page, from, to = from) {
+  const frame = await evaluate(page, `(() => { const { left, top } = document.querySelector('.dude-review-frame').getBoundingClientRect(); return { left, top }; })()`);
+  await mouse(page, [frame.left + from[0], frame.top + from[1]], [frame.left + to[0], frame.top + to[1]]);
+}
+
+/** @param {Cdp} page @param {number[]} from @param {number[]} [to] */
+async function mouse(page, from, to = from) {
+  const send = (type, [x, y], buttons) => page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons, clickCount: 1 });
+  await send('mouseMoved', from, 0);
+  await send('mousePressed', from, 1);
+  if (to !== from) for (const part of [0.5, 1]) await send('mouseMoved', from.map((value, axis) => value + (to[axis] - value) * part), 1);
+  await send('mouseReleased', to, 0);
+}
+
+/** Draw one box and wait until the engine has placed it. @param {Cdp} page @param {number[]} from @param {number[]} to */
+async function drawBox(page, from, to) {
+  const count = `document.querySelectorAll('.dude-review-overlay g[data-annotation]').length`, before = await evaluate(page, count);
+  if (await evaluate(page, `${reviewTool('Box (B)')}.getAttribute('aria-pressed') !== 'true'`)) await click(page, reviewTool('Box (B)'));
+  await onScreen(page, from, to);
+  await until(async () => await evaluate(page, count) === before + 1, `box ${before + 1}`);
+}
+
 /** @param {Cdp} page */
 async function openReviewDetails(page) {
   const surface = `document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]:not([data-closed])')`;
@@ -2190,20 +1114,6 @@ async function closeReviewDetails(page) {
   await until(
     () => evaluate(page, `!${surface}?.getClientRects().length`),
     'Notes and more disclosure exit',
-  );
-}
-
-/** @param {Cdp} page @param {string} title */
-async function openReviewNotice(page, title) {
-  await click(
-    page,
-    `document.querySelector('[aria-label=${JSON.stringify(`Read review notice: ${title}`)}]')`,
-  );
-  await until(
-    () => evaluate(page, `Boolean(document.querySelector(
-      '[data-slot="popover-content"][aria-label="Notes and more"]:not([data-closed])'
-    )?.getClientRects().length)`),
-    `${title} notice disclosure`,
   );
 }
 
@@ -2773,13 +1683,16 @@ async function saveRegressionProof(page, output, name, proof) {
   return { tree, dom, image };
 }
 
-/** @param {Cdp} page @param {string} prompt */
-async function triggerReviewCaptureRefusal(page, prompt) {
+/**
+ * A typed place outside the reviewed view is refused at once: the mark stays
+ * where it was, and the line under Review's actions says why.
+ * @param {Cdp} page @param {string} prompt
+ */
+async function triggerReviewRefusal(page, prompt) {
   await click(page, `[...document.querySelectorAll('button')].find((node) =>
     node.innerText.includes(${JSON.stringify(prompt)}) && node.getClientRects().length)`);
   await click(page, button('Open Review'));
-  await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-    && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`), 'review regression engine ready', 30_000);
+  await pauseReview(page);
   await click(page, `document.querySelector('[aria-label="Box (B)"]')`);
   await openReviewDetails(page);
   await click(page, button('Add at center'));
@@ -2787,18 +1700,9 @@ async function triggerReviewCaptureRefusal(page, prompt) {
   await click(page, button('Comments (1)'));
   await fill(page, field('Y1'), '100000');
   await press(page, 'Tab');
-  await fill(page, field('Y2'), '100100');
-  await press(page, 'Tab');
+  const message = 'The mark stays where it was. Keep it fully inside the visible review area, away from its edges.';
+  await visible(page, message);
   await click(page, `document.querySelector('[aria-label="Close comments"]')`);
-  await click(page, button('Send annotations'));
-  await visible(page, 'Review needs attention. Read notice');
-  await openReviewNotice(page, 'Review needs attention');
-  const message = await until(() => evaluate(page, `(() => {
-    const candidates = [
-      'Keep all annotations inside the reviewed viewport before sending.',
-    ];
-    return candidates.find((candidate) => document.body.innerText.includes(candidate)) || null;
-  })()`), 'specific Review capture refusal');
   await evaluate(page, `document.querySelector('[data-review-return]').focus()`);
   return message;
 }
@@ -2838,8 +1742,7 @@ function textContrastSnapshot(page) {
         const description = describedBy
           .map(id => document.getElementById(id)?.textContent.replace(/\\s+/g, ' ').trim() || '')
           .filter(Boolean).join(' ');
-        const focusableInactiveSave = node.matches('button[aria-disabled="true"]')
-          && node.innerText.trim() === 'Save markup'
+        const focusableInactive = node.matches('button[aria-disabled="true"]')
           && Boolean(node.closest('[data-review-workspace]'))
           && !node.closest('[data-review-tools]')
           && node.tabIndex === 0
@@ -2871,7 +1774,7 @@ function textContrastSnapshot(page) {
           timelineCurrentTime:document.timeline.currentTime,
           runningAnimations:document.getAnimations()
             .filter(animation => animation.playState === 'running').length,
-          exemption: labelledControl?.disabled || focusableInactiveSave
+          exemption: labelledControl?.disabled || focusableInactive
             ? 'inactive control (WCAG 1.4.3)' : null,
         };
       });
@@ -3038,160 +1941,6 @@ function reviewToolbarSnapshot(page) {
   })()`);
 }
 
-/** @param {Cdp} page @param {string} checkpoint */
-function shortReviewToolbarSnapshot(page, checkpoint) {
-  return evaluate(page, `(() => {
-    const rect = node => {
-      if (!node) return null;
-      const { x, y, top, right, bottom, left, width, height } = node.getBoundingClientRect();
-      return { x, y, top, right, bottom, left, width, height };
-    };
-    const section = document.querySelector('[data-review-workspace]');
-    const host = document.querySelector('[data-review-engine-host]');
-    const canvasBand = host?.parentElement;
-    const workspace = canvasBand?.parentElement;
-    const palette = document.querySelector('[data-review-tools]');
-    const toolbar = palette?.querySelector('[role="toolbar"][aria-label="Annotation tools"]');
-    const frame = document.querySelector('.dude-review-frame');
-    const sectionRect = section?.getBoundingClientRect();
-    const paletteRect = palette?.getBoundingClientRect();
-    const visiblePanel = sectionRect ? {
-      left: Math.max(0, sectionRect.left),
-      top: Math.max(0, sectionRect.top),
-      right: Math.min(document.documentElement.clientWidth, sectionRect.right),
-      bottom: Math.min(document.documentElement.clientHeight, sectionRect.bottom),
-    } : null;
-    const within = (box, bounds) => Boolean(bounds
-      && box.left >= bounds.left - 1 && box.top >= bounds.top - 1
-      && box.right <= bounds.right + 1 && box.bottom <= bounds.bottom + 1);
-    const controls = palette ? [...palette.querySelectorAll('button')]
-      .filter(node => !node.matches(':disabled,[aria-disabled="true"]'))
-      .map(node => {
-        const box = node.getBoundingClientRect();
-        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-        return {
-          name: node.getAttribute('aria-label') || node.innerText.trim(),
-          rect: rect(node),
-          insidePalette: within(box, paletteRect),
-          insideVisiblePanel: within(box, visiblePanel),
-          centerHittable: Boolean(hit && (node === hit || node.contains(hit))),
-        };
-      }) : [];
-    const frameRect = frame?.getBoundingClientRect();
-    return {
-      checkpoint: ${JSON.stringify(checkpoint)},
-      viewport: {
-        width: document.documentElement.clientWidth,
-        height: document.documentElement.clientHeight,
-        dpr: devicePixelRatio,
-      },
-      panel: rect(section),
-      workspace: workspace ? {
-        ...rect(workspace),
-        scrollTop: workspace.scrollTop,
-        scrollHeight: workspace.scrollHeight,
-        clientHeight: workspace.clientHeight,
-      } : null,
-      frame: rect(frame),
-      framePinned: Boolean(frame?.classList.contains('dude-review-frame-pinned')),
-      frameVisibleHeight: frameRect && visiblePanel
-        ? Math.max(0, Math.min(frameRect.bottom, visiblePanel.bottom)
-          - Math.max(frameRect.top, visiblePanel.top)) : 0,
-      palette: palette ? {
-        ...rect(palette),
-        insideVisiblePanel: within(paletteRect, visiblePanel),
-        computedOverflow: getComputedStyle(palette).overflow,
-      } : null,
-      toolbar: toolbar ? {
-        role: toolbar.getAttribute('role'),
-        label: toolbar.getAttribute('aria-label'),
-        orientation: toolbar.getAttribute('aria-orientation'),
-      } : null,
-      controls,
-      active: {
-        tag: document.activeElement?.tagName || null,
-        role: document.activeElement?.getAttribute('role') || null,
-        name: document.activeElement?.getAttribute('aria-label')
-          || document.activeElement?.innerText?.trim() || null,
-      },
-      status: [...document.querySelectorAll('[data-slot="badge"]')].map(node => node.textContent.trim())[0] || null,
-      comments: [...document.querySelectorAll('button')]
-        .find(node => /^Comments \\(\\d+\\)$/.test(node.innerText.trim()))?.innerText.trim() || null,
-    };
-  })()`);
-}
-
-/**
- * Measure the Source disclosure as a reviewer meets it: the positioned surface,
- * its own scrollport and focus, and whether revealing it grew the page. Found
- * by its contents, so a surface that lacks the current label is still measured.
- * @param {Cdp} page
- */
-function sourceDisclosureSnapshot(page) {
-  return evaluate(page, `(() => {
-    const surface = [...document.querySelectorAll('[data-slot="popover-content"]')]
-      .find(node => node.textContent.includes('Reviewed source') && node.getClientRects().length);
-    if (!surface) return null;
-    const root = document.documentElement;
-    const box = surface.getBoundingClientRect();
-    const view = {top:box.top + surface.clientTop};
-    view.bottom = view.top + surface.clientHeight;
-    const last = [...surface.querySelectorAll('.dude-code')].at(-1)?.getBoundingClientRect();
-    const style = getComputedStyle(surface);
-    return {
-      label:surface.getAttribute('aria-label'),
-      placement:surface.getAttribute('data-side') || surface.parentElement?.getAttribute('data-side') || null,
-      box:box.toJSON(),
-      scrollTop:surface.scrollTop,
-      scrollHeight:surface.scrollHeight, clientHeight:surface.clientHeight,
-      scrollWidth:surface.scrollWidth, clientWidth:surface.clientWidth,
-      overflowY:style.overflowY, overscrollBehaviorY:style.overscrollBehaviorY,
-      focused:document.activeElement === surface,
-      focusVisible:surface.matches(':focus-visible'),
-      outline:{style:style.outlineStyle, width:style.outlineWidth, offset:style.outlineOffset},
-      focusTokens:{focus2:style.getPropertyValue('--dude-focus-ring').trim()},
-      withinViewport:box.left >= -1 && box.top >= -1
-        && box.right <= root.clientWidth + 1 && box.bottom <= root.clientHeight + 1,
-      lastLine:last ? {
-        top:last.top, bottom:last.bottom,
-        visible:last.top >= view.top - 1 && last.bottom <= view.bottom + 1,
-      } : null,
-      page:{
-        clientWidth:root.clientWidth, clientHeight:root.clientHeight,
-        scrollWidth:root.scrollWidth, scrollHeight:root.scrollHeight,
-        scrollX, scrollY,
-        overflow:{
-          horizontal:root.scrollWidth > root.clientWidth + 1,
-          vertical:root.scrollHeight > root.clientHeight + 1,
-        },
-      },
-    };
-  })()`);
-}
-
-/**
- * Wait for Fluent to place the Source surface and finish its entrance motion.
- * @param {Cdp} page
- * @param {string} label
- */
-async function openedSourceDisclosure(page, label) {
-  await until(async () => Boolean((await sourceDisclosureSnapshot(page))?.placement), `${label} positioned`);
-  await settleFocusPaint(page);
-  return sourceDisclosureSnapshot(page);
-}
-
-/**
- * Close Source with Escape and wait for native focus to return to its trigger.
- * @param {Cdp} page
- * @param {string} label
- */
-async function escapeSourceDisclosure(page, label) {
-  await press(page, 'Escape');
-  await until(async () => !await sourceDisclosureSnapshot(page)
-    && await evaluate(page, `document.activeElement === (${button('Source')})`),
-  `${label} Escape closes Source back to its trigger`);
-}
-
 /** Measure the revealed target, not the offscreen DOM rectangle of a scrolled tool. */
 function floatingControlSnapshot(page, expression) {
   return evaluate(page, `(() => {
@@ -3295,266 +2044,6 @@ function floatingControlSnapshot(page, expression) {
       },
     };
   })()`);
-}
-
-/**
- * Measure the Review drawer's master-detail selection without treating
- * aria-current alone as visual proof. The shape marker, focus paint, list
- * scrollport, native overlay numerals, and footer semantics are independent
- * oracles so an empty list or a color-only row cannot pass.
- * @param {Cdp} page
- */
-function reviewSelectionSnapshot(page) {
-  return evaluate(page, `(() => {
-    const close = document.querySelector('[aria-label="Close comments"]');
-    const drawer = close?.closest('[data-slot="sheet-content"]')
-      || close?.closest('[role="dialog"]');
-    if (!drawer) return { present:false };
-    const list = drawer.querySelector('[aria-label="Annotations"]');
-    const rows = [...drawer.querySelectorAll('[data-annotation-id]')];
-    const channels = value => {
-      const match = String(value).match(/rgba?\\(([^)]+)\\)/);
-      if (!match) return null;
-      const values = match[1].split(',').map(Number);
-      return {
-        r:values[0], g:values[1], b:values[2],
-        a:values.length > 3 ? values[3] : 1,
-      };
-    };
-    const composite = (top, bottom) => {
-      if (!top) return bottom;
-      const alpha = top.a ?? 1;
-      return {
-        r:top.r * alpha + bottom.r * (1 - alpha),
-        g:top.g * alpha + bottom.g * (1 - alpha),
-        b:top.b * alpha + bottom.b * (1 - alpha),
-        a:1,
-      };
-    };
-    const background = node => {
-      const layers = [];
-      for (let current = node; current; current = current.parentElement) {
-        const value = channels(getComputedStyle(current).backgroundColor);
-        if (value && value.a > 0) layers.push(value);
-      }
-      return layers.reverse().reduce(
-        (result, layer) => composite(layer, result),
-        {r:255,g:255,b:255,a:1},
-      );
-    };
-    const luminance = value => {
-      const linear = channel => {
-        const normalized = channel / 255;
-        return normalized <= .04045
-          ? normalized / 12.92 : ((normalized + .055) / 1.055) ** 2.4;
-      };
-      return .2126 * linear(value.r) + .7152 * linear(value.g)
-        + .0722 * linear(value.b);
-    };
-    const ratio = (left, right) => {
-      const a = luminance(left), b = luminance(right);
-      return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
-    };
-    const rect = node => {
-      if (!node) return null;
-      const box = node.getBoundingClientRect();
-      return {
-        top:box.top, right:box.right, bottom:box.bottom, left:box.left,
-        width:box.width, height:box.height,
-      };
-    };
-    const listRect = rect(list);
-    const describePseudo = (node, pseudo) => {
-      const style = getComputedStyle(node, pseudo);
-      const color = channels(style.backgroundColor);
-      const rowBackground = background(node);
-      const width = Number.parseFloat(style.width);
-      const height = Number.parseFloat(style.height);
-      const opacity = Number.parseFloat(style.opacity);
-      const visible = !['none', 'normal'].includes(style.content)
-        && style.display !== 'none'
-        && style.visibility === 'visible'
-        && Number.isFinite(opacity) && opacity > 0
-        && Number.isFinite(width) && width > 0
-        && Number.isFinite(height) && height > 0
-        && color && color.a > 0;
-      return {
-        pseudo, content:style.content, display:style.display,
-        visibility:style.visibility, opacity, visible, width, height,
-        position:style.position, borderRadius:style.borderRadius,
-        backgroundColor:style.backgroundColor,
-        contrastAgainstRow:visible ? ratio(composite(color, rowBackground), rowBackground) : null,
-      };
-    };
-    const described = rows.map((node, index) => {
-      const style = getComputedStyle(node);
-      const box = rect(node);
-      const label = [...node.querySelectorAll('span')].find(candidate =>
-        /^\\s*\\d+\\./.test(candidate.textContent)
-        && ![...candidate.children].some(child => /^\\s*\\d+\\./.test(child.textContent)));
-      const labelStyle = label ? getComputedStyle(label) : null;
-      const labelForeground = labelStyle ? channels(labelStyle.color) : null;
-      const labelBackground = label ? background(label) : null;
-      const labelSize = labelStyle ? Number.parseFloat(labelStyle.fontSize) : null;
-      const labelWeight = labelStyle ? Number.parseInt(labelStyle.fontWeight, 10) || 400 : null;
-      const resolvedBackground = background(node);
-      return {
-        index,
-        id:node.getAttribute('data-annotation-id'),
-        ariaCurrent:node.getAttribute('aria-current'),
-        ariaLabel:node.getAttribute('aria-label'),
-        text:node.innerText.replace(/\\s+/g, ' ').trim(),
-        tabIndex:node.tabIndex,
-        active:node === document.activeElement || node.contains(document.activeElement),
-        focusVisible:node.matches(':focus-visible'),
-        focusAttribute:node.matches(':focus-visible'),
-        outline:style.outline,
-        outlineStyle:style.outlineStyle,
-        outlineWidth:style.outlineWidth,
-        boxShadow:style.boxShadow,
-        backgroundColor:style.backgroundColor,
-        resolvedBackground,
-        labelColor:labelStyle?.color ?? null,
-        labelWeight:labelStyle?.fontWeight ?? null,
-        label:label && labelForeground && labelBackground ? {
-          text:label.textContent.replace(/\\s+/g, ' ').trim(),
-          foreground:labelStyle.color,
-          background:'rgb(' + [labelBackground.r,labelBackground.g,labelBackground.b].join(', ') + ')',
-          fontSize:labelSize,
-          fontWeight:labelWeight,
-          threshold:labelSize >= 24 || (labelSize >= 18.66 && labelWeight >= 700) ? 3 : 4.5,
-          ratio:ratio(composite(labelForeground, labelBackground), labelBackground),
-        } : null,
-        pseudos:[describePseudo(node, '::before'), describePseudo(node, '::after')],
-        rect:box,
-        fullyVisible:Boolean(box && listRect
-          && box.top >= listRect.top - .5 && box.bottom <= listRect.bottom + .5),
-      };
-    });
-    const selected = described.find(row => row.ariaCurrent === 'true') || null;
-    const comparison = described.find(row => row.ariaCurrent !== 'true') || null;
-    const frame = document.querySelector('.dude-review-frame');
-    const overlay = document.querySelector('.dude-review-overlay');
-    const done = drawer.querySelector('[data-review-comments-done]');
-    const comment = [...drawer.querySelectorAll('label')]
-      .find(node => node.textContent.trim() === 'Comment (optional)');
-    const commentNode = comment ? document.getElementById(comment.htmlFor) : null;
-    return {
-      present:true,
-      rows:described,
-      selectedVsUnselectedContrast:selected && comparison
-        ? ratio(selected.resolvedBackground, comparison.resolvedBackground) : null,
-      list:list ? {
-        rect:listRect,
-        clientHeight:list.clientHeight,
-        scrollHeight:list.scrollHeight,
-        scrollTop:list.scrollTop,
-        overflowY:getComputedStyle(list).overflowY,
-        maxHeight:getComputedStyle(list).maxHeight,
-      } : null,
-      editor:commentNode ? {
-        rect:rect(commentNode),
-        value:commentNode.value,
-        focused:document.activeElement === commentNode,
-        selectionStart:commentNode.selectionStart,
-        selectionEnd:commentNode.selectionEnd,
-        selectionDirection:commentNode.selectionDirection,
-      } : null,
-      drawerBody:rect(drawer.querySelector('[data-slot="dialog-body"]')),
-      badges:[...drawer.querySelectorAll('[data-slot="badge"]')].map(node => node.textContent.trim()),
-      status:drawer.querySelector('[data-review-comment-status]')
-        ?.textContent.replace(/\\s+/g, ' ').trim() ?? null,
-      statusRegions:drawer.querySelectorAll('[role="status"]').length,
-      liveRegions:drawer.querySelectorAll(
-        '[aria-live]:not([aria-live="off"]),[role="status"],[role="alert"],[role="log"]'
-      ).length,
-      closeTitle:close?.getAttribute('title') ?? null,
-      done:done ? {
-        text:done.innerText.trim(),
-        title:done.getAttribute('title'),
-      } : null,
-      prohibitedPositiveClaim:/\\b(?:submitted|delivered|approved)\\b/i.test(drawer.innerText),
-      frame:frame ? {
-        rect:rect(frame),
-        clientWidth:frame.clientWidth,
-        clientHeight:frame.clientHeight,
-        offsetWidth:frame.offsetWidth,
-        offsetHeight:frame.offsetHeight,
-        inlineWidth:frame.style.width,
-        inlineHeight:frame.style.height,
-        viewBox:overlay?.getAttribute('viewBox') || null,
-      } : null,
-      overlayNumerals:overlay ? [...overlay.querySelectorAll('[data-annotation]')].map(group => ({
-        id:group.getAttribute('data-annotation'),
-        numerals:[...group.querySelectorAll('text')].map(node => node.textContent.trim()),
-      })) : [],
-      reviewBadge:[...document.querySelectorAll('[data-review-workspace] > header [data-slot="badge"]')]
-        .map(node => node.textContent.trim())[0] || null,
-      documentOverflow:{
-        clientWidth:document.documentElement.clientWidth,
-        scrollWidth:document.documentElement.scrollWidth,
-        clientHeight:document.documentElement.clientHeight,
-        scrollHeight:document.documentElement.scrollHeight,
-      },
-    };
-  })()`);
-}
-
-/**
- * Return findings separately so live rendered mutations can be passed through
- * this collector before the owning assertion is expected to reject them.
- * @param {any} snapshot
- * @param {number} expectedSelectedIndex
- */
-function selectionVisualFindings(snapshot, expectedSelectedIndex) {
-  const findings = [];
-  if (!snapshot?.present) return ['comments drawer is absent'];
-  if (snapshot.rows.length < 2) findings.push('fewer than two annotation rows');
-  const selected = snapshot.rows.filter(row => row.ariaCurrent === 'true');
-  const focused = snapshot.rows.filter(row => row.active);
-  if (selected.length !== 1) findings.push(`expected one selected row, found ${selected.length}`);
-  if (focused.length !== 1) findings.push(`expected one focused row, found ${focused.length}`);
-  if (selected[0]?.index !== expectedSelectedIndex) {
-    findings.push(`selected row index ${selected[0]?.index} did not equal ${expectedSelectedIndex}`);
-  }
-  if (selected[0]?.id && selected[0]?.id === focused[0]?.id) {
-    findings.push('focus and selection are on the same row');
-  }
-  const markerRows = snapshot.rows.filter(row => row.pseudos.some(pseudo => pseudo.visible));
-  if (markerRows.length !== 1 || markerRows[0]?.id !== selected[0]?.id) {
-    findings.push('the non-color shape marker does not belong only to the selected row');
-  }
-  const marker = selected[0]?.pseudos.find(pseudo => pseudo.visible);
-  if (!marker || marker.width < 4 || marker.height < 20 || marker.position !== 'absolute') {
-    findings.push('selected row has no 4x20 absolute shape marker');
-  }
-  if (!marker || marker.contrastAgainstRow < 3) {
-    findings.push('selected shape marker is below 3:1 against its row');
-  }
-  if (!(snapshot.selectedVsUnselectedContrast > 1.05)) {
-    findings.push('selected and unselected row backgrounds are not visually distinct');
-  }
-  if (!selected[0] || !focused[0]
-    || JSON.stringify(selected[0].resolvedBackground) === JSON.stringify(focused[0].resolvedBackground)) {
-    findings.push('selected and focused-unselected row fills are indistinguishable');
-  }
-  if (!selected[0] || !focused[0] || selected[0].labelColor === focused[0].labelColor) {
-    findings.push('selected and focused-unselected row labels are indistinguishable');
-  }
-  if (!selected[0]?.label
-    || selected[0].label.ratio + 0.001 < selected[0].label.threshold) {
-    findings.push('selected label text is below its WCAG contrast threshold');
-  }
-  if (!focused[0]?.focusVisible
-    || (focused[0].outlineStyle === 'none' && focused[0].boxShadow === 'none')) {
-    findings.push('focused-unselected row has no independent keyboard focus paint');
-  }
-  if (!selected[0]?.fullyVisible) findings.push('selected row is not fully visible in its list scrollport');
-  return findings;
-}
-
-function assertSelectionVisual(snapshot, expectedSelectedIndex, message) {
-  assert.deepEqual(selectionVisualFindings(snapshot, expectedSelectedIndex), [], message);
 }
 
 /** Wait for finite transitions and two compositor frames; no time-based sleep. */
@@ -4097,9 +2586,7 @@ test('075 About: production provider shows the recorded base and retains work, d
       ?.getAttribute('data-task-detail')`), 'T001@074abcde');
 
     await openFeatureReview(page);
-    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-      && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`),
-    'production Review ready for About continuity', 60_000);
+    await pauseReview(page);
     await click(page, `document.querySelector('[aria-label="Box (B)"]')`);
     await openReviewDetails(page);
     await click(page, button('Add at center'));
@@ -4115,9 +2602,9 @@ test('075 About: production provider shows the recorded base and retains work, d
       const file = path.join(reviews, submission, 'working.json');
       const bytes = fs.readFileSync(file);
       const value = JSON.parse(bytes.toString('utf8'));
-      return value.state.annotations.length === 1 ? { file, bytes, value } : null;
+      return value.state.snapshots[0]?.annotations.length === 1 ? { file, bytes, value } : null;
     }, 'one explicitly saved production Review annotation');
-    const savedAnnotationId = saved.value.state.annotations[0].id;
+    const savedAnnotationId = saved.value.state.snapshots[0].annotations[0].id;
 
     await click(page, `document.querySelector('[aria-label="Circle (O)"]')`);
     await openReviewDetails(page);
@@ -4219,7 +2706,7 @@ test('075 About: production provider shows the recorded base and retains work, d
       comments: true,
     }, 'saved and current working markup return in the same Review allocation');
     const currentWorking = JSON.parse(fs.readFileSync(saved.file, 'utf8'));
-    assert.equal(currentWorking.state.annotations.some(item => item.id === savedAnnotationId), true,
+    assert.equal(currentWorking.state.snapshots[0].annotations.some(item => item.id === savedAnnotationId), true,
       'the explicitly saved annotation remains in the working record');
 
     await click(page, `document.querySelector('[data-review-return]')`);
@@ -4251,7 +2738,7 @@ test('075 About: production provider shows the recorded base and retains work, d
         savedWorkingSha256: sha256(saved.bytes),
         currentWorkingSha256: sha256(fs.readFileSync(saved.file)),
         savedAnnotationId,
-        annotations: currentWorking.state.annotations.length,
+        annotations: currentWorking.state.snapshots[0].annotations.length,
         restoredReview,
       },
       aboutRequests: network.filter(entry => new URL(entry.url).pathname === '/api/about'),
@@ -5634,8 +4121,7 @@ test('T003 production Now: source-backed task detail, freshness guards, responsi
     // request draft while task inspection comes and goes.
     await click(page, `document.querySelector('[data-task-key="${activeKey}"]')`);
     await openFeatureReview(page);
-    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-      && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`), 'T003 retained Review ready', 60_000);
+    await pauseReview(page);
     await click(page, `document.querySelector('[aria-label="Box (B)"]')`);
     await openReviewDetails(page);
     await click(page, button('Add at center'));
@@ -5663,6 +4149,7 @@ test('T003 production Now: source-backed task detail, freshness guards, responsi
       'retained T003 Review reopened');
     assert.equal(await evaluate(page, `window.__t003ReviewFrame === document.querySelector('.dude-review-frame')`), true);
     await click(page, button('Comments (1)'));
+    await until(() => evaluate(page, `document.activeElement === ${field('Comment (optional)')}`), 'writing goes on in the retained comment');
     assert.deepEqual(await evaluate(page, `({
       value:${field('Comment (optional)')}.value,
       start:${field('Comment (optional)')}.selectionStart,
@@ -6317,9 +4804,7 @@ test('T004 Review opening: late success and error cannot override newer navigati
     await clickRailTab(page, 'overview');
     const third = await beginOpen(sameRequest.request, 'third same-request');
     await continueOpen(third);
-    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-      && !document.querySelector('[aria-label="Box (B)"]')?.matches(':disabled,[aria-disabled="true"]')`),
-    'newest same-request Review engine', 60_000);
+    await pauseReview(page);
     await evaluate(page, `(() => {
       window.__t004RaceWorkspace = document.querySelector('[data-review-workspace]');
       window.__t004RaceEngineHost = document.querySelector('[data-review-engine-host]');
@@ -7299,12 +5784,13 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
     await click(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find((node) =>
       node.innerText.includes('Annotate the exact current revision') && node.getClientRects().length)`);
     await click(page, button('Open Review'));
-    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-      && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`), 'mounted production Review engine', 30_000);
+    await reviewPlays(page, 'mounted production Review engine');
 
+    // 100: in Play a tool pauses first, so it says that instead of its shortcut.
     const toolbarControlNames = [
-      'Move tools', 'Select (V)', 'Comment (C)', 'Box (B)', 'Circle (O)', 'Arrow (A)', 'Line (L)', 'Highlight (H)',
-      'Undo annotation', 'Redo annotation', 'Switch tools to horizontal',
+      'Move tools', 'Pause & capture this screen (P)',
+      ...['Select', 'Comment', 'Box', 'Circle', 'Arrow', 'Line', 'Highlight'].map(name => `${name}, pauses first`),
+      'Undo on this screen', 'Redo on this screen', 'Switch tools to horizontal',
     ];
     const workflowControlNames = ['Save markup', 'Comments (0)', 'Send annotations'];
     for (const theme of ['light', 'dark']) {
@@ -7312,31 +5798,23 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
         await viewport(page, width, /** @type {'light'|'dark'} */ (theme));
         await audit(page, output, `live-review-${width}-${theme}`, geometryFindings);
         if (width === 360) {
-          // Arrange: the engine has admitted this exact narrow frame before a
-          // compact tool changes. Drawing tools stay in the marked floating
-          // palette; workflow actions remain in their separate command row.
+          // Arrange: drawing tools stay in the marked floating palette;
+          // workflow actions remain in their separate command row.
           const before = await reviewToolbarSnapshot(page);
 
-          // Act: traverse the enabled Fluent toolbar in its rendered order,
-          // then select the formerly clipped final drawing tool.
-          const enabledRovingOrder = before.toolbar.buttons
-            .filter(({ disabled }) => !disabled)
-            .map(({ name }) => name);
-          await evaluate(page, `document.querySelector('[aria-label="Select (V)"]').focus()`);
+          // Act: traverse the toolbar in its rendered order, with Undo and
+          // Redo focusable while they are off.
+          const rovingOrder = before.toolbar.buttons.map(({ name }) => name);
+          assert.deepEqual(before.toolbar.buttons.filter(({ disabled }) => disabled).map(({ name }) => name), ['Undo on this screen', 'Redo on this screen']);
+          await evaluate(page, `document.querySelector('[aria-label="Select, pauses first"]').focus()`);
           const traversed = [];
-          for (let index = 0; index < enabledRovingOrder.length; index += 1) {
+          for (let index = 0; index < rovingOrder.length; index += 1) {
             traversed.push(await evaluate(page, `document.activeElement?.getAttribute('aria-label')
               || document.activeElement?.innerText.trim()`));
             await press(page, 'ArrowDown');
           }
           const wrappedFocus = await evaluate(page, `document.activeElement?.getAttribute('aria-label')
             || document.activeElement?.innerText.trim()`);
-          await click(page, `document.querySelector('[aria-label="Highlight (H)"]')`);
-          await until(() => evaluate(page, `document.querySelector('[aria-label="Highlight (H)"]')
-            ?.getAttribute('aria-pressed') === 'true'`), `${theme} Highlight selection`);
-          await evaluate(page, `new Promise((resolve) => requestAnimationFrame(() =>
-            Promise.resolve().then(() => requestAnimationFrame(resolve))))`);
-          const after = await reviewToolbarSnapshot(page);
 
           // Assert: target sizing and each individual bound use clientWidth,
           // not the wider innerWidth or only a page-overflow proxy.
@@ -7350,29 +5828,34 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
             { marker: true, role: 'toolbar', label: 'Annotation tools', orientation: 'vertical' },
             `${theme} default floating tool semantics are explicitly vertical`,
           );
-          assert.deepEqual(traversed, enabledRovingOrder);
-          assert.equal(wrappedFocus, 'Select (V)',
-            `${theme} vertical toolbar ArrowDown navigation wraps to its first enabled control`,
+          assert.deepEqual(traversed, rovingOrder);
+          assert.equal(wrappedFocus, 'Select, pauses first',
+            `${theme} vertical toolbar ArrowDown navigation wraps to its first control`,
           );
-          for (const snapshot of [before, after]) {
-            assert.deepEqual(
-              snapshot.controls.filter(({ x, y, right, bottom, width: controlWidth, height }) => (
-                x < snapshot.palette.x - 1 || y < snapshot.palette.y - 1
-                || right > snapshot.palette.right + 1 || bottom > snapshot.palette.bottom + 1
-                || x < -1 || y < -1 || right > snapshot.clientWidth + 1
-                || bottom > snapshot.clientHeight + 1 || controlWidth < 24 || height < 24
-              )),
-              [],
-              `${theme} 360px drawing tools fit both the palette and visible viewport at 24px minimum`,
-            );
-          }
-          assert.deepEqual(after.frame, before.frame,
-            `${theme} Highlight wrapping does not resize the already admitted Review frame`);
-          mobileToolbar.push({ theme, before, after, traversed, wrappedFocus });
+          assert.deepEqual(
+            before.controls.filter(({ x, y, right, bottom, width: controlWidth, height }) => (
+              x < before.palette.x - 1 || y < before.palette.y - 1
+              || right > before.palette.right + 1 || bottom > before.palette.bottom + 1
+              || x < -1 || y < -1 || right > before.clientWidth + 1
+              || bottom > before.clientHeight + 1 || controlWidth < 24 || height < 24
+            )),
+            [],
+            `${theme} 360px drawing tools fit both the palette and visible viewport at 24px minimum`,
+          );
+          assert.ok(before.frame.width > 0 && before.palette.right <= before.clientWidth - before.frame.width + 1,
+            `${theme} the palette has a lane of its own beside the mock`);
+          mobileToolbar.push({ theme, before, traversed, wrappedFocus });
         }
       }
     }
     await viewport(page, 1440, 'light');
+    // The last tool pauses, and only then is it selected. The locked screen keeps the size it was played in.
+    const played = await reviewToolbarSnapshot(page);
+    assert.equal(await evaluate(page, `document.querySelectorAll('[data-review-tools] [aria-pressed="true"]').length`), 0, 'no tool is selected in Play');
+    await click(page, `document.querySelector('[aria-label="Highlight, pauses first"]')`);
+    await until(() => evaluate(page, `document.querySelector('[aria-label="Highlight (H)"]')
+      ?.getAttribute('aria-pressed') === 'true'`), 'Highlight pauses first, then is selected', 60_000);
+    assert.deepEqual((await reviewToolbarSnapshot(page)).frame, played.frame);
     const frameWidth = await evaluate(page, `document.querySelector('.dude-review-frame').clientWidth`);
     await click(page, `document.querySelector('[aria-label="Box (B)"]')`);
     await openReviewDetails(page);
@@ -7404,8 +5887,7 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
 
     const workIndexBeforeSave = network.filter(({ url }) => url.endsWith('/api/work-index')).length;
     const workingSave = await saveWorkingMarkup(page, network, output);
-    await openReviewDetails(page);
-    await visible(page, 'Working markup matches the saved revision');
+    await markupSaved(page);
     await until(() => fixture.provider.read().requests.find((item) => (
       item.request.requestRef === feedbackRequest.requestRef && !item.reviewing
     )), 'provider save completion');
@@ -7459,59 +5941,13 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
       'Back restores the exact entry control or its stable Inbox fallback');
     await click(page, button('Open Review'));
     await visible(page, 'Comments (1)');
-    // Open synchronously while the retained engine is still restoring its
-    // frame. The textarea exists disabled first; its browser-default range must
-    // not overwrite the pending canonical backward selection.
-    await evaluate(page, `${button('Comments (1)')}.click()`);
-    const pendingSample = await until(() => evaluate(page, `(() => {
-      const node = ${field('Comment (optional)')};
-      if (!node?.disabled) return null;
-      const pending = {
-        start: node.selectionStart, end: node.selectionEnd, direction: node.selectionDirection
-      };
-      node.setSelectionRange(0, 0, 'none');
-      node.dispatchEvent(new Event('select', { bubbles: true }));
-      return {
-        pending,
-        empty: {
-          start: node.selectionStart, end: node.selectionEnd, direction: node.selectionDirection
-        }
-      };
-    })()`), 'disabled comment field during Review reactivation');
-    const disabledRestore = pendingSample.pending;
-    const mountedEmptySelection = pendingSample.empty;
-    assert.deepEqual(disabledRestore, expectedCaret,
-      'the pending canonical range is applied while the remounted field is still disabled');
-    assert.deepEqual(
-      { start: mountedEmptySelection.start, end: mountedEmptySelection.end },
-      { start: 0, end: 0 },
-      'the remounted browser field exposes the collapsed range that must not become canonical',
-    );
-    assert.match(
-      mountedEmptySelection.direction,
-      /^(?:forward|backward|none)$/,
-      'collapsed browser ranges may serialize direction differently but still use valid metadata',
-    );
-    assert.throws(
-      () => assert.deepEqual(
-        {
-          start: mountedEmptySelection.start,
-          end: mountedEmptySelection.end,
-          // Keep direction valid so this falsifier can fail only because the
-          // valuable nonempty canonical range was replaced.
-          direction: expectedCaret.direction,
-        },
-        expectedCaret,
-        'the canonical backward selection must remain nonempty',
-      ),
-      /the canonical backward selection must remain nonempty/,
-      'replacing the canonical caret with the transient collapsed range fails the exact range oracle',
-    );
+    // Review comes back as it was left, on its locked screen.
+    await click(page, button('Comments (1)'));
     const restoredCaret = await until(() => evaluate(page, `(() => {
       const node = ${field('Comment (optional)')};
       if (!node || node.disabled || document.activeElement !== node) return null;
       return { start: node.selectionStart, end: node.selectionEnd, direction: node.selectionDirection };
-    })()`), 'enabled comment field with restored backward range');
+    })()`), 'comment field with its restored backward range');
     if (restoredCaret.start !== caretBefore.start || restoredCaret.end !== caretBefore.end
       || restoredCaret.direction !== caretBefore.direction) {
       stateFindings.push({
@@ -7521,28 +5957,6 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
       });
     }
     await click(page, `document.querySelector('[aria-label="Close comments"]')`);
-
-    // A drawer closed during the same pending reactivation must cancel its
-    // focus intent. Once the engine becomes actionable it cannot steal focus
-    // back into a hidden old textarea.
-    await click(page, button('Back'));
-    await click(page, button('Open Review'));
-    await visible(page, 'Comments (1)');
-    await evaluate(page, `${button('Comments (1)')}.click()`);
-    const pendingClose = await until(() => evaluate(page, `(() => {
-      const node = ${field('Comment (optional)')};
-      return node?.disabled ? true : null;
-    })()`), 'second disabled comment field during Review reactivation');
-    await evaluate(page, `document.querySelector('[aria-label="Close comments"]').click()`);
-    await until(() => evaluate(page, `!document.querySelector('[aria-label="Close comments"]')
-      ?.getClientRects().length`), 'closed pending comment drawer');
-    await evaluate(page, `document.querySelector('[data-review-return]').focus()`);
-    await until(() => evaluate(page, `!document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`),
-      'Review actionable after pending drawer close');
-    await evaluate(page, `new Promise((resolve) => requestAnimationFrame(() =>
-      Promise.resolve().then(() => requestAnimationFrame(resolve))))`);
-    assert.equal(await evaluate(page, `document.activeElement === document.querySelector('[data-review-return]')`), true,
-      'closing a pending caret restore prevents later focus theft');
 
     for (const [tool, shortcut] of [
       ['Circle', 'O'],
@@ -7554,9 +5968,9 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
       await openReviewDetails(page);
       await click(page, button('Add at center'));
     }
-    await click(page, `document.querySelector('[aria-label="Undo annotation"]')`);
+    await click(page, `document.querySelector('[aria-label="Undo on this screen"]')`);
     await visible(page, 'Comments (4)');
-    await click(page, `document.querySelector('[aria-label="Redo annotation"]')`);
+    await click(page, `document.querySelector('[aria-label="Redo on this screen"]')`);
     await visible(page, 'Comments (5)');
     await openReviewDetails(page);
     await until(() => evaluate(page, `Boolean(${field('Choose an element')})`),
@@ -7571,60 +5985,11 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
     await click(page, `document.querySelector('[aria-label="Close comments"]')`);
     await visible(page, 'Comments (6)');
 
-    // Return preserves source scroll/markup. A capture attempt with an anchor
-    // outside the viewed viewport fails without consuming the waiter.
-    await openReviewDetails(page);
-    await click(page, button('Scroll mock down'));
-    await until(() => evaluate(page, `!${button('Scroll mock up')}.disabled`), 'review viewport scrolled down');
+    // Return keeps the locked screen and its markup.
     await click(page, button('Back'));
     await click(page, button('Open Review'));
     await visible(page, 'Comments (6)');
-    await openReviewDetails(page);
-    await until(() => evaluate(page, `!${button('Scroll mock up')}.disabled`), 'restored nonzero review scroll');
-    await closeReviewDetails(page);
-    const refusalSealPosts = network.filter(({ url }) => (
-      new URL(url).pathname === '/api/needs-you/review/seal'
-    )).length;
-    await click(page, button('Send annotations'));
-    await until(() => evaluate(page, `document.querySelector('[data-review-feedback]')
-      ?.innerText.includes('Send blocked')`), 'actionable Send blocker beside the command');
-    assert.equal(
-      fixture.provider.read().requests.find(({ requestHandle }) => requestHandle === feedback.record.requestHandle).phase,
-      'pending',
-    );
-    const captureRefusalNotice = await evaluate(page, `(() => {
-      const node = document.querySelector('[data-review-feedback]');
-      const labels = (node?.getAttribute('aria-labelledby') || '').trim().split(/\\s+/)
-        .filter(Boolean).map((id) => document.getElementById(id)?.textContent.replace(/\\s+/g, ' ').trim() || null);
-      return node ? {
-        text: node.innerText.replace(/\\s+/g, ' ').trim(),
-        labels,
-        detailsOpen:Boolean(document.querySelector(
-          '[data-slot="popover-content"][aria-label="Notes and more"]'
-        )?.getClientRects().length),
-        inspect:Boolean([...node.querySelectorAll('button')]
-          .find(button => button.innerText.trim() === 'Inspect annotations')),
-      } : null;
-    })()`);
-    assert.match(
-      captureRefusalNotice?.text ?? '',
-      /Send blocked Annotation(?:s)? [\d, ]+ (?:is|are) not fully visible and cannot be captured\. Edit (?:its|their) coordinates or delete (?:it|them) in Comments\. Inspect annotations/,
-    );
-    assert.equal(captureRefusalNotice?.detailsOpen, false,
-      'the current failure is visible beside Send rather than only behind Read notice');
-    assert.equal(captureRefusalNotice?.inspect, true,
-      'the current failure provides its direct annotation-inspection path');
-    assert.equal(
-      network.filter(({ url }) => new URL(url).pathname === '/api/needs-you/review/seal').length,
-      refusalSealPosts,
-      'client-visible blockers refuse before a seal request or capture',
-    );
-    await click(page, button('Inspect annotations'));
-    await until(() => evaluate(page, `Boolean(document.querySelector(
-      '[data-annotation-id][aria-current="true"]'
-    )?.innerText.includes('Outside view; blocks Send'))`), 'Inspect selects an existing blocking row');
-    await click(page, button('Done'));
-    await audit(page, output, 'capture-refusal-retains-markup');
+    await audit(page, output, 'locked-screen-retains-markup');
 
     // Re-enter this still-current Review from Inbox while Context browses
     // a different feature. History belongs to the request scope, not selection.
@@ -7638,13 +6003,8 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
     await click(page, button('Open Review'));
     await visible(page, 'Comments (6)');
 
-    // Restore the exact reviewed viewport, seal through the real capture
-    // process, and verify one typed text+PNG result reaches the original waiter.
-    await openReviewDetails(page);
-    await click(page, button('Scroll mock up'));
-    await until(() => evaluate(page, `${button('Scroll mock up')}.disabled`), 'review viewport returned to top');
-    await closeReviewDetails(page);
-    await visible(page, 'Comments (6)');
+    // Seal through the real capture process, and verify one typed text+PNG
+    // result reaches the original waiter.
     const paletteHomeGeometry = await evaluate(page, `(() => {
       const frame = document.querySelector('.dude-review-frame').getBoundingClientRect();
       const palette = document.querySelector('[data-review-tools]').getBoundingClientRect();
@@ -7677,9 +6037,10 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
         (py * decoded.width + px) * 4 + 4)];
     };
 
-    // Park with the non-drag pointer path. The home screenshot is the
-    // source-only reference for the footprint where both the moved palette and
-    // its adjacent popup will later be visible.
+    // Park with the non-drag pointer path. At its default spot the palette
+    // has a lane of its own, so the home screenshot is the source-only
+    // reference for the footprint where both the moved palette and its
+    // adjacent popup will later be visible.
     const captureGrip = `document.querySelector('[data-review-tools-grip]')`;
     const captureMenu = `document.querySelector('[data-review-tools-menu]')`;
     const captureMenuItem = label => `[...document.querySelectorAll(
@@ -7692,7 +6053,7 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
       .filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime))
       .every(animation => animation.playState === 'finished' || animation.playState === 'idle')`),
     'capture position menu motion');
-    await clickAtCurrentPosition(page, captureMenuItem('Bottom left'));
+    await clickAtCurrentPosition(page, captureMenuItem('Bottom right'));
     await until(() => evaluate(page, `!${captureMenu}?.getClientRects().length`),
       'capture position menu selected');
     await evaluate(page,
@@ -7707,7 +6068,7 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
         palette:palette.toJSON(),
         offset:node.getAttribute('data-review-tools-offset'),
         expectedOffset:[
-          Math.ceil(Math.min(-node.offsetLeft, 0)),
+          Math.floor(Math.max(stage.clientWidth - node.offsetLeft - node.offsetWidth, 0)),
           Math.floor(Math.max(stage.clientHeight - node.offsetTop - node.offsetHeight, 0)),
         ].join(','),
         clientWidth:document.documentElement.clientWidth,
@@ -7718,7 +6079,7 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
     assert.deepEqual(paletteOwnerGeometry.frame, paletteHomeGeometry.frame,
       'parking the palette over the mock leaves the capture frame byte-identical');
     assert.equal(paletteOwnerGeometry.offset, paletteOwnerGeometry.expectedOffset,
-      'Bottom left uses the exact layout-derived clamp limits');
+      'Bottom right uses the exact layout-derived clamp limits');
     const channelDistance = (left, right) => Math.max(...left.slice(0, 3)
       .map((channel, index) => Math.abs(channel - right[index])));
     const responsePostsBefore = network.filter(({ url }) => url.endsWith('/api/needs-you/respond')).length;
@@ -7729,7 +6090,7 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
       error => { observedToolError = error; },
     );
     const sendStartedAt = Date.now();
-    await click(page, button('Send annotations'));
+    await sendAnnotations(page);
     await evaluate(page, `(${button('Send annotations')})?.click()`);
     await clickAtCurrentPosition(page, captureGrip);
     await until(() => evaluate(page, `${captureGrip}.getAttribute('aria-expanded') === 'true'
@@ -7750,8 +6111,11 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
       menu:${captureMenu}.getBoundingClientRect().toJSON(),
       gripExpanded:${captureGrip}.getAttribute('aria-expanded'),
     }))()`);
-    assert.deepEqual(paletteMenuOwnerGeometry.frame, paletteHomeGeometry.frame);
-    assert.deepEqual(paletteMenuOwnerGeometry.palette, paletteOwnerGeometry.palette);
+    // The progress line takes its own row, so the pinned frame only moves down by it.
+    const progressRow = paletteMenuOwnerGeometry.frame.top - paletteHomeGeometry.frame.top;
+    assert.ok(progressRow > 0 && Number.isInteger(progressRow), `the frame moves by whole pixels: ${progressRow}`);
+    assert.deepEqual([paletteMenuOwnerGeometry.frame.left, paletteMenuOwnerGeometry.frame.width, paletteMenuOwnerGeometry.frame.height],
+      [paletteHomeGeometry.frame.left, paletteHomeGeometry.frame.width, paletteHomeGeometry.frame.height]);
     assert.equal(paletteMenuOwnerGeometry.gripExpanded, 'true');
     const ownerCapture = await page.send('Page.captureScreenshot', {
       format:'png',
@@ -7865,13 +6229,13 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
       for (let y = Math.ceil(box.top) + 3; y < box.bottom - 3; y += 2) {
         for (let x = Math.ceil(box.left) + 3; x < box.right - 3; x += 2) {
           const relative = {
-            x:x - paletteOwnerGeometry.frame.left,
-            y:y - paletteOwnerGeometry.frame.top,
+            x:x - paletteMenuOwnerGeometry.frame.left,
+            y:y - paletteMenuOwnerGeometry.frame.top,
           };
           if (relative.x < 1 || relative.y < 1
             || relative.x >= paletteOwnerGeometry.frame.width - 1
             || relative.y >= paletteOwnerGeometry.frame.height - 1) continue;
-          const home = rgba(ownerHomeDecoded, x * ownerScale.x, y * ownerScale.y);
+          const home = rgba(ownerHomeDecoded, x * ownerScale.x, (y - progressRow) * ownerScale.y);
           const open = rgba(ownerDecoded, x * ownerScale.x, y * ownerScale.y);
           const chromeDistance = channelDistance(home, open);
           if (chromeDistance <= 40) continue;
@@ -7890,7 +6254,7 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
             open,
             delivered:deliveredPixel,
             chromeDistance,
-            sourceNeighborhoodSpread:sourceNeighborhoodSpread(x, y),
+            sourceNeighborhoodSpread:sourceNeighborhoodSpread(x, y - progressRow),
             distanceToMock,
             distanceToChrome,
             distanceAdvantage:distanceToChrome - distanceToMock,
@@ -7972,7 +6336,7 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
     let changedWhenMenuOpened = 0;
     for (const {absolute} of control) {
       const home = rgba(ownerHomeDecoded, absolute.x * ownerScale.x, absolute.y * ownerScale.y);
-      const open = rgba(ownerDecoded, absolute.x * ownerScale.x, absolute.y * ownerScale.y);
+      const open = rgba(ownerDecoded, absolute.x * ownerScale.x, (absolute.y + progressRow) * ownerScale.y);
       controlColors.add(JSON.stringify(home));
       if (channelDistance(home, open) > 0) changedWhenMenuOpened += 1;
     }
@@ -8050,10 +6414,9 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
     await acknowledge(fixture, delivered.receipt, 'applied', feedbackRequest.source, {
       preview: { reviewedRevision: preview.artifact.revision, current: preview },
     });
-    await visible(page, 'Feedback applied. Read notice');
-    await openReviewNotice(page, 'Feedback applied');
-    await visible(page, 'The owner confirmed application');
     await visible(page, 'Feedback applied');
+    await openReviewDetails(page);
+    await visible(page, 'The owner confirmed application');
     assert.equal(await evaluate(page, `document.body.innerText.includes('They have not been sent or applied.')`), false);
     await audit(page, output, 'review-applied-success');
 
@@ -8065,14 +6428,14 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
       'the original fixture waiter receives the exact sealed report');
     assert.deepEqual(
       { width: decodedPng.width, height: decodedPng.height },
-      { width: provenance.capture.width, height: provenance.capture.height },
+      { width: provenance.snapshots[0].capture.width, height: provenance.snapshots[0].capture.height },
       'the returned PNG is aligned to the reviewed source viewport',
     );
     assert.deepEqual(
       { width: delivered.review.image.width, height: delivered.review.image.height },
       { width: decodedPng.width, height: decodedPng.height },
     );
-    assert.equal(sha256(fs.readFileSync(path.join(reviewDirectory, 'annotated.png'))), provenance.imageRevision.slice(7));
+    assert.equal(sha256(fs.readFileSync(path.join(reviewDirectory, 'snapshot-01.png'))), provenance.snapshots[0].imageRevision.slice(7));
     assert.equal(sha256(fs.readFileSync(path.join(reviewDirectory, 'report.md'))), provenance.reportRevision.slice(7));
     assert.equal(reportText.includes('Make the selected copy clearer.'), true);
     fs.cpSync(reviewDirectory, path.join(output.directory, `sealed-${submissionId}`), { recursive: true });
@@ -8094,6 +6457,7 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
         requestStage: 'Response',
       }],
     });
+    await closeReviewDetails(page);
     const workReadsBeforeHistoryRefresh = network.filter(({ url }) => url.endsWith('/api/work-index')).length;
     await click(page, button('View sealed feedback'));
     const heldHistory = await until(() => pausedReviewHistory, 'held Review-origin history response');
@@ -8182,7 +6546,7 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
       node.innerText.includes('Approval that will become stale') && node.getClientRects().length)`);
     assert.equal(await evaluate(page, `${button('Approve this revision')}.disabled`), true);
     await click(page, button('Open Review'));
-    await until(() => evaluate(page, `!document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`), 'fresh approval view');
+    await reviewPlays(page, 'fresh approval view');
     await click(page, button('Back'));
     await click(page, field('I approve the exact revision I reviewed.'));
     fs.appendFileSync(path.join(root, ...preview.artifact.path.split('/')), '\n<!-- drift before approval -->\n');
@@ -8216,9 +6580,7 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
     assert.equal(await evaluate(page, `document.querySelectorAll('[data-review-workspace]')
       .length`), 1, 'the stale prior Review remains retained only until the explicit successor entry');
     await click(page, button('Open Review'));
-    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-      && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`),
-    'second real feedback Review', 60_000);
+    await pauseReview(page);
     await click(page, `document.querySelector('[aria-label="Box (B)"]')`);
     await openReviewDetails(page);
     await click(page, button('Add at center'));
@@ -8229,7 +6591,7 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
     await click(page, `document.querySelector('[aria-label="Close comments"]')`);
     const secondResponsePostsBefore = network.filter(({ url }) =>
       url.endsWith('/api/needs-you/respond')).length;
-    await click(page, button('Send annotations'));
+    await sendAnnotations(page);
     await evaluate(page, `(${button('Send annotations')})?.click()`);
     const secondToolResult = await secondFeedback.result;
     const secondDelivered = JSON.parse(secondToolResult.textResultForLlm);
@@ -8256,28 +6618,28 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
       secondSubmissionId,
     );
     const secondReport = fs.readFileSync(path.join(secondDirectory, 'report.md'), 'utf8');
-    const secondStoredPng = fs.readFileSync(path.join(secondDirectory, 'annotated.png'));
+    const secondStoredPng = fs.readFileSync(path.join(secondDirectory, 'snapshot-01.png'));
     const secondProvenance = JSON.parse(fs.readFileSync(
       path.join(secondDirectory, 'provenance.json'),
       'utf8',
     ));
     assert.deepEqual(fs.readdirSync(secondDirectory).sort(), [
-      'annotated.png',
       'provenance.json',
       'report.md',
+      'snapshot-01.png',
       'working.json',
     ]);
     assert.equal(secondDelivered.review.report.text, secondReport,
       'the second original waiter receives its exact sealed report');
     assert.equal(secondReport.includes(secondComment), true);
     assert.equal(hash(secondReport), secondProvenance.reportRevision);
-    assert.equal(hash(secondStoredPng), secondProvenance.imageRevision);
-    assert.equal(hash(secondPng), secondProvenance.imageRevision,
+    assert.equal(hash(secondStoredPng), secondProvenance.snapshots[0].imageRevision);
+    assert.equal(hash(secondPng), secondProvenance.snapshots[0].imageRevision,
       'the second original waiter image equals its immutable sealed PNG');
     const secondDecoded = decodePng(secondPng);
     assert.deepEqual(
       { width: secondDecoded.width, height: secondDecoded.height },
-      { width: secondProvenance.capture.width, height: secondProvenance.capture.height },
+      { width: secondProvenance.snapshots[0].capture.width, height: secondProvenance.snapshots[0].capture.height },
     );
     assert.equal(secondProvenance.preview.artifact.revision, latestPreview.artifact.revision);
     fs.cpSync(secondDirectory, path.join(output.directory, `sealed-${secondSubmissionId}`), {
@@ -8286,8 +6648,8 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
     await acknowledge(restarted, secondDelivered.receipt, 'applied', secondFeedbackRequest.source, {
       preview: { reviewedRevision: latestPreview.artifact.revision, current: latestPreview },
     });
-    await visible(page, 'Feedback applied. Read notice');
-    await openReviewNotice(page, 'Feedback applied');
+    await visible(page, 'Feedback applied');
+    await openReviewDetails(page);
     await visible(page, 'The owner confirmed application');
     await closeReviewDetails(page);
     await click(page, `document.querySelector('[data-review-return]')`);
@@ -8321,7 +6683,7 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
       node.innerText.includes('Approve the newly viewed exact revision') && node.getClientRects().length)`);
     assert.equal(await evaluate(page, `${field('I approve the exact revision I reviewed.')}.getAttribute('aria-checked') === 'true'`), false);
     await click(page, button('Open Review'));
-    await until(() => evaluate(page, `!document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`), 'successor Review entry');
+    await reviewPlays(page, 'successor Review entry');
     await click(page, button('Back'));
     assert.equal(await evaluate(page, `${field('I approve the exact revision I reviewed.')}.getAttribute('aria-checked') === 'true'`), false);
     await click(page, field('I approve the exact revision I reviewed.'));
@@ -8428,11 +6790,7 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
       caretBefore,
       savedCaret,
       restoredCaret,
-      disabledRestore,
-      mountedEmptySelection,
-      pendingClose,
       mobileToolbar,
-      captureRefusalNotice,
       reviewHistoryRefresh,
       teardownHistory,
       geometryFindings,
@@ -8510,13 +6868,12 @@ test('T012 Send recovery: retained geometry stays visible and non-consuming whil
     await visible(page, 'Connected');
     await click(page, `document.querySelector('[data-work-path="${feature.ideaPath}"]')`);
     await openFeatureReview(page);
-    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-      && !document.querySelector('[aria-label="Comment (C)"]').disabled`),
-    'initial retained-blocker Review engine', 60_000);
-    const initialFrame = await evaluate(page, `(() => {
+    // In Play the mock follows the panel, so the reported size is set before Pause locks it.
+    const initialFrame = await until(() => evaluate(page, `(() => {
       const frame = document.querySelector('.dude-review-frame');
-      return {width:frame.clientWidth,height:frame.clientHeight};
-    })()`);
+      return !document.querySelector('[data-review-tools] [aria-keyshortcuts="P"][aria-disabled="true"]') && frame?.clientWidth
+        ? {width:frame.clientWidth,height:frame.clientHeight} : null;
+    })()`), 'initial retained-blocker Review engine', 60_000);
     await viewport(
       page,
       999 + 989 - initialFrame.width,
@@ -8525,11 +6882,11 @@ test('T012 Send recovery: retained geometry stays visible and non-consuming whil
       2,
     );
     await until(() => evaluate(page, `(() => {
-      const frame = document.querySelector('.dude-review-frame');
-      return frame.clientWidth === 989 && frame.clientHeight === 728
-        && document.querySelector('.dude-review-overlay').getAttribute('viewBox') === '0 0 989 728'
-        && !document.querySelector('[aria-label="Comment (C)"]').disabled;
-    })()`), 'reported 989x728 reviewed frame at DPR2', 60_000);
+      const mock = document.querySelector('.dude-review-frame iframe');
+      return mock.clientWidth === 989 && mock.clientHeight === 728;
+    })()`), 'reported 989x728 mock at DPR2', 60_000);
+    await pauseReview(page);
+    assert.equal(await evaluate(page, `document.querySelector('.dude-review-overlay').getAttribute('viewBox')`), '0 0 989 728');
 
     const bindEngine = async () => {
       const binding = await evaluate(page, `(() => {
@@ -8564,9 +6921,9 @@ test('T012 Send recovery: retained geometry stays visible and non-consuming whil
     }, label, 60_000);
 
     // Create one valid native anchored comment only to obtain this fixture's
-    // current selector description. The retained fixture below replaces it;
-    // reported IDs and coordinates remain exact while anchor serialization is
-    // native to this isolated Chromium/source pair.
+    // current selector description. The retained fixture below replaces it:
+    // both pins lie on that heading, and the arrows and the box keep the
+    // reported places at the top edge.
     const nativeState = await evaluate(page, `(async () => {
       const engine = window.__t012SendEngine;
       const target = engine.getState().targets.find(item => item.selector === '#heading');
@@ -8616,9 +6973,9 @@ test('T012 Send recovery: retained geometry stays visible and non-consuming whil
         id: ids.comment,
         tool: 'comment',
         x1: 292.23828125,
-        y1: 152.78515625,
+        y1: 50.78515625,
         x2: 292.23828125,
-        y2: 152.78515625,
+        y2: 50.78515625,
         comment: 'Let’s try to send this note back',
         replacement: '',
         styleNote: '',
@@ -8673,25 +7030,17 @@ test('T012 Send recovery: retained geometry stays visible and non-consuming whil
     ];
     const retainedState = {
       ...envelope.state,
-      annotations: retainedAnnotations,
+      snapshots: [{ ...envelope.state.snapshots[0], annotations: retainedAnnotations }],
       notes: '',
       tool: 'box',
-      selectedId: ids.box,
-      caret: {
-        id: ids.box,
-        field: 'comment',
-        start: 0,
-        end: 0,
-        direction: 'none',
-      },
-      view: structuredClone(nativeState.view),
-      palette: structuredClone(nativeState.palette),
+      selectedId: null,
+      caret: null,
     };
     fs.writeFileSync(workingFile, `${JSON.stringify({
       ...envelope,
       state: retainedState,
     }, null, 2)}\n`);
-    const retainedWorkingHash = sha256(fs.readFileSync(workingFile));
+    const savedAnnotations = () => JSON.parse(fs.readFileSync(workingFile, 'utf8')).state.snapshots[0].annotations;
 
     await page.send('Page.navigate', { url: fixture.instance.url });
     await until(() => evaluate(page, `location.href !== 'about:blank' && document.readyState === 'complete'`),
@@ -8699,16 +7048,15 @@ test('T012 Send recovery: retained geometry stays visible and non-consuming whil
     await visible(page, 'Connected');
     await click(page, `document.querySelector('[data-work-path="${feature.ideaPath}"]')`);
     await openFeatureReview(page);
-    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-      && !document.querySelector('[aria-label="Comment (C)"]').disabled`),
-    'retained invalid fixture reopened', 60_000);
+    await visible(page, 'Saved draft reopened');
     await bindEngine();
+    // A saved screen opens from the strip once its steps give the same page again.
+    await click(page, `document.querySelector('[data-review-snapshots] [data-snapshot-id] button')`);
+    await until(async () => (await engineState()).mode === 'pause', 'retained invalid fixture reopened', 60_000);
     const reopened = await engineState();
     assert.deepEqual(reopened.annotations, retainedAnnotations,
       'saved untrusted geometry reopens byte-for-byte instead of being rebased or omitted');
     assert.deepEqual(reopened.hiddenIds, [ids.arrowFive, ids.arrowZero, ids.box]);
-    assert.equal(reopened.selectedId, ids.box);
-    assert.deepEqual(reopened.caret, retainedState.caret);
     const paintEnvelopes = reopened.annotations.map((annotation, index) => {
       const pad = annotation.tool === 'comment' ? 14
         : annotation.tool === 'arrow' ? 11 : 2;
@@ -8741,7 +7089,6 @@ test('T012 Send recovery: retained geometry stays visible and non-consuming whil
     const reviewFrame = () => evaluate(page, `(() => {
       const frame = document.querySelector('.dude-review-frame');
       return {
-        rect:frame.getBoundingClientRect().toJSON(),
         clientWidth:frame.clientWidth,
         clientHeight:frame.clientHeight,
         pinned:frame.classList.contains('dude-review-frame-pinned'),
@@ -8763,86 +7110,39 @@ test('T012 Send recovery: retained geometry stays visible and non-consuming whil
     let waiterSettlements = 0;
     publication.result.then(() => { waiterSettlements += 1; });
 
-    // Act: Send with all three current geometry blockers.
-    await click(page, button('Send annotations'));
-    const firstBlockerText = await until(async () => {
-      const text = await sendText();
-      return text.includes('Send blocked') ? text : null;
-    }, 'current numbered geometry blockers');
-    const firstRefusalState = await engineState();
-    const firstFeedback = await evaluate(page, `(() => {
-      const send = ${button('Send annotations')};
-      const feedback = document.querySelector('[data-review-feedback]');
-      const rect = feedback.getBoundingClientRect();
-      return {
-        visible:rect.width > 0 && rect.height > 0,
-        sameActionRow:send.parentElement === feedback.parentElement,
-        describedBy:(send.getAttribute('aria-describedby') || '').split(/\\s+/)
-          .includes(feedback.id),
-        detailsOpen:Boolean(document.querySelector(
-          '[data-slot="popover-content"][aria-label="Notes and more"]'
-        )?.getClientRects().length),
-      };
-    })()`);
-
-    // Assert: the failed form action explains itself beside Send and never
-    // starts sealing, capture, receipt creation, or waiter consumption.
-    assert.equal(
-      firstBlockerText,
-      'Send blocked Annotations 2, 3, 5 are not fully visible and cannot be captured. '
-        + 'Edit their coordinates or delete them in Comments. '
-        + 'Inspect annotations',
-    );
-    assert.deepEqual(firstFeedback, {
-      visible: true,
-      sameActionRow: true,
-      describedBy: true,
-      detailsOpen: false,
-    });
-    assert.equal(firstRefusalState.error.code, 'review_outside_viewport');
-    assert.deepEqual(firstRefusalState.annotations, retainedAnnotations);
-    assert.deepEqual(await reviewFrame(), frameBeforeRefusal,
-      'blocker summarization does not resize, stale, or rebase the pinned frame');
-    assert.equal(network.filter(entry => entry.path === '/api/needs-you/review/seal').length,
-      sealPostsBefore);
-    assert.equal(network.filter(entry => entry.path === '/api/needs-you/respond').length,
-      respondPostsBefore);
-    assert.equal(sha256(fs.readFileSync(workingFile)), retainedWorkingHash);
-    assert.deepEqual(fs.readdirSync(path.dirname(workingFile)), ['working.json']);
-    assert.equal(publication.record.receipt, null);
-    assert.equal(fixture.provider.read().requests.find(
-      item => item.requestHandle === publication.record.requestHandle,
-    ).phase, 'pending');
-    assert.equal(waiterSettlements, 0);
-    const refusalScreenshot = Buffer.from((await page.send('Page.captureScreenshot', {
-      format: 'png',
-      captureBeyondViewport: false,
-    })).data, 'base64');
-    fs.writeFileSync(path.join(output.directory, 'reported-send-blocked.png'), refusalScreenshot);
-
-    // Inspect keeps the already-selected failing box and its canonical caret.
-    await click(page, button('Inspect annotations'));
-    await until(() => evaluate(page, `document.activeElement === ${field('Comment (optional)')}`),
-      'Inspect focuses the selected blocking annotation editor');
-    let current = await engineState();
-    assert.equal(current.selectedId, ids.box);
-    assert.deepEqual(current.caret, retainedState.caret);
-    const collapsedCaret = await evaluate(page, `({
-      start:${field('Comment (optional)')}.selectionStart,
-      end:${field('Comment (optional)')}.selectionEnd,
-      direction:${field('Comment (optional)')}.selectionDirection
-    })`);
-    assert.deepEqual(
-      { start: collapsedCaret.start, end: collapsedCaret.end },
-      { start: 0, end: 0 },
-      'the retained blank comment restores the exact collapsed caret offsets',
-    );
-    assert.match(
-      collapsedCaret.direction,
-      /^(?:forward|backward|none)$/,
-      'a collapsed caret may expose browser-specific direction metadata',
-    );
-
+    // Act: Send stops at each mark that cannot be captured, names it, and
+    // offers it. Its place is then corrected, or the mark deleted, in Comments.
+    const refusals = [];
+    const refused = async (mark, id) => {
+      const attempts = refusals.length + 1;
+      await sendAnnotations(page);
+      const text = await until(async () => {
+        const value = await sendText();
+        return value.startsWith(`Nothing was sent: check Screen A, mark ${mark} `) ? value : null;
+      }, `Send names mark ${mark}`, 60_000);
+      assert.match(text, /Your draft is unchanged\. Technical details Show the mark$/);
+      refusals.push(text);
+      // Assert: the check ends before a seal, a receipt, or the waiter.
+      assert.equal(network.filter(entry => entry.path === '/api/needs-you/review/seal').length, sealPostsBefore + attempts);
+      assert.equal(network.filter(entry => entry.path === '/api/needs-you/respond').length, respondPostsBefore);
+      assert.deepEqual(fs.readdirSync(path.dirname(workingFile)), ['working.json']);
+      assert.equal(fixture.provider.read().requests.find(
+        item => item.requestHandle === publication.record.requestHandle,
+      ).phase, 'pending');
+      assert.equal(waiterSettlements, 0);
+      assert.deepEqual(await reviewFrame(), frameBeforeRefusal,
+        'a refused Send does not resize, stale, or rebase the pinned frame');
+      await click(page, button('Show the mark'));
+      await until(() => evaluate(page, `document.activeElement === document.querySelector('.dude-review-overlay')`), 'the drawing area has the focus');
+      assert.equal((await engineState()).selectedId, id, 'the named mark is selected');
+      await click(page, `[...document.querySelectorAll('button')]
+        .find(node => /^Comments \\(\\d+\\)$/.test(node.innerText.trim()) && node.getClientRects().length)`);
+      await until(() => evaluate(page, `document.activeElement === ${field('Comment (optional)')}`), 'Comments goes on in the named mark');
+    };
+    const noLongerRefused = async (label) => {
+      await until(async () => (await sendText()) === '', `${label} clears the line`);
+      await click(page, `document.querySelector('[aria-label="Close comments"]')`);
+    };
     const editNumber = async (label, value, id, property) => {
       await fill(page, field(label), String(value));
       await press(page, 'Tab');
@@ -8851,37 +7151,29 @@ test('T012 Send recovery: retained geometry stays visible and non-consuming whil
         return state.annotations.find(annotation => annotation.id === id)?.[property] === value;
       }, `${label} correction committed`);
     };
-    await editNumber('Y1', 16, ids.box, 'y1');
-    assert.equal(await until(async () => {
-      const text = await sendText();
-      return text.includes('Annotations 2, 3 are not fully visible') ? text : null;
-    }, 'box correction updates current blocker indices'),
-    'Send blocked Annotations 2, 3 are not fully visible and cannot be captured. '
-      + 'Edit their coordinates or delete them in Comments. '
-      + 'Inspect annotations');
-
-    await click(page, `document.querySelector('[data-annotation-id="${ids.arrowFive}"]')`);
-    await until(async () => (await engineState()).selectedId === ids.arrowFive,
-      'reported arrow 2 selected');
+    assert.deepEqual(savedAnnotations(), retainedAnnotations);
+    await refused(2, ids.arrowFive);
+    assert.deepEqual(savedAnnotations(), retainedAnnotations, 'the refusal corrects or deletes nothing by itself');
+    const refusalScreenshot = Buffer.from((await page.send('Page.captureScreenshot', {
+      format: 'png',
+      captureBeyondViewport: false,
+    })).data, 'base64');
+    fs.writeFileSync(path.join(output.directory, 'reported-send-blocked.png'), refusalScreenshot);
     await editNumber('Y2', 24, ids.arrowFive, 'y2');
-    assert.equal(await until(async () => {
-      const text = await sendText();
-      return text.includes('Annotation 3 is not fully visible') ? text : null;
-    }, 'arrow correction updates current blocker indices'),
-    'Send blocked Annotation 3 is not fully visible and cannot be captured. '
-      + 'Edit their coordinates or delete them in Comments. '
-      + 'Inspect annotations');
+    await noLongerRefused('the corrected arrow');
 
-    await click(page, `document.querySelector('[data-annotation-id="${ids.arrowZero}"]')`);
-    await until(async () => (await engineState()).selectedId === ids.arrowZero,
-      'reported arrow 3 selected');
-    await click(page, button('Delete annotation'));
+    await refused(3, ids.arrowZero);
+    await click(page, button('Delete mark'));
     await until(async () => (await engineState()).annotations.length === 4,
       'reported arrow 3 explicitly deleted');
-    await until(async () => (await sendText()) === '' ? true : null,
-      'geometry blockers clear while the blank comment remains valid');
-    assert.equal(await sendText(), '');
-    current = await engineState();
+    await until(() => evaluate(page, `document.activeElement?.closest('.dude-review-drawer [data-snapshot-id]') !== null
+      && document.activeElement.innerText.includes('Screen A')`), 'deleting a mark keeps the keyboard focus on its screen');
+    await noLongerRefused('the deleted arrow');
+
+    await refused(4, ids.box);
+    await editNumber('Y1', 16, ids.box, 'y1');
+    await noLongerRefused('the corrected box');
+    const current = await engineState();
     assert.deepEqual(current.hiddenIds, []);
     assert.deepEqual(
       current.annotations.map(annotation => ({ id: annotation.id, tool: annotation.tool })),
@@ -8898,13 +7190,7 @@ test('T012 Send recovery: retained geometry stays visible and non-consuming whil
       retainedAnnotations.find(annotation => annotation.id === ids.blankComment),
       'the valid numbered pin stays blank instead of receiving manufactured feedback text',
     );
-    assert.equal(await until(async () => {
-      const role = await evaluate(page, `document.activeElement?.getAttribute('role')`);
-      return role === 'listitem' ? role : null;
-    }, 'deleted blocker focus moves on the next animation frame'), 'listitem',
-    'deleting a blocker keeps keyboard focus on the existing annotation list');
     assert.deepEqual(await reviewFrame(), frameBeforeRefusal);
-    await click(page, button('Done'));
     const correctedState = await waitSaved('geometry corrections autosaved');
     assert.deepEqual(correctedState.hiddenIds, []);
     assert.deepEqual(
@@ -8939,15 +7225,14 @@ test('T012 Send recovery: retained geometry stays visible and non-consuming whil
     const frameBeforeSuccess = await reviewFrame();
     const successSealPosts = network.filter(entry => entry.path === '/api/needs-you/review/seal').length;
     const successRespondPosts = network.filter(entry => entry.path === '/api/needs-you/respond').length;
-    await click(page, button('Send annotations'));
+    await sendAnnotations(page);
     await until(() => sealPaused, 'held production seal request');
     const captureProgress = await sendText();
     assert.equal(
       captureProgress,
-      'Preparing annotations Checking the view and capturing the annotated image…',
+      'Preparing screens Recreating and checking each marked screen. Nothing is delivered until every screen passes.',
     );
-    assert.equal(captureProgress.includes('delivered'), false);
-    assert.equal(await evaluate(page, `${button('Send annotations')}.disabled`), true);
+    assert.equal(await evaluate(page, `${button('Send annotations')}.getAttribute('aria-disabled')`), 'true');
     assert.equal(fs.readFileSync(workingFile).equals(correctedWorking), true,
       'the valid Send starts from the exact autosaved geometry and blank pin');
     assert.equal(fixture.provider.read().requests.find(
@@ -8962,7 +7247,7 @@ test('T012 Send recovery: retained geometry stays visible and non-consuming whil
     const deliveryProgress = await sendText();
     assert.equal(
       deliveryProgress,
-      'Sending annotations Delivering the report and image to the waiting owner…',
+      'Sending annotations Delivering the report and its images to the waiting owner.',
     );
     assert.equal(deliveryProgress.includes('delivered'), false);
     assert.equal(waiterSettlements, 0);
@@ -8973,7 +7258,7 @@ test('T012 Send recovery: retained geometry stays visible and non-consuming whil
     fetchEnabled = false;
     const successText = await until(async () => {
       const text = await sendText();
-      return text.includes('The report and image were delivered.') ? text : null;
+      return text.includes('The original owner received this sealed submission.') ? text : null;
     }, 'receipt-backed Send success');
     assert.match(successText, /Feedback sent; awaiting acknowledgment/);
     const toolResult = await publication.result;
@@ -8998,25 +7283,25 @@ test('T012 Send recovery: retained geometry stays visible and non-consuming whil
       height: 1456,
     }, 'the original waiter receives the full 989x728 DPR2 source capture');
     const finalDirectory = path.dirname(workingFile);
-    assert.equal(png.equals(fs.readFileSync(path.join(finalDirectory, 'annotated.png'))), true);
+    assert.equal(png.equals(fs.readFileSync(path.join(finalDirectory, 'snapshot-01.png'))), true);
     const report = fs.readFileSync(path.join(finalDirectory, 'report.md'), 'utf8');
-    assert.equal((report.match(/^## \d+\. /gm) || []).length, 4,
+    assert.equal((report.match(/^### S1-\d+\. /gm) || []).length, 4,
       'the report retains every corrected visible mark instead of omitting hidden entries');
-    assert.match(report, /## 2\. arrow/);
+    assert.match(report, /### S1-2\. arrow/);
     assert.match(report, /arrowhead at the second endpoint/);
-    assert.match(report, /## 3\. comment/);
-    const blankCommentSection = report.match(/## 3\. comment[\s\S]*?(?=\n## 4\. box)/)?.[0];
+    assert.match(report, /### S1-3\. comment/);
+    const blankCommentSection = report.match(/### S1-3\. comment[\s\S]*?(?=\n### S1-4\. box)/)?.[0];
     assert.ok(blankCommentSection, 'the blank numbered pin has its own delivered report section');
     assert.doesNotMatch(
       blankCommentSection,
       /^(?:Comment|Suggested replacement text|Suggested style change):/m,
       'optional marker text stays blank in the delivered report',
     );
-    assert.match(report, /## 4\. box/);
+    assert.match(report, /### S1-4\. box/);
     assert.equal(delivered.review.report.text, report,
       'the original waiter receives the exact report containing the blank numbered pin');
     const finalWorking = JSON.parse(fs.readFileSync(workingFile, 'utf8'));
-    assert.deepEqual(finalWorking.state.annotations.map(annotation => annotation.id), [
+    assert.deepEqual(finalWorking.state.snapshots[0].annotations.map(annotation => annotation.id), [
       ids.comment,
       ids.arrowFive,
       ids.blankComment,
@@ -9043,32 +7328,25 @@ test('T012 Send recovery: retained geometry stays visible and non-consuming whil
       },
       fixture: {
         ids,
-        viewport: retainedState.view.viewport,
+        viewport: retainedState.snapshots[0].view.viewport,
         anchorSerialization: 'native equivalent descriptions from the isolated synthetic fixture',
         initialHiddenIndices: [2, 3, 5],
         initialBlankCommentIndex: 4,
         finalBlankCommentIndex: 3,
         finalBlankCommentText: '',
-        finalIds: finalWorking.state.annotations.map(annotation => annotation.id),
+        finalIds: finalWorking.state.snapshots[0].annotations.map(annotation => annotation.id),
       },
       refusal: {
-        text: firstBlockerText,
-        sealPosts: 0,
+        texts: refusals,
         respondPosts: 0,
         waiterSettlements: 0,
-        retainedWorkingHash,
         screenshot: {
           file: 'reported-send-blocked.png',
           bytes: refusalScreenshot.length,
           sha256: sha256(refusalScreenshot),
         },
       },
-      recovery: {
-        afterBox: 'Annotations 2, 3',
-        afterArrow: 'Annotation 3',
-        afterDelete: 'No blockers; blank comment 3 retained',
-        finalAnnotationCount: finalWorking.state.annotations.length,
-      },
+      finalAnnotationCount: finalWorking.state.snapshots[0].annotations.length,
       delivery: {
         captureProgress,
         deliveryProgress,
@@ -9130,16 +7408,14 @@ test('T012 Send acknowledgment precedence: declined and unavailable receipts rep
       {
         outcome: 'declined',
         title: 'Feedback sent; declined',
-        detail: 'The owner declined this response. Your markup and sealed evidence are retained. '
-          + 'A fresh request is needed before responding again.',
+        detail: 'A fresh request is needed before responding again.',
         freshness: 'current',
         current: true,
       },
       {
         outcome: 'unavailable',
         title: 'Feedback sent; current authority unavailable',
-        detail: 'The owner reported this response as unavailable. Your markup and sealed evidence are retained. '
-          + 'Return to the owner context to check the request; nothing will be resent automatically.',
+        detail: 'Nothing will be resent automatically.',
         freshness: 'unavailable',
         current: false,
       },
@@ -9169,9 +7445,7 @@ test('T012 Send acknowledgment precedence: declined and unavailable receipts rep
       await navigate(page, activeFixture, 1200, 'light');
       await click(page, `document.querySelector('[data-work-path="${feature.ideaPath}"]')`);
       await openFeatureReview(page);
-      await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-        && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`),
-      `${expectation.outcome} Review engine`, 60_000);
+      await pauseReview(page);
       await click(page, `document.querySelector('[aria-label="Box (B)"]')`);
       await openReviewDetails(page);
       await click(page, button('Add at center'));
@@ -9185,16 +7459,14 @@ test('T012 Send acknowledgment precedence: declined and unavailable receipts rep
 
       // Act: complete the actual report+PNG delivery before acknowledging its
       // receipt through the provider's owner-only acknowledgment operation.
-      await click(page, button('Send annotations'));
+      await sendAnnotations(page);
+      const received = 'The original owner received this sealed submission. '
+        + 'The evidence is read-only; sending feedback did not approve the design.';
       const waitingText = await until(async () => {
         const text = await feedbackText();
-        return text.includes('The report and image were delivered.') ? text : null;
+        return text.includes(received) ? text : null;
       }, `${expectation.outcome} receipt-backed delivery`);
-      assert.equal(
-        waitingText,
-        'Feedback sent; awaiting acknowledgment The report and image were delivered. '
-          + 'Sending feedback did not approve the design.',
-      );
+      assert.equal(waitingText, `Feedback sent; awaiting acknowledgment ${received} View sealed feedback`);
       const toolResult = await activePublication.result;
       const delivered = JSON.parse(toolResult.textResultForLlm);
       assert.equal(waiterSettlements, 1);
@@ -9214,9 +7486,9 @@ test('T012 Send acknowledgment precedence: declined and unavailable receipts rep
         delivered.response.submissionId,
       );
       const report = fs.readFileSync(path.join(reviewDirectory, 'report.md'), 'utf8');
-      assert.equal(png.equals(fs.readFileSync(path.join(reviewDirectory, 'annotated.png'))), true,
+      assert.equal(png.equals(fs.readFileSync(path.join(reviewDirectory, 'snapshot-01.png'))), true,
         'the original waiter receives the one PNG stored with its sealed submission');
-      assert.equal((report.match(/^## \d+\. /gm) || []).length, 1,
+      assert.equal((report.match(/^### S\d+-\d+\. /gm) || []).length, 1,
         'the original waiter report contains the one native annotation');
       assert.equal(
         network.filter(entry => entry.path === '/api/needs-you/review/seal').length,
@@ -9237,13 +7509,9 @@ test('T012 Send acknowledgment precedence: declined and unavailable receipts rep
 
       // Assert: current receipt authority outranks the historical local
       // "sent" phase while the delivery and non-approval facts remain visible.
-      const expectedText = `${expectation.title} The report and image were delivered. `
-        + `Sending feedback did not approve the design. ${expectation.detail}`;
-      assert.equal(acknowledgedText, expectedText);
+      assert.equal(acknowledgedText, `${expectation.title} ${received} ${expectation.detail} View sealed feedback`);
       assert.equal(acknowledgedText.includes('Feedback sent; awaiting acknowledgment'), false,
         'a terminal current receipt outcome cannot retain the old waiting title');
-      assert.match(acknowledgedText, /The report and image were delivered\./);
-      assert.match(acknowledgedText, /Sending feedback did not approve the design\./);
       const currentRecord = activeFixture.provider.read().requests.find(
         item => item.requestHandle === activePublication.record.requestHandle,
       );
@@ -9313,4237 +7581,241 @@ test('T012 Send acknowledgment precedence: declined and unavailable receipts rep
 });
 
 test('T012 review regression: short-panel floating tools stay inside their palette and remain reachable after workspace navigation', {
-  timeout: 180_000,
+  timeout: 120_000,
   concurrency: false,
 }, async (context) => {
-  if (!browserReady(context)) return;
-  const parent = path.resolve(process.env.DUDE_CANVAS_ARTIFACTS_DIR ?? os.tmpdir());
-  fs.mkdirSync(parent, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(parent, 'dude-canvas-t012-floating-toolbar-'));
-  const output = /** @type {ReturnType<typeof evidence>} */ ({
-    directory,
-    results: [],
-    sources: {},
-  });
-  context.diagnostic(`T012 floating-toolbar evidence directory: ${directory}`);
-  const wheelExperiment = {
-    version:1,
-    treatment:{
-      browser:'existing installed discovery',
-      source:'identical createPreview bytes in three fresh fixtures',
-      viewport:{...SHORT_PANEL_FIXTURE.viewport},
-      delta:{x:0,y:360},
-      variants:[
-        'legacy standalone outside-point wheel (observation only)',
-        'coordinate-anchored synthesized native mouse scroll outside the overlay',
-        'coordinate-anchored synthesized native mouse scroll on the overlay',
-      ],
-    },
-    variants:{
-      standalone:{},
-      overlayNegative:{},
-      positioned:{},
-    },
-    discriminator:{
-      status:'not-reached',
-      reason:null,
-    },
-  };
-  context.after(() => writeEvidenceJson(
-    output,
-    'short-panel-wheel-discriminator',
-    wheelExperiment,
-  ));
-  const board = installEmptyBoard();
-  let browserState;
-  let fixture;
-  let publication;
-  let wheelObserver;
-  const runtimeErrors = [];
-  try {
-    await runShortPanelWheelControl(
-      'standalone',
-      wheelExperiment.variants.standalone,
-    );
-    writeEvidenceJson(output, 'short-panel-wheel-discriminator', wheelExperiment);
-    assert.equal(
-      wheelExperiment.variants.standalone.qualification?.passed,
-      true,
-      'standalone source observation must qualify before its diagnostic wheel',
-    );
-    await runShortPanelWheelControl(
-      'overlay-negative',
-      wheelExperiment.variants.overlayNegative,
-    );
-    writeEvidenceJson(output, 'short-panel-wheel-discriminator', wheelExperiment);
-    assert.equal(
-      wheelExperiment.variants.overlayNegative.qualification?.passed,
-      true,
-      'overlay-negative source observation must qualify before its diagnostic wheel',
-    );
+  await withReview(context, 't012-floating-tools', { width: 1000, height: 900 }, async ({ page, bytes, notice }) => {
+    const layout = () => evaluate(page, `(() => {
+      const box = node => { const { left, top, right, bottom } = node.getBoundingClientRect(); return { left, top, right, bottom }; };
+      const inside = (a, b) => a.left >= b.left - 1 && a.top >= b.top - 1 && a.right <= b.right + 1 && a.bottom <= b.bottom + 1;
+      const tools = document.querySelector('[data-review-tools]'), palette = box(tools), band = box(document.querySelector('.dude-canvas-band'));
+      const frame = document.querySelector('.dude-review-frame'), at = box(frame), mark = document.querySelector('.dude-review-overlay g[data-annotation] rect');
+      const buttons = [...tools.querySelectorAll('button')], places = buttons.map(box);
+      return {
+        palette, frame: at, size: [frame.clientWidth, frame.clientHeight], offset: tools.dataset.reviewToolsOffset,
+        mark: mark && [box(mark).left - at.left, box(mark).top - at.top],
+        controls: buttons.length, columns: new Set(places.slice(2, 9).map(place => place.left)).size, inBand: inside(palette, band),
+        unreachable: buttons.filter((node, index) => {
+          const place = places[index], hit = document.elementFromPoint((place.left + place.right) / 2, (place.top + place.bottom) / 2);
+          return !inside(place, palette) || place.right - place.left < 24 || place.bottom - place.top < 24 || !node.contains(hit);
+        }).map(node => node.getAttribute('aria-label')),
+        wider: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    })()`);
+    const reachable = async (label, columns) => {
+      const now = await layout();
+      assert.deepEqual([now.controls, now.columns, now.inBand, now.unreachable, now.wider], [12, columns, true, [], false], label);
+      return now;
+    };
+    const grip = `document.querySelector('[data-review-tools-grip]')`, menu = `document.querySelector('[data-review-tools-menu]')`;
+    const pick = async name => {
+      await click(page, grip);
+      await click(page, `[...document.querySelectorAll('[data-review-tools-menu] [role="menuitem"]')].find(node => node.innerText.trim() === ${JSON.stringify(name)})`);
+      await until(() => evaluate(page, `!${menu}`), 'closed tool positions');
+    };
+    const centerOf = expression => evaluate(page, `(() => { const box = ${expression}.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]; })()`);
 
-    // Arrange: create a synthetic owned preview in a disposable real provider
-    // root. Protected approved-design artifacts are integrity inputs, not test
-    // fixtures. The completed feature exercises the Closed finder before
-    // entering its one eligible Review from Context.
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-t012-floating-toolbar-'));
-    const feature = createIdea(
-      root,
-      900,
-      'floating-toolbar-regression',
-      'defined',
-      '# Tasks\n\n- [x] T001@aaaaaaaa Closed fixture remains review-eligible.\n',
-    );
-    const preview = createPreview(root, /** @type {any} */ (feature));
-    fixture = await createFixture(root);
-    const scope = {
-      kind: 'feature',
-      ideaPath: feature.ideaPath,
-      specPath: feature.specPath,
-    };
-    const request = requestFor(fixture, 'preview', preview, scope);
-    request.prompt = 'Review the synthetic floating-toolbar workspace mock.';
-    publication = await publish(fixture, request);
-    browserState = await startBrowser(2);
-    const { page } = browserState;
-    page.on('Runtime.exceptionThrown', (event) => runtimeErrors.push(event));
-    await viewport(page, 1000, 'light', 900, 2);
-    await page.send('Page.navigate', {url:fixture.instance.url});
-    await visible(page, 'Connected');
-    await choose(page, 'Show', 'Closed');
-    await until(() => evaluate(page, `document.querySelectorAll('[data-work-path]').length === 1`), '1 closed work item');
-    await click(page, `document.querySelector('[data-work-path="${feature.ideaPath}"]')`);
-    await until(() => evaluate(page, `Boolean(document.querySelector('[aria-label="Work item views"]'))`), 'feature workspace loaded');
-    const admissionStartedAt = Date.now();
-    wheelExperiment.variants.positioned = {
-      variant:'positioned',
-      sourceRevision:preview.artifact.revision,
-      browser:browserState.version.Browser ?? browserState.version,
-      browserPid:browserState.browser.pid,
-      profile:browserState.profile,
-      stage:'subscribed-before-review',
-    };
-    wheelObserver = await createReviewSourceObserver(page);
+    // Every control is in reach in Play and in Pause, in one column and, in a short panel, in two.
+    await reachable('a tall panel in Play', 1);
+    await viewport(page, 1000, 'light', 500);
+    await reachable('a short panel in Play', 2);
+    await pauseReview(page);
+    await drawBox(page, [60, 60], [200, 140]);
+    await markupSaved(page);
+    const home = await reachable('a short panel in Pause', 2), before = bytes();
+    const storage = await evaluate(page, 'JSON.stringify([{ ...localStorage }, { ...sessionStorage }])');
+
+    // A narrower panel keeps the locked screen and its mark, and pans it below the tools.
+    await viewport(page, 640, 'light', 500);
+    const narrow = await reachable('a narrow panel', 2);
+    assert.deepEqual([narrow.size, narrow.mark, narrow.offset], [home.size, home.mark, '0,0']);
+    await evaluate(page, `document.querySelector('.dude-review-engine').focus({ preventScroll: true })`);
+    for (let count = 0; count < 3; count += 1) await press(page, 'ArrowRight');
+    const panned = await until(async () => { const now = await layout(); return now.frame.left < narrow.frame.left - 20 && now; }, 'a panned screen');
+    assert.deepEqual([panned.mark, panned.palette], [narrow.mark, narrow.palette]);
+    await viewport(page, 1000, 'light', 500);
+
+    // The grip's menu is the way to move the tools without a drag. Its keys and a press outside stay out of the markup.
+    await click(page, grip);
+    assert.deepEqual(await until(() => evaluate(page, `${menu} && [...${menu}.querySelectorAll('[role="menuitem"]')].map(node => node.innerText.trim())`), 'tool positions'),
+      ['Top left', 'Top right', 'Bottom left', 'Bottom right', 'Reset to default spot']);
+    await until(() => evaluate(page, `${menu}.contains(document.activeElement)`), 'the focus in the tool positions');
+    await press(page, 'Delete');
+    await onScreen(page, [400, 100]);
+    await until(() => evaluate(page, `!${menu}`), 'a press outside closes the menu');
+    assert.equal(await evaluate(page, `document.querySelectorAll('.dude-review-overlay g[data-annotation]').length`), 1);
+    await pick('Bottom right');
+    const parked = await reachable('tools at the bottom right', 2);
+    assert.notEqual(parked.offset, '0,0');
+    assert.deepEqual(parked.frame, home.frame, 'the tools never move the screen');
+
+    // Source, a narrower panel, and leaving Review all keep that spot.
+    await click(page, button('Source'));
+    await press(page, 'Escape');
+    await until(() => evaluate(page, `document.activeElement === (${button('Source')})`), 'Source closed');
+    await viewport(page, 700, 'light', 500);
+    await reachable('parked tools in a narrow panel', 2);
+    await viewport(page, 1000, 'light', 500);
+    await click(page, button('Back'));
     await openFeatureReview(page);
-    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-      && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`),
-    'focused floating-toolbar Review engine', 60_000);
-    wheelExperiment.variants.positioned.binding = await wheelObserver.bind();
-    const shortPanelFixture = SHORT_PANEL_FIXTURE;
-    let shortViewport;
-    try {
-      const geometry = await prepareFractionalReviewPanel(
-        page,
-        wheelExperiment.variants.positioned,
-      );
-      wheelExperiment.variants.positioned.shortPanel = geometry;
-      shortViewport = {
-        width:geometry.frame.clientWidth,
-        height:geometry.frame.clientHeight,
-        viewBox:geometry.viewBox,
-        rawFrame:geometry.frame.rect,
-      };
-    } catch (error) {
-      const admissionFailure = await evaluate(page, `(() => {
-        const frame = document.querySelector('.dude-review-frame');
-        const workspace = document.querySelector('[data-review-workspace]');
-        const notices = [...(workspace?.querySelectorAll(
-          '[aria-label^="Read review notice:"]'
-        ) || [])].map(node => ({
-          label:node.getAttribute('aria-label'),
-          text:node.textContent.replace(/\\s+/g, ' ').trim(),
-          visible:Boolean(node.getClientRects().length),
-        }));
-        // The canonical iframe intentionally has an opaque sandbox origin and
-        // does not own the Review engine. Never turn a caught cross-origin
-        // access failure into a claimed engine observation. The parent notice
-        // is the only error detail this probe can honestly inspect.
-        const parentNotice = notices.find(notice => notice.visible
-          && notice.label === 'Read review notice: Review needs attention') || null;
-        return {
-          elapsedMs:${Date.now() - admissionStartedAt},
-          frame:frame ? {
-            clientWidth:frame.clientWidth,
-            clientHeight:frame.clientHeight,
-            rect:frame.getBoundingClientRect().toJSON(),
-          } : null,
-          overlayViewBox:document.querySelector('.dude-review-overlay')?.getAttribute('viewBox') || null,
-          boxDisabled:document.querySelector('[aria-label="Box (B)"]')?.matches(':disabled,[aria-disabled="true"]') ?? null,
-          reviewInspection:parentNotice ? {
-            available:true,
-            source:'parent-visible-review-notice',
-            notice:parentNotice,
-          } : {
-            available:false,
-            source:'parent-review-workspace',
-            reason:'No parent-visible Review error notice was mounted; opaque iframe engine inspection is intentionally unavailable.',
-          },
-          notices,
-          resourceTimings:performance.getEntriesByType('resource')
-            .filter(entry => entry.name.includes('/api/needs-you/review/'))
-            .map(entry => ({
-              name:entry.name,
-              startTime:entry.startTime,
-              responseStart:entry.responseStart,
-              responseEnd:entry.responseEnd,
-              duration:entry.duration,
-            })),
-        };
-      })()`);
-      if (admissionFailure.reviewInspection.available) {
-        try {
-          await openReviewNotice(page, 'Review needs attention');
-          admissionFailure.reviewInspection.disclosure = await evaluate(page, `(() => {
-            const candidates = [...document.querySelectorAll('[role="group"]')]
-              .filter(node => node.getClientRects().length)
-              .map(node => {
-                const labels = (node.getAttribute('aria-labelledby') || '').trim().split(/\\s+/)
-                  .filter(Boolean)
-                  .map(id => document.getElementById(id)?.textContent.replace(/\\s+/g, ' ').trim() || null);
-                return {
-                  labels,
-                  text:node.textContent.replace(/\\s+/g, ' ').trim(),
-                };
-              })
-              .filter(candidate => candidate.labels.length === 1
-                && candidate.labels[0] === 'Review needs attention')
-              .sort((left, right) => left.text.length - right.text.length);
-            return candidates[0] || null;
-          })()`);
-        } catch (noticeError) {
-          admissionFailure.reviewInspection.disclosureUnavailable = noticeError.message;
-        }
-      }
-      writeEvidenceJson(output, 'short-panel-admission-failure', admissionFailure);
-      context.diagnostic(`T012 admission failure detail: ${JSON.stringify(admissionFailure)}`);
-      throw error;
+    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay g[data-annotation]')?.getClientRects().length)`), 'the locked screen again');
+    const returned = await reachable('after Back and Open Review', 2);
+    assert.deepEqual([returned.offset, returned.frame, returned.mark], [parked.offset, home.frame, home.mark]);
+
+    // Keys move the tools in steps, a drag moves them freely, and each direction starts at its own home.
+    await evaluate(page, `${grip}.focus()`);
+    const offsets = [];
+    for (const [key, modifiers] of [['Home', 0], ['ArrowRight', 0], ['ArrowRight', 8], ['Home', 0]]) {
+      await press(page, key, key, modifiers);
+      offsets.push((await layout()).offset);
     }
-    await evaluate(page, `window.floatingFrame = document.querySelector('.dude-review-frame iframe');
-      window.floatingLoads = 0;
-      window.floatingFrame.addEventListener('load', () => window.floatingLoads++)`);
-    wheelExperiment.variants.positioned.qualification =
-      await qualifyReviewSourceObserver(wheelObserver);
-    wheelExperiment.variants.positioned.stage =
-      wheelExperiment.variants.positioned.qualification.passed
-        ? 'qualified'
-        : 'qualification-failed';
-    writeEvidenceJson(output, 'short-panel-wheel-discriminator', wheelExperiment);
-    assert.equal(
-      wheelExperiment.variants.positioned.qualification.passed,
-      true,
-      'positioned source observation must qualify before its diagnostic wheel',
-    );
+    assert.deepEqual(offsets, ['0,0', '16,0', '64,0', '0,0']);
+    assert.equal(await evaluate(page, `[...document.querySelectorAll('[role="status"]')].some(node => node.textContent.trim() === 'Tools at the default spot.')`), true);
+    const from = await centerOf(grip);
+    await mouse(page, from, [from[0] + 120, from[1] + 10]);
+    await until(async () => (await layout()).offset !== '0,0', 'dragged tools');
+    assert.equal(await evaluate(page, `Boolean(${menu})`), false, 'a drag opens no menu');
+    await click(page, reviewTool('Switch tools to horizontal'));
+    assert.equal((await reachable('horizontal tools', 7)).offset, '0,0');
+    await click(page, reviewTool('Switch tools to vertical'));
+    assert.deepEqual([(await layout()).palette, bytes(), await evaluate(page, 'JSON.stringify([{ ...localStorage }, { ...sessionStorage }])')], [home.palette, before, storage],
+      'moving the tools saves nothing');
 
-    // Act: use each tool's own native scroller, not a scrollIntoView helper.
-    // Disabled history commands are measured too, then activated when their
-    // actual history state permits. The orientation switch is outside it.
-    const snapshots = [];
-    const targets = [];
-    const keyboardReachability = {};
-    const workflowState = {};
-    const movementState = {
-      pointer: null,
-      menu: null,
-      drag: null,
-      keyboard: null,
-      edges: [],
-      orientationReset: null,
-      persistence: null,
-      panelRoundTrip: null,
-      frameResizeObservations: [],
-    };
-    const pinningState = {
-      pointerComment: null,
-      keyboardComment: null,
-      commentConfirmation: {},
-      annotatedResize: null,
-      emptyReturn: null,
-      genuineFrameChange: null,
-      sourceDisclosure: {unpinned: null, pinned: null},
-      wheelDelivery: wheelExperiment,
-    };
-    context.after(() => writeEvidenceJson(output, 'short-panel-observations', {
-      snapshots,
-      targets,
-      keyboardReachability,
-      workflowState,
-      movementState,
-      pinningState,
-      runtimeErrors,
-    }));
-    const tools = ['Select (V)', 'Comment (C)', 'Box (B)', 'Circle (O)',
-      'Arrow (A)', 'Line (L)', 'Highlight (H)', 'Undo annotation', 'Redo annotation'];
-    const tool = label => `document.querySelector('[data-review-tools] [aria-label="${label}"]')`;
-    const grip = `document.querySelector('[data-review-tools-grip]')`;
-    const menu = `document.querySelector('[data-review-tools-menu]')`;
-    const menuItem = label => `[...document.querySelectorAll(
-      '[data-review-tools-menu] [role="menuitem"]'
-    )].find(node => node.textContent.trim() === ${JSON.stringify(label)})`;
-    const toggle = `document.querySelector('[data-review-tools] [aria-label^="Switch tools to"]')`;
-    // `offsetLeft`/`offsetTop` round a half-pixel layout box to whole pixels;
-    // Linux Chrome's font metrics give this stage a 119.5px height, so a
-    // bottom-anchored palette sits at 69.5px. Compare the painted box with the
-    // resolved used insets instead: transforms cannot change them, and on
-    // whole-pixel layouts they equal the offsets the clamp bounds use.
-    const settlePalette = async () => {
-      await settleFocusPaint(page);
-      await until(() => evaluate(page, `(() => {
-        const palette = document.querySelector('[data-review-tools]');
-        const stage = palette.parentElement;
-        const stageBox = stage.getBoundingClientRect(), box = palette.getBoundingClientRect();
-        const style = getComputedStyle(palette);
-        const [x, y] = palette.getAttribute('data-review-tools-offset').split(',').map(Number);
-        return Math.abs(box.left - (stageBox.left + stage.clientLeft + parseFloat(style.left) + x)) < 0.01
-          && Math.abs(box.top - (stageBox.top + stage.clientTop + parseFloat(style.top) + y)) < 0.01;
-      })()`), 'painted palette agrees with its exposed layout offset');
-    };
-    const waitForPaletteUncovered = () => until(() => evaluate(page, `(() => {
-      const toolbar = document.querySelector('[data-review-tools] [role="toolbar"]');
-      const palette = document.querySelector('[data-review-tools]');
-      if (!toolbar || !palette) return false;
-      const box = toolbar.getBoundingClientRect();
-      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-      return Boolean(hit && (hit === palette || palette.contains(hit)))
-        && document.getAnimations()
-          .filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime))
-          .every(animation => animation.playState === 'finished' || animation.playState === 'idle');
-    })()`), 'comment drawer no longer covers the floating palette');
-    const currentWorkingFile = () => {
-      const reviews = path.join(
-        root,
-        ...path.posix.dirname(feature.specPath).split('/'),
-        'reviews',
-      );
-      if (!fs.existsSync(reviews)) return null;
-      const entry = fs.readdirSync(reviews)
-        .find(name => fs.existsSync(path.join(reviews, name, 'working.json')));
-      return entry ? path.join(reviews, entry, 'working.json') : null;
-    };
-    const currentWorkingState = () => {
-      const file = currentWorkingFile();
-      return file ? JSON.parse(fs.readFileSync(file, 'utf8')).state : null;
-    };
-    const commentDrawerSnapshot = () => evaluate(page, `(() => {
-      const close = document.querySelector('[aria-label="Close comments"]');
-      const drawer = close?.closest('[data-slot="sheet-content"]')
-        || close?.closest('[role="dialog"]')
-        || [...document.querySelectorAll('[data-slot="sheet-content"],[role="dialog"]')]
-          .find(node => node.textContent.includes('Comments and geometry'));
-      if (!drawer) return {present:false};
-      const status = drawer.querySelector('[data-review-comment-status]');
-      const done = drawer.querySelector('[data-review-comments-done]');
-      const comment = ${field('Comment (optional)')};
-      const intro = 'Each annotation can be selected and edited here without dragging a small handle. '
-        + 'Comments are kept as you type. Sending them is a separate action.';
-      return {
-        present:true,
-        text:drawer.innerText.replace(/\\s+/g, ' ').trim(),
-        introPresent:drawer.innerText.replace(/\\s+/g, ' ').includes(intro),
-        badges:[...drawer.querySelectorAll('[data-slot="badge"]')]
-          .map(node => node.textContent.trim()),
-        status:status?.innerText.replace(/\\s+/g, ' ').trim() ?? null,
-        statusRegions:drawer.querySelectorAll('[role="status"]').length,
-        liveRegions:drawer.querySelectorAll(
-          '[aria-live]:not([aria-live="off"]),[role="status"],[role="alert"],[role="log"]'
-        ).length,
-        commentValue:comment?.value ?? null,
-        current:[...drawer.querySelectorAll('[data-annotation-id][aria-current="true"]')]
-          .map(node => node.getAttribute('aria-label')),
-        list:[...drawer.querySelectorAll('[data-annotation-id]')]
-          .map(node => node.getAttribute('aria-label')),
-        done:{
-          text:done?.innerText.trim() ?? null,
-          title:done?.getAttribute('title') ?? null,
-        },
-        closeTitle:close?.getAttribute('title') ?? null,
-        prohibitedPositiveClaim:/\\b(?:submitted|delivered|approved)\\b/i.test(drawer.innerText),
-      };
-    })()`);
-    const assertCommentDrawer = async ({
-      number = null,
-      comment = null,
-      status = '',
-      nativeLiveRegion = false,
-    } = {}) => {
-      const snapshot = await until(async () => {
-        const value = await commentDrawerSnapshot();
-        return value.present && value.status === status ? value : null;
-      }, `comment drawer status ${JSON.stringify(status)}`);
-      assert.equal(snapshot.introPresent, true,
-        'the drawer states that typing keeps a comment and sending is separate');
-      assert.deepEqual(snapshot.badges, number === null ? [] : ['Not sent'],
-        'only the selected annotation carries the exact static unsent badge');
-      assert.equal(snapshot.statusRegions, 1,
-        'the drawer owns one status region rather than a badge announcer plus a footer announcer');
-      assert.equal(snapshot.liveRegions, 1,
-        'no second live-region role duplicates the comment confirmation');
-      assert.deepEqual(snapshot.done, {
-        text:'Done',
-        title:'Close this list. Comments stay on their annotations. Sending them is a separate action.',
-      });
-      assert.equal(
-        snapshot.closeTitle,
-        'Close this list. Your comments stay on their annotations.',
-      );
-      assert.equal(snapshot.prohibitedPositiveClaim, false,
-        'drawer-authored wording must not claim submitted, delivered, or approved');
-      if (number === null) {
-        assert.deepEqual(snapshot.current, []);
-        assert.equal(snapshot.commentValue, null);
-      } else {
-        assert.equal(snapshot.current.length, 1);
-        assert.match(snapshot.current[0], new RegExp(`^Annotation ${number}:`));
-        assert.equal(snapshot.commentValue, comment);
-      }
-      if (nativeLiveRegion && status) {
-        const matching = axLiveRegions(await page.send('Accessibility.getFullAXTree'))
-          .filter(region => region.role === 'status'
-            && region.live === 'polite'
-            && region.text.includes(status));
-        assert.equal(matching.length, 1,
-          'the exact current confirmation reaches one native polite status region');
-        snapshot.nativeLiveRegion = matching;
-      }
-      return snapshot;
-    };
-    const liveAnnotationState = () => evaluate(page, `(() => {
-      const comments = [...document.querySelectorAll('button')]
-        .find(node => /^Comments \\(\\d+\\)$/.test(node.innerText.trim()));
-      const count = Number(comments?.innerText.match(/\\d+/)?.[0]);
-      const overlay = document.querySelector('.dude-review-overlay');
-      return {
-        annotationCount:Number.isFinite(count) ? count : null,
-        annotationIds:[...(overlay?.querySelectorAll('[data-annotation]') || [])]
-          .map(node => node.getAttribute('data-annotation')),
-        tool:overlay?.getAttribute('data-tool') || null,
-        saveDisabled:${button('Save markup')}
-          ?.matches(':disabled,[aria-disabled="true"]') ?? null,
-        undoDisabled:${tool('Undo annotation')}?.matches(':disabled,[aria-disabled="true"]') ?? null,
-        redoDisabled:${tool('Redo annotation')}?.matches(':disabled,[aria-disabled="true"]') ?? null,
-      };
-    })()`);
-    const pinSnapshot = () => evaluate(page, `(() => {
-      const rect = node => node?.getBoundingClientRect().toJSON() || null;
-      const frame = document.querySelector('.dude-review-frame');
-      const overlay = document.querySelector('.dude-review-overlay');
-      const outer = document.querySelector('.dude-review-engine');
-      const palette = document.querySelector('[data-review-tools]');
-      const band = palette?.parentElement;
-      const grip = document.querySelector('[data-review-tools-grip]');
-      const paletteRect = palette?.getBoundingClientRect();
-      const bandRect = band?.getBoundingClientRect();
-      const gripRect = grip?.getBoundingClientRect();
-      const gripHit = gripRect && document.elementFromPoint(
-        gripRect.left + gripRect.width / 2,
-        gripRect.top + gripRect.height / 2,
-      );
-      return {
-        status:[...document.querySelectorAll('[data-review-workspace] [data-slot="badge"]')]
-          .map(node => node.textContent.trim())[0] || null,
-        comments:[...document.querySelectorAll('button')]
-          .find(node => /^Comments \\(\\d+\\)$/.test(node.innerText.trim()))?.innerText.trim() || null,
-        frame:{
-          rect:rect(frame),
-          clientWidth:frame?.clientWidth ?? null,
-          clientHeight:frame?.clientHeight ?? null,
-          offsetWidth:frame?.offsetWidth ?? null,
-          offsetHeight:frame?.offsetHeight ?? null,
-          offsetLeft:frame?.offsetLeft ?? null,
-          offsetTop:frame?.offsetTop ?? null,
-          inlineWidth:frame?.style.width || '',
-          inlineHeight:frame?.style.height || '',
-          pinned:frame?.classList.contains('dude-review-frame-pinned') || false,
-        },
-        viewBox:overlay?.getAttribute('viewBox') || null,
-        markers:[...(overlay?.querySelectorAll('[data-annotation]') || [])].map(node => {
-          const circle = node.querySelector('circle');
-          return {
-            id:node.getAttribute('data-annotation'),
-            rect:rect(node),
-            cx:circle ? Number(circle.getAttribute('cx')) : null,
-            cy:circle ? Number(circle.getAttribute('cy')) : null,
-          };
-        }),
-        outer:{
-          rect:rect(outer),
-          clientWidth:outer?.clientWidth ?? null,
-          clientHeight:outer?.clientHeight ?? null,
-          scrollWidth:outer?.scrollWidth ?? null,
-          scrollHeight:outer?.scrollHeight ?? null,
-          scrollLeft:outer?.scrollLeft ?? null,
-          scrollTop:outer?.scrollTop ?? null,
-          overflow:outer ? getComputedStyle(outer).overflow : null,
-          focused:document.activeElement === outer,
-        },
-        palette:{
-          rect:rect(palette),
-          band:rect(band),
-          offset:palette?.getAttribute('data-review-tools-offset') || null,
-          outsideOuter:Boolean(outer && palette && !outer.contains(palette)),
-          whollyReachable:Boolean(paletteRect && bandRect
-            && paletteRect.left >= bandRect.left - 1
-            && paletteRect.top >= bandRect.top - 1
-            && paletteRect.right <= bandRect.right + 1
-            && paletteRect.bottom <= bandRect.bottom + 1),
-          gripAboveOuter:Boolean(gripHit && grip && (gripHit === grip || grip.contains(gripHit))),
-        },
-        controls:[...document.querySelectorAll('[data-review-workspace] button')]
-          .filter(node => node.getClientRects().length)
-          .map(node => ({
-            name:node.getAttribute('aria-label') || node.innerText.trim(),
-            disabled:node.matches(':disabled,[aria-disabled="true"]'),
-            title:node.getAttribute('title'),
-            describedBy:(node.getAttribute('aria-describedby') || '').split(/\\s+/).filter(Boolean)
-              .map(id => document.getElementById(id)?.textContent.replace(/\\s+/g, ' ').trim() || null),
-            description:(node.getAttribute('aria-describedby') || '').split(/\\s+/).filter(Boolean)
-              .map(id => document.getElementById(id)?.textContent.replace(/\\s+/g, ' ').trim() || '')
-              .filter(Boolean).join(' ') || null,
-          })),
-        sameIframe:window.floatingFrame === frame?.querySelector('iframe')
-          && window.floatingLoads === 0,
-      };
-    })()`);
-    const paletteState = () => evaluate(page, `(() => {
-      const palette = document.querySelector('[data-review-tools]');
-      const stage = palette.parentElement;
-      const handle = ${grip};
-      const frame = document.querySelector('.dude-review-frame');
-      const iframe = frame.querySelector('iframe');
-      const toolbar = palette.querySelector('[role="toolbar"][aria-label="Annotation tools"]');
-      const menu = ${menu};
-      const offset = palette.getAttribute('data-review-tools-offset').split(',').map(Number);
-      const rect = node => node.getBoundingClientRect().toJSON();
-      const hit = (() => {
-        const box = handle.getBoundingClientRect();
-        return [[.5,.5],[.08,.08],[.92,.08],[.08,.92],[.92,.92]].map(([x,y]) => {
-          const node = document.elementFromPoint(box.left + box.width * x, box.top + box.height * y);
-          return Boolean(node && (node === handle || handle.contains(node)));
-        });
-      })();
-      return {
-        offset: {x:offset[0], y:offset[1]},
-        palette: rect(palette),
-        grip: {...rect(handle), hit},
-        stage: rect(stage),
-        frame: rect(frame),
-        iframe: rect(iframe),
-        layout: {
-          stageClientWidth:stage.clientWidth,
-          stageClientHeight:stage.clientHeight,
-          stageClientLeft:stage.clientLeft,
-          stageClientTop:stage.clientTop,
-          left:palette.offsetLeft,
-          top:palette.offsetTop,
-          width:palette.offsetWidth,
-          height:palette.offsetHeight,
-          minX:Math.min(0, -palette.offsetLeft),
-          maxX:Math.max(0, stage.clientWidth - palette.offsetLeft - palette.offsetWidth),
-          minY:Math.min(0, -palette.offsetTop),
-          maxY:Math.max(0, stage.clientHeight - palette.offsetTop - palette.offsetHeight),
-        },
-        toolScroller:{height:toolbar.clientHeight,width:toolbar.clientWidth},
-        orientation:toolbar.getAttribute('aria-orientation'),
-        switchName:${toggle}.getAttribute('aria-label'),
-        gripExpanded:handle.getAttribute('aria-expanded'),
-        menu:menu?.getClientRects().length ? {
-          rect:rect(menu),
-          items:[...menu.querySelectorAll('[role="menuitem"]')].map(node => {
-            const box = node.getBoundingClientRect();
-            const hits = [[.5,.5],[.08,.08],[.92,.08],[.08,.92],[.92,.92]]
-              .map(([x,y]) => {
-                const hit = document.elementFromPoint(
-                  box.left + box.width * x,
-                  box.top + box.height * y,
-                );
-                return Boolean(hit && (hit === node || node.contains(hit)));
-              });
-            const layers = [];
-            for (let current = node; current; current = current.parentElement) {
-              const value = getComputedStyle(current).backgroundColor;
-              const match = value && value.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);
-              if (!match) continue;
-              const alpha = match[4] === undefined ? 1 : Number(match[4]);
-              if (alpha <= 0) continue;
-              layers.push([Number(match[1]), Number(match[2]), Number(match[3]), alpha]);
-              if (alpha >= 1) break;
-            }
-            let r = 255, g = 255, b = 255;
-            for (let i = layers.length - 1; i >= 0; i--) {
-              const [lr, lg, lb, la] = layers[i];
-              r = lr * la + r * (1 - la); g = lg * la + g * (1 - la); b = lb * la + b * (1 - la);
-            }
-            const background = 'rgb(' + Math.round(r) + ', ' + Math.round(g) + ', ' + Math.round(b) + ')';
-            return {
-              name:node.textContent.trim(),
-              rect:box.toJSON(),
-              hits,
-              foreground:getComputedStyle(node).color,
-              background,
-            };
-          }),
-        } : null,
-        reviewStatus:[...document.querySelectorAll('[data-review-workspace] [data-slot="badge"]')]
-          .map(node => node.textContent.trim())[0] || null,
-        comments:[...document.querySelectorAll('button')]
-          .find(node => /^Comments \\(\\d+\\)$/.test(node.innerText.trim()))?.innerText.trim() || null,
-        workflowStatuses:[...document.querySelectorAll('[data-review-workspace] [role="status"]')]
-          .filter(node => !node.closest('[data-review-tools]'))
-          .map(node => node.textContent.replace(/\\s+/g, ' ').trim()),
-        moveStatus:palette.querySelector('[role="status"]')?.textContent.replace(/\\s+/g, ' ').trim() || null,
-      };
-    })()`);
-    const dragPalette = async (dx, dy) => {
-      const from = await evaluate(page, `(() => {
-        const box = ${grip}.getBoundingClientRect();
-        return {x:box.left + box.width / 2, y:box.top + box.height / 2};
-      })()`);
-      await page.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...from});
-      await page.send('Input.dispatchMouseEvent', {
-        type:'mousePressed', ...from, button:'left', buttons:1, clickCount:1,
-      });
-      for (let step = 1; step <= 6; step += 1) {
-        await page.send('Input.dispatchMouseEvent', {
-          type:'mouseMoved',
-          x:from.x + dx * step / 6,
-          y:from.y + dy * step / 6,
-          button:'left',
-          buttons:1,
-        });
-      }
-      await page.send('Input.dispatchMouseEvent', {
-        type:'mouseReleased',
-        x:from.x + dx,
-        y:from.y + dy,
-        button:'left',
-        buttons:0,
-        clickCount:1,
-      });
-      await settlePalette();
-    };
-    const waitForMenu = () => until(
-      () => evaluate(page, `Boolean(${menu}?.getClientRects().length)`),
-      'Move tools position menu',
-    );
-    const waitForNoMenu = () => until(
-      () => evaluate(page, `!${menu}?.getClientRects().length`),
-      'dismissed Move tools position menu',
-    );
-    const waitForMenuMotion = () => until(
-      () => evaluate(page, `document.getAnimations()
-        .filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime))
-        .every(animation => animation.playState === 'finished' || animation.playState === 'idle')`),
-      'finite Move tools menu motion',
-    );
-    const openToolsMenu = async () => {
-      const before = await paletteState();
-      await clickAtCurrentPosition(page, grip);
-      await waitForMenu();
-      await waitForMenuMotion();
-      await settlePalette();
-      const opened = await paletteState();
-      assert.deepEqual(opened.offset, before.offset,
-        'opening Move tools must not change the parked offset');
-      assert.equal(opened.gripExpanded, 'true');
-      assert.ok(opened.menu);
-      return {before, opened};
-    };
-    const chooseToolsPosition = async label => {
-      const opened = await openToolsMenu();
-      await clickAtCurrentPosition(page, menuItem(label));
-      await waitForNoMenu();
-      await settlePalette();
-      return {opened, landed:await paletteState()};
-    };
-    const tabToGrip = async () => {
-      const path = [];
-      for (let step = 0; step < 60; step += 1) {
-        if (await evaluate(page, `document.activeElement === (${grip})`)) return path;
-        await pressNavigationKey(page, 'Tab');
-        path.push(await evaluate(page, `document.activeElement?.getAttribute('aria-label')
-          || document.activeElement?.innerText?.trim() || document.activeElement?.tagName`));
-      }
-      assert.fail(`Native Tab did not reach Move tools: ${JSON.stringify(path)}`);
-    };
-    const tabTo = async (expression, label, limit = 80) => {
-      const path = [];
-      for (let step = 0; step < limit; step += 1) {
-        if (await evaluate(page, `document.activeElement === (${expression})`)) return path;
-        await pressNavigationKey(page, 'Tab');
-        path.push(await evaluate(page, `document.activeElement?.getAttribute('aria-label')
-          || document.activeElement?.innerText?.trim() || document.activeElement?.tagName`));
-      }
-      assert.fail(`Native Tab did not reach ${label}: ${JSON.stringify(path)}`);
-    };
-    let expectedComments = 'Comments (0)';
-    const checkpoint = async name => {
-      const snapshot = await shortReviewToolbarSnapshot(page, name);
-      snapshot.iframeSame = await evaluate(page, `window.floatingFrame === document.querySelector('.dude-review-frame iframe')
-        && window.floatingLoads === 0`);
-      snapshot.expectedComments = expectedComments;
-      snapshots.push(snapshot);
-      return snapshot;
-    };
-    const recordTarget = async (name, expression) => {
-      const target = {checkpoint:name, ...await floatingControlSnapshot(page, expression)};
-      targets.push(target);
-      return target;
-    };
-
-    wheelExperiment.variants.positioned.wheel =
-      await dispatchObservedReviewWheel(page, wheelObserver, 'positioned');
-    wheelExperiment.variants.positioned.stage = 'wheel-observed';
-    await checkpoint('workspace-wheel-attempt');
-    await clickAtCurrentPosition(page, button('Notes and more'));
-    await until(() => observeRuntime(page, `Boolean(document.querySelector(
-      '[data-slot="popover-content"][aria-label="Notes and more"]'
-    )?.getClientRects().length)`), 'positioned Notes and more surface');
-    const positionedChooserPath = [];
-    for (let step = 0; step < 80; step += 1) {
-      if (await observeRuntime(
-        page,
-        `document.activeElement === (${field('Choose an element')})`,
-      )) break;
-      await pressNavigationKey(page, 'Tab');
-      positionedChooserPath.push(await observeRuntime(
-        page,
-        `document.activeElement?.getAttribute('aria-label')
-          || document.activeElement?.getAttribute('role')
-          || document.activeElement?.innerText?.trim()
-          || document.activeElement?.tagName`,
-      ));
-    }
-    await checkpoint('keyboard-chooser-focused');
-    await settleFocusPaint(page);
-    await recordTarget('keyboard-chooser-focused', field('Choose an element'));
-    await saveRegressionProof(page, output, 'keyboard-chooser-focused', {});
-    const positionedChooserBefore = await reviewChooserSnapshot(page);
-    await press(page, 'Enter');
-    const positionedChooserOpened = await until(async () => {
-      const value = await reviewChooserSnapshot(page);
-      return value.ariaExpanded === 'true'
-        && value.linkedListboxCount === 1
-        && value.linkedListboxVisible
-        ? value : null;
-    }, 'positioned aria-controls-linked element choices');
-    wheelExperiment.variants.positioned.chooser = {
-      focusPath:positionedChooserPath,
-      before:positionedChooserBefore,
-      opened:positionedChooserOpened,
-    };
-    await press(page, 'Escape');
-    await until(async () => {
-      const value = await reviewChooserSnapshot(page);
-      return value.ariaExpanded !== 'true' ? value : null;
-    }, 'positioned element choices closed');
-    await press(page, 'Escape');
-    await until(() => observeRuntime(page, `!document.querySelector(
-      '[data-slot="popover-content"][aria-label="Notes and more"]'
-    )?.getClientRects().length
-      && document.activeElement === (${button('Notes and more')})`),
-    'positioned Notes and more closed with focus returned to its trigger');
-
-    const summarizeWheelVariant = record => {
-      const post = record.wheel?.post;
-      const bridge = record.wheel?.bridge?.latestView?.reply ?? null;
-      const sourceHeading = post?.source.view.targets
-        .find(target => target.selector === '#heading') ?? null;
-      const bridgeHeading = bridge?.targets
-        ?.find(target => target.selector === '#heading') ?? null;
-      const linked = record.chooser?.opened ?? null;
-      const chooserHeading = linked?.options.find(option => (
-        option.visible && option.label === (bridgeHeading?.label || 'Source-aligned design')
-      )) ?? null;
-      return {
-        browser:record.browser,
-        sourceRevision:record.sourceRevision,
-        geometry:record.shortPanel,
-        requestedPoint:record.wheel?.request
-          ? { x:record.wheel.request.x, y:record.wheel.request.y }
-          : null,
-        requestedHit:record.wheel?.points?.[
-          record.variant === 'overlay-negative' ? 'overlay' : 'outside'
-        ]?.hit ?? null,
-        receiver:record.wheel?.receiver ?? null,
-        source:{
-          scrollY:post?.source.view.viewport.scrollY ?? null,
-          headingVisible:post?.source.heading.visible ?? null,
-          headingRect:post?.source.heading.element?.rect ?? null,
-          headingClip:post?.source.heading.clip ?? null,
-          headingTarget:sourceHeading,
-        },
-        bridge:{
-          channel:record.wheel?.bridge?.latestView?.query.channel ?? null,
-          id:record.wheel?.bridge?.latestView?.query.id ?? null,
-          op:record.wheel?.bridge?.latestView?.query.op ?? null,
-          replyType:bridge?.type ?? null,
-          scrollY:bridge?.viewport?.scrollY ?? null,
-          headingTarget:bridgeHeading,
-          correlated:Boolean(record.wheel?.bridge?.latestView),
-        },
-        chooser:{
-          headingOption:chooserHeading,
-          ariaControls:linked?.ariaControls ?? null,
-          ariaExpanded:linked?.ariaExpanded ?? null,
-          ariaActiveDescendant:linked?.ariaActiveDescendant ?? null,
-          linkedListboxCount:linked?.linkedListboxCount ?? null,
-          linkedListboxId:linked?.linkedListboxId ?? null,
-          linkedListboxVisible:linked?.linkedListboxVisible ?? null,
-          focus:linked?.focus ?? null,
-        },
-      };
-    };
-    wheelExperiment.summaries = {
-      standalone:summarizeWheelVariant(wheelExperiment.variants.standalone),
-      positioned:summarizeWheelVariant(wheelExperiment.variants.positioned),
-      overlayNegative:summarizeWheelVariant(wheelExperiment.variants.overlayNegative),
-    };
-    const { standalone, positioned, overlayNegative } = wheelExperiment.summaries;
-    const same = (left, right) => isDeepStrictEqual(left, right);
-    const unchangedWheelViewTraffic = wheel => {
-      const pre = wheel?.pre?.source?.view;
-      const post = wheel?.post?.source?.view;
-      const queries = wheel?.post?.source?.probe?.queries;
-      const marker = wheel?.marker?.sourceQuery;
-      const correlations = wheel?.bridge?.correlations;
-      if (!pre || !post
-        || typeof pre.signature !== 'string' || !pre.signature
-        || typeof post.signature !== 'string' || !post.signature
-        || !pre.viewport || typeof pre.viewport !== 'object'
-        || !post.viewport || typeof post.viewport !== 'object'
-        || !Array.isArray(queries) || !Number.isInteger(marker)
-        || marker < 0 || marker > queries.length
-        || !Array.isArray(correlations)
-        || !same(pre.signature, post.signature)
-        || !same(pre.viewport, post.viewport)) return false;
-      return queries.slice(marker).every(query => (
-        query.op === 'view' && correlations.some(pair => (
-          pair.query.channel === query.channel && pair.query.id === query.id
-            && pair.reply.type === 'dude-review-result' && !pair.reply.error
-            && pair.reply.signature === post.signature
-            && same(pair.reply.viewport, post.viewport)
-        ))
-      ));
-    };
-    const matched = {
-      browser:standalone.browser === positioned.browser
-        && positioned.browser === overlayNegative.browser,
-      source:standalone.sourceRevision === positioned.sourceRevision
-        && positioned.sourceRevision === overlayNegative.sourceRevision,
-      geometry:same(standalone.geometry, positioned.geometry)
-        && same(positioned.geometry, overlayNegative.geometry),
-      outsidePoint:same(standalone.requestedPoint, positioned.requestedPoint),
-      dpr:[standalone, positioned, overlayNegative]
-        .every(value => value.geometry?.viewport?.dpr === shortPanelFixture.viewport.dpr),
-      dimensions:[standalone, positioned, overlayNegative].every(value => (
-        value.geometry?.viewport?.width === shortPanelFixture.viewport.width
-          && value.geometry?.viewport?.height === shortPanelFixture.viewport.height
-          && value.geometry?.frame?.clientWidth === shortViewport.width
-          && value.geometry?.frame?.clientHeight === shortViewport.height
-          && value.geometry?.frame?.rect?.height
-            === shortViewport.height - shortPanelFixture.normalizationDelta
-      )),
-    };
-    wheelExperiment.matched = matched;
-    const visibleTargetMissingFromChooser = Object.values(wheelExperiment.summaries)
-      .some(value => (
-        value.source.headingVisible
-          && value.source.headingTarget?.selector === '#heading'
-          && value.bridge.headingTarget?.selector === '#heading'
-          && !value.chooser.headingOption
-      ));
-    const positionedWheel = wheelExperiment.variants.positioned.wheel;
-    // ResizeObserver can finish its paired read-only view queries during the
-    // gesture. They are not scroll delivery; require complete pre/post source
-    // identity plus correlated successful replies rather than trusting a
-    // coherent but newly observed post-wheel source.
-    const positionedReadOnlyQueries = unchangedWheelViewTraffic(positionedWheel);
-    const coherentDriftWheel = structuredClone(positionedWheel);
-    const coherentQueries = coherentDriftWheel.post.source.probe.queries
-          .slice(coherentDriftWheel.marker.sourceQuery);
-    const coherentQueryKeys = new Set(coherentQueries.map(query => (
-          `${query.channel}\u0000${query.id}`
-    )));
-    const coherentSignature = `sha256:${'f'.repeat(64)}`;
-    const coherentViewport = {
-          ...coherentDriftWheel.post.source.view.viewport,
-          documentWidth:coherentDriftWheel.post.source.view.viewport.documentWidth + 1,
-    };
-    coherentDriftWheel.post.source.view.signature = coherentSignature;
-    coherentDriftWheel.post.source.view.viewport = coherentViewport;
-    let coherentReplies = 0;
-    for (const pair of coherentDriftWheel.bridge.correlations) {
-          if (!coherentQueryKeys.has(`${pair.query.channel}\u0000${pair.query.id}`)
-            || pair.reply.type !== 'dude-review-result' || pair.reply.error
-            || !pair.reply.viewport) continue;
-          pair.reply.signature = coherentSignature;
-          pair.reply.viewport = structuredClone(coherentViewport);
-          coherentReplies += 1;
-    }
-    const coherentLatest = coherentDriftWheel.bridge.latestView;
-    if (coherentLatest && coherentQueryKeys.has(
-          `${coherentLatest.query.channel}\u0000${coherentLatest.query.id}`,
-    )) {
-          coherentLatest.reply.signature = coherentSignature;
-          coherentLatest.reply.viewport = structuredClone(coherentViewport);
-    }
-    const missingPreWheel = structuredClone(positionedWheel);
-    const missingPostWheel = structuredClone(positionedWheel);
-    delete missingPreWheel.pre.source.view;
-    delete missingPostWheel.post.source.view;
-    const wheelOracleControls = {
-          benignReadOnlyTrafficAccepted:positionedReadOnlyQueries,
-          missingPreRejected:!unchangedWheelViewTraffic(missingPreWheel),
-          missingPostRejected:!unchangedWheelViewTraffic(missingPostWheel),
-          coherentDriftRejected:!unchangedWheelViewTraffic(coherentDriftWheel),
-          coherentDrift:{
-            correlatedQueries:coherentQueries.length,
-            correlatedReplies:coherentReplies,
-            preSignature:coherentDriftWheel.pre.source.view.signature,
-            postSignature:coherentDriftWheel.post.source.view.signature,
-            preViewport:coherentDriftWheel.pre.source.view.viewport,
-            postViewport:coherentDriftWheel.post.source.view.viewport,
-            sourceScrollEvents:coherentDriftWheel.receiver.sourceScrollEvents.length,
-          },
-    };
-    wheelExperiment.variants.positioned.oracleControls = wheelOracleControls;
-    const negativeWheel = wheelExperiment.variants.overlayNegative.wheel;
-    const negativeSourceQueries = negativeWheel.post.source.probe.queries
-      .slice(negativeWheel.marker.sourceQuery);
-    const negativeScrollQueries = negativeSourceQueries
-      .filter(query => query.op === 'scroll');
-    const negativeSuccessfulQueries = negativeWheel.bridge.correlations
-      .filter(({query, reply}) => (
-        query.order > negativeWheel.marker.sourceQuery
-          && reply.type === 'dude-review-result'
-          && !reply.error
-          && reply.viewport
-      ));
-    const negativeDeliveryComplete = negativeScrollQueries.length > 0
-      && Math.abs(negativeScrollQueries.reduce((total, query) => total + query.delta.y, 0) - 360) < 0.01
-      && negativeSourceQueries.at(-1)?.op === 'view'
-      && negativeSuccessfulQueries.length === negativeSourceQueries.length;
-    const trustedWheelTotal = value => {
-      const events = value.receiver?.parentEvents ?? [];
-      return events.length > 0
-        && events.every(event => event.isTrusted && event.deltaMode === 0)
-        && Math.abs(events.reduce((total, event) => total + event.deltaY, 0) - 360) < 0.01;
-    };
-    const positionedPositive = positioned.requestedHit?.reviewOverlay === false
-      && trustedWheelTotal(positioned)
-      && positioned.receiver?.outsideOverlay
-      && !positioned.receiver?.overlay
-      && !positioned.receiver?.source
-      && positionedReadOnlyQueries
-      && positioned.receiver.sourceScrollEvents.length === 0
-      && positioned.source.scrollY === 0
-      && positioned.source.headingVisible
-      && positioned.source.headingTarget?.selector === '#heading'
-      && positioned.bridge.correlated
-      && positioned.bridge.scrollY === 0
-      && positioned.bridge.headingTarget?.selector === '#heading'
-      && positioned.chooser.headingOption
-      && positioned.chooser.linkedListboxCount === 1
-      && positioned.chooser.linkedListboxVisible
-      && ['chooser', 'option'].includes(positioned.chooser.focus);
-    const negativeControl = overlayNegative.requestedHit?.reviewOverlay === true
-      && trustedWheelTotal(overlayNegative)
-      && overlayNegative.receiver?.overlay
-      && !overlayNegative.receiver?.outsideOverlay
-      && !overlayNegative.receiver?.source
-      && negativeDeliveryComplete
-      && overlayNegative.source.scrollY > 0
-      && overlayNegative.source.headingVisible === false
-      && overlayNegative.source.headingRect
-      && overlayNegative.source.headingClip
-      && overlayNegative.source.headingRect.y + overlayNegative.source.headingRect.height
-        <= overlayNegative.source.headingClip.top
-      && overlayNegative.source.headingTarget === null
-      && overlayNegative.bridge.correlated
-      && overlayNegative.bridge.scrollY === overlayNegative.source.scrollY
-      && overlayNegative.bridge.headingTarget === null
-      && overlayNegative.chooser.headingOption === null
-      && overlayNegative.chooser.linkedListboxCount === 1
-      && overlayNegative.chooser.linkedListboxVisible;
-    wheelExperiment.legacyStandalone = {
-      gating:false,
-      requestedOutsideOverlay:standalone.requestedHit?.reviewOverlay === false,
-      actualReceiver:standalone.receiver?.overlay
-        ? 'overlay'
-        : standalone.receiver?.outsideOverlay
-          ? 'outside-overlay'
-          : standalone.receiver?.source
-            ? 'source'
-            : 'unobserved',
-      sourceScrollY:standalone.source.scrollY,
-      headingVisible:standalone.source.headingVisible,
-    };
-    const matchedPass = Object.values(matched).every(Boolean);
-    if (!matchedPass) {
-      wheelExperiment.discriminator = {
-        status:'invalid-comparison',
-        reason:'Browser, source, geometry, DPR, or outside point did not match.',
-      };
-    } else if (visibleTargetMissingFromChooser) {
-      wheelExperiment.discriminator = {
-        status:'refuted-precondition-only',
-        reason:'A settled source and bridge heading was omitted by its linked listbox.',
-      };
-    } else if (!positionedPositive) {
-      wheelExperiment.discriminator = {
-        status:'refuted-targeting',
-        reason:'Confirmed positioned outside-overlay delivery did not preserve the positive source/bridge/listbox precondition.',
-      };
-    } else if (!negativeControl) {
-      wheelExperiment.discriminator = {
-        status:'failed-negative-control',
-        reason:'The deliberate overlay wheel did not completely deliver 360 trusted pixels or exclude the offscreen heading with source/bridge/listbox agreement.',
-      };
-    } else {
-      wheelExperiment.discriminator = {
-        status:'pending-native-second-comment',
-        reason:'Receiver/source/bridge/listbox distinction succeeded; native #heading selection remains.',
-      };
-    }
-    wheelExperiment.variants.positioned.stage = 'chooser-observed';
-    assert.deepEqual(
-      {
-        benignReadOnlyTrafficAccepted:wheelOracleControls.benignReadOnlyTrafficAccepted,
-        missingPreRejected:wheelOracleControls.missingPreRejected,
-        missingPostRejected:wheelOracleControls.missingPostRejected,
-        coherentDriftRejected:wheelOracleControls.coherentDriftRejected,
-        allPostQueriesRemainCorrelated:
-          wheelOracleControls.coherentDrift.correlatedQueries
-            === wheelOracleControls.coherentDrift.correlatedReplies,
-      },
-      {
-        benignReadOnlyTrafficAccepted:true,
-        missingPreRejected:true,
-        missingPostRejected:true,
-        coherentDriftRejected:true,
-        allPostQueriesRemainCorrelated:true,
-      },
-      'the wheel oracle accepts benign view traffic and rejects missing or coherently drifted sources',
-    );
-    writeEvidenceJson(output, 'short-panel-wheel-discriminator', wheelExperiment);
-    assert.equal(
-      wheelExperiment.discriminator.status,
-      'pending-native-second-comment',
-      wheelExperiment.discriminator.reason,
-    );
-
-    await checkpoint('ready-vertical');
-    for (const label of tools) {
-      await revealFloatingTool(page, label);
-      const target = await recordTarget(`wheel-${label}`, tool(label));
-      await recordTarget(`pinned-${label}`, toggle);
-      if (!target.disabled) await clickAtCurrentPosition(page, tool(label));
-      await checkpoint(`wheel-${label}`);
-    }
-    await saveRegressionProof(page, output, 'vertical-native-scroll', {targets});
-    await clickAtCurrentPosition(page, toggle);
-    await until(() => evaluate(page, `${toggle}?.getAttribute('aria-label') === 'Switch tools to vertical'`),
-      'pointer-selected horizontal tools');
-    await checkpoint('pointer-horizontal');
-    for (const label of tools) await recordTarget(`horizontal-${label}`, tool(label));
-    keyboardReachability.horizontalPointerTarget = await recordTarget('horizontal-toggle', toggle);
-    await clickAtCurrentPosition(page, toggle);
-    await until(() => evaluate(page, `${toggle}?.getAttribute('aria-label') === 'Switch tools to horizontal'`),
-      'pointer-returned vertical tools');
-    await checkpoint('pointer-return-vertical');
-    await press(page, 'Enter');
-    await until(() => evaluate(page, `${toggle}?.getAttribute('aria-label') === 'Switch tools to vertical'`),
-      'keyboard-selected horizontal tools');
-    await checkpoint('keyboard-horizontal');
-    await press(page, 'Enter');
-    await until(() => evaluate(page, `${toggle}?.getAttribute('aria-label') === 'Switch tools to horizontal'`),
-      'keyboard-selected vertical tools');
-    await checkpoint('keyboard-vertical');
-
-    // Take this checkpoint only once Fluent has placed Source: a page
-    // scrollbar here would narrow the still-unpinned frame it compares.
-    await clickAtCurrentPosition(page, button('Source'));
-    pinningState.sourceDisclosure.unpinned =
-      await openedSourceDisclosure(page, 'Source over the unpinned short panel');
-    await checkpoint('source-open');
-    assert.equal(pinningState.sourceDisclosure.unpinned.withinViewport, true,
-      'Source fits the short panel');
-    assert.deepEqual(pinningState.sourceDisclosure.unpinned.page.overflow,
-      {horizontal:false, vertical:false}, 'revealing Source adds no page scrollbar');
-    await escapeSourceDisclosure(page, 'unpinned short-panel');
-
-    // Arrange: select Comment with a trusted pointer and target the approved
-    // mock's unique header. This first commit is the exact point where the
-    // validated inner viewport must become immutable.
-    wheelExperiment.variants.positioned.prePin =
-      await wheelObserver.snapshot('pre-pin');
-    await revealFloatingTool(page, 'Comment (C)');
-    await clickAtCurrentPosition(page, tool('Comment (C)'));
-    const frame = snapshots[0].frame;
-    const p = {x:frame.x+150,y:frame.y+18.5};
-    assert.equal(await evaluate(page, `Boolean(document.elementFromPoint(${p.x}, ${p.y})
-      ?.closest('.dude-review-overlay'))`), true,
-    'the first comment pointer lands on the actual reviewed overlay');
-    await page.send('Input.dispatchMouseEvent', {type:'mousePressed',...p,button:'left',buttons:1,clickCount:1});
-    await page.send('Input.dispatchMouseEvent', {type:'mouseReleased',...p,button:'left',buttons:0,clickCount:1});
-    await until(() => evaluate(page, `Boolean(${button('Comments (1)')})
-      && Boolean(document.querySelector('[aria-label="Close comments"]'))
-      && Boolean(${field('Comment (optional)')} && !${field('Comment (optional)')}.disabled)
-      && document.activeElement === ${field('Comment (optional)')}`),
-    'native pointer comment opens its enabled focused text field directly');
-    await evaluate(page, `(() => {
-      const node = document.querySelector('[data-review-comment-status]');
-      window.t012CommentStatusMutations = [];
-      window.t012CommentStatusObserver = new MutationObserver(records => {
-        window.t012CommentStatusMutations.push({
-          mutations:records.length,
-          text:node.innerText.replace(/\\s+/g, ' ').trim(),
-          regions:node.closest('[data-slot="sheet-content"],[role="dialog"]')?.querySelectorAll('[role="status"]').length ?? null,
-        });
-      });
-      window.t012CommentStatusObserver.observe(node, {
-        childList:true, subtree:true, characterData:true,
-      });
-    })()`);
-    await page.send('Input.insertText', {text:'Pointer comment enters here directly.'});
-    await until(() => evaluate(page, `${field('Comment (optional)')}.value
-      === 'Pointer comment enters here directly.'`), 'native pointer comment text rendered');
-    const pointerTyping = await assertCommentDrawer({
-      number:1,
-      comment:'Pointer comment enters here directly.',
-      status:'Comment kept on annotation 1. Markup not saved yet.',
-      nativeLiveRegion:true,
-    });
-    await pressNavigationKey(page, 'ArrowLeft');
-    await pressNavigationKey(page, 'ArrowLeft', 'ArrowLeft', 8);
-    expectedComments = 'Comments (1)';
-    const pointerWorking = await until(() => {
-      const working = currentWorkingState();
-      return working?.annotations?.length === 1
-        && working.annotations[0].comment === 'Pointer comment enters here directly.'
-        ? working : null;
-    }, 'first pointer comment and native caret autosaved');
-    const pointerSaved = await assertCommentDrawer({
-      number:1,
-      comment:'Pointer comment enters here directly.',
-      status:'Comment kept on annotation 1. Markup saved.',
-      nativeLiveRegion:true,
-    });
-    const pointerAnnouncements = await evaluate(page, 'window.t012CommentStatusMutations');
-    assert.equal(pointerAnnouncements.filter(({text}) => (
-      text === 'Comment kept on annotation 1. Markup not saved yet.'
-    )).length, 1, 'typing changes the one mounted status region to not-yet-saved once');
-    assert.equal(pointerAnnouncements.filter(({text}) => (
-      text === 'Comment kept on annotation 1. Markup saved.'
-    )).length, 1, 'autosave changes the same mounted status region to saved once');
-    assert.deepEqual(
-      [...new Set(pointerAnnouncements.map(({regions}) => regions))],
-      [1],
-      'every observed comment-status mutation had one drawer status region',
-    );
-    const pointerPin = await pinSnapshot();
-    assert.equal(pointerPin.frame.pinned, true,
-      'the frame is pinned before the first comment becomes durable');
-    assert.deepEqual(
-      {
-        clientWidth:pointerPin.frame.clientWidth,
-        clientHeight:pointerPin.frame.clientHeight,
-        inlineWidth:pointerPin.frame.inlineWidth,
-        inlineHeight:pointerPin.frame.inlineHeight,
-        viewBox:pointerPin.viewBox,
-      },
-      {
-        clientWidth:shortViewport.width,
-        clientHeight:shortViewport.height,
-        inlineWidth:`${shortViewport.width}px`,
-        inlineHeight:`${shortViewport.height}px`,
-        viewBox:shortViewport.viewBox,
-      },
-      'the pin uses the validated inner iframe CSS dimensions',
-    );
-    assert.equal(pointerPin.markers.length, 1,
-      'pointer comment coverage cannot pass without a visible marker');
-    const pointerCaretBeforeClose = await evaluate(page, `({
-      start:${field('Comment (optional)')}.selectionStart,
-      end:${field('Comment (optional)')}.selectionEnd,
-      direction:${field('Comment (optional)')}.selectionDirection,
-    })`);
-    pinningState.pointerComment = {
-      working:pointerWorking,
-      snapshot:pointerPin,
-      confirmation:{typing:pointerTyping, saved:pointerSaved, announcements:pointerAnnouncements},
-      caretBeforeClose:pointerCaretBeforeClose,
-    };
-    await clickAtCurrentPosition(page, `document.querySelector('[aria-label="Close comments"]')`);
-    await until(() => evaluate(page, `!document.querySelector('[aria-label="Close comments"]')`),
-      'pointer comment drawer exit');
-    const frameAfterDismiss = await pinSnapshot();
-    await clickAtCurrentPosition(page, button('Comments (1)'));
-    await until(() => evaluate(page, `Boolean(${field('Comment (optional)')})
-      && document.activeElement === ${field('Comment (optional)')}`),
-    'pointer-dismissed comment drawer reopens its retained field');
-    const pointerReopened = await assertCommentDrawer({
-      number:1,
-      comment:'Pointer comment enters here directly.',
-      status:'Comment kept on annotation 1. Markup saved.',
-    });
-    const pointerCaretAfterReopen = await evaluate(page, `({
-      start:${field('Comment (optional)')}.selectionStart,
-      end:${field('Comment (optional)')}.selectionEnd,
-      direction:${field('Comment (optional)')}.selectionDirection,
-    })`);
-    assert.deepEqual(pointerCaretAfterReopen, pointerCaretBeforeClose,
-      'the X dismiss keeps both comment text and the native backward caret range');
-    const frameAfterReopen = await pinSnapshot();
-    await clickAtCurrentPosition(page, `document.querySelector('[data-review-comments-done]')`);
-    await until(() => evaluate(page, `!document.querySelector('[aria-label="Close comments"]')
-      && document.activeElement === (${button('Comments (1)')})`),
-    'pointer Done returns focus to Comments (1)');
-    const frameAfterDone = await pinSnapshot();
-    const stableFrame = value => ({
-      rect:value.frame.rect,
-      clientWidth:value.frame.clientWidth,
-      clientHeight:value.frame.clientHeight,
-      inlineWidth:value.frame.inlineWidth,
-      inlineHeight:value.frame.inlineHeight,
-      viewBox:value.viewBox,
-    });
-    assert.deepEqual(
-      [frameAfterDismiss, frameAfterReopen, frameAfterDone].map(stableFrame),
-      [pointerPin, pointerPin, pointerPin].map(stableFrame),
-      'opening, X-closing, reopening, and finishing the drawer never resize the pinned frame',
-    );
-    pinningState.commentConfirmation.pointer = {
-      typing:pointerTyping,
-      saved:pointerSaved,
-      reopened:pointerReopened,
-      announcements:pointerAnnouncements,
-      caretBeforeClose:pointerCaretBeforeClose,
-      caretAfterReopen:pointerCaretAfterReopen,
-      frameAfterDismiss,
-      frameAfterReopen,
-      frameAfterDone,
-    };
-    await waitForPaletteUncovered();
-
-    // Act through the keyboard-only picker path. A second comment must open
-    // the same editor directly; no separate Comments action is allowed.
-    const keyboardPath = {
-      details:await tabTo(button('Notes and more'), 'Notes and more'),
-      chooser:[],
-      add:[],
-    };
-    await press(page, 'Enter');
-    await until(() => evaluate(page, `Boolean(document.querySelector(
-      '[data-slot="popover-content"][aria-label="Notes and more"]'
-    )?.getClientRects().length)`), 'keyboard-opened Notes and more');
-    keyboardPath.chooser = await tabTo(field('Choose an element'), 'Choose an element');
-    await press(page, 'Enter');
-    const keyboardChooser = await until(async () => {
-      const value = await reviewChooserSnapshot(page);
-      return value.ariaExpanded === 'true'
-        && value.linkedListboxCount === 1
-        && value.linkedListboxVisible
-        ? value : null;
-    }, 'keyboard-opened linked element choices');
-    const keyboardTargetIndex = keyboardChooser.labels
-      .findIndex(label => label === 'Source-aligned design');
-    assert.ok(keyboardTargetIndex >= 0,
-      'the visible synthetic mock title is present in the keyboard element choices');
-    await pressNavigationKey(page, 'Home');
-    for (let index = 0; index < keyboardTargetIndex; index += 1) {
-      await pressNavigationKey(page, 'ArrowDown');
-    }
-    const keyboardSelection = await reviewChooserSnapshot(page);
-    await press(page, 'Enter');
-    keyboardPath.add = await tabTo(button('Add comment'), 'Add comment');
-    await press(page, 'Enter');
-    await until(() => evaluate(page, `Boolean(${button('Comments (2)')})
-      && Boolean(${field('Comment (optional)')} && !${field('Comment (optional)')}.disabled)
-      && document.activeElement === ${field('Comment (optional)')}`),
-    'keyboard comment opens its enabled focused text field directly');
-    await page.send('Input.insertText', {text:'Keyboard comment enters here directly.'});
-    await until(() => evaluate(page, `${field('Comment (optional)')}.value
-      === 'Keyboard comment enters here directly.'`), 'native keyboard comment text rendered');
-    const keyboardTyping = await assertCommentDrawer({
-      number:2,
-      comment:'Keyboard comment enters here directly.',
-      status:'Comment kept on annotation 2. Markup not saved yet.',
-      nativeLiveRegion:true,
-    });
-    const keyboardWorking = await until(() => {
-      const working = currentWorkingState();
-      return working?.annotations?.length === 2
-        && working.annotations[1].comment === 'Keyboard comment enters here directly.'
-        ? working : null;
-    }, 'keyboard comment autosaved');
-    const keyboardSaved = await assertCommentDrawer({
-      number:2,
-      comment:'Keyboard comment enters here directly.',
-      status:'Comment kept on annotation 2. Markup saved.',
-      nativeLiveRegion:true,
-    });
-    const keyboardPin = await pinSnapshot();
-    assert.equal(keyboardPin.frame.pinned, true);
-    assert.equal(keyboardPin.markers.length, 2,
-      'keyboard comment coverage cannot pass without its second visible marker');
-    assert.equal(await evaluate(page, `document.activeElement === ${field('Comment (optional)')}
-      && !${field('Comment (optional)')}.disabled`), true);
-    wheelExperiment.variants.positioned.nativeSelection = {
-      pickerOpened:keyboardChooser,
-      pickerSelection:keyboardSelection,
-      keyboardPath:structuredClone(keyboardPath),
-      firstAnnotation:{
-        tool:keyboardWorking.annotations[0].tool,
-        selector:keyboardWorking.annotations[0].element?.selector ?? null,
-        comment:keyboardWorking.annotations[0].comment,
-      },
-      secondAnnotation:{
-        tool:keyboardWorking.annotations[1].tool,
-        selector:keyboardWorking.annotations[1].element?.selector ?? null,
-        comment:keyboardWorking.annotations[1].comment,
-      },
-      commentCount:keyboardWorking.annotations.length,
-      source:await wheelObserver.snapshot('native-second-comment'),
-    };
-    const nativeSelectionSucceeded =
-      keyboardWorking.annotations.length === 2
-      && keyboardWorking.annotations[1].tool === 'comment'
-      && keyboardWorking.annotations[1].element?.selector === '#heading'
-      && keyboardWorking.annotations[1].comment
-        === 'Keyboard comment enters here directly.'
-      && keyboardChooser.linkedListboxCount === 1
-      && keyboardChooser.linkedListboxVisible
-      && ((keyboardSelection.ariaActiveDescendant && keyboardSelection.focus === 'chooser')
-        || keyboardSelection.focus === 'option');
-    wheelExperiment.discriminator = nativeSelectionSucceeded
-      ? {
-        status:'succeeded',
-        reason:'Positioned outside-overlay delivery preserved #heading through source, bridge, linked listbox, and native keyboard comment creation; the deliberate overlay control delivered the full native wheel input and excluded the offscreen heading with source/bridge agreement.',
-      }
-      : {
-        status:'failed-native-selection',
-        reason:'The qualified positive path did not create its second native #heading comment.',
-      };
-    wheelExperiment.variants.positioned.stage = nativeSelectionSucceeded
-      ? 'discriminator-succeeded'
-      : 'native-selection-failed';
-    writeEvidenceJson(output, 'short-panel-wheel-discriminator', wheelExperiment);
-    assert.equal(
-      wheelExperiment.discriminator.status,
-      'succeeded',
-      wheelExperiment.discriminator.reason,
-    );
-    wheelExperiment.variants.positioned.observerCleanup = await wheelObserver.close();
-    wheelObserver = null;
-    pinningState.keyboardComment = {
-      targetIndex:keyboardTargetIndex,
-      path:keyboardPath,
-      pickerOpened:keyboardChooser,
-      pickerSelection:keyboardSelection,
-      working:keyboardWorking,
-      snapshot:keyboardPin,
-    };
-    keyboardPath.done = await tabTo(
-      `document.querySelector('[data-review-comments-done]')`,
-      'Done',
-    );
-    await press(page, 'Enter');
-    await until(() => evaluate(page, `!document.querySelector('[aria-label="Close comments"]')
-      && document.activeElement === (${button('Comments (2)')})`),
-    'keyboard Done returns focus to Comments (2)');
-    await clickAtCurrentPosition(page, button('Comments (2)'));
-    await until(() => evaluate(page, `Boolean(${field('Comment (optional)')})`),
-      'comments reopen after keyboard Done');
-    const keyboardReopened = await assertCommentDrawer({
-      number:2,
-      comment:'Keyboard comment enters here directly.',
-      status:'Comment kept on annotation 2. Markup saved.',
-    });
-
-    // GitHub review and Gerrit draft-comment surfaces are most vulnerable when
-    // a pending confirmation survives the item it described. Exercise the
-    // reachable equivalents here: selection changes, delete, undo, redo, and
-    // close/reopen. Blank is the only honest state when history has no current
-    // selection; selecting a restored item must recompute its own number/text.
-    await click(page, `document.querySelector('[data-annotation-id][aria-label^="Annotation 1:"]')`);
-    const selectedFirst = await assertCommentDrawer({
-      number:1,
-      comment:'Pointer comment enters here directly.',
-      status:'Comment kept on annotation 1. Markup saved.',
-    });
-    await click(page, `document.querySelector('[data-annotation-id][aria-label^="Annotation 2:"]')`);
-    const selectedSecond = await assertCommentDrawer({
-      number:2,
-      comment:'Keyboard comment enters here directly.',
-      status:'Comment kept on annotation 2. Markup saved.',
-    });
-    await click(page, button('Delete annotation'));
-    await until(() => evaluate(page, `Boolean(${button('Comments (1)')})`),
-      'selected second annotation deleted');
-    const afterDelete = await assertCommentDrawer({status:''});
-    assert.deepEqual(afterDelete.list, [
-      'Annotation 1: comment. Pointer comment enters here directly.',
-    ], 'Delete leaves only the first numbered comment and clears selected confirmation');
-    await until(() => evaluate(page, `document.activeElement
-      ?.getAttribute('aria-label')?.startsWith('Annotation 1:')`),
-    'Delete moves focus to the surviving annotation rather than a removed editor');
-    await clickAtCurrentPosition(page, `document.querySelector('[aria-label="Close comments"]')`);
-    await waitForPaletteUncovered();
-    await revealFloatingTool(page, 'Undo annotation');
-    await clickAtCurrentPosition(page, tool('Undo annotation'));
-    await until(() => evaluate(page, `Boolean(${button('Comments (2)')})`),
-      'Delete undo restores the second annotation');
-    await clickAtCurrentPosition(page, button('Comments (2)'));
-    const afterDeleteUndo = await assertCommentDrawer({status:''});
-    assert.equal(afterDeleteUndo.list.length, 2);
-    await click(page, `document.querySelector('[data-annotation-id][aria-label^="Annotation 2:"]')`);
-    const undoSelectedStatus = await until(async () => {
-      const value = await commentDrawerSnapshot();
-      return [
-        'Comment kept on annotation 2. Markup not saved yet.',
-        'Comment kept on annotation 2. Markup saved.',
-      ].includes(value.status) ? value.status : null;
-    }, 'restored annotation confirmation after Delete undo');
-    const afterUndoSelection = await assertCommentDrawer({
-      number:2,
-      comment:'Keyboard comment enters here directly.',
-      status:undoSelectedStatus,
-    });
-    await clickAtCurrentPosition(page, `document.querySelector('[aria-label="Close comments"]')`);
-    await waitForPaletteUncovered();
-    await revealFloatingTool(page, 'Redo annotation');
-    await clickAtCurrentPosition(page, tool('Redo annotation'));
-    await until(() => evaluate(page, `Boolean(${button('Comments (1)')})`),
-      'Delete redo removes the restored second annotation');
-    await clickAtCurrentPosition(page, button('Comments (1)'));
-    const afterDeleteRedo = await assertCommentDrawer({status:''});
-    assert.deepEqual(afterDeleteRedo.list, [
-      'Annotation 1: comment. Pointer comment enters here directly.',
-    ]);
-    await clickAtCurrentPosition(page, `document.querySelector('[aria-label="Close comments"]')`);
-    await waitForPaletteUncovered();
-    await revealFloatingTool(page, 'Undo annotation');
-    await clickAtCurrentPosition(page, tool('Undo annotation'));
-    await until(() => evaluate(page, `Boolean(${button('Comments (2)')})`),
-      'second Delete undo restores the keyboard comment for the existing history regression');
-    await clickAtCurrentPosition(page, button('Comments (2)'));
-    const afterSecondUndo = await assertCommentDrawer({status:''});
-    assert.equal(afterSecondUndo.list.length, 2);
-    await click(page, `document.querySelector('[data-annotation-id][aria-label^="Annotation 2:"]')`);
-    const secondUndoStatus = await until(async () => {
-      const value = await commentDrawerSnapshot();
-      return [
-        'Comment kept on annotation 2. Markup not saved yet.',
-        'Comment kept on annotation 2. Markup saved.',
-      ].includes(value.status) ? value.status : null;
-    }, 'second restored annotation confirmation');
-    const afterSecondUndoSelection = await assertCommentDrawer({
-      number:2,
-      comment:'Keyboard comment enters here directly.',
-      status:secondUndoStatus,
-    });
-    pinningState.commentConfirmation.keyboard = {
-      typing:keyboardTyping,
-      saved:keyboardSaved,
-      reopened:keyboardReopened,
-      selectionSwitch:{first:selectedFirst, second:selectedSecond},
-      delete:afterDelete,
-      undo:{blank:afterDeleteUndo, selected:afterUndoSelection},
-      redo:afterDeleteRedo,
-      restoredAgain:{blank:afterSecondUndo, selected:afterSecondUndoSelection},
-      keyboardDonePath:keyboardPath.done,
-    };
-    await clickAtCurrentPosition(page, `document.querySelector('[aria-label="Close comments"]')`);
-    await waitForPaletteUncovered();
-    await revealFloatingTool(page, 'Undo annotation');
-    await clickAtCurrentPosition(page, tool('Undo annotation'));
-    await until(() => evaluate(page, `Boolean(${button('Comments (2)')})
-      && !${tool('Redo annotation')}.matches(':disabled,[aria-disabled="true"]')`), 'undo keyboard comment text edit');
-    await revealFloatingTool(page, 'Undo annotation');
-    await clickAtCurrentPosition(page, tool('Undo annotation'));
-    await until(() => evaluate(page, `Boolean(${button('Comments (1)')})`),
-      'undo keyboard comment creation');
-    await until(() => currentWorkingState()?.annotations?.length === 1,
-      'keyboard comment undo autosaved');
-    expectedComments = 'Comments (1)';
-    await until(() => evaluate(page, `${button('Save markup')}.matches('[aria-disabled="true"]')
-      && ${describedText(button('Save markup'))}
-        === 'Markup is already saved. Your work is kept as you go, so there is nothing waiting to save.'`),
-    'comment-confirmation history autosave settled');
-
-    // A narrower outer panel must expose a real horizontal scrollport without
-    // resizing the inner frame. Compare the complete durable state, require a
-    // painted marker, and derive alignment from SVG coordinates and the
-    // recorded untransformed viewport instead of accepting a rect-only oracle.
-    const annotatedBeforeResize = structuredClone(currentWorkingState());
-    const pinBeforeResize = await pinSnapshot();
-    await viewport(page, 780, 'light', 400, 2);
-    await until(async () => {
-      const value = await pinSnapshot();
-      return value.status === 'Review'
-        && value.frame.clientWidth === pinBeforeResize.frame.clientWidth
-        && value.frame.clientHeight === pinBeforeResize.frame.clientHeight
-        && value.outer.scrollWidth > value.outer.clientWidth ? value : null;
-    }, 'annotated pinned frame inside a narrower outer panel');
-    const pinAfterResize = await pinSnapshot();
-    const annotatedAfterResize = currentWorkingState();
-    assert.deepEqual(annotatedAfterResize, annotatedBeforeResize,
-      'panel resize preserves viewport, mock scroll, annotation, anchor/text/style evidence, and caret');
-    assert.deepEqual(
-      {
-        width:pinAfterResize.frame.clientWidth,
-        height:pinAfterResize.frame.clientHeight,
-        offsetWidth:pinAfterResize.frame.offsetWidth,
-        offsetHeight:pinAfterResize.frame.offsetHeight,
-        inlineWidth:pinAfterResize.frame.inlineWidth,
-        inlineHeight:pinAfterResize.frame.inlineHeight,
-        viewBox:pinAfterResize.viewBox,
-      },
-      {
-        width:pinBeforeResize.frame.clientWidth,
-        height:pinBeforeResize.frame.clientHeight,
-        offsetWidth:pinBeforeResize.frame.offsetWidth,
-        offsetHeight:pinBeforeResize.frame.offsetHeight,
-        inlineWidth:pinBeforeResize.frame.inlineWidth,
-        inlineHeight:pinBeforeResize.frame.inlineHeight,
-        viewBox:pinBeforeResize.viewBox,
-      },
-      'layout dimensions and the SVG coordinate system stay frozen',
-    );
-    assert.equal(pinAfterResize.markers.length, 1,
-      'alignment coverage cannot pass with a hidden or absent marker');
-    const annotationAfterResize = annotatedAfterResize.annotations[0];
-    const markerAfterResize = pinAfterResize.markers[0];
-    assert.equal(markerAfterResize.id, annotationAfterResize.id);
-    assert.equal(markerAfterResize.cx,
-      annotationAfterResize.x1 - annotatedAfterResize.view.viewport.scrollX);
-    assert.equal(markerAfterResize.cy,
-      annotationAfterResize.y1 - annotatedAfterResize.view.viewport.scrollY);
-    assert.ok(annotationAfterResize.x1 >= annotationAfterResize.element.rect.x
-      && annotationAfterResize.x1 <= annotationAfterResize.element.rect.x
-        + annotationAfterResize.element.rect.width
-      && annotationAfterResize.y1 >= annotationAfterResize.element.rect.y
-      && annotationAfterResize.y1 <= annotationAfterResize.element.rect.y
-        + annotationAfterResize.element.rect.height,
-    'the visible marker remains inside its unchanged recorded target');
-    assert.deepEqual(
-      {
-        outsideOuter:pinAfterResize.palette.outsideOuter,
-        whollyReachable:pinAfterResize.palette.whollyReachable,
-        gripAboveOuter:pinAfterResize.palette.gripAboveOuter,
-      },
-      {outsideOuter:true, whollyReachable:true, gripAboveOuter:true},
-      'the floating palette remains outside and hit-testably above the outer scroller',
-    );
-    const enabledAfterResize = pinAfterResize.controls
-      .filter(({disabled}) => !disabled).map(({name}) => name);
-    for (const name of [
-      'Move tools', 'Select (V)', 'Comment (C)', 'Box (B)', 'Circle (O)',
-      'Arrow (A)', 'Line (L)', 'Highlight (H)', 'Comments (1)',
-      'Notes and more', 'Send annotations',
-    ]) assert.ok(enabledAfterResize.includes(name), `${name} remains usable after panel resize`);
-    const disabledSave = pinAfterResize.controls.find(({name}) => name === 'Save markup');
-    assert.equal(disabledSave?.disabled, true);
-    assert.equal(
-      disabledSave?.description,
-      'Markup is already saved. Your work is kept as you go, so there is nothing waiting to save.',
-    );
-
-    await tabTo(`document.querySelector('.dude-review-engine')`, 'Review viewport');
-    await pressNavigationKey(page, 'ArrowRight');
-    await until(() => evaluate(page, `document.querySelector('.dude-review-engine').scrollLeft > 0`),
-      'native keyboard outer pan');
-    const pinAfterPan = await pinSnapshot();
-    assert.deepEqual(currentWorkingState(), annotatedBeforeResize,
-      'outer panning cannot change the durable inner view or annotation evidence');
-    assert.deepEqual(pinAfterPan.palette.rect, pinAfterResize.palette.rect,
-      'outer panning moves the frame and marker together, not the floating palette');
-    assert.equal(
-      (pinAfterPan.markers[0].rect.left + pinAfterPan.markers[0].rect.width / 2)
-        - pinAfterPan.frame.rect.left,
-      markerAfterResize.cx,
-      'the panned marker remains aligned in the frozen frame coordinate system',
-    );
-    await pressNavigationKey(page, 'ArrowLeft');
-    await until(() => evaluate(page, `document.querySelector('.dude-review-engine').scrollLeft === 0`),
-      'native keyboard outer pan reset');
-    pinningState.annotatedResize = {
-      before:pinBeforeResize,
-      resized:pinAfterResize,
-      panned:pinAfterPan,
-      working:annotatedBeforeResize,
-    };
-    await viewport(page, 1000, 'light', 300, 2);
-    await until(() => evaluate(page, `document.querySelector('.dude-review-frame').clientWidth === ${shortViewport.width}
-      && document.querySelector('.dude-review-frame').clientHeight === ${shortViewport.height}
-      && !${tool('Box (B)')}.matches(':disabled,[aria-disabled="true"]')`), 'return to the original panel size');
-
-    // A movable palette is presentation-only. Derive every clamp bound from
-    // offset layout (which transforms cannot change), then drive only trusted
-    // CDP pointer and key input through the grip.
-    const annotationBeforeMove = structuredClone(currentWorkingState().annotations[0]);
-    const movableBaseline = await paletteState();
-    assert.equal(movableBaseline.toolScroller.height >= 36, true,
-      'the 1000x300 tool scroller still exposes a complete 36px tool');
-    assert.deepEqual(movableBaseline.offset, {x:0, y:0});
-    assert.equal(movableBaseline.layout.minX <= 0 && movableBaseline.layout.maxX >= 0, true);
-    assert.equal(movableBaseline.layout.minY <= 0 && movableBaseline.layout.maxY >= 0, true);
-    const assertLayoutPlacement = (value, label) => {
-      const expectedLeft = value.stage.left + value.layout.stageClientLeft
-        + value.layout.left + value.offset.x;
-      const expectedTop = value.stage.top + value.layout.stageClientTop
-        + value.layout.top + value.offset.y;
-      assert.ok(Math.abs(value.palette.left - expectedLeft) <= 1,
-        `${label}: transformed left must equal immutable layout left plus exposed offset`);
-      assert.ok(Math.abs(value.palette.top - expectedTop) <= 1,
-        `${label}: transformed top must equal immutable layout top plus exposed offset`);
-      assert.ok(value.offset.x >= value.layout.minX && value.offset.x <= value.layout.maxX,
-        `${label}: horizontal offset is outside layout-derived clamp bounds`);
-      assert.ok(value.offset.y >= value.layout.minY && value.offset.y <= value.layout.maxY,
-        `${label}: vertical offset is outside layout-derived clamp bounds`);
-    };
-    assertLayoutPlacement(movableBaseline, 'movable home');
-    const formerlyCovered = {
-      from: {
-        x: movableBaseline.palette.left + 8,
-        y: movableBaseline.palette.top + 44,
-      },
-      to: {
-        x: movableBaseline.palette.left + 44,
-        y: movableBaseline.palette.top + 84,
-      },
-    };
-    const homeHit = await evaluate(page, `(() => {
-      const point = ${JSON.stringify(formerlyCovered.from)};
-      const hit = document.elementFromPoint(point.x, point.y);
-      const palette = document.querySelector('[data-review-tools]');
-      return Boolean(hit && (hit === palette || palette.contains(hit)));
-    })()`);
-    assert.equal(homeHit, true, 'the target used by the regression is genuinely covered at home');
-    await evaluate(page, `(() => {
-      window.floatingFrameSizes = [];
-      window.floatingFrameObserver = new ResizeObserver(entries => {
-        for (const {target} of entries) {
-          window.floatingFrameSizes.push({width:target.clientWidth,height:target.clientHeight});
-        }
-      });
-      window.floatingFrameObserver.observe(document.querySelector('.dude-review-frame'));
-    })()`);
-    await settlePalette();
-    await evaluate(page, 'window.floatingFrameSizes = []');
-
-    // A click or tap is the pointer-only alternative to dragging. Calibrate
-    // the open popup itself, then use its five named choices with native input.
-    const menuContract = await openToolsMenu();
-    const menuTree = await page.send('Accessibility.getFullAXTree');
-    const exposedMenuNodes = menuTree.nodes
-      .filter(node => !node.ignored && ['menu', 'menuitem'].includes(node.role?.value))
-      .map(node => ({role:node.role.value, name:node.name?.value || ''}));
-    assert.deepEqual(
-      exposedMenuNodes.filter(node => node.role === 'menu'),
-      [{role:'menu', name:'Move tools'}],
-      'the native Fluent menu takes the accessible name Move tools from its trigger',
-    );
-    assert.deepEqual(
-      exposedMenuNodes.filter(node => node.role === 'menuitem').map(node => node.name),
-      ['Top left', 'Top right', 'Bottom left', 'Bottom right', 'Reset to default spot'],
-      'the pointer alternative exposes exactly four corners and an explicit reset',
-    );
-    assert.deepEqual(
-      menuContract.opened.menu.items.map(item => item.name),
-      ['Top left', 'Top right', 'Bottom left', 'Bottom right', 'Reset to default spot'],
-    );
-    const parseRgb = value => (value.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
-    const luminance = value => parseRgb(value).map(channel => channel / 255)
-      .map(channel => channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4)
-      .reduce((sum, channel, index) => sum + channel * [.2126, .7152, .0722][index], 0);
-    const contrast = item => {
-      const foreground = luminance(item.foreground);
-      const background = luminance(item.background);
-      return (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05);
-    };
-    for (const item of menuContract.opened.menu.items) {
-      assert.ok(item.rect.width >= 24 && item.rect.height >= 24 && item.hits.every(Boolean),
-        `${item.name}: menu target must be at least 24px square and wholly hit-testable`);
-      assert.ok(contrast(item) >= 4.5, `${item.name}: menu text contrast must be at least 4.5:1`);
-    }
-    movementState.menu = {initial:menuContract};
-    assert.ok(menuContract.opened.grip.width >= 24 && menuContract.opened.grip.height >= 24
-      && menuContract.opened.grip.hit.every(Boolean),
-    `Move tools grip remains at least 24px square and wholly hit-testable while its popup is open: ${
-      JSON.stringify(menuContract.opened.grip)}`);
-
-    // Menu keys stop at the portal rather than reaching the Review section's
-    // drawing shortcuts. Delete is intentionally not covered by the engine's
-    // later menuitem-origin filter: if it leaks, it deletes the selected box.
-    const liveBeforeMenuKey = await liveAnnotationState();
-    assert.equal(liveBeforeMenuKey.annotationCount, 1,
-      'the menu-key isolation probe needs one retained live annotation');
-    assert.equal(liveBeforeMenuKey.annotationIds.length, 1,
-      'the retained annotation must be painted before the menu-key probe');
-    await evaluate(page, `(() => {
-      window.t012MenuKeyEvents = [];
-      document.addEventListener('keydown', event => {
-        if (event.target?.closest?.('[data-review-tools-menu]')) {
-          window.t012MenuKeyEvents.push({
-            key:event.key,
-            code:event.code,
-            trusted:event.isTrusted,
-            target:event.target.getAttribute('role'),
-          });
-        }
-      }, true);
-    })()`);
-    // Edge 133's optional nativeVirtualKeyCode path can hide even an owned
-    // headless blank page. The portable raw CDP fields still create a trusted
-    // DOM key event and avoid that native-window driver path.
-    await page.send('Input.dispatchKeyEvent', {
-      type:'rawKeyDown',
-      key:'Delete',
-      code:'Delete',
-      windowsVirtualKeyCode:46,
-    });
-    await page.send('Input.dispatchKeyEvent', {
-      type:'keyUp',
-      key:'Delete',
-      code:'Delete',
-      windowsVirtualKeyCode:46,
-    });
-    await until(() => evaluate(page, 'window.t012MenuKeyEvents.length === 1'),
-      'one trusted Delete event at the menu item');
-    const menuKeyCompletion = await evaluate(page, `new Promise(resolve => {
-      queueMicrotask(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve({
-        keyEvents:window.t012MenuKeyEvents.length,
-        menuOpen:Boolean(${menu}?.getClientRects().length),
-        activeRole:document.activeElement?.getAttribute('role') || null,
-      }))));
-    })`);
-    const liveAfterMenuKey = await liveAnnotationState();
-    assert.deepEqual(liveAfterMenuKey, liveBeforeMenuKey,
-      'a native menu Delete must not change the live Review annotation or history state');
-    const menuKeyEvents = await evaluate(page, 'window.t012MenuKeyEvents');
-    assert.deepEqual(menuKeyEvents, [{key:'Delete', code:'Delete', trusted:true, target:'menuitem'}],
-      'the shortcut probe must actually reach a menu item as one trusted key event');
-    assert.deepEqual(menuKeyCompletion, {
-      keyEvents:1,
-      menuOpen:true,
-      activeRole:'menuitem',
-    }, 'the live-state assertion runs after the trusted key event and two rendered frames');
-    await press(page, 'Escape');
-    await waitForNoMenu();
-
-    // The stage-only dismissal target must consume an outside pointer action.
-    // Comment is selected because any fall-through to the overlay would create
-    // an annotation, making this guard capable of failing.
-    await revealFloatingTool(page, 'Comment (C)');
-    await clickAtCurrentPosition(page, tool('Comment (C)'));
-    await until(() => currentWorkingState()?.tool === 'comment', 'Comment tool before menu dismissal');
-    const stateBeforeDismiss = structuredClone(currentWorkingState());
-    await openToolsMenu();
-    await evaluate(page, `(() => {
-      window.t012MenuDismissEvents = [];
-      for (const type of ['pointerdown', 'pointerup', 'click']) {
-        document.addEventListener(type, event => {
-          const target = event.target;
-          window.t012MenuDismissEvents.push({
-            type,
-            trusted:event.isTrusted,
-            target:target?.hasAttribute?.('data-review-tools-dismiss') ? 'dismiss'
-              : target?.closest?.('.dude-review-overlay') ? 'overlay'
-                : target?.tagName || null,
-          });
-        }, {capture:true, once:true});
-      }
-    })()`);
-    const dismissPoint = await evaluate(page, `(() => {
-      const stage = document.querySelector('[data-review-tools]').parentElement.getBoundingClientRect();
-      for (const [x, y] of [
-        [stage.left + stage.width * .5, stage.top + stage.height * .5],
-        [stage.left + stage.width * .75, stage.top + stage.height * .75],
-        [stage.left + stage.width * .35, stage.top + stage.height * .75],
-      ]) {
-        if (document.elementFromPoint(x, y)?.hasAttribute('data-review-tools-dismiss')) return {x, y};
-      }
-      return null;
-    })()`);
-    assert.ok(dismissPoint, 'a real point on the stage dismissal layer must be hit-testable');
-    await page.send('Input.dispatchMouseEvent', {
-      type:'mousePressed', ...dismissPoint, button:'left', buttons:1, clickCount:1,
-    });
-    await page.send('Input.dispatchMouseEvent', {
-      type:'mouseReleased', ...dismissPoint, button:'left', buttons:0, clickCount:1,
-    });
-    await waitForNoMenu();
-    const dismissEvents = await evaluate(page, 'window.t012MenuDismissEvents');
-    assert.deepEqual(
-      dismissEvents.map(({type, trusted, target}) => ({type, trusted, target})),
-      [
-        {type:'pointerdown', trusted:true, target:'dismiss'},
-        {type:'pointerup', trusted:true, target:'dismiss'},
-        {type:'click', trusted:true, target:'dismiss'},
-      ],
-      'outside dismissal must end on its own layer without reaching the annotation overlay',
-    );
-    assert.deepEqual(currentWorkingState(), stateBeforeDismiss,
-      'outside-menu dismissal must not start or alter an annotation');
-
-    await revealFloatingTool(page, 'Box (B)');
-    await clickAtCurrentPosition(page, tool('Box (B)'));
-    await until(() => currentWorkingState()?.tool === 'box', 'Box tool restored after dismissal proof');
-    const cornerResults = [];
-    for (const [label, expectedX, expectedY] of [
-      ['Top left', 'minX', 'minY'],
-      ['Top right', 'maxX', 'minY'],
-      ['Bottom left', 'minX', 'maxY'],
-      ['Bottom right', 'maxX', 'maxY'],
-    ]) {
-      const result = await chooseToolsPosition(label);
-      const landed = result.landed;
-      assert.deepEqual(landed.offset, {
-        x:landed.layout[expectedX],
-        y:landed.layout[expectedY],
-      }, `${label}: native menu selection must use the exact measured clamp limits`);
-      assertLayoutPlacement(landed, `${label} pointer placement`);
-      assert.deepEqual(landed.frame, movableBaseline.frame);
-      assert.deepEqual(landed.iframe, movableBaseline.iframe);
-      assert.deepEqual(currentWorkingState().annotations, [annotationBeforeMove]);
-      assert.match(landed.moveStatus,
-        new RegExp(`\\b${label.startsWith('Top') ? 'top' : 'bottom'}\\b`));
-      assert.match(landed.moveStatus,
-        new RegExp(`\\b${label.endsWith('left') ? 'left' : 'right'}\\b`));
-      cornerResults.push({label, opened:result.opened.opened, landed});
-    }
-    const explicitReset = await chooseToolsPosition('Reset to default spot');
-    assert.deepEqual(explicitReset.landed.offset, {x:0, y:0});
-    assert.equal(explicitReset.landed.moveStatus, 'Tools at the default spot.');
-    assertLayoutPlacement(explicitReset.landed, 'explicit pointer reset');
-
-    const chosenPointerPosition = await chooseToolsPosition('Top right');
-    const pointerMoved = chosenPointerPosition.landed;
-    assertLayoutPlacement(pointerMoved, 'pointer-moved palette');
-    assert.notDeepEqual(pointerMoved.offset, movableBaseline.offset,
-      'a native click-only menu choice must move the palette');
-    assert.deepEqual(pointerMoved.frame, movableBaseline.frame,
-      'moving the palette must not resize or move the admitted frame');
-    assert.deepEqual(pointerMoved.iframe, movableBaseline.iframe,
-      'moving the palette must not resize or move the source iframe');
-    assert.equal(pointerMoved.reviewStatus, 'Review');
-    assert.equal(pointerMoved.comments, 'Comments (1)');
-    assert.deepEqual(currentWorkingState().annotations, [annotationBeforeMove],
-      'click-only pointer movement must neither create nor alter an annotation');
-    movementState.pointer = {
-      baseline: movableBaseline,
-      moved: pointerMoved,
-      annotationsAfterPointerChoice: currentWorkingState().annotations.length,
-    };
-    movementState.menu = {
-      nativeAccessibility:exposedMenuNodes,
-      initial:menuContract,
-      keyEvents:menuKeyEvents,
-      keyCompletion:menuKeyCompletion,
-      keyLiveState:{before:liveBeforeMenuKey, after:liveAfterMenuKey},
-      dismissal:{point:dismissPoint, events:dismissEvents},
-      corners:cornerResults,
-      explicitReset,
-      chosenPointerPosition,
-    };
-
-    // The parked position survives ordinary Review disclosure navigation. Keep
-    // Source open until it is placed, so the check sees a disclosure that was
-    // actually shown, then return to the parked spot once it has closed. While
-    // it is open, the pinned frame, its iframe, and the marker geometry hold;
-    // only focus moves, into Source.
-    const pinnedGeometry = ({frame, viewBox, markers, outer:{focused, ...outer}, sameIframe}) => ({
-      frame, viewBox, markers, outer, sameIframe,
-    });
-    const pinnedBeforeSource = pinnedGeometry(await pinSnapshot());
-    await clickAtCurrentPosition(page, button('Source'));
-    pinningState.sourceDisclosure.pinned =
-      await openedSourceDisclosure(page, 'Source over the parked palette');
-    assert.equal(pinningState.sourceDisclosure.pinned.withinViewport, true,
-      'Source fits the short panel over the parked palette');
-    assert.deepEqual(pinningState.sourceDisclosure.pinned.page.overflow,
-      {horizontal:false, vertical:false}, 'revealing Source over a pinned frame adds no page scrollbar');
-    assert.deepEqual(pinnedGeometry(await pinSnapshot()), pinnedBeforeSource,
-      'revealing Source leaves the pinned frame, its iframe, and the marker geometry unchanged');
-    assert.deepEqual(currentWorkingState().annotations, [annotationBeforeMove],
-      'revealing Source leaves the stored annotation unchanged');
-    await escapeSourceDisclosure(page, 'parked-palette');
-    // The stage observer answers at the next rendering step after Source
-    // unmounts, before that frame paints; read the palette after it.
-    await settlePalette();
-    const stayed = await paletteState();
-    assert.deepEqual(stayed.offset, pointerMoved.offset);
-    assert.deepEqual(stayed.palette, pointerMoved.palette);
-    assert.deepEqual(stayed.frame, movableBaseline.frame);
-
-    // A narrower panel shows the parked palette clamped to the smaller stage,
-    // the way a window stays on screen. Restoring the panel restores the spot
-    // the reviewer chose instead of keeping the narrower clamp.
-    await viewport(page, 900, 'light', 300, 2);
-    await until(async () => (await paletteState()).layout.stageClientWidth
-      < movableBaseline.layout.stageClientWidth, 'narrower Review panel');
-    await settlePalette();
-    const narrowed = await paletteState();
-    assertLayoutPlacement(narrowed, 'parked palette in a narrower panel');
-    assert.equal(narrowed.offset.x, narrowed.layout.maxX,
-      'a narrower panel clamps the parked palette to its right edge');
-    await viewport(page, 1000, 'light', 300, 2);
-    await until(async () => (await paletteState()).layout.stageClientWidth
-      === movableBaseline.layout.stageClientWidth, 'Review panel restored to its original width');
-    await settlePalette();
-    const restored = await paletteState();
-    assert.deepEqual(restored.offset, pointerMoved.offset,
-      'restoring the panel returns the palette to its parked spot');
-    assert.deepEqual(restored.palette, pointerMoved.palette);
-    assert.deepEqual(restored.frame, movableBaseline.frame);
-    movementState.panelRoundTrip = {narrowed, restored};
-
-    // The exact mock area hidden at home is drawable immediately after the
-    // click-only move. Undo only this second box so the pre-existing history
-    // path below continues from its original one-annotation state.
-    const vacatedHit = await evaluate(page, `(() => {
-      const point = ${JSON.stringify(formerlyCovered.from)};
-      const hit = document.elementFromPoint(point.x, point.y);
-      const overlay = document.querySelector('.dude-review-overlay');
-      return Boolean(hit && (hit === overlay || overlay.contains(hit)));
-    })()`);
-    assert.equal(vacatedHit, true, 'moving the palette exposes its former mock target');
-    await page.send('Input.dispatchMouseEvent', {
-      type:'mouseMoved',
-      ...formerlyCovered.from,
-    });
-    await page.send('Input.dispatchMouseEvent', {
-      type:'mousePressed',
-      ...formerlyCovered.from,
-      button:'left',
-      buttons:1,
-      clickCount:1,
-    });
-    await page.send('Input.dispatchMouseEvent', {
-      type:'mouseMoved',
-      ...formerlyCovered.to,
-      button:'left',
-      buttons:1,
-    });
-    await page.send('Input.dispatchMouseEvent', {
-      type:'mouseReleased',
-      ...formerlyCovered.to,
-      button:'left',
-      buttons:0,
-      clickCount:1,
-    });
-    await until(() => evaluate(page, `Boolean(${button('Comments (2)')})`),
-      'drawing still works immediately after a click-only palette move');
-    await until(() => currentWorkingState()?.annotations?.length === 2,
-      'post-move annotation autosaved');
-    assert.deepEqual(currentWorkingState().annotations[0], annotationBeforeMove,
-      'the existing annotation survives drawing after a palette move');
-    movementState.pointer.formerlyCovered = {
-      ...formerlyCovered,
-      annotationsAfterDrawing: currentWorkingState().annotations.length,
-    };
-    await revealFloatingTool(page, 'Undo annotation');
-    await clickAtCurrentPosition(page, tool('Undo annotation'));
-    await until(() => evaluate(page, `Boolean(${button('Comments (1)')})`),
-      'remove only the post-move regression box');
-    await until(() => currentWorkingState()?.annotations?.length === 1,
-      'post-move regression box undo autosaved');
-    assert.deepEqual(currentWorkingState().annotations, [annotationBeforeMove]);
-
-    // Direct manipulation remains a separate grip-only path. Moving far
-    // enough to cross the drag threshold must suppress its trailing click,
-    // retain the annotation, and leave the new position menu closed.
-    const beforeDrag = await paletteState();
-    await dragPalette(-Math.round(movableBaseline.layout.stageClientWidth * .25), 20);
-    const afterDrag = await paletteState();
-    assert.notDeepEqual(afterDrag.offset, beforeDrag.offset, 'native grip drag still moves the palette');
-    assert.equal(afterDrag.menu, null, 'the trailing drag click must not open the position menu');
-    assert.notEqual(afterDrag.gripExpanded, 'true');
-    assertLayoutPlacement(afterDrag, 'native grip drag');
-    assert.deepEqual(afterDrag.frame, movableBaseline.frame);
-    assert.deepEqual(afterDrag.iframe, movableBaseline.iframe);
-    assert.deepEqual(currentWorkingState().annotations, [annotationBeforeMove],
-      'grip dragging must not alter the retained annotation');
-    movementState.drag = {before:beforeDrag, after:afterDrag};
-
-    // Reach the grip through native Tab order, then verify both key steps and
-    // the palette-specific live region without confusing it with the workflow
-    // status region that shares role=status. The path starts from Source.
-    await clickAtCurrentPosition(page, button('Source'));
-    await openedSourceDisclosure(page, 'Source before the grip Tab path');
-    await escapeSourceDisclosure(page, 'grip Tab path');
-    const gripTabPath = await tabToGrip();
-    const keyboardBefore = await paletteState();
-    assert.equal(keyboardBefore.grip.hit.every(Boolean), true);
-    await pressNavigationKey(page, 'ArrowLeft');
-    await settlePalette();
-    const oneStep = await paletteState();
-    assert.equal(oneStep.offset.x, Math.max(
-      keyboardBefore.layout.minX,
-      keyboardBefore.offset.x - 16,
-    ));
-    assert.equal(oneStep.offset.y, keyboardBefore.offset.y);
-    await pressNavigationKey(page, 'ArrowLeft', 'ArrowLeft', 8);
-    await settlePalette();
-    const longStep = await paletteState();
-    assert.equal(longStep.offset.x, Math.max(oneStep.layout.minX, oneStep.offset.x - 48));
-    assert.equal(longStep.offset.y, oneStep.offset.y);
-    assert.match(longStep.moveStatus, /^Tools .*from the default spot\./);
-    assert.deepEqual(longStep.workflowStatuses, movableBaseline.workflowStatuses,
-      'keyboard movement must not overwrite the workflow status region');
-    const politeStatusRegions = axLiveRegions(await page.send('Accessibility.getFullAXTree'))
-      .filter(region => region.role === 'status' && region.live === 'polite');
-    const matchingMoveRegions = politeStatusRegions
-      .filter(region => region.role === 'status'
-        && region.live === 'polite'
-        && region.text === longStep.moveStatus);
-    assert.equal(matchingMoveRegions.length, 1,
-      `the keyboard landing position reaches exactly one native polite status region: ${
-        JSON.stringify(politeStatusRegions)}`);
-    assert.deepEqual(longStep.frame, movableBaseline.frame);
-    assert.equal(longStep.reviewStatus, 'Review');
-    assert.equal(longStep.comments, 'Comments (1)');
-    movementState.keyboard = {
-      tabPath: gripTabPath,
-      before: keyboardBefore,
-      oneStep,
-      longStep,
-      matchingMoveRegions,
-    };
-
-    // Exercise all four bounds independently. Expected offsets come from
-    // offsetLeft/Top/Width/Height and stage client dimensions, never from an
-    // already transformed bounding rectangle (the historical drift trap).
-    for (const [key, axis, bound, edge] of [
-      ['ArrowLeft', 'x', 'minX', 'left'],
-      ['ArrowUp', 'y', 'minY', 'top'],
-      ['ArrowRight', 'x', 'maxX', 'right'],
-      ['ArrowDown', 'y', 'maxY', 'bottom'],
-    ]) {
-      await pressNavigationKey(page, 'Home');
-      for (let step = 0; step < 24; step += 1) {
-        await pressNavigationKey(page, key, key, 8);
-      }
-      await settlePalette();
-      const clamped = await paletteState();
-      assert.deepEqual(clamped.layout, movableBaseline.layout,
-        `${edge}: transforms must not change the layout inputs used for clamping`);
-      assert.equal(clamped.offset[axis], clamped.layout[bound],
-        `${edge}: exposed offset must land on the layout-derived bound`);
-      assert.equal(clamped.grip.hit.every(Boolean), true,
-        `${edge}: the clamped Move tools grip remains wholly hit-testable`);
-      assert.match(clamped.moveStatus, new RegExp(`\\b${edge} edge\\b`));
-      assertLayoutPlacement(clamped, `${edge}-clamped palette`);
-      movementState.edges.push({key, axis, bound, edge, state:clamped});
-    }
-    await pressNavigationKey(page, 'Home');
-    await settlePalette();
-    const returnedHome = await paletteState();
-    assert.deepEqual(returnedHome.offset, {x:0, y:0});
-    assert.deepEqual(returnedHome.palette, movableBaseline.palette,
-      'Home must recover the exact default palette spot');
-
-    // Each orientation starts from its own home corner rather than carrying a
-    // stale transform from the prior placement.
-    await dragPalette(180, 0);
-    const verticalOffset = (await paletteState()).offset;
-    assert.notDeepEqual(verticalOffset, {x:0, y:0});
-    await clickAtCurrentPosition(page, toggle);
-    await until(() => evaluate(page, `${toggle}.getAttribute('aria-label') === 'Switch tools to vertical'`),
-      'movable palette horizontal placement');
-    const horizontalBeforeFrame = await paletteState();
-    await settleFocusPaint(page);
-    const horizontalHome = await paletteState();
-    assert.deepEqual(horizontalHome.offset, {x:0, y:0});
-    assertLayoutPlacement(horizontalHome, 'horizontal reset after its native frame');
-    await dragPalette(-120, -20);
-    const horizontalOffset = (await paletteState()).offset;
-    assert.notDeepEqual(horizontalOffset, {x:0, y:0});
-    await clickAtCurrentPosition(page, toggle);
-    await until(() => evaluate(page, `${toggle}.getAttribute('aria-label') === 'Switch tools to horizontal'`),
-      'movable palette vertical placement');
-    const verticalBeforeFrame = await paletteState();
-    await settleFocusPaint(page);
-    const verticalHome = await paletteState();
-    assert.deepEqual(verticalHome.offset, {x:0, y:0});
-    assert.deepEqual(verticalHome.frame, movableBaseline.frame);
-    assertLayoutPlacement(verticalHome, 'vertical reset after its native frame');
-    assert.equal(verticalHome.grip.hit.every(Boolean), true, 'the reset palette remains natively reachable');
-    movementState.orientationReset = {
-      verticalOffset,
-      horizontalBeforeFrame,
-      horizontalHome,
-      horizontalOffset,
-      verticalBeforeFrame,
-      verticalHome,
-    };
-    movementState.frameResizeObservations = await evaluate(page, 'window.floatingFrameSizes');
-    assert.deepEqual(movementState.frameResizeObservations, [],
-      'palette transforms must not trigger even an intermediate frame resize');
-    await checkpoint('movable-returned-vertical');
-
-    await revealFloatingTool(page, 'Undo annotation');
-    await clickAtCurrentPosition(page, tool('Undo annotation'));
-    await until(() => evaluate(page, `Boolean(${button('Comments (1)')})
-      && !${tool('Redo annotation')}.matches(':disabled,[aria-disabled="true"]')`), 'native Undo of pointer comment text');
-    await revealFloatingTool(page, 'Undo annotation');
-    await clickAtCurrentPosition(page, tool('Undo annotation'));
-    await until(() => evaluate(page, `Boolean(${button('Comments (0)')})`), 'native Undo');
-    expectedComments = 'Comments (0)';
-    const emptyWorking = await until(() => {
-      const working = currentWorkingState();
-      return working?.annotations?.length === 0 ? working : null;
-    }, 'undo-to-empty autosaved');
-    const emptyAtOriginalPanel = await pinSnapshot();
-    assert.equal(emptyAtOriginalPanel.frame.pinned, true,
-      'undo-to-empty must not release the validated frame lock');
-    assert.deepEqual(
-      {
-        width:emptyAtOriginalPanel.frame.clientWidth,
-        height:emptyAtOriginalPanel.frame.clientHeight,
-        inlineWidth:emptyAtOriginalPanel.frame.inlineWidth,
-        inlineHeight:emptyAtOriginalPanel.frame.inlineHeight,
-      },
-      {
-        width:pointerPin.frame.clientWidth,
-        height:pointerPin.frame.clientHeight,
-        inlineWidth:pointerPin.frame.inlineWidth,
-        inlineHeight:pointerPin.frame.inlineHeight,
-      },
-    );
-    await viewport(page, 780, 'light', 400, 2);
-    await until(async () => {
-      const value = await pinSnapshot();
-      return value.status === 'Review' && value.outer.scrollWidth > value.outer.clientWidth
-        ? value : null;
-    }, 'empty pinned frame remains wider than its outer panel');
-    const emptyAtNarrowPanel = await pinSnapshot();
-    assert.deepEqual(currentWorkingState(), emptyWorking,
-      'an empty undo history cannot adopt the resized panel geometry');
-    assert.equal(emptyAtNarrowPanel.frame.pinned, true);
-    assert.equal(emptyAtNarrowPanel.frame.clientWidth, pointerPin.frame.clientWidth);
-    assert.equal(emptyAtNarrowPanel.frame.clientHeight, pointerPin.frame.clientHeight);
-    assert.deepEqual(
-      {
-        outsideOuter:emptyAtNarrowPanel.palette.outsideOuter,
-        whollyReachable:emptyAtNarrowPanel.palette.whollyReachable,
-        gripAboveOuter:emptyAtNarrowPanel.palette.gripAboveOuter,
-      },
-      {outsideOuter:true, whollyReachable:true, gripAboveOuter:true},
-    );
-    const retainedEmptyOffset = emptyAtNarrowPanel.palette.offset;
-    await clickAtCurrentPosition(page, `document.querySelector('[data-review-return]')`);
-    await until(() => evaluate(page, `Boolean(${button('Open in Review')})`),
-      'return destination after empty Review');
-    await click(page, button('Open in Review'));
-    await until(() => evaluate(page, `Boolean(${button('Comments (0)')})
-      && !${tool('Box (B)')}.matches(':disabled,[aria-disabled="true"]')`), 'unchanged empty Review reactivation');
-    const emptyReturned = await pinSnapshot();
-    assert.equal(emptyReturned.sameIframe, true,
-      'leave and return retains the exact pinned iframe');
-    assert.equal(emptyReturned.frame.pinned, true);
-    assert.equal(emptyReturned.frame.clientWidth, pointerPin.frame.clientWidth);
-    assert.equal(emptyReturned.frame.clientHeight, pointerPin.frame.clientHeight);
-    assert.equal(emptyReturned.palette.offset, retainedEmptyOffset,
-      'leave and return retains the reachable palette placement');
-    assert.deepEqual(currentWorkingState(), emptyWorking,
-      'leave and return preserves the empty history at its recorded view');
-    pinningState.emptyReturn = {
-      original:emptyAtOriginalPanel,
-      resized:emptyAtNarrowPanel,
-      returned:emptyReturned,
-      working:emptyWorking,
-    };
-    await viewport(page, 1000, 'light', 300, 2);
-    await until(() => evaluate(page, `document.querySelector('.dude-review-frame').clientWidth === ${pointerPin.frame.clientWidth}
-      && document.querySelector('.dude-review-frame').clientHeight === ${pointerPin.frame.clientHeight}
-      && !${tool('Select (V)')}.matches(':disabled,[aria-disabled="true"]')`), 'original panel restored after empty return');
-    pinningState.emptyReturn.restored = await pinSnapshot();
-    await revealFloatingTool(page, 'Select (V)');
-    await clickAtCurrentPosition(page, tool('Select (V)'));
-    for (const label of [...tools.slice(0, 7), 'Redo annotation']) {
-      const focused = await recordTarget(`vertical-key-${label}`, 'document.activeElement');
-      assert.equal(focused.name, label, 'vertical ArrowDown follows Fluent enabled tool order');
-      assert.equal(focused.focused, true);
-      await recordTarget(`vertical-key-pin-${label}`, toggle);
-      await checkpoint(`vertical-key-${label}`);
-      if (label !== 'Redo annotation') await press(page, 'ArrowDown');
-    }
-    await saveRegressionProof(page, output, 'vertical-keyboard-scroll', {targets});
-    await press(page, 'Enter');
-    await until(() => evaluate(page, `Boolean(${button('Comments (1)')})`), 'native keyboard Redo');
-    await clickAtCurrentPosition(page, button('Comments (1)'));
-    await until(() => evaluate(page, `Boolean(document.querySelector('[aria-label="Close comments"]'))`),
-      'comments drawer after native Redo');
-    if (!await evaluate(page, `Boolean(${field('Comment (optional)')})`)) {
-      await clickAtCurrentPosition(page, `document.querySelector('[aria-label^="Annotation 1:"]')`);
-    }
-    await until(() => evaluate(page, `Boolean(${field('Comment (optional)')} && !${field('Comment (optional)')}.disabled)`),
-      'editable restored comment after list selection');
-    await click(page, field('Comment (optional)'));
-    await until(() => evaluate(page, `${field('Comment (optional)')} && !${field('Comment (optional)')}.disabled
-      && document.activeElement === ${field('Comment (optional)')}`), 'native Redo opens its editable comment');
-    await page.send('Input.insertText', {text:'Restored after empty return.'});
-    await until(() => evaluate(page, `${field('Comment (optional)')}.value.includes(
-      'Restored after empty return.'
-    )`), 'native edit clears the superseded Redo branch');
-    await clickAtCurrentPosition(page, `document.querySelector('[aria-label="Close comments"]')`);
-    await waitForPaletteUncovered();
-    expectedComments = 'Comments (1)';
-    const tabPath = [];
-    for (let step = 0; step < 30; step++) {
-      if (await evaluate(page, `document.activeElement === (${toggle})`)) break;
-      await press(page, 'Tab');
-      tabPath.push(await evaluate(page, `document.activeElement?.getAttribute('aria-label')
-        || document.activeElement?.innerText?.trim()`));
-    }
-    keyboardReachability.verticalTabPath = tabPath;
-    keyboardReachability.verticalToggle = await recordTarget('keyboard-toggle-vertical', toggle);
-    keyboardReachability.verticalReached = await evaluate(page, `document.activeElement === (${toggle})`);
-    await saveRegressionProof(page, output, 'keyboard-toggle-vertical', {keyboardReachability});
-    assert.equal(keyboardReachability.verticalReached, true,
-      `Tab reaches the pinned switch after Redo disables itself: ${JSON.stringify(tabPath)}`);
-    await press(page, 'Enter');
-    await checkpoint('annotated-horizontal');
-    await clickAtCurrentPosition(page, tool('Select (V)'));
-    await press(page, 'ArrowRight');
-    assert.equal((await recordTarget('horizontal-key-comment', 'document.activeElement')).name, 'Comment (C)');
-    const horizontalTabPath = [];
-    for (let step = 0; step < 4; step++) {
-      if (await evaluate(page, `document.activeElement === (${toggle})`)) break;
-      await press(page, 'Tab');
-      horizontalTabPath.push(await evaluate(page, `document.activeElement?.getAttribute('aria-label')
-        || document.activeElement?.innerText?.trim()`));
-    }
-    keyboardReachability.horizontalTabPath = horizontalTabPath;
-    keyboardReachability.horizontalToggle = await recordTarget('keyboard-toggle-horizontal', toggle);
-    keyboardReachability.horizontalReached = await evaluate(page, `document.activeElement === (${toggle})`);
-    assert.equal(keyboardReachability.horizontalReached, true,
-      `Tab reaches the pinned horizontal switch from the toolbar: ${JSON.stringify(horizontalTabPath)}`);
-
-    // Save, Comments, and Send remain separate reachable workflow controls.
-    await until(() => evaluate(page, `${button('Save markup')}.matches('[aria-disabled="true"]')
-      && ${describedText(button('Save markup'))}
-        === 'Markup is already saved. Your work is kept as you go, so there is nothing waiting to save.'`),
-    'comment history autosave settled before workflow-state assertions');
-    for (const name of ['Save markup','Comments (1)','Send annotations']) {
-      const target = await recordTarget(`workflow-${name}`, button(name));
-      const inPalette = await evaluate(page, `Boolean((${button(name)}).closest('[data-review-tools]'))`);
-      workflowState[name] = {...target, inPalette};
-      assert.equal(inPalette, false);
-    }
-    await clickAtCurrentPosition(page, button('Comments (1)'));
-    await until(() => evaluate(page, `Boolean(document.querySelector('[aria-label="Close comments"]'))`),
-      'native Comments drawer action');
-    await checkpoint('comments-open');
-    if (!await evaluate(page, `Boolean(${field('Comment (optional)')})`)) {
-      await clickAtCurrentPosition(
-        page,
-        `document.querySelector('[aria-label^="Annotation 1:"]')`,
-      );
-    }
-    await until(() => evaluate(page, `Boolean(${field('Comment (optional)')})`),
-      'selected annotation editor after native Comments action');
-    await clickAtCurrentPosition(page, `document.querySelector('[aria-label="Close comments"]')`);
-    await until(() => evaluate(page, `!document.querySelector('[aria-label="Close comments"]')`), 'drawer exit');
-    await until(() => evaluate(page, `${button('Save markup')}.matches('[aria-disabled="true"]')
-      && ${describedText(button('Save markup'))}
-        === 'Markup is already saved. Your work is kept as you go, so there is nothing waiting to save.'`),
-    'comment-caret autosave settled after drawer exit');
-    await clickAtCurrentPosition(page, button('Notes and more'));
-    await until(async () => {
-      if (await evaluate(page, `document.activeElement === (${field('Overall review notes')})`)) return true;
-      await press(page, 'Tab'); return false;
-    }, 'native keyboard notes focus');
-    workflowState.disclosedReasons = await evaluate(page, `document.querySelector(
-      '[data-slot="popover-content"][aria-label="Notes and more"]'
-    )?.innerText || ''`);
-    if (workflowState['Save markup'].disabled) {
-      assert.match(workflowState.disclosedReasons, /Working markup matches the saved revision\./);
-    }
-    if (workflowState['Send annotations'].disabled) {
-      assert.match(workflowState.disclosedReasons, /Image capture unavailable|Add at least one annotation/);
-    }
-    await page.send('Input.insertText', {text:'Short-panel saved notes.'});
-    await clickAtCurrentPosition(page, button('Save markup'));
-    await checkpoint('saved-notes');
-
-    // Palette placement remains ephemeral React state: moving it produces no
-    // working-markup write and no browser-storage write. The fresh workspace
-    // home position and orientation-reset assertions above cover how a new
-    // placement begins without imposing a reset while this workspace is still
-    // intentionally mounted.
-    await until(() => currentWorkingState()?.notes === 'Short-panel saved notes.',
-      'short-panel notes save completion');
-    const workingFile = currentWorkingFile();
-    assert.ok(workingFile);
-    const workingBeforePaletteMove = fs.readFileSync(workingFile);
-    const browserStorageBeforePaletteMove = await evaluate(page, `({
-      local:Object.fromEntries([...Array(localStorage.length)].map((_, index) => {
-        const key = localStorage.key(index); return [key, localStorage.getItem(key)];
-      })),
-      session:Object.fromEntries([...Array(sessionStorage.length)].map((_, index) => {
-        const key = sessionStorage.key(index); return [key, sessionStorage.getItem(key)];
-      })),
-    })`);
-    await dragPalette(-120, -20);
-    const ephemeralMove = await paletteState();
-    assert.notDeepEqual(ephemeralMove.offset, {x:0, y:0});
-    const workingAfterPaletteMove = fs.readFileSync(workingFile);
-    const browserStorageAfterPaletteMove = await evaluate(page, `({
-      local:Object.fromEntries([...Array(localStorage.length)].map((_, index) => {
-        const key = localStorage.key(index); return [key, localStorage.getItem(key)];
-      })),
-      session:Object.fromEntries([...Array(sessionStorage.length)].map((_, index) => {
-        const key = sessionStorage.key(index); return [key, sessionStorage.getItem(key)];
-      })),
-    })`);
-    assert.equal(workingAfterPaletteMove.equals(workingBeforePaletteMove), true,
-      'moving the palette must not persist any working-markup bytes');
-    assert.deepEqual(browserStorageAfterPaletteMove, browserStorageBeforePaletteMove,
-      'moving the palette must not persist any browser-storage bytes');
-    movementState.persistence = {
-      moved:ephemeralMove,
-      workingFile:path.relative(root, workingFile),
-      workingSha256Before:sha256(workingBeforePaletteMove),
-      workingSha256After:sha256(workingAfterPaletteMove),
-      workingBytes:workingAfterPaletteMove.length,
-      browserStorageBefore:browserStorageBeforePaletteMove,
-      browserStorageAfter:browserStorageAfterPaletteMove,
-    };
-
-    // Tools fit their scroller/palette/panel. The chooser is instead owned by
-    // Fluent's viewport-positioned Notes and more portal, which may overlap
-    // the header in a short panel; it must fit that visible, hittable surface.
-    const findings = [];
-    for (const target of targets) {
-      const inOwner = target.checkpoint === 'keyboard-chooser-focused'
-        ? target.popover?.label === 'Notes and more' && target.popover.containsTarget && target.popover.inViewport
-        : target.inPanel;
-      if (!target.inViewport || !inOwner || !target.inPalette || !target.inScroller
-        || !target.hits.every(Boolean) || target.box.width < 24 || target.box.height < 24) {
-        findings.push({issue:'revealed target is not wholly painted and hittable', target});
-      }
-      if (target.name.startsWith('Switch tools to ') && target.title !== target.name) {
-        findings.push({issue:'orientation switch aria-label and title differ', target});
-      }
-    }
-    for (const snapshot of snapshots) {
-      if (!snapshot.palette?.insideVisiblePanel) {
-        findings.push({
-          checkpoint: snapshot.checkpoint,
-          issue: 'floating palette left the visible Review panel',
-          panel: snapshot.panel,
-          palette: snapshot.palette,
-          workspace: snapshot.workspace,
-        });
-      }
-      if (snapshot.frameVisibleHeight !== snapshot.frame.height || snapshot.workspace.scrollTop !== 0
-        || snapshot.iframeSame === false) {
-        findings.push({
-          checkpoint: snapshot.checkpoint,
-          issue: 'ordinary toolbar navigation moved, clipped, or replaced the mock',
-          frame: snapshot.frame,
-          panel: snapshot.panel,
-          workspace: snapshot.workspace,
-        });
-      }
-      if (snapshot.status !== 'Review' || snapshot.comments !== snapshot.expectedComments) {
-        findings.push({
-          checkpoint: snapshot.checkpoint,
-          issue: 'presentation-only toolbar navigation changed or staled Review state',
-          status: snapshot.status,
-          comments: snapshot.comments,
-          expectedComments: snapshot.expectedComments,
-        });
-      }
-    }
-    const byCheckpoint = Object.fromEntries(snapshots.map(snapshot => [snapshot.checkpoint, snapshot]));
-    const expectedEnabled = [
-      'Move tools', 'Select (V)', 'Comment (C)', 'Box (B)', 'Circle (O)',
-      'Arrow (A)', 'Line (L)', 'Highlight (H)', 'Switch tools to horizontal',
-    ];
-    if (JSON.stringify(byCheckpoint['ready-vertical'].controls.map(({ name }) => name))
-      !== JSON.stringify(expectedEnabled)) {
-      findings.push({
-        checkpoint: 'ready-vertical',
-        issue: 'enabled vertical toolbar contract changed',
-        actual: byCheckpoint['ready-vertical'].controls.map(({ name }) => name),
-        expected: expectedEnabled,
-      });
-    }
-    for (const [checkpoint, expectedOrientation] of [
-      ['ready-vertical', 'vertical'],
-      ['pointer-horizontal', 'horizontal'],
-      ['pointer-return-vertical', 'vertical'],
-      ['keyboard-horizontal', 'horizontal'],
-      ['keyboard-vertical', 'vertical'],
-    ]) {
-      if (byCheckpoint[checkpoint].toolbar?.orientation !== expectedOrientation) {
-        findings.push({
-          checkpoint,
-          issue: 'toolbar aria-orientation does not match its rendered direction',
-          actual: byCheckpoint[checkpoint].toolbar?.orientation,
-          expected: expectedOrientation,
-        });
-      }
-    }
-    const normalPanelSnapshots = snapshots.filter(({viewport}) => (
-      viewport.width === shortPanelFixture.viewport.width
-      && viewport.height === shortPanelFixture.viewport.height
-      && viewport.dpr === shortPanelFixture.viewport.dpr
-    ));
-    const frameFields = ['x', 'y', 'top', 'right', 'bottom', 'left', 'width', 'height'];
-    const expectedRawFrame = shortViewport.rawFrame;
-    const expectedNormalizationDelta = shortPanelFixture.normalizationDelta;
-    const normalizationDelta = shortViewport.height - expectedRawFrame.height;
-    const expectedPinnedFrame = {
-      ...expectedRawFrame,
-      bottom:expectedRawFrame.bottom + normalizationDelta,
-      height:shortViewport.height,
-    };
-    const firstPinnedIndex = normalPanelSnapshots.findIndex(({framePinned}) => framePinned);
-    const pinSequence = normalPanelSnapshots.map(({checkpoint, framePinned}) => ({
-      checkpoint,
-      framePinned,
-    }));
-    const expectedFrame = snapshot => (
-      snapshot.framePinned ? expectedPinnedFrame : expectedRawFrame
-    );
-    const frameMismatches = normalPanelSnapshots
-      .filter(snapshot => frameFields.some(
-        field => snapshot.frame?.[field] !== expectedFrame(snapshot)[field],
-      ))
-      .map(snapshot => ({
-        checkpoint:snapshot.checkpoint,
-        framePinned:snapshot.framePinned,
-        actual:snapshot.frame,
-        expected:expectedFrame(snapshot),
-      }));
-    const actualPinnedFrame = normalPanelSnapshots[firstPinnedIndex]?.frame || null;
-    const changedFields = actualPinnedFrame
-      ? frameFields.filter(field => actualPinnedFrame[field] !== expectedRawFrame[field])
-      : [];
-    const actualNormalization = actualPinnedFrame ? {
-      height:actualPinnedFrame.height - expectedRawFrame.height,
-      bottom:actualPinnedFrame.bottom - expectedRawFrame.bottom,
-    } : null;
-    if (normalPanelSnapshots.length !== snapshots.length
-      || firstPinnedIndex <= 0
-      || normalPanelSnapshots.slice(0, firstPinnedIndex).some(({framePinned}) => framePinned)
-      || normalPanelSnapshots.slice(firstPinnedIndex).some(({framePinned}) => !framePinned)
-      || expectedNormalizationDelta !== 0.5
-      || normalizationDelta !== expectedNormalizationDelta
-      || JSON.stringify(changedFields) !== JSON.stringify(['bottom', 'height'])
-      || actualNormalization?.height !== expectedNormalizationDelta
-      || actualNormalization?.bottom !== expectedNormalizationDelta
-      || frameMismatches.length !== 0) {
-      findings.push({
-        checkpoint: 'all',
-        issue: 'toolbar navigation changed the frame beyond its one-time half-pixel pin normalization',
-        expectedRawFrame,
-        expectedPinnedFrame,
-        normalizationDelta,
-        actualNormalization,
-        changedFields,
-        firstPinnedIndex,
-        pinSequence,
-        frameMismatches,
-      });
-    }
-
-    // A real change to the reviewed frame is still invalidating. This control
-    // keeps the ordinary-panel-resize assertion from passing merely because
-    // the engine stopped observing geometry altogether.
-    await openReviewDetails(page);
-    await click(page, button('Scroll mock down'));
-    await until(() => evaluate(page, `!${button('Scroll mock up')}.disabled`),
-      'native mock scroll moved away from the anchored header');
-    await click(page, button('Scroll mock up'));
-    await until(() => evaluate(page, `${button('Scroll mock up')}.disabled
-      && document.querySelectorAll('.dude-review-overlay [data-annotation]').length === 1`),
-    'native mock scroll returned and revalidated the retained marker');
-    await until(() => evaluate(page, `${button('Save markup')}.matches('[aria-disabled="true"]')
-      && ${describedText(button('Save markup'))}
-        === 'Markup is already saved. Your work is kept as you go, so there is nothing waiting to save.'`),
-    'scroll restoration autosave settled before genuine drift');
-    const genuineBefore = await pinSnapshot();
-    const genuineWorkingBefore = fs.readFileSync(workingFile);
-    pinningState.genuineFrameChange = {before:genuineBefore};
-    assert.equal(genuineBefore.markers.length, 1,
-      'the genuine-change control starts with one painted retained annotation');
-    await evaluate(page, `document.querySelector('.dude-review-frame').style.width
-      = '${genuineBefore.frame.clientWidth - 24}px'`);
-    await until(async () => {
-      const value = await pinSnapshot();
-      return value.status === 'Stale source' ? value : null;
-    }, 'genuine reviewed-frame size invalidation');
-    const genuineAfter = await pinSnapshot();
-    assert.equal(genuineAfter.frame.clientWidth, genuineBefore.frame.clientWidth - 24);
-    assert.equal(genuineAfter.markers.length, 0,
-      'genuine frame drift immediately suppresses stale marker paint');
-    assert.equal(fs.readFileSync(workingFile).equals(genuineWorkingBefore), true,
-      'genuine drift neither clears, rebases, filters, nor saves over retained markup');
-    const controlByName = Object.fromEntries(genuineAfter.controls.map(control => [control.name, control]));
-    for (const name of [
-      'Select (V)', 'Comment (C)', 'Box (B)', 'Circle (O)',
-      'Arrow (A)', 'Line (L)', 'Highlight (H)', 'Save markup', 'Send annotations',
-    ]) {
-      assert.equal(controlByName[name]?.disabled, true, `${name} is guarded after genuine drift`);
-      assert.ok(
-        controlByName[name]?.title
-          || controlByName[name]?.describedBy.some(Boolean),
-        `${name} discloses why it is unavailable`,
-      );
-    }
-    assert.equal(controlByName['Comments (1)']?.disabled, false,
-      'retained comments remain inspectable');
-    assert.equal(controlByName['Restore recorded view']?.disabled, false,
-      'the stale same-submission session has an enabled recovery path');
-    assert.match(
-      controlByName['Restore recorded view']?.title || '',
-      /same submission\. Nothing is sent\./,
-      'the recovery action is honestly named and scoped',
-    );
-    assert.equal(
-      fixture.provider.read().requests.find(
-        ({requestHandle}) => requestHandle === publication.record.requestHandle,
-      ).phase,
-      'pending',
-      'genuine drift does not consume the waiting request',
-    );
-    pinningState.genuineFrameChange = {
-      ...pinningState.genuineFrameChange,
-      after:genuineAfter,
-      workingSha256:sha256(genuineWorkingBefore),
-    };
-    const expectedRestoredWorking = JSON.parse(genuineWorkingBefore).state;
-    const reviewsDirectory = path.dirname(path.dirname(workingFile));
-    const submissionDirectories = fs.readdirSync(reviewsDirectory).sort();
-    const restoreSameSubmission = async label => {
-      await click(page, button('Restore recorded view'));
-      const restored = await until(async () => {
-        const value = await pinSnapshot();
-        return value.status === 'Review' && value.frame.pinned
-          && value.frame.clientWidth === genuineBefore.frame.clientWidth
-          && value.frame.clientHeight === genuineBefore.frame.clientHeight
-          && value.markers.length === 1
-          && !value.controls.find(control => control.name === 'Send annotations')?.disabled
-          ? value : null;
-      }, `${label} same-submission restoration`, 30_000);
-      assert.deepEqual(currentWorkingState(), expectedRestoredWorking,
-        `${label} restores every original annotation, view, anchor, note, and caret`);
-      assert.deepEqual(fs.readdirSync(reviewsDirectory).sort(), submissionDirectories,
-        `${label} allocates no new review submission`);
-      assert.equal(restored.palette.offset, genuineBefore.palette.offset,
-        `${label} retains the reachable palette placement`);
-      assert.ok(restored.controls.some(
-        ({name}) => name === 'Read review notice: Recorded view restored',
-      ), `${label} is claimed only after the restored engine is ready`);
-      return restored;
-    };
-    const restoredAfterFrame = await restoreSameSubmission('frame-size');
-
-    await viewport(page, 1000, 'dark', 300, 2);
-    const staleTheme = await until(async () => {
-      const value = await pinSnapshot();
-      return value.status === 'Stale source' ? value : null;
-    }, 'genuine theme invalidation');
-    assert.equal(staleTheme.markers.length, 0,
-      'theme drift immediately suppresses marker paint');
-    assert.deepEqual(currentWorkingState(), expectedRestoredWorking);
-    assert.equal(fs.readFileSync(workingFile).equals(genuineWorkingBefore), true);
-    await viewport(page, 1000, 'light', 300, 2);
-    const restoredAfterTheme = await restoreSameSubmission('theme');
-
-    await viewport(page, 1000, 'light', 300, 3);
-    const staleDpr = await until(async () => {
-      const value = await pinSnapshot();
-      return value.status === 'Stale source' ? value : null;
-    }, 'genuine display-scale invalidation');
-    assert.equal(staleDpr.markers.length, 0,
-      'DPR drift immediately suppresses marker paint');
-    assert.deepEqual(currentWorkingState(), expectedRestoredWorking);
-    assert.equal(fs.readFileSync(workingFile).equals(genuineWorkingBefore), true);
-    assert.deepEqual(fs.readdirSync(reviewsDirectory).sort(), submissionDirectories);
-    assert.equal(
-      fixture.provider.read().requests.find(
-        ({requestHandle}) => requestHandle === publication.record.requestHandle,
-      ).phase,
-      'pending',
-      'frame, theme, and DPR invalidation leave the original request pending',
-    );
-    await viewport(page, 1000, 'light', 300, 2);
-    pinningState.genuineFrameChange = {
-      ...pinningState.genuineFrameChange,
-      restoredAfterFrame,
-      staleTheme,
-      restoredAfterTheme,
-      staleDpr,
-      submissionDirectories,
-    };
-    writeEvidenceJson(output, 'short-panel-floating-toolbar.metrics', {
-      fixtureSourceRevision: preview.artifact.revision,
-      browser: browserState.version,
-      snapshots,
-      targets,
-      keyboardReachability,
-      workflowState,
-      movementState,
-      pinningState,
-      runtimeErrors,
-      findings,
-    });
-    await saveRegressionProof(page, output, 'short-panel-floating-toolbar', {
-      snapshots,
-      findings,
-    });
-    assert.deepEqual(runtimeErrors, []);
-    assert.deepEqual(
-      findings,
-      [],
-      'short-panel floating tools must remain wholly painted, hittable, and reachable after real wheel/focus navigation',
-    );
-  } finally {
-    const positionedCleanup = wheelExperiment.variants.positioned.cleanup ?? {
-      observer:null,
-      publication:false,
-      browser:false,
-      fixture:false,
-      board:false,
-    };
-    wheelExperiment.variants.positioned.cleanup = positionedCleanup;
-    await runCleanupSteps(
-      async () => {
-        if (!wheelObserver) return;
-        positionedCleanup.observer = await wheelObserver.close();
-        wheelObserver = null;
-      },
-      async () => {
-        if (!publication) return;
-        publication.controller.abort();
-        await publication.result.catch(() => {});
-        positionedCleanup.publication = true;
-      },
-      async () => {
-        if (!browserState) return;
-        await cleanupBrowserDriver(browserState);
-        positionedCleanup.browser = true;
-        positionedCleanup.profileExists = fs.existsSync(browserState.profile);
-        positionedCleanup.browserAlive = browserState.browser.pid
-          ? browserPidAlive(browserState.browser.pid)
-          : null;
-      },
-      async () => {
-        if (!fixture) return;
-        const fixtureRoot = fixture.root;
-        await fixture.close();
-        positionedCleanup.fixture = true;
-        positionedCleanup.fixtureRootExists = fs.existsSync(fixtureRoot);
-      },
-      async () => {
-        await board.close();
-        positionedCleanup.board = true;
-      },
-    );
-  }
+    // A screen belongs to the appearance it was locked in. The notice says how to go on, and changing back is enough.
+    const marks = `document.querySelectorAll('.dude-review-overlay g[data-annotation]').length`;
+    await viewport(page, 1000, 'dark', 500);
+    await until(async () => (await notice()).startsWith('The display settings changed'), 'the appearance notice');
+    assert.match(await notice(), /Change back, or remove them to go on\.$/);
+    assert.deepEqual([await evaluate(page, marks), await evaluate(page, `${reviewTool('Box (B)')}.getAttribute('aria-disabled')`), bytes()], [0, 'true', before]);
+    await viewport(page, 1000, 'light', 500);
+    await until(async () => await evaluate(page, marks) === 1 && await notice() === '', 'the same screen in its own appearance');
+    assert.equal(bytes(), before);
+  });
 });
 
 test('T012 review regression: master-detail selection and focusable saved state stay non-vacuous', {
-  timeout: 180_000,
+  timeout: 120_000,
   concurrency: false,
 }, async (context) => {
-  if (!browserReady(context)) return;
-  const output = evidence(context, 't012-selection-save');
-  const board = installEmptyBoard();
-  let browserState;
-  let fixture;
-  let publication;
-  const runtimeErrors = [];
-  const network = [];
-  const observations = {
-    convention: {
-      selection: 'Fluent NavItem/mail-client master-detail selection: current-item shape and fill stay distinct from keyboard focus.',
-      scrolling: 'Mail/file/layers master-detail lists reveal a newly selected item with nearest scrolling but do not repeatedly fight user browsing.',
-      disabled: 'Fluent v9 disabledFocusable: an inactive command remains keyboard/AX reachable while native activation has no command effect.',
-      motion: 'The owned target uses CDP focus emulation plus Chromium backgrounding guards after Edge repeatedly reported visibilityState hidden with a zero-time animation timeline.',
-    },
-    shortPanel: [],
-    save: null,
-    initialReveal: null,
-    userScroll: null,
-    markerReveal: null,
-    selectionHistory: null,
-    caretAndFrame: null,
-    responsive: [],
-    oracleFalsification: null,
-    nativeEvents: null,
-    runtimeErrors,
-  };
-  context.after(() => writeEvidenceJson(output, 'selection-save.metrics', observations));
-  try {
-    // Arrange: isolate a synthetic owned mock, real provider/adapter, browser
-    // profile, and review files. No approved design or user review is a fixture.
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-t012-selection-save-'));
-    const feature = createIdea(
-      root,
-      902,
-      'selection-save-regression',
-      'defined',
-      '# Tasks\n\n- [x] T001@cccccccc Closed fixture remains review-eligible.\n',
-    );
-    const preview = createPreview(root, /** @type {any} */ (feature));
-    fixture = await createFixture(root);
-    const scope = {
-      kind: 'feature',
-      ideaPath: feature.ideaPath,
-      specPath: feature.specPath,
-    };
-    const request = requestFor(fixture, 'preview', preview, scope);
-    request.prompt = 'Verify selected annotations and the already-saved command.';
-    publication = await publish(fixture, request);
-    browserState = await startBrowser(2, true);
-    const { page } = browserState;
-    page.on('Runtime.exceptionThrown', event => runtimeErrors.push(event));
-    page.on('Network.requestWillBeSent', event => {
-      if (event.request.url.startsWith(fixture.instance.url)) {
-        network.push({
-          method:event.request.method,
-          path:new URL(event.request.url).pathname,
-          at:Date.now(),
-        });
-      }
-    });
-    await viewport(page, 1000, 'light', 900, 2);
-    await page.send('Page.navigate', {url:fixture.instance.url});
-    await visible(page, 'Connected');
-    await choose(page, 'Show', 'Closed');
-    await until(() => evaluate(page, `document.querySelectorAll('[data-work-path]').length === 1`), '1 closed work item');
-    await click(page, `document.querySelector('[data-work-path="${feature.ideaPath}"]')`);
-    await openFeatureReview(page);
-    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-      && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`),
-    'selection/save Review engine', 60_000);
-    await evaluate(page, `(() => {
-      window.__t012NativeInput = [];
-      const name = node => node?.getAttribute?.('aria-label')
-        || node?.innerText?.replace?.(/\\s+/g, ' ')?.trim()?.slice(0, 120)
-        || node?.tagName || null;
-      for (const type of ['keydown', 'keyup', 'pointerdown', 'pointerup', 'click']) {
-        document.addEventListener(type, event => {
-          window.__t012NativeInput.push({
-            type, isTrusted:event.isTrusted, key:event.key || null,
-            code:event.code || null, target:name(event.target),
-          });
-        }, true);
-      }
-    })()`);
-
-    const comments = count => button(`Comments (${count})`);
-    const commentCount = () => evaluate(page, `Number([...document.querySelectorAll('button')]
-      .map(node => node.innerText.trim())
-      .find(text => /^Comments \\(\\d+\\)$/.test(text))?.match(/\\d+/)?.[0] ?? -1)`);
-    const frameSnapshot = () => evaluate(page, `(() => {
-      const frame = document.querySelector('.dude-review-frame');
-      const overlay = document.querySelector('.dude-review-overlay');
-      const box = frame?.getBoundingClientRect();
-      return frame ? {
-        rect:{top:box.top,right:box.right,bottom:box.bottom,left:box.left,
-          width:box.width,height:box.height},
-        clientWidth:frame.clientWidth,clientHeight:frame.clientHeight,
-        offsetWidth:frame.offsetWidth,offsetHeight:frame.offsetHeight,
-        inlineWidth:frame.style.width,inlineHeight:frame.style.height,
-        viewBox:overlay?.getAttribute('viewBox') || null,
-        badge:[...document.querySelectorAll('[data-review-workspace] > header [data-slot="badge"]')]
-          .map(node => node.textContent.trim())[0] || null,
-      } : null;
-    })()`);
-    const capture = async name => {
-      const result = await page.send('Page.captureScreenshot', {
-        format:'png',
-        captureBeyondViewport:false,
-      });
-      const image = Buffer.from(result.data, 'base64');
-      const relative = `${name}.png`;
-      fs.writeFileSync(path.join(output.directory, relative), image);
-      return {path:relative,bytes:image.length,sha256:sha256(image)};
-    };
-    const workingFile = () => {
-      const reviews = path.join(
-        root,
-        ...path.posix.dirname(feature.specPath).split('/'),
-        'reviews',
-      );
-      if (!fs.existsSync(reviews)) return null;
-      const submission = fs.readdirSync(reviews).find(name =>
-        fs.existsSync(path.join(reviews, name, 'working.json')));
-      return submission ? path.join(reviews, submission, 'working.json') : null;
-    };
-    const workingState = () => {
-      const file = workingFile();
-      return file ? JSON.parse(fs.readFileSync(file, 'utf8')).state : null;
-    };
-    const nativeSelectAll = async expression => {
-      const point = await evaluate(page, `(() => {
-        const rect=(${expression}).getBoundingClientRect();
-        return {x:rect.left + rect.width / 2,y:rect.top + rect.height / 2};
-      })()`);
-      for (let count = 1; count <= 3; count += 1) {
-        await page.send('Input.dispatchMouseEvent', {
-          type:'mousePressed',...point,button:'left',buttons:1,clickCount:count,
-        });
-        await page.send('Input.dispatchMouseEvent', {
-          type:'mouseReleased',...point,button:'left',buttons:0,clickCount:count,
-        });
-      }
-    };
-    const settleFiniteMotion = label => until(() => evaluate(page, `document.getAnimations()
-      .filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime))
-      .every(animation => animation.playState === 'finished'
-        || animation.playState === 'idle')`), label);
-    const browseAnnotationListToTop = async () => {
-      await settleFiniteMotion('comments drawer motion before native list browsing');
-      let position = await evaluate(page, `(() => {
-        const rows=[...document.querySelectorAll('[data-annotation-id]')];
-        return {
-          active:rows.indexOf(document.activeElement),
-          selected:rows.findIndex(row => row.getAttribute('aria-current') === 'true'),
-        };
-      })()`);
-      if (position.active < 0 && position.selected >= 0) {
-        await clickAtCurrentPosition(
-          page,
-          `document.querySelectorAll('[data-annotation-id]')[${position.selected}]`,
-        );
-        position.active = position.selected;
-      }
-      if (position.active < 0) {
-        for (let step = 0; step < 20 && position.active < 0; step += 1) {
-          await pressNavigationKey(page, 'Tab');
-          position.active = await evaluate(page, `[...document.querySelectorAll(
-            '[data-annotation-id]'
-          )].indexOf(document.activeElement)`);
-        }
-      }
-      assert.ok(position.active >= 0, 'native keyboard traversal reaches an annotation row');
-      for (let index = position.active; index > 0; index -= 1) {
-        await pressNavigationKey(page, 'ArrowUp');
-      }
-      await until(() => evaluate(page, `(() => {
-        const list=document.querySelector('[aria-label="Annotations"]');
-        const rows=[...document.querySelectorAll('[data-annotation-id]')];
-        return rows.indexOf(document.activeElement) === 0 && list.scrollTop <= .5;
-      })()`), 'native keyboard browsing reaches the first annotation row');
-    };
-    const assertClearedSelection = (snapshot, expectedRows, label) => {
-      assert.equal(snapshot.rows.length, expectedRows, `${label}: expected row count`);
-      assert.deepEqual(
-        snapshot.rows.filter(row => row.ariaCurrent === 'true').map(row => row.id),
-        [],
-        `${label}: no aria-current survives`,
-      );
-      assert.deepEqual(
-        snapshot.rows.filter(row => row.pseudos.some(pseudo => pseudo.visible)).map(row => row.id),
-        [],
-        `${label}: no visual selection shape survives`,
-      );
-      assert.deepEqual(snapshot.badges, [], `${label}: no selected-row badge survives`);
-      assert.equal(snapshot.status, '', `${label}: no selected-row status survives`);
-      assert.equal(snapshot.statusRegions, 1, `${label}: one status region remains mounted`);
-      assert.equal(snapshot.liveRegions, 1, `${label}: one live region remains mounted`);
-    };
-
-    // Act + Assert: first cover the short panel while unpinned and therefore
-    // fresh in each theme. This is the Edge/Office-style "and more" disclosure:
-    // a descriptive trigger, with infrequent commands grouped in a fitting
-    // overflow surface rather than promoted into crowded permanent chrome.
-    await viewport(page, 1000, 'light', 300, 2);
-    const shortFrames = [];
-    for (const theme of /** @type {const} */ (['light', 'dark'])) {
-      await viewport(page, 1000, theme, 300, 2);
-      await until(() => evaluate(page, `!document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`),
-        `${theme} unpinned short Review remains actionable`, 60_000);
-      const trigger = await evaluate(page, `(() => {
-        const node = ${button('Notes and more')};
-        return node ? {
-          text:node.innerText.trim(),
-          title:node.getAttribute('title'),
-          description:(node.getAttribute('aria-describedby') || '').split(/\\s+/).filter(Boolean)
-            .map(id => document.getElementById(id)?.textContent.replace(/\\s+/g, ' ').trim() || '')
-            .filter(Boolean).join(' ') || null,
-          rect:node.getBoundingClientRect().toJSON(),
-        } : null;
-      })()`);
-      assert.deepEqual(
-        {text:trigger?.text,title:trigger?.title,description:trigger?.description},
-        {
-          text:'Notes and more',
-          title:null,
-          description:"Overall review notes, choosing an element to comment on, scrolling the mock, the drawing shortcuts, and this request's status.",
-        },
-        `${theme} short-panel disclosure names and previews its grouped contents`,
-      );
-      // Exercise the real hover state before opening the grouped disclosure.
-      // A tooltip that was never shown cannot prove it is suppressed on open.
-      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 998, y: 298 });
-      await page.send('Input.dispatchMouseEvent', {
-        type: 'mouseMoved', x: trigger.rect.x + trigger.rect.width / 2,
-        y: trigger.rect.y + trigger.rect.height / 2,
-      });
-      await until(() => evaluate(page, `[...document.querySelectorAll('[role="tooltip"]')].some(node => {
-        const style = getComputedStyle(node);
-        return node.textContent === ${JSON.stringify(trigger.description)}
-          && style.visibility !== 'hidden' && style.display !== 'none'
-          && node.getBoundingClientRect().width > 0;
-      })`), `${theme} native hover displays the Notes and more contents preview`);
-      await clickAtCurrentPosition(page, button('Notes and more'));
-      await until(() => evaluate(page, `Boolean(document.querySelector(
-        '[data-slot="popover-content"][aria-label="Notes and more"]'
-      )?.getClientRects().length)`), `${theme} short Notes and more surface`);
-      await settleFiniteMotion(`${theme} short Notes and more motion`);
-      await until(() => evaluate(page, `[...document.querySelectorAll('[role="tooltip"]')]
-        .every(node => {
-          const box = node.getBoundingClientRect(), style = getComputedStyle(node);
-          return style.display === 'none' || style.visibility === 'hidden'
-            || box.width === 0 || box.height === 0;
-        })`), `${theme} trigger tooltip finishes closing when its disclosure opens`);
-      const details = await evaluate(page, `(() => {
-        const surface = document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]');
-        const rect = surface.getBoundingClientRect();
-        const named = label => [...surface.querySelectorAll('button')]
-          .find(node => node.innerText.trim() === label);
-        const inLayout = node => {
-          if (!node) return false;
-          const box = node.getBoundingClientRect();
-          return box.width > 0 && box.height > 0
-            && box.top >= rect.top - 1 && box.bottom <= rect.bottom + 1;
-        };
-        return {
-          ariaLabel:surface.getAttribute('aria-label'),
-          triggerDescription:${describedText(button('Notes and more'))} || null,
-          visibleTooltips:[...document.querySelectorAll('[role="tooltip"]')]
-            .filter(node => {
-              const box = node.getBoundingClientRect();
-              const style = getComputedStyle(node);
-              return style.display !== 'none' && style.visibility !== 'hidden'
-                && box.width > 0 && box.height > 0;
-            }).map(node => node.textContent.replace(/\\s+/g, ' ').trim()),
-          rect:rect.toJSON(),
-          withinViewport:rect.top >= -1
-            && rect.bottom <= document.documentElement.clientHeight + 1,
-          scrollable:surface.scrollHeight > surface.clientHeight,
-          pickerPresent:{
-            addComment:Boolean(named('Add comment')),
-            addAtCenter:Boolean(named('Add at center')),
-            scrollUp:Boolean(named('Scroll mock up')),
-            scrollDown:Boolean(named('Scroll mock down')),
-          },
-          picker:{
-            addComment:inLayout(named('Add comment')),
-            addAtCenter:inLayout(named('Add at center')),
-            scrollUp:inLayout(named('Scroll mock up')),
-            scrollDown:inLayout(named('Scroll mock down')),
-          },
-          overflow:{
-            horizontal:document.documentElement.scrollWidth
-              > document.documentElement.clientWidth + 1,
-            vertical:document.documentElement.scrollHeight
-              > document.documentElement.clientHeight + 1,
-          },
-        };
-      })()`);
-      assert.equal(details.ariaLabel, 'Notes and more');
-      assert.deepEqual(details.visibleTooltips, [],
-        `${theme} open Notes and more surface has no competing tooltip`);
-      assert.equal(details.withinViewport, true, `${theme} popover fits the 300px panel`);
-      assert.equal(details.scrollable, true, `${theme} short popover exposes its own scroller`);
-      assert.deepEqual(details.pickerPresent, {
-        addComment:true,addAtCenter:true,scrollUp:true,scrollDown:true,
-      }, `${theme} picker commands remain inside the scrollable popover`);
-      assert.deepEqual(details.overflow, {horizontal:false,vertical:false});
-      const screenshot = await capture(`selection-save-short-1000x300-dpr2-${theme}`);
-      shortFrames.push(await frameSnapshot());
-      observations.shortPanel.push({theme,trigger,details,screenshot,frame:shortFrames.at(-1)});
-      await press(page, 'Escape');
-      await settleFiniteMotion(`${theme} short disclosure close motion`);
-      await until(() => evaluate(page, `!document.querySelector(
-        '[data-slot="popover-content"][aria-label="Notes and more"]'
-      )?.getClientRects().length
-        && document.activeElement === (${button('Notes and more')})`),
-      `${theme} short disclosure returns native focus`);
-
-      // Source reuses that fit, so a long identity scrolls inside the surface
-      // instead of growing the page, whose scrollbar would narrow the frame.
-      // Wheel and keyboard both reach its end, and keyboard focus is painted.
-      // 089 hides the shell top bar during Review, so test the compact height
-      // where Source genuinely overflows its max-height and needs its scroller.
-      await viewport(page, 1000, theme, 220, 2);
-      await until(() => evaluate(page, `(() => {
-        const frame = document.querySelector('.dude-review-frame');
-        const viewBox = document.querySelector('.dude-review-overlay')?.getAttribute('viewBox');
-        return frame && viewBox === '0 0 ' + frame.clientWidth + ' ' + frame.clientHeight
-          && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]');
-      })()`), `${theme} short Source viewport settled`, 60_000);
-      const frameBeforeSource = await frameSnapshot();
-      await clickAtCurrentPosition(page, button('Source'));
-      const pointerSource = await openedSourceDisclosure(page, `${theme} short pointer Source`);
-      const pointerSourceShot = await captureFocusScreenshot(page, output,
-        `source-short-pointer-1000x300-dpr2-${theme}`);
-      assert.equal(pointerSource.withinViewport, true, `${theme} Source fits the 300px panel`);
-      assert.deepEqual(pointerSource.page.overflow, {horizontal:false,vertical:false},
-        `${theme} revealing Source adds no page scrollbar`);
-      assert.deepEqual(await frameSnapshot(), frameBeforeSource,
-        `${theme} revealing Source leaves the fresh reviewed frame unchanged`);
-      assert.equal(pointerSource.scrollHeight > pointerSource.clientHeight, true,
-        `${theme} short Source exposes its own scroller`);
-      assert.equal(pointerSource.scrollWidth <= pointerSource.clientWidth, true,
-        `${theme} long Source identities wrap instead of clipping`);
-      assert.equal(pointerSource.label, 'Source', `${theme} Source surface is named after its trigger`);
-      assert.equal(pointerSource.focused, true, `${theme} opening Source focuses its scrollable surface`);
-      const wheelPoint = {
-        x:pointerSource.box.left + pointerSource.box.width / 2,
-        y:pointerSource.box.top + pointerSource.box.height / 2,
+  await withReview(context, 't012-marks-list', { height: 700 }, async ({ page, saved, bytes, saves, focus, ask }) => {
+    const comments = count => button(`Comments (${count})`), save = button('Save markup'), rowButton = index => `document.querySelectorAll('li[data-annotation-id] > button')[${index}]`;
+    const list = () => evaluate(page, `(() => {
+      const luminance = color => { const [r, g, b] = color.match(/[\\d.]+/g).map(Number).map(value => value / 255).map(value => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const contrast = (a, b) => { const [dark, light] = [luminance(a), luminance(b)].sort((one, two) => one - two); return (light + 0.05) / (dark + 0.05); };
+      const drawer = document.querySelector('.dude-review-drawer'), view = drawer.getBoundingClientRect(), paper = getComputedStyle(drawer).backgroundColor;
+      const rows = [...drawer.querySelectorAll('li[data-annotation-id]')], chosen = rows.findIndex(row => row.querySelector('button[aria-current="true"]'));
+      const box = rows[chosen]?.querySelector('textarea').getBoundingClientRect(), edge = chosen < 0 ? null : getComputedStyle(rows[chosen].firstElementChild).borderTopColor;
+      return {
+        rows: rows.length, chosen, current: drawer.querySelectorAll('li [aria-current="true"]').length, editors: drawer.querySelectorAll('.dude-mark-editor').length,
+        shown: Boolean(box) && box.top >= view.top && box.bottom <= view.bottom + 1, distinct: edge && contrast(edge, paper) >= 3,
+        others: rows.some((row, index) => index !== chosen && getComputedStyle(row.firstElementChild).borderTopColor === edge),
+        small: [...drawer.querySelectorAll('button, input, textarea')].filter(node => { const { width, height } = node.getBoundingClientRect(); return width < 24 || height < 24; }).length,
       };
-      assert.equal(await evaluate(page, `Boolean(document.elementFromPoint(${wheelPoint.x}, ${wheelPoint.y})
-        ?.closest('[data-slot="popover-content"][aria-label="Source"]'))`), true,
-      `${theme} the native wheel point lands on the Source surface`);
-      await page.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...wheelPoint});
-      await page.send('Input.dispatchMouseEvent', {
-        type:'mouseWheel', ...wheelPoint, deltaX:0, deltaY:120,
-      });
-      const wheeledSource = await until(async () => {
-        const value = await sourceDisclosureSnapshot(page);
-        return value?.scrollTop > 0 ? value : null;
-      }, `${theme} native wheel scrolls Source`);
-      await pressNavigationKey(page, 'End');
-      const endedSource = await until(async () => {
-        const value = await sourceDisclosureSnapshot(page);
-        return value?.focused && value.lastLine?.visible
-          && value.scrollTop >= value.scrollHeight - value.clientHeight - 1 ? value : null;
-      }, `${theme} native End reveals the rest of Source`);
-      await pressNavigationKey(page, 'Home');
-      const homeSource = await until(async () => {
-        const value = await sourceDisclosureSnapshot(page);
-        return value?.focused && value.scrollTop <= 1 ? value : null;
-      }, `${theme} native Home returns to the start of Source`);
-      for (const [input, value] of [['wheel', wheeledSource], ['End', endedSource], ['Home', homeSource]]) {
-        assert.deepEqual(
-          {overflow:value.page.overflow, x:value.page.scrollX, y:value.page.scrollY},
-          {overflow:{horizontal:false,vertical:false}, x:0, y:0},
-          `${theme} ${input} scrolling stays inside Source`,
-        );
-      }
-      assert.deepEqual(await frameSnapshot(), frameBeforeSource,
-        `${theme} scrolling Source leaves the fresh reviewed frame unchanged`);
-      await escapeSourceDisclosure(page, `${theme} short pointer`);
-      // Enter on the returned trigger reopens Source with keyboard focus.
+    })()`);
+    const chosen = async (label, rows, index) => {
+      const expected = { rows, chosen: index, current: 1, editors: 1, shown: true, distinct: true, others: false, small: 0 };
+      await until(async () => isDeepStrictEqual(await list(), expected), label).catch(async () => assert.deepEqual(await list(), expected, label));
+    };
+    const settled = () => evaluate(page, 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+
+    for (const theme of /** @type {const} */ (['light', 'dark'])) {
+      await viewport(page, 1440, theme, 700);
+      await pauseReview(page);
+      const home = await evaluate(page, `document.querySelector('.dude-review-frame').getBoundingClientRect().left`);
+      for (let index = 0; index < 8; index += 1) await drawBox(page, [60 + index * 150, 60], [100 + index * 150, 100]);
+      await markupSaved(page);
+
+      // The last mark is the chosen one. Comments opens on it, with the whole comment field in view and in focus.
+      await click(page, comments(8));
+      await chosen(`${theme}: opened`, 8, 7);
+      await until(async () => await focus() === 'Comment (optional)', 'the comment field has the focus');
+
+      // Focus moves on its own; only a press chooses. Looking back at the first marks is not undone.
+      await evaluate(page, `${rowButton(6)}.focus()`);
+      await press(page, 'Shift', 'ShiftLeft', 8);
+      const ring = await evaluate(page, `(() => { const style = getComputedStyle(document.activeElement); return [style.outlineStyle, style.outlineWidth, document.activeElement.getAttribute('aria-current')]; })()`);
+      assert.deepEqual(ring, ['solid', '2px', null], `${theme}: the focused row is not the chosen one`);
+      await evaluate(page, `${rowButton(0)}.scrollIntoView()`);
+      await settled();
+      assert.equal(await evaluate(page, `(() => { const box = ${rowButton(0)}.getBoundingClientRect(); return document.querySelector('.dude-review-drawer').contains(document.elementFromPoint(box.x + 8, box.y + 8)) && box.top > 0; })()`), true, `${theme}: the list stays where it was scrolled`);
+      await evaluate(page, `${rowButton(6)}.focus()`);
       await press(page, 'Enter');
-      const keyboardSource = await openedSourceDisclosure(page, `${theme} short keyboard Source`);
-      const keyboardSourceShot = await captureFocusScreenshot(page, output,
-        `source-short-keyboard-1000x300-dpr2-${theme}`);
-      const sourceFocusPaint = focusPaintDifference(
-        pointerSourceShot, keyboardSourceShot, pointerSource, keyboardSource);
-      assert.equal(keyboardSource.focused && keyboardSource.focusVisible, true,
-        `${theme} keyboard-opened Source surface matches :focus-visible`);
-      assert.deepEqual(keyboardSource.outline, {style:'solid', width:'2px', offset:'-2px'},
-        `${theme} keyboard-focused Source uses the inset scroller focus ring`);
-      assert.ok(sourceFocusPaint.perimeterChangedPixels >= 40
-        && sourceFocusPaint.focusTokenPerimeterPixels >= 20
-        && sourceFocusPaint.maxChannelDelta >= 24,
-      `${theme} keyboard focus visibly paints the Source surface: ${JSON.stringify({
-        ...sourceFocusPaint, samples:undefined,
-      })}`);
-      await escapeSourceDisclosure(page, `${theme} short keyboard`);
-      observations.shortPanel.at(-1).source = {
-        pointer:pointerSource, pointerScreenshot:pointerSourceShot.evidence,
-        wheel:wheeledSource, end:endedSource, home:homeSource,
-        keyboard:keyboardSource, keyboardScreenshot:keyboardSourceShot.evidence,
-        focusPaint:sourceFocusPaint,
-      };
-    }
-    assert.deepEqual(
-      shortFrames.map(frame => ({
-        clientWidth:frame.clientWidth,clientHeight:frame.clientHeight,
-        offsetWidth:frame.offsetWidth,offsetHeight:frame.offsetHeight,
-        inlineWidth:frame.inlineWidth,inlineHeight:frame.inlineHeight,
-        viewBox:frame.viewBox,badge:frame.badge,
-      })),
-      [shortFrames[0], shortFrames[0]].map(frame => ({
-        clientWidth:frame.clientWidth,clientHeight:frame.clientHeight,
-        offsetWidth:frame.offsetWidth,offsetHeight:frame.offsetHeight,
-        inlineWidth:frame.inlineWidth,inlineHeight:frame.inlineHeight,
-        viewBox:frame.viewBox,badge:frame.badge,
-      })),
-      'light/dark short-panel disclosure leaves the same fresh reviewed frame',
-    );
-    assert.equal(shortFrames[0].badge, 'Review');
+      await chosen(`${theme}: chosen by key`, 8, 6);
 
-    await viewport(page, 1000, 'light', 900, 2);
-    await until(() => evaluate(page, `!document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`),
-      'fresh full-height Review after short-panel checks', 60_000);
-    await clickAtCurrentPosition(page, `document.querySelector('[aria-label="Box (B)"]')`);
-    await openReviewDetails(page);
-    await clickAtCurrentPosition(page, button('Add at center'));
-    await until(async () => (await commentCount()) === 1, 'first centered box');
-    await press(page, 'Escape');
-    await settleFiniteMotion('first drawing disclosure close motion');
-    await revealFloatingTool(page, 'Highlight (H)');
-    await clickAtCurrentPosition(page, `document.querySelector('[aria-label="Highlight (H)"]')`);
-    await openReviewDetails(page);
-    for (let count = 2; count <= 14; count += 1) {
-      await clickAtCurrentPosition(page, button('Add at center'));
-      await until(async () => (await commentCount()) === count, `centered highlight ${count}`);
-    }
-    await press(page, 'Escape');
-    await settleFiniteMotion('fourteen-drawing disclosure close motion');
-    await until(() => evaluate(page, `${button('Save markup')}.matches('[aria-disabled="true"]')
-      && ${describedText(button('Save markup'))}
-        === 'Markup is already saved. Your work is kept as you go, so there is nothing waiting to save.'`),
-    'fourteen annotations autosaved');
-    await until(() => {
-      const record = fixture.provider.read().requests.find(
-        item => item.requestHandle === publication.record.requestHandle,
-      );
-      return record && !record.reviewing;
-    }, 'provider autosave idle');
-    const file = await until(() => workingFile(), 'isolated working review file');
+      // Deleting leaves no row marked, and Undo and Redo do not bring back an old choice.
+      await click(page, button('Delete mark'));
+      await until(async () => (await list()).rows === 7, `${theme}: deleted mark`);
+      assert.deepEqual([(await list()).current, (await list()).editors, await focus()], [0, 0, '1 Screen A'], `${theme}: nothing is chosen after Delete`);
+      await click(page, `document.querySelector('[aria-label="Close comments"]')`);
+      await until(() => evaluate(page, `document.activeElement === (${comments(7)})`), 'the closed list returns the focus');
+      await click(page, reviewTool('Undo on this screen'));
+      await until(() => evaluate(page, `Boolean(${comments(8)})`), 'the mark again');
+      await click(page, reviewTool('Redo on this screen'));
+      await until(() => evaluate(page, `Boolean(${comments(7)})`), 'the mark gone again');
+      await click(page, comments(7));
+      assert.equal((await list()).current, 0, `${theme}: nothing is chosen after Redo`);
+      await click(page, rowButton(2));
+      await chosen(`${theme}: chosen by pointer`, 7, 2);
 
-    // Save markup uses Fluent's documented focusable-disabled state. Attribute
-    // semantics are not accepted as proof of inactivity: native Enter, Space,
-    // and pointer activation must leave the already-observed save transport and
-    // working bytes unchanged. The traversal starts from Source, which in a
-    // normal panel shows all of itself without moving the fourteen markers.
-    const markerRects = () => evaluate(page, `[...document.querySelectorAll(
-      '.dude-review-overlay [data-annotation]'
-    )].map(node => node.getBoundingClientRect().toJSON())`);
-    const normalFrameBeforeSource = await frameSnapshot();
-    const normalMarkersBeforeSource = await markerRects();
-    const normalAnnotationsBeforeSource = workingState().annotations;
-    assert.equal(normalMarkersBeforeSource.length, 14, 'fourteen painted markers before Source opens');
-    await clickAtCurrentPosition(page, button('Source'));
-    const normalSource = await openedSourceDisclosure(page, 'normal-panel Source');
-    observations.normalPanelSource = normalSource;
-    assert.equal(normalSource.withinViewport, true, 'Source fits a normal panel');
-    assert.deepEqual(normalSource.page.overflow, {horizontal:false,vertical:false},
-      'revealing Source in a normal panel adds no page scrollbar');
-    assert.deepEqual(await frameSnapshot(), normalFrameBeforeSource,
-      'revealing Source leaves the pinned reviewed frame unchanged');
-    assert.deepEqual(await markerRects(), normalMarkersBeforeSource,
-      'revealing Source leaves every painted marker in place');
-    assert.deepEqual(workingState().annotations, normalAnnotationsBeforeSource,
-      'revealing Source leaves the stored annotation geometry unchanged');
-    assert.equal(normalSource.scrollHeight <= normalSource.clientHeight && normalSource.lastLine?.visible, true,
-      'a normal panel shows the whole reviewed source identity without scrolling');
-    await press(page, 'Escape');
-    await settleFiniteMotion('Source disclosure close motion');
-    await until(() => evaluate(page, `document.activeElement === (${button('Source')})`),
-      'Source returns native focus before Save markup traversal');
-    const savePath = [];
-    for (let step = 0; step < 6; step += 1) {
-      if (await evaluate(page, `document.activeElement === (${button('Save markup')})`)) break;
+      // A place can be typed. A refused one leaves the mark where it was.
+      const x1 = field('X1'), left = async () => evaluate(page, `${x1}.value`);
+      const start = await left();
+      await fill(page, x1, '999999');
+      await press(page, 'Tab');
+      await until(async () => await left() === start, `${theme}: a refused place is taken back`);
+      await fill(page, x1, String(Number(start) + 7));
+      await press(page, 'Tab');
+      await until(() => saved()?.snapshots[0].annotations[2].x1 === Number(start) + 7, `${theme}: the typed place is saved`);
+      await markupSaved(page);
+
+      // While Comments covers more or less of the screen, the chosen mark at its far end moves beside the list
+      // as long as there is room. Closing the list puts the screen back and leaves no empty strip.
+      await click(page, rowButton(6));
+      for (const width of theme === 'light' ? [1440, 1100, 768, 360] : [1440]) {
+        await viewport(page, width, theme, 700);
+        await chosen(`${width}px`, 7, 6);
+        assert.equal(await evaluate(page, 'document.documentElement.scrollWidth <= document.documentElement.clientWidth'), true, `${width}px has no sideways scrolling`);
+        if (width > 360) await until(() => evaluate(page, `(() => {
+          const id = document.querySelector('li[data-annotation-id]:has([aria-current="true"])').dataset.annotationId, [mark, band, list] = ['.dude-review-overlay g[data-annotation="' + id + '"] rect', '.dude-review-engine', '.dude-review-drawer']
+            .map(selector => document.querySelector(selector).getBoundingClientRect());
+          return mark.left >= band.left && mark.right <= list.left;
+        })()`), `${width}px: the chosen mark beside Comments`);
+      }
+      await viewport(page, 1440, theme, 700);
+      await click(page, `document.querySelector('[aria-label="Close comments"]')`);
+      await until(() => evaluate(page, `document.querySelector('.dude-review-frame').getBoundingClientRect().left === ${home}`), `${theme}: the screen in its place again`);
+
+      // A saved draft keeps Save markup in the Tab order. It says why it is off, and no press saves again.
+      await markupSaved(page);
+      await click(page, button('Source'));
+      await press(page, 'Escape');
+      await until(() => evaluate(page, `document.activeElement === (${button('Source')})`), 'focus before Save markup');
       await pressNavigationKey(page, 'Tab');
-      savePath.push(await evaluate(page, `document.activeElement?.getAttribute('aria-label')
-        || document.activeElement?.innerText?.trim() || document.activeElement?.tagName`));
+      const count = saves.length, before = bytes();
+      assert.deepEqual([await focus(), await evaluate(page, `document.activeElement.getAttribute('aria-disabled')`), await evaluate(page, describedText(save))],
+        ['Save markup', 'true', 'Markup is already saved. Your work is kept as you go, so there is nothing waiting to save.']);
+      await press(page, 'Enter');
+      await press(page, ' ', 'Space');
+      await mouse(page, await evaluate(page, `(() => { const box = ${save}.getBoundingClientRect(); return [box.x + 9, box.y + 9]; })()`));
+      await settled();
+      assert.deepEqual([saves.length, bytes()], [count, before], `${theme}: a saved draft is not saved again`);
+
+      // A change turns it on, and one press saves at once.
+      await evaluate(page, `document.querySelector('.dude-review-overlay').focus()`);
+      await press(page, 'ArrowRight');
+      await until(() => evaluate(page, `!${save}.matches('[aria-disabled="true"]')`), 'something to save');
+      await evaluate(page, `${save}.click()`);
+      await markupSaved(page);
+      assert.equal(saves.length, count + 1);
+      assert.notEqual(bytes(), before);
+
+      // Removing a marked screen asks first, and says how much goes with it.
+      await click(page, `document.querySelector('[aria-label="Remove Screen A"]')`);
+      await visible(page, 'Screen A has 7 marks.');
+      await ask('Remove screen');
+      await reviewPlays(page, `${theme}: Play without screens`);
     }
-    const saveFocusTooltip = await until(() => evaluate(page, `(() => {
-      const node = ${button('Save markup')};
-      const ids = (node?.getAttribute('aria-describedby') || '').split(/\\s+/).filter(Boolean);
-      const described = ids.map(id => document.getElementById(id)).filter(Boolean);
-      const visible = described.filter(tip => {
-        const style = getComputedStyle(tip);
-        const box = tip.getBoundingClientRect();
-        return style.display !== 'none' && style.visibility === 'visible'
-          && Number.parseFloat(style.opacity) > 0 && box.width > 0 && box.height > 0;
-      });
-      return document.activeElement === node && visible.length === 1 ? {
-        id:visible[0].id,
-        text:visible[0].textContent.replace(/\\s+/g, ' ').trim(),
-        rect:visible[0].getBoundingClientRect().toJSON(),
-      } : null;
-    })()`), 'Save reason tooltip after native keyboard focus', 8_000);
-
-    // Instrument the mounted engine command at its real React ref boundary.
-    // Network and working-file equality cannot distinguish a forwarded clean
-    // save from suppression because engine.save() deliberately returns early
-    // when changeRevision === savedRevision. The direct clean call below proves
-    // the probe observes that no-op; the native events must then observe zero
-    // calls through the same wrapped command.
-    const commandProbe = await evaluate(page, `(() => {
-      const start = document.querySelector('[data-review-workspace]');
-      const fiberKey = start && Object.keys(start).find(key => key.startsWith('__reactFiber$'));
-      let fiber = fiberKey ? start[fiberKey] : null;
-      const engines = [];
-      while (fiber) {
-        for (let hook = fiber.memoizedState; hook; hook = hook.next) {
-          const candidate = hook.memoizedState?.current;
-          if (candidate && ['update','getState','command','handleKeyDown','dispose']
-            .every(name => typeof candidate[name] === 'function')) engines.push(candidate);
-        }
-        fiber = fiber.return;
-      }
-      const unique = [...new Set(engines)];
-      if (unique.length !== 1) return { installed:false, candidates:unique.length };
-      const engine = unique[0], original = engine.command;
-      const probe = { engine, original, calls:[] };
-      engine.command = function(action) {
-        probe.calls.push({ type:action?.type ?? null });
-        return original.call(engine, action);
-      };
-      window.__t012EngineCommandProbe = probe;
-      return { installed:true, candidates:unique.length };
-    })()`);
-    assert.deepEqual(commandProbe, {installed:true,candidates:1},
-      'the command-call probe attaches to exactly one mounted Review engine');
-    const cleanNoOpPostsBefore = network.filter(entry =>
-      entry.path === '/api/needs-you/review/save').length;
-    const cleanNoOpBytesBefore = fs.readFileSync(file);
-    const cleanNoOpResult = await evaluate(page, `(async () => {
-      const probe = window.__t012EngineCommandProbe;
-      const result = await probe.engine.command({type:'save'});
-      return { result, calls:probe.calls.slice() };
-    })()`);
-    assert.deepEqual(cleanNoOpResult.calls, [{type:'save'}],
-      'the probe observes a directly forwarded clean-state Save command');
-    assert.equal(
-      network.filter(entry => entry.path === '/api/needs-you/review/save').length,
-      cleanNoOpPostsBefore,
-      'the directly forwarded clean-state Save command takes the engine no-op path',
-    );
-    assert.equal(fs.readFileSync(file).equals(cleanNoOpBytesBefore), true,
-      'the directly forwarded clean-state Save command leaves working bytes unchanged');
-    await evaluate(page, 'window.__t012EngineCommandProbe.calls = []');
-
-    const saveBefore = await evaluate(page, `(() => {
-      const node = ${button('Save markup')};
-      const rect = node.getBoundingClientRect();
-      const describedBy = (node.getAttribute('aria-describedby') || '').split(/\\s+/)
-        .filter(Boolean);
-      const description = describedBy.map(id => document.getElementById(id)?.textContent
-          .replace(/\\s+/g, ' ').trim() || null);
-      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-      window.__t012SaveStatusMutations = description.slice();
-      const target = document.getElementById(describedBy[0]);
-      window.__t012SaveObserver = new MutationObserver(() => {
-        window.__t012SaveStatusMutations.push(target?.textContent.replace(/\\s+/g, ' ').trim() || null);
-      });
-      if (target) window.__t012SaveObserver.observe(target, {
-        childList:true,subtree:true,characterData:true,
-      });
-      return {
-        disabledProperty:node.disabled,
-        ariaDisabled:node.getAttribute('aria-disabled'),
-        title:node.getAttribute('title'),
-        tabIndex:node.tabIndex,
-        focused:document.activeElement === node,
-        describedBy,
-        description,
-        pointerHit:Boolean(hit && (hit === node || node.contains(hit))),
-        point:{x:rect.left + rect.width / 2,y:rect.top + rect.height / 2},
-        scope:Boolean(node.closest('[data-review-workspace]')),
-        inPalette:Boolean(node.closest('[data-review-tools]')),
-        name:node.innerText.trim(),
-        statusStrip:[...document.querySelectorAll('[data-review-workspace] [role="status"]')]
-          .find(item => !item.closest('[data-review-tools]') && item.textContent.trim())
-          ?.textContent.replace(/\\s+/g, ' ').trim() || null,
-      };
-    })()`);
-    const axTree = await page.send('Accessibility.getFullAXTree');
-    const saveAx = axTree.nodes.filter(node => !node.ignored
-      && node.role?.value === 'button' && node.name?.value === 'Save markup')
-      .map(node => ({
-        role:node.role.value,
-        name:node.name.value,
-        description:node.description?.value ?? null,
-        disabled:axProperty(node, 'disabled'),
-        focused:axProperty(node, 'focused'),
-      }));
-    const savePostsBefore = network.filter(entry =>
-      entry.path === '/api/needs-you/review/save').length;
-    const bytesBefore = fs.readFileSync(file);
-    assert.ok(savePostsBefore > 0,
-      'the same network oracle observed at least one real autosave before the no-op probe');
-    await press(page, 'Enter');
-    await press(page, ' ', 'Space');
-    await page.send('Input.dispatchMouseEvent', {
-      type:'mousePressed', ...saveBefore.point,
-      button:'left',buttons:1,clickCount:1,
-    });
-    await page.send('Input.dispatchMouseEvent', {
-      type:'mouseReleased', ...saveBefore.point,
-      button:'left',buttons:0,clickCount:1,
-    });
-    // CDP acknowledges each trusted input only after its synchronous event
-    // dispatch. One browser microtask checkpoint then flushes any command
-    // promise queued by those handlers without adding a sleep or retry.
-    await evaluate(page, 'Promise.resolve(true)');
-    const saveAfter = await evaluate(page, `(() => {
-      const node = ${button('Save markup')};
-      window.__t012SaveObserver?.disconnect();
-      return {
-        disabledProperty:node.disabled,
-        ariaDisabled:node.getAttribute('aria-disabled'),
-        title:node.getAttribute('title'),
-        focused:document.activeElement === node,
-        describedBy:(node.getAttribute('aria-describedby') || '').split(/\\s+/).filter(Boolean),
-        description:(node.getAttribute('aria-describedby') || '').split(/\\s+/).filter(Boolean)
-          .map(id => document.getElementById(id)?.textContent
-            .replace(/\\s+/g, ' ').trim() || null),
-        mutations:window.__t012SaveStatusMutations,
-        commandCalls:window.__t012EngineCommandProbe.calls.slice(),
-      };
-    })()`);
-    const saveObservation = {
-      path:savePath,
-      before:saveBefore,
-      after:saveAfter,
-      ax:saveAx,
-      focusTooltip:saveFocusTooltip,
-      cleanNoOpControl:{
-        calls:cleanNoOpResult.calls,
-        savePostsBefore:cleanNoOpPostsBefore,
-        savePostsAfter:network.filter(entry =>
-          entry.path === '/api/needs-you/review/save').length,
-        workingShaBefore:sha256(cleanNoOpBytesBefore),
-        workingShaAfter:sha256(fs.readFileSync(file)),
-      },
-      savePostsBefore,
-      savePostsAfter:network.filter(entry =>
-        entry.path === '/api/needs-you/review/save').length,
-      workingShaBefore:sha256(bytesBefore),
-      workingShaAfter:sha256(fs.readFileSync(file)),
-      providerReviewing:fixture.provider.read().requests.find(
-        item => item.requestHandle === publication.record.requestHandle,
-      )?.reviewing ?? null,
-    };
-    const saveFindings = value => {
-      const issues = [];
-      const reason = 'Markup is already saved. Your work is kept as you go, so there is nothing waiting to save.';
-      if (!value.path.includes('Save markup') || !value.before.focused) {
-        issues.push('native Tab did not reach Save markup');
-      }
-      if (value.before.disabledProperty !== false || value.before.ariaDisabled !== 'true'
-        || value.before.tabIndex !== 0) {
-        issues.push('Save markup is not focusable with aria-disabled=true');
-      }
-      if (value.before.title !== null) issues.push('Save markup retains a conflicting native title');
-      if (value.before.description.join(' ') !== reason) {
-        issues.push('Save markup accessible description is missing or changed');
-      }
-      if (!/\. Read notice$/.test(value.before.statusStrip || '')
-        || value.before.statusStrip.includes(reason)) {
-        issues.push(`the notice-present Save probe did not keep an independent notice in the status strip: ${value.before.statusStrip}`);
-      }
-      if (value.focusTooltip?.text !== reason) {
-        issues.push('native keyboard focus did not reveal the Save reason tooltip');
-      }
-      if (!value.before.pointerHit) issues.push('Save markup is not hover/pointer reachable');
-      if (value.ax.length !== 1 || value.ax[0].disabled !== true
-        || value.ax[0].focused !== true || value.ax[0].description !== reason) {
-        issues.push('native accessibility tree does not expose the focused disabled Save reason');
-      }
-      if (value.savePostsAfter !== value.savePostsBefore) {
-        issues.push('inactive Save markup issued a save request');
-      }
-      if (value.workingShaAfter !== value.workingShaBefore) {
-        issues.push('inactive Save markup changed working review bytes');
-      }
-      if (value.providerReviewing !== false) {
-        issues.push('inactive Save markup entered provider saving state');
-      }
-      if (value.after.mutations.some(text => /Saving working markup/.test(text || ''))) {
-        issues.push('inactive Save markup announced a saving transition');
-      }
-      if (value.after.commandCalls.length !== 0) {
-        issues.push('inactive Save markup forwarded a command to the engine');
-      }
-      if (value.after.ariaDisabled !== 'true' || value.after.title !== null
-        || value.after.description.join(' ') !== reason) {
-        issues.push('inactive Save markup changed its disabled semantics');
-      }
-      return issues;
-    };
-    const assertSaveObservation = (value, label) => {
-      assert.deepEqual(saveFindings(value), [], label);
-    };
-    assertSaveObservation(
-      saveObservation,
-      'notice-present focusable Save remains described and suppresses every native activation',
-    );
-    const ariaDisabledControls = await evaluate(page, `[...document.querySelectorAll(
-      '[aria-disabled="true"]'
-    )].filter(node => node.getClientRects().length).map(node => ({
-      name:node.getAttribute('aria-label') || node.innerText.trim(),
-      scope:Boolean(node.closest('[data-review-workspace]')),
-      inPalette:Boolean(node.closest('[data-review-tools]')),
-      tabIndex:node.tabIndex,
-      title:node.getAttribute('title'),
-      describedBy:(node.getAttribute('aria-describedby') || '').split(/\\s+/).filter(Boolean),
-      description:(node.getAttribute('aria-describedby') || '').split(/\\s+/).filter(Boolean)
-        .map(id => document.getElementById(id)?.textContent.replace(/\\s+/g, ' ').trim() || '')
-        .filter(Boolean).join(' ') || null,
-      ariaDisabled:node.getAttribute('aria-disabled'),
-    }))`);
-    assert.deepEqual(
-      ariaDisabledControls.map(control => control.name),
-      ['Save markup'],
-      'Save markup is the only rendered aria-disabled control at the audit boundary',
-    );
-
-    const baselineContrast = await textContrastSnapshot(page);
-    assertTextContrast(baselineContrast, 'baseline Save contrast boundary');
-    const baselineSaveContrast = baselineContrast.filter(sample => sample.text === 'Save markup');
-    assert.equal(baselineSaveContrast.length, 1);
-    assert.equal(
-      baselineSaveContrast[0].exemption,
-      'inactive control (WCAG 1.4.3)',
-      'the real audit exempts only the current focusable inactive Save sample',
-    );
-
-    // Each boundary mutation changes the live production DOM and then invokes
-    // the same collector and owning assertion used by audit(). No copied
-    // predicate participates in this proof.
-    const contrastBoundaryFalsifications = [];
-    const falsifyContrastBoundary = async (name, mutation) => {
-      await evaluate(page, `(() => {
-        const node = ${button('Save markup')};
-        ${mutation}
-      })()`);
-      try {
-        const candidate = await textContrastSnapshot(page);
-        const failures = textContrastFailures(candidate);
-        assert.throws(
-          () => assertTextContrast(candidate, `mutated Save boundary: ${name}`),
-          /rendered active text meets WCAG contrast/,
-          `${name} must make the owning contrast assertion fail`,
-        );
-        assert.ok(failures.length > 0, `${name} exposes at least one real low-contrast sample`);
-        contrastBoundaryFalsifications.push({name,failures});
-      } finally {
-        await evaluate(page, `window.__t012ContrastRestore?.();
-          delete window.__t012ContrastRestore; true`);
-      }
-      assertTextContrast(
-        await textContrastSnapshot(page),
-        `restored Save boundary after ${name}`,
-      );
-    };
-    await falsifyContrastBoundary('aria-disabled selector', `
-      const value = node.getAttribute('aria-disabled');
-      const color = {
-        value:node.style.getPropertyValue('color'),
-        priority:node.style.getPropertyPriority('color'),
-      };
-      const painted = getComputedStyle(node).color;
-      window.__t012ContrastRestore = () => {
-        node.setAttribute('aria-disabled', value);
-        if (color.value) node.style.setProperty('color', color.value, color.priority);
-        else node.style.removeProperty('color');
-      };
-      node.style.setProperty('color', painted, 'important');
-      node.removeAttribute('aria-disabled');
-    `);
-    await falsifyContrastBoundary('exact Save markup text', `
-      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
-      let textNode;
-      while (walker.nextNode()) {
-        if (walker.currentNode.data.trim() === 'Save markup') { textNode = walker.currentNode; break; }
-      }
-      if (!textNode) throw new Error('Save markup text node not found');
-      const value = textNode.data;
-      window.__t012ContrastRestore = () => { textNode.data = value; };
-      textNode.data = 'Send annotations';
-    `);
-    await falsifyContrastBoundary('Review workspace scope', `
-      const workspace = node.closest('[data-review-workspace]');
-      if (!workspace) throw new Error('Save markup workspace not found');
-      window.__t012ContrastRestore = () => workspace.setAttribute('data-review-workspace', '');
-      workspace.removeAttribute('data-review-workspace');
-    `);
-    await falsifyContrastBoundary('outside floating tools', `
-      const had = node.hasAttribute('data-review-tools');
-      const value = node.getAttribute('data-review-tools');
-      window.__t012ContrastRestore = () => had
-        ? node.setAttribute('data-review-tools', value) : node.removeAttribute('data-review-tools');
-      node.setAttribute('data-review-tools', '');
-    `);
-    await falsifyContrastBoundary('tabIndex zero', `
-      const value = node.getAttribute('tabindex');
-      window.__t012ContrastRestore = () => value === null
-        ? node.removeAttribute('tabindex') : node.setAttribute('tabindex', value);
-      node.setAttribute('tabindex', '-1');
-    `);
-    await falsifyContrastBoundary('nonempty resolved description', `
-      const value = node.getAttribute('aria-describedby');
-      window.__t012ContrastRestore = () => value === null
-        ? node.removeAttribute('aria-describedby') : node.setAttribute('aria-describedby', value);
-      node.removeAttribute('aria-describedby');
-    `);
-
-    const collectCurrentSaveObservation = async (postsBefore, workingBytesBefore) => {
-      const surface = await evaluate(page, `(() => {
-        const node = ${button('Save markup')};
-        const rect = node.getBoundingClientRect();
-        const describedBy = (node.getAttribute('aria-describedby') || '').split(/\\s+/).filter(Boolean);
-        const description = describedBy.map(id => document.getElementById(id)?.textContent
-          .replace(/\\s+/g, ' ').trim() || null);
-        const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-        const visibleTip = describedBy.map(id => document.getElementById(id)).find(tip => {
-          if (!tip) return false;
-          const style = getComputedStyle(tip), box = tip.getBoundingClientRect();
-          return style.display !== 'none' && style.visibility === 'visible'
-            && Number.parseFloat(style.opacity) > 0 && box.width > 0 && box.height > 0;
-        });
-        return {
-          disabledProperty:node.disabled,
-          ariaDisabled:node.getAttribute('aria-disabled'),
-          title:node.getAttribute('title'),
-          tabIndex:node.tabIndex,
-          focused:document.activeElement === node,
-          describedBy,
-          description,
-          pointerHit:Boolean(hit && (hit === node || node.contains(hit))),
-          point:{x:rect.left + rect.width / 2,y:rect.top + rect.height / 2},
-          scope:Boolean(node.closest('[data-review-workspace]')),
-          inPalette:Boolean(node.closest('[data-review-tools]')),
-          name:node.innerText.trim(),
-          statusStrip:[...document.querySelectorAll('[data-review-workspace] [role="status"]')]
-            .find(item => !item.closest('[data-review-tools]') && item.textContent.trim())
-            ?.textContent.replace(/\\s+/g, ' ').trim() || null,
-          visibleTip:visibleTip ? {
-            id:visibleTip.id,
-            text:visibleTip.textContent.replace(/\\s+/g, ' ').trim(),
-          } : null,
-          commandCalls:window.__t012EngineCommandProbe.calls.slice(),
-        };
-      })()`);
-      const tree = await page.send('Accessibility.getFullAXTree');
-      const ax = tree.nodes.filter(node => !node.ignored
-        && node.role?.value === 'button' && node.name?.value === 'Save markup')
-        .map(node => ({
-          role:node.role.value,
-          name:node.name.value,
-          description:node.description?.value ?? null,
-          disabled:axProperty(node, 'disabled'),
-          focused:axProperty(node, 'focused'),
-        }));
-      return {
-        path:surface.focused ? ['Save markup'] : [],
-        before:surface,
-        after:{
-          ...surface,
-          mutations:surface.description,
-          commandCalls:surface.commandCalls,
-        },
-        ax,
-        focusTooltip:surface.visibleTip,
-        savePostsBefore:postsBefore,
-        savePostsAfter:network.filter(entry =>
-          entry.path === '/api/needs-you/review/save').length,
-        workingShaBefore:sha256(workingBytesBefore),
-        workingShaAfter:sha256(fs.readFileSync(file)),
-        providerReviewing:fixture.provider.read().requests.find(
-          item => item.requestHandle === publication.record.requestHandle,
-        )?.reviewing ?? null,
-      };
-    };
-    const saveOracleFalsifications = [];
-    const falsifySaveOracle = async (name, mutate, restore) => {
-      const postsBefore = network.filter(entry =>
-        entry.path === '/api/needs-you/review/save').length;
-      const workingBytesBefore = fs.readFileSync(file);
-      try {
-        await mutate();
-        const candidate = await collectCurrentSaveObservation(postsBefore, workingBytesBefore);
-        const findings = saveFindings(candidate);
-        assert.throws(
-          () => assertSaveObservation(candidate, `mutated Save oracle: ${name}`),
-          /mutated Save oracle/,
-          `${name} must make the owning Save assertion fail`,
-        );
-        assert.ok(findings.length > 0, `${name} produces a concrete Save finding`);
-        saveOracleFalsifications.push({name,findings});
-      } finally {
-        await restore();
-        await evaluate(page, 'window.__t012EngineCommandProbe.calls = []');
-      }
-    };
-
-    await falsifySaveOracle(
-      'not keyboard reachable',
-      () => evaluate(page, `(() => {
-        const node = ${button('Save markup')};
-        window.__t012SaveTabIndex = node.getAttribute('tabindex');
-        node.setAttribute('tabindex', '-1');
-      })()`),
-      () => evaluate(page, `(() => {
-        const node = ${button('Save markup')}, value = window.__t012SaveTabIndex;
-        if (value === null) node.removeAttribute('tabindex'); else node.setAttribute('tabindex', value);
-        delete window.__t012SaveTabIndex;
-      })()`),
-    );
-    await falsifySaveOracle(
-      'missing aria-disabled',
-      () => evaluate(page, `(() => {
-        const node = ${button('Save markup')};
-        window.__t012SaveAriaDisabled = node.getAttribute('aria-disabled');
-        node.removeAttribute('aria-disabled');
-      })()`),
-      () => evaluate(page, `(() => {
-        const node = ${button('Save markup')};
-        node.setAttribute('aria-disabled', window.__t012SaveAriaDisabled);
-        delete window.__t012SaveAriaDisabled;
-      })()`),
-    );
-    await falsifySaveOracle(
-      'native activation caused a request',
-      async () => {
-        await evaluate(page, `(() => {
-          const node = ${button('Save markup')};
-          const listener = () => {
-            window.__t012InjectedSaveRequest = fetch('/api/needs-you/review/save', {
-              method:'POST',
-              headers:{'Content-Type':'application/json'},
-              body:'{}',
-            }).then(response => response.text());
-          };
-          window.__t012InjectedSaveListener = listener;
-          node.addEventListener('click', listener, {once:true});
-        })()`);
-        await page.send('Input.dispatchMouseEvent', {
-          type:'mousePressed', ...saveBefore.point,
-          button:'left',buttons:1,clickCount:1,
-        });
-        await page.send('Input.dispatchMouseEvent', {
-          type:'mouseReleased', ...saveBefore.point,
-          button:'left',buttons:0,clickCount:1,
-        });
-        await evaluate(page, 'window.__t012InjectedSaveRequest');
-      },
-      () => evaluate(page, `(() => {
-        ${button('Save markup')}?.removeEventListener(
-          'click',
-          window.__t012InjectedSaveListener,
-        );
-        delete window.__t012InjectedSaveListener;
-        delete window.__t012InjectedSaveRequest;
-      })()`),
-    );
-    await falsifySaveOracle(
-      'native activation changed working bytes',
-      async () => {
-        const bytes = fs.readFileSync(file);
-        fs.writeFileSync(file, Buffer.concat([bytes, Buffer.from('\n')]));
-      },
-      async () => {
-        fs.writeFileSync(file, bytesBefore);
-      },
-    );
-    await falsifySaveOracle(
-      'native activation announced saving',
-      () => evaluate(page, `(() => {
-        const node = ${button('Save markup')};
-        const id = (node.getAttribute('aria-describedby') || '').split(/\\s+/).filter(Boolean)[0];
-        const target = document.getElementById(id);
-        const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
-        const textNode = walker.nextNode();
-        if (!textNode) throw new Error('Save description text node not found');
-        window.__t012SaveDescriptionNode = textNode;
-        window.__t012SaveDescriptionText = textNode.data;
-        textNode.data = 'Saving working markup…';
-      })()`),
-      () => evaluate(page, `(() => {
-        window.__t012SaveDescriptionNode.data = window.__t012SaveDescriptionText;
-        delete window.__t012SaveDescriptionNode;
-        delete window.__t012SaveDescriptionText;
-      })()`),
-    );
-    assert.equal(fs.readFileSync(file).equals(bytesBefore), true,
-      'Save oracle byte falsification restores the exact fixture working file');
-    const restoredSave = await collectCurrentSaveObservation(
-      network.filter(entry => entry.path === '/api/needs-you/review/save').length,
-      fs.readFileSync(file),
-    );
-    assertSaveObservation(restoredSave, 'Save oracle restores the live production surface');
-
-    observations.save = {
-      ...saveObservation,
-      ariaDisabledControls,
-      cleanNoOpDiscriminator:{
-        forwardedCalls:cleanNoOpResult.calls.length,
-        nativeActivationCalls:saveAfter.commandCalls.length,
-        forwardedNetworkDelta:saveObservation.cleanNoOpControl.savePostsAfter
-          - saveObservation.cleanNoOpControl.savePostsBefore,
-        nativeNetworkDelta:saveObservation.savePostsAfter - saveObservation.savePostsBefore,
-      },
-      contrastExemption:'button[aria-disabled=true] + exact Save markup text + Review scope + outside palette + tabindex 0 + resolved description',
-      contrastBoundaryFalsifications,
-      saveOracleFalsifications,
-    };
-    await evaluate(page, `(() => {
-      const probe = window.__t012EngineCommandProbe;
-      probe.engine.command = probe.original;
-      delete window.__t012EngineCommandProbe;
-    })()`);
-
-    const frameClosed = await frameSnapshot();
-    await clickAtCurrentPosition(page, comments(14));
-    await until(() => evaluate(page, `Boolean(document.querySelector(
-      '[aria-label="Close comments"]'
-    ))`), 'fourteen-row comments drawer');
-    await settleFiniteMotion('fourteen-row comments drawer motion');
-    const initialReveal = await until(async () => {
-      const value = await reviewSelectionSnapshot(page);
-      const selected = value.rows?.find(row => row.ariaCurrent === 'true');
-      return selected?.index === 13 && selected.fullyVisible ? value : null;
-    }, 'initially selected fourteenth row revealed');
-    assert.equal(initialReveal.list.overflowY, 'auto');
-    assert.ok(initialReveal.list.scrollHeight > initialReveal.list.clientHeight);
-    assert.ok(initialReveal.list.scrollTop > 0);
-    assert.ok(initialReveal.editor.rect.top >= initialReveal.drawerBody.top - .5
-      && initialReveal.editor.rect.bottom <= initialReveal.drawerBody.bottom + .5,
-    'bounded list reveal leaves the selected editor fully visible');
-    assert.deepEqual(initialReveal.badges, ['Not sent']);
-    assert.equal(initialReveal.statusRegions, 1);
-    assert.equal(initialReveal.liveRegions, 1);
-    assert.equal(initialReveal.prohibitedPositiveClaim, false);
-    assert.equal(initialReveal.reviewBadge, 'Review');
-    observations.initialReveal = initialReveal;
-
-    // A nearest-scroll effect must reveal a changed selection, not continuously
-    // pull the user back. Browse to the list start with native arrow keys and prove
-    // the still-selected last row can remain offscreen until selection changes.
-    await browseAnnotationListToTop();
-    await settleFiniteMotion('palette uncovered before marker selection');
-    const afterUserScroll = await reviewSelectionSnapshot(page);
-    assert.ok(afterUserScroll.list.scrollTop <= .5);
-    assert.equal(
-      afterUserScroll.rows.find(row => row.ariaCurrent === 'true')?.fullyVisible,
-      false,
-      'manual list browsing is not fought by a repeating scroll effect',
-    );
-    await clickAtCurrentPosition(page, `document.querySelectorAll('[data-annotation-id]')[0]`);
-    await until(() => evaluate(page, `document.querySelectorAll(
-      '[data-annotation-id]'
-    )[0].getAttribute('aria-current') === 'true'`), 'first list row selected natively');
-    const firstSelected = await reviewSelectionSnapshot(page);
-    assert.equal(firstSelected.rows[0].fullyVisible, true);
-    observations.userScroll = {afterUserScroll,firstSelected};
-    await clickAtCurrentPosition(page, `document.querySelector('[aria-label="Close comments"]')`);
-    observations.dismissalProbe = await evaluate(page, `(() => {
-      const close=document.querySelector('[aria-label="Close comments"]');
-      const drawer=close?.closest('[data-slot="sheet-content"]') || close?.closest('[role="dialog"]');
-      return {
-        closePresent:Boolean(close),
-        drawerPresent:Boolean(drawer),
-        visibilityState:document.visibilityState,
-        timelineCurrentTime:document.timeline.currentTime,
-        drawerRect:drawer?.getBoundingClientRect().toJSON() || null,
-        drawerAttributes:drawer
-          ? Object.fromEntries([...drawer.attributes].map(attribute =>
-            [attribute.name,attribute.value])) : null,
-        events:window.__t012NativeInput.slice(-8),
-        animations:document.getAnimations().map(animation => ({
-          playState:animation.playState,
-          currentTime:animation.currentTime,
-          endTime:animation.effect?.getComputedTiming().endTime,
-        })),
-      };
-    })()`);
-    await settleFiniteMotion('native X close before mock-to-list selection');
-    await until(() => evaluate(page, `!document.querySelector(
-      '[aria-label="Close comments"]'
-    )`), 'drawer closed before mock-to-list selection');
-    await settleFiniteMotion('split focus and selection paint');
-    await revealFloatingTool(page, 'Select (V)');
-    await clickAtCurrentPosition(page, `document.querySelector('[aria-label="Select (V)"]')`);
-    const lastMarker = await evaluate(page, `(() => {
-      const groups = [...document.querySelectorAll(
-        '.dude-review-overlay [data-annotation]'
-      )];
-      const group = groups.at(-1);
-      const shape = group.querySelector('rect') || group;
-      const rect = shape.getBoundingClientRect();
-      const candidates = [[.5,.5],[.25,.5],[.75,.5],[.5,.25],[.5,.75]];
-      const point = candidates.map(([x,y]) => ({
-        x:rect.left + rect.width * x,
-        y:rect.top + rect.height * y,
-      })).find(({x,y}) => document.elementFromPoint(x,y)?.closest('[data-annotation]') === group);
-      return {
-        id:group.getAttribute('data-annotation'),
-        count:groups.length,
-        point:point || {x:rect.left + rect.width / 2,y:rect.top + rect.height / 2},
-      };
-    })()`);
-    assert.equal(lastMarker.count, 14);
-    await page.send('Input.dispatchMouseEvent', {
-      type:'mousePressed', ...lastMarker.point,
-      button:'left',buttons:1,clickCount:1,
-    });
-    await page.send('Input.dispatchMouseEvent', {
-      type:'mouseReleased', ...lastMarker.point,
-      button:'left',buttons:0,clickCount:1,
-    });
-    await clickAtCurrentPosition(page, comments(14));
-    await settleFiniteMotion('mock-selection comments drawer motion');
-    const markerReveal = await until(async () => {
-      const value = await reviewSelectionSnapshot(page);
-      const selected = value.rows?.find(row => row.ariaCurrent === 'true');
-      return selected?.id === lastMarker.id && selected.fullyVisible ? value : null;
-    }, 'mock-selected last marker revealed in the list');
-    assert.ok(markerReveal.list.scrollTop > 0);
-    assert.equal(markerReveal.rows.find(row => row.ariaCurrent === 'true').index, 13);
-    observations.markerReveal = {lastMarker,snapshot:markerReveal};
-
-    // Put native keyboard focus on the adjacent unselected row. Selection must
-    // retain its shape/fill while Fluent's focus ring moves independently.
-    await clickAtCurrentPosition(page, `[...document.querySelectorAll(
-      '[data-annotation-id]'
-    )].find(node => node.getAttribute('data-annotation-id') === ${JSON.stringify(lastMarker.id)})`);
-    await pressNavigationKey(page, 'ArrowUp');
-    await until(() => evaluate(page, `(() => {
-      const rows=[...document.querySelectorAll('[data-annotation-id]')];
-      return rows.indexOf(document.activeElement) === 12
-        && rows[13].getAttribute('aria-current') === 'true';
-    })()`), 'focus on row 13 while row 14 remains selected');
-    await settleFiniteMotion('responsive sweep initial focus paint');
-    const distinct = await reviewSelectionSnapshot(page);
-    assertSelectionVisual(
-      distinct,
-      13,
-      'selected row 14 remains visibly distinct from keyboard focus on row 13',
-    );
-    assert.deepEqual(
-      distinct.overlayNumerals.map((entry, index) => entry.numerals),
-      Array.from({length:14}, (_value, index) => [String(index + 1)]),
-      'every shape has exactly one Sharpie-style numeral',
-    );
-
-    // Delete, undo, and redo must not leave a current-item marker describing an
-    // annotation that history no longer selects. A later switch and reopen must
-    // produce exactly one marker for the current row.
-    await click(page, button('Delete annotation'));
-    await until(async () => (await commentCount()) === 13, 'selected row deleted');
-    const afterDelete = await reviewSelectionSnapshot(page);
-    assertClearedSelection(afterDelete, 13, 'Delete');
-    await clickAtCurrentPosition(page, `document.querySelector('[aria-label="Close comments"]')`);
-    await settleFiniteMotion('Delete drawer close motion');
-    await until(() => evaluate(page, `!document.querySelector('[aria-label="Close comments"]')`),
-      'Delete drawer closed before Undo');
-    await revealFloatingTool(page, 'Undo annotation');
-    await clickAtCurrentPosition(page, `document.querySelector(
-      '[data-review-tools] [aria-label="Undo annotation"]'
-    )`);
-    await until(async () => (await commentCount()) === 14, 'Delete undo');
-    await clickAtCurrentPosition(page, comments(14));
-    await settleFiniteMotion('Delete-undo comments drawer motion');
-    const afterUndo = await reviewSelectionSnapshot(page);
-    assertClearedSelection(afterUndo, 14, 'undo');
-    await clickAtCurrentPosition(page, `document.querySelector('[aria-label="Close comments"]')`);
-    await settleFiniteMotion('Delete-undo drawer close motion');
-    await until(() => evaluate(page, `!document.querySelector('[aria-label="Close comments"]')`),
-      'Delete-undo drawer closed before Redo');
-    await revealFloatingTool(page, 'Redo annotation');
-    await clickAtCurrentPosition(page, `document.querySelector(
-      '[data-review-tools] [aria-label="Redo annotation"]'
-    )`);
-    await until(async () => (await commentCount()) === 13, 'Delete redo');
-    await clickAtCurrentPosition(page, comments(13));
-    await settleFiniteMotion('Delete-redo comments drawer motion');
-    const afterRedo = await reviewSelectionSnapshot(page);
-    assertClearedSelection(afterRedo, 13, 'redo');
-    await browseAnnotationListToTop();
-    await clickAtCurrentPosition(page, `document.querySelectorAll('[data-annotation-id]')[0]`);
-    await until(() => evaluate(page, `document.querySelectorAll(
-      '[data-annotation-id]'
-    )[0].getAttribute('aria-current') === 'true'`), 'first surviving row selection');
-    const switchedFirst = await reviewSelectionSnapshot(page);
-    await clickAtCurrentPosition(page, `document.querySelectorAll('[data-annotation-id]')[1]`);
-    await until(() => evaluate(page, `document.querySelectorAll(
-      '[data-annotation-id]'
-    )[1].getAttribute('aria-current') === 'true'`), 'second surviving row selection');
-    const switchedSecond = await reviewSelectionSnapshot(page);
-    const firstId = switchedFirst.rows.find(row => row.ariaCurrent === 'true')?.id;
-    const secondId = switchedSecond.rows.find(row => row.ariaCurrent === 'true')?.id;
-    assert.notEqual(firstId, secondId);
-    assert.equal(switchedFirst.rows.filter(row => row.pseudos.some(pseudo => pseudo.visible)).length, 1);
-    assert.equal(switchedSecond.rows.filter(row => row.pseudos.some(pseudo => pseudo.visible)).length, 1);
-    await clickAtCurrentPosition(page, `document.querySelector('[data-review-comments-done]')`);
-    await settleFiniteMotion('selection-history Done close motion');
-    await until(() => evaluate(page, `!document.querySelector('[aria-label="Close comments"]')
-      && document.activeElement === (${comments(13)})`),
-    'Done returns native focus to Comments (13)');
-    await clickAtCurrentPosition(page, comments(13));
-    await settleFiniteMotion('selection-reopen comments drawer motion');
-    const afterReopen = await reviewSelectionSnapshot(page);
-    assert.deepEqual(
-      afterReopen.rows.filter(row => row.ariaCurrent === 'true').map(row => row.id),
-      [secondId],
-      'close and reopen retains exactly the selected surviving row',
-    );
-    assert.deepEqual(
-      afterReopen.rows.filter(row => row.pseudos.some(pseudo => pseudo.visible)).map(row => row.id),
-      [secondId],
-      'close and reopen retains exactly one matching visual marker',
-    );
-    observations.selectionHistory = {
-      afterDelete,afterUndo,afterRedo,switchedFirst,switchedSecond,afterReopen,
-    };
-
-    // Native geometry editing and a backward caret range exercise the same
-    // selected box. Closing and reopening the modal drawer must preserve both
-    // the range and the already-pinned frame without staling Review.
-    await clickAtCurrentPosition(page, `document.querySelectorAll('[data-annotation-id]')[0]`);
-    await until(() => evaluate(page, `Boolean(${field('X1')})`), 'box geometry editor');
-    const geometryBefore = await evaluate(page, `({
-      x1:${field('X1')}.value,
-      y1:${field('Y1')}.value,
-    })`);
-    await click(page, field('X1'));
-    await nativeSelectAll(field('X1'));
-    await page.send('Input.insertText', {text:'111'});
-    await pressNavigationKey(page, 'Tab');
-    await until(() => workingState()?.annotations?.[0]?.x1 === 111,
-      'native X1 edit persisted');
-    const geometryAfter = await evaluate(page, `({
-      x1:${field('X1')}.value,
-      y1:${field('Y1')}.value,
-    })`);
-    assert.equal(geometryAfter.x1, '111');
-    assert.equal(geometryAfter.y1, geometryBefore.y1);
-    const caretText = '0123456789012345678901234567890123456789 selected box comment';
-    await click(page, field('Comment (optional)'));
-    await page.send('Input.insertText', {text:caretText});
-    await until(() => evaluate(page, `${field('Comment (optional)')}.value === ${JSON.stringify(caretText)}`),
-      'native comment text entered');
-    await nativeSelectAll(field('Comment (optional)'));
-    assert.deepEqual(
-      await evaluate(page, `({
-        start:${field('Comment (optional)')}.selectionStart,
-        end:${field('Comment (optional)')}.selectionEnd,
-      })`),
-      {start:0,end:caretText.length},
-      'native triple click selects the one-paragraph textarea contents',
-    );
-    await pressNavigationKey(page, 'ArrowLeft');
-    assert.deepEqual(
-      await evaluate(page, `({
-        start:${field('Comment (optional)')}.selectionStart,
-        end:${field('Comment (optional)')}.selectionEnd,
-      })`),
-      {start:0,end:0},
-      'native Select All then ArrowLeft establishes the textarea start',
-    );
-    for (let step = 0; step < 36; step += 1) {
-      await pressNavigationKey(page, 'ArrowRight');
-    }
-    await pressNavigationKey(page, 'ArrowLeft', 'ArrowLeft', 8);
-    await pressNavigationKey(page, 'ArrowLeft', 'ArrowLeft', 8);
-    const caretBefore = await evaluate(page, `({
-      start:${field('Comment (optional)')}.selectionStart,
-      end:${field('Comment (optional)')}.selectionEnd,
-      direction:${field('Comment (optional)')}.selectionDirection,
-    })`);
-    assert.deepEqual(caretBefore, {start:34,end:36,direction:'backward'});
-    await until(() => {
-      const caret = workingState()?.caret;
-      return caret?.start === 34 && caret?.end === 36 && caret?.direction === 'backward';
-    }, 'native backward caret persisted');
-    await until(() => evaluate(page, `${button('Save markup')}.matches('[aria-disabled="true"]')
-      && ${describedText(button('Save markup'))}
-        === 'Markup is already saved. Your work is kept as you go, so there is nothing waiting to save.'`),
-    'geometry and comment autosave settled');
-    const drawerBeforeClose = await reviewSelectionSnapshot(page);
-    assert.deepEqual(drawerBeforeClose.badges, ['Not sent']);
-    assert.equal(
-      drawerBeforeClose.status,
-      'Comment kept on annotation 1. Markup saved.',
-    );
-    assert.deepEqual(drawerBeforeClose.done, {
-      text:'Done',
-      title:'Close this list. Comments stay on their annotations. Sending them is a separate action.',
-    });
-    assert.equal(
-      drawerBeforeClose.closeTitle,
-      'Close this list. Your comments stay on their annotations.',
-    );
-    assert.equal(drawerBeforeClose.reviewBadge, 'Review');
-    await clickAtCurrentPosition(page, `document.querySelector('[aria-label="Close comments"]')`);
-    await settleFiniteMotion('caret X close motion');
-    await until(() => evaluate(page, `!document.querySelector('[aria-label="Close comments"]')`),
-      'native X close after backward caret');
-    const frameAfterClose = await frameSnapshot();
-    await clickAtCurrentPosition(page, comments(13));
-    await settleFiniteMotion('caret-reopen comments drawer motion');
-    const drawerAfterReopen = await until(async () => {
-      const value = await reviewSelectionSnapshot(page);
-      return value.editor?.focused ? value : null;
-    }, 'reopened selected field receives native-restored focus');
-    const caretAfter = {
-      start:drawerAfterReopen.editor.selectionStart,
-      end:drawerAfterReopen.editor.selectionEnd,
-      direction:drawerAfterReopen.editor.selectionDirection,
-    };
-    assert.deepEqual(caretAfter, caretBefore);
-    assert.deepEqual(
-      [frameClosed, drawerBeforeClose.frame, frameAfterClose, drawerAfterReopen.frame]
-        .map(frame => ({
-          rect:frame.rect,clientWidth:frame.clientWidth,clientHeight:frame.clientHeight,
-          offsetWidth:frame.offsetWidth,offsetHeight:frame.offsetHeight,
-          inlineWidth:frame.inlineWidth,inlineHeight:frame.inlineHeight,viewBox:frame.viewBox,
-        })),
-      [frameClosed, frameClosed, frameClosed, frameClosed]
-        .map(frame => ({
-          rect:frame.rect,clientWidth:frame.clientWidth,clientHeight:frame.clientHeight,
-          offsetWidth:frame.offsetWidth,offsetHeight:frame.offsetHeight,
-          inlineWidth:frame.inlineWidth,inlineHeight:frame.inlineHeight,viewBox:frame.viewBox,
-        })),
-      'fresh frame geometry is identical closed, open, X-closed, and reopened',
-    );
-    assert.deepEqual(
-      [frameClosed.badge, drawerBeforeClose.reviewBadge, frameAfterClose.badge,
-        drawerAfterReopen.reviewBadge],
-      ['Review','Review','Review','Review'],
-      'drawer transitions never stale the reviewed frame',
-    );
-    await clickAtCurrentPosition(page, `document.querySelector('[data-review-comments-done]')`);
-    await settleFiniteMotion('final Done close motion');
-    await until(() => evaluate(page, `!document.querySelector('[aria-label="Close comments"]')
-      && document.activeElement === (${comments(13)})`),
-    'final Done returns focus to Comments (13)');
-    observations.caretAndFrame = {
-      geometryBefore,geometryAfter,caretBefore,caretAfter,
-      frameClosed,drawerBeforeClose,frameAfterClose,drawerAfterReopen,
-    };
-
-    // Reopen and separate focus from selection again before the responsive
-    // light/dark sweep. DPR/theme identity changes later may intentionally mark
-    // the source stale; the row visual contract must still describe retained
-    // selection, while the fresh frame guarantee above remains separately pinned.
-    await clickAtCurrentPosition(page, comments(13));
-    await until(() => evaluate(page, `Boolean(document.querySelector(
-      '[aria-label="Close comments"]'
-    ))`), 'drawer for responsive selection sweep');
-    await settleFiniteMotion('responsive comments drawer motion');
-    await browseAnnotationListToTop();
-    await clickAtCurrentPosition(page, `document.querySelectorAll('[data-annotation-id]')[0]`);
-    await pressNavigationKey(page, 'ArrowDown');
-    await until(() => evaluate(page, `(() => {
-      const rows=[...document.querySelectorAll('[data-annotation-id]')];
-      return rows.indexOf(document.activeElement) === 1
-        && rows[0].getAttribute('aria-current') === 'true';
-    })()`), 'responsive sweep starts with focus and selection on different rows');
-    await settleFiniteMotion('responsive sweep initial focus paint');
-
-    const sweepCases = [
-      {width:1000,height:400,dpr:2},
-      {width:780,height:900,dpr:2},
-      {width:360,height:900,dpr:1},
-      {width:768,height:900,dpr:1},
-      {width:1440,height:900,dpr:1},
-    ];
-    for (const theme of /** @type {const} */ (['light', 'dark'])) {
-      for (const size of sweepCases) {
-        await viewport(page, size.width, theme, size.height, size.dpr);
-        await until(() => evaluate(page, `Boolean(document.querySelector(
-          '[aria-label="Close comments"]'
-        ))`), `${size.width}x${size.height} ${theme} comments drawer`);
-        const currentFocus = await evaluate(page, `(() => {
-          const rows=[...document.querySelectorAll('[data-annotation-id]')];
-          return {
-            focused:rows.indexOf(document.activeElement),
-            selected:rows.findIndex(row => row.getAttribute('aria-current') === 'true'),
-          };
-        })()`);
-        if (currentFocus.focused !== 1 || currentFocus.selected !== 0) {
-          await clickAtCurrentPosition(page, `document.querySelectorAll('[data-annotation-id]')[0]`);
-          await pressNavigationKey(page, 'ArrowDown');
-          await until(() => evaluate(page, `(() => {
-            const rows=[...document.querySelectorAll('[data-annotation-id]')];
-            return rows.indexOf(document.activeElement) === 1
-              && rows[0].getAttribute('aria-current') === 'true';
-          })()`), `${size.width}x${size.height} ${theme} split focus`);
-        }
-        await settleFiniteMotion(`${size.width}x${size.height} ${theme} focus paint`);
-        const snapshot = await reviewSelectionSnapshot(page);
-        const visualFindings = selectionVisualFindings(snapshot, 0);
-        assertSelectionVisual(
-          snapshot,
-          0,
-          `${size.width}x${size.height} DPR${size.dpr} ${theme} selection is visible and distinct from focus`,
-        );
-        assert.ok(snapshot.documentOverflow.scrollWidth
-          <= snapshot.documentOverflow.clientWidth + 1,
-        `${size.width}x${size.height} ${theme} has no horizontal document overflow`);
-        assert.deepEqual(
-          snapshot.rows.map((row, index) => ({
-            aria:Number(row.ariaLabel.match(/^Annotation (\d+):/)?.[1]),
-            text:Number(row.text.match(/^(\d+)\./)?.[1]),
-            expected:index + 1,
-          })).filter(item => item.aria !== item.expected || item.text !== item.expected),
-          [],
-          `${size.width}x${size.height} ${theme} list numbering remains one ordered numeral per row`,
-        );
-        const screenshot = await capture(
-          `selection-save-${size.width}x${size.height}-dpr${size.dpr}-${theme}`,
-        );
-        const result = {...size,theme,snapshot,visualFindings,screenshot};
-        observations.responsive.push(result);
-      }
-    }
-
-    // Falsification now perturbs the rendered product, recollects through
-    // reviewSelectionSnapshot(), and invokes the same owning assertion as the
-    // responsive sweep. Snapshot copies are not accepted as paint evidence.
-    const visualFalsifications = [];
-    const falsifyLiveVisual = async (name, mutate, restore, screenshot = false) => {
-      await mutate();
-      try {
-        await settleFocusPaint(page);
-        const candidate = await reviewSelectionSnapshot(page);
-        const findings = selectionVisualFindings(candidate, 0);
-        assert.throws(
-          () => assertSelectionVisual(candidate, 0, `live visual mutation: ${name}`),
-          /live visual mutation/,
-          `${name} must make the owning selection assertion fail`,
-        );
-        assert.ok(findings.length > 0, `${name} produces a concrete visual finding`);
-        visualFalsifications.push({
-          name,
-          findings,
-          selected:candidate.rows.find(row => row.ariaCurrent === 'true') ?? null,
-          ...(screenshot ? {screenshot:await capture(`selection-falsifier-${name.replaceAll(' ', '-')}`)} : {}),
-        });
-      } finally {
-        await restore();
-        await settleFocusPaint(page);
-      }
-      assertSelectionVisual(
-        await reviewSelectionSnapshot(page),
-        0,
-        `live selection paint restored after ${name}`,
-      );
-    };
-    await falsifyLiveVisual(
-      'empty list',
-      () => evaluate(page, `(() => {
-        window.__t012UnidentifiedRows = [...document.querySelectorAll('[data-annotation-id]')]
-          .map(node => ({node,id:node.getAttribute('data-annotation-id')}));
-        for (const {node} of window.__t012UnidentifiedRows) {
-          node.removeAttribute('data-annotation-id');
-        }
-      })()`),
-      () => evaluate(page, `(() => {
-        for (const {node,id} of window.__t012UnidentifiedRows) {
-          node.setAttribute('data-annotation-id', id);
-        }
-        delete window.__t012UnidentifiedRows;
-      })()`),
-    );
-    await falsifyLiveVisual(
-      'opacity-zero selection marker',
-      () => evaluate(page, `(() => {
-        const selected = document.querySelector('[data-annotation-id][aria-current="true"]');
-        selected.setAttribute('data-t012-marker-opacity-zero', '');
-        const style = document.createElement('style');
-        style.dataset.t012MarkerMutation = 'opacity';
-        style.textContent = '[data-t012-marker-opacity-zero]::after { opacity: 0 !important; }';
-        document.head.append(style);
-      })()`),
-      () => evaluate(page, `(() => {
-        document.querySelector('[data-t012-marker-opacity-zero]')
-          ?.removeAttribute('data-t012-marker-opacity-zero');
-        document.querySelector('style[data-t012-marker-mutation="opacity"]')?.remove();
-      })()`),
-      true,
-    );
-    await falsifyLiveVisual(
-      'focus-selection conflation',
-      async () => {
-        await pressNavigationKey(page, 'ArrowUp');
-        await until(() => evaluate(page, `(() => {
-          const rows = [...document.querySelectorAll('[data-annotation-id]')];
-          return rows.indexOf(document.activeElement) === 0
-            && rows[0].getAttribute('aria-current') === 'true';
-        })()`), 'live focus-selection conflation');
-      },
-      async () => {
-        await pressNavigationKey(page, 'ArrowDown');
-        await until(() => evaluate(page, `(() => {
-          const rows = [...document.querySelectorAll('[data-annotation-id]')];
-          return rows.indexOf(document.activeElement) === 1
-            && rows[0].getAttribute('aria-current') === 'true';
-        })()`), 'split focus restored after falsification');
-      },
-    );
-    await falsifyLiveVisual(
-      'offscreen selected row',
-      () => evaluate(page, `(() => {
-        const selected = document.querySelector('[data-annotation-id][aria-current="true"]');
-        window.__t012SelectedTransform = {
-          value:selected.style.getPropertyValue('transform'),
-          priority:selected.style.getPropertyPriority('transform'),
-        };
-        selected.style.setProperty('transform', 'translateY(-2000px)', 'important');
-      })()`),
-      () => evaluate(page, `(() => {
-        const selected = document.querySelector('[data-annotation-id][aria-current="true"]');
-        const prior = window.__t012SelectedTransform;
-        if (prior.value) selected.style.setProperty('transform', prior.value, prior.priority);
-        else selected.style.removeProperty('transform');
-        delete window.__t012SelectedTransform;
-      })()`),
-    );
-    const markerBackground = await reviewSelectionSnapshot(page).then(snapshot => {
-      const background = snapshot.rows.find(row => row.ariaCurrent === 'true')?.resolvedBackground;
-      return `rgb(${Math.round(background.r)}, ${Math.round(background.g)}, ${Math.round(background.b)})`;
-    });
-    await falsifyLiveVisual(
-      'low-contrast selection marker',
-      () => evaluate(page, `(() => {
-        const selected = document.querySelector('[data-annotation-id][aria-current="true"]');
-        selected.setAttribute('data-t012-marker-low-contrast', '');
-        const style = document.createElement('style');
-        style.dataset.t012MarkerMutation = 'contrast';
-        style.textContent = '[data-t012-marker-low-contrast]::after { background-color: ${markerBackground} !important; }';
-        document.head.append(style);
-      })()`),
-      () => evaluate(page, `(() => {
-        document.querySelector('[data-t012-marker-low-contrast]')
-          ?.removeAttribute('data-t012-marker-low-contrast');
-        document.querySelector('style[data-t012-marker-mutation="contrast"]')?.remove();
-      })()`),
-    );
-    observations.oracleFalsification = {
-      visual:visualFalsifications,
-      save:saveOracleFalsifications,
-      contrastExemption:contrastBoundaryFalsifications,
-    };
-    observations.nativeEvents = await evaluate(page, 'window.__t012NativeInput');
-    assert.ok(observations.nativeEvents.some(event =>
-      event.type === 'keydown' && event.key === 'Enter' && event.isTrusted
-        && event.target === 'Save markup'),
-    'browser received trusted native Enter on Save markup');
-    assert.ok(observations.nativeEvents.some(event =>
-      event.type === 'keydown' && event.key === ' ' && event.isTrusted
-        && event.target === 'Save markup'),
-    'browser received trusted native Space on Save markup');
-    assert.ok(observations.nativeEvents.some(event =>
-      event.type === 'pointerdown' && event.isTrusted && event.target === 'Save markup'),
-    'browser received a trusted native pointer press on Save markup');
-    assert.deepEqual(runtimeErrors, []);
-    writeEvidenceJson(output, 'selection-save.metrics', observations);
-  } finally {
-    if (publication) {
-      publication.controller.abort();
-      await publication.result.catch(() => {});
-    }
-    if (browserState) {
-      await cleanupBrowserDriver(browserState);
-    }
-    if (fixture) await fixture.close();
-    await board.close();
-  }
+  });
 });
 
 test('T012 review regression: double-click opens an annotation comment while drawing, dragging, and empty space stay unchanged', {
@@ -13562,7 +7834,7 @@ test('T012 review regression: double-click opens an annotation comment while dra
       open: 'Explorer, mail lists, and drawing tools all open the item under a double-click; Enter opens the selected one.',
       badge: 'A numbered annotation badge belongs to the mark it labels, as a PDF review pin does, so pressing the number presses that mark.',
       face: 'A drawn rectangle answers to its whole face like its highlight sibling; topmost-first keeps a later drawing inside an earlier one selectable.',
-      pinned: 'The reviewed viewport is pinned, so revealing a comment must not move, resize, or scroll the mock.',
+      pinned: 'The locked screen keeps its size, so revealing a comment must not move, resize, or scroll the mock.',
     },
     face: null,
     badge: null,
@@ -13614,18 +7886,7 @@ test('T012 review regression: double-click opens an annotation comment while dra
     await until(() => evaluate(page, `document.querySelectorAll('[data-work-path]').length === 1`), '1 closed work item');
     await click(page, `document.querySelector('[data-work-path="${feature.ideaPath}"]')`);
     await openFeatureReview(page);
-    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-      && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`),
-    'open-comment Review engine', 60_000);
-    // Keep fractional geometry coverage intentional. The native frame may be
-    // integral (718px on Windows); pinning must still resolve a half-pixel
-    // outer edge without changing the admitted client geometry or origin.
-    observations.fractionalFixture = await evaluate(page, `(() => {
-      const frame = document.querySelector('.dude-review-frame');
-      const before = {rect:frame.getBoundingClientRect().toJSON(), clientHeight:frame.clientHeight};
-      frame.style.height = (frame.clientHeight - 0.5) + 'px';
-      return {before, arrangedHeight:frame.getBoundingClientRect().height};
-    })()`);
+    await pauseReview(page);
 
     const tool = label => `document.querySelector('[data-review-tools] [aria-label="${label}"]')`;
     const workingFile = () => {
@@ -13641,7 +7902,9 @@ test('T012 review regression: double-click opens an annotation comment while dra
     };
     const workingState = () => {
       const file = workingFile();
-      return file ? JSON.parse(fs.readFileSync(file, 'utf8')).state : null;
+      if (!file) return null;
+      const { snapshots, ...state } = JSON.parse(fs.readFileSync(file, 'utf8')).state;
+      return { ...state, view: snapshots[0]?.view, annotations: snapshots[0]?.annotations ?? [] };
     };
     const frameSnapshot = () => evaluate(page, `(() => {
       const frame = document.querySelector('.dude-review-frame');
@@ -13653,10 +7916,6 @@ test('T012 review regression: double-click opens an annotation comment while dra
         viewBox:overlay.getAttribute('viewBox'),
       };
     })()`);
-    observations.fractionalPanel = { variant:'double-click' };
-    await prepareFractionalReviewPanel(
-      page, observations.fractionalPanel, { width:1000, height:900, dpr:2 },
-    );
     const frame = await frameSnapshot();
     assert.ok(frame.clientWidth >= 900 && frame.clientHeight >= 360,
       `the reviewed frame must hold the marked regions: ${JSON.stringify(frame)}`);
@@ -13680,12 +7939,12 @@ test('T012 review regression: double-click opens an annotation comment while dra
       root:{
         role:'region',
         name:'Review viewport',
-        description:'Use arrow keys to pan when the panel is smaller than the recorded mock. Scrolling on the mock scrolls its content instead.',
+        description:'Use arrow keys to pan when the panel is smaller than the locked screen.',
       },
       overlay:{
         role:'group',
-        name:'Reviewed HTML document. Use drawing tools or Choose an element to annotate.',
-        description:'With the Select tool, double-click an annotation or its number to write its comment. With a drawing tool, the selected annotation keeps its handles for resizing and its border for moving, and two presses on that border write its comment. With the Comment tool, press a pin you already placed to select it, drag it to move it, and press it twice to write its comment, while a press anywhere else places another pin. Enter does the same for the selected annotation.',
+        name:'Screen A, locked. Select tool.',
+        description:'With the Select tool, double-click an annotation or its number to write its comment. With a drawing tool, the selected annotation keeps its handles for resizing and its border for moving, and two presses on that border write its comment. With the Comment tool, press a pin you already placed to select it, drag it to move it, and press it twice to write its comment, while a press anywhere else places another pin. Enter does the same for the selected annotation. Arrow keys move it, and with Shift they resize a box, circle, or highlight.',
       },
     }, 'pan and annotation-open instructions remain on their separate accessible surfaces');
     const descriptionTree = await page.send('Accessibility.getFullAXTree');
@@ -13699,7 +7958,7 @@ test('T012 review regression: double-click opens an annotation comment while dra
       description:descriptions.root.description,
     }], 'the native accessibility tree exposes only the root pan instruction on Review viewport');
     assert.deepEqual(
-      describedSurface('Reviewed HTML document. Use drawing tools or Choose an element to annotate.'),
+      describedSurface('Screen A, locked. Select tool.'),
       [{role:'group',description:descriptions.overlay.description}],
       'the native accessibility tree exposes both open gestures only on the reviewed document',
     );
@@ -13707,7 +7966,7 @@ test('T012 review regression: double-click opens an annotation comment while dra
       dom:descriptions,
       ax:{
         root:describedSurface('Review viewport'),
-        overlay:describedSurface('Reviewed HTML document. Use drawing tools or Choose an element to annotate.'),
+        overlay:describedSurface('Screen A, locked. Select tool.'),
       },
     };
     // Every mock point is proved to land on the annotation overlay before it
@@ -13774,13 +8033,10 @@ test('T012 review regression: double-click opens an annotation comment while dra
     const settle = () => evaluate(page,
       'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     const separate = () => new Promise(resolve => setTimeout(resolve, 650));
-    // The engine refreshes its unpinned view whenever the stage reflows, and an
-    // admission that races that refresh is superseded rather than drawn. Wait
-    // for saved, still chrome before each drawing gesture, the way the rest of
-    // this suite waits for autosave before its next annotation.
+    // Wait for saved, still chrome before each drawing gesture, the way the
+    // rest of this suite waits for autosave before its next annotation.
     const quiet = async label => {
-      await until(() => evaluate(page, `Boolean(${button('Save markup')}?.matches('[aria-disabled="true"]'))`),
-        `saved markup before ${label}`);
+      await markupSaved(page);
       let prior = null;
       let stable = 0;
       await until(async () => {
@@ -13793,12 +8049,12 @@ test('T012 review regression: double-click opens an annotation comment while dra
     const commentsOpen = () => evaluate(page,
       `Boolean(document.querySelector('[aria-label="Close comments"]'))`);
     const closeComments = async label => {
-      await clickAtCurrentPosition(page, `document.querySelector('[data-review-comments-done]')`);
+      await clickAtCurrentPosition(page, `document.querySelector('[aria-label="Close comments"]')`);
       await until(async () => !await commentsOpen(), `Comments closed after ${label}`);
       await settle();
     };
     const markedRow = () => evaluate(page, `document.querySelector(
-      '[data-annotation-id][aria-current="true"]'
+      '[data-annotation-id]:has(> [aria-current="true"])'
     )?.dataset.annotationId ?? null`);
     const focusedComment = () => evaluate(page, `(() => {
       const node = ${field('Comment (optional)')};
@@ -13859,22 +8115,13 @@ test('T012 review regression: double-click opens an annotation comment while dra
       'pointer-created boxes still retain their inspected element anchors',
     );
     const pinnedFrame = await frameSnapshot();
-    observations.frame = { beforePin: frame, pinned: pinnedFrame };
-    assert.deepEqual(
-      {
-        ...pinnedFrame,
-        rect:{...pinnedFrame.rect,height:frame.rect.height},
-      },
-      frame,
-      'admitting the boxes retains the exact client geometry, origin, width, and viewBox',
-    );
-    assert.equal(frame.rect.height, frame.clientHeight - 0.5,
-      'the deliberately fractional unpinned fixture starts on a half-pixel outer edge');
-    assert.equal(pinnedFrame.rect.height, pinnedFrame.clientHeight,
-      'pinning resolves only that outer half-pixel edge to the validated client height');
-    assert.equal(await evaluate(page,
-      `document.querySelector('.dude-review-frame').classList.contains('dude-review-frame-pinned')`),
-    true, 'the reviewed frame is pinned before a comment can be revealed');
+    assert.deepEqual(pinnedFrame, frame, 'drawing leaves the locked frame exactly as it is');
+    // 100: while Comments covers the opened mark, the locked screen slides
+    // aside to show it. Nothing else about the frame may change.
+    const frameUnderComments = async () => {
+      const next = await frameSnapshot();
+      return { ...next, rect: { ...next.rect, left: pinnedFrame.rect.left } };
+    };
 
     await revealFloatingTool(page, 'Select (V)');
     await clickAtCurrentPosition(page, tool('Select (V)'));
@@ -13917,8 +8164,14 @@ test('T012 review regression: double-click opens an annotation comment while dra
     await until(async () => await commentsOpen() && await focusedComment(),
       'double-clicking the number opens its focused comment field');
     assert.equal(await markedRow(), outer, 'the opened comment belongs to the pressed annotation');
-    assert.deepEqual(await frameSnapshot(), pinnedFrame,
-      'opening Comments from the number does not transiently move the pinned frame');
+    assert.deepEqual(await frameUnderComments(), pinnedFrame,
+      'opening Comments from the number keeps the size and height of the locked frame');
+    const beside = await evaluate(page, `(() => {
+      const mark = document.querySelector('.dude-review-overlay g[data-annotation="${outer}"] rect').getBoundingClientRect();
+      const drawer = document.querySelector('.dude-review-drawer').getBoundingClientRect();
+      return { mark: mark.right, drawer: drawer.left };
+    })()`);
+    assert.ok(beside.mark <= beside.drawer, `the opened mark stays visible beside Comments: ${JSON.stringify(beside)}`);
     await page.send('Input.insertText', {text:'Opened from the number.'});
     await until(() => workingState()?.annotations
       .find(item => item.id === outer)?.comment === 'Opened from the number.',
@@ -13932,6 +8185,7 @@ test('T012 review regression: double-click opens an annotation comment while dra
       frame:await frameSnapshot(),
     };
     await closeComments('the number gesture');
+    assert.deepEqual(await frameSnapshot(), pinnedFrame, 'closing Comments puts the locked screen back');
 
     // Assert: the same gesture on the shape itself opens that shape's comment.
     await resetPress('the exact two-press shape gesture');
@@ -13947,8 +8201,8 @@ test('T012 review regression: double-click opens an annotation comment while dra
     await until(async () => await commentsOpen() && await focusedComment(),
       'double-clicking a shape opens its focused comment field');
     assert.equal(await markedRow(), inner, 'the inner shape owns the opened comment');
-    assert.deepEqual(await frameSnapshot(), pinnedFrame,
-      'opening Comments from the shape does not transiently move the pinned frame');
+    assert.deepEqual(await frameUnderComments(), pinnedFrame,
+      'opening Comments from the shape keeps the size and height of the locked frame');
     await until(() => workingState()?.selectedId === inner,
       'the shape gesture selection reaches the persisted working state');
     observations.shape = {
@@ -13965,8 +8219,8 @@ test('T012 review regression: double-click opens an annotation comment while dra
     await until(async () => await commentsOpen() && await focusedComment(),
       'Enter opens the selected annotation comment');
     assert.equal(await markedRow(), inner, 'Enter opens the annotation that is selected');
-    assert.deepEqual(await frameSnapshot(), pinnedFrame,
-      'opening Comments from Enter does not transiently move the pinned frame');
+    assert.deepEqual(await frameUnderComments(), pinnedFrame,
+      'opening Comments from Enter keeps the size and height of the locked frame');
     observations.keyboard = {
       marked:await markedRow(),
       selected:workingState().selectedId,
@@ -14248,21 +8502,17 @@ test('T012 review regression: double-click opens an annotation comment while dra
 
     const commentListBefore = structuredClone(workingState().annotations);
     const listOption = await evaluate(page, `(() => {
-      const row = document.querySelector(
-        '[data-annotation-id="${outer}"]'
-      );
+      const row = document.querySelector('li[data-annotation-id="${outer}"] > button');
       row?.focus({preventScroll:true});
       return row ? {
-        role:row.getAttribute('role'),
         focused:document.activeElement === row,
-        label:row.getAttribute('aria-label'),
+        label:row.innerText.replace(/\\s+/g, ' ').split(' · ')[0],
       } : null;
     })()`);
     assert.deepEqual(listOption, {
-      role:'listitem',
       focused:true,
-      label:'Annotation 1: box. Opened from the number.',
-    }, 'the Comments master list exposes a focused Fluent list item for annotation 1');
+      label:'1 Opened from the number. Box',
+    }, 'the Comments list exposes a focused button for annotation 1');
     await press(page, 'Enter');
     await until(() => workingState()?.selectedId === outer,
       'Enter on the comment-list option performs its own row selection');
@@ -14318,15 +8568,6 @@ test('T012 review regression: double-click opens an annotation comment while dra
     assert.equal(await commentsOpen(), false,
       'a single press straight after a drag opens no comment');
     observations.dragPriming = {presses:primedPresses, moved:24, selected:workingState().selectedId};
-
-    // Park the tools clear of the reviewed target. Both placements float over
-    // the stage, so this exposes the anchored marker without touching layout.
-    await clickAtCurrentPosition(page,
-      `document.querySelector('[data-review-tools] [aria-label="Switch tools to horizontal"]')`);
-    await until(() => evaluate(page, `Boolean(document.querySelector(
-      '[data-review-tools] [aria-label="Switch tools to vertical"]'
-    ))`), 'tools parked in their horizontal placement');
-    await settle();
 
     // Assert: the explicit gesture always opens the comment itself, even when
     // the reviewer last left a caret in a suggested replacement field, while an
@@ -14625,13 +8866,13 @@ test('T012 review regression: double-click opens an annotation comment while dra
     // Assert: no gesture moved, resized, or scrolled the pinned reviewed view.
     const after = await frameSnapshot();
     assert.deepEqual(after, pinnedFrame,
-      'the reviewed frame stays exactly at its admitted pinned geometry through every comment gesture');
+      'the reviewed frame stays exactly at its locked geometry through every comment gesture');
     assert.deepEqual(
       {x:workingState().view.viewport.scrollX, y:workingState().view.viewport.scrollY},
       {x:0, y:0},
       'the mock was never scrolled',
     );
-    observations.frame = {beforePin:frame, pinned:pinnedFrame, after};
+    observations.frame = {pinned:pinnedFrame, after};
     assert.deepEqual(runtimeErrors, []);
     writeEvidenceJson(output, 'open-comment.metrics', observations);
   } finally {
@@ -14655,7 +8896,7 @@ test('T012 accessibility: selected annotation label meets text contrast in fresh
   const output = evidence(context, 't012-selected-label-contrast');
   const board = installEmptyBoard();
   const observations = {
-    convention: 'Fluent subtle-selected tabs use a text-role brand token; 14px selected labels must meet WCAG 4.5:1 against their composited background.',
+    convention: 'The chosen row in Comments keeps the ordinary text color on the selected fill; its text must meet WCAG 4.5:1 and its outline 3:1.',
     cases: [],
   };
   context.after(() => writeEvidenceJson(output, 'selected-label-contrast.metrics', observations));
@@ -14698,11 +8939,7 @@ test('T012 accessibility: selected annotation label meets text contrast in fresh
         await until(() => evaluate(page, `document.querySelectorAll('[data-work-path]').length === 1`), '1 closed work item');
         await click(page, `document.querySelector('[data-work-path="${feature.ideaPath}"]')`);
         await openFeatureReview(page);
-        await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-          && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')
-          && [...document.querySelectorAll('[data-review-workspace] > header [data-slot="badge"]')]
-            .some(node => node.textContent.trim() === 'Review')`),
-        `${theme} fresh Review ready`, 60_000);
+        await pauseReview(page);
         await clickAtCurrentPosition(page, `document.querySelector('[aria-label="Box (B)"]')`);
         await openReviewDetails(page);
         await clickAtCurrentPosition(page, button('Add at center'));
@@ -14723,30 +8960,27 @@ test('T012 accessibility: selected annotation label meets text contrast in fresh
           `${theme} contrast comments drawer`);
         await settleFocusPaint(page);
 
-        // Assert: measure the selected label's computed foreground against the
-        // actual composited background collected from the rendered drawer.
-        const snapshot = await reviewSelectionSnapshot(page);
-        const selected = snapshot.rows.find(row => row.ariaCurrent === 'true');
-        assert.equal(snapshot.reviewBadge, 'Review',
+        // Assert: measure the chosen row's own texts, with the shared audit's
+        // compositing, against the selected fill that is really painted.
+        const row = await evaluate(page, `(() => {
+          const node = document.querySelector('.dude-review-drawer [data-annotation-id] button[aria-current="true"]');
+          return node && { background:getComputedStyle(node).backgroundColor, border:getComputedStyle(node).borderTopColor,
+            other:getComputedStyle(document.querySelector('.dude-review-drawer [data-annotation-id] button:not([aria-current])')).backgroundColor,
+            texts:[...node.querySelectorAll('.dude-mark-number, .dude-code')].map(text => ({ text:text.innerText.trim(), color:getComputedStyle(text).color })) };
+        })()`);
+        assert.equal(await evaluate(page, `document.querySelector('[data-review-feedback]')?.innerText ?? null`), null,
           `${theme} contrast is measured before any recorded-view staleness`);
-        assert.ok(selected?.label, `${theme} selected row has a measured text label`);
-        assert.equal(selected.label.threshold, 4.5);
-        assert.ok(
-          selected.label.ratio + 0.001 >= selected.label.threshold,
-          `${theme} selected label contrast ${selected.label.ratio} meets 4.5:1`,
-        );
-        assert.deepEqual(
-          {
-            foreground:selected.label.foreground,
-            background:selected.label.background,
-            fontSize:selected.label.fontSize,
-            fontWeight:selected.label.fontWeight,
-          },
-          theme === 'light'
-            ? {foreground:'rgb(0, 101, 179)',background:'rgb(237, 235, 233)',fontSize:14,fontWeight:600}
-            : {foreground:'rgb(127, 187, 233)',background:'rgb(59, 58, 57)',fontSize:14,fontWeight:600},
-          `${theme} selected label uses the text-role brand ramp against its real selected fill`,
-        );
+        assert.equal(row?.texts.length, 2, `${theme} chosen row shows its number and what it marks`);
+        const channels = value => value.match(/[\d.]+/g).slice(0, 3).map(Number);
+        const luminance = value => channels(value).map(channel => channel / 255)
+          .map(channel => (channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4))
+          .reduce((sum, channel, index) => sum + channel * [.2126, .7152, .0722][index], 0);
+        const ratio = (one, other) => (Math.max(luminance(one), luminance(other)) + .05) / (Math.min(luminance(one), luminance(other)) + .05);
+        const label = { background:row.background, texts:row.texts.map(({ text, color }) => ({ text, color, ratio:ratio(color, row.background) })), border:ratio(row.border, row.background) };
+        for (const { text, ratio:measured } of label.texts) assert.ok(measured >= 4.5, `${theme} chosen row text "${text}" has contrast ${measured}, at least 4.5:1`);
+        assert.ok(label.border >= 3, `${theme} chosen row outline has contrast ${label.border}, at least 3:1`);
+        assert.equal(row.background, theme === 'light' ? 'rgb(237, 235, 233)' : 'rgb(59, 58, 57)', `${theme} chosen row uses the real selected fill`);
+        assert.notEqual(row.background, row.other);
         const screenshotResult = await page.send('Page.captureScreenshot', {
           format:'png',
           captureBeyondViewport:false,
@@ -14757,8 +8991,7 @@ test('T012 accessibility: selected annotation label meets text contrast in fresh
         assert.deepEqual(runtimeErrors, []);
         observations.cases.push({
           theme,
-          reviewBadge:snapshot.reviewBadge,
-          label:selected.label,
+          label,
           screenshot:{path:screenshot,bytes:image.length,sha256:sha256(image)},
           runtimeErrors,
         });
@@ -14774,8 +9007,8 @@ test('T012 accessibility: selected annotation label meets text contrast in fresh
       }
     }
     assert.deepEqual(
-      observations.cases.map(({theme,reviewBadge}) => ({theme,reviewBadge})),
-      [{theme:'light',reviewBadge:'Review'},{theme:'dark',reviewBadge:'Review'}],
+      observations.cases.map(({theme}) => theme),
+      ['light', 'dark'],
       'both theme measurements came from separate fresh reviews',
     );
   } finally {
@@ -14799,7 +9032,7 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
   const findings = [];
   const metrics = {
     requirement: 'FR-016 visible keyboard focus',
-    viewport: { width: 1000, height: 300, deviceScaleFactor: 2 },
+    viewport: { width: 1000, height: 500, deviceScaleFactor: 2 },
     keyboardDispatch: {
       method: 'Input.dispatchKeyEvent',
       sequence: ['keyDown', 'keyUp'],
@@ -14868,19 +9101,7 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
       return true;
     })()`);
     await openFeatureReview(page);
-    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-      && !document.querySelector('[aria-label="Highlight (H)"]').matches(':disabled,[aria-disabled="true"]')`),
-    'focus-visibility Review engine', 60_000);
-    await viewport(page, 1000, 'light', 300, 2);
-    // Bind focus painting to the admitted short frame; 089 hides the outer
-    // top bar and rail during Review, keeping overlay agreement exact.
-    await until(() => evaluate(page, `(() => {
-      const frame = document.querySelector('.dude-review-frame');
-      const viewBox = document.querySelector('.dude-review-overlay')?.getAttribute('viewBox');
-      return devicePixelRatio === 2 && frame.clientWidth >= 900 && frame.clientWidth <= 1000
-        && frame.clientHeight >= 112 && frame.clientHeight <= 240
-        && viewBox === '0 0 ' + frame.clientWidth + ' ' + frame.clientHeight;
-    })()`), 'short Review viewport admitted at native DPR2');
+    await reviewPlays(page, 'focus-visibility Review engine');
 
     // Browser-side logs distinguish CDP native input from Runtime.evaluate
     // focus. `isTrusted` is captured from the events the page actually receives.
@@ -15193,9 +9414,8 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
     };
 
     const runToolScenario = async theme => {
-      const id = `${theme}-vertical-scrolled-tool`;
+      const id = `${theme}-vertical-tool`;
       const targetExpression = tool('Highlight (H)');
-      await revealFloatingTool(page, 'Highlight (H)');
       await clickAtCurrentPosition(page, targetExpression);
       await settleFocusPaint(page);
       await clickAtCurrentPosition(page, button('Source'));
@@ -15225,7 +9445,7 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
         theme,
         placement: 'vertical',
         control: 'Highlight (H)',
-        navigation: 'native Tab to the selected, wheel-revealed roving toolbar item',
+        navigation: 'native Tab to the selected roving toolbar item',
         tabPath,
         before: serializableState(before),
         keyboard: serializableState(keyboard),
@@ -15238,20 +9458,11 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
       scenarios.push(scenario);
       addKeyboardFindings(scenario, keyboardEvents);
       addCalibrationFindings(scenario);
-      if (before.target.scroller.scrollTop <= 0 || keyboard.target.scroller.scrollTop <= 0) {
-        findings.push({
-          id,
-          issue: 'drawing-tool focus evidence did not exercise the internally scrolled vertical toolbar',
-          beforeScrollTop: before.target.scroller.scrollTop,
-          keyboardScrollTop: keyboard.target.scroller.scrollTop,
-        });
-      }
     };
 
     const runToggleScenario = async (theme, placement) => {
       const id = `${theme}-${placement}-pinned-toggle`;
       const selectedTool = tool('Highlight (H)');
-      if (placement === 'vertical') await revealFloatingTool(page, 'Highlight (H)');
       await clickAtCurrentPosition(page, selectedTool);
       const unfocused = await state(`${id}-unfocused`, toggle);
 
@@ -15293,29 +9504,6 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
           targetDisabled:(${toggle}).disabled};
       })()`);
       const arrivalReceiver = await receiver();
-      const refreshControl = [];
-      if (theme === 'light' && placement === 'vertical') {
-        // Resize the real, still-unpinned source while the selected toolbar
-        // item owns native focus. Each real inspector reread emits a busy
-        // transition; no mocked state or programmatic focus can satisfy this.
-        for (const height of [302, 300]) {
-          const mark = await eventMark();
-          await viewport(page, 1000, theme, height, 2);
-          await until(async () => (await eventsSince(mark)).some(event => event.kind === 'attribute'
-            && event.target === 'Highlight (H)' && event.inactive),
-          'real source reread makes the native predecessor temporarily inactive');
-          await until(() => evaluate(page, `!(${selectedTool}).matches(':disabled,[aria-disabled="true"]')
-            && document.querySelector('.dude-review-overlay').getAttribute('viewBox') === '0 0 '
-              + document.querySelector('.dude-review-frame').clientWidth + ' '
-              + document.querySelector('.dude-review-frame').clientHeight`), 'source reread finishes');
-          await settleFocusPaint(page);
-          const after = await receiver();
-          refreshControl.push({ height, after, events: await eventsSince(mark) });
-          if (!after.selectedFocused) findings.push({
-            id, issue: 'a transient source reread dropped native toolbar focus', height, after,
-          });
-        }
-      }
       // Keep the earlier ring-free screenshot: taking another screenshot at
       // the predecessor would interrupt the native selected-tool-to-toggle path.
       const predecessor = await evaluate(page, `document.activeElement?.getAttribute('aria-label')
@@ -15343,7 +9531,6 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
         tabPath,
         predecessor,
         arrivalReceiver,
-        refreshControl,
         beforeInputReceiver,
         afterInputReceiver,
         unfocused: serializableState(unfocused),
@@ -15374,15 +9561,19 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
       }
     };
 
-    // Act: one native DPR2 short panel covers both placements in both host
-    // themes. The scrolled drawing tool is checked in each theme as well.
+    // Act: one native DPR2 short panel, with the tools in two columns, covers
+    // both placements in both host themes. A screen belongs to the theme it was
+    // locked in, so each theme locks its own.
     for (const theme of /** @type {const} */ (['light', 'dark'])) {
-      await viewport(page, 1000, theme, 300, 2);
+      await viewport(page, 1000, theme, 500, 2);
       await setPlacement('vertical');
+      await pauseReview(page);
       await runToolScenario(theme);
       await runToggleScenario(theme, 'vertical');
       await setPlacement('horizontal');
       await runToggleScenario(theme, 'horizontal');
+      await click(page, `document.querySelector('[aria-label="Remove Screen A"]')`);
+      await reviewPlays(page, `${theme} screen removed`);
     }
     await clickAtCurrentPosition(page, `document.querySelector('[data-review-return]')`);
     await until(() => evaluate(page, `!document.querySelector('#dude-panel-context')?.hidden
@@ -15424,6 +9615,423 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
     if (fixture) await fixture.close();
     await board.close();
   }
+});
+
+test('T003 browser: a tool pressed in Play pauses once, says so, and is selected on the locked screen', {
+  timeout: 120_000,
+  concurrency: false,
+}, async (context) => {
+  await withReview(context, 't003-tool-in-play', { html: STEPS_MOCK }, async ({ page, names, saved }) => {
+    await installNativeAnnouncementProbe(page);
+    await evaluate(page, `(() => {
+      window.__said = []; window.__shown = [];
+      for (const [node, texts] of [[document.querySelector('[data-review-mode-tag]'), window.__shown], [document.querySelector('[data-dude-live-announcer]'), window.__said]]) {
+        new MutationObserver(() => texts.push(node.textContent.trim())).observe(node, { subtree: true, childList: true, characterData: true });
+      }
+    })()`);
+    const selected = () => evaluate(page, `[...document.querySelectorAll('[data-review-tools] [aria-pressed="true"]')].map(node => node.getAttribute('aria-label'))`);
+    const center = expression => evaluate(page, `(() => { const box = ${expression}.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]; })()`);
+    const history = `[...document.querySelectorAll('[data-review-tools] :is([aria-label^="Undo"], [aria-label^="Redo"])')].every(node => node.matches(':disabled,[aria-disabled="true"]'))`;
+    const lines = [];
+    for (const [way, name, key] of [['pointer', 'Box', 'B'], ['touch', 'Arrow', 'A'], ['Enter', 'Line', 'L'], ['Space', 'Highlight', 'H']]) {
+      const first = reviewTool(`${name}, pauses first`), at = await center(first), other = await center(reviewTool('Circle, pauses first'));
+      assert.deepEqual([await selected(), await evaluate(page, history)], [[], true], 'Play shows no tool as selected and nothing to undo');
+      // Letters belong to the mock in Play, so no tool answers to one.
+      assert.equal(await evaluate(page, `${first}.hasAttribute('aria-keyshortcuts')`), false);
+      if (way === 'pointer') await mouse(page, at);
+      else if (way === 'touch') {
+        await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at[0], y: at[1] }] });
+        await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      } else {
+        await evaluate(page, `${first}.focus()`);
+        await press(page, way === 'Space' ? ' ' : way, way);
+      }
+      // A second tool, while the first one is still being served.
+      await mouse(page, other);
+      await until(async () => isDeepStrictEqual(await selected(), [`${name} (${key})`]), `${name} by ${way}`, 30_000);
+      const letter = String.fromCharCode(65 + lines.length);
+      lines.push(`Locking this screen, then ${name.toLowerCase()}…`);
+      assert.deepEqual(await names(), [...lines.slice(1).map((_line, index) => `${index + 1}. Screen ${String.fromCharCode(65 + index)}, 0 marks`),
+        `${lines.length}. Screen ${letter}, 0 marks, paused here`], `${way} locks one screen`);
+      await playOn(page);
+      await onScreen(page, MEMBERS);
+      await until(() => evaluate(page, `Boolean(${button('Pause & capture this screen')})`), 'a new screen to lock');
+    }
+    await until(() => saved()?.snapshots.length === 4, 'four saved screens');
+    assert.deepEqual(saved().snapshots.map(({ trace }) => trace.length), [0, 1, 2, 3], 'a press on the tools is no step in the mock');
+    const { shown, said } = await evaluate(page, `({ shown: window.__shown, said: [...window.__said, ...window.__t011NativeAnnouncements.map(({ message }) => message)].join(' ') })`);
+    for (const line of lines) assert.deepEqual([shown.includes(line), said.includes(line)], [true, true], line);
+    assert.equal(/then circle/.test(said + shown), false, 'the second press asks for nothing');
+
+    // A press while another screen is being opened asks for nothing either, and no message flashes.
+    const strip = name => `[...document.querySelectorAll('[data-review-snapshots] .dude-screen-name')].find(node => node.getAttribute('aria-label').includes('${name}'))`;
+    await click(page, strip('Screen A'));
+    await until(async () => (await names())[0].endsWith('paused here'), 'Screen A', 30_000);
+    await evaluate(page, `(() => { window.__notices = []; new MutationObserver(() => { const node = document.querySelector('[data-review-feedback]'); if (node) window.__notices.push(node.innerText); })
+      .observe(document.querySelector('[data-review-workspace]'), { subtree: true, childList: true }); })()`);
+    await click(page, strip('Screen B'));
+    await until(() => evaluate(page, `document.querySelector('[data-review-mode-tag]').innerText.startsWith('Recreating Screen B')`), 'Screen B on its way');
+    await mouse(page, await center(reviewTool('Box (B)')));
+    await until(async () => (await names())[1].endsWith('paused here'), 'Screen B', 30_000);
+    assert.deepEqual([await selected(), await evaluate(page, 'window.__notices')], [['Highlight (H)'], []]);
+  });
+});
+
+test('T003 browser: the strip renames, retakes, and removes screens and offers no ninth', {
+  timeout: 120_000,
+  concurrency: false,
+}, async (context) => {
+  await withReview(context, 't003-strip', { html: STEPS_MOCK }, async ({ page, names, saved, focus, ask }) => {
+    const item = name => `[...document.querySelectorAll('[role="menuitem"]')].find(node => node.innerText.trim() === ${JSON.stringify(name)})`;
+    const pick = async (screen, name) => { await click(page, `document.querySelector('[aria-label="Rename or Retake ${screen}"]')`); await click(page, item(name)); };
+    const typeName = async text => {
+      await until(async () => /^Name for screen/.test(await focus()), 'the name field');
+      await evaluate(page, 'document.activeElement.select()');
+      await page.send('Input.insertText', { text });
+    };
+    const capture = button('Pause & capture this screen');
+    await pauseReview(page);
+    await drawBox(page, ...LIST);
+
+    // A refused name says why and stays open. Escape gives it up, Enter keeps a good one.
+    await pick('Screen A', 'Rename');
+    await typeName('x'.repeat(81));
+    await press(page, 'Enter');
+    await until(() => evaluate(page, `document.activeElement.getAttribute('aria-invalid') === 'true' && ${describedText('document.activeElement')}.includes('80')`), 'the refused name');
+    await press(page, 'Escape');
+    await until(async () => isDeepStrictEqual([await names(), await focus()], [['1. Screen A, 1 mark, paused here'], '1. Screen A, 1 mark, paused here']), 'the old name in focus');
+    await pick('Screen A', 'Rename');
+    await typeName('Team page');
+    await press(page, 'Enter');
+    await until(async () => isDeepStrictEqual([await names(), await focus()], [['1. Team page, 1 mark, paused here'], '1. Team page, 1 mark, paused here']), 'the new name in focus');
+
+    // Retake belongs to Play. It keeps the name and the place, and asks before it clears marks.
+    await click(page, `document.querySelector('[aria-label="Rename or Retake Team page"]')`);
+    await visible(page, 'Play to the view you want, then Retake.');
+    assert.equal(await evaluate(page, `${item('Retake with the current view')}.matches('[data-disabled]')`), true);
+    await press(page, 'Escape');
+    await playOn(page);
+    await onScreen(page, MEMBERS);
+    await pick('Team page', 'Retake with the current view');
+    await visible(page, 'Its 1 mark will be cleared.');
+    await ask('Retake screen');
+    await until(async () => isDeepStrictEqual(await names(), ['1. Team page, 0 marks, paused here']), 'the retaken screen', 30_000);
+    await until(() => saved()?.snapshots[0].trace.length === 1, 'the new view is saved');
+
+    // The eighth screen is the last one. The button stays in reach and says what frees a place.
+    for (let count = 2; count <= 8; count += 1) {
+      await playOn(page);
+      await onScreen(page, MEMBERS);
+      await click(page, capture);
+      await until(async () => (await names()).length === count, `screen ${count}`, 30_000);
+    }
+    await playOn(page);
+    await onScreen(page, MEMBERS);
+    await until(() => evaluate(page, `${capture}?.getAttribute('aria-disabled') === 'true'`), 'no ninth screen');
+    assert.match(await evaluate(page, describedText(capture)), /Remove.+Retake/);
+    await evaluate(page, `${capture}.focus()`);
+    await press(page, 'Enter');
+    assert.equal((await names()).length, 8);
+    await click(page, `document.querySelector('[aria-label="Rename or Retake Team page"]')`);
+    await until(() => evaluate(page, `${item('Retake with the current view')}?.matches(':not([data-disabled])')`), 'Retake needs no free place');
+    await press(page, 'Escape');
+
+    // Removing moves the focus to the neighbor, and after the last screen to Pause.
+    await click(page, `document.querySelector('[aria-label="Remove Team page"]')`);
+    await until(async () => (await names()).length === 7, 'seven screens');
+    assert.equal(await focus(), '1. Screen A, 0 marks');
+    await until(() => evaluate(page, `${capture}?.getAttribute('aria-disabled') !== 'true'`), 'a free place');
+    for (const letter of 'ABCDEFG') await click(page, `document.querySelector('[aria-label="Remove Screen ${letter}"]')`);
+    await until(async () => (await names()).length === 0, 'no screens');
+    assert.equal(await focus(), 'Pause & capture this screen (P)');
+  });
+});
+
+test('T003 browser: "Start again" comes before a useless Pause and keeps the whole draft', {
+  timeout: 120_000,
+  concurrency: false,
+}, async (context) => {
+  let saving = null;
+  const wrap = adapter => ({ ...adapter, saveReview: async input => { await saving?.promise; return adapter.saveReview(input); } });
+  await withReview(context, 't003-start-again', { html: STEPS_MOCK, wrap }, async ({ page, names, notice, focus, ask, saved }) => {
+    const again = `[...document.querySelectorAll('[data-review-feedback] button')].find(node => node.innerText.trim() === 'Start again')`;
+    const write = async text => {
+      await click(page, button('Notes and more'));
+      await until(async () => await focus() === 'Overall notes', 'the notes');
+      await page.send('Input.insertText', { text });
+      await press(page, 'Escape');
+    };
+    const restart = async label => {
+      await click(page, again);
+      await reviewPlays(page, label);
+      await settleFocusPaint(page);
+      await until(() => evaluate(page, `!${again}`), `${label}: no notice`);
+      assert.equal(await focus(), 'Pause & capture this screen (P)', label);
+    };
+    // Step 101 turns Pause off. With an empty strip the notice is the only way on, so it comes by itself.
+    // Review counts them a moment after they happen.
+    let steps = 0;
+    for (; steps < 100; steps += 1) await onScreen(page, MEMBERS);
+    for (; steps < 105 && !await until(() => evaluate(page, `Boolean(${again})`), 'the notice', 1_500).catch(() => false); steps += 1) await onScreen(page, MEMBERS);
+    assert.ok(steps > 100 && steps < 105, `the notice comes with step 101: ${steps}`);
+    assert.match(await notice(), /^This screen cannot be locked /);
+    assert.deepEqual([await names(), await evaluate(page, `${button('Pause & capture this screen')}.getAttribute('aria-disabled')`)], [[], 'true']);
+    await restart('after step 101');
+
+    // Nothing can show a rolled number again: not Pause, not a tool, and not Retake.
+    await pauseReview(page);
+    await drawBox(page, ...LIST);
+    await playOn(page);
+    for (const [way, attempt] of Object.entries({
+      Pause: () => click(page, button('Pause & capture this screen')),
+      tool: () => click(page, reviewTool('Box, pauses first')),
+      Retake: async () => {
+        await click(page, `document.querySelector('[aria-label="Rename or Retake Screen A"]')`);
+        await click(page, `[...document.querySelectorAll('[role="menuitem"]')].find(node => node.innerText.trim() === 'Retake with the current view')`);
+        await ask('Retake screen');
+      },
+    })) {
+      // The last notes are not saved yet when the mock starts again.
+      if (way === 'Retake') saving = Promise.withResolvers();
+      await write(`${way} `);
+      await onScreen(page, ROLL);
+      await attempt();
+      await until(() => evaluate(page, `Boolean(${again})`), `the notice after ${way}`, 60_000);
+      assert.equal(await evaluate(page, `document.querySelector('[data-review-workspace]').dataset.reviewMode`), 'play', `${way} leaves the mock playing`);
+      await restart(`after ${way}`);
+    }
+    assert.equal(saved().notes, 'Pause tool ');
+    saving.resolve();
+    await write('all kept');
+    await markupSaved(page);
+    assert.deepEqual([await names(), saved().notes, saved().snapshots[0].annotations.length], [['1. Screen A, 1 mark'], 'Pause tool Retake all kept', 1]);
+  });
+});
+
+test('T003 browser: Send names the failing mark, Back lets saving and sending finish, and history shows every screen', {
+  timeout: 180_000,
+  concurrency: false,
+}, async (context) => {
+  let failing = true, seals = 0, gate = null;
+  const held = async run => { if (gate) await gate.promise; return run(); };
+  const hold = () => { gate = Promise.withResolvers(); gate.waiting = true; };
+  const release = () => { gate.resolve(); gate = null; };
+  const wrap = adapter => ({
+    ...adapter,
+    saveReview: input => held(() => adapter.saveReview(input)),
+    sealReview: input => held(async () => {
+      seals += 1;
+      if (!failing) return adapter.sealReview(input);
+      const { snapshots: [screen] } = JSON.parse(fs.readFileSync(path.join(current.reviews(), input.submissionId, 'working.json'), 'utf8')).state;
+      throw Object.assign(new ReviewError('review_anchor_invalid'), { detail: { snapshotId: screen.id, annotationId: screen.annotations[0].id } });
+    }),
+  });
+  /** @type {any} */
+  let current;
+  await withReview(context, 't003-send', { html: STEPS_MOCK, wrap }, async (review) => {
+    const { page, feature, publication, names, notice, focus, ask, saved } = review;
+    current = { reviews: () => path.join(review.fixture.root, ...path.posix.dirname(feature.specPath).split('/'), 'reviews') };
+    await pauseReview(page);
+    await drawBox(page, ...LIST);
+    await playOn(page);
+    await onScreen(page, MEMBERS);
+    await pauseReview(page);
+
+    // Back while a save is under way: it still lands in its own review, and nothing takes the focus.
+    hold();
+    await drawBox(page, ...LIST);
+    await evaluate(page, `${button('Save markup')}.click()`);
+    await click(page, button('Back'));
+    await until(() => evaluate(page, `!document.querySelector('[data-review-workspace]')?.getClientRects().length`), 'the work item');
+    await until(async () => await focus() === 'Open in Review', 'the focus on the work item');
+    release();
+    await until(() => saved()?.snapshots[1]?.annotations.length === 1, 'the late save');
+    await settleFocusPaint(page);
+    assert.equal(await focus(), 'Open in Review');
+    await openFeatureReview(page);
+    await pauseReview(page);
+    assert.deepEqual(await names(), ['1. Screen A, 1 mark', '2. Screen B, 1 mark, paused here']);
+
+    // Send stops at one mark, says which, and leads to it. Changing the mark takes the notice away.
+    const send = async () => {
+      await click(page, button('Send annotations'));
+      await visible(page, 'Dude receives one report and 2 labeled images, in strip order:');
+      await ask('Send annotations');
+    };
+    await send();
+    await until(async () => (await notice()).startsWith('Nothing was sent: check Screen A, mark 1'), 'the failing mark');
+    assert.match(await notice(), /Your draft is unchanged\./);
+    await click(page, `[...document.querySelectorAll('[data-review-feedback] button')].find(node => node.innerText.trim() === 'Show the mark')`);
+    await until(() => evaluate(page, `document.activeElement.classList.contains('dude-review-overlay')`), 'the failing mark in focus', 30_000);
+    assert.deepEqual(await names(), ['1. Screen A, 1 mark, paused here', '2. Screen B, 1 mark']);
+    await press(page, 'ArrowRight');
+    await until(async () => await notice() === '', 'the notice of a changed mark');
+
+    // Back during Send: it is delivered once, and again nothing takes the focus.
+    failing = false;
+    hold();
+    await send();
+    await until(async () => (await notice()).startsWith('Preparing screens'), 'the running Send');
+    await click(page, button('Back'));
+    await until(() => evaluate(page, `!document.querySelector('[data-review-workspace]')?.getClientRects().length`), 'the work item again');
+    // The button that opened Review goes away with the request, so the heading has the focus.
+    const spot = () => evaluate(page, `document.activeElement.tagName + ' ' + document.activeElement.innerText`);
+    await until(async () => await spot() === 'H1 906 t003 send', 'the focus on the heading');
+    release();
+    const { textResultForLlm, binaryResultsForLlm } = await publication.result;
+    const provenance = JSON.parse(fs.readFileSync(path.join(review.fixture.root, ...JSON.parse(textResultForLlm).review.provenance.path.split('/')), 'utf8'));
+    assert.deepEqual([seals, provenance.snapshots.map(({ label }) => label), binaryResultsForLlm.map(({ data }) => hash(Buffer.from(data, 'base64')))],
+      [2, ['Screen A', 'Screen B'], provenance.snapshots.map(({ imageRevision }) => imageRevision)], 'one delivery with both images in strip order');
+    await until(() => evaluate(page, `!document.querySelector('[data-review-entry]')`), 'the answered request');
+    await settleFocusPaint(page);
+    assert.equal(await spot(), 'H1 906 t003 send');
+
+    // The record shows each screen with its own picture. One that cannot be read says so and takes nothing else away.
+    const cards = () => evaluate(page, `[...document.querySelectorAll('.dude-history-card')].map(card => {
+      const image = card.querySelector('img');
+      return [card.querySelector('h3').innerText, image ? image.alt : card.querySelector('[data-slot="notice"]')?.innerText, Boolean(image?.complete && image.naturalWidth)];
+    })`);
+    const open = async () => {
+      await click(page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].find(node => node.innerText.trim().startsWith('Design'))`);
+      await click(page, `[...document.querySelectorAll('button')].find(node => node.innerText.startsWith('Open sealed feedback') && node.getClientRects().length)`);
+    };
+    const [{ capture: { width, height } }] = provenance.snapshots;
+    const card = (id, name) => [`${id} · ${name}`, `${id}, ${name}: annotated image, ${width} by ${height}, 1 mark`, true];
+    await open();
+    await until(async () => isDeepStrictEqual(await cards(), [card('S1', 'Screen A'), card('S2', 'Screen B')]), 'both pictures', 30_000)
+      .catch(async () => assert.deepEqual(await cards(), [card('S1', 'Screen A'), card('S2', 'Screen B')]));
+    assert.match(await evaluate(page, `document.querySelector('.dude-history-report').innerText`), /### S1-1\. box[\s\S]+### S2-1\. box/);
+    await click(page, button('Back'));
+    await page.send('Network.setCacheDisabled', { cacheDisabled: true });
+    await page.send('Network.setBlockedURLs', { urls: ['*snapshotId=S2*'] });
+    await open();
+    await until(async () => isDeepStrictEqual(await cards(), [card('S1', 'Screen A'), ['S2 · Screen B', 'Image not shown It could not be read, or it is not the image that was sealed.', false]]), 'one missing picture', 30_000)
+      .catch(async () => assert.deepEqual(await cards(), [card('S1', 'Screen A'), ['S2 · Screen B', 'Image not shown It could not be read, or it is not the image that was sealed.', false]]));
+  });
+});
+
+/** 100: a second request that waits for a Review, and a hold on the next save or seal. @param {import('node:test').TestContext} context @param {string} slug @param {(review:any) => Promise<void>} run */
+async function withTwoReviews(context, slug, run) {
+  let gate = null, seals = 0;
+  const held = async call => { const wait = gate; gate = null; await wait?.promise; return call(); };
+  const wrap = adapter => ({
+    ...adapter,
+    saveReview: input => held(() => adapter.saveReview(input)),
+    sealReview: input => { seals += 1; return held(() => adapter.sealReview(input)); },
+  });
+  await withReview(context, slug, { html: STEPS_MOCK, wrap }, async (review) => {
+    const { page, fixture } = review;
+    const other = createIdea(fixture.root, 907, `${slug}-other`, 'defined', '# Tasks\n\n- [x] T001@eeeeeeee Closed fixture remains review-eligible.\n');
+    const request = requestFor(fixture, 'preview', createPreview(fixture.root, /** @type {any} */ (other), STEPS_MOCK), { kind: 'feature', ideaPath: other.ideaPath, specPath: other.specPath });
+    request.prompt = 'Review the other mock';
+    const second = await publish(fixture, request);
+    try {
+      await run({
+        ...review, second,
+        seals: () => seals,
+        hold: () => { gate = Promise.withResolvers(); return gate.resolve; },
+        openOther: async () => {
+          await click(page, button('Back'));
+          await clickRailTab(page, 'needs');
+          // The Inbox still shows the first message.
+          await click(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(node => node.innerText.trim() === 'Inbox')`);
+          await click(page, `[...document.querySelectorAll('button')].find(node => node.innerText.includes('Review the other mock') && node.getClientRects().length)`);
+          await click(page, button('Open Review'));
+          await reviewPlays(page, 'the other Review');
+          await settleFocusPaint(page);
+        },
+      });
+    } finally { second.controller.abort(); await second.result.catch(() => {}); }
+  });
+}
+
+test('T003 browser: another Review opened during Send does not end it', {
+  timeout: 120_000,
+  concurrency: false,
+}, async (context) => {
+  await withTwoReviews(context, 't003-send-and-switch', async ({ page, fixture, publication, second, seals, hold, openOther, names, notice, focus, ask }) => {
+    await pauseReview(page);
+    await drawBox(page, ...LIST);
+    await markupSaved(page);
+    const release = hold();
+    await click(page, button('Send annotations'));
+    await ask('Send annotations');
+    await until(async () => (await notice()).startsWith('Preparing screens'), 'the running Send');
+    await openOther();
+    await pauseReview(page);
+    await drawBox(page, ...LIST);
+    await markupSaved(page);
+    const shown = async () => [await names(), await notice(), await focus(), await evaluate(page, `document.querySelector('[data-review-workspace]').dataset.reviewMode`)], before = await shown();
+    release();
+
+    // The first owner gets the report and its image once. The other Review stays as it is, and its request still waits.
+    const phase = ({ record }) => fixture.provider.read().requests.find(({ requestHandle }) => requestHandle === record.requestHandle).phase;
+    await until(() => phase(publication) !== 'pending', 'the delivery of the first Review');
+    const { textResultForLlm, binaryResultsForLlm } = await publication.result;
+    assert.match(JSON.parse(textResultForLlm).review.report.text, /### S1-1\. box/);
+    assert.deepEqual([seals(), binaryResultsForLlm.length, phase(publication), phase(second)], [1, 1, 'awaiting_acknowledgment', 'pending']);
+    await settleFocusPaint(page);
+    assert.deepEqual(await shown(), before);
+    assert.deepEqual(before[0], ['1. Screen A, 1 mark, paused here']);
+  });
+});
+
+test('T003 browser: another Review opened during a save keeps every change', {
+  timeout: 120_000,
+  concurrency: false,
+}, async (context) => {
+  await withTwoReviews(context, 't003-save-and-switch', async ({ page, hold, openOther, saved, names }) => {
+    await pauseReview(page);
+    const release = hold();
+    await drawBox(page, ...LIST);
+    await until(() => evaluate(page, `document.querySelector('.dude-review-footer').innerText.startsWith('Saving')`), 'the running save');
+    await drawBox(page, [300, 132], [360, 210]);
+    await openOther();
+    release();
+    await until(() => saved()?.snapshots[0].annotations.length === 2, 'both marks of the first Review');
+    assert.deepEqual(await names(), []);
+  });
+});
+
+test('T003 browser: a newer draft is announced once, lists what would be lost, and replaces the old one', {
+  timeout: 120_000,
+  concurrency: false,
+}, async (context) => {
+  await withReview(context, 't003-newer-draft', { html: STEPS_MOCK }, async ({ page, bytes, saved, notice, names, ask, newer }) => {
+    await pauseReview(page);
+    await drawBox(page, ...LIST);
+    await markupSaved(page);
+    newer(state => { state.notes = 'Newer notes.'; });
+
+    // Send finds it first. The way out is offered at once.
+    await click(page, button('Send annotations'));
+    await ask('Send annotations');
+    await until(async () => (await notice()).startsWith('A newer draft exists'), 'the newer draft');
+
+    // Saving finds it again after the next change. From then on the notice stays, and typing does not repeat it.
+    await click(page, button('Notes and more'));
+    await until(() => evaluate(page, `document.activeElement === ${field('Overall notes')}`), 'the notes');
+    await page.send('Input.insertText', { text: 'M' });
+    await until(() => evaluate(page, `document.querySelector('.dude-review-footer').innerText.startsWith('Not saved')`), 'the refused save');
+    await installNativeAnnouncementProbe(page);
+    await evaluate(page, `(() => { const node = document.querySelector('[data-dude-live-announcer]'); window.__said = []; new MutationObserver(() => window.__said.push(node.textContent)).observe(node, { subtree: true, childList: true, characterData: true }); })()`);
+    for (const letter of 'ine') {
+      await page.send('Input.insertText', { text: letter });
+      await settleFocusPaint(page);
+    }
+    assert.deepEqual(await evaluate(page, `[...window.__said, ...window.__t011NativeAnnouncements.map(({ message }) => message)].filter(text => text.includes('newer'))`), []);
+    await press(page, 'Escape');
+
+    // The question lists what would be lost, and only the answer replaces it.
+    await click(page, button('Load the newer draft'));
+    await visible(page, 'Overall notes: \u201cMine\u201d');
+    const before = bytes();
+    await ask('Load newer draft');
+    await until(async () => (await notice()).startsWith('Newer draft loaded'), 'the newer draft in its place', 30_000);
+    await reviewPlays(page, 'the newer draft plays');
+    assert.deepEqual([await names(), saved().notes, bytes(), await evaluate(page, `document.querySelector('.dude-review-footer').innerText.startsWith('Saved')`)], [['1. Screen A, 1 mark'], 'Newer notes.', before, true]);
+    assert.equal(await evaluate(page, `document.querySelectorAll('.dude-review-engine').length`), 1);
+  });
 });
 
 test('T004 browser: current capture failure keeps Review usable and save-only across platforms', {
@@ -15499,10 +10107,8 @@ test('T004 browser: current capture failure keeps Review usable and save-only ac
     await navigate(page, fixture, 1440, 'light');
     await click(page, `document.querySelector('[data-work-path="${feature.ideaPath}"]')`);
     await openFeatureReview(page);
-    await visible(page, 'Image capture unavailable. Read notice');
-    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-      && !document.querySelector('[aria-label="Box (B)"]').disabled`),
-    'capture-failed Review engine remains usable', 30_000);
+    await visible(page, 'Image capture unavailable');
+    await pauseReview(page);
     assert.equal(baseCaptures.length, 1);
     const actualCapture = baseCaptures[0].capture;
     assert.deepEqual({
@@ -15522,7 +10128,6 @@ test('T004 browser: current capture failure keeps Review usable and save-only ac
       ? 'The capture browser command pipe failed.'
       : 'The capture browser exited before the operation completed.';
     const expectedWarning = `${failureWording} Review cannot send report-only feedback. Working annotations are retained.`;
-    await openReviewNotice(page, 'Image capture unavailable');
     await visible(page, expectedWarning);
     const warningProof = await saveRegressionProof(page, output, 'portable-capture-failure-notice', {
       actualCapture, expectedWarning,
@@ -15532,7 +10137,6 @@ test('T004 browser: current capture failure keeps Review usable and save-only ac
       assert.ok(warningProof.tree.nodes.some(node => !node.ignored && node.name?.value?.includes(explanation)),
         `the capture-failure explanation reaches the accessibility tree: ${explanation}`);
     }
-    await closeReviewDetails(page);
 
     const current = fixture.provider.read().requests.find(
       ({ requestHandle }) => requestHandle === publication.record.requestHandle,
@@ -15547,35 +10151,36 @@ test('T004 browser: current capture failure keeps Review usable and save-only ac
     const saveRequests = () => network.filter(entry =>
       entry.method === 'POST' && entry.path === '/api/needs-you/review/save');
 
-    // Tool selection is itself a persisted edit. Let that autosave finish
-    // before measuring the one annotation save, which Save markup can force
-    // or the ordinary autosave can finish before the control is reached.
+    // The locked screen and the tool are persisted edits themselves. Let their
+    // autosaves finish before measuring the one annotation save, which Save
+    // markup can force or the ordinary autosave can finish before the control
+    // is reached.
     await click(page, `document.querySelector('[aria-label="Box (B)"]')`);
+    await until(() => baseSaves.length && JSON.parse(fs.readFileSync(workingFile, 'utf8')).state.tool === 'box', 'capture-failed Box tool autosave');
+    await markupSaved(page);
     await openReviewDetails(page);
-    await until(() => baseSaves.length === 1, 'capture-failed Box tool autosave');
-    await visible(page, 'Working markup matches the saved revision');
     const savesBefore = saveRequests().length;
-    assert.equal(savesBefore, 1, 'only the tool-selection save precedes the annotation');
-    const toolSave = JSON.parse(saveRequests()[0].body);
+    assert.equal(baseSaves.length, savesBefore, 'every save before the annotation is answered');
+    const toolSave = JSON.parse(saveRequests().at(-1).body);
     assert.deepEqual({
       requestHandle:toolSave.requestHandle,
       revision:toolSave.revision,
       submissionId:toolSave.submissionId,
       workingRevision:toolSave.workingRevision,
       tool:toolSave.working.tool,
-      annotations:toolSave.working.annotations,
+      screens:toolSave.working.snapshots.map(({ label, annotations }) => ({ label, annotations })),
     }, {
       requestHandle:publication.record.requestHandle,
       revision:request.revision,
       submissionId:current.reviewSubmissionId,
-      workingRevision:baseCaptures[0].workingRevision,
+      workingRevision:baseSaves.at(-2)?.workingRevision ?? baseCaptures[0].workingRevision,
       tool:'box',
-      annotations:[],
+      screens:[{ label:'Screen A', annotations:[] }],
     });
     const toolWorkingBytes = fs.readFileSync(workingFile);
     const toolWorking = JSON.parse(toolWorkingBytes).state;
     assert.deepEqual(toolWorking, toolSave.working);
-    assert.deepEqual(baseSaves[0], {
+    assert.deepEqual(baseSaves.at(-1), {
       status:'saved', submissionId:current.reviewSubmissionId,
       workingRevision:hash(toolWorkingBytes),
     }, 'the tool autosave completes at the actual working-file revision');
@@ -15589,38 +10194,41 @@ test('T004 browser: current capture failure keeps Review usable and save-only ac
     await until(() => baseSaves.length === savesBefore + 1, 'capture-failed annotation working save');
     assert.equal(saveRequests().length, savesBefore + 1,
       'exactly one annotation save follows the completed tool autosave');
-    const v = toolWorking.view.viewport;
-    const expectedBox = {
+    const [screen] = toolWorking.snapshots, v = screen.view.viewport;
+    const annotationSave = JSON.parse(saveRequests()[savesBefore].body);
+    // The box belongs to what the browser finds at its center.
+    const { element, scrollBasis, ...box } = annotationSave.working.snapshots[0].annotations[0];
+    assert.deepEqual(box, {
       id:annotationId, tool:'box',
       x1:v.scrollX + v.width / 4, y1:v.scrollY + v.height / 3,
       x2:v.scrollX + v.width * 3 / 4, y2:v.scrollY + v.height * 0.6,
-      comment:'', replacement:'', styleNote:'', element:null,
-    };
+      comment:'', replacement:'', styleNote:'',
+    });
+    assert.equal(element?.selectorMatches ?? 1, 1);
+    const expectedBox = annotationSave.working.snapshots[0].annotations[0];
     const expectedState = {
-      ...toolWorking, annotations:[expectedBox], selectedId:annotationId, caret:null,
+      ...toolWorking, snapshots:[{ ...screen, annotations:[expectedBox] }], selectedId:annotationId, caret:null,
     };
-    const annotationSave = JSON.parse(saveRequests()[savesBefore].body);
     assert.deepEqual(annotationSave, {
       requestHandle:publication.record.requestHandle,
       revision:request.revision,
       submissionId:current.reviewSubmissionId,
-      workingRevision:baseSaves[0].workingRevision,
+      workingRevision:baseSaves[savesBefore - 1].workingRevision,
       working:expectedState,
     }, 'the annotation request saves the exact drawn box and selected tool in the same working submission');
     const annotationWorkingBytes = fs.readFileSync(workingFile);
     const annotationWorking = JSON.parse(annotationWorkingBytes);
     assert.deepEqual(annotationWorking, {
-      version:1, submissionId:current.reviewSubmissionId, scope, preview,
+      version:2, submissionId:current.reviewSubmissionId, scope, preview,
       requestRef:request.requestRef, requestRevision:request.revision, state:expectedState,
     }, 'working.json echoes the exact annotation state and current artifact/request binding');
     assert.deepEqual(baseSaves[savesBefore], {
       status:'saved', submissionId:current.reviewSubmissionId,
       workingRevision:hash(annotationWorkingBytes),
     }, 'the annotation save response binds the actual persisted bytes');
-    assert.notEqual(baseSaves[savesBefore].workingRevision, baseSaves[0].workingRevision,
+    assert.notEqual(baseSaves[savesBefore].workingRevision, baseSaves[savesBefore - 1].workingRevision,
       'the annotation advances the tool-only working revision');
-    await openReviewDetails(page);
-    await visible(page, 'Working markup matches the saved revision');
+    await markupSaved(page);
     await closeReviewDetails(page);
     await click(page, button('Comments (1)'));
     const workingComment = '  Capture failed; keep this\u00a0working edit.\nSecond line.  ';
@@ -15630,22 +10238,21 @@ test('T004 browser: current capture failure keeps Review usable and save-only ac
     const working = await until(() => {
       if (!fs.existsSync(workingFile)) return null;
       const value = JSON.parse(fs.readFileSync(workingFile, 'utf8'));
-      return value.state.annotations.length === 1
-        && value.state.annotations[0].comment === workingComment ? value : null;
+      return value.state.snapshots[0].annotations.length === 1
+        && value.state.snapshots[0].annotations[0].comment === workingComment ? value : null;
     }, 'capture-failed edited working.json');
-    assert.deepEqual(working.state.annotations, [{ ...expectedBox, comment:workingComment }],
+    assert.deepEqual(working.state.snapshots[0].annotations, [{ ...expectedBox, comment:workingComment }],
       'comment autosave preserves the exact drawn box');
     assert.equal(working.state.tool, 'box');
     assert.equal(working.state.selectedId, annotationId);
     assert.deepEqual(fs.readdirSync(reviewDirectory), ['working.json'],
       'capture failure retains only mutable working markup');
-    await click(page, `document.querySelector('[data-review-comments-done]')`);
+    await click(page, `document.querySelector('[aria-label="Close comments"]')`);
     await until(() => evaluate(page, `!document.querySelector('[aria-label="Close comments"]')`),
       'capture-failed comment editor closed');
-    await openReviewDetails(page);
-    assert.equal(await evaluate(page, `${button('Send annotations')}.disabled`), true,
+    assert.equal(await evaluate(page, `${button('Send annotations')}.getAttribute('aria-disabled')`), 'true',
       'capture failure exposes no report-only send');
-    await closeReviewDetails(page);
+    assert.equal(await evaluate(page, describedText(button('Send annotations'))), 'Image capture is unavailable, so Review cannot send.');
     await click(page, `document.querySelector('[data-review-return]')`);
     await until(() => evaluate(page, `!document.querySelector(
       '[data-review-workspace]'
@@ -15659,18 +10266,19 @@ test('T004 browser: current capture failure keeps Review usable and save-only ac
     await navigate(page, fixture, 1440, 'light');
     await click(page, `document.querySelector('[data-work-path="${feature.ideaPath}"]')`);
     await openFeatureReview(page);
-    await visible(page, 'Image capture unavailable. Read notice');
-    await until(() => evaluate(page, `Boolean(${button('Comments (1)')})
-      && !document.querySelector('[aria-label="Box (B)"]').disabled`),
-    'capture-failed saved markup restored on reopen', 30_000);
+    await visible(page, 'Image capture unavailable');
+    await until(() => evaluate(page, `Boolean(${button('Comments (1)')})`), 'capture-failed saved markup restored on reopen', 30_000);
     assert.equal(baseCaptures.length, 2);
     assert.deepEqual(baseCaptures.map(entry => entry.capture), [actualCapture, actualCapture],
       'reopening keeps the provider lifetime negative capture descriptor');
+    // A reload opens in Play. Choosing the mark recreates its screen and goes on in its comment.
     await click(page, button('Comments (1)'));
+    await click(page, `document.querySelector('[data-annotation-id="${annotationId}"] button')`);
+    await until(() => evaluate(page, `document.activeElement === ${field('Comment (optional)')}`), 'the recreated screen with its chosen mark', 30_000);
     assert.equal(await evaluate(page, `${field('Comment (optional)')}.value`), workingComment,
       'the edited working markup returns from working.json');
-    await click(page, `document.querySelector('[data-review-comments-done]')`);
-    await visible(page, 'Image capture unavailable. Read notice');
+    await click(page, `document.querySelector('[aria-label="Close comments"]')`);
+    await visible(page, 'Image capture unavailable');
     await saveRegressionProof(page, output, 'portable-capture-failure-reopened', {
       selectedCaptureBrowser,
       incompatibleExecutable:{
@@ -15683,8 +10291,8 @@ test('T004 browser: current capture failure keeps Review usable and save-only ac
       expectedWarning,
       working:{
         submissionId:working.submissionId,
-        annotations:working.state.annotations.length,
-        comment:working.state.annotations[0].comment,
+        annotations:working.state.snapshots[0].annotations.length,
+        comment:working.state.snapshots[0].annotations[0].comment,
       },
     });
 
@@ -15712,12 +10320,12 @@ test('T004 browser: current capture failure keeps Review usable and save-only ac
         entry.method === 'POST' && entry.path === '/api/needs-you/review/save').length,
       workingSave,
       savesBeforeAnnotation:savesBefore,
-      toolSave:{ request:toolSave, response:baseSaves[0] },
+      toolSave:{ request:toolSave, response:baseSaves[savesBefore - 1] },
       annotationSave:{
         request:annotationSave, response:baseSaves[savesBefore], working:annotationWorking,
       },
-      workingAnnotations:working.state.annotations.length,
-      reopenedComment:working.state.annotations[0].comment,
+      workingAnnotations:working.state.snapshots[0].annotations.length,
+      reopenedComment:working.state.snapshots[0].annotations[0].comment,
       requestPhase:finalRequest.phase,
       seals:sealCalls.length,
       responses:network.filter(entry =>
@@ -15902,10 +10510,8 @@ test('T012 browser: published capture warnings are closed, accessible, and retai
       await click(page, `[...document.querySelectorAll('button')].find((node) =>
         node.innerText.includes(${JSON.stringify(request.prompt)}) && node.getClientRects().length)`);
       await click(page, button('Open Review'));
-      await visible(page, 'Image capture unavailable. Read notice');
-      await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-        && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`),
-      `${diagnostic.key} Review engine ready`, 30_000);
+      await visible(page, 'Image capture unavailable');
+      await pauseReview(page);
       const baseCapture = baseCaptures.find((entry) => entry.requestRef === request.requestRef)?.capture;
       const renderedCapture = diagnostic.injected ?? baseCapture;
       if (diagnostic.key === 'owned_exit') {
@@ -15931,10 +10537,8 @@ test('T012 browser: published capture warnings are closed, accessible, and retai
       }
       const wording = diagnostic.wording ?? ownedExitWording[renderedCapture.detail.stage];
       const expected = `${wording} Review cannot send report-only feedback. Working annotations are retained.`;
-      const announced = observeLiveFeedback(page, expected, 2_000);
-      await openReviewNotice(page, 'Image capture unavailable');
       await visible(page, expected);
-      const announcement = await announced;
+      const announcement = await observeLiveFeedback(page, expected, 2_000);
       const notice = await evaluate(page, `(() => {
         const expected = ${JSON.stringify(expected)};
         const node = [...document.querySelectorAll('[role="group"]')]
@@ -16080,16 +10684,16 @@ test('T012 browser: published capture warnings are closed, accessible, and retai
           );
         }
         assert.ok(saveCount() > savePosts, 'capture-unavailable markup reaches at least one working save');
-        await openReviewDetails(page);
-        await visible(page, 'Working markup matches the saved revision');
+        await markupSaved(page);
         const sendDisabled = await evaluate(page, `(() => {
           const node = ${button('Send annotations')};
-          const disabled = node.disabled;
+          const disabled = node.getAttribute('aria-disabled');
           node.click();
           return disabled;
         })()`);
         await evaluate(page, 'new Promise((resolve) => setTimeout(resolve, 100))');
-        assert.equal(sendDisabled, true, 'capture-unavailable markup cannot be sent');
+        assert.equal(sendDisabled, 'true', 'capture-unavailable markup cannot be sent');
+        assert.equal(await evaluate(page, `Boolean(document.querySelector('[role="alertdialog"]'))`), false, 'the disabled send asks nothing');
         assert.equal(
           network.filter(({ url }) => url.endsWith('/api/needs-you/review/seal')).length,
           sealPosts,
@@ -16112,7 +10716,7 @@ test('T012 browser: published capture warnings are closed, accessible, and retai
         );
         assert.deepEqual(fs.readdirSync(reviewDirectory), ['working.json']);
         const working = JSON.parse(fs.readFileSync(path.join(reviewDirectory, 'working.json'), 'utf8'));
-        assert.equal(working.state.annotations.length, 1, 'Save markup retains the working annotation');
+        assert.equal(working.state.snapshots[0].annotations.length, 1, 'Save markup retains the working annotation');
         await visible(page, expected);
         await saveRegressionProof(page, output, 'capture-diagnostic-owned-exit', {
           test: 'T012 browser: published capture warnings are closed, accessible, and retain save-only markup',
@@ -16122,7 +10726,7 @@ test('T012 browser: published capture warnings are closed, accessible, and retai
           axGroup,
           live,
           baseCapture: baseCaptures.find((entry) => entry.requestRef === request.requestRef)?.capture,
-          workingAnnotations: working.state.annotations.length,
+          workingAnnotations: working.state.snapshots[0].annotations.length,
           saveActivation: {
             path: activation.enabled ? 'explicit' : 'autosaved',
             savesBeforeMutation: savePosts,
@@ -16255,10 +10859,10 @@ test('T011 review regression: dynamic status notices reach native live regions',
       focus: { before: declinedFocusBefore, after: declinedFocusAfter },
     });
 
-    // Act again through the mounted Review engine: a source-aligned annotation
-    // is retained when its edited geometry is outside the reviewed viewport.
+    // Act again through the mounted Review engine: an annotation keeps its
+    // place when the typed one is outside the reviewed viewport.
     await click(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(node => node.innerText.trim() === 'Inbox')`);
-    const refusalText = await triggerReviewCaptureRefusal(page, previewRequest.prompt);
+    const refusalText = await triggerReviewRefusal(page, previewRequest.prompt);
     await settleFocusPaint(page);
     await closeReviewDetails(page);
     await settleFocusPaint(page);
@@ -16307,10 +10911,6 @@ test('T011 review regression: dynamic status notices reach native live regions',
     };
     const declinedMatch = assertiveMatch(declined, declinedAnnouncerAfter);
     const refusalMatch = assertiveMatch(refusal, refusalAnnouncerAfter);
-    const politeNativeControl = refusal.samples.some(({ ax }) => ax.some((entry) => (
-      entry.role === 'status' && entry.live === 'polite'
-        && entry.text.includes('Review needs attention')
-    )));
     const findings = [];
     if (declinedFocusBefore !== 'Inbox' || declinedFocusAfter !== declinedFocusBefore) findings.push({
       transition: 'owner outcome focus',
@@ -16321,11 +10921,6 @@ test('T011 review regression: dynamic status notices reach native live regions',
       transition: 'capture refusal focus',
       expected: 'Back',
       actual: focus.name,
-    });
-    if (!politeNativeControl) findings.push({
-      transition: 'native polite status control',
-      expected: 'the Review-needs-attention role=status AX node with live=polite',
-      actual: refusal.best?.ax ?? [],
     });
     if (!declinedMatch.delivered) findings.push({
       transition: 'owner-declined matching receipt',
@@ -16356,7 +10951,6 @@ test('T011 review regression: dynamic status notices reach native live regions',
       browser: browserState.version.Browser,
       nativeProbe,
       focus,
-      politeNativeControl,
       declinedMatch,
       refusalMatch,
       findings,
@@ -16370,7 +10964,6 @@ test('T011 review regression: dynamic status notices reach native live regions',
       browser: browserState.version.Browser,
       nativeAnnouncementSupported: nativeProbe.supported,
       focus,
-      politeNativeControl,
       declinedMatch,
       refusalMatch,
       findings,
@@ -16428,7 +11021,7 @@ test('T011 review regression: Review capture refusal notice has a valid accessib
     await clickRailTab(page, 'needs');
 
     // Act
-    const refusalText = await triggerReviewCaptureRefusal(page, request.prompt);
+    const refusalText = await triggerReviewRefusal(page, request.prompt);
     const domNotice = await evaluate(page, `(() => {
       const expected = ${JSON.stringify(refusalText)};
       const candidates = [...document.querySelectorAll('[role="group"]')]
@@ -17511,7 +12104,7 @@ test('T012 review regression: the selected-element context summary collapses sou
   const runtimeErrors = [];
   const observations = {
     convention: 'Browsers render body copy with collapsed whitespace; only code, transcript, and user-authored surfaces keep literal newlines. '
-      + 'The captured-context summary is body copy about the element, so it follows that convention while the stored annotation text stays literal.',
+      + 'The captured-context summary names the element in the row of its mark, so it follows that convention while the stored annotation text stays literal.',
     reproduced: 'The reported panel painted a 445-byte header of 46 lines, 37 of them blank, as a 920px-tall paragraph at a 20px line height.',
     cases: [],
     saved: null,
@@ -17602,9 +12195,7 @@ test('T012 review regression: the selected-element context summary collapses sou
     await visible(page, 'Connected');
     await click(page, `document.querySelector('[data-work-path="${feature.ideaPath}"]')`);
     await openFeatureReview(page);
-    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-      && !document.querySelector('[aria-label="Comment (C)"]')?.disabled`),
-    'context-whitespace Review engine', 60_000);
+    await pauseReview(page);
 
     const workingFile = () => {
       const reviews = path.join(root, ...path.posix.dirname(feature.specPath).split('/'), 'reviews');
@@ -17630,153 +12221,88 @@ test('T012 review regression: the selected-element context summary collapses sou
       await until(() => commentsOpen(), `Comments open for ${option}`);
       return structuredClone(await until(() => {
         const state = workingState();
-        return state && state.annotations.length === expected
-          && state.annotations.at(-1)?.element?.selector === selector ? state : null;
+        const marks = state?.snapshots[0]?.annotations;
+        return marks?.length === expected && marks.at(-1)?.element?.selector === selector ? state : null;
       }, `saved annotation for ${option}`, 60_000));
     };
     const closeComments = async (label) => {
-      await click(page, button('Done'));
+      await click(page, `document.querySelector('[aria-label="Close comments"]')`);
       await until(async () => !await commentsOpen(), `Comments closed after ${label}`);
     };
 
     /**
-     * Measure the rendered context summary beside two test-owned controls at
-     * the same width: the same literal text under the rule the panel uses, and
-     * under the `pre-wrap` rule it replaced. The controls live and die inside
-     * this measurement, so no live style or source is changed to prove the
-     * negative.
+     * Measure how a row names its target, beside a test-owned control at the
+     * same width that shows the literal text under the `pre-wrap` rule of code.
+     * The control lives and dies inside this measurement.
      * @param {string} raw
      */
     const measureContext = (raw) => evaluate(page, `(() => {
-      const raw=${JSON.stringify(raw)};
-      const paragraph=[...document.querySelectorAll('p')]
-        .find(node=>node.textContent===raw&&node.getClientRects().length);
-      if(!paragraph) return null;
-      const style=getComputedStyle(paragraph);
-      const rect=paragraph.getBoundingClientRect();
-      const range=document.createRange();
-      range.selectNodeContents(paragraph);
-      const lineBoxes=[...range.getClientRects()].length;
-      const container=paragraph.parentElement.getBoundingClientRect();
-      const host=document.createElement('div');
-      host.style.cssText=['position:absolute','left:-20000px','top:0','visibility:hidden',
-        'width:'+rect.width+'px','z-index:-1'].join(';');
-      const collapsed=paragraph.cloneNode(true);
-      collapsed.style.setProperty('white-space','normal','important');
-      const preWrap=paragraph.cloneNode(true);
-      preWrap.style.setProperty('white-space','pre-wrap','important');
-      host.append(collapsed,preWrap);
-      // Measured inside the panel the summary lives in, so both controls
-      // inherit the same font, size, and width it actually renders with.
-      paragraph.parentElement.append(host);
-      const controls={
-        collapsed:{
-          textEqualsRaw:collapsed.textContent===raw,
-          whiteSpace:getComputedStyle(collapsed).whiteSpace,
-          height:collapsed.getBoundingClientRect().height,
-        },
-        preWrap:{
-          textEqualsRaw:preWrap.textContent===raw,
-          whiteSpace:getComputedStyle(preWrap).whiteSpace,
-          height:preWrap.getBoundingClientRect().height,
-        },
-      };
-      host.remove();
-      return {
-        textEqualsRaw:paragraph.textContent===raw,
-        innerText:paragraph.innerText,
-        computed:{
-          whiteSpace:style.whiteSpace,
-          overflowWrap:style.overflowWrap,
-          lineHeight:parseFloat(style.lineHeight),
-        },
-        width:rect.width,
-        height:rect.height,
-        lineBoxes,
-        container:{width:container.width},
-        commentsOpen:Boolean(document.querySelector('[aria-label="Close comments"]')?.getClientRects().length),
-        controls,
-      };
+      const raw=${JSON.stringify(raw)}, name=raw.replace(/\\s+/g,' ').trim().slice(0,60);
+      const summary=[...document.querySelectorAll('.dude-review-drawer [data-annotation-id] .dude-code')]
+        .find(node=>node.textContent.endsWith(' · '+name)&&node.getClientRects().length);
+      if(!summary) return null;
+      const style=getComputedStyle(summary), rect=summary.getBoundingClientRect(), row=summary.closest('button').getBoundingClientRect();
+      const control=summary.cloneNode(true);
+      control.textContent=raw;
+      control.style.cssText='position:absolute;left:-20000px;top:0;visibility:hidden;width:'+rect.width+'px';
+      summary.parentElement.append(control);
+      const preWrap=control.getBoundingClientRect().height;
+      control.remove();
+      return {name, text:summary.textContent, lineHeight:parseFloat(style.lineHeight)||parseFloat(style.fontSize)*1.5, overflowWrap:style.overflowWrap,
+        width:rect.width, height:rect.height, insideRow:rect.left>=row.left-1&&rect.right<=row.right+1, preWrap,
+        commentsOpen:Boolean(document.querySelector('[aria-label="Close comments"]')?.getClientRects().length)};
     })()`);
 
     /**
-     * @param {any} metrics @param {string} label @param {string} raw
+     * @param {any} metrics @param {string} label
      * @param {{maxLines:number, collapsesWhitespace:boolean}} expected
      */
-    const assertContext = (metrics, label, raw, expected) => {
-      assert.ok(metrics, `${label}: the context summary is rendered`);
-      assert.equal(metrics.textEqualsRaw, true, `${label}: the literal captured text stays in the DOM`);
-      assert.equal(metrics.computed.whiteSpace, 'normal', `${label}: source whitespace is collapsed for display`);
-      assert.equal(metrics.computed.overflowWrap, 'anywhere', `${label}: long unbroken strings still break`);
-      assert.equal(metrics.innerText.replace(/\s+/gu, ' ').trim(), raw.replace(/\s+/gu, ' ').trim(),
-        `${label}: every captured word is still readable`);
-      assert.ok(metrics.width <= metrics.container.width + 1,
-        `${label}: the summary stays inside its panel: ${JSON.stringify(metrics)}`);
-      assert.ok(metrics.height <= metrics.computed.lineHeight * expected.maxLines,
-        `${label}: the summary is ${metrics.height}px, over ${expected.maxLines} lines of ${metrics.computed.lineHeight}px`);
-      assert.equal(metrics.controls.collapsed.textEqualsRaw, true, `${label}: the control carries the same literal text`);
-      assert.ok(Math.abs(metrics.controls.collapsed.height - metrics.height) <= 1,
-        `${label}: the rendered height is the collapsed-whitespace height: ${JSON.stringify(metrics)}`);
-      if (expected.collapsesWhitespace) {
-        assert.ok(metrics.controls.preWrap.height >= metrics.height * 5,
-          `${label}: the replaced pre-wrap rule painted ${metrics.controls.preWrap.height}px for the same text`);
-        assert.ok(metrics.controls.preWrap.height >= 600,
-          `${label}: the reported empty height is reproduced by the control: ${JSON.stringify(metrics.controls)}`);
-      } else {
-        assert.equal(metrics.controls.preWrap.height, metrics.height,
-          `${label}: text without source newlines is unaffected by the rule`);
-      }
+    const assertContext = (metrics, label, expected) => {
+      assert.ok(metrics, `${label}: the row names its target`);
+      assert.doesNotMatch(metrics.text, /[\n\t]| {2}/, `${label}: source whitespace is collapsed for display`);
+      assert.equal(metrics.overflowWrap, 'anywhere', `${label}: long unbroken strings still break`);
+      assert.equal(metrics.insideRow, true, `${label}: the name stays inside its row: ${JSON.stringify(metrics)}`);
+      assert.ok(metrics.height <= metrics.lineHeight * expected.maxLines,
+        `${label}: the name is ${metrics.height}px, over ${expected.maxLines} lines of ${metrics.lineHeight}px`);
+      if (expected.collapsesWhitespace) assert.ok(metrics.preWrap >= metrics.height * 5,
+        `${label}: the reported empty height is reproduced by the literal control: ${JSON.stringify(metrics)}`);
     };
 
     // Act: the first selection this review ever had is the whitespace-heavy
     // element, which is how the incident was reported.
     const first = await addCommentFor('Shell bar', '#shell-bar', 1);
-    const headerId = first.annotations[0].id;
-    assert.equal(first.annotations[0].element.text, headerText,
+    const headerId = first.snapshots[0].annotations[0].id;
+    assert.equal(first.snapshots[0].annotations[0].element.text, headerText,
       'the inspector still captures the literal element text');
     const firstMetrics = await measureContext(headerText);
-    assertContext(firstMetrics, 'first selection at 1499x1219', headerText,
-      { maxLines: 8, collapsesWhitespace: true });
+    assertContext(firstMetrics, 'first selection at 1499x1219', { maxLines: 3, collapsesWhitespace: true });
     await fill(page, field('Comment (optional)'), userComment);
-    await until(() => workingState()?.annotations[0]?.comment === userComment, 'literal comment kept');
-    const literalStyles = await evaluate(page, `(() => {
-      const row=document.querySelector('[data-annotation-id][aria-current="true"]');
-      const comment=[...(row?.querySelectorAll('span')||[])]
-        .find(node=>node.textContent===${JSON.stringify(userComment)});
-      const selector=[...document.querySelectorAll('span')]
-        .find(node=>node.textContent==='#shell-bar'&&node.getClientRects().length);
-      return {
-        comment:comment?{text:comment.textContent,whiteSpace:getComputedStyle(comment).whiteSpace}:null,
-        selector:selector?{whiteSpace:getComputedStyle(selector).whiteSpace}:null,
-      };
-    })()`);
-    assert.equal(literalStyles.comment?.text, userComment, 'the reviewer comment is shown exactly as typed');
-    assert.equal(literalStyles.comment?.whiteSpace, 'pre-wrap',
-      'reviewer comments keep their own literal line breaks');
-    assert.equal(literalStyles.selector?.whiteSpace, 'pre-wrap',
-      'the captured selector keeps its code presentation');
+    await until(() => workingState()?.snapshots[0].annotations[0].comment === userComment, 'literal comment kept');
     await closeComments('first selection');
 
     // A later selection of ordinary single-line text is unchanged.
     const second = await addCommentFor(viewHeadText, '#view-head', 2);
-    assert.equal(second.annotations[1].element.text, viewHeadText,
+    assert.equal(second.snapshots[0].annotations[1].element.text, viewHeadText,
       'the single-line control carries its own captured text');
     const viewHeadMetrics = await measureContext(viewHeadText);
-    assertContext(viewHeadMetrics, 'single-line element', viewHeadText,
-      { maxLines: 4, collapsesWhitespace: false });
+    assertContext(viewHeadMetrics, 'single-line element', { maxLines: 3, collapsesWhitespace: false });
+    // The first mark is not edited now, so its row shows the comment exactly as it was typed.
+    assert.deepEqual(await evaluate(page, `(() => {
+      const comment=document.querySelector('[data-annotation-id="${headerId}"] .dude-prose');
+      return {text:comment.textContent, whiteSpace:getComputedStyle(comment).whiteSpace};
+    })()`), { text: userComment, whiteSpace: 'pre-wrap' }, 'reviewer comments keep their own spaces and line breaks');
     await closeComments('single-line element');
 
     // The same whitespace-heavy element, selected later from the list.
     await click(page, `[...document.querySelectorAll('button')]
       .find(node => /^Comments \\(\\d+\\)$/.test(node.innerText.trim()) && node.getClientRects().length)`);
     await until(() => commentsOpen(), 'Comments reopened for a later selection');
-    await click(page, `document.querySelector('[data-annotation-id="${headerId}"]')`);
+    await click(page, `document.querySelector('[data-annotation-id="${headerId}"] button')`);
     await until(() => evaluate(page, `document.querySelector(
-      '[data-annotation-id="${headerId}"]'
+      '[data-annotation-id="${headerId}"] button'
     )?.getAttribute('aria-current') === 'true'`), 'the earlier annotation is selected again');
     const laterMetrics = await measureContext(headerText);
-    assertContext(laterMetrics, 'later selection at 1499x1219', headerText,
-      { maxLines: 8, collapsesWhitespace: true });
+    assertContext(laterMetrics, 'later selection at 1499x1219', { maxLines: 3, collapsesWhitespace: true });
     const wideScreenshot = Buffer.from((await page.send('Page.captureScreenshot', {
       format: 'png', captureBeyondViewport: false,
     })).data, 'base64');
@@ -17786,10 +12312,7 @@ test('T012 review regression: the selected-element context summary collapses sou
     await viewport(page, 420, 'light', 1219, 1);
     await until(() => commentsOpen(), 'Comments stay open at a narrow width');
     const narrowMetrics = await measureContext(headerText);
-    assertContext(narrowMetrics, 'later selection at 420 wide', headerText,
-      { maxLines: 14, collapsesWhitespace: true });
-    assert.ok(narrowMetrics.lineBoxes >= 2,
-      `the narrow summary still wraps: ${JSON.stringify(narrowMetrics)}`);
+    assertContext(narrowMetrics, 'later selection at 420 wide', { maxLines: 4, collapsesWhitespace: true });
     assert.equal(narrowMetrics.commentsOpen, true, 'the panel is still usable at a narrow width');
     const narrowScreenshot = Buffer.from((await page.send('Page.captureScreenshot', {
       format: 'png', captureBeyondViewport: false,
@@ -17798,7 +12321,7 @@ test('T012 review regression: the selected-element context summary collapses sou
 
     // Assert: nothing the reviewer or the inspector stored was normalized.
     const savedBytes = fs.readFileSync(/** @type {string} */ (workingFile()));
-    const saved = JSON.parse(savedBytes.toString('utf8')).state;
+    const [saved] = JSON.parse(savedBytes.toString('utf8')).state.snapshots;
     assert.equal(saved.annotations.length, 2);
     assert.equal(saved.annotations[0].element.text, headerText);
     assert.equal(saved.annotations[1].element.text, viewHeadText);
@@ -17824,7 +12347,7 @@ test('T012 review regression: the selected-element context summary collapses sou
     const workingPath = /** @type {string} */ (workingFile());
     const sealBaseline = fs.readFileSync(workingPath);
     const artifactBeforeSeal = fs.readFileSync(path.join(root, ...artifactPath.split('/')));
-    await click(page, button('Send annotations'));
+    await sendAnnotations(page);
     await evaluate(page, `(${button('Send annotations')})?.click()`);
     const toolResult = await publication.result;
     const delivered = JSON.parse(toolResult.textResultForLlm);
@@ -17833,15 +12356,15 @@ test('T012 review regression: the selected-element context summary collapses sou
     const report = reportBytes.toString('utf8');
     const provenanceBytes = fs.readFileSync(path.join(reviewDirectory, 'provenance.json'));
     const provenance = JSON.parse(provenanceBytes.toString('utf8'));
-    const imageBytes = fs.readFileSync(path.join(reviewDirectory, 'annotated.png'));
+    const imageBytes = fs.readFileSync(path.join(reviewDirectory, 'snapshot-01.png'));
     const sealedWorking = fs.readFileSync(workingPath);
-    const sealedState = JSON.parse(sealedWorking.toString('utf8')).state;
+    const [sealedState] = JSON.parse(sealedWorking.toString('utf8')).state.snapshots;
     const artifactAfterSeal = fs.readFileSync(path.join(root, ...artifactPath.split('/')));
 
     assert.deepEqual(fs.readdirSync(reviewDirectory).sort(), [
-      'annotated.png',
       'provenance.json',
       'report.md',
+      'snapshot-01.png',
       'working.json',
     ]);
     assert.deepEqual(sealedWorking, sealBaseline,
@@ -17860,13 +12383,13 @@ test('T012 review regression: the selected-element context summary collapses sou
     assert.ok(report.includes(userComment),
       'the report retains the reviewer comment, including its double space');
     assert.deepEqual(
-      provenance.capture.selectors.map(({ annotationId, selector }) => ({
+      provenance.snapshots[0].capture.selectors.map(({ annotationId, selector }) => ({
         annotationId,
         selector,
       })),
       [
         {annotationId:headerId,selector:'#shell-bar'},
-        {annotationId:second.annotations[1].id,selector:'#view-head'},
+        {annotationId:second.snapshots[0].annotations[1].id,selector:'#view-head'},
       ],
       'the seal keeps both original annotation IDs and selector anchors',
     );
@@ -17898,7 +12421,7 @@ test('T012 review regression: the selected-element context summary collapses sou
       imageSha256:sha256(imageBytes),
       provenanceSha256:sha256(provenanceBytes),
       sourceRevision:hash(artifactAfterSeal),
-      selectors:provenance.capture.selectors.map(({ annotationId, selector }) => ({
+      selectors:provenance.snapshots[0].capture.selectors.map(({ annotationId, selector }) => ({
         annotationId,
         selector,
       })),
@@ -17915,12 +12438,7 @@ test('T012 review regression: the selected-element context summary collapses sou
       pass: true,
       browser: browserState.version.Browser,
       appRevision: `sha256:${output.sources['src/extensions/dude/ui/assets/app.js']}`,
-      contextHeight: {
-        wide: firstMetrics.height,
-        wideReplacedPreWrapControl: firstMetrics.controls.preWrap.height,
-        narrow: narrowMetrics.height,
-        narrowReplacedPreWrapControl: narrowMetrics.controls.preWrap.height,
-      },
+      contextHeight: { wide: firstMetrics.height, wideLiteralControl: firstMetrics.preWrap, narrow: narrowMetrics.height },
     });
   } finally {
     if (publication) {
@@ -18621,8 +13139,6 @@ test('085 App theme: Review saves, restores, seals, and captures under both appe
       background: getComputedStyle(document.querySelector('[data-dude-canvas-root]')).getPropertyValue('--dude-bg-surface').trim(),
       reviewed: document.querySelector('.dude-review-frame iframe')?.style.colorScheme ?? null,
     })`);
-    const engineReady = () => until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-      && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`), 'mounted Review', 60_000);
     /** @param {string} prompt */
     const openRequest = async (prompt) => {
       await clickRailTab(page, 'needs');
@@ -18682,14 +13198,14 @@ test('085 App theme: Review saves, restores, seals, and captures under both appe
       const published = await publish(fixture, request);
       pending.push(published);
       await openRequest(request.prompt);
-      await engineReady();
+      await pauseReview(page);
       const mounted = await look();
       assert.deepEqual(mounted, { follow: expected.follow, background: expected.background, reviewed: 'dark' },
         `${label}: Canvas shows its appearance and the reviewed page gets the app's dark tone`);
       await annotate(label);
       const record = await savedRecord(request.requestRef);
       const saved = working(record.reviewSubmissionId);
-      assert.equal(saved.state.view.viewport.theme, 'dark', `${label}: the saved view binds the app's tone`);
+      assert.equal(saved.state.snapshots[0].view.viewport.theme, 'dark', `${label}: the saved view binds the app's tone`);
       for (const [key, value] of Object.entries(saved.state.palette)) {
         if (key !== 'fontFamily') assert.match(value, EXPLICIT_SRGB, `${label}: saved ${key} is explicit sRGB`);
       }
@@ -18699,23 +13215,21 @@ test('085 App theme: Review saves, restores, seals, and captures under both appe
       `${label}: the saved palette is Canvas's own`);
       await click(page, button('Back'));
       await openRequest(request.prompt);
-      await engineReady();
+      await pauseReview(page);
       await visible(page, 'Comments (1)');
-      await openReviewDetails(page);
-      await visible(page, 'Working markup matches the saved revision');
-      await closeReviewDetails(page);
-      assert.equal(await evaluate(page, `document.body.innerText.includes('Old markup is retained and cannot be sent')`), false,
+      await until(() => evaluate(page, `document.querySelector('.dude-review-footer').innerText.startsWith('Saved')`), 'the saved draft');
+      assert.equal(await evaluate(page, `document.body.innerText.includes('The display settings changed')`), false,
         `${label}: restored markup is current, not stale`);
-      await click(page, button('Send annotations'));
+      await sendAnnotations(page);
       await evaluate(page, `(${button('Send annotations')})?.click()`);
       const result = await published.result;
       const delivered = JSON.parse(result.textResultForLlm);
       assert.equal(delivered.status, 'awaiting_acknowledgment');
       const directory = path.join(reviews, delivered.response.submissionId);
-      assert.deepEqual(fs.readdirSync(directory).sort(), ['annotated.png', 'provenance.json', 'report.md', 'working.json']);
+      assert.deepEqual(fs.readdirSync(directory).sort(), ['provenance.json', 'report.md', 'snapshot-01.png', 'working.json']);
       const sealed = working(delivered.response.submissionId);
       assert.deepEqual(sealed.state.palette, saved.state.palette, `${label}: sealing keeps the saved palette`);
-      const png = fs.readFileSync(path.join(directory, 'annotated.png'));
+      const png = fs.readFileSync(path.join(directory, 'snapshot-01.png'));
       assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
       const decoded = decodePng(png);
       const stroke = EXPLICIT_SRGB.exec(sealed.state.palette.stroke) && sealed.state.palette.stroke.match(/\d+/g).slice(0, 3).map(Number);
@@ -18728,7 +13242,7 @@ test('085 App theme: Review saves, restores, seals, and captures under both appe
       const shot = await page.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
       fs.writeFileSync(path.join(output.directory, `${label}-review-1440x900.png`), Buffer.from(shot.data, 'base64'));
       await click(page, `document.querySelector('[data-review-return]')`);
-      return { label, mounted, palette: saved.state.palette, theme: saved.state.view.viewport.theme,
+      return { label, mounted, palette: saved.state.palette, theme: saved.state.snapshots[0].view.viewport.theme,
         submissionId: delivered.response.submissionId, painted, image: { width: decoded.width, height: decoded.height } };
     };
 
@@ -18741,14 +13255,14 @@ test('085 App theme: Review saves, restores, seals, and captures under both appe
     staleRequest.prompt = '085 stale: annotate, then change the appearance';
     pending.push(await publish(fixture, staleRequest));
     await openRequest(staleRequest.prompt);
-    await engineReady();
+    await pauseReview(page);
     await annotate('stale');
     const staleRecord = await savedRecord(staleRequest.requestRef);
     const before = fs.readFileSync(path.join(reviews, staleRecord.reviewSubmissionId, 'working.json'));
     await click(page, button('Back'));
     await follow(true);
     await openRequest(staleRequest.prompt);
-    await visible(page, 'Old markup is retained and cannot be sent');
+    await visible(page, 'This draft has screens that were locked with other theme colors. They can be read, but not shown or sent.');
     await visible(page, 'Comments (1)');
     assert.deepEqual(fs.readFileSync(path.join(reviews, staleRecord.reviewSubmissionId, 'working.json')), before,
       'the stale markup is retained exactly as saved');
@@ -18889,9 +13403,7 @@ test('T013 review regression: startup readiness timeout shows Review not ready w
     await click(page, `[...document.querySelectorAll('button')].find(node => node.innerText.includes(${JSON.stringify(sendRequest.prompt)}) && node.getClientRects().length)`);
     await visible(page, 'Open Review');
     await click(page, button('Open Review'));
-    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-      && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`),
-    'working Review engine ready', 30_000);
+    await pauseReview(page);
     await click(page, `document.querySelector('[aria-label="Box (B)"]')`);
     await openReviewDetails(page);
     await click(page, button('Add at center'));
@@ -18915,7 +13427,7 @@ test('T013 review regression: startup readiness timeout shows Review not ready w
       }
     });
     await page.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/needs-you/review/seal*' }] });
-    await click(page, button('Send annotations'));
+    await sendAnnotations(page);
 
     const failedSendFeedback = await until(async () => {
       const text = await feedbackText();
@@ -18929,7 +13441,7 @@ test('T013 review regression: startup readiness timeout shows Review not ready w
     assert.ok(failedSendFeedback.includes('The mock did not answer in time. Keep it visible on screen, then try again.'));
     await visible(page, 'Comments (1)');
 
-    // Act 3: after the failed send, trigger an unrelated engine timeout with the exact same code and message without retrying Send.
+    // Act 3: after the failed send, the locked screen stops answering. That is another matter than the send that failed.
     await evaluate(page, `document.querySelector('[data-review-workspace]:not(.hidden) .dude-review-frame iframe')
       .contentWindow.postMessage({ type: 't013-silence-bridge' }, '*')`);
     await evaluate(page, `(() => {
@@ -18940,13 +13452,11 @@ test('T013 review regression: startup readiness timeout shows Review not ready w
 
     const postSendReadinessFeedback = await until(async () => {
       const text = await feedbackText();
-      return text !== failedSendFeedback && text.includes('The mock did not answer in time.') ? text : null;
-    }, 'post-failed-send review_frame_unresponsive feedback', 20_000);
+      return text !== failedSendFeedback && text.includes('changed by itself') ? text : null;
+    }, 'post-failed-send feedback about the locked screen', 20_000);
 
-    // Assert 3: the later no-send readiness error shows 'Review not ready', not stale 'Annotations not sent'.
-    assert.ok(postSendReadinessFeedback.includes('Review not ready'), `expected Review not ready title after failed send, got: ${postSendReadinessFeedback}`);
-    assert.ok(!postSendReadinessFeedback.includes('Annotations not sent'), `post-failed-send readiness error must not say Annotations not sent, got: ${postSendReadinessFeedback}`);
-    assert.ok(postSendReadinessFeedback.includes('The mock did not answer in time. Keep it visible on screen, then try again.'));
+    // Assert 3: the later error names its own screen and offers it again, not the stale 'Annotations not sent'.
+    assert.equal(postSendReadinessFeedback, 'Screen A changed by itself Its marks are kept, but hidden until the screen is recreated. Show the screen');
     await visible(page, 'Comments (1)');
     assert.equal(
       fixture.provider.read().requests.find(({ requestHandle }) => requestHandle === sendPub.record.requestHandle).phase,

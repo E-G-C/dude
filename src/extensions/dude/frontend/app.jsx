@@ -840,10 +840,11 @@ function App() {
     if (records.length === 1) void openReview(records[0]);
     else selectRequest(null);
   };
-  const returnReview = () => {
+  // A finished Send takes the button that opened Review away, so Back during a Send goes to the heading, which stays.
+  const returnReview = sending => {
     cancelHistory();
     opening.current = null;
-    const returning = reviewReturn.current;
+    const returning = sending ? { ...reviewReturn.current, element: null, selector: null } : reviewReturn.current;
     focusNext.current = { kind: 'review-return', returning };
     setReviewActive(false); setTab(returning?.tab || 'needs');
   };

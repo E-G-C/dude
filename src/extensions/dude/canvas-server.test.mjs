@@ -24,6 +24,7 @@ import {
   openInstance,
 } from './lib/canvas-server.mjs';
 import { readNowProjection } from './lib/projection.mjs';
+import { ReviewError } from './lib/review.mjs';
 import { readInstallationRecord } from './lib/about.mjs';
 import { createBundleUpgrade } from './lib/bundle-upgrade.mjs';
 import { createGitHubSession } from './lib/github-session.mjs';
@@ -2957,6 +2958,108 @@ test('T011 Review history GET accepts only exact owner query keys once', async (
     ], 'invalid or duplicate query keys never reach the selected-owner reader');
   } finally {
     await closeInstance('history-query-route');
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('100 the history image route needs its five keys once each, serves one PNG, and answers no other origin', async () => {
+  // Arrange
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-history-image-'));
+  const image = Buffer.from('89504e470d0a1a0a00ff', 'hex');
+  const calls = [];
+  let refusal = null;
+  const provider = /** @type {any} */ ({
+    matchesRoot: (candidate) => path.resolve(candidate) === path.resolve(root),
+    subscribe: () => () => {},
+    readReviewHistory(value, options) {
+      assert.equal(options.signal.aborted, false);
+      calls.push(value);
+      if (refusal) throw refusal;
+      return image;
+    },
+  });
+  const instance = await openInstance('history-image-route', () => {}, Object.freeze({ complete: true }), { root }, provider);
+  const { host, origin, port } = new URL(instance.url);
+  const route = '/api/needs-you/review/history/image';
+  const selected = {
+    ideaPath: '.dude/ideas/001-owned.md',
+    specPath: '.dude/specs/001-owned/spec.md',
+    submissionId: randomUUID(),
+    snapshotId: 'S2',
+    provenanceRevision: `sha256:${'a'.repeat(64)}`,
+  };
+  const query = String(new URLSearchParams(selected));
+  try {
+    // Act
+    const served = await call(instance.url, { path: `${route}?${query}` });
+
+    // Assert
+    assert.equal(served.status, 200);
+    assert.deepEqual(['content-type', 'cache-control', 'x-content-type-options', 'access-control-allow-origin'].map(name => served.headers.get(name)),
+      ['image/png', 'no-store', 'nosniff', null]);
+    assert.deepEqual(Buffer.from(await served.arrayBuffer()), image);
+    const { ideaPath, specPath, ...position } = selected;
+    assert.deepEqual(calls.splice(0), [{ scope: { kind: 'feature', ideaPath, specPath }, ...position }]);
+
+    for (const [name, target, status] of [
+      ...Object.keys(selected).flatMap(key => [
+        [`missing ${key}`, `${route}?${new URLSearchParams(Object.entries(selected).filter(([entry]) => entry !== key))}`, 400],
+        [`repeated ${key}`, `${route}?${query}&${key}=${encodeURIComponent(selected[key])}`, 400],
+      ]),
+      ['a client filename', `${route}?${query}&filename=snapshot-02.png`, 400],
+      ['a fragment', `${route}?${query}#S1`, 400],
+      ['a route reached by traversal', `/api/needs-you/review/history/x/../image?${query}`, 400],
+      ['a query over the request limit', `${route}?${query}&${'x'.repeat(4096)}=1`, 400],
+      ['no query', route, 400],
+      ['an encoded route', `/api/needs-you/review/history/%69mage?${query}`, 404],
+      ['a path below the route', `${route}/snapshot-02.png?${query}`, 404],
+    ]) {
+      assert.equal(await rawStatus(instance.server, { path: target, headers: { host } }), status, name);
+    }
+    assert.equal(await rawStatus(instance.server, { path: `${route}?${query}`, method: 'POST', headers: { host, origin } }), 404);
+    for (const headers of [
+      { host, origin: 'null' }, { host, origin: 'https://evil.example' }, { host, origin: `http://127.0.0.1:${Number(port) + 1}` },
+      { host, 'sec-fetch-site': 'cross-site' }, { host, 'sec-fetch-site': 'same-site' }, { host: 'evil.example.com' },
+    ]) {
+      assert.equal(await rawStatus(instance.server, { path: `${route}?${query}`, headers }), 403, JSON.stringify(headers));
+    }
+    assert.deepEqual(calls, [], 'a refused request never reaches the reader');
+
+    // A refusal is JSON, never an image that a card could show.
+    refusal = new ReviewError('review_evidence_invalid', 422);
+    const refused = await call(instance.url, { path: `${route}?${query}` });
+    assert.deepEqual([refused.status, refused.headers.get('content-type'), (await refused.json()).error],
+      [422, 'application/json; charset=utf-8', 'review_evidence_invalid']);
+  } finally {
+    await closeInstance('history-image-route');
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('100 a refused Send names the failing screen and mark by their draft IDs, and no other detail', async () => {
+  // Arrange
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-refused-send-'));
+  const snapshotId = randomUUID(), annotationId = randomUUID();
+  let refusal = new ReviewError();
+  const provider = /** @type {any} */ ({
+    matchesRoot: (candidate) => path.resolve(candidate) === path.resolve(root),
+    subscribe: () => () => {},
+    sealReview: async () => { throw refusal; },
+  });
+  const instance = await openInstance('refused-send-route', () => {}, Object.freeze({ complete: true }), { root }, provider);
+  try {
+    for (const ids of [{ snapshotId, annotationId }, { snapshotId }, {}]) {
+      refusal = new ReviewError('review_capture_failed', 503, { stage: 'protocol', ...ids });
+
+      // Act
+      const response = await call(instance.url, { path: '/api/needs-you/review/seal', method: 'POST',
+        headers: { origin: new URL(instance.url).origin, 'content-type': 'application/json' }, body: '{}' });
+
+      // Assert
+      assert.deepEqual([response.status, await response.json()], [503, { error: 'review_capture_failed', message: refusal.message, ...ids }]);
+    }
+  } finally {
+    await closeInstance('refused-send-route');
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

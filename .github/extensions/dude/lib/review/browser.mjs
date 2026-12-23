@@ -7,9 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createInspector, imageIsStatic, validScrolls } from '../../ui/review/inspector.mjs';
-import { captureAnchorMatches, portableElement, projectAnnotation, insideClip, clipHidesAnchor } from '../../ui/review/geometry.mjs';
-import { REVIEW_LIMITS, ReviewError, element, hash, same } from './data.mjs';
+import { UNSUPPORTED_REASONS, createInspector, imageIsStatic, joinDates, validScrolls } from '../../ui/review/inspector.mjs';
+import { captureAnchorMatches, capturedElement, probePoint, projectAnnotation, insideClip, clipHidesAnchor } from '../../ui/review/geometry.mjs';
+import { CAPTURE_WARNING, HURRIED_WARNING, REVIEW_LIMITS, ReviewError, assertImageSize, element, hash, imageTooLarge, same } from './data.mjs';
 import { verifyComposite } from './png.mjs';
 
 const STATIC_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../ui/review');
@@ -138,7 +138,11 @@ export async function launchBrowser(signal, deviceScale = 1) {
   child.stdio[4].on('error', () => fail(captureError('pipe_read')));
   child.stdio[4].on('data', chunk => {
     buffer = Buffer.concat([buffer, chunk]);
-    if (buffer.length > WIRE_BYTES) { fail(captureError('protocol')); return; }
+    if (buffer.length > WIRE_BYTES) {
+      // A screenshot this long holds an image far over its own limit.
+      fail([...pending.values()].some(p => p.method === 'Page.captureScreenshot') ? imageTooLarge() : captureError('protocol'));
+      return;
+    }
     let split;
     while ((split = buffer.indexOf(0)) !== -1) {
       const bytes = buffer.subarray(0, split); buffer = buffer.subarray(split + 1);
@@ -165,11 +169,12 @@ export async function launchBrowser(signal, deviceScale = 1) {
       // Only the initial Browser.getVersion includes process startup and CDP
       // readiness (measured valid replies at 4.9–7.6s on a loaded host).
       // Later commands, including Browser.close, retain the responsiveness
-      // bound; the provider still bounds the whole open/seal operation at 30s.
+      // bound. Each capture also has its own 30s, and the provider still bounds
+      // a whole open at 30s and a whole seal at 270s.
       const timer = setTimeout(() => {
         pending.delete(id); reject(new ReviewError('review_capture_timeout', 503, { stage: 'command_timeout' }));
       }, id === 1 ? STARTUP_MS : COMMAND_MS);
-      pending.set(id, { resolve, reject, timer });
+      pending.set(id, { resolve, reject, timer, method });
       try { child.stdio[3].write(`${bytes}\0`, error => { if (error) fail(captureError('pipe_write')); }); }
       catch { fail(captureError('pipe_write')); }
     });
@@ -275,7 +280,7 @@ export async function launchBrowser(signal, deviceScale = 1) {
   } catch (error) {
     let primary = error instanceof ReviewError ? error : captureError();
     try { await close(); }
-    catch { primary = new ReviewError(primary.code, primary.status, { ...primary.detail, cleanupUncertain: true }); }
+    catch { primary = primary.uncertain(); }
     throw withExit(primary);
   }
 }
@@ -286,19 +291,175 @@ export async function preflightCapture(signal) {
   finally { await browser.close(); }
 }
 
-async function until(probe, signal, milliseconds = 8000) {
-  const deadline = Date.now() + milliseconds;
+/**
+ * Ask again while the page is unsettled, or refuses for one of the `retry`
+ * reasons that its own delayed work can still resolve. A page that never
+ * settles is reported by its last refusal, not by a generic wait.
+ */
+async function until(probe, signal, retry = [], pause = 100) {
+  const deadline = Date.now() + 8000;
+  let refusal = null;
   while (Date.now() < deadline) {
     signal.throwIfAborted();
-    const result = await probe();
-    if (result) return result;
-    await new Promise(resolve => setTimeout(resolve, 100));
+    try {
+      const result = await probe();
+      if (result) return result;
+    } catch (error) {
+      if (error.code !== 'review_not_ready' && !retry.includes(error.code)) throw error;
+      refusal = error;
+    }
+    await new Promise(resolve => setTimeout(resolve, pause));
   }
-  throw new ReviewError('review_not_ready', 503);
+  throw refusal ?? new ReviewError('review_not_ready', 503);
 }
 
-/** No renderer-supplied PNG, SVG, path, MIME, or executable enters this seam. */
-export async function capturePage({ resources, framePath, origin, state, signal }) {
+/**
+ * Runs beside the inspector in the capture's isolated world, so it is
+ * self-contained too. It finds, focuses, and checks controls; only Node sends
+ * input, and every recorded value arrives here as data.
+ */
+function createReplay(doc, win, inspector) {
+  const TYPED = new Set(['text', 'search', 'url', 'tel', 'email', 'number', 'textarea']);
+  let control = null;
+  const refuse = () => { throw new Error('review_capture_mismatch'); };
+  const typed = () => ['input', 'textarea'].includes(control.localName) && TYPED.has(control.type);
+  function focus(node) {
+    // With nothing focused, keys belong to the body, which cannot take focus.
+    if (node === doc.body) doc.activeElement?.blur();
+    else if (doc.activeElement !== node) node.focus({ preventScroll: true });
+    if (!doc.hasFocus() || doc.activeElement !== node) refuse();
+  }
+  return {
+    /** The recorded point on the exact target, in view and not covered. */
+    aim({ target, x, y }) {
+      inspector.assertReady();
+      control = inspector.resolveTarget(target);
+      const root = doc.scrollingElement ?? doc.documentElement;
+      const point = () => { const r = control.getBoundingClientRect(); return { x: r.left + r.width * x, y: r.top + r.height * y }; };
+      const open = () => { const at = point(); return control.contains(doc.elementFromPoint(at.x, at.y)); };
+      // Scrolling is not an action, so center the point itself; a target can be
+      // taller than its port. The recorded offsets are restored afterward.
+      if (!open()) for (let port = control.parentElement ?? root; port; port = port.parentElement) {
+        const at = point(), r = port === root ? { left: 0, top: 0, width: win.innerWidth, height: win.innerHeight } : port.getBoundingClientRect();
+        port.scrollBy({ left: at.x - r.left - r.width / 2, top: at.y - r.top - r.height / 2, behavior: 'instant' });
+      }
+      if (!open()) refuse();
+      return point();
+    },
+    over() { if (!control.matches(':hover')) refuse(); return true; },
+    away: () => !doc.querySelector(':hover'),
+    keys(target) { inspector.assertReady(); focus(inspector.resolveTarget(target)); return true; },
+    /** The next input that brings a control to its recorded value, or `done`. */
+    edit({ kind, target, value }) {
+      inspector.assertReady();
+      control = inspector.resolveTarget(target);
+      if (control.localName === 'select' && !control.multiple) {
+        if (control.value === value) return { done: true };
+        // A closed list cycles through the options that share a first letter.
+        const char = [...([...control.options].find(o => o.value === value)?.label.trim() ?? '')][0];
+        if (!char) refuse();
+        // Leaving the list first closes its popup and ends its type-ahead, so an
+        // earlier press or letter cannot take part in this one.
+        if (doc.activeElement === control) control.blur();
+        focus(control);
+        return { char, limit: control.length };
+      }
+      if (!typed()) refuse();
+      if (kind === 'change' && control.value === value) return { done: true };
+      focus(control); control.select();
+      return value === '' && control.value ? { key: 'Backspace' } : { text: value };
+    },
+    // Asked of the same element, which the mock may since have replaced.
+    holds: value => control.value === value,
+    commit() { if (typed()) control.blur(); },
+  };
+}
+
+const KEY_CODES = Object.freeze({ Backspace: 8, Tab: 9, Enter: 13, Escape: 27, Space: 32, PageUp: 33, PageDown: 34,
+  End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 });
+
+/**
+ * Repeat the reviewer's actions as trusted browser input, then leave the page
+ * as Pause does: pointer outside it and its frame unfocused. Returns whether
+ * any of it had to run with faster transitions.
+ */
+async function replayTrace(trace, { ask, parent, send, sendFrame, signal, deadline }) {
+  let ahead = trace.length, fast = false;
+  const settled = probe => until(async () => {
+    // Each step waits for the last one's transitions, at the speed the reviewer saw. Only when
+    // the time left is what the rest may need, 0.2 s a step and 5 s to settle and be checked,
+    // do transitions run 20 times faster, so that a long trace can finish. A script that
+    // measures the page during one of those can leave an unmarked element in a place or size
+    // that the reviewer never saw. Nothing refuses it, so the report says it can happen.
+    if (!fast && performance.now() > deadline - 5000 - 200 * ahead) {
+      fast = true;
+      await sendFrame('Animation.enable');
+      await sendFrame('Animation.setPlaybackRate', { playbackRate: 20 });
+    }
+    return probe();
+  }, signal, ['review_anchor_invalid', 'review_capture_mismatch'], 20);
+  const mouse = (type, point, buttons = 0) => send('Input.dispatchMouseEvent', { type, ...point, buttons,
+    ...(type === 'mouseMoved' ? {} : { button: 'left', clickCount: 1 }) });
+  const press = async (name, shift = false) => {
+    const text = { Enter: '\r', Space: ' ' }[name];
+    const key = { key: name === 'Space' ? ' ' : name, code: name, windowsVirtualKeyCode: KEY_CODES[name], modifiers: shift ? 8 : 0 };
+    await send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...key, ...(text ? { text } : {}) });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+  };
+  await parent("(() => { const frame = document.querySelector('iframe'); frame.style.pointerEvents = 'auto'; frame.focus(); })()");
+  for (const step of trace) {
+    ahead -= 1;
+    if (step.kind === 'click') {
+      // Input routing trails layout, so press only once the pointer has arrived.
+      const point = await settled(async () => {
+        const at = await ask('aim', step);
+        await mouse('mouseMoved', at);
+        return await ask('over') && at;
+      });
+      await mouse('mousePressed', point, 1);
+      await mouse('mouseReleased', point);
+      continue;
+    }
+    if (step.kind === 'key') {
+      await settled(() => ask('keys', step.target));
+      await press(step.key, step.shift);
+      continue;
+    }
+    for (let inputs = 1; ; inputs++) {
+      const next = await settled(() => ask('edit', step));
+      if (next.done) break;
+      if (next.key) await press(next.key);
+      else if (next.char) await send('Input.dispatchKeyEvent', { type: 'char', text: next.char });
+      else await send('Input.insertText', { text: next.text });
+      if (await ask('holds', step.value)) break;
+      if (inputs >= (next.limit ?? 1)) throw new ReviewError('review_capture_mismatch', 503);
+    }
+    if (step.kind === 'change') await ask('commit');
+  }
+  await parent("(() => { const frame = document.querySelector('iframe'); frame.style.pointerEvents = 'none'; frame.blur(); })()");
+  // Leaving through the parent never reaches an out-of-process frame, which
+  // would keep its last :hover. Tell the frame itself that the pointer is gone.
+  await settled(async () => {
+    await sendFrame('Input.dispatchMouseEvent', { type: 'mouseMoved', x: -1, y: -1 });
+    return ask('away');
+  });
+  // The screen itself is always checked and captured at normal speed.
+  if (fast) {
+    await sendFrame('Animation.setPlaybackRate', { playbackRate: 1 });
+    await sendFrame('Animation.disable');
+  }
+  return fast;
+}
+
+/**
+ * Reach, verify, and capture one reviewed screen in its own fresh browser.
+ * `state` is one snapshot plus the shared palette. No renderer-supplied PNG,
+ * SVG, path, MIME, or executable enters this seam.
+ */
+export async function capturePage({ resources, framePath, origin, state, signal: parentSignal }) {
+  // Each screen has its own allowance; the caller's signal still ends them all.
+  const signal = AbortSignal.any([parentSignal, AbortSignal.timeout(REVIEW_LIMITS.captureMs)]);
+  const deadline = performance.now() + REVIEW_LIMITS.captureMs;
   const browser = await launchBrowser(signal, state.view.viewport.deviceScale);
   let resourceFailure = false, primaryFailure = null;
   try {
@@ -307,12 +468,15 @@ export async function capturePage({ resources, framePath, origin, state, signal 
     const send = (method, params = {}) => browser.send(method, params, sessionId);
     const pageSessions = new Set([sessionId]);
     const v = state.view.viewport;
-    const capturePath = '/__dude_review_capture__';
+    const capturePath = '/__dude_review_capture__', emptyPath = '/__dude_review_empty__';
     const frameUrl = `${origin}${framePath}`;
     const files = new Map(resources);
-    const wrapper = `<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;color-scheme:${v.theme}}iframe{border:0;width:100%;height:100%;display:block;pointer-events:none;color-scheme:${v.theme}}</style><iframe sandbox="allow-scripts" src="${frameUrl.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"></iframe>`;
+    // A frame can run its page before it has its size, and a mock may choose its layout only once.
+    // So the frame first holds an empty page, and gets the mock when that has the reviewed size.
+    const wrapper = `<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;color-scheme:${v.theme}}iframe{border:0;width:100%;height:100%;display:block;pointer-events:none;color-scheme:${v.theme}}</style><iframe sandbox="allow-scripts" src="${origin}${emptyPath}"></iframe>`;
     files.set(capturePath, { bytes: Buffer.from(wrapper), mime: 'text/html; charset=utf-8' });
-    for (const name of ['capture.mjs', 'shapes.mjs', 'geometry.mjs']) {
+    files.set(emptyPath, { bytes: Buffer.from('<!doctype html><link rel="icon" href="data:,">'), mime: 'text/html; charset=utf-8' });
+    for (const name of ['capture.mjs', 'shapes.mjs', 'geometry.mjs', 'inspector.mjs']) {
       files.set(`/review/${name}`, { bytes: fs.readFileSync(path.join(STATIC_ROOT, name)), mime: 'text/javascript; charset=utf-8' });
     }
     browser.on('Fetch.requestPaused', async (event, eventSession) => {
@@ -360,19 +524,26 @@ export async function capturePage({ resources, framePath, origin, state, signal 
       deviceScaleFactor: v.deviceScale, mobile: false });
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: v.theme }] });
     await send('Page.navigate', { url: `${origin}${capturePath}` });
-    const viewed = await until(async () => {
+    /** The frame at this address and an isolated world in it. Not every browser gives a sandboxed frame a process, and so a session, of its own. */
+    const frameAt = async address => {
       for (const pageSession of pageSessions) {
-        const result = await browser.send('Page.getFrameTree', {}, pageSession);
-        const tree = result.frameTree;
-        const frame = tree.frame.url === frameUrl ? tree.frame
-          : tree.childFrames?.find(f => f.frame.url === frameUrl)?.frame;
-        if (frame) return { frame, pageSession };
+        const { frameTree: tree } = await browser.send('Page.getFrameTree', {}, pageSession);
+        // The mock may change its own query while it loads. Another address would be another document, and none is served.
+        const ours = frame => frame.url.split(/[?#]/, 1)[0] === address;
+        const frame = ours(tree.frame) ? tree.frame : tree.childFrames?.find(f => ours(f.frame))?.frame;
+        if (frame) return { pageSession, ...await browser.send('Page.createIsolatedWorld', {
+          frameId: frame.id, worldName: 'dude-review-evidence', grantUniveralAccess: false,
+        }, pageSession) };
       }
       return null;
-    }, signal);
-    const { executionContextId } = await browser.send('Page.createIsolatedWorld', {
-      frameId: viewed.frame.id, worldName: 'dude-review-evidence', grantUniveralAccess: false,
-    }, viewed.pageSession);
+    };
+    await until(async () => {
+      const empty = await frameAt(`${origin}${emptyPath}`);
+      return empty && (await browser.send('Runtime.evaluate', { expression: `innerWidth === ${v.width} && innerHeight === ${v.height}`,
+        contextId: empty.executionContextId, returnByValue: true }, empty.pageSession)).result?.value;
+    }, signal, [], 5);
+    await send('Runtime.evaluate', { expression: `document.querySelector('iframe').src = ${JSON.stringify(frameUrl)}` });
+    const viewed = await until(() => frameAt(frameUrl), signal), { executionContextId } = viewed;
     async function evaluate(expression, contextId) {
       const result = await browser.send('Runtime.evaluate', {
         expression, ...(contextId ? { contextId } : {}), awaitPromise: true, returnByValue: true,
@@ -381,35 +552,44 @@ export async function capturePage({ resources, framePath, origin, state, signal 
         const description = result.exceptionDetails.exception?.description ?? '';
         const code = ['review_not_ready', 'review_anchor_invalid', 'review_transient_unsupported',
           'review_capture_mismatch', 'review_document_too_large', 'review_invalid_input'].find(c => description.includes(c));
-        throw new ReviewError(code ?? 'review_capture_failed', 503);
+        throw new ReviewError(code ?? 'review_capture_failed', 503,
+          { reason: Object.keys(UNSUPPORTED_REASONS).find(r => description.includes(`review_transient_unsupported ${r}`)) });
       }
       return result.result?.value;
     }
-    await evaluate(`globalThis.__dudeReviewInspector = (${createInspector.toString()})(document, window, (${imageIsStatic.toString()}), (${validScrolls.toString()})); true`, executionContextId);
-    await until(async () => {
-      try { return await evaluate('globalThis.__dudeReviewInspector.readView()', executionContextId); }
-      catch (error) { if (error.code === 'review_not_ready') return null; throw error; }
-    }, signal);
-    await evaluate(`globalThis.__dudeReviewInspector.restoreView(${JSON.stringify(state.view)})`, executionContextId);
+    await evaluate(`globalThis.__dudeReview = (${createInspector.toString()})(document, window, (${imageIsStatic.toString()}), (${validScrolls.toString()}), (${joinDates.toString()}));
+      Object.assign(globalThis.__dudeReview, (${createReplay.toString()})(document, window, globalThis.__dudeReview)); true`, executionContextId);
+    /** Arguments cross into the isolated world as JSON data, never as code. Only an error's text crosses back, so its fixed reason joins it. */
+    const ask = (method, ...args) => evaluate(`Promise.resolve().then(() => globalThis.__dudeReview.${method}(${args.map(a => JSON.stringify(a)).join(', ')}))
+      .catch(error => { throw new Error([error.message, error.reason].filter(Boolean).join(' ')); })`, executionContextId);
+    await until(() => ask('readView'), signal);
+    const hurried = state.trace.length > 0 && await replayTrace(state.trace, { ask, parent: evaluate, send, signal, deadline,
+      sendFrame: (method, params) => browser.send(method, params, viewed.pageSession) });
+    // The mock may still be finishing what the last action started. Keep asking
+    // for the whole recorded screen; never accept the part that is there. Two
+    // reads in a row must agree, so a refused read leaves nothing to agree with.
     let prior = null;
     const before = await until(async () => {
+      const last = prior;
+      prior = null;
       if (resourceFailure) throw new ReviewError('review_capture_failed', 503);
-      let current;
-      try { current = await evaluate('globalThis.__dudeReviewInspector.readView()', executionContextId); }
-      catch (error) { if (error.code === 'review_not_ready') return null; throw error; }
-      const stable = prior?.signature === current.signature;
-      prior = current;
-      return stable ? current : null;
-    }, signal);
-    if (!same(before.viewport, v) || !same(before.scrolls, state.view.scrolls ?? [])) throw new ReviewError('review_capture_mismatch');
+      const current = await ask('restoreView', state.view, true);
+      if (await ask('stateRevision') !== state.stateRevision) throw new ReviewError('review_capture_mismatch', 503);
+      prior = current.signature;
+      return prior === last ? current : null;
+    }, signal, ['review_capture_mismatch', 'review_anchor_invalid']);
     const readAnchors = async () => {
-      const anchors = await evaluate(`(${JSON.stringify(state.annotations.map(a => a.element?.selector ?? null))}).map(s => s ? globalThis.__dudeReviewInspector.describeSelector(s) : null)`, executionContextId);
-      for (let i = 0; i < anchors.length; i++) if (state.annotations[i].element) {
-        const a = state.annotations[i], current = anchors[i];
-        if (!captureAnchorMatches(a.element, a.scrollBasis, current, before.scrolls)) throw new ReviewError('review_anchor_invalid');
-        if (!current.visible) throw new ReviewError('review_outside_viewport');
+      // A target that cannot be described at all is null here, and refused below as the mark it belongs to.
+      const anchors = await evaluate(`(${JSON.stringify(state.annotations.map(a => a.element ? [a.element.selector, probePoint(projectAnnotation(a, before.scrolls))] : null))})
+        .map(a => { try { return a && globalThis.__dudeReview.describeSelector(...a); } catch { return null; } })`, executionContextId);
+      for (const [i, a] of state.annotations.entries()) if (a.element) {
+        const current = anchors[i], refuse = code => { throw new ReviewError(code, 409, { annotationId: a.id }); };
+        if (!captureAnchorMatches(a.element, a.scrollBasis, current, before.scrolls)) refuse('review_anchor_invalid');
+        if (!current.visible) refuse('review_outside_viewport');
         if (clipHidesAnchor(current.element.rect, current.clip)
-          && !insideClip(projectAnnotation(a, before.scrolls), current.clip)) throw new ReviewError('review_outside_viewport');
+          && !insideClip(projectAnnotation(a, before.scrolls), current.clip)) refuse('review_outside_viewport');
+        // Last, so a hidden or clipped mark keeps its own explanation.
+        if (!current.hit) refuse('review_anchor_invalid');
       }
       return anchors;
     };
@@ -421,24 +601,31 @@ export async function capturePage({ resources, framePath, origin, state, signal 
       ...(anchors[i]?.clip && clipHidesAnchor(anchors[i].element.rect, anchors[i].clip)
         ? { clip: anchors[i].clip } : {}) }));
     const source = await send('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false });
+    const sourceBytes = Buffer.from(source.data, 'base64');
+    assertImageSize(sourceBytes);
     const composite = await evaluate(`import(${JSON.stringify(`${origin}/review/capture.mjs`)}).then(m => m.compositePage(${JSON.stringify({
       png: source.data, annotations, viewport: v, palette: state.palette,
     })}))`);
-    const after = await evaluate('globalThis.__dudeReviewInspector.readView()', executionContextId);
+    const after = await ask('readView');
     if (resourceFailure || before.signature !== after.signature || !same(before.viewport, after.viewport)
-      || !same(before.scrolls, after.scrolls)) throw new ReviewError('review_capture_mismatch');
-    if (!same(anchors, await readAnchors())) throw new ReviewError('review_anchor_invalid');
-    const image = Buffer.from(composite.image, 'base64'), sourceBytes = Buffer.from(source.data, 'base64');
-    const overlay = Buffer.from(composite.overlay, 'base64');
+      || !same(before.scrolls, after.scrolls) || await ask('stateRevision') !== state.stateRevision) throw new ReviewError('review_capture_mismatch');
+    const again = await readAnchors(), changed = state.annotations.find((_, i) => !same(anchors[i], again[i]));
+    if (changed) throw new ReviewError('review_anchor_invalid', 409, { annotationId: changed.id });
+    const image = Buffer.from(composite.image, 'base64'), overlay = Buffer.from(composite.overlay, 'base64');
+    assertImageSize(image);
     const { width, height } = verifyComposite(sourceBytes, overlay, image, { ...state, annotations });
     return { image, capture: {
       mode: 'fresh-viewport', browser: browser.version, colorSpace: 'srgb',
-      warnings: ['This is a fresh source rendering, not a recording of native host pixels. For anchored marks, target identity, geometry, visibility, and clipping were checked against the reviewed viewport; computed styles are host observations, not cross-renderer proof.'],
-      width, height, viewport: v, beforeSignature: before.signature, afterSignature: after.signature,
-      ...(state.view.scrolls === undefined ? {} : { scrolls: before.scrolls }),
+      warnings: [CAPTURE_WARNING, ...(hurried ? [HURRIED_WARNING] : [])],
+      width, height, viewport: before.viewport, beforeSignature: before.signature, afterSignature: after.signature,
+      stateRevision: state.stateRevision,
       sourceImageRevision: hash(sourceBytes), overlayRevision: hash(overlay),
-      selectors: anchors.flatMap((a, i) => a ? [{ annotationId: state.annotations[i].id,
-        selector: a.element.selector, matches: a.element.selectorMatches, elementRevision: hash(JSON.stringify(portableElement(element(a.element)))) }] : []),
+      selectors: anchors.flatMap((a, i) => {
+        if (!a) return [];
+        const target = element(a.element);
+        return [{ annotationId: state.annotations[i].id, selector: target.selector, matches: target.selectorMatches,
+          rect: target.rect, elementRevision: hash(JSON.stringify(capturedElement(target))) }];
+      }),
     } };
   } catch (error) {
     primaryFailure = error instanceof ReviewError ? error
@@ -448,7 +635,7 @@ export async function capturePage({ resources, framePath, origin, state, signal 
     try { await browser.close(); }
     catch (error) {
       if (!primaryFailure) throw error;
-      throw new ReviewError(primaryFailure.code, primaryFailure.status, { ...primaryFailure.detail, cleanupUncertain: true });
+      throw primaryFailure.uncertain();
     }
   }
 }

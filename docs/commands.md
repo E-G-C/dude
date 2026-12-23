@@ -1419,38 +1419,62 @@ updatable memory files through the direct lifecycle route.
 
 Enter `Review` from a current preview request or from `Open in Review` on an
 eligible work item. While `Review` is active, Canvas hides the top bar and left
-rail so the reviewed mock, floating seven-tool annotation palette (`Select`,
-`Comment`, `Box`, `Circle`, `Arrow`, `Line`, `Highlight`), and overlay
-`Comments` drawer get the full viewport. `Back` restores the shell without
-dropping working markup.
+rail so the reviewed mock, the movable tool palette, and the `Comments` drawer
+get the full viewport. `Back` restores the shell without dropping working
+markup.
+
+Review opens in Play: clicks, typing, and scrolling go to the mock. To mark what
+you see, lock it with `Pause & capture this screen`, with the Pause button in
+the palette, or with P. You can also choose one of the seven tools (`Select`,
+`Comment`, `Box`, `Circle`, `Arrow`, `Line`, `Highlight`) right away; Review
+pauses first and then selects that tool. `Play the mockup` goes on from the
+locked screen, so you can reach the next one and lock it too. If you pause again
+without having changed anything, Review returns to the screen you left.
+
+Pause does not photograph the panel. Review repeats your clicks, typing, and
+scrolling on a fresh copy of the exact mock and locks the screen only when the
+result matches. A screen that shows something new each time, such as a random
+number, cannot be locked. Neither can one that comes after a submitted form or
+after more than 100 steps. The message then offers `Start again`, which restarts
+the mock and keeps your screens, marks, and notes.
+
+One review holds up to eight screens. The strip above the mock lists them in the
+order in which they are sent. Select a screen to recreate it and go on marking.
+Its menu renames it or, in Play, retakes it with the current view, and the
+button beside the menu removes it. Review asks before a screen loses marks. Each
+screen numbers its marks from 1.
 
 The target must be canonical HTML in an exactly owned defined package, with
-declared local assets; a draft shows the Define-first prerequisite. Send
-annotations returns the semantic report and actual annotated PNG to the
-original waiting request. The owner revises the canonical mock, acknowledges
-it, and issues a fresh request. Only separate, explicit approval applies to the
-current revision. The embedded Sharpie code does not call `session.send`
-directly.
+declared local assets; a draft shows the Define-first prerequisite. `Send
+annotations` lists the marked screens and asks once. It returns the semantic
+report and one actual annotated PNG for each of them to the original waiting
+request; screens without marks stay in the draft. The owner revises the
+canonical mock, acknowledges it, and issues a fresh request. Only separate,
+explicit approval applies to the current revision. The embedded Sharpie code
+does not call `session.send` directly.
 
-Start and finish drawings inside the reviewed frame, leaving room for the whole
+Start and finish drawings inside the locked screen, leaving room for the whole
 mark. New marks that do not fit are rejected, not added as hidden annotations.
 A drawing tool stays selected after each mark, so you can place several without
-reselecting it, and Escape returns to Select. Send shows progress or a blocking
-message beside the action. The message names the numbered annotations that
-cannot be captured; use Inspect annotations to edit or delete those entries in
-Comments. Existing markup is never corrected or deleted automatically.
+reselecting it, and Escape returns to Select. While Send works, a line under the
+actions shows its progress. If a screen or a mark cannot be captured, that line
+names it, nothing is sent, and `Show the mark` or `Show the screen` leads there
+so you can change it. Existing markup is never corrected or deleted
+automatically.
 
 Comment text is optional. A numbered pin is complete once its geometry and
 target check out, and Send still delivers the numbered report and the actual
-annotated PNG carrying that number. Comments stay local until you send them:
-the Comments drawer's Done closes the list and keeps each comment on its
-annotation, Save markup is disabled once the current markup is already saved,
-and neither one submits anything.
+annotated PNG carrying that number. Placing a pin opens its comment in the
+Comments drawer, which lists every screen with its marks. Comments stay local
+until you send them: closing the drawer keeps each comment on its annotation,
+Save markup is disabled once the current markup is already saved, and neither
+one submits anything.
 
 Choose Select (V) to work with marks you already made. Pick one by its number
 badge, or anywhere inside a box or highlight, then double-click it to write its
 comment; Enter does the same for the selected annotation, and the Comments
-action opens the same list.
+action opens the same list. Arrow keys move the selected mark, and with Shift
+they resize a box, circle, or highlight.
 
 While a drawing tool stays armed, the mark that already shows handles keeps
 them for resizing, and its border or stroke moves it, so you can adjust that
@@ -1465,37 +1489,37 @@ moving it between the presses, to write its comment. A pin has no resize
 handles. Every other press still places a new pin on the element under it,
 including inside a drawing you already made.
 
-The first annotation pins the reviewed viewport. After that, shrinking the host
-panel pans the pinned frame rather than reflowing the mock or rebasing existing
-marks, and arrow keys pan it as well. A genuine change of source, theme,
-display scale, or pinned frame size still refuses the submission and retains
-your markup. Nothing is remapped automatically; correct retained invalid
-annotations yourself through Inspect annotations.
+A locked screen keeps its size and does not scroll. Shrinking the host panel
+pans it rather than reflowing the mock or rebasing existing marks, and arrow
+keys pan it as well. To mark something further down, play, scroll there, and
+pause again. A screen also belongs to the theme, palette, and display scale in
+which it was locked: after a change, its marks can be read but not shown or sent
+until you change back or remove the screen. If the source changes, the review
+can no longer be edited or sent, but your markup stays readable. Nothing is
+remapped automatically.
 
 Working markup and sealed submissions stay under that owner's
 `reviews/<submission-id>/`. Saved files restore work and evidence, not live
-request authority or permission to resend.
+request authority or permission to resend. `Open sealed feedback` in the work
+item's Design view shows a sealed review with each screen's own image and the
+report.
 
 Capture preflights an available Edge, Chrome, or Chromium executable rather
-than downloading one. Its image is a fresh Chromium rendering of the exact
+than downloading one. Each image is a fresh Chromium rendering of the exact
 source and assets, not a recording of native host pixels. Capture verifies
 portable evidence: selector, tag, and text identity, projected target geometry,
 viewport and scroll position, target visibility, and marker containment.
 Computed-CSS equality, glyph equivalence, and whole-page paint equality are not
 claimed; each renderer is still required to hold still on its own side while
-its view is read. The report always travels with its image, so there is no
+its view is read. The report always travels with its images, so there is no
 marker-only or report-only send.
 
 Source, asset, geometry, or selector mismatches refuse submission and retain
-markup. Annotations follow their target through recorded nested scrolling. A
-marker outside its target's visible scroll area stays retained but hidden;
-scroll it back into view before sending. Older markup without the required
-scroll context is retained rather than assigned a guessed anchor.
-Capture checks reproducible basic SVG shapes and explicitly refuses unsupported
-SVG reference/effect modes or transient state it cannot reproduce.
+markup. Capture checks reproducible basic SVG shapes and explicitly refuses
+unsupported SVG reference/effect modes or transient state it cannot reproduce.
 
-Three separate conditions refuse annotating, scrolling, or sending while the
-mock cannot be read reliably, and each names its own cause. "The mock has not
+Three separate conditions refuse pausing, annotating, or sending while the mock
+cannot be read reliably, and each names its own cause. "The mock has not
 settled" means its fonts, images, animations, or layout are still changing, so
 wait for them. "The mock did not answer in time" means the frame missed a
 bounded query; keep it visible on screen, then try again. "The mock kept
@@ -1503,10 +1527,9 @@ changing while its view was read" means the view moved mid-read, so try again.
 When an offline mock carries its own meta Content-Security-Policy, Review
 amends only the served policy to allow its exact local bridge scripts while
 leaving the mock source and other restrictions intact. A genuine readiness
-error on opening or before a send is shown as a Review-not-ready notice rather
-than a failed annotation send. Your markup is retained in every case, and
-capture reports the same readiness wording when the fresh rendering has not
-settled.
+error outside a send is shown as a Review-not-ready notice rather than a failed
+annotation send. Your markup is retained in every case, and capture reports the
+same readiness wording when the fresh rendering has not settled.
 
 Capture owns the browser it launches and that browser's temporary profile, and
 it attempts to remove both before returning. It inventories helpers before the
@@ -3102,12 +3125,37 @@ Git; on Windows, run them with Git for Windows first on `PATH`, as above. They
 use SDK-session stand-ins, not the installed CLI, so an installed extension
 replacing its own deployed files is left to installed-host acceptance.
 
+The macOS app shows mockups in WebKit, and Send captures them in a Chromium
+browser. The two engines lay out a page slightly differently, so Review can
+refuse a mockup that nobody changed. The browser suites above use a Chromium
+browser on both sides and cannot find these differences. Run this script
+yourself, on a Mac with the Xcode command line tools and Edge, Chrome, or
+Chromium, after a change to Review, and before you show someone a new mockup in
+Canvas Review:
+
+```bash
+node scripts/dude-canvas-ui/send-from-webkit.mjs 1200x800 1440x900 path/to/mockup.html
+```
+
+For each window size and mockup, it opens the first screen in WebKit, marks it
+with one box, and sends it to a waiting request through this repository's Canvas
+server and Review code. It prints `sent` once the requester has the report and
+the image, or else the message that a reviewer would read.
+
+It does not run Review's editor (`engine.mjs` and `bridge.mjs`), only builds the
+record that the editor would save. It leaves out the app's own panels, later
+screens, hover, focus, and the dark theme. It misses files that a script or a
+style sheet loads, so it may refuse a mockup that the app can send.
+
 ##### Installed Copilot host
 
 Invoke `scripts/dude-canvas-ui/t012-installed-host.mjs` explicitly; recursive
 `*.test.mjs` discovery does not run it. Use an existing CLI, runtime, desktop app
 SDK, and browser. The SDK directory must contain `index.js`, `extension.js`, and
 `types.d.ts`, and must supply the real tool-invocation cancellation signal.
+
+CI does not run this script. Run it whenever a change touches Canvas screens or
+their routes, not only after updating its checksums.
 
 On macOS, for example:
 
@@ -3119,6 +3167,11 @@ DUDE_CANVAS_BROWSER="/absolute/path/to/browser-executable" \
 DUDE_CANVAS_ARTIFACTS_DIR="/absolute/path/to/acceptance-artifacts" \
   node scripts/dude-canvas-ui/t012-installed-host.mjs
 ```
+
+If your Mac has no `copilot` command, the runtime package's `index.js`
+(`$HOME/Library/Caches/copilot/pkg/darwin-arm64/<version>/index.js`) works for
+both `DUDE_COPILOT_CLI` and `DUDE_COPILOT_RUNTIME`; the desktop app's own
+`copilot-runtime` does not.
 
 On Windows, from the repository root in PowerShell, with paths for the local
 install:

@@ -42,7 +42,7 @@ import {
 } from './copilot-host-adapter.mjs';
 import { PackAppsRuntimeError, verifyPackAppInvocation } from './pack-apps.mjs';
 import { readNowProjection } from './projection.mjs';
-import { REVIEW_LIMITS } from './review/data.mjs';
+import { REVIEW_LIMITS, ordinalName } from './review/data.mjs';
 import {
   NewWorkIntakeError,
   detectWorkspaceGitHubRepo,
@@ -150,7 +150,8 @@ export const NEEDS_YOU_LIMITS = Object.freeze({
  * readSealedSubmission must reread regular, contained report/image/provenance
  * files under the exact owner's reviews/<submissionId>/, validate the last-written
  * seal, source/assets before and after capture, annotation/report/image hashes,
- * selectors, viewport/scroll, capture mode/warnings, and actual PNG decoding.
+ * selectors, viewport/scroll, capture mode/warnings, and actual PNG decoding for
+ * every submitted screen, in order.
  * It must refuse partial, mismatched, historical or unfaithful evidence, retain
  * working markup, and honor cancellation. It must not send a session message.
  * Live invocation/session/handle identities are validation inputs only, never
@@ -162,6 +163,18 @@ export const NEEDS_YOU_LIMITS = Object.freeze({
  *
  * @typedef {{workspaceId:string,sessionId:string,providerGeneration:string,toolCallId:string,requestHandle:string}} ReviewBinding
  */
+/** @typedef {{steps:number,clicks:number,edits:number,keys:number}} TraceSummary */
+/**
+ * One submitted screen. Its image names no path: that is derived from position.
+ * @typedef {object} SealedSnapshot
+ * @property {string} id `S1` onward, in report order.
+ * @property {string} label
+ * @property {string} filename
+ * @property {number} marks How many numbered marks the image carries.
+ * @property {TraceSummary} traceSummary
+ * @property {string} traceRevision
+ * @property {{bytes:Buffer,revision:string,width:number,height:number}} image
+ */
 /**
  * @typedef {object} SealedReview
  * @property {ReviewBinding} binding The live allocation binding, never reconstructed from saved provenance.
@@ -172,7 +185,7 @@ export const NEEDS_YOU_LIMITS = Object.freeze({
  * @property {Preview} preview
  * @property {string|null} revisionText
  * @property {{text:string,revision:string}} report
- * @property {{bytes:Buffer,revision:string,width:number,height:number}} image
+ * @property {SealedSnapshot[]} snapshots
  * @property {string} provenanceRevision SHA-256 of the validated seal.
  */
 /**
@@ -187,6 +200,7 @@ export const NEEDS_YOU_LIMITS = Object.freeze({
  * @property {ReturnType<import('./review.mjs').createReview>['sealReview']} [sealReview]
  * @property {ReturnType<import('./review.mjs').createReview>['readResource']} [readResource]
  * @property {ReturnType<import('./review.mjs').createReview>['readHistory']} [readHistory]
+ * @property {ReturnType<import('./review.mjs').createReview>['readHistoryImage']} [readHistoryImage]
  * @property {()=>void} [dispose]
  */
 /** @typedef {'accepted'|'applied'|'declined'|'deferred'|'unavailable'} Outcome */
@@ -1523,7 +1537,8 @@ function pngDimensions(png) {
   /** @type {Buffer[]} */
   const data = [];
   while (offset < png.length) {
-    if (++chunks > 1_024 || offset + 12 > png.length || ended) invalid();
+    // The same limit as review/png.mjs, or a review could seal and never be delivered.
+    if (++chunks > 4_096 || offset + 12 > png.length || ended) invalid();
     const length = png.readUInt32BE(offset);
     const end = offset + 12 + length;
     if (end > png.length) invalid();
@@ -2088,47 +2103,71 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     }
   }
 
+  /**
+   * One member of the ordered pair: its text entry and its image, or a refusal.
+   * @param {SealedSnapshot} snapshot @param {number} index @param {string} directory
+   */
+  function snapshotResult(snapshot, index, directory) {
+    object(snapshot, ['id', 'label', 'filename', 'marks', 'traceSummary', 'traceRevision', 'image']);
+    const { label, marks, traceSummary: trace, traceRevision, image } = snapshot;
+    const { id, filename } = ordinalName(index);
+    requireInput(snapshot.id === id && snapshot.filename === filename);
+    requireInput(text(label, REVIEW_LIMITS.labelBytes) === label.trim() && !/[\p{Cc}\u2028\u2029]/u.test(label));
+    requireInput(Number.isSafeInteger(marks) && marks >= 1 && marks <= REVIEW_LIMITS.annotations);
+    object(trace, ['steps', 'clicks', 'edits', 'keys']);
+    requireInput(Object.values(trace).every((count) => Number.isSafeInteger(count) && count >= 0)
+      && trace.steps === trace.clicks + trace.edits + trace.keys && trace.steps <= REVIEW_LIMITS.steps);
+    revision(traceRevision);
+    object(image, ['bytes', 'revision', 'width', 'height']);
+    requireInput(Buffer.isBuffer(image.bytes) && digest(image.bytes) === image.revision);
+    const { width, height } = pngDimensions(image.bytes);
+    requireInput(width === image.width && height === image.height);
+    const first = `${id}-1`, last = `${id}-${marks}`;
+    return {
+      entry: { id, label, filename, imageRevision: image.revision, width, height, traceSummary: trace, traceRevision,
+        markerRange: { first, last },
+        image: { path: `${directory}/${filename}`, revision: image.revision, width, height } },
+      bytes: image.bytes,
+      description: `${id} ${JSON.stringify(label)}: ${filename}, ${image.revision}, marks ${first} through ${last}. Source-bound annotated HTML mock; revision feedback, not approval.`,
+    };
+  }
   /** @param {RequestState} record @param {SealedReview} evidence @param {string} submissionId @param {string|null} revisionText */
   function reviewResult(record, evidence, submissionId, revisionText) {
     const request = record.request;
     try {
       object(evidence, ['binding', 'submissionId', 'requestRef', 'requestRevision', 'scope', 'preview',
-        'revisionText', 'report', 'image', 'provenanceRevision']);
+        'revisionText', 'report', 'snapshots', 'provenanceRevision']);
       object(evidence.binding, ['workspaceId', 'sessionId', 'providerGeneration', 'toolCallId', 'requestHandle']);
       object(evidence.report, ['text', 'revision']);
-      object(evidence.image, ['bytes', 'revision', 'width', 'height']);
       text(evidence.report.text, NEEDS_YOU_LIMITS.reportBytes);
       parseScope(evidence.scope);
       parsePreview(evidence.preview);
+      revision(evidence.provenanceRevision);
+      requireInput(request.class === 'preview' && request.scope.kind === 'feature'
+        && evidence.binding.workspaceId === workspaceId && evidence.binding.sessionId === session?.sessionId
+        && evidence.binding.providerGeneration === providerGeneration
+        && evidence.binding.toolCallId === record.invocation.toolCallId && evidence.binding.requestHandle === record.handle
+        && evidence.submissionId === submissionId && evidence.requestRef === request.requestRef
+        && evidence.requestRevision === request.revision && same(evidence.scope, request.scope)
+        && same(evidence.preview, request.fields) && evidence.revisionText === revisionText
+        && digest(evidence.report.text) === evidence.report.revision);
+      const directory = `${path.posix.dirname(request.scope.specPath)}/reviews/${submissionId}`;
+      const snapshots = list(evidence.snapshots, (entry) => entry, REVIEW_LIMITS.snapshots, 1)
+        .map((entry, index) => snapshotResult(/** @type {SealedSnapshot} */ (entry), index, directory));
+      requireInput(snapshots.reduce((total, { bytes }) => total + bytes.length, 0) <= REVIEW_LIMITS.pngTotalBytes);
+      return {
+        review: {
+          preview: request.fields,
+          report: { path: `${directory}/report.md`, text: evidence.report.text, revision: evidence.report.revision },
+          snapshots: snapshots.map(({ entry }) => entry),
+          // A sole screen keeps the name its readers already know.
+          ...(snapshots.length === 1 ? { image: snapshots[0].entry.image } : {}),
+          provenance: { path: `${directory}/provenance.json`, revision: evidence.provenanceRevision },
+        },
+        binaries: snapshots.map(({ bytes, description }) => ({ type: /** @type {'image'} */ ('image'),
+          mimeType: 'image/png', data: bytes.toString('base64'), description })),
+      };
     } catch { throw new NeedsYouError('review_evidence_invalid', 422); }
-    if (request.class !== 'preview' || request.scope.kind !== 'feature'
-      || evidence.binding.workspaceId !== workspaceId || evidence.binding.sessionId !== session?.sessionId
-      || evidence.binding.providerGeneration !== providerGeneration
-      || evidence.binding.toolCallId !== record.invocation.toolCallId || evidence.binding.requestHandle !== record.handle
-      || evidence.submissionId !== submissionId || evidence.requestRef !== request.requestRef
-      || evidence.requestRevision !== request.revision || !same(evidence.scope, request.scope)
-      || !same(evidence.preview, request.fields) || evidence.revisionText !== revisionText) {
-      throw new NeedsYouError('review_evidence_invalid', 422);
-    }
-    const png = evidence.image?.bytes;
-    const report = evidence.report?.text;
-    if (!Buffer.isBuffer(png)
-      || typeof report !== 'string' || !report.trim() || Buffer.byteLength(report) > NEEDS_YOU_LIMITS.reportBytes
-      || digest(report) !== evidence.report.revision || digest(png) !== evidence.image.revision
-      || !/^sha256:[a-f0-9]{64}$/.test(evidence.provenanceRevision)) {
-      throw new NeedsYouError('review_evidence_invalid', 422);
-    }
-    const { width, height } = pngDimensions(png);
-    if (width !== evidence.image.width || height !== evidence.image.height) throw new NeedsYouError('review_evidence_invalid', 422);
-    const directory = `${path.posix.dirname(request.scope.specPath)}/reviews/${submissionId}`;
-    return {
-      preview: request.fields,
-      report: { path: `${directory}/report.md`, text: report, revision: evidence.report.revision },
-      image: { path: `${directory}/annotated.png`, revision: evidence.image.revision, width, height },
-      provenance: { path: `${directory}/provenance.json`, revision: evidence.provenanceRevision },
-      binary: { type: /** @type {'image'} */ ('image'), mimeType: 'image/png', data: png.toString('base64'),
-        description: 'Source-bound annotated HTML mock; revision feedback, not approval.' },
-    };
   }
   /** @param {unknown} value @param {{signal?:AbortSignal}} [options] */
   async function respond(value, { signal } = {}) {
@@ -2146,7 +2185,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     try {
       let epoch = await replyBoundary(record, signal);
       await currentRequest(record, signal);
-      let review;
+      let sealed;
       if (response.action === 'annotations') {
         if (!reviewAdapter) throw new NeedsYouError('review_unavailable', 503);
         const current = available();
@@ -2158,7 +2197,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
           request: record.request, submissionId: response.submissionId,
           revisionText: response.text ?? null, signal: validationSignal,
         }), validationSignal);
-        review = reviewResult(record, evidence, response.submissionId, response.text ?? null);
+        sealed = reviewResult(record, evidence, response.submissionId, response.text ?? null);
         epoch = await replyBoundary(record, signal);
         await currentRequest(record, signal);
       }
@@ -2178,8 +2217,8 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
         status: 'awaiting_acknowledgment', acceptedAnswer: false, response: responsePayload,
         receipt: receiptView(record.receipt),
         ...(summary ? { summary } : {}),
-        ...(review ? { review: { preview: review.preview, report: review.report, image: review.image, provenance: review.provenance } } : {}),
-      }, 'success', review ? [review.binary] : undefined);
+        ...(sealed ? { review: sealed.review } : {}),
+      }, 'success', sealed?.binaries);
       finish(record, 'awaiting_acknowledgment', result);
       return { status: 'delivered', receipt: receiptView(record.receipt), saved: false, applied: false };
     } finally {
@@ -2214,9 +2253,11 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     if (operation !== 'open' && submissionId !== record.reviewSubmissionId) throw new NeedsYouError('identity_mismatch');
     if (operation !== 'open') revision(body.workingRevision);
     if (body.revisionText !== undefined) text(body.revisionText);
-    const bound = AbortSignal.any([record.controller.signal,
-      AbortSignal.timeout(operation === 'save' ? NEEDS_YOU_LIMITS.operationMs : REVIEW_LIMITS.captureMs),
-      ...(signal ? [signal] : [])]);
+    // Each capture has its own allowance. A seal gets one for every screen it could
+    // hold, plus one for its checks and writes; the client never sets the count.
+    const allowance = operation === 'save' ? NEEDS_YOU_LIMITS.operationMs
+      : operation === 'seal' ? (REVIEW_LIMITS.snapshots + 1) * REVIEW_LIMITS.captureMs : REVIEW_LIMITS.captureMs;
+    const bound = AbortSignal.any([record.controller.signal, AbortSignal.timeout(allowance), ...(signal ? [signal] : [])]);
     const checkCurrent = async () => {
       const epoch = await replyBoundary(record, bound);
       await currentRequest(record, bound);
@@ -3827,14 +3868,20 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     saveReview: (value, options) => reviewOperation('save', value, options),
     sealReview: (value, options) => reviewOperation('seal', value, options),
     readReviewResource,
+    /** The list, one record, or with `snapshotId` that record's one PNG. */
     readReviewHistory(value, { signal } = {}) {
       checkRoot();
-      const body = object(value, ['scope'], ['submissionId']);
+      const image = isObject(value) && Object.hasOwn(value, 'snapshotId');
+      const body = image ? object(value, ['scope', 'submissionId', 'snapshotId', 'provenanceRevision'])
+        : object(value, ['scope'], ['submissionId']);
       const scope = parseScope(body.scope);
       requireInput(scope.kind === 'feature');
-      if (!reviewAdapter?.readHistory) throw new NeedsYouError('review_unavailable', 503);
-      return reviewAdapter.readHistory({ scope,
-        ...(body.submissionId === undefined ? {} : { submissionId: uuid(body.submissionId) }),
+      const read = image ? reviewAdapter?.readHistoryImage : reviewAdapter?.readHistory;
+      if (image) requireInput(typeof body.snapshotId === 'string' && /^S[1-8]$/.test(body.snapshotId));
+      if (!read) throw new NeedsYouError('review_unavailable', 503);
+      return read({ scope,
+        ...(image || body.submissionId !== undefined ? { submissionId: uuid(body.submissionId) } : {}),
+        ...(image ? { snapshotId: body.snapshotId, provenanceRevision: revision(body.provenanceRevision) } : {}),
         signal: AbortSignal.any([AbortSignal.timeout(NEEDS_YOU_LIMITS.operationMs), ...(signal ? [signal] : [])]),
       });
     },

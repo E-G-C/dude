@@ -17,10 +17,11 @@ import { resolveMutationPath } from '../../../skills/dude-engine/lib/workspace-p
 import { capturePage, preflightCapture } from './review/browser.mjs';
 import { decodePng } from './review/png.mjs';
 import { imageIsStatic } from '../ui/review/inspector.mjs';
-import { portableElement, projectElement } from '../ui/review/geometry.mjs';
+import { capturedElement, portableElement, projectElement, withinTolerance } from '../ui/review/geometry.mjs';
 import {
-  REVIEW_LIMITS, ReviewError, requireReview, hash, jsonBytes, same, isHash, isUuid,
-  object, string, workingState, emptyState, assertVisibleAnnotations, buildReport,
+  REVIEW_LIMITS, CAPTURE_WARNING, HURRIED_WARNING, ReviewError, requireReview, tooLarge, hash, jsonBytes, same, isHash, isUuid,
+  object, string, workingState, draftState, emptyDraft, assertMarksStay, submittedSnapshots, ordinalName, sealedSnapshot,
+  pendingSnapshots, assertVisibleAnnotations, buildReport, buildSnapshotReport, assertReportSize,
 } from './review/data.mjs';
 
 export { REVIEW_LIMITS, ReviewError } from './review/data.mjs';
@@ -34,6 +35,9 @@ const MIME = Object.freeze({
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf',
   '.txt': 'text/plain; charset=utf-8', '.json': 'application/json; charset=utf-8',
 });
+/** What a seal writes before its provenance, in this version or an earlier one. */
+const OUTPUTS = Object.freeze(['report.md', 'annotated.png',
+  ...Array.from({ length: REVIEW_LIMITS.snapshots }, (_, index) => ordinalName(index).filename)]);
 const identity = stat => ({ dev: stat.dev, ino: stat.ino });
 const sameFile = (a, b) => a.dev === b.dev && a.ino === b.ino;
 const liveBinding = input => ({
@@ -261,17 +265,20 @@ export function createReview({ root }) {
     try { fs.lstatSync(absolute); return true; }
     catch (error) { if (error.code === 'ENOENT') return false; throw error; }
   }
+  /** A missing file adds nothing here; whoever reads it reports that. */
+  const fileSize = relative => fs.lstatSync(safePath(relative), { throwIfNoEntry: false })?.size ?? 0;
+  const hasOutput = dir => OUTPUTS.some(name => exists(`${dir}/${name}`));
   function onlyWorking(input) {
     const dir = directory(input);
     if (exists(`${dir}/provenance.json`)) throw new ReviewError('review_sealed');
-    if (exists(`${dir}/report.md`) || exists(`${dir}/annotated.png`)) throw new ReviewError('review_incomplete');
+    if (hasOutput(dir)) throw new ReviewError('review_incomplete');
   }
   function storedWorking(scope, submissionId) {
     const dir = `${path.posix.dirname(scope.specPath)}/reviews/${submissionId}`;
     const bytes = readRegular(`${dir}/working.json`, REVIEW_LIMITS.workingBytes);
     const value = parse(bytes);
     object(value, ['version', 'submissionId', 'scope', 'preview', 'requestRef', 'requestRevision', 'state']);
-    requireReview(value.version === 1 && value.submissionId === submissionId
+    requireReview((value.version === 1 || value.version === 2) && value.submissionId === submissionId
       && same(value.scope, scope), 'review_source_changed');
     object(value.preview, ['artifact', 'assets']);
     requireReview(Array.isArray(value.preview.assets) && value.preview.assets.length <= 32);
@@ -285,7 +292,7 @@ export function createReview({ root }) {
     }
     requireReview(/\.html?$/.test(value.preview.artifact.path), 'review_evidence_invalid');
     string(value.requestRef, 160); string(value.requestRevision, 160);
-    const state = workingState(value.state);
+    const state = value.version === 1 ? workingState(value.state) : draftState(value.state);
     requireReview(same(value.state, state), 'review_evidence_invalid');
     return { value, bytes, revision: hash(bytes) };
   }
@@ -295,7 +302,9 @@ export function createReview({ root }) {
     requireReview(same(value.preview, input.request.fields), 'review_source_changed');
     const live = allocations.get(input.submissionId);
     if (live && same(live.binding, liveBinding(input))) {
-      requireReview(value.requestRef === live.requestRef && value.requestRevision === live.requestRevision, 'review_evidence_invalid');
+      // Version 1 files are historical; a live allocation only ever wrote version 2.
+      requireReview(value.version === 2 && value.requestRef === live.requestRef
+        && value.requestRevision === live.requestRevision, 'review_evidence_invalid');
     }
     return working;
   }
@@ -346,7 +355,8 @@ export function createReview({ root }) {
     const servedHtml = allowBridgeInMetaCsp(html, origin);
     frame.bytes = Buffer.from(`${servedHtml}\n<script type="module" data-dude-review-bridge src="${origin}/review/bridge.mjs"></script>\n`);
     frame.csp = csp;
-    for (const [route, file] of routes) if (route !== framePath && file.mime.startsWith('text/html')) file.csp = csp;
+    // The mock can open its other pages and its SVG files in the same frame, and their scripts run there too.
+    for (const [route, file] of routes) if (route !== framePath && [MIME['.html'], MIME['.svg']].includes(file.mime)) file.csp = csp;
     for (const name of ['bridge.mjs', 'inspector.mjs']) {
       routes.set(`/review/${name}`, { bytes: fs.readFileSync(path.join(UI_ROOT, name)), mime: MIME['.mjs'] });
     }
@@ -375,9 +385,9 @@ export function createReview({ root }) {
       try {
         fs.mkdirSync(safePath(dir), { mode: 0o700 });
         directoryIdentity = identity(fs.lstatSync(safePath(dir)));
-        const value = { version: 1, submissionId: input.submissionId,
+        const value = { version: 2, submissionId: input.submissionId,
           scope: input.request.scope, preview: input.request.fields,
-          requestRef: input.request.requestRef, requestRevision: input.request.revision, state: emptyState() };
+          requestRef: input.request.requestRef, requestRevision: input.request.revision, state: emptyDraft() };
         exclusiveWrite(`${dir}/working.json`, jsonBytes(value), created);
         allocations.set(input.submissionId, { binding: liveBinding(input), directoryIdentity,
           requestRef: input.request.requestRef, requestRevision: input.request.revision,
@@ -400,7 +410,7 @@ export function createReview({ root }) {
       && same(allocations.get(input.submissionId).binding, liveBinding(input));
     if (live) allocated(input);
     const sealed = exists(`${dir}/provenance.json`);
-    const incomplete = !sealed && (exists(`${dir}/report.md`) || exists(`${dir}/annotated.png`));
+    const incomplete = !sealed && hasOutput(dir);
     const evidence = sealed ? readEvidence(input, working) : null;
     return { submissionId: input.submissionId, scope: working.value.scope, preview: working.value.preview,
       requestRef: working.value.requestRef, requestRevision: working.value.requestRevision,
@@ -410,7 +420,7 @@ export function createReview({ root }) {
       framePath: resources(input, input.origin).framePath,
       capture: capability ?? { available: false, reason: 'review_unavailable' },
       ...(evidence ? { evidence: { report: evidence.report, provenance: evidence.provenance,
-        image: { base64: evidence.image.toString('base64'), width: evidence.width, height: evidence.height } } } : {}),
+        provenanceRevision: evidence.provenanceRevision, snapshots: evidence.snapshots } } : {}),
     };
   }
 
@@ -419,7 +429,8 @@ export function createReview({ root }) {
     allocated(input); onlyWorking(input);
     const prior = readWorking(input);
     requireReview(input.workingRevision === prior.revision, 'review_conflict');
-    const state = workingState(input.working);
+    const state = draftState(input.working);
+    assertMarksStay(prior.value.state, state);
     const bytes = jsonBytes({ ...prior.value, state });
     requireReview(bytes.length <= REVIEW_LIMITS.workingBytes);
     const temporary = `${directory(input)}/.working-${randomUUID()}.tmp`;
@@ -437,59 +448,123 @@ export function createReview({ root }) {
     } finally { cleanup(created); }
   }
 
+  /** `state` is the one reviewed screen: a whole version 1 state, or one version 2 snapshot. */
   function validateCapture(capture, state, version) {
     object(capture, ['mode', 'browser', 'colorSpace', 'warnings', 'width', 'height', 'viewport', 'beforeSignature',
-      'afterSignature', 'sourceImageRevision', 'overlayRevision', 'selectors'], ['scrolls']);
-    const v = state.view.viewport;
+      'afterSignature', 'sourceImageRevision', 'overlayRevision', 'selectors', ...(version === 3 ? ['stateRevision'] : [])], version === 3 ? [] : ['scrolls'], 'review_evidence_invalid');
+    if (version === 3) requireReview(capture.stateRevision === state.stateRevision, 'review_evidence_invalid');
+    const v = state.view.viewport, { documentWidth, documentHeight } = (version === 3 && capture.viewport) || v;
     requireReview(capture.mode === 'fresh-viewport' && capture.colorSpace === 'srgb' && typeof capture.browser === 'string'
       && /^(?:Chrome|Chromium|Edg)\/[\d.]+$/.test(capture.browser)
-      && Array.isArray(capture.warnings) && capture.warnings.length === 1
+      && Array.isArray(capture.warnings) && (capture.warnings.length === 1
+        || version === 3 && capture.warnings.length === 2 && capture.warnings[1] === HURRIED_WARNING)
       && capture.warnings.every(w => typeof w === 'string' && w.length <= 512)
+      // The version 3 report explains this one once for all screens, so its words are fixed.
+      && (version !== 3 || capture.warnings[0] === CAPTURE_WARNING)
       && capture.width === v.width * v.deviceScale && capture.height === v.height * v.deviceScale
-      && same(capture.viewport, v) && isHash(capture.beforeSignature)
+      // Version 3 records the page size that the capture measured. Nothing else may differ from the reviewed view.
+      && same(capture.viewport, { ...v, documentWidth, documentHeight })
+      && [documentWidth, documentHeight].every(n => Number.isSafeInteger(n) && n >= 1 && n <= 1000000)
+      && isHash(capture.beforeSignature)
       && capture.beforeSignature === capture.afterSignature
-      && Object.hasOwn(capture, 'scrolls') === Object.hasOwn(state.view, 'scrolls')
-      && same(capture.scrolls, state.view.scrolls)
-      && isHash(capture.sourceImageRevision) && isHash(capture.overlayRevision), 'review_evidence_invalid');
+      // Version 3 lists the scroll positions once, with its screen, because the capture refuses to continue at any other.
+      && (version === 3 || Object.hasOwn(capture, 'scrolls') === Object.hasOwn(state.view, 'scrolls') && same(capture.scrolls, state.view.scrolls))
+      && isHash(capture.sourceImageRevision) && isHash(capture.overlayRevision)
+      && Array.isArray(capture.selectors), 'review_evidence_invalid');
     // Only historical version-1 seals claimed equality with the host renderer.
     if (version === 1) requireReview(capture.beforeSignature === state.view.signature, 'review_evidence_invalid');
     const selectors = state.annotations.flatMap(a => {
       if (!a.element) return [];
       const projected = projectElement(a.element, a.scrollBasis, state.view.scrolls);
-      return [{
-        annotationId: a.id, selector: a.element.selector, matches: 1,
-        elementRevision: hash(JSON.stringify(version === 1 ? projected : portableElement(projected))),
-      }];
+      const target = { annotationId: a.id, selector: a.element.selector, matches: 1 };
+      if (version < 3) return [{ ...target, elementRevision: hash(JSON.stringify(version === 1 ? projected : portableElement(projected))) }];
+      // The measured box is evidence of its own, so its distance from the reviewed one is checked again at every read.
+      const { x, y, width, height } = capture.selectors.find(s => s?.annotationId === a.id)?.rect ?? {}, rect = { x, y, width, height };
+      requireReview([x, y, width, height].every(Number.isFinite) && width > 0 && height > 0
+        && withinTolerance(projected.rect, rect), 'review_evidence_invalid');
+      return [{ ...target, rect, elementRevision: hash(JSON.stringify(capturedElement({ ...projected, rect }))) }];
     });
     requireReview(same(capture.selectors, selectors), 'review_evidence_invalid');
   }
+  /** The closed version 3 seal, built one way for writing and for checking. */
+  function sealRecord({ value, revision }, snapshots, revisionText, report) {
+    return { version: 3, submissionId: value.submissionId, scope: value.scope,
+      requestRef: value.requestRef, requestRevision: value.requestRevision, preview: value.preview,
+      workingRevision: revision, reportRevision: hash(report), revisionText, snapshots };
+  }
+  function checkRevisionText(text) {
+    if (text === null) return;
+    string(text, 32768);
+    requireReview(text.trim());
+  }
+  function verifySnapshots(p, working) {
+    const { state } = working.value, submitted = submittedSnapshots(state);
+    requireReview(submitted.length && Array.isArray(p.snapshots) && p.snapshots.length === submitted.length, 'review_evidence_invalid');
+    const sealed = submitted.map((snapshot, index) => {
+      const { imageRevision, capture } = p.snapshots[index] ?? {};
+      assertVisibleAnnotations({ ...snapshot, palette: state.palette });
+      requireReview(isHash(imageRevision), 'review_evidence_invalid');
+      validateCapture(capture, snapshot, 3);
+      return sealedSnapshot(snapshot, index, imageRevision, capture);
+    });
+    const report = buildSnapshotReport(working.value, sealed, p.revisionText);
+    // Everything but the pixels, captures, and requested text is recomputed.
+    requireReview(same(p, sealRecord(working, sealed, p.revisionText, report)), 'review_evidence_invalid');
+    return { report, snapshots: sealed.map(({ id, label, filename, imageRevision, width, height, traceSummary, traceRevision }, index) => ({
+      id, label, filename, marks: submitted[index].annotations.length, imageRevision, width, height, traceSummary, traceRevision })) };
+  }
+  /** Versions 1 and 2 keep their own rules. What they never recorded stays null. */
+  function verifyLegacy(p, working) {
+    object(p, ['version', 'submissionId', 'scope', 'requestRef', 'requestRevision', 'preview',
+      'workingRevision', 'annotationRevision', 'reportRevision', 'imageRevision', 'revisionText', 'capture'], [], 'review_evidence_invalid');
+    const { value } = working;
+    assertVisibleAnnotations(value.state);
+    requireReview(p.submissionId === value.submissionId && same(p.scope, value.scope) && same(p.preview, value.preview)
+      && p.requestRef === value.requestRef && p.requestRevision === value.requestRevision
+      && p.workingRevision === working.revision
+      && p.annotationRevision === hash(JSON.stringify(value.state.annotations))
+      && isHash(p.reportRevision) && isHash(p.imageRevision), 'review_evidence_invalid');
+    validateCapture(p.capture, value.state, p.version);
+    return { report: buildReport(value, p.capture, p.revisionText, p.version),
+      snapshots: [{ id: 'S1', label: null, filename: 'annotated.png', marks: value.state.annotations.length,
+        imageRevision: p.imageRevision, width: p.capture.width, height: p.capture.height, traceSummary: null, traceRevision: null }] };
+  }
+  /** Every claim of one bundle except its pixels, checked against its own working file. */
+  function readSeal(scope, submissionId, working = storedWorking(scope, submissionId)) {
+    const dir = `${path.posix.dirname(scope.specPath)}/reviews/${submissionId}`;
+    const bytes = readRegular(`${dir}/provenance.json`, REVIEW_LIMITS.workingBytes), p = parse(bytes);
+    requireReview([1, 2, 3].includes(p?.version) && working.value.version === (p.version === 3 ? 2 : 1), 'review_evidence_invalid');
+    // Version 3 has one encoding, so an edit that changes no value is still an edit.
+    requireReview(p.version !== 3 || bytes.equals(jsonBytes(p)), 'review_evidence_invalid');
+    checkRevisionText(p.revisionText);
+    const { report, snapshots } = p.version === 3 ? verifySnapshots(p, working) : verifyLegacy(p, working);
+    // The images share one limit, checked before any of them is decoded, as it was when they were written.
+    requireReview(p.version !== 3 || snapshots.reduce((total, { filename }) => total + fileSize(`${dir}/${filename}`), 0)
+      <= REVIEW_LIMITS.pngTotalBytes, 'review_evidence_invalid');
+    const reportBytes = readRegular(`${dir}/report.md`, REVIEW_LIMITS.reportBytes);
+    requireReview(reportBytes.equals(Buffer.from(report)) && hash(reportBytes) === p.reportRevision, 'review_evidence_invalid');
+    return { dir, working, bytes, report, provenance: p, provenanceRevision: hash(bytes), snapshots };
+  }
+  /** Decoding takes about 9 ms per megapixel, so the history list only asks whether a version 3 file is still the sealed one. */
+  function readImage(seal, { filename, imageRevision, width, height }, listed = false) {
+    const image = readRegular(`${seal.dir}/${filename}`, REVIEW_LIMITS.pngBytes);
+    requireReview(hash(image) === imageRevision, 'review_evidence_invalid');
+    const size = listed && seal.provenance.version === 3 ? { width: image.readUInt32BE(16), height: image.readUInt32BE(20) } : decodePng(image);
+    requireReview(size.width === width && size.height === height, 'review_evidence_invalid');
+    return image;
+  }
+  /** The working file and seal are still the ones just verified. */
+  function assertSealed({ dir, working, bytes }) {
+    requireReview(storedWorking(working.value.scope, working.value.submissionId).revision === working.revision
+      && readRegular(`${dir}/provenance.json`, REVIEW_LIMITS.workingBytes).equals(bytes), 'review_evidence_invalid');
+  }
   // File integrity is shared with history. Live callers below ALSO retain
   // current-source, allocation and in-memory capture attestation validation.
-  function readEvidenceFiles(scope, submissionId, working) {
-    const dir = `${path.posix.dirname(scope.specPath)}/reviews/${submissionId}`;
-    const provenanceBytes = readRegular(`${dir}/provenance.json`, REVIEW_LIMITS.workingBytes);
-    const p = parse(provenanceBytes);
-    object(p, ['version', 'submissionId', 'scope', 'requestRef', 'requestRevision', 'preview',
-      'workingRevision', 'annotationRevision', 'reportRevision', 'imageRevision', 'revisionText', 'capture']);
-    assertVisibleAnnotations(working.value.state);
-    requireReview((p.version === 1 || p.version === 2) && p.submissionId === submissionId
-      && same(p.scope, working.value.scope) && same(p.preview, working.value.preview)
-      && p.requestRef === working.value.requestRef && p.requestRevision === working.value.requestRevision
-      && p.workingRevision === working.revision
-      && p.annotationRevision === hash(JSON.stringify(working.value.state.annotations))
-      && isHash(p.reportRevision) && isHash(p.imageRevision), 'review_evidence_invalid');
-    requireReview(p.revisionText === null || (typeof p.revisionText === 'string' && p.revisionText.trim()));
-    if (p.revisionText !== null) string(p.revisionText, 32768);
-    validateCapture(p.capture, working.value.state, p.version);
-    const reportBytes = readRegular(`${dir}/report.md`, REVIEW_LIMITS.reportBytes);
-    const expected = buildReport(working.value, p.capture, p.revisionText, p.version);
-    requireReview(reportBytes.equals(Buffer.from(expected)) && hash(reportBytes) === p.reportRevision, 'review_evidence_invalid');
-    const image = readRegular(`${dir}/annotated.png`, REVIEW_LIMITS.pngBytes);
-    const { width, height } = decodePng(image);
-    requireReview(width === p.capture.width && height === p.capture.height && hash(image) === p.imageRevision, 'review_evidence_invalid');
-    requireReview(storedWorking(scope, submissionId).revision === working.revision
-      && readRegular(`${dir}/provenance.json`, REVIEW_LIMITS.workingBytes).equals(provenanceBytes), 'review_evidence_invalid');
-    return { report: expected, image, width, height, provenance: p, provenanceRevision: hash(provenanceBytes) };
+  function readEvidenceFiles(scope, submissionId, working, listed = false) {
+    const seal = readSeal(scope, submissionId, working);
+    const images = seal.snapshots.map(snapshot => readImage(seal, snapshot, listed));
+    assertSealed(seal);
+    return { ...seal, images };
   }
   function readEvidence(input, working = readWorking(input)) {
     const evidence = readEvidenceFiles(input.request.scope, input.submissionId, working);
@@ -516,15 +591,15 @@ export function createReview({ root }) {
     signal.throwIfAborted();
     historyOwner(scope);
     const parent = `${path.posix.dirname(scope.specPath)}/reviews`;
-    const readOne = id => {
+    const readOne = (id, listed = false) => {
       requireReview(isUuid(id));
       const working = storedWorking(scope, id);
-      const evidence = readEvidenceFiles(scope, id, working);
+      const evidence = readEvidenceFiles(scope, id, working, listed);
       historyOwner(scope);
       signal.throwIfAborted();
       return { submissionId: id, scope, preview: working.value.preview,
         status: 'historical', editable: false, report: evidence.report, provenance: evidence.provenance,
-        image: { base64: evidence.image.toString('base64'), width: evidence.width, height: evidence.height } };
+        provenanceRevision: evidence.provenanceRevision, snapshots: evidence.snapshots };
     };
     if (submissionId !== undefined) return readOne(submissionId);
     if (!exists(parent)) return { scope, items: [], coverage: { state: 'current', reason: null } };
@@ -543,19 +618,18 @@ export function createReview({ root }) {
       try {
         // Working-only reviews are not submissions. A partial seal never
         // supplies a fabricated time, priority, or historical record.
-        if (!exists(`${parent}/${entry.name}/provenance.json`)) {
-          if (exists(`${parent}/${entry.name}/report.md`) || exists(`${parent}/${entry.name}/annotated.png`)) partial = true;
+        const bundle = `${parent}/${entry.name}`;
+        if (!exists(`${bundle}/provenance.json`)) {
+          if (hasOutput(bundle)) partial = true;
           continue;
         }
-        for (const name of ['working.json', 'provenance.json', 'report.md', 'annotated.png']) {
-          bytes += fs.lstatSync(safePath(`${parent}/${entry.name}/${name}`)).size;
-        }
+        // Every image counts against the scan before any of them is read.
+        for (const name of ['working.json', 'provenance.json', ...OUTPUTS]) bytes += fileSize(`${bundle}/${name}`);
         if (bytes > 32 * 1024 * 1024) { partial = true; break; }
-        const record = readOne(entry.name);
+        const record = readOne(entry.name, true);
         items.push({ submissionId: record.submissionId, preview: record.preview,
           requestRef: record.provenance.requestRef, requestRevision: record.provenance.requestRevision,
-          image: { width: record.image.width, height: record.image.height },
-          reportRevision: record.provenance.reportRevision, imageRevision: record.provenance.imageRevision });
+          reportRevision: record.provenance.reportRevision, snapshots: record.snapshots });
       } catch { partial = true; }
     }
     historyOwner(scope);
@@ -563,52 +637,89 @@ export function createReview({ root }) {
       reason: partial ? 'Some review entries were unreadable, incomplete, or outside the bounded history read.' : null } };
   }
 
+  /** One image of one exact seal. Its name comes from verified position, never from the caller. */
+  function readHistoryImage({ scope, submissionId, snapshotId, provenanceRevision, signal }) {
+    signal.throwIfAborted();
+    historyOwner(scope);
+    requireReview(isUuid(submissionId));
+    const seal = readSeal(scope, submissionId);
+    requireReview(seal.provenanceRevision === provenanceRevision, 'review_evidence_invalid');
+    const snapshot = seal.snapshots.find(entry => entry.id === snapshotId);
+    requireReview(snapshot);
+    const image = readImage(seal, snapshot);
+    assertSealed(seal);
+    historyOwner(scope);
+    signal.throwIfAborted();
+    return image;
+  }
+
   async function sealReview(input) {
     await writeBoundary(input);
     const entry = allocated(input);
     onlyWorking(input);
+    // Freeze the actual working bytes, not an HTTP-supplied report or image.
     const working = readWorking(input);
     requireReview(input.workingRevision === working.revision, 'review_conflict');
-    assertVisibleAnnotations(working.value.state);
+    const { state } = working.value, submitted = submittedSnapshots(state);
+    requireReview(submitted.length);
     const revisionText = input.revisionText ?? null;
-    if (revisionText !== null) { string(revisionText, 32768); requireReview(revisionText.trim()); }
-    // Freeze the actual working bytes, not an HTTP-supplied report or image.
-    const { routes, framePath } = resources(input, input.origin);
-    const { image, capture } = await capturePage({
-      resources: routes, framePath, origin: input.origin, state: working.value.state, signal: input.signal,
-    });
-    validateCapture(capture, working.value.state, 2);
-    const report = buildReport(working.value, capture, revisionText, 2);
-    decodePng(image);
-    const provenance = {
-      version: 2, submissionId: input.submissionId, scope: working.value.scope,
-      requestRef: working.value.requestRef, requestRevision: working.value.requestRevision,
-      preview: working.value.preview, workingRevision: working.revision,
-      annotationRevision: hash(JSON.stringify(working.value.state.annotations)),
-      reportRevision: hash(report), imageRevision: hash(image), revisionText, capture,
+    checkRevisionText(revisionText);
+    /** Any of eight screens can refuse, so a refusal says which one it is about, in words and by its draft ID. A missing browser is about none. */
+    const refuse = (error, snapshot) => {
+      if (error instanceof ReviewError && error.code !== 'review_browser_missing') {
+        error.message = `Screen ${state.snapshots.indexOf(snapshot) + 1} (${snapshot.label}): ${error.message}`;
+        error.detail = { ...error.detail, snapshotId: snapshot.id };
+      }
+      return error;
     };
-    const seal = jsonBytes(provenance);
+    for (const snapshot of submitted) {
+      try { assertVisibleAnnotations({ ...snapshot, palette: state.palette }); }
+      catch (error) { throw refuse(error, snapshot); }
+    }
+    // Measured before the first capture. A hurried replay can still add its sentence, so it is measured again below.
+    assertReportSize(buildSnapshotReport(working.value, pendingSnapshots(state, capability?.browser ?? ''), revisionText));
+    const { routes, framePath } = resources(input, input.origin);
+    const images = [], sealed = [];
+    let total = 0;
+    for (const [index, snapshot] of submitted.entries()) {
+      try {
+        const { image, capture } = await capturePage({ resources: routes, framePath, origin: input.origin,
+          state: { ...snapshot, palette: state.palette }, signal: input.signal });
+        validateCapture(capture, snapshot, 3);
+        const { width, height } = decodePng(image);
+        requireReview(width === capture.width && height === capture.height, 'review_evidence_invalid');
+        images.push(image);
+        sealed.push(sealedSnapshot(snapshot, index, hash(image), capture));
+      } catch (error) { throw refuse(error, snapshot); }
+      total += images[index].length;
+      if (total > REVIEW_LIMITS.pngTotalBytes) throw tooLarge('The images together would exceed the limit of 16 MiB. Remove a screen or its marks.');
+      // A changed request, source, or draft ends the sequence between captures;
+      // after the last one, this is also the final check before any output.
+      await writeBoundary(input);
+      allocated(input); onlyWorking(input);
+      requireReview(readWorking(input).bytes.equals(working.bytes), 'review_conflict');
+    }
+    const report = buildSnapshotReport(working.value, sealed, revisionText);
+    assertReportSize(report);
+    const seal = jsonBytes(sealRecord(working, sealed, revisionText, report));
     requireReview(seal.length <= REVIEW_LIMITS.workingBytes);
-    await writeBoundary(input);
-    allocated(input); onlyWorking(input);
-    requireReview(readWorking(input).bytes.equals(working.bytes), 'review_conflict');
     const created = [], dir = directory(input);
-    let sealed = false;
+    let written = false;
     try {
       exclusiveWrite(`${dir}/report.md`, Buffer.from(report), created);
-      exclusiveWrite(`${dir}/annotated.png`, image, created);
+      for (const [index, image] of images.entries()) exclusiveWrite(`${dir}/${sealed[index].filename}`, image, created);
       source(input); allocated(input);
       requireReview(readWorking(input).bytes.equals(working.bytes), 'review_conflict');
       // Last write is the immutable seal. Never overwrite/recover an old seal.
       exclusiveWrite(`${dir}/provenance.json`, seal, created);
-      sealed = true;
-      entry.seal = { provenanceRevision: hash(seal), imageRevision: hash(image), reportRevision: hash(report) };
+      written = true;
+      entry.seal = { provenanceRevision: hash(seal), reportRevision: hash(report), imageRevisions: sealed.map(s => s.imageRevision) };
       readEvidence(input, working);
       return { status: 'sealed', submissionId: input.submissionId, workingRevision: working.revision,
-        reportPath: `${dir}/report.md`, imagePath: `${dir}/annotated.png`, provenancePath: `${dir}/provenance.json`,
-        sent: false, applied: false };
+        reportPath: `${dir}/report.md`, imagePaths: sealed.map(s => `${dir}/${s.filename}`),
+        provenancePath: `${dir}/provenance.json`, sent: false, applied: false };
     } catch (error) {
-      if (!sealed) cleanup(created);
+      if (!written) cleanup(created);
       if (error instanceof ReviewError) throw error;
       throw new ReviewError('review_write_failed', 503);
     }
@@ -622,20 +733,21 @@ export function createReview({ root }) {
     const p = evidence.provenance;
     requireReview(p.requestRef === input.request.requestRef && p.requestRevision === input.request.revision
       && p.revisionText === input.revisionText
-      && evidence.provenanceRevision === entry.seal.provenanceRevision
-      && p.imageRevision === entry.seal.imageRevision && p.reportRevision === entry.seal.reportRevision, 'review_evidence_invalid');
+      && evidence.provenanceRevision === entry.seal.provenanceRevision && p.reportRevision === entry.seal.reportRevision
+      && same(evidence.snapshots.map(s => s.imageRevision), entry.seal.imageRevisions), 'review_evidence_invalid');
     input.signal.throwIfAborted();
     return {
       binding: { ...entry.binding }, submissionId: input.submissionId,
       requestRef: p.requestRef, requestRevision: p.requestRevision, scope: p.scope, preview: p.preview,
       revisionText: p.revisionText, report: { text: evidence.report, revision: p.reportRevision },
-      image: { bytes: evidence.image, revision: p.imageRevision, width: evidence.width, height: evidence.height },
+      snapshots: evidence.snapshots.map(({ imageRevision, width, height, ...snapshot }, index) => ({
+        ...snapshot, image: { bytes: evidence.images[index], revision: imageRevision, width, height } })),
       provenanceRevision: evidence.provenanceRevision,
     };
   }
 
   return {
-    openReview, saveReview, sealReview, readSealedSubmission, readHistory,
+    openReview, saveReview, sealReview, readSealedSubmission, readHistory, readHistoryImage,
     readResource(input) {
       const { routes } = resources(input, input.origin);
       const file = routes.get(input.resourcePath);
