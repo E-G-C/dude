@@ -52,7 +52,7 @@ not render, export, or capture a temporary mock as a shortcut.
 
 ## Mutation Preconditions And Ownership
 
-This workflow mutates idea, spec, or task state during settle, approval, task generation, design close, and refinement. Before any such mutation:
+This workflow mutates idea, spec, or task state before showing a mock and during settle, approval, task generation, design close, and refinement. Before any such mutation:
 
 - Resolve exactly one companion idea from direct numbered `.dude/ideas/<NNN>-<slug>.md` ledgers whose `spec_path` exactly equals the current package's `.dude/specs/<feature>/spec.md`.
 - If zero or multiple ideas claim that exact path, report canonical idea ownership as ambiguous and stop before any idea, spec, log, status, routing, or task mutation. Never infer ownership from a slug, directory name, or alternate path; exact canonical `spec_path` equality is the only owner match.
@@ -66,6 +66,9 @@ Exploration is normally a **live mock loop**, not a writing exercise. During `de
 - The first actual output is the canonical primary mock under `.dude/specs/<feature>/design/`. Select its format for the target and intended output. HTML, PDF, PNG/JPEG, SVG, other images or documents, slides or decks, canvas exports, and MCP or other tool output are illustrative examples, not an allowlist. Keep every required asset, source, export, variant, page, or other supporting file beside it under that `design/` directory.
 - `preview_path` identifies that primary artifact by its exact workspace-relative filename and actual extension through `design_status: exploring`, `proposed`, and `approved`. It is the sole orientation entrypoint and live authority; supporting files do not become a second live authority. Every design-loop response that creates, updates, or resumes the mock reports the exact current `preview_path`.
 - **Edit or compose -> render, export, or capture as appropriate -> inspect -> user corrects -> repeat.** Capture and retain screenshot evidence wherever it applies. Directly inspect an inherently viewable artifact when that establishes its visible output without a separate image screenshot solely duplicating it, but direct inspection never waives otherwise applicable screenshot evidence. Refinements remain ungated; only direction sign-off is gated.
+- **Show it early.** Open the first complete mock where the user will review it and try its main path once. Fix only what stops the user from seeing it or could mislead the decision, including controls that do nothing in an interactive mock. Then show it with its other known problems, during unattended work such as Ship too. Wait for test rounds, independent review, or polish only if an accepted plan already requires it. Full theme, size, and accessibility checks belong to the **Design Close Protocol**.
+- **Before showing it,** outside any Work claim, record the known problems in `spec.md` as build requirements that override the mock and have the coordinator use the active lane to block any existing task that waits for the decision. Later idea or spec edits, even log entries, can invalidate the pending request; then ask again.
+- **Ask for a decision, not a test.** One explicit approval of the exact version shown covers **Settle** and the **Approval Gate**; the coordinator records both. While waiting, continue with ready work that the design cannot change, but edit no source of the designed surface.
 - Export or save MCP and other tool output into `design/` before treating it as the current mock. If accepted current content arrives from an external or scratch location, copy, move, save, or export its primary artifact and every required supporting file into `design/` before continuing. The external or scratch source may remain as inert input after handoff, but the canonical `preview_path` artifact set is the sole live authority and receives all later edits.
 - Record useful external sources, sessions, or tool references under `design/references/` only as context. A reference or external session cannot become `preview_path`, replace the artifact set, or hold live authority.
 - **Mirror:** if the mock already backs real proposal artifacts (a `proposed/` template or style-source tree), mirror each accepted mock change into those artifacts in the same turn. Those artifacts do not become another live authority. If there is no proposal artifact yet, the primary artifact identified by `preview_path` remains the sole live mock.
@@ -230,11 +233,11 @@ On approval:
 5. Say: `This is a normal checkpoint, not an error.`
 6. Then allow implementation through the active execution lane (Lightweight Execution from `tasks.md`, or Beads when tracked execution is active) when the user wants implementation.
 
-If the user asks to implement before approval, stop and ask for approval or revision instead of proceeding.
+If the user asks to implement the designed surface before approval, stop and ask for approval or revision instead of proceeding.
 
 ## Task Generation
 
-After approval, derive `tasks.md` normally. Design tasks should be phrased as applying the approved spec to concrete surfaces, for example:
+Derive the tasks for the designed surface after approval, or block them until then. Tasks that the design cannot change are derived during definition and do not wait. Design tasks should be phrased as applying the approved spec to concrete surfaces, for example:
 
 ```markdown
 - [ ] T001@a1b2c3d4 [P] [US1] Apply approved news-card visual treatment to the news-card surface and its shared style source
@@ -247,7 +250,7 @@ Keep task IDs, glyphs, dependencies, board fences, and coordinator-only mutation
 When an implementation task applies an approved design, close it only after fresh visual evidence:
 
 1. Render or build the relevant surface using the target owner's build or preview mechanism.
-2. Capture or inspect the rendered surface at the relevant breakpoints.
+2. Capture or inspect the rendered surface at the relevant breakpoints and in each supported theme.
 3. Confirm accessibility and contrast on the rendered surface itself: interactive elements are reachable and show a visible focus state, and text and essential UI meet WCAG AA contrast. Judge this against the accessibility constraints in `spec.md`, not against any theme or external validator.
 4. Confirm every displayed field traces to real content, data, or configuration, and every actionable element (link, button, form, share / submit control) resolves to a real destination or local behavior inside the target's declared capability envelope — no invented sample values and no affordances the target cannot deliver. See **Functional Realism**.
 5. Compare the result to the approved primary mock identified by `preview_path` in `spec.md`.

@@ -623,7 +623,7 @@ Existing optional `RunState.evaluationSequences` and `RunState.learningReviewRef
 
 ## Iterate
 
-For Lightweight, use `dude-lightweight-execution` to select, claim, block, close, render, log, and lint each task. For Tracked, use the installed tracked-execution skill to resume or select, claim, block, close, mirror, log, and lint. Route every implementation through `dude-generic-routing`; use `dude-verification-before-completion` and independent review as required by the lane.
+For Lightweight, use `dude-lightweight-execution` to select, claim, block, close, render, log, and lint each task. For Tracked, use the installed tracked-execution skill to resume or select, claim, block, close, mirror, log, and lint. Route every implementation through `dude-generic-routing`; use `dude-verification-before-completion` and independent review as required by the lane. For checks prepared during implementation and the handover to verification and review, follow `dude-parallel-dispatch` `## Rules`; preparation never counts as the attempt's Tester result.
 
 Autonomous Work entered directly or through Ship remains one coordinator-owned outer invocation.
 

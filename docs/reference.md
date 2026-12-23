@@ -183,7 +183,8 @@ the feature:
   import.
 - `@dude-reviewer` may perform independent readiness review on the definition
   package.
-- A verification specialist is not part of the definition path by default.
+- A verification specialist is not part of the definition path by default,
+  except to measure unchecked assumptions of the plan.
 - Empty or missing `.dude/ideas/` and `.dude/specs/` directories are valid;
   Dude creates artifacts only when brainstorm or definition begins.
 
