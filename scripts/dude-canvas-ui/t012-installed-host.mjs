@@ -278,8 +278,8 @@ const DEVELOPMENT_ABOUT = Object.freeze({
   rows: installedAboutRows('Development (main), based on v1.3.0', 'Development (main)'),
   footer: 'About · Development (main), based on v1.3.0',
 });
-const SOURCE_CSS_SHA256 = '90bccdb32c221feeeaf912ecfe85e6db24ab95561500e3f1cda30df072ef9992';
-const SOURCE_APP_SHA256 = 'd048169538781f13eef2b109f2e6dd663750b3fe891651911592d2333ae16c5a';
+const SOURCE_CSS_SHA256 = 'd48040faa28ec78b8b16f31038448bbce146f933185e8fec1d207a3cd51d3421';
+const SOURCE_APP_SHA256 = '6bb4f7d01a70cb3d84b047af5c4c7b6bd06e13a3c1e5838203ce3764b13abd0b';
 const TASKS_PATH = path.posix.join(path.posix.dirname(SPEC_PATH), 'tasks.md');
 const DONE_IDEA_PATH = '.dude/ideas/052-dude-canvas-ui.md';
 const DONE_SPEC_PATH = '.dude/specs/052-dude-canvas-ui/spec.md';
@@ -293,9 +293,9 @@ const SOURCE_LEGAL_SHA256 = 'e549bc9be0755020be9ffc9affab1d615984114cd96a37c6641
  * Canvas server actually serves.
  */
 const SOURCE_REVIEW_MODULES = Object.freeze({
-  'ui/review/engine.mjs': '101bdfb724c0ce2254ab4028553abb8a4654d932192514330f9f340cc8db6b30',
-  'ui/review/geometry.mjs': 'e3e000908c5ee2f033448215eec606cae2931b062d0f3d75d049844c4a8f4def',
-  'ui/review/styles.css': '20e3430b0e0111584f2c4d06352f69182cdeb3eff522db1a088d858fc23871af',
+  'ui/review/engine.mjs': '5177657864943fbdd241ee49851cd25129d90f0106e40d62fd0d49a85c7ef4bb',
+  'ui/review/geometry.mjs': '47825d1da6b40336538d83c1c345f87f5fc245d0d9bc1d8c69e379c9cb86e5a3',
+  'ui/review/styles.css': '0a24004bf80cc152ff9e8babc882a9f655db24aaa0587187bd35b9a4c6f74809',
 });
 const APPROVED_HASHES = Object.freeze({
   '.dude/specs/052-dude-canvas-ui/design/fluent-desktop-workspace.html':
@@ -1207,8 +1207,8 @@ function captureFixture(options) {
   const title = options.slug.split('-').map((part) => part[0].toUpperCase() + part.slice(1)).join(' ');
   // ownerText preserves the installed create tool's CRLF bytes; the Canvas
   // receipt still retains the original LF input. SC-008: clear defect captured
-  // with Submit records internal work_intent/work_domain quietly; vague
-  // description captured with Save records no classification.
+  // with Brainstorm with Dude records internal work_intent/work_domain quietly;
+  // vague description captured with Save for later records no classification.
   const bytes = Buffer.from(ownerText([
     '---',
     `title: ${title}`,
@@ -1755,13 +1755,17 @@ function createBlankModel(options) {
         return;
       }
       if (state.phase === 'idle'
-        && prompt.includes('Dude Canvas explicit idea intake in this joined workspace/session.')) {
+        && prompt.includes('Dude Canvas rich New Work intake (describe_work) in this joined workspace/session.')) {
         const jsonLine = prompt.split(/\r?\n/).reverse().find((line) => line.trim().startsWith('{'));
         assert.ok(jsonLine, 'capture prompt omitted its typed receipt');
         const capture = JSON.parse(jsonLine);
-        assert.equal(capture.intent, options.intent);
-        assert.equal(capture.continuation, options.continuation ?? 'capture_only');
+        const continuation = options.continuation ?? 'capture_only';
+        assert.deepEqual([capture.kind, capture.mode, capture.action],
+          ['dude_canvas_new_work', 'describe_work', continuation === 'brainstorm' ? 'brainstorm' : 'save']);
+        assert.equal(capture.text, options.intent);
+        assert.equal(capture.continuation, continuation);
         assert.equal(capture.scope.kind, 'session');
+        assert.deepEqual(capture.attachments, { manifestPath: null, uploads: [], repoPaths: [] });
         state.capture = {
           receiptId: capture.receiptId,
           requestRef: capture.requestRef,
@@ -2512,33 +2516,35 @@ function createReviewModel(root, evidence) {
       'reviews',
       submissionId,
     );
-    const image = fs.readFileSync(path.join(reviewDirectory, 'annotated.png'));
+    const image = fs.readFileSync(path.join(reviewDirectory, 'snapshot-01.png'));
     const matching = pngs.find((bytes) => bytes.equals(image));
-    assert.ok(matching, `model image for ${version} did not match immutable annotated.png`);
+    assert.ok(matching, `model image for ${version} did not match immutable snapshot-01.png`);
     const report = fs.readFileSync(path.join(reviewDirectory, 'report.md'), 'utf8');
     assert.equal(details.review.report.text, report);
     assert.ok(report.includes(`Installed ${version}\u00a0annotation`));
     ownerReports.set(version, report);
     const provenance = JSON.parse(fs.readFileSync(path.join(reviewDirectory, 'provenance.json'), 'utf8'));
     assert.equal(provenance.preview.artifact.revision, state.revisions[version].artifact.revision);
-    assert.equal(provenance.capture.mode, 'fresh-viewport');
-    assert.equal(provenance.capture.selectors.length, 1);
-    assert.equal(provenance.capture.selectors[0].matches, 1);
-    assert.equal(provenance.imageRevision, revision(image));
+    // This round marks one screen, so its seal has one image.
+    assert.equal(provenance.snapshots.length, 1);
+    const [{ capture, imageRevision }] = provenance.snapshots;
+    assert.equal(capture.mode, 'fresh-viewport');
+    assert.deepEqual(capture.selectors.map(({ matches }) => matches), [1, 1], 'both marks have one target');
+    assert.equal(imageRevision, revision(image));
     assert.equal(provenance.reportRevision, revision(report));
     const working = JSON.parse(fs.readFileSync(path.join(reviewDirectory, 'working.json'), 'utf8'));
     const decoded = decodePng(image);
     assert.deepEqual(
       { width: decoded.width, height: decoded.height },
-      { width: provenance.capture.width, height: provenance.capture.height },
+      { width: capture.width, height: capture.height },
     );
     assert.equal(hasColorNear(decoded, 120, 30, [22, 58, 95], 2, 8), true,
       'the declared CSS sticky header is present in the installed source image');
     // 085 serializes Review palette colors as explicit sRGB rgb() or rgba().
     const stroke = /^rgba?\((\d+), (\d+), (\d+)(?:, [\d.]+)?\)$/.exec(working.state.palette.stroke)?.slice(1, 4).map(Number) ?? null;
     assert.ok(stroke);
-    const viewport = provenance.capture.viewport;
-    const alignment = working.state.annotations.map((annotation) => {
+    const viewport = capture.viewport;
+    const alignment = working.state.snapshots[0].annotations.map((annotation) => {
       const point = annotation.tool === 'box'
         ? { x: (annotation.x1 + annotation.x2) / 2, y: annotation.y1 }
         : { x: annotation.x1, y: annotation.y1 };
@@ -2560,15 +2566,15 @@ function createReviewModel(root, evidence) {
       submissionId,
       reviewDirectory,
       reportRevision: provenance.reportRevision,
-      imageRevision: provenance.imageRevision,
+      imageRevision,
       provenanceRevision: details.review.provenance.revision,
       imageBytes: image.length,
       modelImageSha256: sha256(matching),
       originalWaiterToolCallId: details.receipt.originalToolCallId,
-      capture: provenance.capture,
+      capture,
       alignment,
       filesBeforeSuccessor: Object.fromEntries(
-        ['working.json', 'report.md', 'annotated.png', 'provenance.json']
+        ['working.json', 'report.md', 'snapshot-01.png', 'provenance.json']
           .map((name) => [name, sha256(fs.readFileSync(path.join(reviewDirectory, name)))]),
       ),
     };
@@ -4339,7 +4345,7 @@ async function driveReviewContinuity(page, fixture, draft, selectedTaskKey) {
   await click(page, button('Comments (2)'));
   const restoredCaret = await until(() => evaluate(page, `(() => {
     const node=${field('Comment (optional)')};
-    return node && !node.disabled ? {value:node.value,start:node.selectionStart,end:node.selectionEnd} : null;
+    return node && document.activeElement === node ? {value:node.value,start:node.selectionStart,end:node.selectionEnd} : null;
   })()`), 'installed restored comment field');
   assert.deepEqual(restoredCaret, caret, 'request-local text and caret survive Clear and a different selected feature');
   await click(page, `document.querySelector('[aria-label="Close comments"]')`);
@@ -5633,7 +5639,7 @@ async function driveBlankCapture(page, canvasUrl, intent, modelState, developmen
       'the unsent work draft returns unchanged after the installed About visit');
     about.returnedDraftSha256 = sha256(intent);
   }
-  const actionLabel = development?.submit ? 'Submit' : 'Save';
+  const actionLabel = development?.submit ? 'Brainstorm with Dude' : 'Save for later';
   await click(page, button(actionLabel));
   /** @type {string[]} */
   const captureStates = [];
@@ -5658,10 +5664,11 @@ async function driveBlankCapture(page, canvasUrl, intent, modelState, developmen
   if (development?.classified) {
     assert.equal(displayedWords, 'Fix · Code', 'SC-008: clear defect recorded internal classification quietly');
   } else {
-    assert.equal(displayedWords, null, 'SC-008: vague Save records no classification and displays nothing in Canvas');
+    assert.equal(displayedWords, null, 'SC-008: vague Save for later records no classification and displays nothing in Canvas');
   }
   assert.deepEqual(runtimeErrors, []);
-  assert.equal(network.filter((entry) => entry.path === '/api/needs-you/capture').length, 1);
+  assert.deepEqual(network.filter((entry) => entry.method === 'POST' && /^\/api\/(?:new-work|needs-you)\//.test(entry.path))
+    .map((entry) => entry.path), ['/api/new-work/submit'], 'the idea is sent once, through New Work alone');
   assert.equal(network.filter((entry) => entry.path === '/api/about').length, development ? 1 : 0);
   if (development) assert.deepEqual(foreignNetwork, [], 'installed About rendering contacts no other origin');
   return { network, foreignNetwork, about, captureStates, displayedWords, screenshot: await screenshot(page, `blank-${sha256(intent).slice(0, 8)}`) };
@@ -6251,18 +6258,22 @@ async function driveInstalledImportRoundTrip(page, canvasUrl, fixture, ownerMode
   for (const [kind, response] of Object.entries(exclusion)) {
     assert.deepEqual([kind, response.status, response.body?.error], [kind, 409, 'import_unreconciled']);
   }
+  // New work sends through its own route, which refuses because the import's own permission request still waits.
+  exclusion.newWork = await postCanvas(canvasUrl, '/api/new-work/submit', { mode: 'describe_work', action: 'save', text: draft });
+  assert.deepEqual([exclusion.newWork.status, exclusion.newWork.body?.status, exclusion.newWork.body?.reason],
+    [409, 'blocked_by_pending', 'pending_request']);
   assert.equal(model.imports.length, 1, 'no second handoff was sent');
   // The same exclusion in the UI: New work keeps its draft and names why it cannot send.
   await clickRailTab(page, 'new');
   assert.equal(await evaluate(page, `${field('Describe the work')}.value`), draft, 'the draft survives the open import');
   assert.deepEqual(await evaluate(page, `({
-    submit: ${button('Submit')}.getAttribute('aria-disabled') === 'true',
-    save: ${button('Save')}.getAttribute('aria-disabled') === 'true',
+    brainstorm: ${button('Brainstorm with Dude')}.getAttribute('aria-disabled') === 'true',
+    save: ${button('Save for later')}.getAttribute('aria-disabled') === 'true',
     editable: !${field('Describe the work')}.disabled,
     reason: document.querySelector('[data-base-capture]')?.innerText.includes(${JSON.stringify(IMPORT_IDEA_REASON)}) || false,
-    described: ${button('Save')}.getAttribute('aria-describedby') !== null,
-  })`), { submit: true, save: true, editable: true, reason: true, described: true });
-  step('pointer', 'New work while the import waits: draft kept, Submit and Save disabled with the import reason');
+    described: ${button('Save for later')}.getAttribute('aria-describedby') !== null,
+  })`), { brainstorm: true, save: true, editable: true, reason: true, described: true });
+  step('pointer', 'New work while the import waits: draft kept, Brainstorm with Dude and Save for later disabled with the import reason');
   await clickRailTab(page, 'packs');
   await settled('Settings re-entry pack read',
     async () => (await packListView(page)).totals.installed === String(fixture.fillNames.length));
@@ -7335,6 +7346,21 @@ function awaitSavedMarkup(page, label) {
   })()`), label);
 }
 
+/**
+ * 100: Review opens in Play, where the mock takes the input. Pause locks the
+ * screen that is shown, and only then do the tools mark it.
+ * @param {Cdp} page @param {string} label
+ */
+async function reviewPlays(page, label) {
+  await until(() => evaluate(page, `document.querySelector('[data-review-workspace]')?.dataset.reviewMode === 'play'
+    && document.querySelector('[data-review-tools] [aria-keyshortcuts="P"]')?.getAttribute('aria-disabled') !== 'true'`), label, 45_000);
+}
+async function pauseReview(page, label) {
+  await reviewPlays(page, label);
+  await click(page, button('Pause & capture this screen'));
+  await until(() => evaluate(page, `Boolean(document.querySelector('[data-review-tools] [aria-label="Box (B)"]:not([aria-disabled="true"])'))`), `${label}: locked`, 45_000);
+}
+
 /** @param {{left:number,top:number,right:number,bottom:number}} a @param {typeof a} b */
 function sameBox(a, b, tolerance = 0.5) {
   return Boolean(a && b) && ['left', 'top', 'right', 'bottom']
@@ -7366,7 +7392,10 @@ async function driveArmedManipulation(page, root, version) {
   assert.equal(submissions.length, 1,
     'the armed gesture proof reads exactly one installed working state');
   const workingPath = path.join(reviews, submissions[0], 'working.json');
-  const workingState = () => JSON.parse(fs.readFileSync(workingPath, 'utf8')).state;
+  const workingState = () => {
+    const { snapshots, ...state } = JSON.parse(fs.readFileSync(workingPath, 'utf8')).state;
+    return { ...state, annotations: snapshots[0].annotations };
+  };
   const tool = (label) => `document.querySelector('[data-review-tools] [aria-label=${
     JSON.stringify(label)}]')`;
   const overlayTool = () => evaluate(page,
@@ -7407,7 +7436,7 @@ async function driveArmedManipulation(page, root, version) {
   const commentsOpen = () => evaluate(page,
     `Boolean(document.querySelector('[aria-label="Close comments"]'))`);
   const markedRow = () => evaluate(page,
-    `document.querySelector('[data-annotation-id][aria-current="true"]')?.dataset.annotationId ?? null`);
+    `document.querySelector('[data-annotation-id]:has(> [aria-current="true"])')?.dataset.annotationId ?? null`);
   const focusedComment = () => evaluate(page, `(() => {
     const node = ${field('Comment (optional)')};
     return Boolean(node) && !node.disabled && document.activeElement === node;
@@ -7417,7 +7446,7 @@ async function driveArmedManipulation(page, root, version) {
       const node = document.querySelector('[aria-label="' + label + '"]');
       return node ? !node.matches(':disabled,[aria-disabled="true"]') : null;
     };
-    return {undo:usable('Undo annotation'), redo:usable('Redo annotation')};
+    return {undo:usable('Undo on this screen'), redo:usable('Redo on this screen')};
   })()`);
   const round = (point) => ({ x: Math.round(point.x), y: Math.round(point.y) });
   // Every press is proved to land on the annotation overlay first, so no
@@ -7429,7 +7458,7 @@ async function driveArmedManipulation(page, root, version) {
       ?.closest('.dude-review-overlay'))`), true, `${label} must land on the reviewed overlay`);
     return point;
   };
-  const clickUndo = () => click(page, `document.querySelector('[aria-label="Undo annotation"]')`);
+  const clickUndo = () => click(page, `document.querySelector('[aria-label="Undo on this screen"]')`);
 
   await click(page, tool('Select (V)'));
   await until(async () => await overlayTool() === 'select', 'installed Select tool armed');
@@ -7517,13 +7546,13 @@ async function driveArmedManipulation(page, root, version) {
     'two unmoved presses on the armed border open that mark\'s focused comment field');
   assert.equal(await markedRow(), origin.id, 'the opened comment belongs to the pressed mark');
   assert.equal(await annotationCount(), 2, 'the armed border gesture draws nothing');
-  assert.ok(sameBox(await paintedBox(origin.id), resized), 'and moves nothing');
   assert.equal(await overlayTool(), 'box', 'the drawing tool is still armed');
   await click(page, `document.querySelector('[aria-label="Close comments"]')`);
   await until(async () => !(await commentsOpen()),
     'installed Comments closed after the armed border gesture');
-  assert.ok(sameBox(await paintedBox(origin.id), resized),
-    'the reviewed frame kept the mark where it was painted through the comment gesture');
+  // Comments may slide the locked screen aside to show the mark, and puts it back when it closes.
+  await until(async () => sameBox(await paintedBox(origin.id), resized),
+    'the comment gesture leaves the mark where it was painted');
 
   await dragPointer(page, [
     await overlayPoint({ x: resized.left + 40, y: resized.top + 40 }, 'the interior drawing'),
@@ -7639,9 +7668,7 @@ async function driveReviewRound(
   assert.equal(await evaluate(page, `Boolean(document.querySelector('.dude-review-overlay')?.getClientRects().length)`), false,
     'opening a response never enters Review automatically');
   await click(page, button('Open Review'));
-  await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-    && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`),
-  `installed Review ${version} mounted`, 45_000);
+  await pauseReview(page, `installed Review ${version} mounted`);
   await openReviewDetails(page);
   await choose(page, 'Choose an element', `Revision ${version} review target.`);
   await click(page, button('Add comment'));
@@ -7760,8 +7787,11 @@ async function driveReviewRound(
   const workingScreenshot = await screenshot(page, `installed-review-${version.toLowerCase()}-working`);
   const respondBefore = await evaluate(page, `performance.getEntriesByType('resource')
     .filter((entry) => entry.name.endsWith('/api/needs-you/respond')).length`);
+  // Send names its screens and asks once.
   await click(page, button('Send annotations'));
-  await evaluate(page, `(${button('Send annotations')})?.click()`);
+  const confirm = `[...document.querySelectorAll('[role="alertdialog"] button')].find((node) => node.innerText.trim() === 'Send annotations')`;
+  await until(() => evaluate(page, `Boolean(${confirm})`), `installed Review ${version} Send question`);
+  await evaluate(page, `(() => { const node = ${confirm}; node.click(); node.click(); })()`);
   const respondAfter = await until(() => evaluate(page, `(() => {
     const count = performance.getEntriesByType('resource')
       .filter((entry) => entry.name.endsWith('/api/needs-you/respond')).length;
@@ -7801,8 +7831,7 @@ async function driveApproval(page, expectedBrowsingNumber = null) {
   assert.equal(await evaluate(page, `${field('I approve the exact revision I reviewed.')}.getAttribute('aria-checked') === 'true'`), false);
   assert.equal(await evaluate(page, `${button('Approve this revision')}.disabled`), true);
   await click(page, button('Open Review'));
-  await until(() => evaluate(page, `!document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`),
-    'installed revision C viewed', 45_000);
+  await reviewPlays(page, 'installed revision C viewed');
   await click(page, button('Back'));
   assert.equal(await evaluate(page, `${field('I approve the exact revision I reviewed.')}.getAttribute('aria-checked') === 'true'`), false);
   await click(page, field('I approve the exact revision I reviewed.'));
@@ -9580,9 +9609,9 @@ try {
     const parity = installedParity(root);
     const intent = blankIntent(kind);
     const slug = blankSlug(kind);
-    // SC-008: blank-git captures a clearly described defect with Submit (quiet
-    // internal classification); blank-non-git captures a vague description with
-    // Save (no classification recorded or displayed).
+    // SC-008: blank-git captures a clearly described defect with Brainstorm with
+    // Dude (quiet internal classification); blank-non-git captures a vague
+    // description with Save for later (no classification recorded or displayed).
     const classified = kind === 'blank-git';
     const continuation = classified ? 'brainstorm' : 'capture_only';
     const model = createBlankModel({ root, kind, intent, slug, evidence, classified, continuation });
@@ -10104,7 +10133,7 @@ try {
   for (const round of model.state.rounds) {
     assert.deepEqual(
       Object.fromEntries(
-        ['working.json', 'report.md', 'annotated.png', 'provenance.json']
+        ['working.json', 'report.md', 'snapshot-01.png', 'provenance.json']
           .map((name) => [name, sha256(fs.readFileSync(path.join(round.reviewDirectory, name)))]),
       ),
       round.filesBeforeSuccessor,

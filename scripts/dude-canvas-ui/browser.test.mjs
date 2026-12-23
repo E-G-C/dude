@@ -9,7 +9,7 @@
  */
 import assert from 'node:assert/strict';
 import childProcess, { spawn, spawnSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { deflateSync } from 'node:zlib';
 import fs from 'node:fs';
@@ -1378,6 +1378,21 @@ async function clickSettingsControl(page, expression, { reveal = true } = {}) {
   await settleBrowserWork(page);
 }
 
+/** Play or Pause in Review's toolbar (100), whatever it is called at the moment. */
+const REVIEW_MODE = `document.querySelector('[data-review-tools] [aria-keyshortcuts="P"]')`;
+
+/**
+ * 100: Review opens in Play, where the mock takes the input. Pause locks the
+ * screen that is shown, and only then do the tools mark it. A Review that was
+ * left in Pause is only waited for.
+ * @param {Cdp} page
+ */
+async function pauseReview(page) {
+  await until(() => evaluate(page, `Boolean(${REVIEW_MODE}) && !${REVIEW_MODE}.matches('[aria-disabled="true"]')`), 'Review ready to play or pause', 60_000);
+  if (await evaluate(page, `document.querySelector('[data-review-workspace]').dataset.reviewMode === 'play'`)) await clickSettingsControl(page, REVIEW_MODE);
+  await until(() => evaluate(page, `Boolean(document.querySelector('[data-review-tools] [aria-label="Box (B)"]:not([aria-disabled="true"])'))`), 'a locked screen under its tools', 60_000);
+}
+
 /** @param {Cdp} page @param {string} key @param {string} [code] @param {{shift?:boolean}} [options] */
 async function key(page, key, code = key, { shift = false } = {}) {
   const virtualKeys = {
@@ -1736,7 +1751,6 @@ function proveT010ProfileOwnership(profiles) {
        *   deviceScale?:number,
        *   assets?:Record<string,string|Buffer>,
        *   artifactName?:string,
-       *   waitForInitialReady?:boolean,
        *   profileOwnership:ReturnType<typeof trackT010ReviewProfiles>,
        * }} options
        */
@@ -1874,25 +1888,8 @@ async function createT010ReviewHarness(context, options) {
                 window.__t010FixtureMessages.push(event.data);
               }
             });
-            window.__reviewBridgeLog = [];
-            window.addEventListener('message', event => {
-              if (!['dude-review-result', 'dude-review-scrolled'].includes(event.data?.type)) return;
-              window.__reviewBridgeLog.push({
-                at: performance.now(),
-                type: event.data.type,
-                id: event.data.id ?? null,
-                error: event.data.error ?? null,
-                signature: event.data.result?.signature ?? null,
-                scrollY: event.data.result?.viewport?.scrollY ?? null,
-              });
-            });
           })()`);
-          const mount = async (
-            review = opened,
-            theme = options.theme ?? 'light',
-            waitForReady = true,
-            offscreen = false,
-          ) => {
+          const mount = async (review = opened, theme = options.theme ?? 'light') => {
             await evaluate(page, `(async () => {
               window.__review?.dispose?.();
               document.querySelector('[data-t010-regression-host]')?.remove();
@@ -1905,7 +1902,7 @@ async function createT010ReviewHarness(context, options) {
               host.setAttribute('aria-label', 'T010 focused review regression fixture');
               host.style.cssText = [
                 'position:fixed', 'left:-1px',
-                'top:${offscreen ? 'calc(100vh + 64px)' : '-1px'}',
+                'top:-1px',
                 'width:calc(100vw + 2px)', 'height:calc(100vh + 2px)',
                 'z-index:2147483640', 'overflow:hidden',
                 'background:var(--dude-bg-surface)',
@@ -1913,39 +1910,29 @@ async function createT010ReviewHarness(context, options) {
               root.append(host);
               window.__reviewChanges = [];
               window.__reviewMessages = [];
-              window.__reviewMessageTimeline = [];
-              window.__reviewBridgeLog = [];
               const module = await import('/review/engine.mjs');
-              window.__reviewMountedAt = performance.now();
               window.__review = module.mountReview(host, {
                 review: ${JSON.stringify(review)},
                 requestHandle: ${JSON.stringify(record.requestHandle)},
                 revision: ${JSON.stringify(request.revision)},
                 theme: ${JSON.stringify(theme)},
                 onChange: state => window.__reviewChanges.push(structuredClone(state)),
-                onMessage: message => {
-                  const copy = structuredClone(message);
-                  window.__reviewMessages.push(copy);
-                  window.__reviewMessageTimeline.push({ at: performance.now(), ...copy });
-                },
+                onMessage: message => window.__reviewMessages.push(structuredClone(message)),
               });
             })()`);
-            if (waitForReady) {
-              await until(
-                () => evaluate(page, 'Boolean(window.__review?.getState().ready)'),
-                `${options.slug} engine ready`,
-                15_000,
-              );
+            await until(() => evaluate(page, 'Boolean(window.__review?.getState().ready)'), `${options.slug} engine ready`, 15_000);
+            // Review opens in Play. Tests of marks start on the first saved screen, or on the one the mock opens with.
+            if (!options.play) {
+              await evaluate(page, `window.__review.command(${review.working.snapshots.length
+                ? JSON.stringify({ type: 'snapshot', id: review.working.snapshots[0].id }) : "{type:'pause'}"})`);
+              await evaluate(page, 'window.__reviewMessages.length = 0');
             }
             return evaluate(page, 'window.__review.getState()');
           };
-          await mount(
-            opened,
-            options.theme ?? 'light',
-            options.waitForInitialReady ?? true,
-          );
+          await mount();
+          // A command without a result answers with the state, which most tests read next.
           const command = (action, timeout = 15_000) => evaluate(page, `Promise.race([
-            window.__review.command(${JSON.stringify(action)}),
+            window.__review.command(${JSON.stringify(action)}).then(value => value ?? window.__review.getState()),
             new Promise((_, reject) => setTimeout(
               () => reject(new Error('T010 focused command deadline')),
               ${timeout}
@@ -2126,90 +2113,18 @@ async function attachT010SourceFrame(harness) {
       }
 
       /**
-       * One production-shaped source can be switched among the three diagnosed
-       * readiness conditions without replacing its frame or bridge. The
-       * monotonic timer and message-driven update are ordinary application
-       * behavior; neither branches on Review operations or fields.
+       * A mock that never settles: its text changes with every timer, or one transition runs for a minute.
        *
-       * @param {'stable'|'unstable'|'animation'|'scroll-animation'|'image'} initialMode
+       * @param {'unstable'|'animation'} mode
        */
-function readinessReviewHtml(initialMode = 'stable') {
-        assert.ok(['stable', 'unstable', 'animation', 'scroll-animation', 'image'].includes(initialMode));
+function readinessReviewHtml(mode) {
         return [
-          '<!doctype html><html><head><meta charset="utf-8">',
-          '<meta name="viewport" content="width=device-width">',
-          '<style>',
-          'html,body{margin:0;min-height:4800px;font:16px/1.4 system-ui;background:#fff;color:#242424}',
-          'main{padding:24px}.row{height:48px;border-bottom:1px solid #ddd}',
-          '#mover{width:120px;height:40px;background:#0f6cbd;color:#fff;padding:8px;box-sizing:border-box}',
-          '</style></head><body><main>',
-          '<h1>Readiness diagnosis fixture</h1>',
-          '<div id="mover">Moving target</div>',
-          '<p id="counter">stable</p><div id="rows"></div>',
-          '</main><script>',
-          `const initialMode=${JSON.stringify(initialMode)};`,
-          "const rows=document.querySelector('#rows');",
-          "for(let index=0;index<80;index++){const row=document.createElement('p');row.className='row';row.textContent='Settled row '+index;rows.append(row)}",
-          "const mover=document.querySelector('#mover');",
-          "const counter=document.querySelector('#counter');",
-          'let mode="stable",mutationTimer=null,mutationCount=0,mutationGeneration=0;',
-          'let mutationInFlight=0,lastMutationGeneration=null,incompleteImage=null;',
-          'function mutate(label,generation=mutationGeneration){',
-          '  if(mode!=="unstable"||generation!==mutationGeneration) return;',
-          '  mutationInFlight++;',
-          '  try{counter.textContent=label+" "+(++mutationCount);lastMutationGeneration=generation}',
-          '  finally{mutationInFlight--}',
-          '}',
-          'addEventListener("message",()=>{',
-          '  mutate("message mutation");',
-          '});',
-          'function stopTransientWork(){',
-          '  mutationGeneration++;',
-          '  if(mutationTimer!==null){clearInterval(mutationTimer);mutationTimer=null}',
-          '  for(const animation of document.getAnimations()) animation.cancel();',
-          "  mover.style.transition='none';mover.style.transform='none';",
-          '  incompleteImage?.remove();incompleteImage=null;',
-          '}',
-          'function startAnimation(){',
-          "  mover.style.transition='none';mover.style.transform='translateX(0px)';",
-          '  void mover.offsetWidth;',
-          "  mover.style.transition='transform 60s linear';mover.style.transform='translateX(180px)';",
-          '  if(mode==="animation"&&!document.getAnimations().some(animation=>animation.playState==="running"||animation.pending)){',
-          '    requestAnimationFrame(()=>{',
-          '      if(mode==="animation"&&!document.getAnimations().some(animation=>animation.playState==="running"||animation.pending)) startAnimation();',
-          '    });',
-          '  }',
-          '}',
-          'addEventListener("scroll",()=>{',
-          '  if(mode==="scroll-animation"&&!document.getAnimations().some(animation=>animation.playState==="running")) startAnimation();',
-          '},{capture:true});',
-          'function diagnostics(){',
-          '  const running=document.getAnimations().filter(animation=>animation.playState==="running"||animation.pending);',
-          '  const incomplete=[...document.images].filter(image=>!image.complete||!image.naturalWidth);',
-          '  return {mode,readyState:document.readyState,fonts:document.fonts.status,',
-          '    images:document.images.length,incompleteImages:incomplete.length,',
-          '    runningAnimations:running.length,mutationCount,mutationGeneration,',
-          '    mutationTimerActive:mutationTimer!==null,mutationInFlight,lastMutationGeneration,scrollY,',
-          '    documentHeight:document.documentElement.scrollHeight};',
-          '}',
-          'async function setMode(next){',
-          '  stopTransientWork();mode=next;counter.textContent=next;',
-          '  if(next==="unstable"){',
-          '    const generation=mutationGeneration;',
-          '    mutationTimer=setInterval(()=>mutate("timer mutation",generation),0);',
-          '  }else if(next==="animation"){',
-          '    startAnimation();',
-          '  }else if(next==="image"){',
-          "    incompleteImage=document.createElement('img');incompleteImage.alt='Incomplete lazy fixture';",
-          "    incompleteImage.loading='lazy';incompleteImage.style.cssText='position:absolute;top:4500px;width:20px;height:20px';",
-          "    incompleteImage.src='data:image/png;base64,AA==';document.body.append(incompleteImage);",
-          '  }',
-          '  await Promise.resolve();return diagnostics();',
-          '}',
-          'window.__readinessFixture={diagnostics,setMode,',
-          '  paint:()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))};',
-          'void setMode(initialMode);',
-          '</script></body></html>',
+          '<!doctype html><meta charset="utf-8"><style>#mover{width:120px;height:40px;background:#0f6cbd}</style>',
+          '<h1>Readiness fixture</h1><div id="mover">Moving target</div><p id="counter">0</p><script>',
+          mode === 'unstable'
+            ? 'setInterval(() => { counter.textContent = Number(counter.textContent) + 1; }, 0);'
+            : "void mover.offsetWidth; mover.style.transition = 'transform 60s linear'; mover.style.transform = 'translateX(180px)';",
+          '</script>',
         ].join('');
       }
 
@@ -2218,47 +2133,6 @@ function reviewCommandOutcome(harness, action) {
         return evaluate(harness.page, `window.__review.command(${JSON.stringify(action)})
           .then(value=>({ok:true,value}))
           .catch(error=>({ok:false,code:error.code??null,message:error.message}))`);
-      }
-
-      /** @param {Awaited<ReturnType<typeof createT010ReviewHarness>>} harness */
-function resetReviewObservations(harness) {
-        return evaluate(harness.page, `(() => {
-          window.__reviewMessages=[];
-          window.__reviewMessageTimeline=[];
-          window.__reviewBridgeLog=[];
-          return true;
-        })()`);
-      }
-
-      /** @param {Awaited<ReturnType<typeof attachT010SourceFrame>>} source @param {'stable'|'unstable'|'animation'|'scroll-animation'|'image'} mode */
-async function setReadinessMode(source, mode) {
-        await source.evaluate(`window.__readinessFixture.setMode(${JSON.stringify(mode)})`);
-        return source.evaluate('window.__readinessFixture.diagnostics()');
-      }
-
-      /**
-       * Stop the mutation source by generation, flush its rendered text change,
-       * and observe both the child and engine idle. A timer task queued before
-       * clearInterval may still run, but its old generation cannot mutate.
-       *
-       * @param {Awaited<ReturnType<typeof createT010ReviewHarness>>} harness
-       * @param {Awaited<ReturnType<typeof attachT010SourceFrame>>} source
-       */
-async function settleReadinessFixture(harness, source) {
-        await setReadinessMode(source, 'stable');
-        await source.evaluate('window.__readinessFixture.paint()');
-        return until(async () => {
-          const diagnostics = await source.evaluate('window.__readinessFixture.diagnostics()');
-          const state = await evaluate(harness.page, 'window.__review.getState()');
-          const priorGeneration = diagnostics.lastMutationGeneration;
-          return diagnostics.mode === 'stable'
-            && diagnostics.mutationTimerActive === false
-            && diagnostics.mutationInFlight === 0
-            && (priorGeneration === null || priorGeneration < diagnostics.mutationGeneration)
-            && !state.busy
-            ? { diagnostics, state }
-            : null;
-        }, 'quiescent readiness mutation source and review engine');
       }
 
       /** @param {Awaited<ReturnType<typeof createT010ReviewHarness>>} harness */
@@ -2326,8 +2200,20 @@ async function drawT010WithNativePointer(harness, tool, start, end) {
         }, `${tool} committed through native pointer input`);
       }
 
+      /**
+       * A pin by a real press, exactly there. A keyboard comment looks for the element's own best point instead.
+       *
+       * @param {Awaited<ReturnType<typeof createT010ReviewHarness>>} harness
+       * @param {{x:number,y:number}} point
+       */
+async function pinT010WithNativePointer(harness, point) {
+        const { id } = await drawT010WithNativePointer(harness, /** @type {any} */ ('comment'), point, point);
+        await harness.command({ type: 'tool', tool: 'select' });
+        return id;
+      }
+
 if (process.env.DUDE_CANVAS_ACCEPTANCE_FIXTURE !== '1') {
-test('T013 portable capture: style-only host evidence and a blank pin seal and deliver while effect mismatches refuse', {
+test('T013 portable capture: style-only host evidence and a blank pin seal and deliver', {
         timeout: 180_000,
         concurrency: false,
       }, async (context) => {
@@ -2336,21 +2222,7 @@ test('T013 portable capture: style-only host evidence and a blank pin seal and d
         context.after(() => profileOwnership.finish(
           'T013 portable capture leaves no exact Review profile created by this test process',
         ));
-        const [
-          { capturePage },
-          { ReviewError },
-          {
-            anchorMatches,
-            captureAnchorMatches,
-            clipHidesAnchor,
-            insideClip,
-            portableElement,
-          },
-        ] = await Promise.all([
-          import('../../src/extensions/dude/lib/review/browser.mjs'),
-          import('../../src/extensions/dude/lib/review/data.mjs'),
-          import('../../src/extensions/dude/ui/review/geometry.mjs'),
-        ]);
+        const { anchorMatches, captureAnchorMatches, capturedElement, portableElement } = await import('../../src/extensions/dude/ui/review/geometry.mjs');
         const html = [
           '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">',
           '<style>',
@@ -2400,7 +2272,7 @@ test('T013 portable capture: style-only host evidence and a blank pin seal and d
           )?.textContent`);
           const saved = await harness.command({ type: 'save' });
           const working = harness.readWorking();
-          const comment = working.state.annotations.find(({ id }) => id === commentId);
+          const comment = working.state.snapshots[0].annotations.find(({ id }) => id === commentId);
           assert.ok(comment);
           assert.deepEqual(
             {
@@ -2422,8 +2294,12 @@ test('T013 portable capture: style-only host evidence and a blank pin seal and d
           assert.deepEqual(comment.element, chromiumTarget.element,
             'before the falsifier, host and fresh-source Chromium descriptors are identical');
 
+          // A saved mark never changes its screen, so the WebKit observation is a screen and a mark of its own.
           const hostState = structuredClone(working.state);
-          const hostComment = hostState.annotations.find(({ id }) => id === commentId);
+          const [hostScreen] = hostState.snapshots, [hostComment] = hostScreen.annotations;
+          hostScreen.id = randomUUID();
+          hostComment.id = randomUUID();
+          hostState.selectedId = null;
           const differingObservation = (actual, candidates) => {
             const different = candidates.find(candidate => candidate !== actual);
             assert.ok(different, `a synthetic host observation must differ from ${actual}`);
@@ -2444,7 +2320,7 @@ test('T013 portable capture: style-only host evidence and a blank pin seal and d
             ...hostComment.element.styles,
             ...differingHostStyles,
           };
-          hostState.view.signature = `sha256:${sha256('synthetic WebKit host signature')}`;
+          hostScreen.view.signature = `sha256:${sha256('synthetic WebKit host signature')}`;
           const portableHost = portableElement(hostComment.element);
           const portableChromium = portableElement(chromiumTarget.element);
           const inspectedChromium = {
@@ -2474,7 +2350,7 @@ test('T013 portable capture: style-only host evidence and a blank pin seal and d
               hostComment.element,
               hostComment.scrollBasis,
               inspectedChromium,
-              hostState.view.scrolls,
+              hostScreen.view.scrolls,
             ),
             true,
             'the production capture matcher accepts the style-only descriptor difference',
@@ -2484,7 +2360,7 @@ test('T013 portable capture: style-only host evidence and a blank pin seal and d
               hostComment.element,
               hostComment.scrollBasis,
               inspectedChromium,
-              hostState.view.scrolls,
+              hostScreen.view.scrolls,
             ),
             false,
             'restoring the old full-descriptor gate makes this positive fixture fail',
@@ -2541,38 +2417,22 @@ test('T013 portable capture: style-only host evidence and a blank pin seal and d
           });
           const toolResult = await harness.toolResult;
 
-          // Assert: version 2 keeps signatures renderer-local and hashes only
-          // the portable target, while retaining styles as host observations.
-          const portableWarning = 'This is a fresh source rendering, not a recording of native host pixels. For anchored marks, target identity, geometry, visibility, and clipping were checked against the reviewed viewport; computed styles are host observations, not cross-renderer proof.';
-          assert.equal(provenance.version, 2);
-          assert.deepEqual(provenance.capture.warnings, [portableWarning]);
-          assert.ok(report.includes(portableWarning));
-          assert.doesNotMatch(
-            report,
-            /Visible layout, text, styles, local assets, and anchors were checked/,
-            'version 2 does not claim renderer-specific styles or the whole visible layout matched',
-          );
-          assert.equal(provenance.capture.beforeSignature, provenance.capture.afterSignature);
-          assert.notEqual(provenance.capture.beforeSignature, hostState.view.signature,
+          // Assert: signatures stay local to one renderer, and only the portable target is bound.
+          const [sealed] = provenance.snapshots, { capture } = sealed;
+          assert.equal(provenance.version, 3);
+          assert.equal(capture.warnings.length, 1);
+          assert.ok(report.includes(capture.warnings[0]));
+          assert.equal(capture.beforeSignature, capture.afterSignature);
+          assert.notEqual(capture.beforeSignature, hostScreen.view.signature,
             'the removed host-versus-Chromium signature gate is exercised, not bypassed');
           assert.equal(
-            provenance.capture.selectors[0].elementRevision,
-            `sha256:${sha256(JSON.stringify(portableHost))}`,
+            capture.selectors[0].elementRevision,
+            `sha256:${sha256(JSON.stringify(capturedElement({ ...hostComment.element, rect: capture.selectors[0].rect })))}`,
           );
-          assert.notEqual(
-            provenance.capture.selectors[0].elementRevision,
-            `sha256:${sha256(JSON.stringify(hostComment.element))}`,
-            'computed styles do not leak back into the version-2 target revision',
-          );
-          assert.match(report, /## 1\. comment/);
+          assert.match(report, /^### S1-1\. comment$/m);
           assert.doesNotMatch(report, /^(?:Comment|Suggested replacement text|Suggested style change):/m);
-          assert.match(report, /Target text and computed styles below are host-review observations\./);
-          assert.match(report, /Computed styles are not cross-renderer proof\./);
-          for (const [key, value] of Object.entries(differingHostStyles)) {
-            assert.ok(
-              report.includes(`${JSON.stringify(key)}: ${JSON.stringify(value)}`),
-              `the report retains the synthetic ${key} host observation`,
-            );
+          for (const value of Object.values(differingHostStyles)) {
+            assert.ok(!report.includes(JSON.stringify(value)), 'a mark without a style note reports no computed styles');
           }
           assert.equal(delivered.response.status, 202);
           assert.equal(delivered.payload.status, 'delivered');
@@ -2589,821 +2449,50 @@ test('T013 portable capture: style-only host evidence and a blank pin seal and d
             ).phase,
             'awaiting_acknowledgment',
           );
-
-          // Arrange three independent fresh-capture negatives. They use the
-          // production CDP pipe boundary directly so visibility, effective
-          // clipping, and browser scroll clamping are measured by Chromium.
-          const captureOrigin = 'http://127.0.0.1:43123';
-          const captureViewport = {
-            width: 320,
-            height: 240,
-            scrollX: 0,
-            scrollY: 0,
-            deviceScale: 1,
-            theme: 'light',
-            documentWidth: 320,
-            documentHeight: 240,
-          };
-          const capturePalette = {
-            stroke: '#d13438',
-            background: '#ffffff',
-            foreground: '#242424',
-            highlightFill: '#fff4ce',
-            highlightStroke: '#c19c00',
-            selection: '#0f6cbd',
-            fontFamily: 'Segoe UI',
-          };
-          const captureInput = (fixtureHtml, state) => {
-            const captureId = randomUUID();
-            const framePath = `/review-source/${captureId}/mock.html`;
-            return {
-              resources: new Map([[
-                framePath,
-                { bytes: Buffer.from(fixtureHtml), mime: 'text/html; charset=utf-8' },
-              ]]),
-              framePath,
-              origin: captureOrigin,
-              state,
-              signal: new AbortController().signal,
-            };
-          };
-          const anchoredCaptureState = (element, point, scrolls = []) => ({
-            annotations: [{
-              id: randomUUID(),
-              tool: 'comment',
-              x1: point.x,
-              y1: point.y,
-              x2: point.x,
-              y2: point.y,
-              comment: '',
-              replacement: '',
-              styleNote: '',
-              element,
-              scrollBasis: scrolls,
-            }],
-            notes: '',
-            tool: 'comment',
-            selectedId: null,
-            caret: null,
-            view: {
-              viewport: captureViewport,
-              signature: `sha256:${sha256(`host:${JSON.stringify(element)}`)}`,
-              scrolls,
-            },
-            palette: capturePalette,
-          });
-          const hiddenHtml = [
-            '<!doctype html><meta charset="utf-8"><style>',
-            'html,body{margin:0;width:100%;height:100%;overflow:hidden}',
-            '#target{position:absolute;left:80px;top:60px;width:120px;height:40px;visibility:hidden}',
-            '</style><button id="target">Hidden target</button>',
-          ].join('');
-          const hiddenState = anchoredCaptureState({
-            selector: '#target',
-            selectorMatches: 1,
-            tag: 'button',
-            text: 'Hidden target',
-            rect: { x: 80, y: 60, width: 120, height: 40 },
-            styles: { visibility: 'visible' },
-          }, { x: 96, y: 76 });
-          const clippedHtml = [
-            '<!doctype html><meta charset="utf-8"><style>',
-            'html,body{margin:0;width:100%;height:100%;overflow:hidden}',
-            '#clip{position:absolute;left:40px;top:40px;width:160px;height:100px;overflow:clip}',
-            '#target{position:absolute;left:120px;top:20px;width:100px;height:40px}',
-            '</style><div id="clip"><button id="target">Clipped target</button></div>',
-          ].join('');
-          const clippedElement = {
-            selector: '#target',
-            selectorMatches: 1,
-            tag: 'button',
-            text: 'Clipped target',
-            rect: { x: 160, y: 60, width: 100, height: 40 },
-            styles: { overflow: 'visible' },
-          };
-          const clippedPoint = { x: 230, y: 90 };
-          const clippedState = anchoredCaptureState(clippedElement, clippedPoint);
-          const clip = { left: 40, top: 40, right: 200, bottom: 140 };
-          assert.equal(clipHidesAnchor(clippedElement.rect, clip), true);
-          assert.equal(insideClip(clippedState.annotations[0], clip), false);
-          const nestedHtml = [
-            '<!doctype html><meta charset="utf-8"><style>',
-            'html,body{margin:0;width:100%;height:100%;overflow:hidden}',
-            '#port{position:absolute;left:20px;top:20px;width:180px;height:100px;overflow:auto}',
-            '#content{height:300px}',
-            '</style><div id="port"><div id="content"></div></div>',
-          ].join('');
-          const nestedState = {
-            annotations: [{
-              id: randomUUID(),
-              tool: 'box',
-              x1: 220,
-              y1: 80,
-              x2: 280,
-              y2: 140,
-              comment: '',
-              replacement: '',
-              styleNote: '',
-              element: null,
-            }],
-            notes: '',
-            tool: 'box',
-            selectedId: null,
-            caret: null,
-            view: {
-              viewport: captureViewport,
-              signature: `sha256:${sha256('host nested-scroll signature')}`,
-              scrolls: [{ selector: '#port', scrollLeft: 0, scrollTop: 999 }],
-            },
-            palette: capturePalette,
-          };
-
-          // Act + Assert
-          for (const fixture of [
-            {
-              name: 'not-visible target',
-              input: captureInput(hiddenHtml, hiddenState),
-              code: 'review_outside_viewport',
-            },
-            {
-              name: 'annotation outside a target-hiding clip',
-              input: captureInput(clippedHtml, clippedState),
-              code: 'review_outside_viewport',
-            },
-            {
-              name: 'clamped nested-scroll offset',
-              input: captureInput(nestedHtml, nestedState),
-              code: 'review_capture_mismatch',
-            },
-          ]) {
-            await assert.rejects(
-              capturePage(fixture.input),
-              (error) => error instanceof ReviewError && error.code === fixture.code,
-              fixture.name,
-            );
-          }
         } finally {
           if (harness) await harness.close();
         }
       });
 
-test('T013 Review readiness: an off-screen settled opaque frame is unresponsive while visible wheel bursts stay silent', {
+test('T013 Review readiness: a mock that never settles stays usable, and only Pause says after its wait why', {
         timeout: 120_000,
         concurrency: false,
       }, async (context) => {
         if (!t010BrowserReady(context)) return;
         const profileOwnership = trackT010ReviewProfiles();
-        context.after(() => profileOwnership.finish(
-          'T013 readiness coverage leaves no exact Review profile created by this test process',
-        ));
-        const frameMessage = 'The mock did not answer in time. Keep it visible on screen, then try again.';
-        let harness;
-        try {
-          // Arrange: mount a genuinely opaque production Review frame whose
-          // document, fonts, images, and animations are already settled.
-          harness = await createT010ReviewHarness(context, {
-            number: '764',
-            slug: 'readiness-offscreen',
-            html: readinessReviewHtml('stable'),
-            width: 480,
-            height: 360,
-            profileOwnership,
-          });
-          let source = await attachT010SourceFrame(harness);
-          await source.evaluate('window.__readinessFixture.paint()');
-          const settled = await source.evaluate('window.__readinessFixture.diagnostics()');
-          assert.deepEqual(
-            {
-              readyState: settled.readyState,
-              fonts: settled.fonts,
-              incompleteImages: settled.incompleteImages,
-              runningAnimations: settled.runningAnimations,
-            },
-            {
-              readyState: 'complete',
-              fonts: 'loaded',
-              incompleteImages: 0,
-              runningAnimations: 0,
-            },
-            'the source is genuinely settled before any frame-intersection change',
-          );
-          const visibleRaf = await source.evaluate(`new Promise(resolve => {
-            const started=performance.now();
-            requestAnimationFrame(()=>resolve({served:true,elapsed:performance.now()-started}));
-          })`);
-          assert.equal(visibleRaf.served, true);
-          assert.ok(visibleRaf.elapsed < 1000, `visible child rAF was served in ${visibleRaf.elapsed} ms`);
-
-          // Act: deliver the same zero-gap 40-tick native wheel burst a user
-          // sends through the overlay while the frame intersects the viewport.
-          await resetReviewObservations(harness);
-          const beforeWheel = await evaluate(harness.page, 'window.__review.getState().view.viewport.scrollY');
-          const wheelPoint = await evaluate(harness.page, `(() => {
-            const rect=document.querySelector('.dude-review-overlay').getBoundingClientRect();
-            return {x:rect.left+rect.width/2,y:rect.top+rect.height/2};
-          })()`);
-          await harness.page.send('Input.dispatchMouseEvent', {
-            type: 'mouseMoved',
-            x: wheelPoint.x,
-            y: wheelPoint.y,
-            button: 'none',
-            buttons: 0,
-          });
-          for (let tick = 0; tick < 40; tick += 1) {
-            await harness.page.send('Input.dispatchMouseEvent', {
-              type: 'mouseWheel',
-              x: wheelPoint.x,
-              y: wheelPoint.y,
-              deltaX: 0,
-              deltaY: 8,
-            });
-          }
-          const afterWheel = await until(async () => {
-            const state = await evaluate(harness.page, 'window.__review.getState()');
-            return !state.busy && state.view.viewport.scrollY > beforeWheel ? state : null;
-          }, 'settled visible wheel burst');
-
-          // Assert: ordinary scrolling changes the retained view without any
-          // user-visible readiness diagnosis.
-          assert.ok(afterWheel.view.viewport.scrollY >= beforeWheel + 300);
-          assert.deepEqual(
-            await evaluate(harness.page, 'window.__reviewMessages'),
-            [],
-            'settled visible scrolling is silent',
-          );
-          assert.equal(pendingReviewPhase(harness), 'pending');
-
-          // Arrange: move the still-active frame wholly below the emulated
-          // viewport. It remains laid out and script-enabled, but its sandbox
-          // deliberately has no allow-same-origin token.
-          const recovered = await reviewCommandOutcome(harness, { type: 'scroll', x: 0, y: 0 });
-          assert.equal(recovered.ok, true);
-          await resetReviewObservations(harness);
-          await evaluate(harness.page, `new Promise(resolve => {
-            const host=document.querySelector('[data-t010-regression-host]');
-            host.style.top='calc(100vh + 64px)';
-            requestAnimationFrame(()=>requestAnimationFrame(resolve));
-          })`);
-          const frameFacts = await evaluate(harness.page, `(() => {
-            const iframe=document.querySelector('.dude-review-frame iframe');
-            const rect=iframe.getBoundingClientRect();
-            return {
-              sandbox:iframe.getAttribute('sandbox'),
-              opaque:iframe.contentDocument===null,
-              rect:rect.toJSON(),
-              viewport:{width:innerWidth,height:innerHeight},
-              intersectionWidth:Math.max(0,Math.min(rect.right,innerWidth)-Math.max(rect.left,0)),
-              intersectionHeight:Math.max(0,Math.min(rect.bottom,innerHeight)-Math.max(rect.top,0)),
-            };
-          })()`);
-          assert.equal(frameFacts.sandbox, 'allow-scripts');
-          assert.equal(frameFacts.opaque, true, 'sandboxing gives the same-origin URL an opaque origin');
-          assert.ok(frameFacts.rect.top >= frameFacts.viewport.height);
-          assert.equal(frameFacts.intersectionWidth * frameFacts.intersectionHeight, 0);
-          await source.evaluate(`(() => {
-            window.__offscreenRaf={started:performance.now(),served:false,servedAt:null};
-            requestAnimationFrame(()=>{
-              window.__offscreenRaf.served=true;
-              window.__offscreenRaf.servedAt=performance.now();
-            });
-            return true;
-          })()`);
-
-          // Act: an explicit production scroll refresh now reaches the real
-          // four-second bridge deadline.
-          const timeoutStarted = performance.now();
-          const offscreen = await reviewCommandOutcome(harness, { type: 'scroll', x: 0, y: 80 });
-          const timeoutElapsed = performance.now() - timeoutStarted;
-
-          // Assert: zero replies plus a stalled child rAF prove this is the
-          // off-screen renderer throttle, not loading or an inspector refusal.
-          const offscreenProof = await source.evaluate(`({
-            diagnostics:window.__readinessFixture.diagnostics(),
-            raf:window.__offscreenRaf,
-            elapsed:performance.now()-window.__offscreenRaf.started,
-          })`);
-          assert.deepEqual(
-            { ok: offscreen.ok, code: offscreen.code, message: offscreen.message },
-            { ok: false, code: 'review_frame_unresponsive', message: frameMessage },
-          );
-          assert.ok(
-            timeoutElapsed >= 3900 && timeoutElapsed < 6500,
-            `off-screen bridge timeout was bounded at four seconds, observed ${timeoutElapsed} ms`,
-          );
-          assert.equal(offscreenProof.raf.served, false, 'the off-screen child rAF did not turn');
-          assert.ok(offscreenProof.elapsed >= 3900);
-          assert.deepEqual(
-            {
-              readyState: offscreenProof.diagnostics.readyState,
-              fonts: offscreenProof.diagnostics.fonts,
-              incompleteImages: offscreenProof.diagnostics.incompleteImages,
-              runningAnimations: offscreenProof.diagnostics.runningAnimations,
-            },
-            {
-              readyState: 'complete',
-              fonts: 'loaded',
-              incompleteImages: 0,
-              runningAnimations: 0,
-            },
-          );
-          assert.equal(
-            (await evaluate(harness.page, 'window.__reviewBridgeLog'))
-              .filter(event => event.type === 'dude-review-result').length,
-            0,
-            'the timed-out bridge query received no child result',
-          );
-          assert.deepEqual(
-            await evaluate(harness.page, 'window.__reviewMessages'),
-            [{ message: frameMessage, error: true, code: 'review_frame_unresponsive' }],
-          );
-          assert.equal(pendingReviewPhase(harness), 'pending');
-
-          // Restore visibility so the timed-out child work can drain, then
-          // trigger the bridge's own external-scroll notification. The parent
-          // moves the frame off-screen in the notification task, before the
-          // scheduled refresh frame runs.
-          await evaluate(harness.page, `new Promise(resolve => {
-            document.querySelector('[data-t010-regression-host]').style.top='-1px';
-            requestAnimationFrame(()=>requestAnimationFrame(resolve));
-          })`);
-          await until(
-            () => source.evaluate('window.__offscreenRaf.served'),
-            'previously throttled child rAF resumes on screen',
-          );
-          await until(
-            () => evaluate(harness.page, '!window.__review.getState().busy'),
-            'late off-screen bridge work drains',
-          );
-          assert.equal(
-            (await reviewCommandOutcome(harness, { type: 'scroll', x: 0, y: 0 })).ok,
-            true,
-            'the visible frame recovers before testing scheduled refresh',
-          );
-          await resetReviewObservations(harness);
-          await evaluate(harness.page, `(() => {
-            window.__scheduleOffscreenAt=null;
-            const move=event=>{
-              if(event.data?.type!=='dude-review-scrolled') return;
-              window.removeEventListener('message',move);
-              const iframe=document.querySelector('.dude-review-frame iframe');
-              document.querySelector('[data-t010-regression-host]').style.top='calc(100vh + 64px)';
-              // Preserve the production race that makes scheduleRefresh see
-              // the timeout: an already accepted scroll is waiting for the
-              // now-throttled child rAF, so its following view read queues
-              // behind that work and receives no bridge reply.
-              iframe.contentWindow.postMessage({
-                type:'dude-review-query',
-                channel:event.data.channel,
-                id:900000000,
-                op:'scroll',
-                x:0,
-                y:120,
-              },'*');
-              window.__scheduleOffscreenAt=performance.now();
-            };
-            window.addEventListener('message',move);
-          })()`);
-          await source.evaluate('scrollTo({left:0,top:120,behavior:"instant"})');
-          await until(
-            () => evaluate(harness.page, 'window.__scheduleOffscreenAt!==null'),
-            'real bridge scroll notification moves the frame off screen',
-          );
-          await until(
-            () => evaluate(harness.page, 'window.__review.getState().busy'),
-            'scheduled off-screen refresh starts',
-          );
-          await until(
-            () => evaluate(harness.page, `!window.__review.getState().busy
-              && performance.now()-window.__scheduleOffscreenAt>=3900`),
-            'scheduled off-screen refresh reaches its bridge deadline',
-            7_000,
-          );
-          const scheduledOffscreen = await evaluate(harness.page, `({
-            messages:window.__reviewMessages,
-            bridge:window.__reviewBridgeLog,
-            frameTop:document.querySelector('.dude-review-frame iframe').getBoundingClientRect().top,
-            viewportHeight:innerHeight,
-          })`);
-          assert.ok(scheduledOffscreen.frameTop >= scheduledOffscreen.viewportHeight);
-          assert.ok(scheduledOffscreen.bridge.some(event => event.type === 'dude-review-scrolled'));
-          assert.equal(
-            scheduledOffscreen.bridge.filter(event => event.type === 'dude-review-result').length,
-            0,
-            'the scheduled refresh exercised review_frame_unresponsive',
-          );
-          assert.deepEqual(
-            scheduledOffscreen.messages,
-            [],
-            'scheduleRefresh keeps review_frame_unresponsive silent',
-          );
-
-          // Arrange: save real markup, then remount that production state
-          // off-screen so initialize() takes its restore path.
-          await evaluate(harness.page, `new Promise(resolve => {
-            document.querySelector('[data-t010-regression-host]').style.top='-1px';
-            requestAnimationFrame(()=>requestAnimationFrame(resolve));
-          })`);
-          await until(
-            () => evaluate(harness.page, 'window.__reviewBridgeLog.some(event=>event.type==="dude-review-result")'),
-            'scheduled timeout work drains after visibility returns',
-          );
-          assert.equal(
-            (await reviewCommandOutcome(harness, { type: 'scroll', x: 0, y: 0 })).ok,
-            true,
-          );
-          await harness.command({ type: 'tool', tool: 'box' });
-          const annotationId = await harness.command({ type: 'addAtCenter' });
-          const saved = await harness.command({ type: 'save' });
-          const stored = harness.readWorking();
-          const restoredReview = {
-            ...harness.opened,
-            working: stored.state,
-            workingRevision: saved.workingRevision,
-          };
-
-          // Act: initialize must retry the same timeout rather than reporting
-          // after the first failed restore.
-          await harness.mount(restoredReview, 'light', false, true);
-          await until(
-            () => evaluate(harness.page, `(() => {
-              const values=window.__reviewChanges.map(state=>state.busy);
-              let first=values.indexOf(true);
-              if(first<0) return false;
-              let gap=values.indexOf(false,first+1);
-              return gap>=0&&values.indexOf(true,gap+1)>=0;
-            })()`),
-            'off-screen initialize retry begins after its first timeout',
-            7_000,
-          );
-          assert.deepEqual(
-            await evaluate(harness.page, 'window.__reviewMessages'),
-            [],
-            'initialize does not report the first transient timeout',
-          );
-          const initializedFailure = await until(async () => {
-            const timeline = await evaluate(harness.page, 'window.__reviewMessageTimeline');
-            return timeline.find(entry => entry.code === 'review_frame_unresponsive') ?? null;
-          }, 'specific initialize timeout diagnosis', 12_000);
-          const initializeElapsed = initializedFailure.at
-            - await evaluate(harness.page, 'window.__reviewMountedAt');
-          assert.ok(
-            initializeElapsed >= 7900,
-            `initialize retried until its eight-second bound, observed ${initializeElapsed} ms`,
-          );
-          assert.deepEqual(
-            {
-              message: initializedFailure.message,
-              error: initializedFailure.error,
-              code: initializedFailure.code,
-            },
-            { message: frameMessage, error: true, code: 'review_frame_unresponsive' },
-          );
-          assert.equal(
-            (await evaluate(harness.page, 'window.__reviewBridgeLog'))
-              .filter(event => event.type === 'dude-review-result').length,
-            0,
-          );
-          const retained = await evaluate(harness.page, 'window.__review.getState()');
-          assert.equal(retained.ready, false);
-          assert.ok(retained.annotations.some(annotation => annotation.id === annotationId));
-          assert.equal(pendingReviewPhase(harness), 'pending');
-          source = await until(
-            () => attachT010SourceFrame(harness).catch(() => null),
-            'remounted off-screen canonical frame',
-          );
-          const restoredChild = await source.evaluate('window.__readinessFixture.diagnostics()');
-          assert.deepEqual(
-            {
-              readyState: restoredChild.readyState,
-              fonts: restoredChild.fonts,
-              incompleteImages: restoredChild.incompleteImages,
-              runningAnimations: restoredChild.runningAnimations,
-            },
-            {
-              readyState: 'complete',
-              fonts: 'loaded',
-              incompleteImages: 0,
-              runningAnimations: 0,
-            },
-            'initialize reports frame silence even though the restored child is settled',
-          );
-        } finally {
-          if (harness) await harness.close();
-        }
-      });
-
-test('T013 Review readiness: unstable views, running transitions, and incomplete lazy images keep distinct diagnoses', {
-        timeout: 120_000,
-        concurrency: false,
-      }, async (context) => {
-        if (!t010BrowserReady(context)) return;
-        const profileOwnership = trackT010ReviewProfiles();
-        context.after(() => profileOwnership.finish(
-          'T013 visible readiness coverage leaves no exact Review profile created by this test process',
-        ));
-        const unsettledMessage = 'The mock kept changing while its view was read. Your markup is retained; try again.';
-        const notReadyMessage = 'The mock has not settled. Wait for its fonts, images, animations, and layout.';
-        let harness;
-        try {
-          // Arrange: retain one real annotation and server-side working
-          // revision before inducing any transient source behavior.
-          harness = await createT010ReviewHarness(context, {
-            number: '765',
-            slug: 'readiness-visible-causes',
-            html: readinessReviewHtml('stable'),
-            width: 480,
-            height: 360,
-            profileOwnership,
-          });
-          const source = await attachT010SourceFrame(harness);
-          await harness.command({ type: 'tool', tool: 'box' });
-          const annotationId = await harness.command({ type: 'addAtCenter' });
-          const saved = await harness.command({ type: 'save' });
-          const retainedWorking = harness.readWorking();
-          assert.ok(retainedWorking.state.annotations.some(annotation => annotation.id === annotationId));
-
-          // Act: a monotonic ordinary timer changes source text between the two
-          // complete view reads.
-          await setReadinessMode(source, 'unstable');
-          const unstableDiagnostics = await until(async () => {
-            const value = await source.evaluate('window.__readinessFixture.diagnostics()');
-            return value.readyState === 'complete' && value.fonts === 'loaded'
-              && value.mutationCount >= 2 ? value : null;
-          }, 'settled but mutating source');
-          await resetReviewObservations(harness);
-          const unstable = await reviewCommandOutcome(harness, { type: 'scroll', x: 0, y: 120 });
-
-          // Assert: this is a view-refresh mismatch, not loading or silence.
-          assert.deepEqual(
-            { ok: unstable.ok, code: unstable.code, message: unstable.message },
-            { ok: false, code: 'review_view_unsettled', message: unsettledMessage },
-          );
-          assert.deepEqual(
-            {
-              readyState: unstableDiagnostics.readyState,
-              fonts: unstableDiagnostics.fonts,
-              incompleteImages: unstableDiagnostics.incompleteImages,
-              runningAnimations: unstableDiagnostics.runningAnimations,
-            },
-            {
-              readyState: 'complete',
-              fonts: 'loaded',
-              incompleteImages: 0,
-              runningAnimations: 0,
-            },
-          );
-          assert.deepEqual(
-            await evaluate(harness.page, 'window.__reviewMessages'),
-            [{ message: unsettledMessage, error: true, code: 'review_view_unsettled' }],
-          );
-          assert.deepEqual(harness.readWorking(), retainedWorking, 'unsettled refresh retains saved markup bytes');
-          assert.equal(pendingReviewPhase(harness), 'pending', 'unsettled refresh does not consume the waiter');
-
-          // Arrange + Act: exercise the same mismatch through the bridge's
-          // external-scroll notification and scheduleRefresh().
-          const quiescent = await settleReadinessFixture(harness, source);
-          assert.deepEqual(
-            {
-              mutationTimerActive: quiescent.diagnostics.mutationTimerActive,
-              mutationInFlight: quiescent.diagnostics.mutationInFlight,
-              generationAdvanced: quiescent.diagnostics.lastMutationGeneration
-                < quiescent.diagnostics.mutationGeneration,
-              engineBusy: quiescent.state.busy,
-            },
-            {
-              mutationTimerActive: false,
-              mutationInFlight: 0,
-              generationAdvanced: true,
-              engineBusy: false,
-            },
-            'stable mode clears and supersedes the mutation interval before recovery',
-          );
-          assert.equal(
-            (await reviewCommandOutcome(harness, { type: 'scroll', x: 0, y: 0 })).ok,
-            true,
-          );
-          await setReadinessMode(source, 'unstable');
-          await resetReviewObservations(harness);
-          await source.evaluate('scrollTo({left:0,top:80,behavior:"instant"})');
-          const scheduledUnsettled = await until(async () => {
-            const value = await evaluate(harness.page, `({
-              busy:window.__review.getState().busy,
-              messages:window.__reviewMessages,
-              bridge:window.__reviewBridgeLog,
-            })`);
-            const results = value.bridge.filter(event => event.type === 'dude-review-result');
-            return !value.busy && results.length >= 2 ? value : null;
-          }, 'scheduled unsettled refresh');
-          const scheduledSignatures = scheduledUnsettled.bridge
-            .filter(event => event.type === 'dude-review-result' && event.signature)
-            .map(event => event.signature);
-          assert.ok(new Set(scheduledSignatures).size >= 2,
-            'the two scheduled production reads returned different signatures');
-          assert.deepEqual(
-            scheduledUnsettled.messages,
-            [],
-            'scheduleRefresh keeps review_view_unsettled silent',
-          );
-
-          // Arrange + Act: a genuine running CSS transition must still be
-          // refused by the unchanged inspector readiness gate.
-          await settleReadinessFixture(harness, source);
-          assert.equal(
-            (await reviewCommandOutcome(harness, { type: 'scroll', x: 0, y: 0 })).ok,
-            true,
-          );
-          const armedAnimation = await setReadinessMode(source, 'scroll-animation');
-          assert.equal(armedAnimation.runningAnimations, 0);
-          assert.equal(armedAnimation.incompleteImages, 0);
-          await resetReviewObservations(harness);
-          const animation = await reviewCommandOutcome(harness, { type: 'scroll', x: 0, y: 120 });
-          const animationDiagnostics = await source.evaluate('window.__readinessFixture.diagnostics()');
-          assert.deepEqual(
-            { ok: animation.ok, code: animation.code, message: animation.message },
-            { ok: false, code: 'review_not_ready', message: notReadyMessage },
-          );
-          assert.ok(
-            animationDiagnostics.runningAnimations > 0,
-            'the production scroll started the transition that caused review_not_ready',
-          );
-          assert.deepEqual(
-            await evaluate(harness.page, 'window.__reviewMessages'),
-            [{ message: notReadyMessage, error: true, code: 'review_not_ready' }],
-          );
-
-          // Arrange + Act: schedule the same genuine refusal from a native
-          // source scroll. The bridge result identifies the swallowed code.
-          await settleReadinessFixture(harness, source);
-          assert.equal(
-            (await reviewCommandOutcome(harness, { type: 'scroll', x: 0, y: 0 })).ok,
-            true,
-          );
-          await setReadinessMode(source, 'scroll-animation');
-          await resetReviewObservations(harness);
-          await source.evaluate('scrollTo({left:0,top:80,behavior:"instant"})');
-          const scheduledNotReady = await until(async () => {
-            const value = await evaluate(harness.page, `({
-              busy:window.__review.getState().busy,
-              messages:window.__reviewMessages,
-              bridge:window.__reviewBridgeLog,
-            })`);
-            return !value.busy
-              && value.bridge.some(event => event.error === 'review_not_ready') ? value : null;
-          }, 'scheduled animation refusal');
-          assert.deepEqual(
-            scheduledNotReady.messages,
-            [],
-            'scheduleRefresh keeps review_not_ready silent',
-          );
-
-          // Arrange + Act: an invalid lazy image has no natural pixels even
-          // after its error completes, and must remain a genuine readiness
-          // refusal independent of animation state.
-          await settleReadinessFixture(harness, source);
-          assert.equal(
-            (await reviewCommandOutcome(harness, { type: 'scroll', x: 0, y: 0 })).ok,
-            true,
-          );
-          await setReadinessMode(source, 'image');
-          const imageDiagnostics = await until(async () => {
-            const value = await source.evaluate('window.__readinessFixture.diagnostics()');
-            return value.images === 1 && value.incompleteImages === 1 ? value : null;
-          }, 'incomplete lazy image');
-          assert.equal(imageDiagnostics.runningAnimations, 0);
-          await resetReviewObservations(harness);
-          const image = await reviewCommandOutcome(harness, { type: 'scroll', x: 0, y: 120 });
-
-          // Assert: collapsing either the timeout or changing-view diagnosis
-          // back into review_not_ready makes these exact-code oracles fail.
-          assert.deepEqual(
-            { ok: image.ok, code: image.code, message: image.message },
-            { ok: false, code: 'review_not_ready', message: notReadyMessage },
-          );
-          assert.deepEqual(
-            new Set([unstable.code, animation.code, image.code]),
-            new Set(['review_view_unsettled', 'review_not_ready']),
-          );
-          assert.deepEqual(harness.readWorking(), retainedWorking);
-          assert.equal(pendingReviewPhase(harness), 'pending');
-          assert.equal(
-            saved.workingRevision,
-            `sha256:${sha256(fs.readFileSync(path.join(harness.reviewDirectory, 'working.json')))}`,
-          );
-        } finally {
-          if (harness) await harness.close();
-        }
-      });
-
-test('T013 Review readiness: initialize retries genuine and changing-view refusals then reports the repeated cause', {
-        timeout: 120_000,
-        concurrency: false,
-      }, async (context) => {
-        if (!t010BrowserReady(context)) return;
-        const profileOwnership = trackT010ReviewProfiles();
-        context.after(() => profileOwnership.finish(
-          'T013 initialize coverage leaves no exact Review profile created by this test process',
-        ));
+        context.after(() => profileOwnership.finish('T013 Pause waits leave no Review profile'));
+        const spin = '<style>@keyframes s{to{transform:rotate(1turn)}}#wait{width:20px;animation:s .4s linear infinite}</style><p id="wait">o</p>';
         const cases = [
-          {
-            mode: 'animation',
-            number: '766',
-            slug: 'readiness-initialize-animation',
-            code: 'review_not_ready',
-            message: 'The mock has not settled. Wait for its fonts, images, animations, and layout.',
-          },
-          {
-            mode: 'unstable',
-            number: '767',
-            slug: 'readiness-initialize-unsettled',
-            code: 'review_view_unsettled',
-            message: 'The mock kept changing while its view was read. Your markup is retained; try again.',
-          },
+          ['animation', readinessReviewHtml('animation'), 'review_not_ready', /^The mock has not settled\./],
+          ['unstable', readinessReviewHtml('unstable'), 'review_view_unsettled', /^The mock kept changing/],
+          ['endless', `<!doctype html>${spin}`, 'review_not_ready', /^An animation on this screen repeats forever/],
+          ['picture', '<!doctype html><img alt="" src="data:image/png;base64,AA==">', 'review_not_ready', /^The mock has not settled\. Wait for its fonts, images/],
+          ['spinner', `<!doctype html>${spin}<script>setTimeout(()=>document.getElementById('wait').remove(),1200)</script>`, null, null],
         ];
-        const observedCodes = [];
-        for (const fixture of cases) {
-          let harness;
+        for (const [index, [name, html, code, message]] of cases.entries()) {
+          const harness = await createT010ReviewHarness(context, {
+            number: String(766 + index), slug: `readiness-${name}`, html, width: 480, height: 360, play: true, profileOwnership,
+          });
           try {
-            // Arrange: mount an initially non-ready real source without waiting
-            // for the engine. Its bridge and all retry timing remain production.
-            harness = await createT010ReviewHarness(context, {
-              number: fixture.number,
-              slug: fixture.slug,
-              html: readinessReviewHtml(/** @type {any} */ (fixture.mode)),
-              width: 480,
-              height: 360,
-              waitForInitialReady: false,
-              profileOwnership,
-            });
-            const source = await until(
-              () => attachT010SourceFrame(harness).catch(() => null),
-              `${fixture.mode} initialize source frame`,
-            );
-            const diagnostics = await until(async () => {
-              const value = await source.evaluate('window.__readinessFixture.diagnostics()');
-              if (value.readyState !== 'complete' || value.fonts !== 'loaded') return null;
-              if (fixture.mode === 'animation') return value.runningAnimations > 0 ? value : null;
-              return value.mutationCount >= 2 ? value : null;
-            }, `${fixture.mode} initialize cause`);
-
-            // Act: observe at least two production refusals before the bounded
-            // initialize loop is allowed to give up.
-            const retried = await until(async () => {
-              const value = await evaluate(harness.page, `({
-                ready:window.__review.getState().ready,
-                messages:window.__reviewMessages,
-                bridge:window.__reviewBridgeLog,
-              })`);
-              if (fixture.code === 'review_not_ready') {
-                return value.bridge.filter(event=>event.error==='review_not_ready').length >= 2
-                  ? value : null;
-              }
-              const signatures = value.bridge
-                .filter(event=>event.type==='dude-review-result'&&event.signature)
-                .map(event=>event.signature);
-              return new Set(signatures).size >= 2 ? value : null;
-            }, `${fixture.mode} initialize retries`);
-
-            // Assert: transient attempts are silent and the source evidence
-            // identifies the expected cause rather than another diagnosis.
-            assert.equal(retried.ready, false);
-            assert.deepEqual(retried.messages, [], 'initialize does not report a retryable attempt');
-            if (fixture.mode === 'animation') {
-              assert.ok(diagnostics.runningAnimations > 0);
-              assert.equal(diagnostics.incompleteImages, 0);
-            } else {
-              assert.equal(diagnostics.runningAnimations, 0);
-              assert.equal(diagnostics.incompleteImages, 0);
+            const state = await evaluate(harness.page, 'window.__review.getState()');
+            assert.deepEqual([state.mode, state.ready, state.pause.available], ['play', true, true], `${name}: Play needs no settled view`);
+            assert.deepEqual(await evaluate(harness.page, 'window.__reviewMessages'), []);
+            const started = performance.now(), outcome = await reviewCommandOutcome(harness, { type: 'pause' }), took = performance.now() - started;
+            const after = await evaluate(harness.page, 'window.__review.getState()');
+            if (code === null) {
+              assert.ok(outcome.ok && after.mode === 'pause', `${name}: Pause waits for what goes away by itself`);
+              continue;
             }
-
-            const failure = await until(async () => {
-              const timeline = await evaluate(harness.page, 'window.__reviewMessageTimeline');
-              return timeline.find(entry => entry.code === fixture.code) ?? null;
-            }, `${fixture.mode} initialize give-up`, 12_000);
-            const elapsed = failure.at - await evaluate(harness.page, 'window.__reviewMountedAt');
-            assert.ok(
-              elapsed >= 7900,
-              `${fixture.mode} initialize retried until eight seconds, observed ${elapsed} ms`,
-            );
-            assert.deepEqual(
-              { message: failure.message, error: failure.error, code: failure.code },
-              { message: fixture.message, error: true, code: fixture.code },
-            );
-            assert.equal(
-              (await evaluate(harness.page, 'window.__reviewMessageTimeline')).length,
-              1,
-              'the bounded give-up reports once rather than once per retry',
-            );
+            assert.equal(outcome.code, code, name);
+            assert.match(outcome.message, message);
+            assert.ok(took >= 7900, `${name}: asked again until eight seconds, observed ${took} ms`);
+            assert.deepEqual([after.mode, after.snapshots.length, after.pending], ['play', 0, null]);
+            assert.equal((await evaluate(harness.page, 'window.__reviewMessages')).length, 1, `${name}: one message, not one per attempt`);
             assert.equal(pendingReviewPhase(harness), 'pending');
-            observedCodes.push(failure.code);
           } finally {
-            if (harness) await harness.close();
+            await harness.close();
           }
         }
-        assert.deepEqual(
-          observedCodes,
-          ['review_not_ready', 'review_view_unsettled'],
-          'initialize preserves the specific cause it kept encountering',
-        );
       });
 
 test('T013 Review readiness: offline canonical mock with meta Content-Security-Policy becomes ready without timing out', {
@@ -3483,13 +2572,12 @@ test('T013 capture readiness: a fresh capture refused by a running animation say
           documentHeight: 240,
         };
         const captureState = (seed) => ({
+          trace: [],
           annotations: [],
-          notes: '',
-          tool: 'select',
-          selectedId: null,
-          caret: null,
+          stateRevision: `sha256:${sha256(`state:${seed}`)}`,
           view: {
             viewport: captureViewport,
+            scrolls: [],
             signature: `sha256:${sha256(`host:${seed}`)}`,
           },
           palette: {
@@ -3581,1145 +2669,1328 @@ test('T013 capture readiness: a fresh capture refused by a running animation say
         );
       });
 
-test('T012 anchoring regression: root scrolling retains an unchanged annotation', {
-        timeout: 120_000,
-        concurrency: false,
-      }, async (context) => {
-        if (!t010BrowserReady(context)) return;
-        const profileOwnership = trackT010ReviewProfiles();
-        context.after(() => profileOwnership.finish(
-          'T012 root-scroll control leaves no exact Review profile created by this test process',
-        ));
-        const evidence = createT010Evidence(context, 't012-anchor-root-control');
-        const html = [
-          '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">',
-          '<style>html,body{margin:0}body{min-height:1400px;font:16px system-ui}',
-          '#target{display:block;margin:120px 24px 0;padding:16px;width:260px}</style>',
-          '<button id="target">Unchanged root-scroll target</button>',
-        ].join('');
-        let harness;
-        try {
-          // Arrange.
-          harness = await createT010ReviewHarness(context, {
-            number: '757',
-            slug: 'root-anchor-control',
-            html,
-            width: 480,
-            height: 360,
-            profileOwnership,
-          });
-          await harness.command({ type: 'element', selector: '#target' });
-          const initialTarget = await evaluate(harness.page, 'window.__review.getState().target');
-          const annotationId = await harness.command({ type: 'addComment' });
-          await harness.command({
-            type: 'edit',
-            id: annotationId,
-            changes: { comment: 'Root scrolling must not change this anchor identity.' },
-          });
-          await harness.command({ type: 'save' });
+/*
+ * Feature 100: direct capture and sealing, without the Review UI. The reviewer
+ * is a separate browser that acts on the served mock with real input and records
+ * what it did. A capture gets only that record, so it has to reach the same
+ * screen on its own.
+ */
+const CAPTURE_PALETTE = Object.freeze({
+  stroke: '#d13438', background: '#ffffff', foreground: '#242424', highlightFill: '#fff4ce',
+  highlightStroke: '#c19c00', selection: '#0f6cbd', fontFamily: 'Segoe UI',
+});
+const captureMark = (overrides) => ({ id: randomUUID(), tool: 'box', x1: 20, y1: 150, x2: 120, y2: 200,
+  comment: '', replacement: '', styleNote: '', element: null, ...overrides });
 
-          // Act: take the ordinary production root-scroll route offscreen and
-          // back, then exercise the same inactive/active path as Back/re-enter.
-          await harness.command({ type: 'scroll', x: 0, y: 600 });
-          const offscreen = await evaluate(harness.page, 'window.__review.getState()');
-          await harness.command({ type: 'scroll', x: 0, y: 0 });
-          await harness.command({ type: 'element', selector: '#target' });
-          const returnedTarget = await evaluate(harness.page, 'window.__review.getState().target');
-          await evaluate(harness.page, 'window.__review.update({ active: false })');
-          await evaluate(harness.page, 'window.__review.update({ active: true })');
-          const returned = await until(
-            () => evaluate(harness.page, `(() => {
-              const state = window.__review.getState();
-              return state.ready && !state.busy ? state : null;
-            })()`),
-            'unchanged root anchor after re-entry',
-            15_000,
-          );
+/**
+ * `files` are what a mock served here loads beside itself: name to [type, content].
+ * @param {import('node:test').TestContext} context
+ * @param {{width?:number,height?:number,deviceScale?:number,files?:Record<string,[string,string|Buffer]>}} [options]
+ */
+async function startReviewer(context, { width = 320, height = 240, deviceScale = 1, files = {} } = {}) {
+  let mock = '';
+  const server = createServer((request, response) => {
+    const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+    const [type, body] = url.pathname === '/host'
+      ? ['text/html', `<!doctype html><style>html,body{margin:0;overflow:hidden}iframe{border:0;width:${width}px;height:${height}px;display:block}</style><iframe sandbox="allow-scripts" src="${url.searchParams.get('frame')}"></iframe>`]
+      : url.pathname === '/review/inspector.mjs'
+        ? ['text/javascript', fs.readFileSync(path.join(ROOT, 'src/extensions/dude/ui/review/inspector.mjs'))]
+        : files[path.posix.basename(url.pathname)] ?? ['text/html', mock];
+    response.writeHead(200, { 'content-type': `${type}; charset=utf-8`, 'access-control-allow-origin': '*' });
+    response.end(body);
+  });
+  await new Promise((resolve) => { server.listen(0, '127.0.0.1', () => resolve(undefined)); });
+  const base = `http://127.0.0.1:${/** @type {import('node:net').AddressInfo} */ (server.address()).port}`;
+  const driver = await startBrowser(deviceScale);
+  context.after(async () => {
+    await cleanupBrowserDriver(driver);
+    server.close();
+  });
+  const { page } = driver;
+  await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: deviceScale, mobile: false });
+  await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  let source, trace;
+  const quote = JSON.stringify;
+  const inspect = (call) => source.evaluate(`globalThis.__inspector.${call}`);
+  const target = (selector) => inspect(`describeTarget(document.querySelector(${quote(selector)}))`);
+  const reviewer = {
+    /** Load one mock fresh: HTML served here, or the frame URL the Canvas serves. @param {string} input */
+    async open(input) {
+      const frame = input.startsWith('http') ? input : `${base}/review-source/${randomUUID()}/mock.html`;
+      if (frame !== input) mock = input;
+      await page.send('Page.navigate', { url: 'about:blank' });
+      await until(async () => !(await page.send('Target.getTargets')).targetInfos.some(({ type }) => type === 'iframe'), 'earlier frame closed');
+      await page.send('Page.navigate', { url: `${base}/host?frame=${encodeURIComponent(frame)}` });
+      source = await until(() => attachT010SourceFrame({ page, opened: { framePath: new URL(frame).pathname } }), 'reviewed frame');
+      await until(() => source.evaluate(`document.readyState === 'complete' && import('/review/inspector.mjs')
+        .then((module) => { globalThis.__inspector = module.createInspector(document, window); return true; })`), 'reviewed inspector');
+      await evaluate(page, "document.querySelector('iframe').focus()");
+      trace = [];
+    },
+    evaluate: (expression) => source.evaluate(expression),
+    inspect,
+    target,
+    record: (step) => { trace.push(step); },
+    async click(selector, { x = 0.5, y = 0.5 } = {}) {
+      const step = { kind: 'click', target: await target(selector), x, y };
+      const point = await until(async () => {
+        const at = await source.evaluate(`(() => { const r = document.querySelector(${quote(selector)}).getBoundingClientRect(); return { x: r.left + r.width * ${x}, y: r.top + r.height * ${y} }; })()`);
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
+        return await source.evaluate(`document.querySelector(${quote(selector)}).matches(':hover')`) ? at : null;
+      }, `pointer over ${selector}`);
+      await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', buttons: 0, clickCount: 1 });
+      trace.push(step);
+    },
+    async type(selector, value, kind = 'change') {
+      const step = { kind, target: await target(selector), value };
+      await source.evaluate(`{ const field = document.querySelector(${quote(selector)}); field.focus(); field.select(); }`);
+      for (const character of value) await page.send('Input.insertText', { text: character });
+      if (!value) for (const type of ['rawKeyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+      if (kind === 'change') await source.evaluate(`document.querySelector(${quote(selector)}).blur()`);
+      trace.push(step);
+    },
+    /** A native list cannot be scripted, so make the one change it would make. */
+    async choose(selector, value) {
+      const step = { kind: 'change', target: await target(selector), value };
+      await source.evaluate(`{ const list = document.querySelector(${quote(selector)}); list.focus(); list.value = ${quote(value)};
+        for (const type of ['input', 'change']) list.dispatchEvent(new Event(type, { bubbles: true })); }`);
+      trace.push(step);
+    },
+    async press(key, windowsVirtualKeyCode, shift = false) {
+      const step = { kind: 'key', target: await inspect('describeTarget(document.activeElement)'), key, shift };
+      const text = { Enter: '\r', Space: ' ' }[key];
+      const event = { key: key === 'Space' ? ' ' : key, code: key, windowsVirtualKeyCode, modifiers: shift ? 8 : 0 };
+      await page.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...event, ...(text ? { text } : {}) });
+      await page.send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
+      trace.push(step);
+    },
+    /** What Pause saves, once the pointer and focus have left and the view holds still. */
+    async lock({ label = 'Screen', pins = /** @type {string[]} */ ([]), marks = /** @type {any[]} */ ([]) } = {}) {
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: -1, y: -1 }, source.sessionId);
+      await evaluate(page, "document.querySelector('iframe').blur()");
+      let prior = null;
+      const view = await until(async () => {
+        const { viewport, scrolls, signature } = await inspect('readView()');
+        const settled = prior === signature;
+        prior = signature;
+        await new Promise((resolve) => { setTimeout(resolve, 100); });
+        return settled ? { viewport, scrolls, signature } : null;
+      }, 'settled reviewed view');
+      const annotations = [];
+      for (const selector of pins) {
+        const { element, scrollBasis } = await inspect(`describeSelector(${quote(selector)})`);
+        const at = { x: element.rect.x + 14, y: element.rect.y + 14 };
+        annotations.push(captureMark({ tool: 'comment', x1: at.x, y1: at.y, x2: at.x, y2: at.y, element, scrollBasis }));
+      }
+      return { id: randomUUID(), label, trace: structuredClone(trace), view, stateRevision: await inspect('stateRevision()'),
+        annotations: [...annotations, ...marks.map(captureMark)] };
+    },
+  };
+  return reviewer;
+}
 
-          // Assert.
-          assert.equal(offscreen.view.viewport.scrollY, 600);
-          assert.equal(offscreen.annotations.length, 1);
-          assert.equal(offscreen.stale, false);
-          assert.deepEqual(returnedTarget, initialTarget);
-          assert.equal(returned.annotations.length, 1);
-          assert.equal(returned.stale, false);
-          const screenshot = evidence.image('root-scroll-returned.png', await harness.screenshot());
-          evidence.json('root-scroll-control.json', {
-            case: context.name,
-            verification: {
-              command: "DUDE_CANVAS_BROWSER_REQUIRED=1 node --test --test-name-pattern='T012 anchoring regression:' scripts/dude-canvas-ui/browser.test.mjs",
-              result: 'pass',
-            },
-            browser: harness.browser.info.Browser,
-            initialTarget,
-            offscreen: {
-              scrollY: offscreen.view.viewport.scrollY,
-              annotationCount: offscreen.annotations.length,
-              stale: offscreen.stale,
-            },
-            returnedTarget,
-            returned: {
-              scrollY: returned.view.viewport.scrollY,
-              annotationCount: returned.annotations.length,
-              stale: returned.stale,
-              error: returned.error,
-            },
-            screenshot,
-          });
-        } finally {
-          if (harness) await harness.close();
-        }
-      });
+/** One pending preview request on the real provider, adapter, and HTTP server. @param {import('node:test').TestContext} context */
+async function createSealFixture(context, { number, slug, html, assets = /** @type {Record<string,string|Buffer>} */ ({ 'notes.css': 'p { margin: 0; }\n' }) }) {
+  const { createNeedsYou, createReview, openInstance, closeInstance } = await load089Modules();
+  const workspace = createReviewWorkspaceFixture();
+  const feature = workspace.addFeature(number, slug, html, assets);
+  const adapter = createReview({ root: workspace.root });
+  const provider = createNeedsYou({ root: workspace.root, reviewAdapter: adapter });
+  const sends = [], controller = new AbortController(), sessionId = `100-session-${randomUUID()}`;
+  provider.bindSession(/** @type {any} */ ({ sessionId, send: async (input) => { sends.push(input); return 'unexpected'; },
+    rpc: { queue: { pendingItems: async () => ({ items: [], steeringMessages: [], inFlightSteeringCount: 0 }) } } }));
+  const request = {
+    owner: 'dude-spec-lead', requestRef: `100-${slug}`, scope: feature.scope,
+    source: { kind: 'file', path: feature.ideaPath, revision: workspace.revision(fs.readFileSync(path.join(workspace.root, ...feature.ideaPath.split('/')))) },
+    revision: `100-${slug}-revision`, class: 'preview', prompt: 'Review this exact mock.', whyHuman: 'Visual feedback requires the user.',
+    unblocks: 'The design owner can revise the mock.', blocking: true, fields: feature.preview,
+  };
+  const toolCallId = `100-tool-${randomUUID()}`;
+  const waiter = provider.tool.handler({ op: 'request', request }, { sessionId, toolName: 'dude_needs_you', toolCallId, signal: controller.signal });
+  const record = () => provider.read().requests.find((entry) => entry.request.requestRef === request.requestRef);
+  await until(() => record()?.phase === 'pending', `pending ${request.requestRef}`);
+  const instanceId = `100-${randomUUID()}`;
+  const instance = await openInstance(instanceId, () => {}, completeProjection({ slug, number }), { root: workspace.root }, provider);
+  const { origin } = new URL(instance.url);
+  const post = async (route, body = {}) => {
+    const response = await fetch(`${origin}/api/needs-you/${route}`, { method: 'POST', headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({ requestHandle: record().requestHandle, revision: request.revision, ...body }) });
+    return { status: response.status, body: await response.json() };
+  };
+  context.after(async () => {
+    controller.abort();
+    await closeInstance(instanceId);
+    provider.dispose();
+    await Promise.allSettled([waiter]);
+    workspace.close();
+    assert.equal(sends.length, 0, 'review never starts a new turn');
+  });
+  const opened = await post('review/open');
+  assert.equal(opened.status, 202, JSON.stringify(opened.body));
+  const { submissionId, framePath } = opened.body;
+  const directory = `${feature.specDirectory}/reviews/${submissionId}`;
+  let { workingRevision } = opened.body;
+  return {
+    workspace, feature, adapter, waiter, record, submissionId, directory, browser: opened.body.capture.browser,
+    /** The provider's own binding, for driving the adapter directly. */
+    liveInput: (overrides = {}) => {
+      const { workspaceId, providerGeneration } = provider.read(), { requestHandle, request: live } = record();
+      return { root: path.resolve(workspace.root), workspaceId, sessionId, providerGeneration, toolCallId, requestHandle, request: live,
+        submissionId, workingRevision, origin, signal: new AbortController().signal, checkCurrent: async () => {}, ...overrides };
+    },
+    frameUrl: `${origin}${framePath}`,
+    file: (name) => path.join(workspace.root, ...`${directory}/${name}`.split('/')),
+    files: () => fs.readdirSync(path.join(workspace.root, ...directory.split('/'))).sort(),
+    async save(snapshots, notes = '') {
+      const saved = await post('review/save', { submissionId, workingRevision,
+        working: { snapshots, notes, palette: CAPTURE_PALETTE, tool: 'select', selectedId: null, caret: null } });
+      assert.equal(saved.status, 202, JSON.stringify(saved.body));
+      ({ workingRevision } = saved.body);
+    },
+    /** A refused Send leaves the exact draft alone on disk, and the request still waiting. */
+    async refusedSeal(name) {
+      const before = fs.readFileSync(this.file('working.json')), refused = await this.seal();
+      assert.deepEqual([this.files(), fs.readFileSync(this.file('working.json')).equals(before)], [['working.json'], true], `${name}: the draft is all there is, unchanged`);
+      const { phase, reviewing, receipt } = record();
+      assert.deepEqual([phase, reviewing, receipt], ['pending', false, null], `${name}: the request still waits`);
+      return [refused.status, refused.body.error, refused.body.message, ...[refused.body.snapshotId, refused.body.annotationId].filter(Boolean)];
+    },
+    seal: (revisionText) => post('review/seal', { submissionId, workingRevision, ...(revisionText ? { revisionText } : {}) }),
+    respond: (text) => post('respond', { response: { class: 'preview', action: 'annotations', submissionId, ...(text ? { text } : {}) } }),
+    async history(selected = {}) {
+      const image = Object.hasOwn(selected, 'snapshotId');
+      const query = new URLSearchParams({ ideaPath: feature.ideaPath, specPath: feature.specPath, ...selected });
+      const response = await fetch(`${origin}/api/needs-you/review/history${image ? '/image' : ''}?${query}`);
+      return { status: response.status, type: response.headers.get('content-type'),
+        body: image && response.ok ? Buffer.from(await response.arrayBuffer()) : await response.json() };
+    },
+  };
+}
 
-test('T012 anchoring regression: nested-scroll Open comment clips then recovers before delivery', {
+/** Screen n is n presses in, and its background alone says which screen it is. */
+const COUNTED_SCREENS = `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;font:16px/20px system-ui}
+body{background:rgb(16,80,160)}#next{position:absolute;left:20px;top:20px;width:120px;height:40px}#where{position:absolute;left:20px;top:80px;width:160px;margin:0;padding:8px;background:#fff}</style>
+<button id="next" type="button">Next</button><p id="where">Screen 0</p><script>let count = 0;
+document.getElementById('next').onclick = () => { count += 1; document.body.style.background = 'rgb(' + (16 + count * 24) + ',80,160)'; document.getElementById('where').textContent = 'Screen ' + count; };</script>`;
+
+/** Every claim about one sealed, delivered submission, read back from disk, the waiter, and history. */
+async function assertDelivered(fixture, snapshots, sealed, { revisionText, notes }) {
+  const { decodePng } = await import('../../src/extensions/dude/lib/review/png.mjs');
+  const marked = snapshots.filter(({ annotations }) => annotations.length);
+  const names = marked.map((_, index) => `snapshot-0${index + 1}.png`);
+  const revision = (bytes) => `sha256:${sha256(bytes)}`;
+  assert.equal(sealed.status, 202, JSON.stringify(sealed.body));
+  assert.deepEqual(sealed.body, {
+    status: 'sealed', submissionId: fixture.submissionId, workingRevision: revision(fs.readFileSync(fixture.file('working.json'))),
+    reportPath: `${fixture.directory}/report.md`, imagePaths: names.map((name) => `${fixture.directory}/${name}`),
+    provenancePath: `${fixture.directory}/provenance.json`, sent: false, applied: false,
+  });
+  assert.deepEqual(fixture.files(), ['provenance.json', 'report.md', ...names, 'working.json']);
+  const provenance = JSON.parse(fs.readFileSync(fixture.file('provenance.json'), 'utf8'));
+  const report = fs.readFileSync(fixture.file('report.md'), 'utf8');
+  const images = names.map((name) => fs.readFileSync(fixture.file(name)));
+  assert.deepEqual(Object.keys(provenance), ['version', 'submissionId', 'scope', 'requestRef', 'requestRevision', 'preview',
+    'workingRevision', 'reportRevision', 'revisionText', 'snapshots']);
+  assert.deepEqual([provenance.version, provenance.revisionText, provenance.reportRevision], [3, revisionText, revision(report)]);
+  for (const [index, snapshot] of marked.entries()) {
+    const entry = provenance.snapshots[index], id = `S${index + 1}`;
+    assert.deepEqual(Object.keys(entry), ['id', 'label', 'filename', 'imageRevision', 'width', 'height', 'viewport', 'scrolls',
+      'traceSummary', 'traceRevision', 'annotationRevision', 'capture']);
+    assert.deepEqual([entry.id, entry.label, entry.filename, entry.imageRevision], [id, snapshot.label, names[index], revision(images[index])]);
+    assert.deepEqual(entry.traceSummary, { steps: snapshot.trace.length, clicks: snapshot.trace.length, edits: 0, keys: 0 });
+    assert.deepEqual([entry.capture.mode, entry.capture.colorSpace, entry.capture.stateRevision], ['fresh-viewport', 'srgb', snapshot.stateRevision]);
+    assert.equal(entry.capture.beforeSignature, entry.capture.afterSignature);
+    assert.deepEqual(decodedPixel(decodePng(images[index]), 300, 230).slice(0, 3), [16 + snapshot.trace.length * 24, 80, 160], `${id} shows its own screen`);
+    const section = report.slice(report.indexOf(`## Snapshot ${id}: ${snapshot.label}\n`));
+    assert.ok(section.startsWith(`## Snapshot ${id}`) && section.slice(0, 400).includes(entry.imageRevision), `${id} names its own image`);
+    snapshot.annotations.forEach(({ tool }, mark) => assert.ok(section.includes(`\n### ${id}-${mark + 1}. ${tool}\n`)));
+  }
+  assert.equal(report.split('## Overall notes').length - 1, notes ? 1 : 0);
+
+  // Delivery: the original waiter gets the same bytes, paired in report order.
+  const delivered = await fixture.respond(revisionText ?? undefined);
+  assert.equal(delivered.status, 202, JSON.stringify(delivered.body));
+  const result = await fixture.waiter, { review } = JSON.parse(result.textResultForLlm);
+  assert.equal(review.report.text, report);
+  assert.deepEqual(result.binaryResultsForLlm.map(({ data }) => revision(Buffer.from(data, 'base64'))), images.map(revision));
+  result.binaryResultsForLlm.forEach(({ description }, index) => {
+    const { id, filename, imageRevision, markerRange } = review.snapshots[index];
+    assert.deepEqual([id, filename, imageRevision, markerRange], [`S${index + 1}`, names[index], revision(images[index]),
+      { first: `S${index + 1}-1`, last: `S${index + 1}-${marked[index].annotations.length}` }]);
+    for (const part of [id, filename, imageRevision, markerRange.first, markerRange.last]) assert.ok(description.includes(part), description);
+  });
+  assert.equal(Object.hasOwn(review, 'image'), marked.length === 1);
+  assert.equal((await fixture.respond(revisionText ?? undefined)).body.error, 'already_consumed');
+
+  // History: metadata as JSON, and each image by position alone.
+  const detail = await fixture.history({ submissionId: fixture.submissionId });
+  assert.deepEqual([detail.body.report, detail.body.provenance, detail.body.editable], [report, provenance, false]);
+  assert.deepEqual((await fixture.history()).body.items.map(({ snapshots: entries }) => entries), [detail.body.snapshots]);
+  for (const [index, image] of images.entries()) {
+    const { id } = detail.body.snapshots[index];
+    const served = await fixture.history({ submissionId: fixture.submissionId, snapshotId: id, provenanceRevision: detail.body.provenanceRevision });
+    assert.deepEqual([served.status, served.type, served.body.equals(image)], [200, 'image/png', true], `history ${id}`);
+  }
+}
+
+test('100 one and two marked screens replay in fresh browsers and reach the requester as matching images', {
         timeout: 180_000,
         concurrency: false,
       }, async (context) => {
         if (!t010BrowserReady(context)) return;
-        const profileOwnership = trackT010ReviewProfiles();
-        context.after(() => profileOwnership.finish(
-          'T012 nested-anchor regression leaves no exact Review profile created by this test process',
-        ));
-        const evidence = createT010Evidence(context, 't012-anchor-regression');
-        const productAppSha256 = sha256(fs.readFileSync(path.join(
-          ROOT,
-          'src/extensions/dude/ui/assets/app.js',
-        )));
-        assert.equal(
-          productAppSha256,
-          'd048169538781f13eef2b109f2e6dd663750b3fe891651911592d2333ae16c5a',
-          'the exact-source regression executes the current published product UI',
-        );
-        const exactHarnessOptions = {
-          number: '757',
-          slug: 'nested-open-recovery',
-          html: nestedOpenFixtureHtml(),
-          width: 908,
-          height: 586,
-          theme: /** @type {'light'} */ ('light'),
-          deviceScale: 2,
-          profileOwnership,
-        };
-        let harness;
-        let atMaxHarness;
-        let sealedAtInnerMax;
-        try {
-          // First seal the stable synthetic mock while MAIN is still at its
-          // 376px maximum. The second allocation below owns the reported
-          // 376 -> 0 clip refusal and the expected 0 -> 376 recovery.
-          atMaxHarness = await createT010ReviewHarness(context, exactHarnessOptions);
-          const atMaxSource = await attachT010SourceFrame(atMaxHarness);
-          const atMaxTarget = await evaluate(atMaxHarness.page, `window.__review.getState().targets
-            .find(target => target.selector === '#open')`);
-          assert.ok(atMaxTarget, 'the at-376 capture exposes the synthetic unique Open button');
-          assert.equal(await atMaxSource.evaluate(`new Promise(resolve => {
-            const main = [...document.querySelectorAll('main')].find(candidate => {
-              const style = getComputedStyle(candidate);
-              return style.overflowY === 'auto' && candidate.scrollHeight > candidate.clientHeight;
-            });
-            main.scrollTop = 376;
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve(main.scrollTop)));
-          })`), 376);
-          await until(async () => {
-            const state = await evaluate(atMaxHarness.page, 'window.__review.getState()');
-            return !state.busy && state.view.scrolls?.length === 1
-              && state.view.scrolls[0].scrollTop === 376
-              ? state
-              : null;
-          }, 'synthetic at-376 engine view');
-          await atMaxHarness.command({ type: 'scroll', x: 0, y: 0 });
-          await atMaxHarness.command({ type: 'element', selector: atMaxTarget.selector });
-          const atMaxId = await atMaxHarness.command({ type: 'addComment' });
-          await atMaxHarness.command({
-            type: 'edit',
-            id: atMaxId,
-            changes: { comment: 'can’t change the status to closed' },
-          });
-          const atMaxSeal = await atMaxHarness.command({ type: 'seal' }, 45_000);
-          assert.equal(atMaxSeal.status, 'sealed');
-          const atMaxWorking = atMaxHarness.readWorking();
-          const atMaxProvenance = JSON.parse(fs.readFileSync(
-            path.join(atMaxHarness.reviewDirectory, 'provenance.json'),
-            'utf8',
-          ));
-          const atMaxReport = fs.readFileSync(path.join(atMaxHarness.reviewDirectory, 'report.md'));
-          const atMaxImage = fs.readFileSync(path.join(atMaxHarness.reviewDirectory, 'annotated.png'));
-          const { decodePng: decodeAtMaxPng } = await import('../../src/extensions/dude/lib/review/png.mjs');
-          const atMaxDecoded = decodeAtMaxPng(atMaxImage);
-          const atMaxStroke = paletteChannels(atMaxWorking.state.palette.stroke);
-          let atMaxPainted = false;
-          for (let y = 178 * 2 - 7; y <= 178 * 2 + 7 && !atMaxPainted; y += 1) {
-            for (let x = (661 + 11) * 2 - 7; x <= (661 + 11) * 2 + 7; x += 1) {
-              if (decodedPixel(atMaxDecoded, x, y).slice(0, 3).every((channel, index) => (
-                Math.abs(channel - atMaxStroke[index]) <= 35
-              ))) {
-                atMaxPainted = true;
-                break;
-              }
+        const profiles = trackT010ReviewProfiles();
+        context.after(() => profiles.finish('sealing leaves no capture profile'));
+        const reviewer = await startReviewer(context);
+        for (const count of [1, 2]) {
+          await context.test(`${count} marked`, async (subtest) => {
+            // Arrange: two marked screens keep an unmarked one between them.
+            const fixture = await createSealFixture(subtest, { number: `77${count}`, slug: `snapshots-${count}`, html: COUNTED_SCREENS });
+            await reviewer.open(fixture.frameUrl);
+            const snapshots = [await reviewer.lock({ label: 'Screen A', pins: ['#where'], marks: [{}] })];
+            if (count === 2) {
+              await reviewer.click('#next');
+              snapshots.push(await reviewer.lock({ label: 'Unmarked' }));
+              await reviewer.click('#next');
+              snapshots.push(await reviewer.lock({ label: 'Screen "C"', pins: ['#next'], marks: [{ tool: 'arrow' }, { tool: 'circle' }] }));
             }
-          }
-          assert.deepEqual(
-            {
-              point: {
-                x: atMaxWorking.state.annotations[0].x1,
-                y: atMaxWorking.state.annotations[0].y1,
-              },
-              basis: atMaxWorking.state.annotations[0].scrollBasis,
-              view: atMaxWorking.state.view.scrolls,
-              capture: atMaxProvenance.capture.scrolls,
-            },
-            {
-              point: { x: 661, y: 178 },
-              basis: [{
-                selector: atMaxWorking.state.annotations[0].scrollBasis[0].selector,
-                scrollLeft: 0,
-                scrollTop: 376,
-              }],
-              view: [{
-                selector: atMaxWorking.state.annotations[0].scrollBasis[0].selector,
-                scrollLeft: 0,
-                scrollTop: 376,
-              }],
-              capture: [{
-                selector: atMaxWorking.state.annotations[0].scrollBasis[0].selector,
-                scrollLeft: 0,
-                scrollTop: 376,
-              }],
-            },
-          );
-          assert.match(
-            atMaxReport.toString('utf8'),
-            /Geometry: at \(661, 178\)\.[\s\S]*Original annotation geometry: at \(661, 178\)\./,
-          );
-          assert.equal(atMaxPainted, true, 'the at-376 fresh PNG paints the synthetic marker');
-          sealedAtInnerMax = {
-            originalCss: { x: 661, y: 178 },
-            currentCss: { x: 661, y: 178 },
-            currentDevice: { x: 1322, y: 356 },
-            scrolls: atMaxProvenance.capture.scrolls,
-            reportSha256: sha256(atMaxReport),
-            image: evidence.image('open-sealed-at-inner-max.png', atMaxImage),
-            pixelAligned: atMaxPainted,
-          };
-          await atMaxHarness.close();
-          atMaxHarness = null;
+            const revisionText = count === 2 ? '  Revise both\n## screens  ' : null, notes = count === 2 ? 'Shared notes.' : '';
+            await fixture.save(snapshots, notes);
+            const launched = profiles.receipt();
 
-          // Arrange: open a second exact synthetic owner allocation at the
-          // same 908x586, DPR 2, light reviewed viewport.
-          harness = await createT010ReviewHarness(context, exactHarnessOptions);
-          const targetInfos = (await harness.page.send('Target.getTargets')).targetInfos;
-          const sourceTarget = targetInfos.find(target => (
-            target.type === 'iframe' && target.url.includes(harness.opened.framePath)
-          ));
-          assert.ok(sourceTarget, `the exact reviewed source iframe is attached: ${JSON.stringify(targetInfos)}`);
-          const { sessionId: sourceSession } = await harness.page.send('Target.attachToTarget', {
-            targetId: sourceTarget.targetId,
-            flatten: true,
-          });
-          await harness.page.send('Runtime.enable', {}, sourceSession);
-          const sourceEvaluate = async expression => {
-            const result = await harness.page.send('Runtime.evaluate', {
-              expression,
-              awaitPromise: true,
-              returnByValue: true,
-            }, sourceSession);
-            if (result.exceptionDetails) {
-              throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
-            }
-            return result.result?.value;
-          };
-          const readSource = selector => sourceEvaluate(`(() => {
-            const selector = ${JSON.stringify(selector)};
-            const matches = document.querySelectorAll(selector);
-            const node = matches[0];
-            const rect = node?.getBoundingClientRect();
-            const main = [...document.querySelectorAll('main')].find(candidate => {
-              const style = getComputedStyle(candidate);
-              return style.overflowY === 'auto' && candidate.scrollHeight > candidate.clientHeight;
-            });
-            const portRect = main?.getBoundingClientRect();
-            const portClient = main && portRect && {
-              left: portRect.left + main.clientLeft,
-              top: portRect.top + main.clientTop,
-              right: portRect.left + main.clientLeft + main.clientWidth,
-              bottom: portRect.top + main.clientTop + main.clientHeight,
-            };
-            return {
-              rootScroll: { x: scrollX, y: scrollY },
-              rootViewport: { left: 0, top: 0, right: innerWidth, bottom: innerHeight },
-              port: main && {
-                tag: main.tagName,
-                className: String(main.className),
-                scrollTop: main.scrollTop,
-                nativeRect: {
-                  x: portRect.x,
-                  y: portRect.y,
-                  width: portRect.width,
-                  height: portRect.height,
-                },
-                client: {
-                  left: main.clientLeft,
-                  top: main.clientTop,
-                  width: main.clientWidth,
-                  height: main.clientHeight,
-                },
-                ancestorClip: {
-                  left: Math.max(0, portClient.left),
-                  top: Math.max(0, portClient.top),
-                  right: Math.min(innerWidth, portClient.right),
-                  bottom: Math.min(innerHeight, portClient.bottom),
-                },
-                clientHeight: main.clientHeight,
-                scrollHeight: main.scrollHeight,
-                maxScrollTop: main.scrollHeight - main.clientHeight,
-              },
-              element: node && {
-                selector,
-                matches: matches.length,
-                sameNode: globalThis.__t012AnchorNode
-                  ? node === globalThis.__t012AnchorNode
-                  : null,
-                tag: node.localName,
-                text: node.textContent,
-                rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-                styles: (() => {
-                  const style = getComputedStyle(node);
-                  return {
-                    color: style.color,
-                    backgroundColor: style.backgroundColor,
-                    fontFamily: style.fontFamily,
-                    fontSize: style.fontSize,
-                    fontWeight: style.fontWeight,
-                    lineHeight: style.lineHeight,
-                    textAlign: style.textAlign,
-                    display: style.display,
-                    position: style.position,
-                    width: style.width,
-                    height: style.height,
-                    padding: style.padding,
-                    border: style.border,
-                    opacity: style.opacity,
-                    visibility: style.visibility,
-                    overflow: style.overflow,
-                  };
-                })(),
-              },
-            };
-          })()`);
-          const driveInnerScroll = value => sourceEvaluate(`new Promise(resolve => {
-            const main = [...document.querySelectorAll('main')].find(candidate => {
-              const style = getComputedStyle(candidate);
-              return style.overflowY === 'auto' && candidate.scrollHeight > candidate.clientHeight;
-            });
-            if (!main) throw new Error('The synthetic mock lost its nested MAIN scrollport');
-            main.scrollTo({ top: ${value}, behavior: 'instant' });
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve(main.scrollTop)));
-          })`);
-          const openTarget = await evaluate(harness.page, `window.__review.getState().targets
-            .find(target => target.selector === '#open')`);
-          assert.ok(openTarget, 'the exact synthetic viewport exposes its unique Open button');
-          await sourceEvaluate(`globalThis.__t012AnchorNode =
-            document.querySelector(${JSON.stringify(openTarget.selector)}); true`);
-          const initial = await readSource(openTarget.selector);
-          assert.equal(initial.port.scrollTop, 0);
-          assert.equal(initial.port.maxScrollTop, 376);
-          assert.equal(initial.element.matches, 1);
-          assert.equal(initial.element.sameNode, true);
+            // Act
+            const sealed = await fixture.seal(revisionText);
 
-          // Native input on the real overlay must reach the reviewed MAIN,
-          // not an iframe click or a test-only scroll command.
-          const overlay = await evaluate(harness.page, `(() => {
-            const node = document.querySelector('.dude-review-overlay');
-            const rect = node.getBoundingClientRect();
-            return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
-          })()`);
-          const wheelPoint = {
-            x: overlay.x + overlay.width / 2,
-            y: overlay.y + overlay.height / 2,
-          };
-          await harness.page.send('Input.dispatchMouseEvent', {
-            type: 'mouseMoved',
-            ...wheelPoint,
-            button: 'none',
-            buttons: 0,
-          });
-          await harness.page.send('Input.dispatchMouseEvent', {
-            type: 'mousePressed',
-            ...wheelPoint,
-            button: 'left',
-            buttons: 1,
-            clickCount: 1,
-          });
-          await harness.page.send('Input.dispatchMouseEvent', {
-            type: 'mouseReleased',
-            ...wheelPoint,
-            button: 'left',
-            buttons: 0,
-            clickCount: 1,
-          });
-          await until(
-            () => evaluate(harness.page, `document.activeElement
-              === document.querySelector('.dude-review-overlay')
-              && !window.__review.getState().busy`),
-            'native pointer focuses the overlay before wheel input',
-          );
-          await harness.page.send('Input.dispatchMouseEvent', {
-            type: 'mouseWheel',
-            ...wheelPoint,
-            deltaX: 0,
-            deltaY: 600,
-          });
-          const settledAt = y => until(async () => {
-            const source = await readSource(openTarget.selector);
-            return source.port.scrollTop === y
-              && !(await evaluate(harness.page, 'window.__review.getState().busy')) ? source : null;
-          }, `native nested scroll settles at ${y}`, 15_000);
-          const afterWheel = await settledAt(376);
-          assert.equal(afterWheel.rootScroll.y, 0);
-          await key(harness.page, 'Home', 'Home');
-          await settledAt(0);
-          await key(harness.page, 'PageDown', 'PageDown');
-          const afterPageDown = await settledAt(344);
-          assert.equal(afterPageDown.rootScroll.y, 0);
-          await key(harness.page, 'End', 'End');
-          const afterNativeInput = await settledAt(376);
-          assert.equal(afterNativeInput.port.scrollTop, 376);
-          assert.equal(afterNativeInput.rootScroll.y, 0);
-
-          // Native input reproduces the exact saved user state: MAIN is at its
-          // 376px maximum while window scroll remains zero. Production then
-          // selects and comments on the visible unique Open button.
-          await harness.command({ type: 'scroll', x: 0, y: 0 });
-          await harness.command({ type: 'element', selector: openTarget.selector });
-          const anchoredElement = await evaluate(harness.page, 'window.__review.getState().target');
-          const annotationId = await harness.command({ type: 'addComment' });
-          await harness.command({
-            type: 'edit',
-            id: annotationId,
-            changes: { comment: 'can’t change the status to closed' },
-          });
-          await harness.command({
-            type: 'caret',
-            caret: {
-              id: annotationId,
-              field: 'comment',
-              start: 2,
-              end: 7,
-              direction: 'backward',
-            },
-          });
-          await harness.command({ type: 'save' });
-          const markerSnapshot = () => evaluate(harness.page, `(() => {
-            const state = window.__review.getState();
-            const annotation = state.annotations.find(item =>
-              item.id === ${JSON.stringify(annotationId)});
-            const group = document.querySelector(
-              '[data-annotation="${annotationId}"]'
-            );
-            const circle = group?.querySelector('circle');
-            const rect = circle?.getBoundingClientRect();
-            const radius = circle && Number(circle.getAttribute('r'));
-            const strokeWidth = circle && Number.parseFloat(getComputedStyle(circle).strokeWidth);
-            const paintedRadius = radius + strokeWidth / 2;
-            return {
-              annotation,
-              state: {
-                stale: state.stale,
-                editable: state.editable,
-                error: state.error,
-                busy: state.busy,
-                status: state.status,
-                selectedId: state.selectedId,
-                caret: state.caret,
-                canUndo: state.canUndo,
-                canRedo: state.canRedo,
-                annotations: state.annotations,
-                signature: state.view.signature,
-                viewport: state.view.viewport,
-                scrolls: state.view.scrolls,
-              },
-              marker: circle ? {
-                document: {
-                  x: Number(circle.getAttribute('cx')),
-                  y: Number(circle.getAttribute('cy')),
-                },
-                screenCss: {
-                  x: rect.x + rect.width / 2,
-                  y: rect.y + rect.height / 2,
-                },
-                nativeRect: {
-                  left: rect.left,
-                  top: rect.top,
-                  right: rect.right,
-                  bottom: rect.bottom,
-                  width: rect.width,
-                  height: rect.height,
-                },
-                paintedFootprint: {
-                  left: Number(circle.getAttribute('cx')) - paintedRadius,
-                  top: Number(circle.getAttribute('cy')) - paintedRadius,
-                  right: Number(circle.getAttribute('cx')) + paintedRadius,
-                  bottom: Number(circle.getAttribute('cy')) + paintedRadius,
-                  radius: paintedRadius,
-                },
-                screenshotDevice: {
-                  x: (rect.x + rect.width / 2) * state.view.viewport.deviceScale,
-                  y: (rect.y + rect.height / 2) * state.view.viewport.deviceScale,
-                },
-              } : null,
-            };
-          })()`);
-          const anchoredSource = await readSource(openTarget.selector);
-          const anchored = await markerSnapshot();
-          assert.deepEqual(
-            {
-              portScrollTop: anchoredSource.port.scrollTop,
-              rootScrollY: anchoredSource.rootScroll.y,
-              selectorMatches: anchoredSource.element.matches,
-              elementRect: anchoredElement.rect,
-              marker: anchored.marker.document,
-            },
-            {
-              portScrollTop: 376,
-              rootScrollY: 0,
-              selectorMatches: 1,
-              elementRect: { x: 645, y: 163, width: 238, height: 30 },
-              marker: { x: 661, y: 178 },
-            },
-          );
-          const anchoredImage = evidence.image('open-anchored-at-inner-max.png', await harness.screenshot());
-
-          // Act: mirror the user's upward nested-scroll transition without
-          // changing source bytes, viewport, theme, selector, text, or styles.
-          assert.equal(await driveInnerScroll('0'), 0);
-          const floatedSource = await readSource(openTarget.selector);
-          assert.deepEqual(
-            {
-              ...anchoredSource.element,
-              rect: {
-                x: anchoredSource.element.rect.x,
-                width: anchoredSource.element.rect.width,
-                height: anchoredSource.element.rect.height,
-              },
-            },
-            {
-              ...floatedSource.element,
-              rect: {
-                x: floatedSource.element.rect.x,
-                width: floatedSource.element.rect.width,
-                height: floatedSource.element.rect.height,
-              },
-            },
-            'nested scrolling changes only the Open button viewport Y, not its unique identity, text, or style',
-          );
-          const floatedAfterNotification = await until(async () => {
-            const snapshot = await markerSnapshot();
-            return snapshot.annotation?.x1 === floatedSource.element.rect.x + 16
-              && snapshot.annotation?.y1 === floatedSource.element.rect.y + 15
-              && snapshot.state.scrolls?.some(scroll => (
-                scroll.selector === anchored.annotation.scrollBasis[0].selector
-                && scroll.scrollTop === 0
-              ))
-              && !snapshot.state.busy
-              ? snapshot
-              : null;
-          }, 'external nested scroll notification projects the annotation without an engine command', 15_000);
-          const floatedSaved = await harness.command({ type: 'save' });
-          assert.equal(floatedSaved.status, 'saved');
-          const floatedBeforeSeal = await markerSnapshot();
-          const workingPath = path.join(harness.reviewDirectory, 'working.json');
-          const workingBeforeRefusal = fs.readFileSync(workingPath);
-          const storedBeforeRefusal = JSON.parse(workingBeforeRefusal);
-          const filesBeforeRefusal = fs.readdirSync(harness.reviewDirectory).sort();
-          const saveRequests = () => harness.network.filter(({ request }) => (
-            new URL(request.url).pathname === '/api/needs-you/review/save'
-          )).length;
-          const sealRequests = () => harness.network.filter(({ request }) => (
-            new URL(request.url).pathname === '/api/needs-you/review/seal'
-          )).length;
-          const savesBeforeRefusal = saveRequests();
-          const sealsBeforeRefusal = sealRequests();
-          const waiterBeforeRefusal = harness.provider.read().requests.find(
-            ({ requestHandle }) => requestHandle === harness.record.requestHandle,
-          );
-          const markerRadius = anchored.marker.paintedFootprint.radius;
-          const projectedFootprint = {
-            left: floatedBeforeSeal.annotation.x1 - markerRadius,
-            top: floatedBeforeSeal.annotation.y1 - markerRadius,
-            right: floatedBeforeSeal.annotation.x1 + markerRadius,
-            bottom: floatedBeforeSeal.annotation.y1 + markerRadius,
-            radius: markerRadius,
-          };
-          const footprintInside = (clip, footprint) => (
-            footprint.left >= clip.left
-            && footprint.top >= clip.top
-            && footprint.right <= clip.right
-            && footprint.bottom <= clip.bottom
-          );
-
-          // Assert the independently measured boundary before changing the Send
-          // oracle. The Open button intersects only the last two CSS pixels of
-          // MAIN, while its projected comment is still inside the root viewport
-          // and wholly outside MAIN's client clip.
-          assert.deepEqual(
-            {
-              rootScroll: floatedSource.rootScroll,
-              rootViewport: floatedSource.rootViewport,
-              portRect: floatedSource.port.nativeRect,
-              portClient: floatedSource.port.client,
-              ancestorClip: floatedSource.port.ancestorClip,
-              targetRect: floatedSource.element.rect,
-              projectedPoint: {
-                x: floatedBeforeSeal.annotation.x1,
-                y: floatedBeforeSeal.annotation.y1,
-              },
-              projectedFootprint,
-            },
-            {
-              rootScroll: { x: 0, y: 0 },
-              rootViewport: { left: 0, top: 0, right: 908, bottom: 586 },
-              portRect: { x: 0, y: 111, width: 908, height: 430 },
-              portClient: { left: 0, top: 0, width: 908, height: 430 },
-              ancestorClip: { left: 0, top: 111, right: 908, bottom: 541 },
-              targetRect: { x: 645, y: 539, width: 238, height: 30 },
-              projectedPoint: { x: 661, y: 554 },
-              projectedFootprint: {
-                left: 648,
-                top: 541,
-                right: 674,
-                bottom: 567,
-                radius: 13,
-              },
-            },
-          );
-          assert.equal(
-            floatedSource.element.rect.y < floatedSource.port.ancestorClip.bottom
-              && floatedSource.element.rect.y + floatedSource.element.rect.height
-                > floatedSource.port.ancestorClip.bottom,
-            true,
-            'the exact Open button intersects MAIN without admitting its comment marker',
-          );
-          assert.equal(
-            footprintInside(floatedSource.rootViewport, projectedFootprint),
-            true,
-            'the misplaced marker would pass a root-viewport-only check',
-          );
-          assert.equal(
-            footprintInside(floatedSource.port.ancestorClip, projectedFootprint),
-            false,
-            'the marker footprint is outside the effective nested ancestor clip',
-          );
-          assert.deepEqual(
-            {
-              storedPoint: {
-                x: storedBeforeRefusal.state.annotations[0].x1,
-                y: storedBeforeRefusal.state.annotations[0].y1,
-              },
-              currentPoint: {
-                x: floatedBeforeSeal.annotation.x1,
-                y: floatedBeforeSeal.annotation.y1,
-              },
-              basis: storedBeforeRefusal.state.annotations[0].scrollBasis,
-              selector: floatedSource.element.selector,
-              matches: floatedSource.element.matches,
-              sameNode: floatedSource.element.sameNode,
-            },
-            {
-              storedPoint: { x: 661, y: 178 },
-              currentPoint: { x: 661, y: 554 },
-              basis: [{
-                selector: storedBeforeRefusal.state.annotations[0].scrollBasis[0].selector,
-                scrollLeft: 0,
-                scrollTop: 376,
-              }],
-              selector: openTarget.selector,
-              matches: 1,
-              sameNode: true,
-            },
-            'scrolling changes projection and visibility, not stored geometry or anchor identity',
-          );
-
-          const floatingImage = evidence.image(
-            'open-outside-main-clip.png',
-            await harness.screenshot(),
-          );
-          let sealAttempt;
-          try {
-            sealAttempt = {
-              ok: true,
-              result: await harness.command({ type: 'seal' }, 45_000),
-            };
-          } catch (error) {
-            sealAttempt = {
-              ok: false,
-              code: error.code ?? null,
-              message: error.message,
-            };
-          }
-          const afterSendAttempt = await markerSnapshot();
-          const messages = await evaluate(harness.page, 'window.__reviewMessages');
-          const filesAfterRefusal = fs.readdirSync(harness.reviewDirectory).sort();
-          const workingAfterRefusal = fs.readFileSync(workingPath);
-          const savesAfterRefusal = saveRequests();
-          const sealsAfterRefusal = sealRequests();
-          const waiterAfterRefusal = harness.provider.read().requests.find(
-            ({ requestHandle }) => requestHandle === harness.record.requestHandle,
-          );
-          const refusedImage = evidence.image(
-            'open-after-outside-clip-send.png',
-            await harness.screenshot(),
-          );
-          const ax = await harness.page.send('Accessibility.getFullAXTree');
-          evidence.json('open-after-outside-clip-send.ax.json', ax);
-
-          let unexpectedSeal = null;
-          if (sealAttempt.ok) {
-            const report = fs.readFileSync(path.join(harness.reviewDirectory, 'report.md'));
-            const png = fs.readFileSync(path.join(harness.reviewDirectory, 'annotated.png'));
-            const provenance = JSON.parse(fs.readFileSync(
-              path.join(harness.reviewDirectory, 'provenance.json'),
-              'utf8',
-            ));
-            unexpectedSeal = {
-              files: filesAfterRefusal,
-              reportSha256: sha256(report),
-              reportGeometry: /Geometry: at \(661, 554\)\./.test(report.toString('utf8')),
-              capture: provenance.capture,
-              image: evidence.image('unexpected-sealed-at-inner-zero.png', png),
-              finding: 'The PNG is coordinate-aligned but paints the comment on unrelated Preview controls below MAIN.',
-            };
-          }
-
-          // The live engine must refuse before POSTing save/seal, but that UI
-          // guard is not authority. Attempt the server route directly with the
-          // real retained revision: the isolated native capture must rediscover
-          // the same ancestor clip and refuse without creating immutable files.
-          const directCaptureReceipt = profileOwnership.receipt();
-          const directSeal = await harness.postJson('/api/needs-you/review/seal', {
-            requestHandle: harness.record.requestHandle,
-            revision: harness.request.revision,
-            submissionId: harness.opened.submissionId,
-            workingRevision: floatedSaved.workingRevision,
-          });
-          const directCaptureProfiles = profileOwnership.createdSince(directCaptureReceipt);
-          const filesAfterDirectSeal = fs.readdirSync(harness.reviewDirectory).sort();
-          const workingAfterDirectSeal = fs.readFileSync(workingPath);
-          const waiterAfterDirectSeal = harness.provider.read().requests.find(
-            ({ requestHandle }) => requestHandle === harness.record.requestHandle,
-          );
-
-          // Assert the user contract. Keep the test red until nested clipping
-          // hides the live marker and Send refuses without consuming the
-          // annotation, edit state, working bytes, files, or waiting request.
-          const failures = [];
-          collect(failures, () => assert.equal(
-            floatedBeforeSeal.marker,
-            null,
-            'a comment outside MAIN must not float over unrelated Preview controls',
-          ));
-          collect(failures, () => assert.equal(afterSendAttempt.state.stale, false,
-            'ordinary nested scrolling does not make the exact source stale'));
-          collect(failures, () => assert.equal(floatedSource.element.matches, 1,
-            'the original selector remains unique after ordinary nested scrolling'));
-          collect(failures, () => assert.equal(floatedSource.element.sameNode, true,
-            'the original DOM node remains connected after ordinary nested scrolling'));
-          collect(failures, () => assert.equal(
-            sealAttempt.ok,
-            false,
-            'Send refuses while the comment marker is outside its nested clip',
-          ));
-          collect(failures, () => assert.deepEqual(
-            afterSendAttempt.state.error,
-            {
-              code: 'review_outside_viewport',
-              message: 'Keep all annotations inside the reviewed viewport before sending.',
-            },
-            'the native engine state retains the exact typed outside-viewport refusal',
-          ));
-          collect(failures, () => assert.equal(afterSendAttempt.state.editable, true,
-            'an outside-clip refusal leaves the working review editable'));
-          collect(failures, () => assert.equal(
-            afterSendAttempt.state.annotations.length,
-            1,
-            'the annotation list survives the refusal',
-          ));
-          collect(failures, () => assert.equal(
-            afterSendAttempt.state.annotations[0].id,
-            annotationId,
-            'the same annotation remains selected after the refusal',
-          ));
-          collect(failures, () => assert.equal(afterSendAttempt.state.selectedId, annotationId));
-          collect(failures, () => assert.deepEqual(afterSendAttempt.state.caret, {
-            id: annotationId,
-            field: 'comment',
-            start: 2,
-            end: 7,
-            direction: 'backward',
-          }));
-          collect(failures, () => assert.equal(afterSendAttempt.state.canUndo, true,
-            'the refusal preserves edit history'));
-          collect(failures, () => assert.equal(afterSendAttempt.state.canRedo, false));
-          collect(failures, () => assert.deepEqual(
-            filesBeforeRefusal,
-            ['working.json'],
-          ));
-          collect(failures, () => assert.deepEqual(
-            filesAfterRefusal,
-            ['working.json'],
-            'outside-clip refusal creates no report, PNG, provenance, or partial seal',
-          ));
-          collect(failures, () => assert.deepEqual(
-            workingAfterRefusal,
-            workingBeforeRefusal,
-            'outside-clip refusal does not rewrite working state',
-          ));
-          collect(failures, () => assert.equal(
-            savesAfterRefusal,
-            savesBeforeRefusal,
-            'outside-clip refusal does not make a sealing save',
-          ));
-          collect(failures, () => assert.equal(
-            sealsAfterRefusal,
-            sealsBeforeRefusal,
-            'outside-clip refusal does not call the backend seal route',
-          ));
-          collect(failures, () => assert.equal(waiterBeforeRefusal.phase, 'pending'));
-          collect(failures, () => assert.equal(
-            waiterAfterRefusal.phase,
-            'pending',
-            'outside-clip refusal does not consume the current Needs You request',
-          ));
-          collect(failures, () => assert.equal(
-            messages.some(message => (
-              message.code === 'review_anchor_invalid'
-              && message.message === 'Choose one visible, unique element. Changed anchors are not retargeted.'
-            )),
-            false,
-            'the uniqueness warning is reserved for missing or ambiguous anchors',
-          ));
-          collect(failures, () => assert.equal(directSeal.response.status, 409));
-          collect(failures, () => assert.deepEqual(
-            directSeal.payload,
-            {
-              error: 'review_outside_viewport',
-              message: 'Keep all annotations inside the reviewed viewport before sending.',
-            },
-            'the native backend independently returns the typed clipping refusal',
-          ));
-          collect(failures, () => assert.equal(
-            directCaptureProfiles.length,
-            1,
-            'the direct backend attempt reaches one fresh native capture',
-          ));
-          collect(failures, () => profileOwnership.assertReapedSince(
-            directCaptureReceipt,
-            'the direct clipped capture reaps its exact process-created profile',
-          ));
-          collect(failures, () => assert.deepEqual(
-            filesAfterDirectSeal,
-            ['working.json'],
-            'the native clipping refusal creates no immutable or partial evidence',
-          ));
-          collect(failures, () => assert.deepEqual(
-            workingAfterDirectSeal,
-            workingBeforeRefusal,
-            'the direct backend clipping refusal leaves working bytes unchanged',
-          ));
-          collect(failures, () => assert.equal(
-            waiterAfterDirectSeal.phase,
-            'pending',
-            'the direct backend clipping refusal remains non-consuming',
-          ));
-
-          // A conforming refusal keeps this exact review live. Scroll the same
-          // MAIN back to its creation basis, require the same marker to return,
-          // then seal and deliver exactly once through the ordinary route.
-          let recovery = null;
-          if (!sealAttempt.ok
-            && afterSendAttempt.state.error?.code === 'review_outside_viewport'
-            && directSeal.response.status === 409
-            && directSeal.payload.error === 'review_outside_viewport') {
-            try {
-              assert.equal(await driveInnerScroll('376'), 376);
-              const returnedSource = await settledAt(376);
-              const returned = await until(async () => {
-                const snapshot = await markerSnapshot();
-                return snapshot.marker?.document.x === 661
-                  && snapshot.marker?.document.y === 178
-                  && !snapshot.state.stale
-                  && snapshot.state.editable
-                  && !snapshot.state.busy
-                  ? snapshot
-                  : null;
-              }, 'the clipped Open marker returns at MAIN 376', 15_000);
-              assert.deepEqual(returned.marker.paintedFootprint, {
-                left: 648,
-                top: 165,
-                right: 674,
-                bottom: 191,
-                radius: 13,
-              });
-              assert.equal(
-                footprintInside(returnedSource.port.ancestorClip, returned.marker.paintedFootprint),
-                true,
-              );
-              assert.equal(returned.annotation.id, annotationId);
-              assert.deepEqual(returned.state.caret, {
-                id: annotationId,
-                field: 'comment',
-                start: 2,
-                end: 7,
-                direction: 'backward',
-              });
-              const recoveredSeal = await harness.command({ type: 'seal' }, 45_000);
-              assert.equal(recoveredSeal.status, 'sealed');
-              const recoveredWorking = harness.readWorking();
-              const recoveredReport = fs.readFileSync(
-                path.join(harness.reviewDirectory, 'report.md'),
-              );
-              const recoveredPng = fs.readFileSync(
-                path.join(harness.reviewDirectory, 'annotated.png'),
-              );
-              const recoveredProvenance = JSON.parse(fs.readFileSync(
-                path.join(harness.reviewDirectory, 'provenance.json'),
-                'utf8',
-              ));
-              assert.deepEqual(
-                {
-                  original: {
-                    x: recoveredWorking.state.annotations[0].x1,
-                    y: recoveredWorking.state.annotations[0].y1,
-                    basis: recoveredWorking.state.annotations[0].scrollBasis,
-                  },
-                  view: recoveredWorking.state.view.scrolls,
-                  capture: recoveredProvenance.capture.scrolls,
-                },
-                {
-                  original: {
-                    x: 661,
-                    y: 178,
-                    basis: [{
-                      selector: recoveredWorking.state.annotations[0].scrollBasis[0].selector,
-                      scrollLeft: 0,
-                      scrollTop: 376,
-                    }],
-                  },
-                  view: [{
-                    selector: recoveredWorking.state.annotations[0].scrollBasis[0].selector,
-                    scrollLeft: 0,
-                    scrollTop: 376,
-                  }],
-                  capture: [{
-                    selector: recoveredWorking.state.annotations[0].scrollBasis[0].selector,
-                    scrollLeft: 0,
-                    scrollTop: 376,
-                  }],
-                },
-              );
-              assert.match(
-                recoveredReport.toString('utf8'),
-                /Geometry: at \(661, 178\)\.[\s\S]*Original annotation geometry: at \(661, 178\)\./,
-              );
-              const { decodePng } = await import('../../src/extensions/dude/lib/review/png.mjs');
-              const decoded = decodePng(recoveredPng);
-              const stroke = paletteChannels(recoveredWorking.state.palette.stroke);
-              let painted = false;
-              for (let y = 178 * 2 - 7; y <= 178 * 2 + 7 && !painted; y += 1) {
-                for (let x = (661 + 11) * 2 - 7; x <= (661 + 11) * 2 + 7; x += 1) {
-                  if (decodedPixel(decoded, x, y).slice(0, 3).every((channel, index) => (
-                    Math.abs(channel - stroke[index]) <= 35
-                  ))) {
-                    painted = true;
-                    break;
-                  }
+            // Assert
+            assert.equal(profiles.createdSince(launched).length, count, 'one fresh browser profile for each submitted screen');
+            profiles.assertReapedSince(launched, 'every capture closes its own browser');
+            assert.equal((await fixture.seal(revisionText)).body.error, 'review_sealed');
+            if (count === 2) {
+              const last = fs.readFileSync(fixture.file('snapshot-02.png')), first = fs.readFileSync(fixture.file('snapshot-01.png'));
+              const seal = fs.readFileSync(fixture.file('provenance.json')), report = fs.readFileSync(fixture.file('report.md'), 'utf8');
+              const damaged = Buffer.from(last);
+              damaged[damaged.length >> 1] ^= 1;
+              // A forgery that agrees with itself still is not what this provider sealed.
+              const swapped = `sha256:${sha256(last)}`, forged = `sha256:${sha256(first)}`;
+              const forgedReport = report.replaceAll(swapped, forged);
+              const forgedSeal = seal.toString('utf8').replaceAll(swapped, forged).replace(`sha256:${sha256(report)}`, `sha256:${sha256(forgedReport)}`);
+              for (const [name, files] of Object.entries({
+                'a damaged last image': { 'snapshot-02.png': damaged },
+                'a last image that is missing': { 'snapshot-02.png': null },
+                'a consistent forgery': { 'snapshot-02.png': first, 'report.md': forgedReport, 'provenance.json': forgedSeal },
+              })) {
+                for (const [file, bytes] of Object.entries(files)) {
+                  if (bytes === null) fs.rmSync(fixture.file(file)); else fs.writeFileSync(fixture.file(file), bytes);
                 }
+                if (name === 'a consistent forgery') {
+                  assert.equal((await fixture.history({ submissionId: fixture.submissionId })).status, 200, 'the forgery is well formed on its own');
+                }
+                const refused = await fixture.respond(revisionText ?? undefined);
+                assert.ok(['review_evidence_invalid', 'review_unsafe_path'].includes(refused.body.error), `${name}: ${JSON.stringify(refused.body)}`);
+                assert.deepEqual([fixture.record().phase, fixture.record().receipt], ['pending', null], `${name} leaves the request waiting`);
+                fs.writeFileSync(fixture.file('snapshot-02.png'), last);
+                fs.writeFileSync(fixture.file('report.md'), report);
+                fs.writeFileSync(fixture.file('provenance.json'), seal);
               }
-              assert.equal(painted, true, 'recovered capture paints the returned Open marker');
-              const sealedBytes = Object.fromEntries(
-                ['working.json', 'report.md', 'annotated.png', 'provenance.json'].map(name => [
-                  name,
-                  fs.readFileSync(path.join(harness.reviewDirectory, name)),
-                ]),
-              );
-              const duplicateSeal = await harness.postJson('/api/needs-you/review/seal', {
-                requestHandle: harness.record.requestHandle,
-                revision: harness.request.revision,
-                submissionId: harness.opened.submissionId,
-                workingRevision: recoveredSeal.workingRevision,
-              });
-              assert.equal(duplicateSeal.response.status, 409);
-              assert.equal(duplicateSeal.payload.error, 'review_sealed');
-              for (const [name, bytes] of Object.entries(sealedBytes)) {
-                assert.deepEqual(
-                  fs.readFileSync(path.join(harness.reviewDirectory, name)),
-                  bytes,
-                  `duplicate seal leaves ${name} unchanged`,
-                );
-              }
-              const delivered = await evaluate(harness.page, `(async () => {
-                const response = await fetch('/api/needs-you/respond', {
-                  method: 'POST',
-                  headers: {'content-type':'application/json'},
-                  body: JSON.stringify({
-                    requestHandle: ${JSON.stringify(harness.record.requestHandle)},
-                    revision: ${JSON.stringify(harness.request.revision)},
-                    response: ${JSON.stringify(recoveredSeal.response)},
-                  }),
-                });
-                return { status: response.status, body: await response.json() };
-              })()`);
-              assert.equal(delivered.status, 202);
-              assert.equal(delivered.body.status, 'delivered');
-              assert.equal(delivered.body.saved, false);
-              assert.equal(delivered.body.applied, false);
-              const duplicateDelivery = await evaluate(harness.page, `(async () => {
-                const response = await fetch('/api/needs-you/respond', {
-                  method: 'POST',
-                  headers: {'content-type':'application/json'},
-                  body: JSON.stringify({
-                    requestHandle: ${JSON.stringify(harness.record.requestHandle)},
-                    revision: ${JSON.stringify(harness.request.revision)},
-                    response: ${JSON.stringify(recoveredSeal.response)},
-                  }),
-                });
-                return { status: response.status, body: await response.json() };
-              })()`);
-              assert.equal(duplicateDelivery.status, 409);
-              assert.equal(duplicateDelivery.body.error, 'already_consumed');
-              assert.equal(
-                harness.network.filter(({ request }) => (
-                  new URL(request.url).pathname === '/api/needs-you/respond'
-                )).length,
-                2,
-                'one accepted response and its rejected duplicate reach the provider',
-              );
-              const waiterAfterDelivery = harness.provider.read().requests.find(
-                ({ requestHandle }) => requestHandle === harness.record.requestHandle,
-              );
-              assert.equal(waiterAfterDelivery.phase, 'awaiting_acknowledgment');
-              recovery = {
-                source: returnedSource,
-                overlay: returned,
-                seal: recoveredSeal,
-                duplicateSeal: {
-                  status: duplicateSeal.response.status,
-                  error: duplicateSeal.payload.error,
-                  immutableBytesUnchanged: true,
-                },
-                delivery: delivered,
-                duplicateDelivery,
-                waiterPhase: waiterAfterDelivery.phase,
-                files: fs.readdirSync(harness.reviewDirectory).sort(),
-                reportSha256: sha256(recoveredReport),
-                image: evidence.image('open-recovered-sealed.png', recoveredPng),
-                screenshot: evidence.image(
-                  'open-recovered-at-inner-max.png',
-                  await harness.screenshot(),
-                ),
-                pixelAligned: painted,
-              };
-            } catch (error) {
-              failures.push(`scroll-back recovery: ${error.stack ?? error.message}`);
             }
-          }
-          collect(failures, () => assert.ok(
-            recovery,
-            'the same refused review scrolls back, restores its marker, and seals and delivers once',
-          ));
-          evidence.json('nested-anchor-regression.json', {
-            case: context.name,
-            expected: 'MAIN 376 -> 0 keeps the Open projection at 661,554 but hides its out-of-clip marker and refuses Send non-consumingly; MAIN 0 -> 376 restores 661,178 for one faithful seal and delivery.',
-            verification: {
-              command: "DUDE_CANVAS_BROWSER_REQUIRED=1 node --test --test-name-pattern='nested-scroll Open comment clips then recovers before delivery' scripts/dude-canvas-ui/browser.test.mjs",
-              result: failures.length ? 'fail' : 'pass',
-              passingControls: 1,
-              failingRegressions: failures.length ? 1 : 0,
-            },
-            sourceFixture: {
-              kind: 'synthetic-disposable',
-              sha256: sha256(exactHarnessOptions.html),
-              protectedDesignUsed: false,
-            },
-            productAppSha256,
-            sealedAtInnerMax,
-            fixture: {
-              ideaPath: harness.feature.ideaPath,
-              specPath: harness.feature.specPath,
-              artifactPath: harness.feature.artifactPath,
-              preview: harness.feature.preview,
-            },
-            browser: harness.browser.info.Browser,
-            sourceTarget: { type: sourceTarget.type, url: sourceTarget.url },
-            nativeInputProbe: {
-              input: ['mouseWheel deltaY 600 on the pointer overlay', 'Home, PageDown, End on the focused pointer overlay'],
-              before: initial,
-              afterWheel,
-              afterPageDown,
-              after: afterNativeInput,
-              finding: 'Native wheel and keyboard move the nested MAIN while root scroll remains zero.',
-            },
-            driverSetup: {
-              diagnosticOnly: true,
-              method: 'CDP isolated-world MAIN.scrollTo',
-              reason: 'Exercise the external-scroll notification after native input establishes the stable synthetic state.',
-            },
-            anchored: {
-              source: anchoredSource,
-              element: anchoredElement,
-              overlay: anchored,
-              screenshot: anchoredImage,
-            },
-            afterInnerScrollUp: {
-              source: floatedSource,
-              afterExternalNotification: floatedAfterNotification,
-              beforeSeal: floatedBeforeSeal,
-              projectedFootprint,
-              screenshot: floatingImage,
-            },
-            send: {
-              attempt: sealAttempt,
-              state: afterSendAttempt,
-              files: {
-                before: filesBeforeRefusal,
-                after: filesAfterRefusal,
-              },
-              working: {
-                beforeSha256: sha256(workingBeforeRefusal),
-                afterSha256: sha256(workingAfterRefusal),
-                unchanged: workingBeforeRefusal.equals(workingAfterRefusal),
-              },
-              saves: {
-                before: savesBeforeRefusal,
-                after: savesAfterRefusal,
-              },
-              seals: {
-                before: sealsBeforeRefusal,
-                after: sealsAfterRefusal,
-              },
-              waiter: {
-                before: waiterBeforeRefusal.phase,
-                after: waiterAfterRefusal.phase,
-              },
-              messages,
-              screenshot: refusedImage,
-              unexpectedSeal,
-            },
-            directBackendSeal: {
-              status: directSeal.response.status,
-              payload: directSeal.payload,
-              captureProfiles: directCaptureProfiles,
-              files: filesAfterDirectSeal,
-              workingUnchanged: workingAfterDirectSeal.equals(workingBeforeRefusal),
-              waiter: waiterAfterDirectSeal.phase,
-            },
-            recovery,
-            observedFailures: failures,
+            await assertDelivered(fixture, snapshots, sealed, { revisionText, notes });
           });
-          assert.deepEqual(failures, [], failures.join('\n'));
-        } finally {
-          if (atMaxHarness) await atMaxHarness.close();
-          if (harness) await harness.close();
         }
+      });
+
+test('100 eight fresh captures may together outlast one capture allowance', {
+        skip: process.platform === 'win32' ? 'The delaying launcher is a POSIX script.' : false,
+        timeout: 240_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const profiles = trackT010ReviewProfiles();
+        context.after(() => profiles.finish('eight captures leave no profile'));
+        const reviewer = await startReviewer(context);
+        const fixture = await createSealFixture(context, { number: '778', slug: 'snapshots-8', html: COUNTED_SCREENS });
+        await reviewer.open(fixture.frameUrl);
+        const snapshots = [];
+        for (let index = 0; index < 8; index += 1) {
+          if (index) await reviewer.click('#next');
+          snapshots.push(await reviewer.lock({ label: `Screen ${String.fromCharCode(65 + index)}`, pins: ['#where'], marks: Array.from({ length: index % 3 }, () => ({})) }));
+        }
+        await fixture.save(snapshots);
+        // The same real browser, started late each time: 8 x 4 s is already past 30 s.
+        const { findBrowser } = await import('../../src/extensions/dude/lib/review/browser.mjs');
+        const bin = path.join(fixture.workspace.directory, 'slow-browser'), originalPath = process.env.PATH;
+        fs.mkdirSync(bin);
+        fs.writeFileSync(path.join(bin, 'chromium'), `#!/bin/sh\nsleep 4\nexec "${findBrowser()}" "$@"\n`, { mode: 0o755 });
+        const launched = profiles.receipt(), started = performance.now();
+        let sealed;
+
+        // Act
+        process.env.PATH = `${bin}${path.delimiter}${originalPath ?? ''}`;
+        try { sealed = await fixture.seal(); } finally { process.env.PATH = originalPath; }
+        const elapsed = performance.now() - started;
+
+        // Assert
+        assert.ok(elapsed > 32_000, `the sequence ran past one 30 s allowance: ${elapsed} ms`);
+        assert.equal(new Set(profiles.createdSince(launched)).size, 8);
+        profiles.assertReapedSince(launched, 'all eight browsers are gone');
+        await assertDelivered(fixture, snapshots, sealed, { revisionText: null, notes: '' });
+        context.diagnostic(`eight captures in ${Math.round(elapsed)} ms, including 32,000 ms of launch delay`);
+      });
+
+/** Capture one recorded screen from nothing but its HTML, the files that loads, and its own snapshot. */
+async function captureDirectly(html, snapshot, files = /** @type {Record<string,[string,string|Buffer]>} */ ({})) {
+  const { capturePage } = await import('../../src/extensions/dude/lib/review/browser.mjs');
+  const base = `/review-source/${randomUUID()}/`, framePath = `${base}mock.html`, started = performance.now();
+  const outcome = await capturePage({
+    resources: new Map(Object.entries({ 'mock.html': ['text/html; charset=utf-8', html], ...files }).map(([name, [mime, body]]) => [`${base}${name}`, { bytes: Buffer.from(body), mime }])), framePath,
+    origin: 'http://127.0.0.1:43127', state: { ...snapshot, palette: CAPTURE_PALETTE }, signal: new AbortController().signal,
+  }).then(({ image, capture }) => ({ code: null, image, capture }), (error) => ({ code: error.code ?? String(error), message: error.message, detail: error.detail ?? {} }));
+  return { ...outcome, elapsed: performance.now() - started };
+}
+/** Each capture owns a browser, so run a few at a time. @template T,R @param {T[]} items @param {(item:T)=>Promise<R>} work */
+async function inGroups(items, work, size = 5) {
+  const results = [];
+  for (let index = 0; index < items.length; index += size) results.push(...await Promise.all(items.slice(index, index + size).map(work)));
+  return results;
+}
+
+/** The interactions that mocks in this repository actually use, on one page. */
+const CONTROLS_MOCK = `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;font:14px/20px system-ui}body{min-height:1400px}[hidden]{display:none}
+button{transition:all .2s}button:hover{background:#cde;transform:translateY(-1px)}section{padding:4px;animation:in .2s .2s backwards}@keyframes in{from{opacity:0}}
+#drawer{position:fixed;right:0;top:0;width:150px;height:100%;background:#cde;transform:translateX(100%);transition:transform .25s}#drawer.open{transform:none}
+#list{height:60px;width:200px;overflow:auto}#list div{height:30px}#far{display:block;margin-top:700px}</style>
+<button id="tab-a" role="tab" aria-selected="true">Alpha</button><button id="tab-b" role="tab" aria-selected="false">Beta</button>
+<section id="a">Alpha panel</section><section id="b" hidden>Beta panel</section>
+<button id="open">Open</button><aside id="drawer"><button id="inside">Inside</button><p id="pressed">not pressed</p></aside>
+<input id="what" name="what"><ul id="items"></ul><textarea id="long" name="long"></textarea><input id="title" value="Untitled"><p id="echo"></p><div id="toggles"></div>
+<input id="level" type="range" min="0" max="100" value="50"><button id="after">After</button><output id="keys"></output>
+<select id="size"><option value="s">Small</option><option value="sc">Small caps</option><option value="sr">Smaller</option><option value="l">Large</option></select><output id="picked"></output>
+<label><input type="radio" name="plan" value="1" checked>One</label><label><input type="radio" name="plan" value="2" id="two">Two</label>
+<details><summary id="more">More</summary>Detail</details><div id="list"></div><a id="jump" href="#far">Jump</a><span id="tip">Hover</span>
+<button id="slow">Slow</button><p id="slow-out"></p><button id="pace">Pace</button><button id="far">Far</button><script>
+const $ = (id) => document.getElementById(id);
+const tab = (on, off) => () => { $(on).hidden = false; $(off).hidden = true; $('tab-' + on).setAttribute('aria-selected', 'true'); $('tab-' + off).setAttribute('aria-selected', 'false'); };
+$('tab-a').onclick = tab('a', 'b'); $('tab-b').onclick = tab('b', 'a');
+$('open').onclick = () => $('drawer').classList.add('open'); $('inside').onclick = () => { $('pressed').textContent = 'pressed'; };
+addEventListener('keydown', (e) => { if (e.key === 'Escape') $('drawer').classList.remove('open'); });
+$('what').onkeydown = (e) => { if (e.key === 'Enter') { $('items').append(Object.assign(document.createElement('li'), { textContent: e.target.value + (e.shiftKey ? ' later' : '') })); e.target.value = ''; } };
+$('long').oninput = (e) => { $('echo').textContent = e.target.value.length + ' long'; };
+$('title').oninput = (e) => { $('echo').textContent = 'title of ' + e.target.value.length; };
+$('level').oninput = (e) => { $('keys').textContent += e.target.value + ' '; }; $('after').onfocus = () => { $('keys').textContent += 'then After'; };
+addEventListener('hashchange', () => { $('jump').textContent = 'Jumped'; });
+const on = { x: false, y: true }, render = () => { $('toggles').innerHTML = Object.keys(on).map((k) => '<label><input type="checkbox" id="' + k + '"' + (on[k] ? ' checked' : '') + '>' + k + (on[k] ? ' on' : ' off') + '</label>').join(''); };
+$('toggles').onchange = (e) => { on[e.target.id] = e.target.checked; render(); }; render();
+$('size').onchange = (e) => { $('picked').textContent = e.target.value; };
+$('list').innerHTML = Array.from({ length: 12 }, (_, i) => '<div>Row ' + i + '</div>').join('');
+$('tip').onmouseenter = () => $('tip').classList.add('shown'); $('tip').onmouseleave = () => $('tip').classList.remove('shown');
+$('slow').onclick = () => { $('slow-out').textContent = 'working'; setTimeout(() => { $('slow-out').textContent = 'finished'; }, 1200); };
+$('far').onclick = (e) => { e.target.textContent = 'Far pressed'; };
+$('pace').onclick = () => setTimeout(() => { const clock = document.timeline.currentTime, wall = performance.now();
+  setTimeout(() => { $('pace').textContent = document.timeline.currentTime - clock < 2 * (performance.now() - wall) ? 'normal speed' : 'too fast'; }, 200); }, 500);
+</script>`;
+
+test('100 a direct capture reaches the same screen from its recorded actions alone', {
+        timeout: 240_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const profiles = trackT010ReviewProfiles();
+        context.after(() => profiles.finish('direct captures leave no profile'));
+        const reviewer = await startReviewer(context, { width: 480, height: 360 });
+        const pause = (milliseconds) => new Promise((resolve) => { setTimeout(resolve, milliseconds); });
+        /** @type {Record<string, [()=>Promise<void>, string]>} What the reviewer did, and proof that it had an effect. */
+        const screens = {
+          'another tab': [() => reviewer.click('#tab-b'), "document.getElementById('b').hidden === false"],
+          'inside a drawer that slides in, then Escape': [async () => {
+            await reviewer.click('#open'); await pause(350); await reviewer.click('#inside'); await reviewer.press('Escape', 27); await pause(350);
+          }, "document.getElementById('pressed').textContent === 'pressed' && !document.getElementById('drawer').className"],
+          'typed text that Enter submits and clears': [async () => { await reviewer.type('#what', 'Buy milk', 'input'); await reviewer.press('Enter', 13); },
+            "document.getElementById('items').textContent === 'Buy milk' && document.getElementById('what').value === ''"],
+          'several lines, with characters outside the BMP': [() => reviewer.type('#long', 'one\n  two 😀'), "document.getElementById('echo').textContent === '12 long'"],
+          'a field cleared to empty': [() => reviewer.type('#title', ''), "document.getElementById('echo').textContent === 'title of 0' && document.getElementById('title').value === ''"],
+          'a slider by arrow key, End, and Page Down, then Tab': [async () => {
+            await reviewer.evaluate("document.getElementById('level').focus()");
+            for (const [key, code] of /** @type {Array<[string, number]>} */ ([['ArrowRight', 39], ['End', 35], ['PageDown', 34], ['Tab', 9]])) await reviewer.press(key, code);
+          }, "document.getElementById('keys').textContent === '51 100 90 then After'"],
+          'the third option that shares a first letter, then another letter at once': [async () => {
+            await reviewer.choose('#size', 'sr'); await reviewer.click('#size'); await reviewer.choose('#size', 'l');
+          }, "document.getElementById('picked').textContent === 'l'"],
+          'a checkbox that its own change redraws': [() => reviewer.click('#x'),
+            "document.getElementById('x').checked && document.getElementById('toggles').textContent === 'x ony on'"],
+          'a radio choice, then a disclosure by keyboard': [async () => {
+            await reviewer.click('#two'); await reviewer.evaluate("document.getElementById('more').focus()"); await reviewer.press('Enter', 13);
+          }, "document.getElementById('two').checked && document.querySelector('details').open"],
+          'Shift held with a key': [async () => { await reviewer.type('#what', 'Call', 'input'); await reviewer.press('Enter', 13, true); },
+            "document.getElementById('items').textContent === 'Call later'"],
+          'a link inside the page': [() => reviewer.click('#jump'), "location.hash === '#far' && scrollY > 0 && document.getElementById('jump').textContent === 'Jumped'"],
+          'a target that was scrolled into view, then both scroll positions': [async () => {
+            await reviewer.evaluate("document.getElementById('far').scrollIntoView({ block: 'center' })"); await reviewer.click('#far');
+            await reviewer.evaluate("scrollTo(0, 35); document.getElementById('list').scrollTop = 95");
+          }, "document.getElementById('far').textContent === 'Far pressed' && scrollY === 35"],
+          'hover that ended when the pointer left': [() => reviewer.click('#tip'), 'true'],
+          'work the mock finishes later': [async () => { await reviewer.click('#slow'); await pause(1500); }, "document.getElementById('slow-out').textContent === 'finished'"],
+          'one hundred steps, then the speed the page ends at': [async () => {
+            for (let step = 1; step < 100; step += 1) await reviewer.click(step % 2 ? '#tab-b' : '#tab-a');
+            await reviewer.click('#pace'); await pause(900);
+          }, "document.getElementById('pace').textContent === 'normal speed'"],
+        };
+        const recorded = [];
+        for (const [name, [act, proof]] of Object.entries(screens)) {
+          await reviewer.open(CONTROLS_MOCK);
+          await act();
+          const snapshot = await reviewer.lock();
+          assert.equal(await reviewer.evaluate(proof), true, `the reviewer reached: ${name}`);
+          const { scrollX, scrollY } = snapshot.view.viewport;
+          recorded.push({ name, snapshot: { ...snapshot, annotations: [captureMark({ x1: scrollX + 20, y1: scrollY + 100, x2: scrollX + 120, y2: scrollY + 160 })] } });
+        }
+        const initial = recorded.find(({ name }) => name.startsWith('hover')).snapshot.stateRevision;
+
+        // Act
+        const captured = await inGroups(recorded, async ({ name, snapshot }) => ({ name, snapshot, ...await captureDirectly(CONTROLS_MOCK, snapshot) }));
+
+        // Assert
+        assert.deepEqual(captured.map(({ name, code }) => [name, code]), recorded.map(({ name }) => [name, null]));
+        for (const { name, snapshot, capture } of captured) {
+          assert.deepEqual([capture.stateRevision, capture.viewport], [snapshot.stateRevision, snapshot.view.viewport], name);
+          if (!name.startsWith('hover')) assert.notEqual(snapshot.stateRevision, initial, `${name} is a different screen`);
+          assert.equal(capture.warnings.length, name.startsWith('one hundred') ? 2 : 1, `${name}: only a hurried replay adds a limit`);
+        }
+        const hundred = captured.at(-1);
+        assert.equal(hundred.snapshot.trace.length, 100);
+        // Each step sets off two 0.2 s effects in turn. At normal speed alone they would need 40 s, and be refused at 30 s.
+        context.diagnostic(`one hundred steps in ${Math.round(hundred.elapsed)} ms`);
+      });
+
+test('100 a sealed image shows a panel at the size its script gave it halfway through a transition', {
+        timeout: 60_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const profiles = trackT010ReviewProfiles();
+        context.after(() => profiles.finish('a sealed transition leaves no profile'));
+        const { decodePng } = await import('../../src/extensions/dude/lib/review/png.mjs');
+        // Arrange: the panel needs 1 s to reach 300 px, and a timer stops it on the way. Only the speed of
+        // the transition decides its size, which no text, class, control, or mark records.
+        const reviewer = await startReviewer(context);
+        const fixture = await createSealFixture(context, { number: '781', slug: 'stopped-panel', html: `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden}
+button{position:absolute;top:20px;width:80px;height:32px}#open{left:10px}#next{left:110px}#panel{position:absolute;left:10px;top:80px;width:100px;height:40px;background:#48c;transition:width 1s linear}#panel.open{width:300px}</style>
+<button id="open" type="button">Open</button><button id="next" type="button">Next</button><div id="panel"></div><script>const panel = document.getElementById('panel');
+document.getElementById('open').onclick = () => { panel.className = 'open'; setTimeout(() => { panel.style.cssText = 'transition:none;width:' + (panel.offsetWidth < 290 ? 200 : 300) + 'px'; }, 300); };</script>` });
+        await reviewer.open(fixture.frameUrl);
+        await reviewer.click('#open');
+        await until(() => reviewer.evaluate("document.getElementById('panel').style.width"), 'panel stopped by its script');
+        await reviewer.click('#next');
+        await fixture.save([await reviewer.lock({ marks: [{}] })]);
+        assert.equal(await reviewer.evaluate("document.getElementById('panel').offsetWidth"), 200, 'what the reviewer saw');
+
+        // Act
+        const sealed = await fixture.seal();
+
+        // Assert
+        assert.equal(sealed.status, 202, JSON.stringify(sealed.body));
+        const image = decodePng(fs.readFileSync(fixture.file('snapshot-01.png')));
+        const row = Array.from({ length: image.width }, (_, x) => decodedPixel(image, x, 100).slice(0, 3).join());
+        assert.equal(row.filter((color) => color === '68,136,204').length, 200, 'panel width in the sealed image');
+      });
+
+test('100 a direct capture refuses a changed mock and says which way it changed', {
+        timeout: 240_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const profiles = trackT010ReviewProfiles();
+        context.after(() => profiles.finish('refused captures leave no profile'));
+        const reviewer = await startReviewer(context);
+        const page = (style, body) => `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden;font:16px/20px system-ui}${style}</style>${body}`;
+        const mock = page('#go{position:absolute;left:20px;top:20px;width:100px;height:40px}#out{position:absolute;left:20px;top:80px;width:160px;height:40px;margin:0;background:#eee}'
+          + '#list{position:absolute;left:200px;top:20px;width:100px;height:60px;overflow:auto}#list div{height:200px}',
+        `<button id="go" type="button">Go</button><p id="out">idle</p><div id="list"><div></div></div><script>
+document.getElementById('go').onclick = () => { const out = document.getElementById('out'); out.textContent = 'done'; };</script>`);
+        const after = (effect) => (html) => html.replace("out.textContent = 'done';", `out.textContent = 'done'; ${effect}`);
+        await reviewer.open(mock);
+        await reviewer.evaluate("document.getElementById('list').scrollTop = 40");
+        await reviewer.click('#go');
+        const reached = await reviewer.lock({ pins: ['#out'] });
+        /** @type {Array<{name:string,html:string,snapshot:any,code:string|null}>} */
+        const cases = [
+          ['nothing changed', (html) => html, null],
+          ['the pressed control is gone', (html) => html.replace('id="go"', 'id="gone"'), 'review_anchor_invalid'],
+          ['two controls match', (html) => `${html}<button id="go" type="button">Other</button>`, 'review_anchor_invalid'],
+          ['a different kind of control matches', (html) => html.replace('type="button"', 'type="submit"'), 'review_anchor_invalid'],
+          // The layer answers the press with the very same result, so only the hit itself can tell.
+          ['an unseen layer covers the pressed control', (html) => `${html}<div style="position:fixed;inset:0;opacity:0" onclick="document.getElementById('out').textContent = 'done'"></div>`, 'review_capture_mismatch'],
+          ['the result is random', (html) => html.replace("'done'", 'String(Math.random())'), 'review_capture_mismatch'],
+          ['a timer keeps changing the screen', after("setInterval(() => { out.textContent += '.'; }, 50);"), 'review_capture_mismatch'],
+          ['the scroll area is shorter', (html) => html.replace('#list div{height:200px}', '#list div{height:90px}'), 'review_capture_mismatch'],
+          ['the marked element moved 10 px', (html) => html.replace('top:80px', 'top:90px'), null],
+          ['the marked element moved further', (html) => html.replace('top:80px', 'top:90.5px'), 'review_anchor_invalid'],
+          // No screen shows these two, so only the check of the mark itself can tell.
+          ['a hidden copy of the marked element', (html) => `${html}<p id="out" hidden>done</p>`, 'review_anchor_invalid'],
+          ['hidden text in the marked element', after("out.append(Object.assign(document.createElement('i'), { hidden: true, textContent: 'old' }));"), 'review_anchor_invalid'],
+          ['the marked element is gone', after("out.id = 'gone';"), 'review_capture_mismatch'],
+          ['the result never stops moving', after("out.animate([{ opacity: 1 }, { opacity: 0.5 }], { duration: 1000, iterations: Infinity });"), 'review_not_ready'],
+          ['the result plays video', after("document.body.append(Object.assign(document.createElement('video'), { width: 40, height: 30 }));"), 'review_transient_unsupported'],
+          ['the action needs the network', after("fetch('/not-declared.json').catch(() => {});"), 'review_capture_failed'],
+          ['the action never returns', after('for (;;) {}'), 'review_capture_timeout'],
+        ].map(([name, change, code]) => ({ name, html: change(mock), snapshot: reached, code }));
+        for (const { name, html } of cases.slice(1)) assert.notEqual(html, mock, `${name} changes the mock`);
+
+        // Three marks no reviewer could place, and one control that no key or typed text sets.
+        const impossible = async (name, html, pins, change, code) => {
+          await reviewer.open(html);
+          const snapshot = await reviewer.lock({ pins, marks: pins.length ? [] : [{}] });
+          change(snapshot);
+          cases.push({ name, html, snapshot, code });
+        };
+        await impossible('the marked element is not painted', page('#target{position:absolute;left:80px;top:60px;width:120px;height:40px;visibility:hidden}', '<button id="target">Hidden</button>'),
+          ['#target'], () => {}, 'review_outside_viewport');
+        await impossible('the mark sits where a clip hides its target', page('#clip{position:absolute;left:40px;top:40px;width:160px;height:100px;overflow:clip}#target{position:absolute;left:120px;top:20px;width:100px;height:40px}',
+          '<div id="clip"><button id="target">Clipped</button></div>'), ['#target'], ({ annotations: [pin] }) => { pin.x1 = 230; pin.x2 = 230; pin.y1 = 90; pin.y2 = 90; }, 'review_outside_viewport');
+        await impossible('a slider was dragged', page('', '<input id="level" type="range" value="5">'), [],
+          (snapshot) => { snapshot.trace = [{ kind: 'change', target: { selector: '#level', tag: 'input', type: 'range', name: '' }, value: '7' }]; }, 'review_capture_mismatch');
+
+        // Act
+        const outcomes = await inGroups(cases, async ({ html, snapshot }) => captureDirectly(html, snapshot));
+
+        // Assert
+        assert.deepEqual(outcomes.map(({ code }, index) => [cases[index].name, code]), cases.map(({ name, code }) => [name, code]));
+        assert.equal(outcomes[cases.findIndex(({ code }) => code === 'review_capture_timeout')].detail.stage, 'command_timeout');
+        // Only a refusal that a mark caused names one.
+        assert.deepEqual(outcomes.flatMap(({ detail }, index) => (detail?.annotationId ? [[cases[index].name, detail.annotationId === cases[index].snapshot.annotations[0].id]] : [])),
+          ['the marked element moved further', 'a hidden copy of the marked element', 'hidden text in the marked element', 'the marked element is not painted', 'the mark sits where a clip hides its target'].map((name) => [name, true]));
+      });
+
+test('100 a capture needs two equal looks in a row, not one on each side of a refused look', {
+        timeout: 60_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const profiles = trackT010ReviewProfiles();
+        context.after(() => profiles.finish('a settled capture leaves no profile'));
+        const { decodePng } = await import('../../src/extensions/dude/lib/review/png.mjs');
+        // Arrange: each look scrolls the list back to its recorded place, which tells the page that it was looked at.
+        // The first and third look alike, the second does not, and only from the fourth on does the page hold still.
+        const html = `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden}#list{position:absolute;left:20px;top:20px;width:100px;height:60px;overflow:auto}#list div{height:200px}
+#out{position:absolute;left:160px;top:20px;width:100px;height:60px;margin:0;background:#c30}</style><div id="list"><div></div></div><p id="out">done</p><script>
+const list = document.getElementById('list'), out = document.getElementById('out'); let looks = 0;
+list.onscroll = () => { if (list.scrollTop !== 40) return; looks += 1; out.textContent = looks === 2 ? 'working' : 'done';
+  if (looks === 4) out.style.background = '#06c'; if (looks < 4) setTimeout(() => { list.scrollTop = 0; }, 90); };</script>`;
+        const reviewer = await startReviewer(context);
+        await reviewer.open(html);
+        const snapshot = await reviewer.lock({ marks: [{}] });
+        snapshot.view.scrolls[0].scrollTop = 40;
+
+        // Act
+        const { code, image } = await captureDirectly(html, snapshot);
+
+        // Assert
+        assert.equal(code, null);
+        assert.deepEqual(decodedPixel(decodePng(image), 210, 60).slice(0, 3), [0, 102, 204], 'the image shows the page once it held still');
+      });
+
+test('100 images too large for one review are refused by the limit they exceed, and the draft and request wait', {
+        timeout: 180_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const profiles = trackT010ReviewProfiles();
+        context.after(() => profiles.finish('oversized captures leave no profile'));
+        // Arrange: random pixels do not compress, so the shown height alone decides the size of the image.
+        const pixels = randomBytes(1200 * 900 * 3), noise = create114Png(1200, 900, (x, y) => [...pixels.subarray((y * 1200 + x) * 3, (y * 1200 + x) * 3 + 3), 255]);
+        const html = `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden}#wall{height:900px;overflow:hidden}img{display:block;width:1200px;height:900px}
+button{position:absolute;left:20px;width:160px;height:40px;z-index:1}#next{top:20px}#taller{top:80px}</style><button id="next" type="button">Page 0</button><button id="taller" type="button">900</button>
+<div id="wall"><img alt="" src="noise.png"><img alt="" src="noise.png" style="transform:scaleX(-1)"><img alt="" src="noise.png" style="transform:scaleY(-1)"></div><script>
+const $ = (id) => document.getElementById(id), heights = [2700, 2160, 1300]; let page = 0;
+$('next').onclick = () => { $('next').textContent = 'Page ' + (page += 1); };
+$('taller').onclick = () => { const height = heights.pop(); $('wall').style.height = height + 'px'; $('taller').textContent = height; };</script>`;
+        const reviewer = await startReviewer(context, { width: 1200, height: 2700 });
+        const fixture = await createSealFixture(context, { number: '782', slug: 'large-images', html, assets: { 'noise.png': noise } });
+        await reviewer.open(fixture.frameUrl);
+        const pages = [];
+        for (let index = 0; index < 5; index += 1) {
+          if (index) await reviewer.click('#next');
+          pages.push(await reviewer.lock({ label: `Page ${index}`, marks: [{}] }));
+        }
+        await reviewer.click('#taller');
+        const poster = await reviewer.lock({ label: 'Poster', marks: [{}] });
+        await reviewer.click('#taller');
+        const gallery = await reviewer.lock({ label: 'Gallery', marks: [{}] });
+        await reviewer.click('#taller');
+        const wall = await reviewer.lock({ label: 'Wall', marks: [{}] });
+        const retake = 'Retake the screen in a smaller window, or remove it.';
+
+        // Act + Assert
+        for (const [name, snapshots, message, ...ids] of /** @type {Array<[string, any[], string, string?]>} */ ([
+          // About 7.8 MB as a screenshot, and 8.9 MB once it is redrawn with its marks.
+          ['an image that is too large only once it is redrawn', [pages[0], gallery], `Screen 2 (Gallery): Its image would exceed the limit of 8 MiB. ${retake}`, gallery.id],
+          ['a screenshot that is too large', [pages[0], wall], `Screen 2 (Wall): Its image would exceed the limit of 8 MiB. ${retake}`, wall.id],
+          ['five images of about 3.7 MB', pages, 'The images together would exceed the limit of 16 MiB. Remove a screen or its marks.'],
+        ])) {
+          await fixture.save(snapshots);
+          assert.deepEqual(await fixture.refusedSeal(name), [409, 'review_document_too_large', message, ...ids], name);
+        }
+        // A screen of more than 4 MiB has more than 1,024 chunks, and the delivery has to read what the seal read.
+        await fixture.save([pages[0], pages[1], poster, { ...pages[2], annotations: [] }]);
+        assert.equal((await fixture.seal()).status, 202, 'doing what the last message says lets the review seal');
+        const large = fs.readFileSync(fixture.file('snapshot-03.png'));
+        assert.ok(large.length > 4 * 1024 * 1024 && large.toString('latin1').split('IDAT').length > 1024, `a real image of ${large.length} bytes`);
+        assert.equal((await fixture.respond()).status, 202);
+        assert.deepEqual((await fixture.waiter).binaryResultsForLlm.map(({ data }) => Buffer.from(data, 'base64').equals(large)), [false, false, true]);
+
+        // Too large to redraw, and too long for one browser message: the capture still says why, even if its cleanup fails.
+        const { rmSync } = fs, kept = /** @type {string[]} */ ([]);
+        for (const [width, height, uncertain] of /** @type {Array<[number, number, string]>} */ ([[4096, 1900, ''], [4096, 2100, ' Cleanup of the capture browser or its temporary profile could not be confirmed.']])) {
+          const files = /** @type {Record<string,[string,Buffer]>} */ ({ 'noise.png': ['image/png', noise] }), wide = await startReviewer(context, { width, height, files });
+          // Each tile starts on another row, so no row repeats a nearby one.
+          const tiles = Array.from({ length: 24 }, (_, index) => `<img alt="" src="noise.png" style="position:absolute;left:${(index % 4) * 1200}px;top:${Math.floor(index / 4) * 900 - (index % 4) * 131}px">`).join('');
+          const page = `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden}</style>${tiles}`;
+          await wide.open(page);
+          const snapshot = await wide.lock({ marks: [{}] });
+          if (uncertain) fs.rmSync = (target, options) => { if (!String(target).includes('dude-review-browser-')) return rmSync(target, options); kept.push(String(target)); throw new Error('injected'); };
+          const { code, message } = await captureDirectly(page, snapshot, files).finally(() => { fs.rmSync = rmSync; });
+          for (const directory of kept) rmSync(directory, { recursive: true, force: true });
+          assert.deepEqual([code, message], ['review_document_too_large', `Its image would exceed the limit of 8 MiB. ${retake}${uncertain}`], `${width} x ${height}`);
+        }
+      });
+
+/** Two screens whose comments fill the report to `over` bytes past its limit, as measured before any capture. */
+async function fillReport(fixture, snapshots, over) {
+  const { REVIEW_LIMITS, buildSnapshotReport, pendingSnapshots } = await import('../../src/extensions/dude/lib/review/data.mjs');
+  const size = (state) => Buffer.byteLength(buildSnapshotReport({ ...JSON.parse(fs.readFileSync(fixture.file('working.json'), 'utf8')), state }, pendingSnapshots(state, fixture.browser), null));
+  const filled = structuredClone(snapshots), marks = filled.flatMap(({ annotations }) => annotations);
+  for (const mark of marks) mark.comment = 'c';
+  let room = REVIEW_LIMITS.reportBytes + over - size({ snapshots: filled, notes: '' });
+  for (const mark of marks) { const add = Math.min(room, 8191); mark.comment += 'c'.repeat(add); room -= add; }
+  assert.equal(room, 0, 'enough marks to fill the report');
+  await fixture.save(filled);
+}
+
+test('100 a report of exactly 64 KiB seals, and one byte more is refused before any browser starts', {
+        timeout: 120_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const profiles = trackT010ReviewProfiles();
+        context.after(() => profiles.finish('a full report leaves no profile'));
+        // Arrange
+        const reviewer = await startReviewer(context);
+        const fixture = await createSealFixture(context, { number: '783', slug: 'full-report', html: COUNTED_SCREENS });
+        await reviewer.open(fixture.frameUrl);
+        const snapshots = [await reviewer.lock({ label: 'First', pins: ['#where'], marks: Array.from({ length: 7 }, () => ({})) })];
+        await reviewer.click('#next');
+        snapshots.push(await reviewer.lock({ label: 'Second', pins: ['#next'], marks: [{ tool: 'arrow' }] }));
+        const launched = profiles.receipt();
+
+        // Act + Assert
+        await fillReport(fixture, snapshots, 1);
+        assert.deepEqual(await fixture.refusedSeal('one byte over'), [409, 'review_document_too_large', 'The report would exceed the limit of 64 KiB. Shorten comments or remove marks.']);
+        assert.equal(profiles.createdSince(launched).length, 0, 'it is refused before the first capture');
+        await fillReport(fixture, snapshots, 0);
+        const sealed = await fixture.seal();
+        assert.equal(sealed.status, 202, JSON.stringify(sealed.body));
+        assert.equal(fs.statSync(fixture.file('report.md')).size, 64 * 1024, 'the report measured before the captures is the one written after them');
+        assert.equal((await fixture.respond()).status, 202);
+      });
+
+test('100 a hurried replay is disclosed on its own screen, and its sentence still counts toward the report limit', {
+        timeout: 120_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const profiles = trackT010ReviewProfiles();
+        context.after(() => profiles.finish('a hurried replay leaves no profile'));
+        const hurried = 'Part of this long recording was repeated with animations and transitions 20 times faster than normal, so a script that measured the page during one of them may have left an unmarked element at another size or position.';
+        // Arrange: the first of 100 presses hides the button for 6.5 s, and by then the other 99 have to hurry.
+        const reviewer = await startReviewer(context);
+        const fixture = await createSealFixture(context, { number: '784', slug: 'hurried', html: `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%}#go{position:absolute;left:20px;top:20px;width:120px;height:40px}#count{position:absolute;left:20px;top:80px;margin:0}</style>
+<button id="go" type="button">Go</button><p id="count">0</p><script>const go = document.getElementById('go'), count = document.getElementById('count');
+go.onclick = () => { count.textContent = Number(count.textContent) + 1; if (count.textContent === '1') { go.hidden = true; setTimeout(() => { go.hidden = false; }, 6500); } };</script>` });
+        await reviewer.open(fixture.frameUrl);
+        const short = await reviewer.lock({ label: 'Short', marks: Array.from({ length: 8 }, () => ({})) });
+        const step = { kind: 'click', target: await reviewer.target('#go'), x: 0.5, y: 0.5 };
+        await reviewer.evaluate("for (let press = 0; press < 100; press += 1) document.getElementById('go').click()");
+        for (let press = 0; press < 100; press += 1) reviewer.record(step);
+        await until(() => reviewer.evaluate("!document.getElementById('go').hidden"), 'button shown again');
+        const long = await reviewer.lock({ label: 'Long', marks: [{}] }), launched = profiles.receipt();
+
+        // Act: the report fits exactly until the second capture turns out to be hurried.
+        await fillReport(fixture, [short, long], 0);
+        const over = await fixture.refusedSeal('the sentence no longer fits');
+        assert.equal(profiles.createdSince(launched).length, 2, 'both screens were captured first');
+        await fillReport(fixture, [short, long], -(hurried.length + 1));
+        const sealed = await fixture.seal();
+
+        // Assert
+        assert.deepEqual(over, [409, 'review_document_too_large', 'The report would exceed the limit of 64 KiB. Shorten comments or remove marks.']);
+        assert.equal(sealed.status, 202, JSON.stringify(sealed.body));
+        const { report, provenance } = (await fixture.history({ submissionId: fixture.submissionId })).body;
+        assert.equal(Buffer.byteLength(report), 64 * 1024);
+        const [first, second] = report.split('## Snapshot S2: Long');
+        assert.deepEqual([first.includes(hurried), second.split(`\n${hurried}\n`).length], [false, 2], 'once, under the screen it is about');
+        assert.deepEqual(provenance.snapshots.map(({ capture }) => capture.warnings.slice(1)), [[], [hurried]]);
+        assert.equal((await fixture.respond()).status, 202);
+      });
+
+test('100 a picture, a drawing, or a custom switch that is not the reviewed one is refused, and the same page seals', {
+        timeout: 120_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const profiles = trackT010ReviewProfiles();
+        context.after(() => profiles.finish('compared pictures leave no profile'));
+        const { decodePng } = await import('../../src/extensions/dude/lib/review/png.mjs');
+        const reviewer = await startReviewer(context);
+        // Nothing here changes text, a class, or a position. The switch is drawn beside a real checkbox at opacity 0.
+        const picture = (color) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><rect width="80" height="60" fill="${color}"/></svg>`)}`;
+        const swapped = (delay) => `setTimeout(() => { document.getElementById('hero').src = '${picture('#0a5')}'; }, ${delay});`;
+        const page = (script = '') => `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden}#hero{position:absolute;left:20px;top:20px}
+#chart{position:absolute;left:120px;top:20px;background:#eee}#switch{position:absolute;opacity:0}#knob{position:absolute;left:230px;top:20px;width:60px;height:30px;background:#999}#switch:checked+#knob{background:#06c}</style>
+<img id="hero" width="80" height="60" alt="" src="${picture('#c30')}"><svg id="chart" width="80" height="60"><path id="line" d="M0 50 L80 10" fill="none" stroke="#06c" stroke-width="4"/></svg>
+<label><input id="switch" type="checkbox"><span id="knob"></span></label><script>${script}</script>`;
+        const reviewed = async (html, ready = 'true', /** @type {any} */ marked = { marks: [{}] }) => {
+          await reviewer.open(html);
+          await until(() => reviewer.evaluate(ready), `reviewed: ${ready}`);
+          return reviewer.lock(marked);
+        };
+        const still = await reviewed(page()), random = page("document.getElementById('line').setAttribute('d', 'M0 50 L80 ' + Math.random() * 50);");
+        const later = await reviewed(page(swapped(200)), "document.getElementById('hero').currentSrc.includes('0a5')");
+        const on = await reviewed(page("document.getElementById('switch').checked = true;"));
+        /** @type {Array<[string, string, any, string|null]>} */
+        const cases = [
+          ['the same page', page(), still, null],
+          // The reviewer paused after the swap. A fresh page that swaps too late is refused; one that swaps in time is waited for.
+          ['a picture that a timer swaps too late to wait for', page(swapped(60_000)), later, 'review_capture_mismatch'],
+          ['a picture that a timer swaps soon after loading', page(swapped(2500)), later, null],
+          ['another picture of the same size, right under a mark', page().replace(picture('#c30'), picture('#0a5')), await reviewed(page(), 'true', { pins: ['#hero'] }), 'review_capture_mismatch'],
+          ['a chart drawn at random', random, await reviewed(random), 'review_capture_mismatch'],
+          ['a custom switch that is off', page(), on, 'review_capture_mismatch'],
+          ['a custom switch that is on', page("document.getElementById('switch').checked = true;"), on, null],
+        ];
+
+        // Act
+        const outcomes = await inGroups(cases, async ([, html, snapshot]) => captureDirectly(html, snapshot), 7);
+
+        // Assert
+        assert.deepEqual(outcomes.map(({ code }, index) => [cases[index][0], code]), cases.map(([name, , , code]) => [name, code]));
+        const seen = (index, x, y) => decodedPixel(decodePng(outcomes[index].image), x, y).slice(0, 3);
+        assert.deepEqual([seen(0, 40, 40), seen(2, 40, 40)], [[204, 51, 0], [0, 170, 85]], 'each image shows the picture its reviewer saw');
+        assert.deepEqual([seen(0, 250, 30), seen(6, 250, 30)], [[153, 153, 153], [0, 102, 204]], 'and the switch as it was');
+        const fixture = await createSealFixture(context, { number: '785', slug: 'compared', html: page() });
+        await reviewer.open(fixture.frameUrl);
+        await fixture.save([await reviewer.lock({ marks: [{}] })]);
+        assert.equal((await fixture.seal()).status, 202, 'the same page seals through the Canvas');
+      });
+
+test('100 the reached state follows content and controls, never styling, scrolling, or a secret', {
+        timeout: 60_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const picture = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="#06c"/></svg>';
+        const reviewer = await startReviewer(context, { files: { 'first.svg': ['image/svg+xml', picture], 'second.svg': ['image/svg+xml', picture] } });
+        const html = `<!doctype html><meta charset="utf-8"><body style="margin:0;height:900px"><h1 id="title">Plan</h1><button id="tab" name="section" aria-selected="false">Tab</button>
+<input id="field" value="a"><input id="secret" type="password" value="one"><input id="check" type="checkbox"><select id="list"><option>x</option><option>y</option></select>
+<details id="more"><summary>More</summary>Detail</details><p id="hidden" hidden>Hidden</p><p id="clear" style="opacity:0">Clear</p>
+<img id="picture" src="first.svg" alt=""><svg width="40" height="30"><path id="line" d="M0 0L9 9"/></svg>
+<input id="switch" type="checkbox" style="opacity:0"><label><input id="choice" type="radio" hidden>Drawn by its label</label>`;
+        await reviewer.open(html);
+        const here = await reviewer.inspect('stateRevision()');
+        await reviewer.open(html);
+        assert.equal(await reviewer.inspect('stateRevision()'), here, 'the same page at another address is the same screen');
+        const change = async (expression) => {
+          const before = await reviewer.inspect('stateRevision()');
+          await reviewer.evaluate(`{ const $ = (id) => document.getElementById(id); ${expression} }`);
+          return before !== await reviewer.inspect('stateRevision()');
+        };
+
+        // Act + Assert
+        for (const expression of ["$('title').style.cssText = 'color:red;font:40px serif;margin:9px'", 'scrollTo(0, 200)', "$('secret').value = 'two'",
+          "$('hidden').textContent = 'Changed'", "$('clear').textContent = 'Changed'", "$('field').focus()",
+          "$('picture').style.width = '90px'", "$('line').setAttribute('stroke', 'red')"]) {
+          assert.equal(await change(expression), false, `not another screen: ${expression}`);
+        }
+        for (const expression of ["$('title').textContent = 'Plan B'", "$('tab').setAttribute('aria-selected', 'true')", "$('field').value = 'b'", "$('check').checked = true",
+          "$('list').selectedIndex = 1", "$('more').open = true", "$('hidden').hidden = false", "$('title').className = 'done'",
+          "$('picture').src = 'second.svg'; $('picture').decode()", "$('line').setAttribute('d', 'M0 9L9 0')", "$('field').placeholder = 'Email'",
+          "$('switch').checked = true", "$('choice').checked = true", "$('check').indeterminate = true", "$('tab').disabled = true", "$('tab').setAttribute('aria-disabled', 'true')"]) {
+          assert.equal(await change(expression), true, `another screen: ${expression}`);
+        }
+        // Together these inline pictures are larger than one state may be, wherever they are on the page.
+        const added = `document.body.append(...[1, 2, 3].map((n) => Object.assign(new Image(), { src: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><!--' + n + 'x'.repeat(1.5e6) + '--></svg>' })));
+          Promise.all([...document.images].map((image) => image.decode()))`;
+        assert.equal(await change(added), true, 'large inline pictures count without making the page too large to compare');
+
+        // One action target: its exact identity, one match, and bounded names.
+        const target = await reviewer.target('#tab');
+        assert.deepEqual(target, { selector: '#tab', tag: 'button', type: 'submit', name: 'section' });
+        assert.deepEqual(await reviewer.target('#title'), { selector: '#title', tag: 'h1', type: '', name: '' });
+        const resolves = (value) => reviewer.evaluate(`(() => { try { return globalThis.__inspector.resolveTarget(${JSON.stringify(value)}).id; } catch (error) { return error.message; } })()`);
+        assert.equal(await resolves(target), 'tab');
+        for (const other of [{ selector: '#missing' }, { selector: 'p' }, { tag: 'a' }, { type: 'button' }, { name: 'other' }]) {
+          assert.equal(await resolves({ ...target, ...other }), 'review_anchor_invalid', JSON.stringify(other));
+        }
+        await reviewer.evaluate("document.getElementById('tab').name = 'n'.repeat(257)");
+        await assert.rejects(reviewer.target('#tab'), /review_anchor_invalid/, 'an identity too long to record is refused, not shortened');
+      });
+
+test('100 the reached state treats a date or an inline picture the same however WebKit or Chromium spells it, but not a different one', {
+        timeout: 60_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const reviewer = await startReviewer(context);
+        const drawn = (color, gap = '') => `data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30">${gap}<rect width="40" height="30" fill="${color}"/></svg>`;
+        await reviewer.open(`<!doctype html><meta charset="utf-8"><ul><li id="read"></li></ul><input id="due"><img id="photo" alt="" src='${drawn('teal')}'>`);
+        const dates = ['Read Dec 6 at 9:09 PM · due Oct 19, 2026 at 11:00 PM', 'Read Dec 6, 9:09 PM · due Oct 19, 2026, 11:00 PM', 'Read Dec 6, 9:09 PM · due Oct 19, 2026, 11:01 PM'];
+        for (const [id, property, texts] of /** @type {Array<[string, string, string[]]>} */ ([['read', 'textContent', dates], ['due', 'value', dates],
+          // WebKit drops a line break from a data URL and keeps its fragment. Chromium reports the break as %0A.
+          ['photo', 'src', [`${drawn('teal')}#top`, drawn('teal', '\n'), drawn('olive')]]])) {
+          // Act
+          const states = [];
+          for (const text of texts) {
+            await reviewer.evaluate(`{ const node = document.getElementById('${id}'); node.${property} = ${JSON.stringify(text)}; node.decode?.(); }`);
+            states.push(await reviewer.inspect('stateRevision()'));
+          }
+          const [webkit, chromium, other] = states;
+
+          // Assert
+          assert.equal(webkit, chromium, `#${id}: the same content`);
+          assert.notEqual(other, chromium, `#${id}: other content`);
+        }
+      });
+
+test('100 the reached state ignores how two engines compute the last digits of a drawing, and nothing that anyone could see', {
+        timeout: 60_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const profiles = trackT010ReviewProfiles();
+        context.after(() => profiles.finish('a script-drawn chart leaves no profile'));
+        // Arrange: a pie and a radar chart as scripts draw them. The other engine's sine and cosine differ in the last digits, also around zero.
+        const drawn = `const at = (share, radius) => [50 + radius * Math.cos(share * 2 * Math.PI - Math.PI / 2), 50 + radius * Math.sin(share * 2 * Math.PI - Math.PI / 2)];
+const pie = [[0, 0.3], [0.3, 0.55], [0.55, 1]].map(([from, to]) => 'M50 50L' + at(from, 40).join(' ') + 'A40 40 0 0 1 ' + at(to, 40).join(' ') + 'Z');
+const radar = [0.9, 0.4, 0.7, 0.55].map((value, axis) => at(axis / 4, 45 * value).map((n) => n - 50).join()).join(' ');`;
+        const other = 'for (const name of ["sin", "cos"]) { const exact = Math[name]; Math[name] = (x) => { const n = exact(x); return Math.abs(n) < 1e-9 ? -3 * n : n * (1 + 4e-16); }; }';
+        const page = (script) => `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden}</style><svg width="100" height="100"><path id="a"/><path id="b"/><path id="c"/></svg>
+<svg width="100" height="100" viewBox="-50 -50 100 100"><polygon id="radar"/></svg><script>${script}${drawn} [...'abc'].forEach((id, slice) => document.getElementById(id).setAttribute('d', pie[slice])); document.getElementById('radar').setAttribute('points', radar);</script>`;
+        const reviewer = await startReviewer(context), charts = "[...document.querySelectorAll('path,polygon')].map((shape) => shape.getAttribute('d') ?? shape.getAttribute('points'))";
+        await reviewer.open(page(other));
+        const theirs = await reviewer.evaluate(charts);
+        await reviewer.open(page(''));
+        const ours = await reviewer.evaluate(charts), snapshot = await reviewer.lock({ marks: [{}] });
+        assert.deepEqual(ours.map((shape, index) => shape === theirs[index]), [false, false, false, false], 'every shape is written with other digits');
+
+        // Act
+        const { code } = await captureDirectly(page(other), snapshot);
+
+        // Assert
+        assert.equal(code, null, 'the same charts seal');
+        await reviewer.open('<!doctype html><svg width="200" height="200" viewBox="0 0 1 1"><g id="group"><path id="line"/></g></svg>');
+        const state = async (id, attribute, value) => {
+          await reviewer.evaluate(`document.getElementById('${id}').setAttribute('${attribute}', '${value}')`);
+          return reviewer.inspect('stateRevision()');
+        };
+        for (const [one, two, same] of /** @type {Array<[string, string, boolean]>} */ ([
+          ['M0 6.123e-17L1.2345678 .5', 'M0 -1.8e-16L1.23456784 0.50', true], ['M0 9.99e-10', 'M0 0', true], ['M0 1e-9', 'M0 0', false], ['M0 1.2345678', 'M0 1.2345679', false],
+          ['M0 0L.50 .50', 'M0 0L.505 .50', false], ['M0 0L10-0', 'M0 0L100', false], ['M0 0A9 9 0 015 5', 'M0 0A9 9 0 15 5', false], ['M0 0L0.481 0.267', 'M0 0L0.719 0.034', false],
+        ])) assert.equal(await state('line', 'd', one) === await state('line', 'd', two), same, `${one} and ${two}`);
+        assert.notEqual(await state('group', 'transform', 'scale(0.001)'), await state('group', 'transform', 'scale(0.00099)'), 'one percent of a small scale');
+      });
+
+test('100 whatever a capture cannot verify is refused with one fixed reason, in the app and at Send', {
+        timeout: 120_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const profiles = trackT010ReviewProfiles();
+        context.after(() => profiles.finish('unsupported pages leave no profile'));
+        const { UNSUPPORTED_REASONS } = await import('../../src/extensions/dude/ui/review/inspector.mjs');
+        const files = /** @type {Record<string,[string,string]>} */ ({ 'photo.svg': ['image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/></svg>'] });
+        const symbol = (id, inner = '<path d="M4 2l10 6-10 6z"/>') => `<symbol id="${id}" viewBox="0 0 16 16">${inner}</symbol>`;
+        const page = (body) => `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden}</style><p id="card">MOCK_TEXT</p>
+<svg style="display:none">${symbol('i-play')}${symbol('i-twice')}${symbol('i-twice')}${symbol('i-nested', '<use href="#i-play"/>')}<path id="line" d="M0 0h9"/></svg>${body}`;
+        const icon = (attributes) => `<svg width="24" height="24"><use ${attributes}/></svg>`, svg = (inner) => `<svg width="24" height="24">${inner}</svg>`;
+        const moving = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"><animate attributeName="x" to="9" dur="1s"/></rect></svg>')}`;
+        /** @type {Record<string, string[]>} The first of each also goes through a capture. */
+        const refused = {
+          'icon-reference': ['href="icons.svg#i-play"', '', 'href="#"', 'href="#i-none"', 'href="#i-twice"', 'href="#card"', 'href="#line"', 'href="#i-nested"', 'xlink:href="#i-play"', 'href="#i-play" xlink:href="#i-play"'].map(icon),
+          'other-svg': ['<text>MOCK_TEXT</text>', '<linearGradient id="g"/>', '<image href="photo.svg"/>', '<circle r="4"><animate attributeName="r" to="9" dur="1s"/></circle>'].map(svg),
+          'paint-reference': [svg('<rect width="9" height="9" fill="url(#card)"/>'), '<p style="mask-image:linear-gradient(#000,transparent)">Text</p>', '<p style="filter:url(#card)">Text</p>'],
+          'embedded-page': ['<iframe></iframe>', '<object style="display:block;width:40px;height:30px"></object>'],
+          video: ['<video width="40" height="30"></video>'],
+          'unreadable-image': [`<img alt="" src="${moving}">`, `<p style="background-image:url('${moving}')">Text</p>`],
+          'unreadable-canvas': ['<canvas id="canvas" width="9" height="9"></canvas><img id="photo" alt="" src="photo.svg"><script>photo.decode().then(() => canvas.getContext("2d").drawImage(photo, 0, 0))</script>'],
+        };
+        assert.deepEqual(Object.keys(refused), Object.keys(UNSUPPORTED_REASONS));
+        const reviewer = await startReviewer(context, { files });
+        const inApp = async (body) => {
+          await reviewer.open(page(body));
+          return until(() => reviewer.inspect("readView().then(() => 'accepted', ({ message, reason }) => message !== 'review_not_ready' && [message, reason])"), body);
+        };
+        assert.equal(await inApp(icon('href="#i-play"')), 'accepted', 'one symbol of its own page');
+        const reviewed = await reviewer.lock({ marks: [{}] });
+
+        // Act + Assert
+        for (const [reason, bodies] of Object.entries(refused)) for (const body of bodies) {
+          // The canvas is readable until its picture has been drawn on it.
+          assert.deepEqual(await until(async () => { const seen = await inApp(body); return seen !== 'accepted' && seen; }, body), ['review_transient_unsupported', reason], body);
+        }
+        const outcomes = await inGroups(Object.values(refused), ([body]) => captureDirectly(page(body), reviewed, files), 4);
+        assert.deepEqual(outcomes.map(({ code, message, detail }) => [code, message, detail]), Object.entries(UNSUPPORTED_REASONS).map(([reason, sentence]) => (
+          ['review_transient_unsupported', `This view contains something that a fresh capture cannot verify. ${sentence}`, { reason }])));
+      });
+
+test('100 an icon is part of the reached screen: another symbol, or the same one drawn differently, is refused', {
+        timeout: 60_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const profiles = trackT010ReviewProfiles();
+        context.after(() => profiles.finish('compared icons leave no profile'));
+        // Both icons fill the same square, so no size or position gives a swap away.
+        const page = `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden}.off{display:none;color:#123}</style><svg style="display:none"><defs><symbol id="i-play" viewBox="0 0 16 16"><path d="M3 3l10 5-10 5z"/></symbol></defs>
+<symbol id="i-stop" viewBox="0 0 16 16"><path d="M3 3h10v10H3z"/></symbol><symbol id="i-unused" viewBox="0 0 16 16"><path d="M1 1h9"/></symbol></svg>
+<svg width="24" height="24"><use href="#i-play"/></svg><svg width="24" height="24"><use href="#i-stop"/></svg><button type="button"><svg width="24" height="24"><use href="#i-play"/></svg>Play</button><i class="off"><svg><use href="#i-stop"/></svg></i>`;
+        const reviewer = await startReviewer(context), changes = [[page, null], [page.replace('<use href="#i-play"/></svg>Play', '<use href="#i-stop"/></svg>Play'), 'review_capture_mismatch'],
+          [page.replace('5-10 5z', '5-10 4z'), 'review_capture_mismatch'], [page.replace('M1 1h9', 'M1 1h8'), null], [page.replace('color:#123', 'color:#321'), null]];
+        const seen = [];
+        for (const [html] of changes.toReversed()) {
+          await reviewer.open(/** @type {string} */ (html));
+          seen.unshift(await reviewer.lock({ marks: [{}] }));
+        }
+
+        // Act
+        const outcomes = await inGroups(changes, ([html]) => captureDirectly(html, seen[0]), 4);
+
+        // Assert
+        assert.deepEqual(outcomes.map(({ code }) => code), changes.map(([, code]) => code));
+        const [here, swapped, changed, unused, hidden] = seen.map(({ view }) => view.signature);
+        assert.equal(new Set([here, swapped, changed]).size, 3, 'the app notices both as well');
+        assert.notEqual(unused, here, 'one renderer also compares the drawings that no icon uses');
+        assert.equal(hidden, here, 'an icon that nobody sees can keep an old style in WebKit');
+      });
+
+test('100 a capture accepts a mark only where its exact point still finds the target', {
+        timeout: 120_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const profiles = trackT010ReviewProfiles();
+        context.after(() => profiles.finish('refused marks leave no profile'));
+        const page = (css = '') => `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden;font:16px/20px system-ui}div,span,svg{position:absolute}
+#card{left:20px;top:20px;width:280px;height:100px;background:#eef}#inner,#long{left:10px;width:60px;height:20px;white-space:nowrap}#inner{top:10px}#long{top:40px}
+#row{left:0;top:140px;width:320px;height:24px}#one,#two{width:100px;height:24px}#one{left:20px}#two{left:120px}#chart{left:20px;top:180px}${css}</style>
+<div id="card"><span id="inner">Inner</span><span id="long">Label</span></div><div id="row"><span id="one">First</span><span id="two">Second</span></div>
+<svg id="chart" width="100" height="40"><rect id="bar" width="50" height="40"/><rect id="next" x="50" width="50" height="40"/></svg>`;
+        const reaching = '#long{letter-spacing:40px}', gap = [200, 70], edge = [119, 152], drawing = [60, 200];
+        /** @type {Array<[string, string, string, number[], string, string|null]>} What the reviewer saw, what the capture sees, the pin, its target, and the outcome. */
+        const cases = [
+          ['an element inside the panel moved under the pin', '', '#inner{left:160px;top:40px}', gap, '#card', 'review_anchor_invalid'],
+          ['the text of an element inside the panel now reaches the pin', '', reaching, gap, '#card', 'review_anchor_invalid'],
+          ['a pin on text outside its own box', reaching, reaching, gap, '#long', null],
+          ['that text ends before the pin', reaching, '#long{letter-spacing:10px}', gap, '#long', 'review_anchor_invalid'],
+          ['a neighbor moved over the edge under the pin', '', '#two{left:117px}', edge, '#one', 'review_anchor_invalid'],
+          ['the label ends 4 px before the pin, inside its row', '', '#one{width:95px}', edge, '#one', null],
+          ['the label ends further before the pin', '', '#one{width:94.9px}', edge, '#one', 'review_anchor_invalid'],
+          ['the label ends before the pin, and a neighbor follows', '', '#one{width:97px}#two{left:117px}', edge, '#one', 'review_anchor_invalid'],
+          ['the label is cut off at the pin, inside its own box', '', '#one{clip-path:inset(0 9px 0 0)}', edge, '#one', 'review_anchor_invalid'],
+          ['another part of the same drawing is under the pin', '', '#next{transform:translateX(-20px)}', drawing, '#bar', null],
+          ['something else covers the drawing', '', '#row{top:185px;z-index:1}', drawing, '#bar', 'review_anchor_invalid'],
+          // A native list is up to 8 px taller here than in WebKit, and all that follows it moves down.
+          ['the row is 8 px lower, and the pin still finds its label', '', '#row{top:148px}', edge, '#one', null],
+          ['the row is 8 px lower, and the pin finds nothing of it', '', '#row{top:148px}', [70, 142], '#one', 'review_anchor_invalid'],
+          ['the row is 11 px lower, although the pin still finds its label', '', '#row{top:151px}', edge, '#one', 'review_anchor_invalid'],
+        ];
+        const reviewer = await startReviewer(context), snapshots = [];
+        for (const [name, seen, , [x, y], target] of cases) {
+          await reviewer.open(page(seen));
+          const { element, scrollBasis } = await reviewer.inspect(`describeAt(${x}, ${y})`);
+          assert.equal(element.selector, target, name);
+          snapshots.push(await reviewer.lock({ marks: [{ tool: 'comment', x1: x, y1: y, x2: x, y2: y, element, scrollBasis }] }));
+        }
+
+        // Act
+        const outcomes = await inGroups(cases.map(([, , css], index) => [css, snapshots[index]]), ([css, snapshot]) => captureDirectly(page(css), snapshot));
+
+        // Assert
+        assert.deepEqual(outcomes.map(({ code, detail }, index) => [cases[index][0], code, detail?.annotationId]),
+          cases.map(([name, , , , , code], index) => [name, code, code ? snapshots[index].annotations[0].id : undefined]));
+      });
+
+test('100 a keyboard comment goes to the nearest point that finds the chosen element and shows the whole pin', {
+        timeout: 30_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const reviewer = await startReviewer(context);
+        await reviewer.open(`<!doctype html><meta charset="utf-8"><style>html,body{margin:0}body{height:300px}div{position:absolute}#plain{left:100px;top:20px;width:100px;height:40px}
+#panel{left:100px;top:80px;width:120px;height:80px}#inside{left:30px;top:20px;width:60px;height:40px}#covered{left:240px;top:20px;width:60px;height:40px}#cover{inset:0}
+#near{left:0;top:90px;width:27px;height:28px}#thin{left:120px;top:200px;width:60px;height:6px}#fits{left:0;top:160px;width:28px;height:28px}#edge{left:0;top:200px;width:24px;height:24px}#slim{left:0;top:120px;width:12px;height:24px}
+#list{left:230px;top:80px;width:80px;height:60px;overflow:auto;scrollbar-width:none}#first{top:0;width:80px;height:20px}#partly{top:20px;width:80px;height:60px}#sliver{top:50px;left:80px;width:80px;height:60px}</style>
+<div id="plain"></div><div id="panel"><div id="inside"></div></div><div id="covered"><div id="cover"></div></div><div id="near"></div><div id="thin"></div><div id="fits"></div><div id="edge"></div><div id="slim"></div>
+<div id="list"><div id="first"></div><div id="partly"></div><div id="sliver"></div></div>`);
+        /** @type {Record<string, {x:number,y:number}|null>} */
+        const expected = {
+          '#plain': { x: 150, y: 40 },
+          // Its center belongs to another element. The nearest of the sampled points above that one is only 2.5 px away from it,
+          // so the next one is taken. An element that is too thin for 4 px on each side still gets its center.
+          '#panel': { x: 156.25, y: 92.5 }, '#thin': { x: 150, y: 203 }, '#covered': null,
+          // The pin needs 14 px on every side inside the window, and may touch its edge.
+          '#fits': { x: 14, y: 174 }, '#near': { x: 14.34375, y: 103.125 }, '#edge': { x: 14.25, y: 211.25 }, '#slim': null,
+          // A list that shows the whole row leaves the pin alone. One that hides a part of it has to show the whole pin.
+          '#first': { x: 270, y: 90 }, '#partly': { x: 267.5, y: 124.375 }, '#sliver': null,
+        };
+        for (const scrollY of [0, 5]) {
+          await reviewer.evaluate(`scrollTo(0, ${scrollY})`);
+          for (const [selector, point] of Object.entries(expected)) {
+            // Act
+            const found = await reviewer.inspect(`commentPoint('${selector}')`);
+
+            // Assert
+            assert.deepEqual(found, point, `${selector} at scroll ${scrollY}`);
+            if (found) assert.equal((await reviewer.inspect(`describeAt(${found.x}, ${found.y})`)).element.selector, selector);
+          }
+        }
+        await assert.rejects(reviewer.inspect("commentPoint('div')"), /review_anchor_invalid/, 'one exact element');
+      });
+
+test('100 a keyboard comment keeps clear of a list in its label, which another browser draws a little further left', {
+        timeout: 60_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const profiles = trackT010ReviewProfiles();
+        context.after(() => profiles.finish('comments beside a list leave no profile'));
+        const field = (left) => `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%}label{position:absolute;left:40px;top:60px;width:200px;height:24px;font:14px/24px system-ui}
+select{position:absolute;left:${left}px;top:0;width:116px;height:24px}</style><label id="density">Density<select><option>Compact</option></select></label>`;
+        const reviewer = await startReviewer(context);
+        await reviewer.open(field(72));
+        const { element, scrollBasis } = await reviewer.inspect("describeSelector('#density')"), pin = ({ x, y }) => reviewer.lock({ marks: [{ tool: 'comment', x1: x, y1: y, x2: x, y2: y, element, scrollBasis }] });
+
+        // Act: the sampled point next to the list is 3.25 px away from it, and the chosen one is the next.
+        const chosen = await reviewer.inspect("commentPoint('#density')"), beside = { ...chosen, x: 108.75 };
+        assert.equal((await reviewer.inspect(`describeAt(${beside.x}, ${beside.y})`)).element.selector, '#density');
+        const outcomes = await Promise.all([await pin(chosen), await pin(beside)].map((snapshot) => captureDirectly(field(68), snapshot)));
+
+        // Assert
+        assert.equal(chosen.x, 96.25);
+        assert.deepEqual(outcomes.map(({ code }) => code), [null, 'review_anchor_invalid']);
+      });
+
+/**
+ * Every browser that starts during `work`, with these extra flags, gets its real width 200 ms and its real height 400 ms late, as a
+ * frame may on a busy computer. Resolves with the types of all targets that attached as well.
+ */
+async function withLateWindowSize(work, ...flags) {
+  const original = childProcess.spawn, heard = [];
+  childProcess.spawn = /** @type {any} */ ((/** @type {[any, any, any]} */ ...[file, args, options]) => {
+    const child = original(file, [...flags, ...args], options), pipe = /** @type {any} */ (child.stdio[3]), write = pipe.write.bind(pipe);
+    const own = [];
+    heard.push(own);
+    /** @type {any} */ (child.stdio[4]).on('data', (bytes) => { own.push(bytes); });
+    pipe.write = (bytes, done) => {
+      const message = JSON.parse(bytes.slice(0, -1));
+      if (message.method !== 'Emulation.setDeviceMetricsOverride') return write(bytes, done);
+      const sized = (size, id = message.id) => `${JSON.stringify({ ...message, id, params: { ...message.params, ...size } })}\0`;
+      setTimeout(() => write(sized({ height: 1 }, 1e6)), 200);
+      setTimeout(() => write(sized({}, 1e6 + 1)), 400);
+      return write(sized({ width: 1, height: 1 }), done);
+    };
+    return child;
+  });
+  syncBuiltinESMExports();
+  try {
+    const outcome = await work(), whole = (own) => Buffer.concat(own).toString('utf8').split('\0').slice(0, -1);
+    const messages = heard.flatMap(whole).map((text) => JSON.parse(text));
+    return { ...outcome, attached: messages.filter(({ method }) => method === 'Target.attachedToTarget').map(({ params }) => params.targetInfo.type) };
+  } finally { childProcess.spawn = original; syncBuiltinESMExports(); }
+}
+
+test('100 a capture may find a longer page or a new query, but no other scroll position, path, or window size', {
+        timeout: 120_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const profiles = trackT010ReviewProfiles();
+        context.after(() => profiles.finish('compared views leave no profile'));
+        const sized = "document.getElementById('size').textContent = innerWidth + ' x ' + innerHeight;";
+        const page = (height, script = '') => `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;font:16px/20px system-ui}body{height:${height}px}#file{width:60px}</style><script>${script}</script>
+<p id="size"></p><input id="file" type="file"><button id="go" style="position:absolute;left:200px;top:120px" onclick="this.textContent='Gone'">Go</button><script>${sized}</script>`;
+        const reviewer = await startReviewer(context);
+        await reviewer.open(page(600));
+        await reviewer.click('#go');
+        // This frame can lose the same race: its first script sometimes sees 0 x 0.
+        await reviewer.evaluate(`${sized} scrollTo(0, 100)`);
+        const { x, y } = { x: 20, y: 250 }, seen = await reviewer.lock({ marks: [{ x1: x, y1: y, x2: x + 100, y2: y + 40 }] });
+        assert.deepEqual([await reviewer.evaluate("document.getElementById('size').textContent"), seen.view.viewport.scrollY], ['320 x 240', 100]);
+        const restored = (documentHeight) => reviewer.inspect(`restoreView(${JSON.stringify({ ...seen.view, viewport: { ...seen.view.viewport, documentHeight } })})`);
+        assert.equal((await restored(seen.view.viewport.documentHeight)).signature, seen.view.signature);
+        await assert.rejects(restored(seen.view.viewport.documentHeight + 30), /review_capture_mismatch/, 'the app compares the page size as well');
+        // WebKit alone answers that a file input hides what does not fit, as a scroll area does. Nobody can scroll one.
+        await reviewer.evaluate(`{ const real = getComputedStyle; window.getComputedStyle = (node, pseudo) => { const style = real(node, pseudo);
+          return node.type === 'file' ? { overflowX: 'hidden', overflowY: 'hidden', getPropertyValue: (key) => style.getPropertyValue(key), backgroundImage: style.backgroundImage, maskImage: style.maskImage } : style; }; }`);
+        assert.equal(await reviewer.evaluate("(({ scrollWidth, clientWidth }) => scrollWidth > clientWidth)(document.getElementById('file'))"), true);
+        assert.deepEqual((await reviewer.inspect('readView()')).scrolls, []);
+
+        // Act
+        const [same, longer, shorter, query, path, late] = await Promise.all([
+          captureDirectly(page(600), seen), captureDirectly(page(630), seen), captureDirectly(page(300), seen),
+          captureDirectly(page(600, "history.replaceState(null, '', '?tab=2#part');"), seen), captureDirectly(page(600, "history.replaceState(null, '', 'other.html');"), seen),
+          withLateWindowSize(() => captureDirectly(page(600), seen)),
+        ]);
+        // This browser keeps the sandboxed frame in the page's own process, so the recorded press reaches it another way.
+        const shared = await withLateWindowSize(() => captureDirectly(page(600), seen), '--disable-features=IsolateSandboxedIframes');
+
+        // Assert
+        assert.deepEqual({ same: same.code, longer: longer.code, shorter: shorter.code, query: query.code, path: path.code, late: late.code, shared: shared.code },
+          { same: null, longer: null, shorter: 'review_capture_mismatch', query: null, path: 'review_not_ready', late: null, shared: null });
+        assert.equal(seen.trace.length, 1, 'each of them repeated one press');
+        assert.deepEqual([late.attached.includes('iframe'), shared.attached.includes('iframe')], [true, false], 'only the ordinary browser gives the frame a target of its own');
+        assert.deepEqual([same, longer].map(({ capture }) => capture.viewport), [seen.view.viewport, { ...seen.view.viewport, documentHeight: seen.view.viewport.documentHeight + 30 }], 'the seal records the page as it was measured');
+      });
+
+test('100 a refused Send names the screen and its first failing mark, and a smaller difference seals with both measurements', {
+        timeout: 60_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const profiles = trackT010ReviewProfiles();
+        context.after(() => profiles.finish('measured captures leave no profile'));
+        const reviewer = await startReviewer(context);
+        const fixture = await createSealFixture(context, { number: '786', slug: 'measured', html: COUNTED_SCREENS });
+        await reviewer.open(fixture.frameUrl);
+        const first = await reviewer.lock({ label: 'First', marks: [{}] });
+        await reviewer.click('#next');
+        const captured = await reviewer.lock({ label: 'Second', pins: ['#next', '#where', '#where'] }), { viewport } = captured.view;
+        captured.annotations[1].styleNote = 'Larger';
+        // What the app would have saved had its browser laid out the same screen a little differently.
+        const inApp = (by) => ({ ...captured, view: { ...captured.view, viewport: { ...viewport, documentHeight: viewport.documentHeight + 30 } },
+          annotations: captured.annotations.map((mark, index) => (index ? { ...mark, element: { ...mark.element, rect: { ...mark.element.rect, x: mark.element.rect.x + by } } } : mark)) });
+        const [next, where] = captured.annotations.map(({ element }) => element.rect), box = ({ x, y, width, height }) => `${width} x ${height} at (${x}, ${y})`;
+
+        // Act
+        await fixture.save([first, inApp(10.5)]);
+        const refused = await fixture.refusedSeal('further than any browser may differ');
+        await fixture.save([first, inApp(10)]);
+        const sealed = await fixture.seal();
+
+        // Assert
+        assert.deepEqual(refused, [409, 'review_anchor_invalid', 'Screen 2 (Second): A marked element is missing, ambiguous, or has changed, or its mark now points at something else. The old markup has not been retargeted.',
+          captured.id, captured.annotations[1].id]);
+        await assertDelivered(fixture, [first, inApp(10)], sealed, { revisionText: null, notes: '' });
+        const { report, provenance: { snapshots: [, { viewport: reviewed, capture }] } } = (await fixture.history({ submissionId: fixture.submissionId })).body;
+        assert.deepEqual([reviewed.documentHeight, capture.viewport], [viewport.documentHeight + 30, viewport]);
+        assert.deepEqual(capture.selectors.map(({ rect }) => rect), [next, where, where]);
+        const lines = report.split('## Snapshot S2:')[1].split('\n').filter((line) => /^(?:Full page|Target bounds|Host-review computed styles)/.test(line));
+        assert.deepEqual(lines, [`Full page in the app: 320 x ${viewport.documentHeight + 30} CSS pixels; in the capture: 320 x ${viewport.documentHeight}.`, `Target bounds: ${box(next)}.`,
+          `Target bounds in the app: ${box({ ...where, x: where.x + 10 })}; in the capture: ${box(where)}.`, 'Host-review computed styles (observations, not cross-renderer proof):',
+          `Target bounds in the app: ${box({ ...where, x: where.x + 10 })}; in the capture: ${box(where)}.`]);
+      });
+
+test('100 one capture that outlasts its own allowance ends the sequence, and nothing is written or sent', {
+        timeout: 180_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const profiles = trackT010ReviewProfiles();
+        context.after(() => profiles.finish('a timed-out capture leaves no profile'));
+        // Arrange: each press hides the button for 7 s. Every wait is allowed, but six of them exceed 30 s.
+        const reviewer = await startReviewer(context);
+        const fixture = await createSealFixture(context, { number: '779', slug: 'slow-screen', html: `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%}
+#next{position:absolute;left:20px;top:20px;width:120px;height:40px}</style><button id="next" type="button">Next</button><script>
+const next = document.getElementById('next'); next.onclick = () => { next.hidden = true; setTimeout(() => { next.hidden = false; }, 7000); };</script>` });
+        await reviewer.open(fixture.frameUrl);
+        const ready = await reviewer.lock({ label: 'Ready', marks: [{}] });
+        const press = { kind: 'click', target: await reviewer.target('#next'), x: 0.5, y: 0.5 };
+        const another = (label, trace) => ({ ...ready, id: randomUUID(), label, trace, annotations: [captureMark({})] });
+        await fixture.save([ready, another('Slow', Array.from({ length: 6 }, () => press)), another('Never started', [])]);
+        const working = fs.readFileSync(fixture.file('working.json')), launched = profiles.receipt(), started = performance.now();
+
+        // Act
+        const refused = await fixture.seal();
+        const elapsed = performance.now() - started;
+
+        // Assert
+        assert.deepEqual([refused.status, refused.body.error], [503, 'review_capture_timeout'], JSON.stringify(refused.body));
+        assert.match(refused.body.message, /^Screen 2 \(Slow\): Capture timed out/);
+        assert.ok(elapsed >= 30_000 && elapsed < 45_000, `one allowance, plus the first capture and cleanup: ${elapsed} ms`);
+        assert.equal(profiles.createdSince(launched).length, 2, 'the screen after the timeout is never started');
+        profiles.assertReapedSince(launched, 'the timed-out browser is gone');
+        assert.deepEqual([fixture.files(), fs.readFileSync(fixture.file('working.json')).equals(working)], [['working.json'], true]);
+        const { phase, reviewing, receipt } = fixture.record();
+        assert.deepEqual([phase, reviewing, receipt], ['pending', false, null], 'the request still waits for a complete review');
+      });
+
+test('100 a late cancellation, change, or failed write keeps only the draft and whatever this attempt did not create', {
+        timeout: 180_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const profiles = trackT010ReviewProfiles();
+        context.after(() => profiles.finish('interrupted seals leave no profile'));
+        const reviewer = await startReviewer(context);
+        const fixture = await createSealFixture(context, { number: '780', slug: 'interrupted', html: COUNTED_SCREENS });
+        await reviewer.open(fixture.frameUrl);
+        const first = await reviewer.lock({ marks: [{}] });
+        await reviewer.click('#next');
+        await fixture.save([first, await reviewer.lock({ marks: [{}] })]);
+        const working = fs.readFileSync(fixture.file('working.json'));
+        const asset = path.join(fixture.workspace.root, ...fixture.feature.preview.assets[0].path.split('/')), css = fs.readFileSync(asset);
+        const { openSync } = fs;
+        /** Runs on the authority check that follows the first capture. */
+        const betweenCaptures = (change) => { let checks = 0; return { checkCurrent: async () => { checks += 1; if (checks === 2) await change(); } }; };
+        const failing = (name) => ({ before: () => {
+          fs.openSync = (target, ...rest) => {
+            if (String(target).endsWith(`${path.sep}${name}`) && rest[0] & fs.constants.O_CREAT) throw Object.assign(new Error('injected'), { code: 'EIO' });
+            return openSync(target, ...rest);
+          };
+        } });
+        const cancellation = new AbortController();
+        /** @type {Array<{name:string,code:string,launches:number,left?:string[],input?:any,before?:()=>void}>} */
+        const cases = [
+          { name: 'cancelled during the second capture', code: 'review_capture_timeout', launches: 2, input: { signal: cancellation.signal },
+            before: () => { void until(() => profiles.createdSince(started).length === 2, 'second browser').then(() => cancellation.abort()); } },
+          { name: 'the request ends between captures', code: 'already_consumed', launches: 1,
+            input: betweenCaptures(() => { throw Object.assign(new Error('ended'), { code: 'already_consumed' }); }) },
+          { name: 'an asset changes between captures', code: 'review_source_changed', launches: 1, input: betweenCaptures(() => fs.appendFileSync(asset, '/* later */')) },
+          { name: 'the draft changes between captures', code: 'review_conflict', launches: 1,
+            input: betweenCaptures(() => fs.writeFileSync(fixture.file('working.json'), working.toString('utf8').replace('"label": "Screen"', '"label": "Newer"'))) },
+          { name: 'another output appears between captures', code: 'review_incomplete', launches: 1, left: ['snapshot-02.png'],
+            input: betweenCaptures(() => fs.writeFileSync(fixture.file('snapshot-02.png'), 'not ours')) },
+          { name: 'the report cannot be written', code: 'review_write_failed', launches: 2, ...failing('report.md') },
+          { name: 'the last image cannot be written', code: 'review_write_failed', launches: 2, ...failing('snapshot-02.png') },
+          { name: 'the seal cannot be written', code: 'review_write_failed', launches: 2, ...failing('provenance.json') },
+          { name: 'another writer takes the last image name first', code: 'review_write_failed', launches: 2, left: ['snapshot-02.png'], before: () => {
+            fs.openSync = (target, ...rest) => {
+              if (String(target).endsWith(`${path.sep}report.md`)) fs.writeFileSync(fixture.file('snapshot-02.png'), 'not ours');
+              return openSync(target, ...rest);
+            };
+          } },
+        ];
+        let started = 0;
+        for (const { name, code, launches, left = [], input = {}, before } of cases) {
+          started = profiles.receipt();
+          before?.();
+          try {
+            // Act
+            await assert.rejects(fixture.adapter.sealReview(fixture.liveInput(input)), (error) => {
+              assert.equal(/** @type {any} */ (error).code, code, `${name}: ${error}`);
+              return true;
+            }, name);
+          } finally { fs.openSync = openSync; }
+
+          // Assert
+          await until(() => profiles.survivorsSince(started).length === 0, `${name}: browsers gone`);
+          assert.equal(profiles.createdSince(started).length, launches, `${name}: captures started`);
+          assert.deepEqual(fixture.files(), [...left, 'working.json'], `${name}: files left`);
+          for (const file of left) {
+            assert.equal(fs.readFileSync(fixture.file(file), 'utf8'), 'not ours', `${name}: another writer's file survives`);
+            fs.rmSync(fixture.file(file));
+          }
+          if (name.startsWith('the draft')) fs.writeFileSync(fixture.file('working.json'), working);
+          assert.deepEqual(fs.readFileSync(fixture.file('working.json')), working, `${name}: draft bytes`);
+          fs.writeFileSync(asset, css);
+        }
+        assert.equal((await fixture.seal()).status, 202, 'the same draft still seals once nothing interferes');
       });
 
 test('T012 drawing admission: a clipped synthetic Open comment is rejected before history or save', {
@@ -4731,336 +4002,39 @@ test('T012 drawing admission: a clipped synthetic Open comment is rejected befor
         context.after(() => profileOwnership.finish(
           'T012 immediate Open visibility leaves no exact Review profile created by this test process',
         ));
-        const evidence = createT010Evidence(context, 't012-live-open-add-visibility');
-        let harness;
+        // Two pixels of Open show inside MAIN, which clips the rest of it. No pin fits there.
+        const harness = await createT010ReviewHarness(context, {
+          number: '756',
+          slug: 'clipped-open-admission',
+          html: nestedOpenFixtureHtml(),
+          width: 908,
+          height: 586,
+          deviceScale: 2,
+          profileOwnership,
+        });
         try {
-          // Arrange: mount a stable synthetic mock in its reviewed viewport.
-          // MAIN intentionally stays at zero, where Open intersects its client
-          // clip but a comment at Open's ordinary point cannot fit.
-          harness = await createT010ReviewHarness(context, {
-            number: '756',
-            slug: 'clipped-open-admission',
-            html: nestedOpenFixtureHtml(),
-            width: 908,
-            height: 586,
-            theme: 'light',
-            deviceScale: 2,
-            profileOwnership,
-          });
-          const source = await attachT010SourceFrame(harness);
-          await until(
-            () => source.evaluate(`(() => {
-              const sentinel = document.querySelector('body > i:nth-of-type(2)');
-              if (document.readyState !== 'complete' || document.fonts.status !== 'loaded'
-                || !sentinel) return false;
-              const rect = sentinel.getBoundingClientRect();
-              const style = getComputedStyle(sentinel);
-              return rect.width > 0 && rect.height > 0
-                && rect.right > 0 && rect.bottom > 0
-                && rect.left < innerWidth && rect.top < innerHeight
-                && style.visibility === 'visible' && style.display !== 'none'
-                && Number(style.opacity) !== 0;
-            })()`),
-            'synthetic source fonts and native focus sentinels settled',
-          );
-          const openTarget = await evaluate(harness.page, `window.__review.getState().targets
-            .find(target => target.selector === '#open')`);
-          assert.ok(openTarget, 'the synthetic MAIN 0 view exposes the actual unique Open selector');
-          await source.evaluate(`(() => {
-            globalThis.__t012LiveOpenNode =
-              document.querySelector(${JSON.stringify(openTarget.selector)});
-            globalThis.__t012LiveVisibilityQueries = [];
-            addEventListener('message', event => {
-              const data = event.data;
-              if (data?.type === 'dude-review-query') {
-                globalThis.__t012LiveVisibilityQueries.push({
-                  op: data.op,
-                  selector: data.selector ?? null,
-                  keys: Object.keys(data).sort(),
-                });
-              }
-            });
-            return Boolean(globalThis.__t012LiveOpenNode);
-          })()`);
-          const sourceSnapshot = () => source.evaluate(`(() => {
-            const selector = ${JSON.stringify(openTarget.selector)};
-            const matches = document.querySelectorAll(selector);
-            const target = matches[0];
-            const rect = target.getBoundingClientRect();
-            const main = [...document.querySelectorAll('main')].find(candidate => {
-              const style = getComputedStyle(candidate);
-              return style.overflowY === 'auto'
-                && candidate.scrollHeight > candidate.clientHeight;
-            });
-            const portRect = main.getBoundingClientRect();
-            const client = {
-              left: portRect.left + main.clientLeft,
-              top: portRect.top + main.clientTop,
-              right: portRect.left + main.clientLeft + main.clientWidth,
-              bottom: portRect.top + main.clientTop + main.clientHeight,
-            };
-            return {
-              rootScroll: {x:scrollX,y:scrollY},
-              viewport: {left:0,top:0,right:innerWidth,bottom:innerHeight},
-              main: {
-                scrollTop: main.scrollTop,
-                maxScrollTop: main.scrollHeight - main.clientHeight,
-                rect: {
-                  x: portRect.x, y: portRect.y,
-                  width: portRect.width, height: portRect.height,
-                },
-                client: {
-                  left: main.clientLeft, top: main.clientTop,
-                  width: main.clientWidth, height: main.clientHeight,
-                },
-                clip: {
-                  left: Math.max(0, client.left),
-                  top: Math.max(0, client.top),
-                  right: Math.min(innerWidth, client.right),
-                  bottom: Math.min(innerHeight, client.bottom),
-                },
-              },
-              target: {
-                selector,
-                matches: matches.length,
-                sameNode: target === globalThis.__t012LiveOpenNode,
-                rect: {x:rect.x,y:rect.y,width:rect.width,height:rect.height},
-              },
-            };
-          })()`);
-          await harness.command({ type: 'element', selector: openTarget.selector });
+          const before = await harness.command({ type: 'element', selector: '#open' });
+          assert.equal(before.target.selector, '#open');
+          await harness.command({ type: 'save' });
+          const file = path.join(harness.reviewDirectory, 'working.json');
+          const bytes = fs.readFileSync(file), { mtimeMs } = fs.statSync(file);
+
+          const refused = await reviewCommandOutcome(harness, { type: 'addComment' });
           await settleBrowserWork(harness.page);
-          const beforeSource = await sourceSnapshot();
-          const beforeState = await evaluate(harness.page, 'window.__review.getState()');
-          assert.deepEqual(beforeSource, {
-            rootScroll: { x: 0, y: 0 },
-            viewport: { left: 0, top: 0, right: 908, bottom: 586 },
-            main: {
-              scrollTop: 0,
-              maxScrollTop: 376,
-              rect: { x: 0, y: 111, width: 908, height: 430 },
-              client: { left: 0, top: 0, width: 908, height: 430 },
-              clip: { left: 0, top: 111, right: 908, bottom: 541 },
-            },
-            target: {
-              selector: openTarget.selector,
-              matches: 1,
-              sameNode: true,
-              rect: { x: 645, y: 539, width: 238, height: 30 },
-            },
-          });
-          assert.equal(beforeState.annotations.length, 0);
-          assert.equal(beforeState.target.selector, openTarget.selector);
-          const beforeScreenshot = await harness.screenshot();
-          await source.evaluate('globalThis.__t012LiveVisibilityQueries = []');
 
-          const arrangedSave = await harness.command({ type: 'save' });
-          assert.equal(arrangedSave.status, 'saved');
-          assert.equal(
-            await evaluate(harness.page, 'window.__review.getState().dirty'),
-            false,
-            'the admission control begins from a clean saved state',
-          );
-          const workingBefore = fs.readFileSync(path.join(
-            harness.reviewDirectory,
-            'working.json',
-          ));
-          const saveRequestsBefore = harness.network.filter(({ request }) => (
-            request.method === 'POST'
-              && new URL(request.url).pathname === '/api/needs-you/review/save'
-          )).length;
-
-          // Act: use the production keyboard/toolbar admission path. The
-          // synthetic Open point is inside MAIN, but its 14px comment paint
-          // envelope crosses MAIN's actual client clip.
-          let rejection;
-          try {
-            await harness.command({ type: 'addComment' });
-          } catch (error) {
-            rejection = { message: error.message };
-          }
-          await settleBrowserWork(harness.page);
-          const live = await evaluate(harness.page, `(() => {
-            const state = window.__review.getState();
-            return {
-              state: {
-                annotationCount: state.annotations.length,
-                selectedId: state.selectedId,
-                stale: state.stale,
-                editable: state.editable,
-                error: state.error,
-                view: state.view,
-                palette: state.palette,
-                dirty: state.dirty,
-                canUndo: state.canUndo,
-                canRedo: state.canRedo,
-              },
-              dom: {
-                groupCount: document.querySelectorAll(
-                  '.dude-review-overlay [data-annotation]'
-                ).length,
-                pinned: document.querySelector('.dude-review-frame')
-                  .classList.contains('dude-review-frame-pinned'),
-              },
-            };
-          })()`);
-          const afterSource = await sourceSnapshot();
-          const queries = await source.evaluate(
-            'structuredClone(globalThis.__t012LiveVisibilityQueries)',
-          );
-          const afterScreenshot = await harness.screenshot();
-          const { decodePng } = await import('../../src/extensions/dude/lib/review/png.mjs');
-          const beforeDecoded = decodePng(beforeScreenshot);
-          const afterDecoded = decodePng(afterScreenshot);
-          const stroke = paletteChannels(beforeState.palette.stroke);
-          const nativeSample = {
-            x: Math.round((661 + 11) * beforeState.view.viewport.deviceScale),
-            y: Math.round(554 * beforeState.view.viewport.deviceScale),
-            radius: 7,
-          };
-          const countNativeStroke = (decoded) => {
-            let count = 0;
-            for (let y = nativeSample.y - nativeSample.radius;
-              y <= nativeSample.y + nativeSample.radius; y += 1) {
-              for (let x = nativeSample.x - nativeSample.radius;
-                x <= nativeSample.x + nativeSample.radius; x += 1) {
-                if (decodedPixel(decoded, x, y).slice(0, 3).every(
-                  (channel, index) => Math.abs(channel - stroke[index]) <= 35,
-                )) count += 1;
-              }
-            }
-            return count;
-          };
-          const nativePaint = {
-            before: countNativeStroke(beforeDecoded),
-            after: countNativeStroke(afterDecoded),
-          };
-          const saveRequestsAfter = harness.network.filter(({ request }) => (
-            request.method === 'POST'
-              && new URL(request.url).pathname === '/api/needs-you/review/save'
-          )).length;
-          const workingAfter = fs.readFileSync(path.join(
-            harness.reviewDirectory,
-            'working.json',
-          ));
-
-          // Assert: source identity and the exact candidate geometry establish
-          // a real rejection boundary. No invisible record, history entry,
-          // autosave, or viewport pin is admitted.
-          assert.deepEqual(afterSource, beforeSource);
-          assert.deepEqual(queries.map(({ op }) => op), [
-            'view',
-            'selector',
-            'view',
-            'selector',
-          ], 'Add comment performs only its production refresh and selector reads');
-          assert.match(
-            rejection?.message ?? '',
-            /Annotation not added\. Draw fully inside the visible review area, away from its edges\./,
-          );
-          assert.deepEqual({
-            point: { x: 661, y: 554 },
-            envelope: { left: 647, top: 540, right: 675, bottom: 568 },
-            clip: beforeSource.main.clip,
-            crossesBottom: 568 > beforeSource.main.clip.bottom,
-          }, {
-            point: { x: 661, y: 554 },
-            envelope: { left: 647, top: 540, right: 675, bottom: 568 },
-            clip: { left: 0, top: 111, right: 908, bottom: 541 },
-            crossesBottom: true,
-          }, 'the rejected comment paint crosses the measured MAIN client clip');
+          assert.equal(refused.code, 'review_anchor_invalid');
+          assert.match(refused.message, /does not fit on this element.*Choose another part/);
+          const after = await evaluate(harness.page, 'window.__review.getState()');
           assert.deepEqual(
-            {
-              annotationCount: live.state.annotationCount,
-              selectedId: live.state.selectedId,
-              stale: live.state.stale,
-              editable: live.state.editable,
-              error: live.state.error,
-              dirty: live.state.dirty,
-              canUndo: live.state.canUndo,
-              canRedo: live.state.canRedo,
-              dom: live.dom,
-            },
-            {
-              annotationCount: 0,
-              selectedId: null,
-              stale: false,
-              editable: true,
-              error: {
-                code: 'review_drawing_outside',
-                message: 'Annotation not added. Draw fully inside the visible review area, away from its edges.',
-              },
-              dirty: false,
-              canUndo: false,
-              canRedo: false,
-              dom: { groupCount: 0, pinned: false },
-            },
-            'the failed admission changes only its actionable error state',
+            [after.annotations.length, after.selectedId, after.dirty, after.canUndo, after.canRedo, after.stale, after.drifted],
+            [0, null, false, false, false, false, false],
+            'the refusal leaves nothing but its message',
           );
-          assert.equal(nativePaint.before, 0,
-            'the approved footer has no pre-existing marker-colored paint at the sample');
-          const failures = [];
-          collect(failures, () => assert.equal(
-            nativePaint.after,
-            nativePaint.before,
-            'the rejected candidate adds no native marker paint outside MAIN',
-          ));
-          collect(failures, () => assert.equal(
-            workingAfter.equals(workingBefore),
-            true,
-            'the rejected candidate leaves the saved working envelope byte-identical',
-          ));
-          collect(failures, () => assert.equal(
-            saveRequestsAfter,
-            saveRequestsBefore,
-            'the rejected candidate schedules no working-state autosave',
-          ));
-          evidence.json('live-open-add-result.json', {
-            case: context.name,
-            expected: 'At MAIN 0 the actual Open candidate at 661,554 is rejected because its paint envelope crosses the client clip; no hidden record is retained.',
-            verificationBoundary: {
-              engineActionsAfterSelection: ['addComment'],
-              renderWait: 'microtask plus two requestAnimationFrame callbacks',
-              save: false,
-              seal: false,
-              remount: false,
-              extraViewRefresh: false,
-              nativeCapture: false,
-            },
-            sourceFixture: {
-              kind: 'synthetic-disposable',
-              sha256: sha256(nestedOpenFixtureHtml()),
-              protectedDesignUsed: false,
-            },
-            browser: harness.browser.info.Browser,
-            source: {
-              before: beforeSource,
-              after: afterSource,
-            },
-            rejection,
-            live,
-            sourceQueries: {
-              count: queries.length,
-              rows: queries,
-            },
-            nativePaint: {
-              ...nativePaint,
-              sample: nativeSample,
-              stroke: live.state.palette.stroke,
-              screenshot: evidence.image('live-open-add.png', afterScreenshot),
-              beforeScreenshot: evidence.image('live-open-selected.png', beforeScreenshot),
-            },
-            persistence: {
-              saveRequestsBefore,
-              saveRequestsAfter,
-              workingSha256Before: sha256(workingBefore),
-              workingSha256After: sha256(workingAfter),
-            },
-            observedFailures: failures,
-          });
-          assert.deepEqual(failures, [], failures.join('\n'));
+          assert.equal(await evaluate(harness.page, "document.querySelectorAll('.dude-review-overlay [data-annotation]').length"), 0);
+          assert.ok(fs.readFileSync(file).equals(bytes));
+          assert.equal(fs.statSync(file).mtimeMs, mtimeMs, 'and saves nothing');
         } finally {
-          if (harness) await harness.close();
+          await harness.close();
         }
       });
 
@@ -5106,6 +4080,7 @@ test('T012 drawing admission: native edge gestures never become invisible workin
               theme: /** @type {'light'|'dark'} */ (scenario.theme),
               deviceScale: 2,
               profileOwnership,
+              play: true,
             });
             const { page } = harness;
             await evaluate(page, `(() => {
@@ -5133,6 +4108,12 @@ test('T012 drawing admission: native edge gestures never become invisible workin
                 }, true);
               }
             })()`);
+            // Until the first action the mock follows its area. Pause then locks that size.
+            await until(() => evaluate(page, `(() => {
+              const mock = document.querySelector('.dude-review-frame iframe');
+              return mock.clientWidth === ${scenario.width} && mock.clientHeight === ${scenario.height};
+            })()`), `${scenario.name} live size`);
+            await harness.command({ type: 'pause' });
             await until(() => evaluate(page, `(() => {
               const state = window.__review.getState();
               const frame = document.querySelector('.dude-review-frame');
@@ -5399,6 +4380,7 @@ test('T012 drawing admission: native edge gestures never become invisible workin
               assert.deepEqual(after.error, {
                 code: 'review_drawing_outside',
                 message: 'Annotation not added. Draw fully inside the visible review area, away from its edges.',
+                action: null,
               });
               assert.ok(messages.some(message => (
                 message.error
@@ -5558,382 +4540,6 @@ test('T012 drawing admission: native edge gestures never become invisible workin
         }
       });
 
-test('T012 actual selector visibility: #inside edits and history immediately follow the client clip', {
-        timeout: 120_000,
-        concurrency: false,
-      }, async (context) => {
-        if (!t010BrowserReady(context)) return;
-        const profileOwnership = trackT010ReviewProfiles();
-        context.after(() => profileOwnership.finish(
-          'T012 edit-history visibility leaves no exact Review profile created by this test process',
-        ));
-        const evidence = createT010Evidence(context, 't012-live-edit-history-visibility');
-        const html = [
-          '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">',
-          '<style>',
-          'html,body{margin:0;width:100%;height:100%;overflow:hidden;font:16px system-ui;background:#edf4fa;color:#102a43}',
-          '*{box-sizing:border-box}',
-          '#fieldclip{position:absolute;left:40px;top:50px;width:320px;height:220px;',
-          'border:5px solid #24557a;overflow:scroll;scrollbar-gutter:stable;background:#d9eaf7}',
-          '#fieldclip::-webkit-scrollbar{width:16px;height:16px}',
-          '#fieldclip::-webkit-scrollbar-track{background:#c9dfef}',
-          '#fieldclip::-webkit-scrollbar-thumb{background:#24557a}',
-          '#content{position:relative;width:500px;height:500px}',
-          '#inside,#edge{position:absolute;width:120px;height:90px}',
-          '#inside{left:20px;top:160px}',
-          '#edge{left:160px;top:174px}',
-          '</style>',
-          '<main id="fieldclip"><div id="content">',
-          '<button id="inside">Partial field, marker inside</button>',
-          '<button id="edge">Partial field, marker edge</button>',
-          '</div></main>',
-        ].join('');
-        let harness;
-        try {
-          // Arrange: create one real anchored comment whose complete marker
-          // footprint fits the existing field-clip fixture, then establish that
-          // baseline once before isolating edit/history renders.
-          harness = await createT010ReviewHarness(context, {
-            number: '762',
-            slug: 'live-edit-history-visibility',
-            html,
-            width: 480,
-            height: 360,
-            theme: 'light',
-            profileOwnership,
-          });
-          const source = await attachT010SourceFrame(harness);
-          await source.evaluate(`(() => {
-            globalThis.__t012EditTarget = document.querySelector('#inside');
-            globalThis.__t012EditVisibilityQueries = [];
-            addEventListener('message', event => {
-              const data = event.data;
-              if (data?.type === 'dude-review-query') {
-                globalThis.__t012EditVisibilityQueries.push({
-                  op: data.op,
-                  selector: data.selector ?? null,
-                  keys: Object.keys(data).sort(),
-                });
-              }
-            });
-            return Boolean(globalThis.__t012EditTarget);
-          })()`);
-          const sourceSnapshot = () => source.evaluate(`(() => {
-            const port = document.querySelector('#fieldclip');
-            const target = document.querySelector('#inside');
-            const portRect = port.getBoundingClientRect();
-            const targetRect = target.getBoundingClientRect();
-            const client = {
-              left: portRect.left + port.clientLeft,
-              top: portRect.top + port.clientTop,
-              right: portRect.left + port.clientLeft + port.clientWidth,
-              bottom: portRect.top + port.clientTop + port.clientHeight,
-            };
-            return {
-              selector: '#inside',
-              matches: document.querySelectorAll('#inside').length,
-              sameNode: target === globalThis.__t012EditTarget,
-              port: {
-                scrollLeft: port.scrollLeft,
-                scrollTop: port.scrollTop,
-                clip: {
-                  left: Math.max(0, client.left),
-                  top: Math.max(0, client.top),
-                  right: Math.min(innerWidth, client.right),
-                  bottom: Math.min(innerHeight, client.bottom),
-                },
-              },
-              targetRect: {
-                x: targetRect.x, y: targetRect.y,
-                width: targetRect.width, height: targetRect.height,
-              },
-            };
-          })()`);
-          await harness.command({ type: 'element', selector: '#inside' });
-          const annotationId = await harness.command({ type: 'addComment' });
-          await harness.command({ type: 'scroll', x: 0, y: 0 });
-          await settleBrowserWork(harness.page);
-          const baselineSave = await harness.command({ type: 'save' });
-          assert.equal(baselineSave.status, 'saved');
-          const baselineWorking = harness.readWorking();
-          const baselineRecord = baselineWorking.state.annotations.find(
-            ({ id }) => id === annotationId,
-          );
-          const readLive = async () => {
-            await settleBrowserWork(harness.page);
-            return evaluate(harness.page, `(() => {
-              const state = window.__review.getState();
-              const annotation = state.annotations.find(
-                entry => entry.id === ${JSON.stringify(annotationId)}
-              );
-              const groups = [...document.querySelectorAll(
-                '[data-annotation="${annotationId}"]'
-              )];
-              const circles = groups.flatMap(group => [...group.querySelectorAll('circle')]);
-              const circle = circles[0];
-              return {
-                annotation,
-                annotationCount: state.annotations.length,
-                selectedId: state.selectedId,
-                stale: state.stale,
-                editable: state.editable,
-                error: state.error,
-                canUndo: state.canUndo,
-                canRedo: state.canRedo,
-                dom: {
-                  groupCount: groups.length,
-                  circleCount: circles.length,
-                  point: circle ? {
-                    x: Number(circle.getAttribute('cx')),
-                    y: Number(circle.getAttribute('cy')),
-                  } : null,
-                },
-              };
-            })()`);
-          };
-          const baselineSource = await sourceSnapshot();
-          const baseline = await readLive();
-          assert.deepEqual(baselineSource, {
-            selector: '#inside',
-            matches: 1,
-            sameNode: true,
-            port: {
-              scrollLeft: 0,
-              scrollTop: 0,
-              clip: { left: 45, top: 55, right: 339, bottom: 249 },
-            },
-            targetRect: { x: 65, y: 215, width: 120, height: 90 },
-          });
-          assert.deepEqual(
-            {
-              point: { x: baselineRecord.x1, y: baselineRecord.y1 },
-              selector: baselineRecord.element.selector,
-              scrollBasis: baselineRecord.scrollBasis,
-              dom: baseline.dom,
-            },
-            {
-              point: { x: 81, y: 231 },
-              selector: '#inside',
-              scrollBasis: [{
-                selector: '#fieldclip',
-                scrollLeft: 0,
-                scrollTop: 0,
-              }],
-              dom: {
-                groupCount: 1,
-                circleCount: 1,
-                point: { x: 81, y: 231 },
-              },
-            },
-            'the existing #inside marker begins fully inside the native client clip',
-          );
-          await source.evaluate('globalThis.__t012EditVisibilityQueries = []');
-
-          // Act: cross the bottom clip with a numeric edit, return inside, then
-          // traverse the same two edit entries in both history directions.
-          // Each snapshot is the immediate normal render with no view command.
-          await harness.command({
-            type: 'edit',
-            id: annotationId,
-            changes: { x1: 81, y1: 240, x2: 81, y2: 240 },
-          });
-          const editedOutside = await readLive();
-          const outsideScreenshot = await harness.screenshot();
-          await harness.command({
-            type: 'edit',
-            id: annotationId,
-            changes: { x1: 81, y1: 230, x2: 81, y2: 230 },
-          });
-          const editedInside = await readLive();
-          await harness.command({ type: 'undo' });
-          const undoOutside = await readLive();
-          await harness.command({ type: 'undo' });
-          const undoBaseline = await readLive();
-          await harness.command({ type: 'redo' });
-          const redoOutside = await readLive();
-          await harness.command({ type: 'redo' });
-          const redoInside = await readLive();
-          const finalSave = await harness.command({ type: 'save' });
-          assert.equal(finalSave.status, 'saved');
-          const finalWorking = harness.readWorking();
-          const finalRecord = finalWorking.state.annotations.find(
-            ({ id }) => id === annotationId,
-          );
-          const finalSource = await sourceSnapshot();
-          const mutationQueries = await source.evaluate(
-            'structuredClone(globalThis.__t012EditVisibilityQueries)',
-          );
-
-          // Assert the fixed geometry boundary independently of render state.
-          const envelope = (snapshot) => ({
-            left: snapshot.annotation.x1 - 14,
-            top: snapshot.annotation.y1 - 14,
-            right: snapshot.annotation.x1 + 14,
-            bottom: snapshot.annotation.y1 + 14,
-          });
-          assert.deepEqual(envelope(baseline), {
-            left: 67, top: 217, right: 95, bottom: 245,
-          });
-          assert.deepEqual(envelope(editedOutside), {
-            left: 67, top: 226, right: 95, bottom: 254,
-          });
-          assert.deepEqual(envelope(editedInside), {
-            left: 67, top: 216, right: 95, bottom: 244,
-          });
-          assert.equal(
-            envelope(editedOutside).bottom > baselineSource.port.clip.bottom,
-            true,
-            'the numeric edit crosses the actual #fieldclip client edge',
-          );
-          assert.deepEqual(finalSource, baselineSource,
-            'numeric edits and history do not change source identity or geometry');
-          assert.deepEqual(mutationQueries, [],
-            'the edit/history observation issues no engine view or selector refresh');
-          const semantics = (annotation) => {
-            const { x1, y1, x2, y2, ...rest } = annotation;
-            return rest;
-          };
-          for (const snapshot of [
-            baseline,
-            editedOutside,
-            editedInside,
-            undoOutside,
-            undoBaseline,
-            redoOutside,
-            redoInside,
-          ]) {
-            assert.equal(snapshot.annotation.id, annotationId);
-            assert.equal(snapshot.annotationCount, 1);
-            assert.equal(snapshot.selectedId, annotationId);
-            assert.equal(snapshot.stale, false);
-            assert.equal(snapshot.editable, true);
-            assert.deepEqual(semantics(snapshot.annotation), semantics(baseline.annotation));
-          }
-          assert.deepEqual(
-            [
-              editedOutside,
-              editedInside,
-              undoOutside,
-              undoBaseline,
-              redoOutside,
-              redoInside,
-            ].map(snapshot => ({
-              y: snapshot.annotation.y1,
-              canUndo: snapshot.canUndo,
-              canRedo: snapshot.canRedo,
-            })),
-            [
-              { y: 240, canUndo: true, canRedo: false },
-              { y: 230, canUndo: true, canRedo: false },
-              { y: 240, canUndo: true, canRedo: true },
-              { y: 231, canUndo: true, canRedo: true },
-              { y: 240, canUndo: true, canRedo: true },
-              { y: 230, canUndo: true, canRedo: false },
-            ],
-            'undo and redo traverse exactly the two intended coordinate edits',
-          );
-          assert.deepEqual(
-            finalWorking.state,
-            {
-              ...baselineWorking.state,
-              annotations: [{
-                ...baselineRecord,
-                x1: 81,
-                y1: 230,
-                x2: 81,
-                y2: 230,
-              }],
-            },
-            'persistence changes only the intended final coordinates',
-          );
-
-          const failures = [];
-          const expectMarker = (snapshot, expected, label) => collect(
-            failures,
-            () => assert.deepEqual(snapshot.dom, expected, label),
-          );
-          const hidden = { groupCount: 0, circleCount: 0, point: null };
-          const inside230 = {
-            groupCount: 1,
-            circleCount: 1,
-            point: { x: 81, y: 230 },
-          };
-          const inside231 = {
-            groupCount: 1,
-            circleCount: 1,
-            point: { x: 81, y: 231 },
-          };
-          expectMarker(
-            editedOutside,
-            hidden,
-            'the outside numeric edit is hidden on its immediate render',
-          );
-          expectMarker(
-            editedInside,
-            inside230,
-            'the inside numeric edit is visible on its immediate render',
-          );
-          expectMarker(
-            undoOutside,
-            hidden,
-            'undo uses its outside geometry rather than the prior visibility set',
-          );
-          expectMarker(
-            undoBaseline,
-            inside231,
-            'the second undo restores the visible baseline geometry',
-          );
-          expectMarker(
-            redoOutside,
-            hidden,
-            'redo uses its outside geometry rather than the prior visibility set',
-          );
-          expectMarker(
-            redoInside,
-            inside230,
-            'the second redo restores the visible edited geometry',
-          );
-          evidence.json('live-edit-history-result.json', {
-            case: context.name,
-            expected: 'The same #inside annotation hides and returns synchronously as numeric edit and history geometry crosses its native client clip.',
-            verificationBoundary: {
-              selector: '#inside',
-              mutationActions: ['edit outside', 'edit inside', 'undo', 'undo', 'redo', 'redo'],
-              viewOrSelectorQueriesDuringMutations: mutationQueries.length,
-              seal: false,
-              remount: false,
-            },
-            browser: harness.browser.info.Browser,
-            source: {
-              baseline: baselineSource,
-              final: finalSource,
-            },
-            annotationId,
-            baseline,
-            editedOutside,
-            editedInside,
-            undoOutside,
-            undoBaseline,
-            redoOutside,
-            redoInside,
-            persisted: finalRecord,
-            history: {
-              intendedEditEntries: 2,
-              traversedY: [240, 230, 240, 231, 240, 230],
-            },
-            sourceQueries: {
-              count: mutationQueries.length,
-              rows: mutationQueries,
-            },
-            screenshot: evidence.image('live-edit-outside.png', outsideScreenshot),
-            observedFailures: failures,
-          });
-          assert.deepEqual(failures, [], failures.join('\n'));
-        } finally {
-          if (harness) await harness.close();
-        }
-      });
-
 const t012LiveFieldClipHtml = () => [
         '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">',
         '<style>',
@@ -5980,8 +4586,7 @@ test('T012 actual selector visibility: pointer preview follows #fieldclip while 
             profileOwnership,
           });
           const source = await attachT010SourceFrame(harness);
-          await harness.command({ type: 'element', selector: '#inside' });
-          const annotationId = await harness.command({ type: 'addComment' });
+          const annotationId = await pinT010WithNativePointer(harness, { x: 81, y: 231 });
           const baselineSave = await harness.command({ type: 'save' });
           assert.equal(baselineSave.status, 'saved');
           const baselineWorking = harness.readWorking();
@@ -6272,329 +4877,6 @@ test('T012 actual selector visibility: pointer preview follows #fieldclip while 
         }
       });
 
-test('T012 admission race: an old selector response cannot cross an adopted nested view', {
-        timeout: 120_000,
-        concurrency: false,
-      }, async (context) => {
-        if (!t010BrowserReady(context)) return;
-        const profileOwnership = trackT010ReviewProfiles();
-        context.after(() => profileOwnership.finish(
-          'T012 admission race leaves no exact Review profile created by this test process',
-        ));
-        const evidence = createT010Evidence(context, 't012-admission-view-race');
-        let harness;
-        try {
-          // Arrange: keep one committed #inside annotation and target, then use
-          // capture-phase protocol instrumentation to hold only addComment's
-          // second (admission) selector result. The bridge and engine are real.
-          harness = await createT010ReviewHarness(context, {
-            number: '764',
-            slug: 'admission-view-race',
-            html: t012LiveFieldClipHtml(),
-            width: 480,
-            height: 360,
-            theme: 'light',
-            profileOwnership,
-          });
-          let source = await attachT010SourceFrame(harness);
-          await harness.command({ type: 'element', selector: '#inside' });
-          const retainedId = await harness.command({ type: 'addComment' });
-          const baselineSave = await harness.command({ type: 'save' });
-          assert.equal(baselineSave.status, 'saved');
-          const baselineWorking = harness.readWorking();
-          // Register before remount so this test listener precedes the new
-          // engine's result listener. It passes all initialization traffic and
-          // later holds exactly the fourth admission response.
-          await evaluate(harness.page, `(() => {
-            const gate = globalThis.__t012AdmissionGate = {
-              armed: false,
-              responseOrdinal: 0,
-              held: null,
-            };
-            addEventListener('message', event => {
-              const iframe = document.querySelector('.dude-review-frame iframe');
-              if (!iframe || event.source !== iframe.contentWindow || event.origin !== 'null') return;
-              const data = event.data;
-              if (!gate.armed || data?.type !== 'dude-review-result') return;
-              gate.responseOrdinal += 1;
-              if (gate.held === null && gate.responseOrdinal === 4) {
-                event.stopImmediatePropagation();
-                gate.held = {
-                  data: structuredClone(data),
-                  sourceIsFrame: event.source === iframe.contentWindow,
-                  origin: event.origin,
-                };
-              }
-            });
-          })()`);
-          const reopen = await harness.postJson('/api/needs-you/review/open', {
-            requestHandle: harness.record.requestHandle,
-            revision: harness.request.revision,
-            submissionId: harness.opened.submissionId,
-          });
-          assert.equal(reopen.response.status, 202);
-          assert.deepEqual(reopen.payload.working, baselineWorking.state);
-          await harness.mount(reopen.payload);
-          source = await attachT010SourceFrame(harness);
-          await harness.command({ type: 'element', selector: '#inside' });
-          const baseline = await evaluate(harness.page, 'window.__review.getState()');
-          await source.evaluate(`(() => {
-            const trace = globalThis.__t012AdmissionTrace = {
-              selectorOrdinal: 0,
-              queries: [],
-            };
-            addEventListener('message', event => {
-              const data = event.data;
-              if (event.source !== parent || data?.type !== 'dude-review-query') return;
-              const selectorOrdinal = data.op === 'selector'
-                ? ++trace.selectorOrdinal
-                : null;
-              const row = {
-                id: data.id,
-                op: data.op,
-                selector: data.selector ?? null,
-                selectorOrdinal,
-              };
-              trace.queries.push(row);
-            });
-          })()`);
-          await evaluate(harness.page, `(() => {
-            const gate = globalThis.__t012AdmissionGate;
-            gate.armed = true;
-            gate.responseOrdinal = 0;
-            gate.held = null;
-          })()`);
-          await evaluate(harness.page, `(() => {
-            globalThis.__t012AdmissionSettled = null;
-            globalThis.__t012AdmissionOutcome = window.__review
-              .command({type:'addComment'})
-              .then(
-                id => ({status:'resolved', id}),
-                error => ({
-                  status: 'rejected',
-                  code: error.code ?? null,
-                  message: error.message,
-                }),
-              )
-              .then(result => {
-                globalThis.__t012AdmissionSettled = result;
-                return result;
-              });
-          })()`);
-          let held;
-          try {
-            held = await until(
-              () => evaluate(
-                harness.page,
-                'structuredClone(globalThis.__t012AdmissionGate.held)',
-              ),
-              'the fresh admission selector result is held at the real bridge boundary',
-              3_000,
-            );
-          } catch (error) {
-            const diagnostic = await evaluate(harness.page, `({
-              gate: {
-                responseOrdinal: globalThis.__t012AdmissionGate.responseOrdinal,
-                held: globalThis.__t012AdmissionGate.held,
-              },
-              settled: globalThis.__t012AdmissionSettled,
-            })`);
-            diagnostic.trace = await source.evaluate(
-              'structuredClone(globalThis.__t012AdmissionTrace.queries)',
-            );
-            throw new Error(`${error.message}; admission gate: ${JSON.stringify(diagnostic)}`);
-          }
-          const beforeScrollTrace = await source.evaluate(
-            'structuredClone(globalThis.__t012AdmissionTrace.queries)',
-          );
-          assert.deepEqual(beforeScrollTrace.map(({ op }) => op), [
-            'view',
-            'selector',
-            'view',
-            'selector',
-          ]);
-          assert.equal(held.data.id, beforeScrollTrace.at(-1).id);
-          assert.equal(held.sourceIsFrame, true);
-          assert.equal(held.origin, 'null');
-          assert.deepEqual(Object.keys(held.data.result).sort(), [
-            'clip',
-            'element',
-            'scrollBasis',
-            'visible',
-          ], 'the held admission fact is the complete fresh native description');
-          assert.deepEqual(
-            {
-              selector: held.data.result.element.selector,
-              rect: held.data.result.element.rect,
-              scrollBasis: held.data.result.scrollBasis,
-              visible: held.data.result.visible,
-              clip: held.data.result.clip,
-            },
-            {
-              selector: '#inside',
-              rect: { x: 65, y: 215, width: 120, height: 90 },
-              scrollBasis: [{
-                selector: '#fieldclip',
-                scrollLeft: 0,
-                scrollTop: 0,
-              }],
-              visible: true,
-              clip: { left: 45, top: 55, right: 339, bottom: 249 },
-            },
-          );
-
-          // Act: while that old response is pending, native nested scrolling
-          // drives the ordinary notification/refresh path to adopt a new view
-          // at the same engine epoch. Release the exact old response only after
-          // the new target geometry and annotation projection are observable.
-          assert.equal(await source.evaluate(`new Promise(resolve => {
-            const port = document.querySelector('#fieldclip');
-            port.scrollTo({left:0,top:10,behavior:'instant'});
-            requestAnimationFrame(() => requestAnimationFrame(
-              () => resolve(port.scrollTop)
-            ));
-          })`), 10);
-          const adopted = await until(
-            () => evaluate(harness.page, `(() => {
-              const state = window.__review.getState();
-              const port = state.view.scrolls.find(
-                entry => entry.selector === '#fieldclip'
-              );
-              const annotation = state.annotations.find(
-                entry => entry.id === ${JSON.stringify(retainedId)}
-              );
-              return port?.scrollTop === 10
-                && state.target?.rect?.y === 205
-                && annotation?.y1 === 221
-                && !state.busy
-                ? state
-                : null;
-            })()`),
-            'the current nested view is adopted before the old response is released',
-            3_000,
-          );
-          await evaluate(
-            harness.page,
-            'globalThis.__t012AdmissionGate.armed = false',
-          );
-          await source.evaluate(
-            `parent.postMessage(${JSON.stringify(held.data)}, '*'); true`,
-          );
-          const outcome = await evaluate(
-            harness.page,
-            'globalThis.__t012AdmissionOutcome',
-          );
-          await settleBrowserWork(harness.page);
-          const final = await evaluate(harness.page, 'window.__review.getState()');
-          const trace = await source.evaluate(
-            'structuredClone(globalThis.__t012AdmissionTrace.queries)',
-          );
-
-          // Assert: this is a same-epoch supersession, not source staleness.
-          // The old native target geometry cannot replace the adopted target or
-          // create a second annotation over the new view.
-          assert.deepEqual(outcome, {
-            status: 'rejected',
-            code: 'review_superseded',
-            message: 'Review view superseded.',
-          });
-          assert.deepEqual(trace.map(({ op }) => op), [
-            'view',
-            'selector',
-            'view',
-            'selector',
-            'view',
-            'selector',
-            'view',
-          ]);
-          assert.deepEqual(
-            {
-              stale: final.stale,
-              editable: final.editable,
-              error: final.error,
-              busy: final.busy,
-              annotationIds: final.annotations.map(({ id }) => id),
-              retainedPoint: {
-                x: final.annotations[0].x1,
-                y: final.annotations[0].y1,
-              },
-              target: {
-                selector: final.target.selector,
-                rect: final.target.rect,
-              },
-              scrolls: final.view.scrolls,
-              canUndo: final.canUndo,
-              canRedo: final.canRedo,
-            },
-            {
-              stale: false,
-              editable: true,
-              error: null,
-              busy: false,
-              annotationIds: [retainedId],
-              retainedPoint: { x: 81, y: 221 },
-              target: {
-                selector: '#inside',
-                rect: { x: 65, y: 205, width: 120, height: 90 },
-              },
-              scrolls: [{
-                selector: '#fieldclip',
-                scrollLeft: 0,
-                scrollTop: 10,
-              }],
-              canUndo: false,
-              canRedo: false,
-            },
-          );
-          assert.notDeepEqual(final.target.rect, held.data.result.element.rect,
-            'the released old target facts do not overwrite the adopted target');
-          assert.equal(final.canUndo, false,
-            'remount began with empty history and the refused admission adds no entry');
-          const finalSave = await harness.command({ type: 'save' });
-          assert.equal(finalSave.status, 'saved');
-          const persisted = harness.readWorking();
-          assert.deepEqual(
-            persisted.state.annotations,
-            baselineWorking.state.annotations,
-            'the superseded admission preserves the exact stored annotation',
-          );
-          assert.equal(
-            persisted.state.view.scrolls.find(
-              ({ selector }) => selector === '#fieldclip'
-            ).scrollTop,
-            10,
-          );
-          evidence.json('admission-view-race-result.json', {
-            case: context.name,
-            expected: 'A complete old selector result is refused after a same-epoch nested view adoption, without source staleness, retargeting, or annotation commit.',
-            browser: harness.browser.info.Browser,
-            retainedId,
-            baseline: {
-              annotation: baseline.annotations[0],
-              target: baseline.target,
-              view: baseline.view,
-            },
-            held,
-            adopted: {
-              annotation: adopted.annotations[0],
-              target: adopted.target,
-              view: adopted.view,
-            },
-            outcome,
-            final: {
-              annotations: final.annotations,
-              target: final.target,
-              view: final.view,
-              stale: final.stale,
-              error: final.error,
-            },
-            trace,
-          });
-        } finally {
-          if (harness) await harness.close();
-        }
-      });
-
 /**
  * Test-owned probes for the T002 command-order regressions. The page probes are
  * installed before the engine remounts, so their result gate is registered
@@ -6628,19 +4910,6 @@ async function t002CommandProbes(harness) {
               value => { results[label] = { status: 'resolved', id: typeof value === 'string' ? value : null }; },
               error => { results[label] = { status: 'rejected', code: error.code ?? null }; },
             );
-            return true;
-          };
-          globalThis.__t002WatchFrame = () => {
-            globalThis.__t002FrameWatch?.observer.disconnect();
-            const watch = globalThis.__t002FrameWatch = { sizes: [], changed: false, painted: false, observer: null };
-            watch.observer = new ResizeObserver(entries => {
-              const height = entries.at(-1).contentRect.height;
-              watch.sizes.push(height);
-              if (watch.changed || watch.sizes.length < 2 || height === watch.sizes[0]) return;
-              watch.changed = true;
-              requestAnimationFrame(() => { watch.painted = true; });
-            });
-            watch.observer.observe(document.querySelector('.dude-review-frame'));
             return true;
           };
           return true;
@@ -6796,173 +5065,6 @@ test('T002 a queued element choice waits for the whole command it follows', {
             { target: '#first', annotations: 2, error: null, busy: false, stale: false },
           );
           assert.equal(observed.messages.includes('review_busy'), false, 'no busy refusal is reported');
-        } finally {
-          if (harness) await harness.close();
-        }
-      });
-
-test('T002 a size reported while a command is admitting is reread after it, and a real resize still refuses', {
-        timeout: 120_000,
-        concurrency: false,
-      }, async (context) => {
-        if (!t010BrowserReady(context)) return;
-        const profileOwnership = trackT010ReviewProfiles();
-        context.after(() => profileOwnership.finish(
-          'T002 admission resize leaves no exact Review profile created by this test process',
-        ));
-        const evidence = createT010Evidence(context, 't002-admission-resize');
-        const observed = {
-          case: context.name,
-          expected: 'A real resize during an admission refuses it and is reread; the first pin\'s half-pixel resize is reread after a queued element choice instead of refusing it.',
-        };
-        context.after(() => evidence.json('admission-resize-result.json', observed));
-        const html = [
-          '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">',
-          '<style>html,body{margin:0;width:100%;height:100%;overflow:hidden}',
-          'button{position:absolute;top:24px;width:120px;height:40px}',
-          '#first{left:16px}#second{left:176px}</style>',
-          '<button id="first">First target</button><button id="second">Second target</button>',
-        ].join('');
-        let harness;
-        try {
-          harness = await createT010ReviewHarness(context, {
-            number: '769',
-            slug: 'admission-resize',
-            html,
-            width: 480,
-            height: 360,
-            theme: 'light',
-            profileOwnership,
-          });
-          const probes = await t002CommandProbes(harness);
-          observed.browser = harness.browser.info.Browser;
-          // The panel, not the engine, sets the frame's unpinned size.
-          const panel = height => evaluate(harness.page, `(() => {
-            document.querySelector('[data-t010-regression-host]').style.height = ${JSON.stringify(height)};
-            return true;
-          })()`);
-          const frame = () => evaluate(harness.page, `(() => {
-            const node = document.querySelector('.dude-review-frame');
-            return { height: node.getBoundingClientRect().height, clientHeight: node.clientHeight,
-              pinned: node.style.height || null, read: window.__review.getState().view.viewport.height };
-          })()`);
-          const watchFrame = async label => {
-            await evaluate(harness.page, '__t002WatchFrame()');
-            await until(() => evaluate(harness.page, 'globalThis.__t002FrameWatch.sizes.length > 0'),
-              `${label}: the frame size baseline`);
-          };
-          const reported = async label => {
-            await until(() => evaluate(harness.page, 'globalThis.__t002FrameWatch.painted'),
-              `${label}: the frame's size change is reported and the next frame has run`, 3_000);
-            return evaluate(harness.page, 'structuredClone(globalThis.__t002FrameWatch.sizes)');
-          };
-          const reads = rows => rows.map(({ op, selector }) => (selector ? `${op} ${selector}` : op));
-          const summary = state => ({
-            target: state.target?.selector ?? null,
-            annotations: state.annotations.map(({ id, tool }) => ({ id, tool })),
-            error: state.error?.code ?? null,
-            busy: state.busy,
-            stale: state.stale,
-          });
-
-          // Arrange: a chosen target and an unpinned frame half a pixel off its
-          // whole-pixel read, the layout T002 met on Linux.
-          await harness.command({ type: 'element', selector: '#first' });
-          await panel('calc(100vh + 2.5px)');
-          await probes.idle('half-pixel panel');
-          observed.halfPixel = await frame();
-          assert.deepEqual(
-            { fraction: observed.halfPixel.height % 1, pinned: observed.halfPixel.pinned },
-            { fraction: 0.5, pinned: null },
-            `the unpinned frame is a half pixel off its read size: ${JSON.stringify(observed.halfPixel)}`,
-          );
-
-          // Act 1: hold Add comment's element read, its last read before it is
-          // admitted, and really shorten the panel meanwhile.
-          await watchFrame('real resize');
-          const realFrom = await probes.traceLength();
-          await probes.startHeld({ afterId: -1, ordinal: 4 }, 'comment', { type: 'addComment' });
-          const heldComment = await probes.held('the Add comment element read is held');
-          await panel('calc(100vh - 18px)');
-          const realSizes = await reported('real resize');
-          const realWhileHeld = await probes.trace(realFrom);
-          await probes.arm(null);
-          await probes.release(heldComment);
-          const realResult = (await probes.settled(['comment'])).comment;
-          await probes.idle('after the real resize');
-          observed.real = { sizes: realSizes, whileHeld: realWhileHeld, result: realResult,
-            frame: await frame(), state: summary(await probes.state()), trace: await probes.trace(realFrom) };
-          assert.deepEqual(reads(realWhileHeld.slice(0, 4)), ['view', 'selector #first', 'view', 'selector #first']);
-          assert.equal(heldComment.id, realWhileHeld[3].id, 'the held result is the Add comment element read');
-          assert.deepEqual([realSizes[0], realSizes.at(-1)], [observed.halfPixel.height, 340],
-            'the panel really shortened the frame');
-          assert.equal(realResult.status, 'rejected', `a real resize refuses the older admission: ${JSON.stringify(realResult)}`);
-          assert.deepEqual(
-            { annotations: observed.real.state.annotations, stale: observed.real.state.stale,
-              pinned: observed.real.frame.pinned, read: observed.real.frame.read },
-            { annotations: [], stale: false, pinned: null, read: 340 },
-            'nothing is admitted and the new size is reread',
-          );
-
-          // Act 2: restore the half-pixel panel, hold Add at center's first view
-          // read, and choose #second while it is held. The next three results are
-          // the add's target check and settle read, then the choice's first read:
-          // hold that one while the pin's half-pixel resize is reported and the
-          // engine's resize frame runs, then release it.
-          await panel('calc(100vh + 2.5px)');
-          await probes.idle('half-pixel panel again');
-          observed.beforePin = await frame();
-          assert.deepEqual({ fraction: observed.beforePin.height % 1, pinned: observed.beforePin.pinned },
-            { fraction: 0.5, pinned: null });
-          await harness.command({ type: 'tool', tool: 'box' });
-          await watchFrame('first pin');
-          const pinFrom = await probes.traceLength();
-          await probes.startHeld({ afterId: -1, ordinal: 1 }, 'add', { type: 'addAtCenter' });
-          const heldAdd = await probes.held('the Add at center view read is held');
-          await probes.start('choice', { type: 'element', selector: '#second' });
-          await settleBrowserWork(harness.page);
-          const queued = await probes.trace(pinFrom);
-          assert.deepEqual(reads(queued), ['view'], 'the choice queues without reading while the add read is held');
-          await probes.arm({ afterId: heldAdd.id, ordinal: 3 });
-          await probes.release(heldAdd);
-          const heldChoice = await probes.held('the queued choice view read is held');
-          observed.add = (await probes.settled(['add'])).add;
-          assert.equal(observed.add.status, 'resolved',
-            `the first annotation is admitted while the choice waits: ${JSON.stringify(observed.add)}`);
-          observed.pinSizes = await reported('first pin');
-          observed.pinWhileHeld = await probes.trace(pinFrom);
-          assert.deepEqual([observed.pinSizes[0], observed.pinSizes.at(-1)],
-            [observed.beforePin.height, observed.beforePin.clientHeight], 'pinning reports its half-pixel resize');
-          assert.deepEqual(reads(observed.pinWhileHeld), ['view', 'selector #first', 'view', 'view'],
-            'only the choice read is out while the pin resize is reported');
-          assert.equal(heldChoice.id, observed.pinWhileHeld[3].id, 'the held result is the choice view read');
-          await probes.arm(null);
-          await probes.release(heldChoice);
-          observed.choice = (await probes.settled(['add', 'choice'])).choice;
-          await probes.idle('after the pin');
-          observed.afterPin = { frame: await frame(), state: summary(await probes.state()), trace: await probes.trace(pinFrom) };
-          observed.messages = await evaluate(harness.page, 'window.__reviewMessages.map(({ code }) => code)');
-
-          // Assert: the choice applies over the admitted, pinned box, and the
-          // reported size is still reread, after the choice.
-          assert.equal(observed.choice.status, 'resolved',
-            `the queued choice is not refused by the pin's resize reread: ${JSON.stringify(observed.choice)}`);
-          assert.deepEqual(observed.afterPin.state, {
-            target: '#second',
-            annotations: [{ id: observed.add.id, tool: 'box' }],
-            error: null,
-            busy: false,
-            stale: false,
-          });
-          assert.deepEqual(
-            { pinned: observed.afterPin.frame.pinned, clientHeight: observed.afterPin.frame.clientHeight,
-              read: observed.afterPin.frame.read },
-            { pinned: `${observed.beforePin.clientHeight}px`, clientHeight: observed.beforePin.clientHeight,
-              read: observed.beforePin.clientHeight },
-          );
-          const choiceRead = observed.afterPin.trace.findIndex(({ op, selector }) => op === 'selector' && selector === '#second');
-          assert.ok(choiceRead > 3 && observed.afterPin.trace.slice(choiceRead + 1).some(({ op }) => op === 'view'),
-            `the reported size is reread after the choice: ${JSON.stringify(reads(observed.afterPin.trace))}`);
         } finally {
           if (harness) await harness.close();
         }
@@ -7204,14 +5306,12 @@ test('T012 nested-scroll field clip: a partial target stays valid only while its
               rect: { x: 65, y: 215, width: 120, height: 90 },
             },
           });
-          await positiveHarness.command({ type: 'element', selector: '#inside' });
-          const positiveId = await positiveHarness.command({ type: 'addComment' });
+          const positiveId = await pinT010WithNativePointer(positiveHarness, { x: 81, y: 231 });
           await positiveHarness.command({
             type: 'edit',
             id: positiveId,
             changes: { comment: 'Keep this partially clipped field marker.' },
           });
-          await positiveHarness.command({ type: 'scroll', x: 0, y: 0 });
           const positive = await until(async () => {
             const snapshot = await markerSnapshot(positiveHarness, positiveId);
             return snapshot.marker && !snapshot.state.busy ? snapshot : null;
@@ -7466,17 +5566,17 @@ test('T012 nested-scroll field clip: a partial target stays valid only while its
             path.join(positiveHarness.reviewDirectory, 'provenance.json'),
             'utf8',
           ));
-          assert.deepEqual(positiveProvenance.capture.scrolls, [
+          assert.deepEqual(positiveProvenance.snapshots[0].scrolls, [
             { selector: '#fieldclip', scrollLeft: 0, scrollTop: 0 },
             { selector: '#tightclip', scrollLeft: 0, scrollTop: 0 },
           ]);
           const positiveImage = fs.readFileSync(
-            path.join(positiveHarness.reviewDirectory, 'annotated.png'),
+            path.join(positiveHarness.reviewDirectory, 'snapshot-01.png'),
           );
           const { decodePng } = await import('../../src/extensions/dude/lib/review/png.mjs');
           const decoded = decodePng(positiveImage);
           const state = positiveHarness.readWorking().state;
-          const scale = state.view.viewport.deviceScale;
+          const scale = state.snapshots[0].view.viewport.deviceScale;
           const color = (value) => {
             const hex = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(value);
             if (hex) return hex.slice(1).map((channel) => Number.parseInt(channel, 16));
@@ -7621,7 +5721,7 @@ test('T012 nested-scroll field clip: a partial target stays valid only while its
               deliveredPixels: deliveredPixels.tight,
             },
             seal: positiveSeal,
-            capture: positiveProvenance.capture,
+            capture: positiveProvenance.snapshots[0].capture,
             image: evidence.image(
               'partial-field-marker-inside-sealed.png',
               positiveImage,
@@ -7634,224 +5734,30 @@ test('T012 nested-scroll field clip: a partial target stays valid only while its
           await positiveHarness.close();
           positiveHarness = null;
 
-          // Arrange + Act: create two valid comments on the same partially
-          // clipped field, then edit one retained record across the client
-          // edge. New candidates are admitted only while fully visible; saved
-          // edits remain recoverable and continue to exercise Send refusal.
+          // Arrange + Act: two pins on the same partly clipped field. Moving one so that its paint would cross the
+          // client edge is refused, although its point would still be inside.
           edgeHarness = await createT010ReviewHarness(context, options);
-          const edgeSource = await attachT010SourceFrame(edgeHarness);
-          const edgeGeometry = await sourceGeometry(edgeSource, '#inside');
-          await edgeHarness.command({ type: 'element', selector: '#inside' });
-          const edgeId = await edgeHarness.command({ type: 'addComment' });
-          await edgeHarness.command({
-            type: 'edit',
-            id: edgeId,
-            changes: {
-              x1: 81,
-              y1: 245,
-              x2: 81,
-              y2: 245,
-              comment: 'Hide this retained marker until all of its paint fits.',
-            },
-          });
-          const insideOffsetId = await edgeHarness.command({ type: 'addComment' });
-          await edgeHarness.command({
-            type: 'edit',
-            id: insideOffsetId,
-            changes: {
-              x1: 81,
-              y1: 230,
-              x2: 81,
-              y2: 230,
-              comment: 'Keep this second marker because all of its paint fits.',
-            },
-          });
-          await edgeHarness.command({ type: 'scroll', x: 0, y: 0 });
+          const edgeId = await pinT010WithNativePointer(edgeHarness, { x: 81, y: 231 });
+          const siblingId = await pinT010WithNativePointer(edgeHarness, { x: 140, y: 230 });
           await edgeHarness.command({ type: 'save' });
-          const edge = await until(async () => {
-            const snapshot = await markerSnapshot(edgeHarness, edgeId);
-            return snapshot.annotation?.x1 === 81
-              && snapshot.annotation?.y1 === 245
-              && !snapshot.state.busy
-              ? snapshot
-              : null;
-          }, 'partial field edge projection');
-          const insideOffset = await markerSnapshot(edgeHarness, insideOffsetId);
-          const edgeFootprint = {
-            left: edge.annotation.x1 - positive.marker.paintedFootprint.radius,
-            top: edge.annotation.y1 - positive.marker.paintedFootprint.radius,
-            right: edge.annotation.x1 + positive.marker.paintedFootprint.radius,
-            bottom: edge.annotation.y1 + positive.marker.paintedFootprint.radius,
-            radius: positive.marker.paintedFootprint.radius,
-          };
-          const insideOffsetFootprint = {
-            left: insideOffset.annotation.x1 - positive.marker.paintedFootprint.radius,
-            top: insideOffset.annotation.y1 - positive.marker.paintedFootprint.radius,
-            right: insideOffset.annotation.x1 + positive.marker.paintedFootprint.radius,
-            bottom: insideOffset.annotation.y1 + positive.marker.paintedFootprint.radius,
-            radius: positive.marker.paintedFootprint.radius,
-          };
-          assert.deepEqual(edgeGeometry, {
-            rootViewport: { left: 0, top: 0, right: 480, bottom: 360 },
-            port: {
-              nativeRect: { x: 40, y: 50, width: 320, height: 220 },
-              client: { left: 5, top: 5, width: 294, height: 194 },
-              clip: { left: 45, top: 55, right: 339, bottom: 249 },
-              scrollLeft: 0,
-              scrollTop: 0,
-              scrollWidth: 500,
-              scrollHeight: 500,
-            },
-            target: {
-              selector: '#inside',
-              matches: 1,
-              rect: { x: 65, y: 215, width: 120, height: 90 },
-            },
-          });
-          assert.deepEqual(edgeFootprint, {
-            left: 68, top: 232, right: 94, bottom: 258, radius: 13,
-          });
-          assert.deepEqual(insideOffsetFootprint, {
-            left: 68, top: 217, right: 94, bottom: 243, radius: 13,
-          });
-          assert.equal(edge.annotation.y1 < edgeGeometry.port.clip.bottom, true,
-            'the edge marker point itself remains inside the client clip');
-          assert.equal(
-            footprintInside(edgeGeometry.rootViewport, edgeFootprint),
-            true,
-            'root-only visibility would admit the edge marker',
-          );
-          assert.equal(
-            footprintInside(edgeGeometry.port.clip, edgeFootprint),
-            false,
-            'the complete marker footprint crosses the nested client clip',
-          );
-          assert.equal(
-            footprintInside(edgeGeometry.port.clip, insideOffsetFootprint),
-            true,
-            'a different offset on the same anchor keeps its complete marker footprint inside',
-          );
-          assert.deepEqual(
-            {
-              first: {
-                selector: edge.annotation.element.selector,
-                element: edge.annotation.element,
-                marker: edge.marker,
-              },
-              second: {
-                selector: insideOffset.annotation.element.selector,
-                element: insideOffset.annotation.element,
-                markerPoint: insideOffset.marker?.point,
-              },
-            },
-            {
-              first: {
-                selector: '#inside',
-                element: insideOffset.annotation.element,
-                marker: null,
-              },
-              second: {
-                selector: '#inside',
-                element: edge.annotation.element,
-                markerPoint: { x: 81, y: 230 },
-              },
-            },
-            'visibility is evaluated per annotation even when both share one cached anchor node',
-          );
           const workingPath = path.join(edgeHarness.reviewDirectory, 'working.json');
           const workingBefore = fs.readFileSync(workingPath);
-          const edgeBeforeSendImage = evidence.image(
-            'partial-field-marker-crosses-edge.png',
-            await edgeHarness.screenshot(),
-          );
-          let sealAttempt;
-          try {
-            sealAttempt = {
-              ok: true,
-              result: await edgeHarness.command({ type: 'seal' }, 45_000),
-            };
-          } catch (error) {
-            sealAttempt = {
-              ok: false,
-              code: error.code ?? null,
-              message: error.message,
-            };
-          }
-          const afterSend = await markerSnapshot(edgeHarness, edgeId);
-          const insideOffsetAfterSend = await markerSnapshot(edgeHarness, insideOffsetId);
-          const files = fs.readdirSync(edgeHarness.reviewDirectory).sort();
-          const workingAfter = fs.readFileSync(workingPath);
-          const waiter = edgeHarness.provider.read().requests.find(
-            ({ requestHandle }) => requestHandle === edgeHarness.record.requestHandle,
-          );
-          let unexpectedSeal = null;
-          if (sealAttempt.ok) {
-            const image = fs.readFileSync(path.join(edgeHarness.reviewDirectory, 'annotated.png'));
-            unexpectedSeal = {
-              image: evidence.image('unexpected-partial-edge-seal.png', image),
-              imageSha256: sha256(image),
-            };
-          }
-          const failures = [];
-          collect(failures, () => assert.equal(
-            edge.marker,
-            null,
-            'a partially clipped field does not render marker paint across its client edge',
-          ));
-          collect(failures, () => assert.equal(sealAttempt.ok, false));
-          collect(failures, () => assert.deepEqual(
-            afterSend.state.error,
-            {
-              code: 'review_outside_viewport',
-              message: 'Keep all annotations inside the reviewed viewport before sending.',
-            },
-            'the native engine state retains the exact typed outside-viewport refusal',
-          ));
-          collect(failures, () => assert.equal(afterSend.state.stale, false));
-          collect(failures, () => assert.equal(afterSend.state.editable, true));
-          collect(failures, () => assert.equal(afterSend.annotation.id, edgeId));
-          collect(failures, () => assert.equal(
-            afterSend.state.annotations.some(({ id }) => id === insideOffsetId),
-            true,
-          ));
-          collect(failures, () => assert.equal(
-            insideOffsetAfterSend.marker?.point.y,
-            230,
-            'the valid same-anchor marker remains rendered after its sibling refuses Send',
-          ));
-          collect(failures, () => assert.deepEqual(files, ['working.json']));
-          collect(failures, () => assert.deepEqual(workingAfter, workingBefore));
-          collect(failures, () => assert.equal(waiter.phase, 'pending'));
+          const before = await markerSnapshot(edgeHarness, edgeId);
+          const refused = await reviewCommandOutcome(edgeHarness, { type: 'edit', id: edgeId, changes: { y1: 245 } });
+          const after = await markerSnapshot(edgeHarness, edgeId), sibling = await markerSnapshot(edgeHarness, siblingId);
+
+          assert.ok(245 < positiveGeometry.port.clip.bottom && 245 + 14 < 360 && 245 + 14 > positiveGeometry.port.clip.bottom,
+            'the point and the reviewed viewport alone would admit it');
+          assert.equal(refused.code, 'review_drawing_outside');
+          assert.match(refused.message, /^The mark stays where it was\./);
+          assert.deepEqual([after.annotation, after.marker], [before.annotation, before.marker]);
+          assert.deepEqual([after.annotation.y1, after.annotation.element.selector], [231, '#inside']);
+          assert.deepEqual(sibling.marker.point, { x: 140, y: 230 }, 'the other mark on the same element is not touched');
+          await settleBrowserWork(edgeHarness.page);
+          assert.ok(fs.readFileSync(workingPath).equals(workingBefore), 'and nothing is saved');
           evidence.json('field-clip-result.json', {
-            case: context.name,
-            expected: 'A partial field is valid when all marker paint fits; numbered badges remain inside the effective clip; a sub-19.5px port crops the disc but retains its complete numeral; and a point-inside comment whose footprint crosses the client edge hides and refuses.',
-            verification: {
-              command: "DUDE_CANVAS_BROWSER_REQUIRED=1 node --test --test-reporter=tap --test-concurrency=1 --test-name-pattern='T012 nested-scroll field clip:' scripts/dude-canvas-ui/browser.test.mjs",
-              result: failures.length ? 'fail' : 'pass',
-            },
-            browser: edgeHarness.browser.info.Browser,
-            positiveControl,
-            edge: {
-              geometry: edgeGeometry,
-              overlay: edge,
-              footprint: edgeFootprint,
-              sameAnchorInsideOffset: {
-                overlay: insideOffset,
-                footprint: insideOffsetFootprint,
-              },
-              screenshot: edgeBeforeSendImage,
-              send: {
-                attempt: sealAttempt,
-                state: afterSend,
-                files,
-                workingUnchanged: workingBefore.equals(workingAfter),
-                waiterPhase: waiter.phase,
-                unexpectedSeal,
-              },
-            },
-            observedFailures: failures,
+            case: context.name, browser: edgeHarness.browser.info.Browser, positiveControl, refused, after: after.annotation,
           });
-          assert.deepEqual(failures, [], failures.join('\n'));
         } finally {
           if (positiveHarness) await positiveHarness.close();
           if (edgeHarness) await edgeHarness.close();
@@ -8046,12 +5952,12 @@ test('T012 fully-visible anchor clip: a crossing marker uses the reviewed viewpo
           );
           const files = fs.readdirSync(harness.reviewDirectory).sort();
           assert.deepEqual(files, [
-            'annotated.png',
             'provenance.json',
             'report.md',
+            'snapshot-01.png',
             'working.json',
           ]);
-          const image = fs.readFileSync(path.join(harness.reviewDirectory, 'annotated.png'));
+          const image = fs.readFileSync(path.join(harness.reviewDirectory, 'snapshot-01.png'));
           const provenance = JSON.parse(fs.readFileSync(
             path.join(harness.reviewDirectory, 'provenance.json'),
             'utf8',
@@ -8072,11 +5978,8 @@ test('T012 fully-visible anchor clip: a crossing marker uses the reviewed viewpo
             `the delivered box must paint across the ancestor edge: ${outsideAncestorStrokePixels}`,
           );
           assert.deepEqual(
-            provenance.capture.selectors.map(({ annotationId, selector }) => ({
-              annotationId,
-              selector,
-            })),
-            [{ annotationId: annotation.id, selector: '#target' }],
+            provenance.snapshots[0].capture.selectors.map(({ annotationId }) => annotationId),
+            [annotation.id],
           );
           const capturedImage = evidence.image('fully-visible-anchor-annotated.png', image);
           evidence.json('fully-visible-anchor-result.json', {
@@ -8086,1505 +5989,13 @@ test('T012 fully-visible anchor clip: a crossing marker uses the reviewed viewpo
             sourceGeometry,
             live,
             seal,
-            capture: provenance.capture,
+            capture: provenance.snapshots[0].capture,
             outsideAncestorStrokePixels,
             files,
             screenshots: { live: liveScreenshot, annotated: capturedImage },
           });
         } finally {
           if (harness) await harness.close();
-        }
-      });
-
-test('T012 viewport overhang: a retained annotation refuses before downstream seal', {
-        timeout: 120_000,
-        concurrency: false,
-      }, async (context) => {
-        if (!t010BrowserReady(context)) return;
-        const profileOwnership = trackT010ReviewProfiles();
-        context.after(() => profileOwnership.finish(
-          'T012 viewport-overhang regression leaves no exact Review profile created by this test process',
-        ));
-        const evidence = createT010Evidence(context, 't012-viewport-overhang');
-        const html = [
-          '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">',
-          '<style>',
-          'html,body{margin:0;width:100%;height:100%;overflow:hidden;font:16px system-ui;background:#edf4fa;color:#102a43}',
-          '*{box-sizing:border-box}',
-          '#target{position:absolute;left:350px;top:120px;width:80px;height:70px}',
-          '</style>',
-          '<button id="target">Viewport target</button>',
-        ].join('');
-        let harness;
-        try {
-          // Arrange + Act: admit a fully contained native box whose midpoint
-          // anchors to a wholly visible target, then edit the retained record
-          // so its two-pixel paint envelope extends one pixel beyond the
-          // viewport. New-candidate admission and saved-edit recovery are
-          // intentionally different contracts.
-          harness = await createT010ReviewHarness(context, {
-            number: '764',
-            slug: 'viewport-overhang',
-            html,
-            width: 480,
-            height: 360,
-            theme: 'light',
-            profileOwnership,
-          });
-          const annotation = await drawT010WithNativePointer(
-            harness,
-            'box',
-            { x: 300, y: 100 },
-            { x: 470, y: 200 },
-          );
-          await harness.command({
-            type: 'edit',
-            id: annotation.id,
-            changes: { x2: 479 },
-          });
-          const live = await evaluate(harness.page, `(async () => {
-            const geometry = await import('/review/geometry.mjs');
-            const state = window.__review.getState();
-            const annotation = state.annotations.find(
-              item => item.id === ${JSON.stringify(annotation.id)}
-            );
-            const groups = [...document.querySelectorAll(
-              '[data-annotation="${annotation.id}"]'
-            )];
-            const clipIds = [...document.querySelectorAll('clipPath')]
-              .map(node => node.id)
-              .filter(id => id === ${JSON.stringify(`dude-review-clip-${annotation.id}`)});
-            const viewportClip = geometry.paintClip(state.view.viewport);
-            return {
-              annotation,
-              annotationCount: state.annotations.length,
-              selectedId: state.selectedId,
-              bounds: geometry.bounds(annotation),
-              predicates: {
-                clipHidesAnchor: geometry.clipHidesAnchor(
-                  annotation.element.rect,
-                  viewportClip
-                ),
-                insideViewport: geometry.insideClip(annotation, viewportClip),
-              },
-              dom: { groupCount: groups.length, clipRegionCount: clipIds.length },
-              viewport: state.view.viewport,
-              stale: state.stale,
-              editable: state.editable,
-              status: state.status,
-              error: state.error,
-            };
-          })()`);
-          assert.equal(live.annotationCount, 1, 'the overhang guard owns one real annotation');
-          assert.equal(live.annotation.id, annotation.id);
-          assert.equal(live.annotation.tool, 'box');
-          assert.equal(live.annotation.element.selector, '#target');
-          assert.equal(live.bounds.x + live.bounds.width > 478, true);
-          assert.deepEqual(live.predicates, {
-            clipHidesAnchor: false,
-            insideViewport: false,
-          });
-          // Record current paint behavior in evidence, but do not make it a
-          // permanent policy oracle: the coordinator still owns whether a
-          // future unsendable viewport overhang may paint cropped.
-          assert.equal(live.stale, false);
-          assert.equal(live.editable, true);
-          assert.equal(live.status, 'editing');
-          assert.equal(live.error, null);
-
-          const saved = await harness.command({ type: 'save' });
-          assert.equal(saved.status, 'saved');
-          const workingPath = path.join(harness.reviewDirectory, 'working.json');
-          const beforeSeal = fs.readFileSync(workingPath);
-          const captureReceipt = profileOwnership.receipt();
-          const sealRequests = () => harness.network.filter(({ request }) => (
-            new URL(request.url).pathname === '/api/needs-you/review/seal'
-          )).length;
-          const sealRequestsBefore = sealRequests();
-          let refusal;
-          try {
-            refusal = { ok: true, result: await harness.command({ type: 'seal' }, 45_000) };
-          } catch (error) {
-            refusal = {
-              ok: false,
-              code: error.code ?? null,
-              message: error.message,
-            };
-          }
-          const after = await evaluate(harness.page, `(() => {
-            const state = window.__review.getState();
-            return {
-              annotationPresent: state.annotations.some(
-                item => item.id === ${JSON.stringify(annotation.id)}
-              ),
-              stale: state.stale,
-              editable: state.editable,
-              status: state.status,
-              error: state.error,
-            };
-          })()`);
-          const afterSeal = fs.readFileSync(workingPath);
-          const files = fs.readdirSync(harness.reviewDirectory).sort();
-          const waiter = harness.provider.read().requests.find(
-            ({ requestHandle }) => requestHandle === harness.record.requestHandle,
-          );
-
-          // Assert the current pre-downstream refusal without prescribing a
-          // future paint policy for unsendable viewport overhangs.
-          assert.equal(refusal.ok, false);
-          assert.match(refusal.message, /inside the reviewed viewport/i);
-          assert.deepEqual(after, {
-            annotationPresent: true,
-            stale: false,
-            editable: true,
-            status: 'editing',
-            error: {
-              code: 'review_outside_viewport',
-              message: 'Keep all annotations inside the reviewed viewport before sending.',
-            },
-          });
-          assert.deepEqual(
-            profileOwnership.createdSince(captureReceipt),
-            [],
-            'the engine hidden set refuses before any capture process is allocated',
-          );
-          assert.equal(
-            sealRequests(),
-            sealRequestsBefore,
-            'the engine hidden set refuses before any seal request reaches downstream guards',
-          );
-          assert.deepEqual(files, ['working.json']);
-          assert.equal(afterSeal.equals(beforeSeal), true);
-          assert.equal(waiter.phase, 'pending');
-          evidence.json('viewport-overhang-result.json', {
-            case: context.name,
-            expected: 'A box whose paint envelope exceeds the reviewed viewport is hidden and the same engine hidden set refuses sealing before fresh capture.',
-            browser: harness.browser.info.Browser,
-            live,
-            refusal,
-            after,
-            captureProfilesCreated: profileOwnership.createdSince(captureReceipt),
-            sealRequests: { before: sealRequestsBefore, after: sealRequests() },
-            files,
-            workingUnchanged: afterSeal.equals(beforeSeal),
-            waiterPhase: waiter.phase,
-            screenshot: evidence.image(
-              'viewport-overhang-hidden.png',
-              await harness.screenshot(),
-            ),
-          });
-        } finally {
-          if (harness) await harness.close();
-        }
-      });
-
-test('T012 nested-scroll state: edits, clipping, restore, and capture retain original semantics', {
-        timeout: 180_000,
-        concurrency: false,
-      }, async (context) => {
-        if (!t010BrowserReady(context)) return;
-        const profileOwnership = trackT010ReviewProfiles();
-        context.after(() => profileOwnership.finish(
-          'T012 nested state regression leaves no exact Review profile created by this test process',
-        ));
-        const evidence = createT010Evidence(context, 't012-nested-state-regression');
-        const html = [
-          '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">',
-          '<style>',
-          'html,body{margin:0;width:100%;height:100%;overflow:hidden;font:16px system-ui;background:#edf4fa;color:#102a43}',
-          '*{box-sizing:border-box} #main,#independent{scrollbar-width:none}',
-          '#main::-webkit-scrollbar,#independent::-webkit-scrollbar{display:none}',
-          '#main{position:absolute;left:40px;top:40px;width:500px;height:300px;overflow:auto;background:#d9eaf7}',
-          '#main-content{position:relative;width:480px;height:676px}',
-          '#target{position:absolute;left:200px;top:500px;width:238px;height:30px}',
-          '#independent{position:absolute;left:620px;top:40px;width:240px;height:180px;overflow:auto;background:#dbe7ef}',
-          '#side-content{position:relative;height:500px}',
-          '#side-band{position:absolute;left:0;right:0;top:150px;height:40px;background:rgb(0,170,85)}',
-          '</style>',
-          '<main id="main"><div id="main-content"><button id="target">Open</button></div></main>',
-          '<aside id="independent"><div id="side-content"><div id="side-band"></div></div></aside>',
-        ].join('');
-        let harness;
-        try {
-          // Arrange: both real scrollports begin at zero in a disposable exact
-          // owner, then native source scroll events establish MAIN 376 and an
-          // independent port at 143 before the target is admitted.
-          harness = await createT010ReviewHarness(context, {
-            number: '758',
-            slug: 'nested-scroll-state',
-            html,
-            width: 908,
-            height: 586,
-            theme: 'light',
-            deviceScale: 2,
-            profileOwnership,
-          });
-          let source = await attachT010SourceFrame(harness);
-          const sourceSnapshot = () => source.evaluate(`(() => {
-            const target = document.querySelector('#target');
-            const rect = target.getBoundingClientRect();
-            return {
-              main: {
-                scrollTop: document.querySelector('#main').scrollTop,
-                max: document.querySelector('#main').scrollHeight
-                  - document.querySelector('#main').clientHeight,
-              },
-              independent: {
-                scrollTop: document.querySelector('#independent').scrollTop,
-                max: document.querySelector('#independent').scrollHeight
-                  - document.querySelector('#independent').clientHeight,
-              },
-              target: {
-                sameNode: globalThis.__t012Target
-                  ? target === globalThis.__t012Target
-                  : null,
-                matches: document.querySelectorAll('#target').length,
-                text: target.textContent,
-                rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-              },
-            };
-          })()`);
-          const setPorts = (main, independent) => source.evaluate(`new Promise(resolve => {
-            document.querySelector('#main').scrollTo({left:0,top:${main},behavior:'instant'});
-            document.querySelector('#independent').scrollTo({left:0,top:${independent},behavior:'instant'});
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve({
-              main: document.querySelector('#main').scrollTop,
-              independent: document.querySelector('#independent').scrollTop,
-            })));
-          })`);
-          const engineAt = (main, independent) => until(async () => {
-            const state = await evaluate(harness.page, 'window.__review.getState()');
-            const bySelector = Object.fromEntries(
-              (state.view.scrolls ?? []).map(scroll => [scroll.selector, scroll]),
-            );
-            return !state.busy
-              && bySelector['#main']?.scrollTop === main
-              && bySelector['#independent']?.scrollTop === independent
-              ? state
-              : null;
-          }, `engine adopts MAIN ${main} and independent ${independent}`, 15_000);
-          const markerSnapshot = id => evaluate(harness.page, `(() => {
-            const state = window.__review.getState();
-            const annotation = state.annotations.find(entry => entry.id === ${JSON.stringify(id)});
-            const group = document.querySelector('[data-annotation="${id}"]');
-            const circle = group?.querySelector('circle');
-            const rect = circle?.getBoundingClientRect();
-            return {
-              annotation,
-              exists: Boolean(circle),
-              screen: circle ? {
-                x: rect.x + rect.width / 2,
-                y: rect.y + rect.height / 2,
-              } : null,
-              state: {
-                stale: state.stale,
-                editable: state.editable,
-                error: state.error,
-                tool: state.tool,
-                selectedId: state.selectedId,
-                caret: state.caret,
-                scrolls: state.view.scrolls,
-                annotations: state.annotations,
-              },
-            };
-          })()`);
-          await source.evaluate("globalThis.__t012Target=document.querySelector('#target'); true");
-          assert.deepEqual(await setPorts(376, 143), { main: 376, independent: 143 });
-          const initialView = await engineAt(376, 143);
-          const initialSource = await sourceSnapshot();
-          assert.deepEqual(
-            {
-              main: initialSource.main,
-              independent: initialSource.independent,
-              target: initialSource.target,
-            },
-            {
-              main: { scrollTop: 376, max: 376 },
-              independent: { scrollTop: 143, max: 320 },
-              target: {
-                sameNode: true,
-                matches: 1,
-                text: 'Open',
-                rect: { x: 240, y: 164, width: 238, height: 30 },
-              },
-            },
-          );
-          assert.deepEqual(initialView.view.scrolls, [
-            { selector: '#main', scrollLeft: 0, scrollTop: 376 },
-            { selector: '#independent', scrollLeft: 0, scrollTop: 143 },
-          ]);
-
-          await harness.command({ type: 'element', selector: '#target' });
-          const commentId = await harness.command({ type: 'addComment' });
-          await harness.command({
-            type: 'edit',
-            id: commentId,
-            changes: { comment: 'Keep the original target and custom offset.' },
-          });
-          await harness.command({ type: 'tool', tool: 'box' });
-          const freeId = await harness.command({ type: 'addAtCenter' });
-          await harness.command({
-            type: 'edit',
-            id: freeId,
-            changes: { x1: 620, y1: 300, x2: 800, y2: 350 },
-          });
-          await harness.command({ type: 'tool', tool: 'select' });
-          await harness.command({ type: 'select', id: commentId });
-          await harness.command({
-            type: 'caret',
-            caret: { id: commentId, field: 'comment', start: 2, end: 7, direction: 'backward' },
-          });
-          await harness.command({ type: 'save' });
-          const createdWorking = harness.readWorking();
-          const createdComment = createdWorking.state.annotations.find(({ id }) => id === commentId);
-          const createdFree = createdWorking.state.annotations.find(({ id }) => id === freeId);
-          assert.deepEqual(
-            {
-              point: { x: createdComment.x1, y: createdComment.y1 },
-              basis: createdComment.scrollBasis,
-              targetRect: createdComment.element.rect,
-              free: {
-                x1: createdFree.x1,
-                y1: createdFree.y1,
-                x2: createdFree.x2,
-                y2: createdFree.y2,
-                element: createdFree.element,
-              },
-            },
-            {
-              point: { x: 256, y: 179 },
-              basis: [{ selector: '#main', scrollLeft: 0, scrollTop: 376 }],
-              targetRect: { x: 240, y: 164, width: 238, height: 30 },
-              free: { x1: 620, y1: 300, x2: 800, y2: 350, element: null },
-            },
-          );
-
-          // Act: an external scroll projects current coordinates. Numeric and
-          // pointer edits inverse-map into the creation basis; a later scroll is
-          // not an undo step, and Escape plus autosave cannot persist a preview.
-          assert.deepEqual(await setPorts(250, 143), { main: 250, independent: 143 });
-          const at250 = await engineAt(250, 143);
-          assert.deepEqual(
-            at250.annotations.find(({ id }) => id === freeId),
-            { ...createdFree },
-            'an independent free drawing does not follow an element scroll ancestor',
-          );
-          const projectedAt250 = at250.annotations.find(({ id }) => id === commentId);
-          assert.deepEqual(
-            { x: projectedAt250.x1, y: projectedAt250.y1 },
-            { x: 256, y: 305 },
-          );
-          await harness.command({
-            type: 'edit',
-            id: commentId,
-            changes: { x1: 266, y1: 313, x2: 266, y2: 313 },
-          });
-          let current = await markerSnapshot(commentId);
-          assert.deepEqual(
-            { x: current.annotation.x1, y: current.annotation.y1 },
-            { x: 266, y: 313 },
-          );
-          await harness.page.send('Input.dispatchMouseEvent', {
-            type: 'mousePressed',
-            x: current.screen.x,
-            y: current.screen.y,
-            button: 'left',
-            buttons: 1,
-            clickCount: 1,
-          });
-          await harness.page.send('Input.dispatchMouseEvent', {
-            type: 'mouseMoved',
-            x: current.screen.x + 14,
-            y: current.screen.y + 9,
-            button: 'left',
-            buttons: 1,
-          });
-          await harness.page.send('Input.dispatchMouseEvent', {
-            type: 'mouseReleased',
-            x: current.screen.x + 14,
-            y: current.screen.y + 9,
-            button: 'left',
-            buttons: 0,
-            clickCount: 1,
-          });
-          current = await until(async () => {
-            const snapshot = await markerSnapshot(commentId);
-            return !snapshot.state.error
-              && snapshot.annotation.x1 === 280
-              && snapshot.annotation.y1 === 322
-              ? snapshot
-              : null;
-          }, 'pointer edit is committed in projected coordinates');
-
-          assert.deepEqual(await setPorts(230, 143), { main: 230, independent: 143 });
-          await engineAt(230, 143);
-          const afterUndo = await harness.command({ type: 'undo' });
-          assert.equal(
-            afterUndo.view.scrolls.find(({ selector }) => selector === '#main').scrollTop,
-            230,
-            'undo does not consume or reverse the external scroll',
-          );
-          assert.deepEqual(
-            {
-              x: afterUndo.annotations.find(({ id }) => id === commentId).x1,
-              y: afterUndo.annotations.find(({ id }) => id === commentId).y1,
-            },
-            { x: 266, y: 333 },
-            'undo reaches the numeric edit before the pointer edit',
-          );
-          const afterRedo = await harness.command({ type: 'redo' });
-          assert.deepEqual(
-            {
-              x: afterRedo.annotations.find(({ id }) => id === commentId).x1,
-              y: afterRedo.annotations.find(({ id }) => id === commentId).y1,
-            },
-            { x: 280, y: 342 },
-          );
-
-          // MAIN 230 puts the correctly projected marker below its client clip
-          // (40..340), so it cannot be a native pointer target. Move the real
-          // port back to 250 before exercising cancel/autosave; this changes
-          // only the current projection and leaves the stored basis untouched.
-          assert.deepEqual(await setPorts(250, 143), { main: 250, independent: 143 });
-          await engineAt(250, 143);
-          const cancelStart = await markerSnapshot(commentId);
-          assert.equal(cancelStart.exists, true);
-          assert.deepEqual(
-            { x: cancelStart.annotation.x1, y: cancelStart.annotation.y1 },
-            { x: 280, y: 322 },
-          );
-
-          const saveRequests = () => harness.network.filter(({ request }) => (
-            new URL(request.url).pathname === '/api/needs-you/review/save'
-          )).length;
-          const savesBeforeCancel = saveRequests();
-          await harness.command({ type: 'notes', text: 'Autosave keeps the committed projected edit.' });
-          current = await markerSnapshot(commentId);
-          await harness.page.send('Input.dispatchMouseEvent', {
-            type: 'mousePressed',
-            x: current.screen.x,
-            y: current.screen.y,
-            button: 'left',
-            buttons: 1,
-            clickCount: 1,
-          });
-          await harness.page.send('Input.dispatchMouseEvent', {
-            type: 'mouseMoved',
-            x: current.screen.x + 30,
-            y: current.screen.y + 20,
-            button: 'left',
-            buttons: 1,
-          });
-          await until(async () => {
-            const snapshot = await markerSnapshot(commentId);
-            return snapshot.annotation.x1 === 310 && snapshot.annotation.y1 === 342;
-          }, 'cancelled projected pointer preview');
-          await key(harness.page, 'Escape', 'Escape');
-          await harness.page.send('Input.dispatchMouseEvent', {
-            type: 'mouseReleased',
-            x: current.screen.x + 30,
-            y: current.screen.y + 20,
-            button: 'left',
-            buttons: 0,
-            clickCount: 1,
-          });
-          const afterCancel = await until(async () => {
-            const snapshot = await markerSnapshot(commentId);
-            const persisted = harness.readWorking();
-            const stored = persisted.state.annotations.find(({ id }) => id === commentId);
-            return saveRequests() > savesBeforeCancel
-              && snapshot.annotation.x1 === 280
-              && snapshot.annotation.y1 === 322
-              && stored.x1 === 280
-              && stored.y1 === 196
-              && persisted.state.notes === 'Autosave keeps the committed projected edit.'
-              ? { snapshot, persisted }
-              : null;
-          }, 'autosave persists committed inverse coordinates after Escape', 8_000);
-          assert.equal(afterCancel.snapshot.state.tool, 'select');
-          assert.equal(afterCancel.snapshot.state.selectedId, commentId);
-          assert.deepEqual(afterCancel.snapshot.state.caret, {
-            id: commentId,
-            field: 'comment',
-            start: 2,
-            end: 7,
-            direction: 'backward',
-          });
-
-          // The same connected, unique target can be clipped by its port without
-          // becoming stale. The marker hides, Send refuses non-consumingly, and
-          // the same annotation ID returns when the target re-enters.
-          assert.deepEqual(await setPorts(0, 143), { main: 0, independent: 143 });
-          const offscreenState = await engineAt(0, 143);
-          const offscreen = await markerSnapshot(commentId);
-          assert.equal(offscreen.exists, false);
-          assert.equal(offscreen.state.stale, false);
-          assert.equal(offscreen.state.editable, true);
-          assert.equal(offscreenState.annotations.some(({ id }) => id === commentId), true);
-          await assert.rejects(
-            harness.command({ type: 'seal' }, 45_000),
-            /inside the reviewed viewport/i,
-          );
-          const refused = await markerSnapshot(commentId);
-          assert.equal(refused.state.stale, false);
-          assert.equal(refused.state.editable, true);
-          assert.equal(refused.state.error.code, 'review_outside_viewport');
-          assert.deepEqual(fs.readdirSync(harness.reviewDirectory), ['working.json']);
-          assert.equal(
-            (await evaluate(harness.page, 'window.__reviewMessages')).some(message => (
-              message.code === 'review_anchor_invalid'
-            )),
-            false,
-            'clipping does not emit the missing-or-ambiguous anchor warning',
-          );
-          assert.deepEqual(await setPorts(376, 143), { main: 376, independent: 143 });
-          await engineAt(376, 143);
-          const returned = await until(async () => {
-            const snapshot = await markerSnapshot(commentId);
-            return snapshot.exists && !snapshot.state.stale ? snapshot : null;
-          }, 'the clipped annotation returns with its original ID');
-          assert.equal(returned.annotation.id, commentId);
-
-          // Back/inactive restores every port, including the unrelated one.
-          const retainedScrolls = returned.state.scrolls;
-          await evaluate(harness.page, 'window.__review.update({active:false})');
-          assert.deepEqual(await source.evaluate(`(() => {
-            const main = document.querySelector('#main');
-            const independent = document.querySelector('#independent');
-            main.scrollTop = 0;
-            independent.scrollTop = 0;
-            return {main:main.scrollTop,independent:independent.scrollTop};
-          })()`), { main: 0, independent: 0 });
-          await evaluate(harness.page, 'window.__review.update({active:true})');
-          const resumed = await engineAt(376, 143);
-          assert.deepEqual(resumed.view.scrolls, retainedScrolls);
-          assert.deepEqual(
-            {
-              main: (await sourceSnapshot()).main.scrollTop,
-              independent: (await sourceSnapshot()).independent.scrollTop,
-            },
-            { main: 376, independent: 143 },
-          );
-
-          // Reopen remounts a fresh source frame at zero, then restores both
-          // offsets from the original working state before allowing capture.
-          await harness.command({ type: 'save' });
-          const persistedBeforeReopen = harness.readWorking();
-          const reopen = await harness.postJson('/api/needs-you/review/open', {
-            requestHandle: harness.record.requestHandle,
-            revision: harness.request.revision,
-            submissionId: harness.opened.submissionId,
-          });
-          assert.equal(reopen.response.status, 202);
-          assert.deepEqual(reopen.payload.working, persistedBeforeReopen.state);
-          await harness.mount(reopen.payload);
-          source = await attachT010SourceFrame(harness);
-          const reopened = await engineAt(376, 143);
-          const reopenedSource = await sourceSnapshot();
-          assert.deepEqual(
-            {
-              main: reopenedSource.main.scrollTop,
-              independent: reopenedSource.independent.scrollTop,
-              commentId: reopened.annotations.find(({ id }) => id === commentId)?.id,
-              free: reopened.annotations.find(({ id }) => id === freeId),
-              caret: reopened.caret,
-              tool: reopened.tool,
-            },
-            {
-              main: 376,
-              independent: 143,
-              commentId,
-              free: createdFree,
-              caret: {
-                id: commentId,
-                field: 'comment',
-                start: 2,
-                end: 7,
-                direction: 'backward',
-              },
-              tool: 'select',
-            },
-          );
-
-          const seal = await harness.command({ type: 'seal' }, 45_000);
-          assert.equal(seal.status, 'sealed');
-          const working = harness.readWorking();
-          const provenance = JSON.parse(fs.readFileSync(
-            path.join(harness.reviewDirectory, 'provenance.json'),
-            'utf8',
-          ));
-          const report = fs.readFileSync(path.join(harness.reviewDirectory, 'report.md'));
-          const image = fs.readFileSync(path.join(harness.reviewDirectory, 'annotated.png'));
-          const { decodePng } = await import('../../src/extensions/dude/lib/review/png.mjs');
-          const decoded = decodePng(image);
-          const near = (pixel, expected, tolerance = 8) => pixel.slice(0, 3)
-            .every((channel, index) => Math.abs(channel - expected[index]) <= tolerance);
-          const stroke = paletteChannels(working.state.palette.stroke);
-          const storedComment = working.state.annotations.find(({ id }) => id === commentId);
-          const sealedCurrent = reopened.annotations.find(({ id }) => id === commentId);
-          let painted = false;
-          const markerPoint = {
-            x: Math.round((sealedCurrent.x1 + 11) * 2),
-            y: Math.round(sealedCurrent.y1 * 2),
-          };
-          for (let y = markerPoint.y - 7; y <= markerPoint.y + 7 && !painted; y += 1) {
-            for (let x = markerPoint.x - 7; x <= markerPoint.x + 7; x += 1) {
-              if (near(decodedPixel(decoded, x, y), stroke, 35)) {
-                painted = true;
-                break;
-              }
-            }
-          }
-
-          // Assert the fresh-capture boundary, not merely the live overlay.
-          assert.deepEqual(storedComment.scrollBasis, [
-            { selector: '#main', scrollLeft: 0, scrollTop: 376 },
-          ]);
-          assert.deepEqual(
-            { x: storedComment.x1, y: storedComment.y1 },
-            { x: 280, y: 196 },
-          );
-          assert.deepEqual(working.state.view.scrolls, [
-            { selector: '#main', scrollLeft: 0, scrollTop: 376 },
-            { selector: '#independent', scrollLeft: 0, scrollTop: 143 },
-          ]);
-          assert.deepEqual(provenance.capture.scrolls, working.state.view.scrolls);
-          assert.equal(painted, true, 'fresh PNG paints the current comment coordinates');
-          assert.equal(
-            near(decodedPixel(decoded, 650 * 2, 60 * 2), [0, 170, 85]),
-            true,
-            'fresh PNG restores and captures the independent port at scrollTop 143',
-          );
-          assert.match(report.toString('utf8'), /Viewed nested scroll containers:/);
-          assert.match(report.toString('utf8'), /"selector": "#independent"[\s\S]*"scrollTop": 143/);
-          assert.match(report.toString('utf8'), /Original annotation geometry: at \(280, 196\)\./);
-          const screenshot = evidence.image('nested-state-sealed.png', await harness.screenshot());
-          evidence.json('nested-state-result.json', {
-            case: context.name,
-            browser: harness.browser.info.Browser,
-            sourceTarget: { type: source.target.type, url: source.target.url },
-            original: {
-              coordinates: { x: storedComment.x1, y: storedComment.y1 },
-              element: storedComment.element,
-              scrollBasis: storedComment.scrollBasis,
-            },
-            current: {
-              coordinates: { x: sealedCurrent.x1, y: sealedCurrent.y1 },
-              viewScrolls: working.state.view.scrolls,
-            },
-            editing: {
-              numericAtMain250: { x: 266, y: 313 },
-              pointerAtMain250: { x: 280, y: 322 },
-              undoAtMain230: { x: 266, y: 333 },
-              redoAtMain230: { x: 280, y: 342 },
-              cancelStartAtMain250: { x: 280, y: 322 },
-              autosavedOriginal: { x: 280, y: 196 },
-              caret: working.state.caret,
-              tool: working.state.tool,
-            },
-            clipping: {
-              hiddenWithoutStale: !offscreen.exists && !offscreen.state.stale,
-              refusal: refused.state.error,
-              returnedId: returned.annotation.id,
-            },
-            restore: {
-              inactive: resumed.view.scrolls,
-              reopened: reopened.view.scrolls,
-            },
-            capture: provenance.capture,
-            image: evidence.image('nested-state-annotated.png', image),
-            imageSha256: sha256(image),
-            reportSha256: sha256(report),
-            pixelOracle: {
-              commentPainted: painted,
-              independentBandCss: { x: 650, y: 60 },
-              independentBandPixel: decodedPixel(decoded, 650 * 2, 60 * 2),
-            },
-            screenshot,
-          });
-        } finally {
-          if (harness) await harness.close();
-        }
-      });
-
-test('T012 nested-scroll refusals: inspector identity and complete port restore fail closed', {
-        timeout: 120_000,
-        concurrency: false,
-      }, async (context) => {
-        if (!t010BrowserReady(context)) return;
-        const profileOwnership = trackT010ReviewProfiles();
-        context.after(() => profileOwnership.finish(
-          'T012 nested refusal regression leaves no exact Review profile created by this test process',
-        ));
-        const evidence = createT010Evidence(context, 't012-nested-refusals');
-        const html = [
-          '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">',
-          '<style>',
-          'html,body{margin:0;width:100%;height:100%;overflow:hidden;font:16px system-ui}',
-          '#main{box-sizing:border-box;position:absolute;left:30px;top:30px;width:480px;height:280px;overflow:auto}',
-          '#main::-webkit-scrollbar{width:16px;height:16px}',
-          '#content{position:relative;width:440px;height:656px}',
-          '#target{position:absolute;left:180px;top:480px;width:220px;height:32px}',
-          '#independent{position:absolute;left:560px;top:30px;width:240px;height:180px;overflow:auto}',
-          '#independent>div{height:500px}',
-          '</style>',
-          '<main id="main"><div id="content"><button id="target">Unchanged target</button></div></main>',
-          '<aside id="independent"><div></div></aside>',
-        ].join('');
-        let harness;
-        try {
-          // Arrange: use the production inspector in the actual opaque source
-          // document. The independent port is intentionally zero yet must still
-          // be present in the ordered view snapshot.
-          harness = await createT010ReviewHarness(context, {
-            number: '759',
-            slug: 'nested-scroll-refusals',
-            html,
-            width: 840,
-            height: 420,
-            profileOwnership,
-          });
-          let source = await attachT010SourceFrame(harness);
-          await source.evaluate(`import('/review/inspector.mjs').then(module => {
-            globalThis.__t012Inspector = module.createInspector(document, window);
-            return true;
-          })`);
-          await source.evaluate(`new Promise(resolve => {
-            document.querySelector('#main').scrollTop = 100;
-            document.querySelector('#independent').scrollTop = 0;
-            requestAnimationFrame(() => requestAnimationFrame(resolve));
-          })`);
-          let fullView = await source.evaluate('globalThis.__t012Inspector.readView()');
-          let retainedView = {
-            viewport: fullView.viewport,
-            signature: fullView.signature,
-            scrolls: fullView.scrolls,
-          };
-          assert.deepEqual(fullView.scrolls, [
-            { selector: '#main', scrollLeft: 0, scrollTop: 100 },
-            { selector: '#independent', scrollLeft: 0, scrollTop: 0 },
-          ]);
-
-          // Client geometry is private current-view evidence. Change only the
-          // live scrollbar width: source bytes, outer bounds, captured computed
-          // styles, target identity, and scroll offsets remain unchanged while
-          // the effective clip narrows. The full signature must notice it.
-          const clipSignatureSnapshot = () => source.evaluate(`(async () => {
-            const view = await globalThis.__t012Inspector.readView();
-            const target = globalThis.__t012Inspector.describeSelector('#target');
-            const port = document.querySelector('#main');
-            const rect = port.getBoundingClientRect();
-            const style = getComputedStyle(port);
-            const styleKeys = [
-              'color','background-color','background-image','font-family','font-size',
-              'font-weight','line-height','letter-spacing','text-align','display',
-              'position','width','height','margin','padding','gap','border',
-              'border-radius','opacity','transform','visibility','overflow',
-              'clip-path','filter','box-shadow'
-            ];
-            return {
-              view,
-              target,
-              port: {
-                rect: {x:rect.x,y:rect.y,width:rect.width,height:rect.height},
-                client: {
-                  left:port.clientLeft,top:port.clientTop,
-                  width:port.clientWidth,height:port.clientHeight
-                },
-                styles: Object.fromEntries(styleKeys.map(key => [
-                  key, style.getPropertyValue(key)
-                ])),
-              },
-            };
-          })()`);
-          const sourceRevision = () => harness.workspace.revision(fs.readFileSync(path.join(
-            harness.workspace.root,
-            ...harness.feature.artifactPath.split('/'),
-          )));
-          const clipBefore = await clipSignatureSnapshot();
-          assert.equal(clipBefore.view.signature, fullView.signature);
-          assert.equal(sourceRevision(), harness.feature.preview.artifact.revision);
-          await source.evaluate(`new Promise((resolve, reject) => {
-            const rule = [...document.styleSheets[0].cssRules].find(entry =>
-              entry.selectorText === '#main::-webkit-scrollbar');
-            if (!rule) {
-              reject(new Error('scrollbar fixture rule missing'));
-              return;
-            }
-            rule.style.width = '32px';
-            requestAnimationFrame(() => requestAnimationFrame(resolve));
-          })`);
-          const clipNarrowed = await clipSignatureSnapshot();
-          assert.equal(sourceRevision(), harness.feature.preview.artifact.revision);
-          assert.deepEqual(clipNarrowed.target.element, clipBefore.target.element);
-          assert.deepEqual(clipNarrowed.target.scrollBasis, clipBefore.target.scrollBasis);
-          assert.equal(clipNarrowed.target.visible, clipBefore.target.visible);
-          assert.deepEqual(clipNarrowed.port.rect, clipBefore.port.rect);
-          assert.deepEqual(clipNarrowed.port.styles, clipBefore.port.styles);
-          assert.equal(
-            clipNarrowed.port.client.width < clipBefore.port.client.width,
-            true,
-            'the real scrollbar consumes more client width without changing the outer box',
-          );
-          assert.deepEqual(
-            {
-              left: clipNarrowed.target.clip.left,
-              top: clipNarrowed.target.clip.top,
-              bottom: clipNarrowed.target.clip.bottom,
-            },
-            {
-              left: clipBefore.target.clip.left,
-              top: clipBefore.target.clip.top,
-              bottom: clipBefore.target.clip.bottom,
-            },
-          );
-          assert.equal(
-            clipNarrowed.target.clip.right < clipBefore.target.clip.right,
-            true,
-            'the effective native client clip narrows on the changed axis',
-          );
-          assert.deepEqual(
-            {
-              viewport: clipNarrowed.view.viewport,
-              scrolls: clipNarrowed.view.scrolls,
-              targets: clipNarrowed.view.targets,
-            },
-            {
-              viewport: clipBefore.view.viewport,
-              scrolls: clipBefore.view.scrolls,
-              targets: clipBefore.view.targets,
-            },
-            'the public current view cannot explain the clip-only signature change',
-          );
-          assert.notEqual(
-            clipNarrowed.view.signature,
-            clipBefore.view.signature,
-            'full current-view identity includes native client clip geometry',
-          );
-          await source.evaluate(`new Promise(resolve => {
-            const rule = [...document.styleSheets[0].cssRules].find(entry =>
-              entry.selectorText === '#main::-webkit-scrollbar');
-            rule.style.width = '16px';
-            requestAnimationFrame(() => requestAnimationFrame(resolve));
-          })`);
-          const clipRestored = await clipSignatureSnapshot();
-          assert.equal(clipRestored.view.signature, clipBefore.view.signature);
-          assert.deepEqual(clipRestored.target, clipBefore.target);
-
-          // Save a real engine view while the same file is narrowed only in the
-          // live CSSOM. The narrowed host clip and wider canonical capture clip
-          // both contain the target and pin, so version 2 accepts their equivalent
-          // clipping effect without equating their renderer-local signatures.
-          await source.evaluate(`new Promise((resolve, reject) => {
-            const rule = [...document.styleSheets[0].cssRules].find(entry =>
-              entry.selectorText === '#main::-webkit-scrollbar');
-            if (!rule) {
-              reject(new Error('scrollbar fixture rule missing'));
-              return;
-            }
-            rule.style.width = '32px';
-            document.querySelector('#main').scrollTop = 376;
-            document.querySelector('#independent').scrollTop = 0;
-            requestAnimationFrame(() => requestAnimationFrame(resolve));
-          })`);
-          await harness.command({ type: 'scroll', x: 0, y: 0 });
-          const narrowedEngine = await until(async () => {
-            const state = await evaluate(harness.page, 'window.__review.getState()');
-            const main = state.view.scrolls.find(({ selector }) => selector === '#main');
-            return !state.busy && main?.scrollTop === 376 ? state : null;
-          }, 'engine adopts the narrowed native client clip');
-          await harness.command({ type: 'element', selector: '#target' });
-          const clipCompatibleId = await harness.command({ type: 'addComment' });
-          await harness.command({
-            type: 'edit',
-            id: clipCompatibleId,
-            changes: { comment: 'Keep this fully contained target and pin.' },
-          });
-          const narrowedSaved = await harness.command({ type: 'save' });
-          const clipCompatibleWorking = fs.readFileSync(path.join(
-            harness.reviewDirectory,
-            'working.json',
-          ));
-          const clipCompatibleProfileReceipt = profileOwnership.receipt();
-          const clipCompatibleSeal = await harness.postJson('/api/needs-you/review/seal', {
-            requestHandle: harness.record.requestHandle,
-            revision: harness.request.revision,
-            submissionId: harness.opened.submissionId,
-            workingRevision: narrowedSaved.workingRevision,
-          });
-          assert.equal(
-            clipCompatibleSeal.response.status,
-            202,
-            JSON.stringify(clipCompatibleSeal.payload),
-          );
-          const clipCompatibleProvenance = JSON.parse(fs.readFileSync(
-            path.join(harness.reviewDirectory, 'provenance.json'),
-            'utf8',
-          ));
-          assert.equal(
-            clipCompatibleProvenance.capture.beforeSignature,
-            clipCompatibleProvenance.capture.afterSignature,
-            'the fresh Chromium rendering remains stable within its renderer',
-          );
-          assert.notEqual(
-            clipCompatibleProvenance.capture.beforeSignature,
-            narrowedEngine.view.signature,
-            'version 2 does not require the canonical and live clip signatures to match',
-          );
-          assert.equal(
-            profileOwnership.createdSince(clipCompatibleProfileReceipt).length,
-            1,
-            'the effect-compatible clip comparison reaches one fresh native capture',
-          );
-          profileOwnership.assertReapedSince(
-            clipCompatibleProfileReceipt,
-            'the effect-compatible clip capture reaps its exact process-created profile',
-          );
-          assert.deepEqual(
-            fs.readdirSync(harness.reviewDirectory).sort(),
-            ['annotated.png', 'provenance.json', 'report.md', 'working.json'],
-            'effect-compatible clip geometry creates complete immutable evidence',
-          );
-          assert.deepEqual(
-            fs.readFileSync(path.join(harness.reviewDirectory, 'working.json')),
-            clipCompatibleWorking,
-            'sealing does not rewrite the saved working bytes',
-          );
-          assert.equal(
-            harness.provider.read().requests.find(
-              ({ requestHandle }) => requestHandle === harness.record.requestHandle,
-            ).phase,
-            'pending',
-          );
-
-          // A sealed submission is immutable. Continue the independent restore
-          // and node-identity refusals in a fresh disposable review rather than
-          // deleting successful evidence or letting the seal mask later checks.
-          await harness.close();
-          harness = null;
-          harness = await createT010ReviewHarness(context, {
-            number: '759',
-            slug: 'nested-scroll-refusals',
-            html,
-            width: 840,
-            height: 420,
-            profileOwnership,
-          });
-          source = await attachT010SourceFrame(harness);
-          await source.evaluate(`import('/review/inspector.mjs').then(module => {
-            globalThis.__t012Inspector = module.createInspector(document, window);
-            return true;
-          })`);
-          await source.evaluate(`new Promise(resolve => {
-            document.querySelector('#main').scrollTop = 100;
-            document.querySelector('#independent').scrollTop = 0;
-            requestAnimationFrame(() => requestAnimationFrame(resolve));
-          })`);
-          fullView = await source.evaluate('globalThis.__t012Inspector.readView()');
-          retainedView = {
-            viewport: fullView.viewport,
-            signature: fullView.signature,
-            scrolls: fullView.scrolls,
-          };
-          assert.deepEqual(fullView.scrolls, [
-            { selector: '#main', scrollLeft: 0, scrollTop: 100 },
-            { selector: '#independent', scrollLeft: 0, scrollTop: 0 },
-          ]);
-          await harness.command({ type: 'scroll', x: 0, y: 0 });
-          const resetState = await evaluate(harness.page, 'window.__review.getState()');
-          assert.equal(resetState.view.signature, fullView.signature);
-          assert.deepEqual(resetState.annotations, []);
-
-          // Act + Assert: missing, extra, duplicate, malformed, and clamped
-          // snapshots are all reachable restore inputs and none is accepted as
-          // equivalent to the complete current DOM-ordered port set.
-          const restoreCases = [
-            {
-              name: 'missing port',
-              view: { ...retainedView, scrolls: retainedView.scrolls.slice(0, 1) },
-              code: 'review_capture_mismatch',
-            },
-            {
-              name: 'extra port',
-              view: {
-                ...retainedView,
-                scrolls: [
-                  ...retainedView.scrolls,
-                  { selector: '#not-a-port', scrollLeft: 0, scrollTop: 0 },
-                ],
-              },
-              code: 'review_capture_mismatch',
-            },
-            {
-              name: 'duplicate port',
-              view: {
-                ...retainedView,
-                scrolls: [retainedView.scrolls[0], retainedView.scrolls[0]],
-              },
-              code: 'review_invalid_input',
-            },
-            {
-              name: 'extra record field',
-              view: {
-                ...retainedView,
-                scrolls: [
-                  { ...retainedView.scrolls[0], extra: true },
-                  retainedView.scrolls[1],
-                ],
-              },
-              code: 'review_invalid_input',
-            },
-            {
-              name: 'nonfinite record',
-              view: {
-                ...retainedView,
-                scrolls: [
-                  { ...retainedView.scrolls[0], scrollTop: null },
-                  retainedView.scrolls[1],
-                ],
-              },
-              code: 'review_invalid_input',
-            },
-            {
-              name: 'browser clamp',
-              view: {
-                ...retainedView,
-                scrolls: [
-                  { ...retainedView.scrolls[0], scrollTop: 999_999 },
-                  retainedView.scrolls[1],
-                ],
-              },
-              code: 'review_capture_mismatch',
-            },
-          ];
-          const refusals = [];
-          for (const fixture of restoreCases) {
-            await assert.rejects(
-              source.evaluate(
-                `globalThis.__t012Inspector.restoreView(${JSON.stringify(fixture.view)})`,
-              ),
-              new RegExp(fixture.code),
-              fixture.name,
-            );
-            refusals.push({ case: fixture.name, code: fixture.code });
-            await source.evaluate(
-              `globalThis.__t012Inspector.restoreView(${JSON.stringify(retainedView)})`,
-            );
-          }
-
-          // The ordinary opaque-frame bridge accepts only its closed query and
-          // notification shapes. Capture the already-established geometry
-          // channel from a real engine query, then prove extra fields do not
-          // generate a reply or a false scroll refresh.
-          await source.evaluate(`(() => {
-            globalThis.__t012BridgeChannel = null;
-            addEventListener('message', event => {
-              if (event.data?.type === 'dude-review-query') {
-                globalThis.__t012BridgeChannel = event.data.channel;
-              }
-            });
-          })()`);
-          await harness.command({ type: 'scroll', x: 0, y: 0 });
-          const bridgeChannel = await until(
-            () => source.evaluate('globalThis.__t012BridgeChannel'),
-            'source observes one real closed bridge query',
-          );
-          const malformedReplyCount = await evaluate(harness.page, `new Promise(resolve => {
-            const replies = [];
-            const listener = event => {
-              if (event.data?.type === 'dude-review-result'
-                && [900001, 900002].includes(event.data.id)) {
-                replies.push(event.data);
-              }
-            };
-            addEventListener('message', listener);
-            document.querySelector('.dude-review-frame iframe').contentWindow.postMessage({
-              type:'dude-review-query',
-              channel:${JSON.stringify(bridgeChannel)},
-              id:900001,
-              op:'view',
-              extra:true,
-            }, '*');
-            document.querySelector('.dude-review-frame iframe').contentWindow.postMessage({
-              type:'dude-review-query',
-              channel:${JSON.stringify(bridgeChannel)},
-              id:900002,
-              op:'scroll',
-              point:{x:10,y:10},
-              delta:{x:-1000001,y:0},
-            }, '*');
-            requestAnimationFrame(() => requestAnimationFrame(() => {
-              removeEventListener('message', listener);
-              resolve(replies.length);
-            }));
-          })`);
-          assert.equal(malformedReplyCount, 0);
-          const changesBeforeMalformedNotify = await evaluate(
-            harness.page,
-            'window.__reviewChanges.length',
-          );
-          await source.evaluate(`parent.postMessage({
-            type:'dude-review-scrolled',
-            channel:${JSON.stringify(bridgeChannel)},
-            extra:true,
-          }, '*')`);
-          await settleBrowserWork(harness.page);
-          assert.equal(
-            await evaluate(harness.page, 'window.__reviewChanges.length'),
-            changesBeforeMalformedNotify,
-            'an extra-field scroll notification is ignored',
-          );
-
-          // One inspector lifetime pins both the node and every ancestor object,
-          // not merely an equivalent selector/text/style/rect description.
-          const initial = await source.evaluate(
-            "globalThis.__t012Inspector.describeSelector('#target')",
-          );
-          await source.evaluate(`(() => {
-            const original = document.querySelector('#target');
-            globalThis.__t012OriginalTarget = original;
-            original.replaceWith(original.cloneNode(true));
-          })()`);
-          await assert.rejects(
-            source.evaluate("globalThis.__t012Inspector.describeSelector('#target')"),
-            /review_anchor_invalid/,
-            'an identical replacement node is not silently retargeted',
-          );
-          await source.evaluate(`(() => {
-            document.querySelector('#target').replaceWith(globalThis.__t012OriginalTarget);
-          })()`);
-          assert.deepEqual(
-            await source.evaluate("globalThis.__t012Inspector.describeSelector('#target')"),
-            initial,
-          );
-          await source.evaluate(`(() => {
-            const target = document.querySelector('#target');
-            const wrapper = document.createElement('div');
-            wrapper.id = 'temporary-wrapper';
-            target.before(wrapper);
-            wrapper.append(target);
-          })()`);
-          await assert.rejects(
-            source.evaluate("globalThis.__t012Inspector.describeSelector('#target')"),
-            /review_anchor_invalid/,
-            'a changed ancestor chain is not an unchanged anchor',
-          );
-          await source.evaluate(`(() => {
-            const wrapper = document.querySelector('#temporary-wrapper');
-            wrapper.replaceWith(wrapper.firstElementChild);
-          })()`);
-
-          // Admit the same target through the real engine, persist it, then
-          // replace it with an identical clone. The stale refusal retains the
-          // original working bytes and cannot seal or consume the request.
-          await source.evaluate(`new Promise(resolve => {
-            document.querySelector('#main').scrollTop = 376;
-            document.querySelector('#independent').scrollTop = 71;
-            requestAnimationFrame(() => requestAnimationFrame(resolve));
-          })`);
-          await until(async () => {
-            const state = await evaluate(harness.page, 'window.__review.getState()');
-            const scrolls = Object.fromEntries(state.view.scrolls.map(entry => [entry.selector, entry]));
-            return !state.busy
-              && scrolls['#main']?.scrollTop === 376
-              && scrolls['#independent']?.scrollTop === 71;
-          }, 'engine adopts the refusal fixture ports');
-          await harness.command({ type: 'element', selector: '#target' });
-          const annotationId = await harness.command({ type: 'addComment' });
-          await harness.command({
-            type: 'edit',
-            id: annotationId,
-            changes: { comment: 'Do not retarget this retained comment.' },
-          });
-          await harness.command({ type: 'save' });
-          const workingPath = path.join(harness.reviewDirectory, 'working.json');
-          const workingBeforeReplacement = fs.readFileSync(workingPath);
-          await source.evaluate(`(() => {
-            const target = document.querySelector('#target');
-            target.replaceWith(target.cloneNode(true));
-            window.dispatchEvent(new Event('scroll'));
-          })()`);
-          const stale = await until(async () => {
-            const state = await evaluate(harness.page, 'window.__review.getState()');
-            return state.stale && state.error?.code === 'review_anchor_invalid' ? state : null;
-          }, 'identical replacement node invalidates the admitted engine anchor');
-          await assert.rejects(
-            harness.command({ type: 'seal' }, 45_000),
-            /source, theme, or viewport changed/i,
-          );
-          assert.equal(stale.annotations.some(({ id }) => id === annotationId), true);
-          assert.equal(stale.editable, false);
-          assert.deepEqual(fs.readFileSync(workingPath), workingBeforeReplacement);
-          assert.deepEqual(fs.readdirSync(harness.reviewDirectory), ['working.json']);
-          assert.equal(
-            harness.provider.read().requests.find(
-              ({ requestHandle }) => requestHandle === harness.record.requestHandle,
-            ).phase,
-            'pending',
-          );
-          evidence.json('nested-refusals-result.json', {
-            case: context.name,
-            browser: harness.browser.info.Browser,
-            initialPorts: retainedView.scrolls,
-            clientClipSignature: {
-              sourceRevision: sourceRevision(),
-              before: {
-                signature: clipBefore.view.signature,
-                clip: clipBefore.target.clip,
-                port: clipBefore.port,
-              },
-              narrowed: {
-                signature: clipNarrowed.view.signature,
-                clip: clipNarrowed.target.clip,
-                port: clipNarrowed.port,
-              },
-              restored: {
-                signature: clipRestored.view.signature,
-                clip: clipRestored.target.clip,
-              },
-              effectCompatibleCapture: {
-                retainedSignature: narrowedEngine.view.signature,
-                captureBeforeSignature: clipCompatibleProvenance.capture.beforeSignature,
-                captureAfterSignature: clipCompatibleProvenance.capture.afterSignature,
-                sourceRevision: sourceRevision(),
-                status: clipCompatibleSeal.response.status,
-                workingSha256: sha256(clipCompatibleWorking),
-                files: ['annotated.png', 'provenance.json', 'report.md', 'working.json'],
-                waiter: 'pending',
-              },
-            },
-            refusals,
-            identity: {
-              identicalReplacement: 'review_anchor_invalid',
-              ancestorChain: 'review_anchor_invalid',
-              engineReplacement: stale.error,
-              annotationRetained: stale.annotations.some(({ id }) => id === annotationId),
-              workingSha256: sha256(workingBeforeReplacement),
-            },
-          });
-        } finally {
-          if (harness) await harness.close();
-        }
-      });
-
-test('T012 legacy compatibility: root-only work seals unchanged and nested unknown basis stays retained', {
-        timeout: 180_000,
-        concurrency: false,
-      }, async (context) => {
-        if (!t010BrowserReady(context)) return;
-        const profileOwnership = trackT010ReviewProfiles();
-        context.after(() => profileOwnership.finish(
-          'T012 legacy regression leaves no exact Review profile created by this test process',
-        ));
-        const evidence = createT010Evidence(context, 't012-legacy-compatibility');
-        let rootHarness;
-        let nestedHarness;
-        try {
-          // Arrange a current root-only annotation, then remove only the two
-          // optional T012 fields to reproduce a valid pre-scroll working file.
-          rootHarness = await createT010ReviewHarness(context, {
-            number: '760',
-            slug: 'legacy-root-only',
-            html: [
-              '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">',
-              '<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;font:16px system-ui}',
-              '#target{position:absolute;left:80px;top:90px;width:220px;height:40px}</style>',
-              '<button id="target">Legacy root target</button>',
-            ].join(''),
-            width: 480,
-            height: 360,
-            profileOwnership,
-          });
-          await rootHarness.command({ type: 'element', selector: '#target' });
-          const rootId = await rootHarness.command({ type: 'addComment' });
-          await rootHarness.command({
-            type: 'edit',
-            id: rootId,
-            changes: { comment: 'Legacy root-only comment remains sendable.' },
-          });
-          const currentRootSave = await rootHarness.command({ type: 'save' });
-          const legacyRoot = structuredClone(rootHarness.readWorking().state);
-          assert.deepEqual(legacyRoot.view.scrolls, []);
-          assert.deepEqual(legacyRoot.annotations[0].scrollBasis, []);
-          delete legacyRoot.view.scrolls;
-          delete legacyRoot.annotations[0].scrollBasis;
-          await evaluate(rootHarness.page, 'window.__review.dispose()');
-          const savedLegacyRoot = await rootHarness.postJson('/api/needs-you/review/save', {
-            requestHandle: rootHarness.record.requestHandle,
-            revision: rootHarness.request.revision,
-            submissionId: rootHarness.opened.submissionId,
-            workingRevision: currentRootSave.workingRevision,
-            working: legacyRoot,
-          });
-          assert.equal(savedLegacyRoot.response.status, 202);
-          const persistedLegacyRoot = rootHarness.readWorking();
-          assert.deepEqual(persistedLegacyRoot.state, legacyRoot);
-          assert.equal(Object.hasOwn(persistedLegacyRoot.state.view, 'scrolls'), false);
-          assert.equal(Object.hasOwn(persistedLegacyRoot.state.annotations[0], 'scrollBasis'), false);
-
-          // Act: reopen and seal through the real engine/capture pipeline.
-          const rootReopen = await rootHarness.postJson('/api/needs-you/review/open', {
-            requestHandle: rootHarness.record.requestHandle,
-            revision: rootHarness.request.revision,
-            submissionId: rootHarness.opened.submissionId,
-          });
-          assert.equal(rootReopen.response.status, 202);
-          assert.deepEqual(rootReopen.payload.working, legacyRoot);
-          const reopenedRoot = await rootHarness.mount(rootReopen.payload);
-          assert.equal(reopenedRoot.ready, true);
-          assert.equal(Object.hasOwn(reopenedRoot.view, 'scrolls'), false);
-          assert.equal(Object.hasOwn(reopenedRoot.annotations[0], 'scrollBasis'), false);
-          const rootSeal = await rootHarness.command({ type: 'seal' }, 45_000);
-          assert.equal(rootSeal.status, 'sealed');
-          const rootWorking = rootHarness.readWorking();
-          const rootProvenance = JSON.parse(fs.readFileSync(
-            path.join(rootHarness.reviewDirectory, 'provenance.json'),
-            'utf8',
-          ));
-          const rootReport = fs.readFileSync(path.join(rootHarness.reviewDirectory, 'report.md'));
-          const rootImage = fs.readFileSync(path.join(rootHarness.reviewDirectory, 'annotated.png'));
-          const rootHistory = rootHarness.adapter.readHistory({
-            scope: rootHarness.feature.scope,
-            submissionId: rootHarness.opened.submissionId,
-            signal: new AbortController().signal,
-          });
-
-          // Assert the old shape remains absent at every persisted/read boundary.
-          assert.equal(Object.hasOwn(rootWorking.state.view, 'scrolls'), false);
-          assert.equal(Object.hasOwn(rootWorking.state.annotations[0], 'scrollBasis'), false);
-          assert.equal(Object.hasOwn(rootProvenance.capture, 'scrolls'), false);
-          assert.equal(Object.hasOwn(rootHistory.provenance.capture, 'scrolls'), false);
-          assert.equal(rootProvenance.version, 2);
-          assert.equal(rootHistory.status, 'historical');
-          assert.equal(rootHistory.editable, false);
-          const rootReportText = rootReport.toString('utf8');
-          assert.match(rootReportText, /Original annotation geometry: at \(96, 106\)\./);
-          assert.doesNotMatch(
-            rootReportText,
-            /Viewed nested scroll containers|Ancestor scroll basis/,
-          );
-          assert.deepEqual(fs.readdirSync(rootHarness.reviewDirectory).sort(), [
-            'annotated.png',
-            'provenance.json',
-            'report.md',
-            'working.json',
-          ]);
-          const rootResult = {
-            workingSha256: sha256(fs.readFileSync(path.join(rootHarness.reviewDirectory, 'working.json'))),
-            reportSha256: sha256(rootReport),
-            image: evidence.image('legacy-root-annotated.png', rootImage),
-            noMaterializedDefaults: !Object.hasOwn(rootWorking.state.view, 'scrolls')
-              && !Object.hasOwn(rootWorking.state.annotations[0], 'scrollBasis')
-              && !Object.hasOwn(rootProvenance.capture, 'scrolls'),
-            historicalWithoutLiveAuthority: rootHistory.status === 'historical'
-              && rootHistory.editable === false,
-          };
-          await rootHarness.close();
-          rootHarness = null;
-
-          // A legacy element inside a real nested port has no provable creation
-          // basis. It remains byte-retained but unavailable; reopening must not
-          // infer [], retarget the node, autosave a migration, or launch capture.
-          nestedHarness = await createT010ReviewHarness(context, {
-            number: '761',
-            slug: 'legacy-nested-unknown',
-            html: [
-              '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">',
-              '<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;font:16px system-ui}',
-              '#main{position:absolute;left:30px;top:30px;width:360px;height:200px;overflow:auto}',
-              '#content{position:relative;height:500px}',
-              '#target{position:absolute;left:50px;top:80px;width:220px;height:40px}</style>',
-              '<main id="main"><div id="content"><button id="target">Legacy nested target</button></div></main>',
-            ].join(''),
-            width: 480,
-            height: 360,
-            profileOwnership,
-          });
-          await nestedHarness.command({ type: 'element', selector: '#target' });
-          const nestedId = await nestedHarness.command({ type: 'addComment' });
-          await nestedHarness.command({
-            type: 'edit',
-            id: nestedId,
-            changes: { comment: 'Retain this unknown legacy nested anchor.' },
-          });
-          const currentNestedSave = await nestedHarness.command({ type: 'save' });
-          const legacyNested = structuredClone(nestedHarness.readWorking().state);
-          assert.deepEqual(legacyNested.view.scrolls, [
-            { selector: '#main', scrollLeft: 0, scrollTop: 0 },
-          ]);
-          assert.deepEqual(legacyNested.annotations[0].scrollBasis, [
-            { selector: '#main', scrollLeft: 0, scrollTop: 0 },
-          ]);
-          delete legacyNested.view.scrolls;
-          delete legacyNested.annotations[0].scrollBasis;
-          await evaluate(nestedHarness.page, 'window.__review.dispose()');
-          const savedLegacyNested = await nestedHarness.postJson('/api/needs-you/review/save', {
-            requestHandle: nestedHarness.record.requestHandle,
-            revision: nestedHarness.request.revision,
-            submissionId: nestedHarness.opened.submissionId,
-            workingRevision: currentNestedSave.workingRevision,
-            working: legacyNested,
-          });
-          assert.equal(savedLegacyNested.response.status, 202);
-          const legacyNestedBytes = fs.readFileSync(
-            path.join(nestedHarness.reviewDirectory, 'working.json'),
-          );
-          const savesBeforeReopen = nestedHarness.network.filter(({ request }) => (
-            new URL(request.url).pathname === '/api/needs-you/review/save'
-          )).length;
-          const nestedReopen = await nestedHarness.postJson('/api/needs-you/review/open', {
-            requestHandle: nestedHarness.record.requestHandle,
-            revision: nestedHarness.request.revision,
-            submissionId: nestedHarness.opened.submissionId,
-          });
-          assert.equal(nestedReopen.response.status, 202);
-          assert.deepEqual(nestedReopen.payload.working, legacyNested);
-          await nestedHarness.mount(nestedReopen.payload, 'light', false);
-          const unavailable = await until(async () => {
-            const state = await evaluate(nestedHarness.page, 'window.__review.getState()');
-            return state.stale && state.error?.code === 'review_anchor_invalid' ? state : null;
-          }, 'legacy nested anchor remains unavailable without an inferred basis', 15_000);
-          await assert.rejects(
-            nestedHarness.command({ type: 'seal' }, 45_000),
-            /source, theme, or viewport changed/i,
-          );
-          const savesAfterRefusal = nestedHarness.network.filter(({ request }) => (
-            new URL(request.url).pathname === '/api/needs-you/review/save'
-          )).length;
-          assert.equal(unavailable.ready, false);
-          assert.equal(unavailable.editable, false);
-          assert.equal(unavailable.annotations[0].id, nestedId);
-          assert.equal(Object.hasOwn(unavailable.view, 'scrolls'), false);
-          assert.equal(Object.hasOwn(unavailable.annotations[0], 'scrollBasis'), false);
-          assert.equal(savesAfterRefusal, savesBeforeReopen);
-          assert.deepEqual(
-            fs.readFileSync(path.join(nestedHarness.reviewDirectory, 'working.json')),
-            legacyNestedBytes,
-          );
-          assert.deepEqual(fs.readdirSync(nestedHarness.reviewDirectory), ['working.json']);
-          assert.equal(
-            nestedHarness.provider.read().requests.find(
-              ({ requestHandle }) => requestHandle === nestedHarness.record.requestHandle,
-            ).phase,
-            'pending',
-          );
-          evidence.json('legacy-compatibility-result.json', {
-            case: context.name,
-            browser: nestedHarness.browser.info.Browser,
-            rootOnly: rootResult,
-            nestedUnknown: {
-              refusal: unavailable.error,
-              retainedAnnotationId: unavailable.annotations[0].id,
-              workingSha256: sha256(legacyNestedBytes),
-              noMaterializedDefaults: !Object.hasOwn(unavailable.view, 'scrolls')
-                && !Object.hasOwn(unavailable.annotations[0], 'scrollBasis'),
-              saveRequestsAfterReopen: savesAfterRefusal - savesBeforeReopen,
-              requestPhase: 'pending',
-            },
-          });
-        } finally {
-          if (rootHarness) await rootHarness.close();
-          if (nestedHarness) await nestedHarness.close();
         }
       });
 
@@ -9622,11 +6033,6 @@ test('T010 review regression: live inline SVG paint drift cannot seal fresh sour
           '    const before = node.getBoundingClientRect();',
           "    if (event.data.transform) node.setAttribute('transform', event.data.transform);",
           "    else node.removeAttribute('transform');",
-          '    afterPaint({',
-          "      type:'t010-svg-transform-applied', transform:node.getAttribute('transform'),",
-          '      before:{x:before.x,y:before.y,width:before.width,height:before.height},',
-          '      after:null,',
-          '    });',
           '    requestAnimationFrame(() => requestAnimationFrame(() => {',
           '      const after = node.getBoundingClientRect();',
           "      parent.postMessage({type:'t010-svg-transform-settled', transform:node.getAttribute('transform'),",
@@ -9635,398 +6041,66 @@ test('T010 review regression: live inline SVG paint drift cannot seal fresh sour
           '    }));',
           '    return;',
           '  }',
-          "  if (event.data?.type === 't010-set-svg-unsupported') {",
-          "    document.querySelector('#unsupported-defs')?.remove();",
-          "    document.querySelector('#unsupported-use')?.remove();",
-          "    document.querySelector('#paint-static').setAttribute('fill', '#d13438');",
-          "    const svg = document.querySelector('svg');",
-          "    if (event.data.mode === 'gradient') {",
-          "      const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');",
-          "      defs.id = 'unsupported-defs';",
-          "      defs.innerHTML = '<linearGradient id=\"unsupported-gradient\"><stop offset=\"0\" stop-color=\"#fff\"/><stop offset=\"1\" stop-color=\"#000\"/></linearGradient>';",
-          '      svg.prepend(defs);',
-          "      document.querySelector('#paint-static').setAttribute('fill', 'url(#unsupported-gradient)');",
-          "    } else if (event.data.mode === 'use') {",
-          "      const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');",
-          "      use.id = 'unsupported-use';",
-          "      use.setAttribute('href', '#paint-static');",
-          "      use.setAttribute('transform', 'translate(0 120)');",
-          '      svg.append(use);',
-          '    }',
-          "    afterPaint({type:'t010-svg-unsupported-applied', mode:event.data.mode});",
-          '  }',
           '});',
           '</script>',
           '',
         ].join('\n');
 
-        // Arrange + Act + Assert: unchanged paint remains a supported inline SVG
-        // source and seals through the ordinary engine/HTTP/capture path.
         const { decodePng } = await import('../../src/extensions/dude/lib/review/png.mjs');
-        let profileProof;
-        let positiveControl;
-        const positive = await createT010ReviewHarness(context, {
-          number: '711',
-          slug: 'svg-paint-positive',
-          html: paintHtml,
-          profileOwnership,
+        proveT010ProfileOwnership(profileOwnership);
+        const receipt = profileOwnership.receipt();
+        const harness = await createT010ReviewHarness(context, {
+          number: '711', slug: 'svg-paint', html: paintHtml, play: true, profileOwnership,
         });
+        const { page } = harness, state = () => evaluate(page, 'window.__review.getState()');
+        const inMock = async (message, answer) => {
+          await evaluate(page, `(() => {
+            window.__t010FixtureMessages = [];
+            [...document.querySelectorAll('.dude-review-frame iframe')].at(-1).contentWindow.postMessage(${JSON.stringify(message)}, '*');
+          })()`);
+          await until(() => evaluate(page, `window.__t010FixtureMessages.some(({ type }) => type === ${JSON.stringify(answer)})`), answer);
+        };
+        const paint = (fill, stroke) => inMock({ type: 't010-set-svg-paint', fill, stroke }, 't010-svg-paint-applied');
+        const colorAt = async (x, y, image) => pixelColor(decodedPixel(decodePng(image ?? await harness.screenshot()), x, y));
+        const near = (actual, expected, name) => assert.ok(contrast(actual, expected) < 1.05, `${name}: got ${actual}`);
+        const RED = 'rgb(209, 52, 56)', GREEN = 'rgb(16, 124, 16)', BLUE = 'rgb(15, 108, 189)';
         try {
-          profileProof = proveT010ProfileOwnership(profileOwnership);
-          const before = await evaluate(positive.page, 'window.__review.getState().view.signature');
-          await evaluate(positive.page, `document.querySelector('.dude-review-frame iframe').contentWindow.postMessage({
-            type: 't010-set-svg-paint', fill: '#d13438', stroke: '#0f6cbd'
-          }, '*')`);
-          await until(
-            () => evaluate(positive.page, `window.__t010FixtureMessages.some(message =>
-              message.type === 't010-svg-paint-applied'
-              && message.fill === '#d13438'
-              && message.stroke === '#0f6cbd')`),
-            'same SVG paint control',
-          );
-          await positive.command({ type: 'scroll', x: 0, y: 0 });
-          const after = await evaluate(positive.page, 'window.__review.getState().view.signature');
-          assert.equal(after, before, 'writing the same fill and stroke keeps the inspected view equivalent');
+          // A drawing that a script moved is another screen, so Pause refuses it.
+          await inMock({ type: 't010-set-svg-transform', transform: 'matrix(1 0 0 1 60 0)' }, 't010-svg-transform-settled');
+          assert.equal((await reviewCommandOutcome(harness, { type: 'pause' })).code, 'review_capture_mismatch');
+          assert.deepEqual([(await state()).mode, (await state()).snapshots.length], ['play', 0]);
+          await inMock({ type: 't010-set-svg-transform', transform: null }, 't010-svg-transform-settled');
 
-          const staticImage = await positive.screenshot();
-          const staticDecoded = decodePng(staticImage);
-          const pathCurrentColor = decodedPixel(staticDecoded, 70, 250);
-          const circleCurrentColor = decodedPixel(staticDecoded, 320, 250);
-          assert.ok(
-            contrast(pixelColor(pathCurrentColor), 'rgb(15, 108, 189)') < 1.05,
-            `static path resolves currentColor, got ${JSON.stringify(pathCurrentColor)}`,
-          );
-          assert.ok(
-            contrast(pixelColor(circleCurrentColor), 'rgb(15, 108, 189)') < 1.05,
-            `static circle resolves currentColor, got ${JSON.stringify(circleCurrentColor)}`,
-          );
-          const staticImageEvidence = evidence.image('static-inline-svg-current-color.png', staticImage);
+          // Its colors alone do not count as another screen. Pause shows at once what it locks.
+          await paint('#107c10', '#ca5010');
+          near(await colorAt(90, 85), GREEN, 'the played drawing');
+          assert.ok((await harness.command({ type: 'pause' })).created);
+          near(await colorAt(90, 85), RED, 'the locked drawing is the source, which is what Send captures');
+          near(await colorAt(70, 250), BLUE, 'currentColor resolves in a path');
 
-          const unsupportedModes = [];
-          for (const mode of ['gradient', 'use']) {
-            await evaluate(positive.page, `(() => {
-              window.__t010FixtureMessages = [];
-              document.querySelector('.dude-review-frame iframe').contentWindow.postMessage({
-                type: 't010-set-svg-unsupported', mode: ${JSON.stringify(mode)}
-              }, '*');
-            })()`);
-            await until(
-              () => evaluate(positive.page, `window.__t010FixtureMessages.some(message =>
-                message.type === 't010-svg-unsupported-applied'
-                && message.mode === ${JSON.stringify(mode)})`),
-              `unsupported inline SVG ${mode} applied`,
-            );
-            await assert.rejects(
-              positive.command({ type: 'scroll', x: 0, y: 0 }),
-              /fresh capture cannot verify/i,
-              `${mode} reference mode is explicitly unsupported`,
-            );
-            assert.equal(
-              await evaluate(positive.page, 'window.__review.getState().error.code'),
-              'review_transient_unsupported',
-              `${mode} reference mode reports the typed refusal`,
-            );
-            unsupportedModes.push({ mode, error: 'review_transient_unsupported' });
-            await evaluate(positive.page, `(() => {
-              window.__t010FixtureMessages = [];
-              document.querySelector('.dude-review-frame iframe').contentWindow.postMessage({
-                type: 't010-set-svg-unsupported', mode: 'none'
-              }, '*');
-            })()`);
-            await until(
-              () => evaluate(positive.page, `window.__t010FixtureMessages.some(message =>
-                message.type === 't010-svg-unsupported-applied'
-                && message.mode === 'none')`),
-              `unsupported inline SVG ${mode} removed`,
-            );
-            await positive.command({ type: 'scroll', x: 0, y: 0 });
-          }
+          // The same change during Pause makes the marks misleading. They are hidden, and nothing is sent.
+          await harness.command({ type: 'tool', tool: 'box' });
+          const id = await harness.command({ type: 'addAtCenter' });
+          await paint('#107c10', '#ca5010');
+          const drifted = await until(async () => { const now = await state(); return now.drifted ? now : null; }, 'the drift to be noticed');
+          assert.deepEqual([drifted.hiddenIds, drifted.stale, drifted.error.code], [[id], false, 'review_capture_mismatch']);
+          assert.equal(await evaluate(page, "document.querySelector('.dude-review-overlay').children.length"), 0);
+          assert.equal((await reviewCommandOutcome(harness, { type: 'addAtCenter' })).ok, false);
+          assert.equal((await reviewCommandOutcome(harness, { type: 'seal' })).code, 'review_capture_mismatch');
+          assert.deepEqual(fs.readdirSync(harness.reviewDirectory), ['working.json']);
 
-          await positive.command({ type: 'element', selector: '#paint-static' });
-          const annotationId = await positive.command({ type: 'addComment' });
-          await positive.command({
-            type: 'edit',
-            id: annotationId,
-            changes: { comment: 'Keep the unchanged static SVG shapes.' },
-          });
-          const positiveSaved = await positive.command({ type: 'save' });
-          assert.equal(positiveSaved.status, 'saved');
-          const positiveWorking = positive.readWorking().state;
-          const positiveAnchor = positiveWorking.annotations.find(({ id }) => id === annotationId).element;
-          assert.deepEqual(
-            Object.keys(positiveWorking.view).sort(),
-            ['scrolls', 'signature', 'viewport'],
-            'private SVG evidence adds no fields beyond the bounded Review view',
-          );
-          assert.deepEqual(positiveWorking.view.scrolls, [], 'the SVG control has no nested scroll containers');
-          assert.ok(
-            Object.keys(positiveAnchor.styles).length <= 32,
-            'SVG target remains inside the existing computed-style cap',
-          );
-          const sealed = await positive.command({ type: 'seal' }, 45_000);
-          assert.equal(
-            sealed.status,
-            'sealed',
-            'static rect/path/circle/currentColor SVG remains reviewable after explicit unsupported-mode refusals',
-          );
-          positiveControl = {
-            signatures: { before, after, unchanged: before === after },
-            currentColorPixels: { path: pathCurrentColor, circle: circleCurrentColor },
-            unsupportedModes,
-            persistedViewKeys: Object.keys(positiveWorking.view).sort(),
-            persistedStyleCount: Object.keys(positiveAnchor.styles).length,
-            sealStatus: sealed.status,
-            image: staticImageEvidence,
-          };
+          // Shown again, it is the locked screen, and its image has the same pixels.
+          await harness.command({ type: 'snapshot', id: drifted.activeId });
+          assert.deepEqual((await state()).hiddenIds, []);
+          near(await colorAt(90, 85), RED, 'the drawing shown again');
+
+          assert.equal((await harness.command({ type: 'seal' }, 45_000)).status, 'sealed');
+          const image = fs.readFileSync(path.join(harness.reviewDirectory, 'snapshot-01.png'));
+          near(await colorAt(90, 85, image), RED, 'the sealed drawing');
+          evidence.image('sealed-inline-svg.png', image);
+          assert.equal(profileOwnership.createdSince(receipt).length, 2, 'the browser check at opening and the one capture');
         } finally {
-          await positive.close();
-        }
-
-        // Arrange: a second owned review starts from the same canonical
-        // red/blue source. Its live frame then changes painting without
-        // changing the mirrored path's portable rectangle.
-        const changed = await createT010ReviewHarness(context, {
-          number: '712',
-          slug: 'svg-paint-drift',
-          html: paintHtml,
-          profileOwnership,
-        });
-        try {
-          const originalSignature = await evaluate(changed.page, 'window.__review.getState().view.signature');
-          await evaluate(changed.page, `document.querySelector('.dude-review-frame iframe').contentWindow.postMessage({
-            type: 't010-set-svg-transform', transform: 'matrix(-1 0 0 1 220 0)'
-          }, '*')`);
-          const geometryMutation = await until(
-            () => evaluate(changed.page, `window.__t010FixtureMessages.find(message =>
-              message.type === 't010-svg-transform-settled'
-              && message.transform === 'matrix(-1 0 0 1 220 0)')`),
-            'same-bounds SVG transform applied in the live review frame',
-          );
-          await evaluate(changed.page, `document.querySelector('.dude-review-frame iframe').contentWindow.postMessage({
-            type: 't010-set-svg-paint', fill: '#107c10', stroke: '#ca5010'
-          }, '*')`);
-          await until(
-            () => evaluate(changed.page, `window.__t010FixtureMessages.some(message =>
-              message.type === 't010-svg-paint-applied'
-              && message.fill === '#107c10'
-              && message.stroke === '#ca5010')`),
-            'changed SVG paint applied in the live review frame',
-          );
-          await changed.command({ type: 'scroll', x: 0, y: 0 });
-          const refreshed = await evaluate(changed.page, 'window.__review.getState()');
-          const liveImage = await changed.screenshot();
-          const liveDecoded = decodePng(liveImage);
-          const liveFill = decodedPixel(liveDecoded, 90, 85);
-          const liveStroke = decodedPixel(liveDecoded, 40, 85);
-          assert.deepEqual(
-            geometryMutation.after,
-            geometryMutation.before,
-            'the mirrored path retains the same live bounding box',
-          );
-          assert.notEqual(
-            refreshed.view.signature,
-            originalSignature,
-            'same-bounds SVG painting changes the host renderer-local signature',
-          );
-
-          // Act: add two free drawings over the changed SVG regions and seal.
-          // Version 2 deliberately has no semantic target for either drawing.
-          await changed.command({ type: 'tool', tool: 'box' });
-          const geometryId = await changed.command({ type: 'addAtCenter' });
-          await changed.command({
-            type: 'edit',
-            id: geometryId,
-            changes: { x1: 50, y1: 215, x2: 170, y2: 295 },
-          });
-          const paintId = await changed.command({ type: 'addAtCenter' });
-          await changed.command({
-            type: 'edit',
-            id: paintId,
-            changes: { x1: 55, y1: 55, x2: 205, y2: 125 },
-          });
-          const saved = await changed.command({ type: 'save' });
-          const working = changed.readWorking();
-          const workingBeforeSeal = fs.readFileSync(path.join(changed.reviewDirectory, 'working.json'));
-          assert.deepEqual(
-            working.state.annotations.map(({ id, element }) => ({ id, element })),
-            [
-              { id: geometryId, element: null },
-              { id: paintId, element: null },
-            ],
-            'free drawings carry no manufactured anchor identity',
-          );
-          const seal = await changed.postJson('/api/needs-you/review/seal', {
-            requestHandle: changed.record.requestHandle,
-            revision: changed.request.revision,
-            submissionId: changed.opened.submissionId,
-            workingRevision: saved.workingRevision,
-            revisionText: 'Review these unanchored marks against the fresh canonical source.',
-          });
-          assert.equal(
-            seal.response.status,
-            202,
-            `unanchored paint-only drift follows the version-2 viewport contract: ${JSON.stringify(seal.payload)}`,
-          );
-
-          const image = fs.readFileSync(path.join(changed.reviewDirectory, 'annotated.png'));
-          const decoded = decodePng(image);
-          const freshFill = decodedPixel(decoded, 90, 85);
-          const freshStroke = decodedPixel(decoded, 40, 85);
-          const provenance = JSON.parse(fs.readFileSync(
-            path.join(changed.reviewDirectory, 'provenance.json'),
-            'utf8',
-          ));
-          const report = fs.readFileSync(path.join(changed.reviewDirectory, 'report.md'), 'utf8');
-          const liveImageEvidence = evidence.image('live-changed-svg-paint.png', liveImage);
-          const sealedImageEvidence = evidence.image('sealed-fresh-source-contract.png', image);
-          const files = fs.readdirSync(changed.reviewDirectory).sort();
-          const waiter = changed.provider.read().requests.find(
-            ({ requestHandle }) => requestHandle === changed.record.requestHandle,
-          );
-          const unanchoredDisclosure = 'Unanchored drawing: only viewport/revision binding and containment are verified; no semantic target is verified.';
-
-          // Assert: the host and fresh source demonstrably paint differently,
-          // while each renderer is locally stable and the report states the
-          // intentionally narrower evidence for both unanchored drawings.
-          assert.ok(
-            contrast(pixelColor(liveFill), 'rgb(16, 124, 16)') < 1.05,
-            `live fill must be green, got ${JSON.stringify(liveFill)}`,
-          );
-          assert.ok(
-            contrast(pixelColor(liveStroke), 'rgb(202, 80, 16)') < 1.05,
-            `live stroke must be orange, got ${JSON.stringify(liveStroke)}`,
-          );
-          assert.ok(
-            contrast(pixelColor(freshFill), 'rgb(209, 52, 56)') < 1.05,
-            `fresh source fill must remain canonical red, got ${JSON.stringify(freshFill)}`,
-          );
-          assert.ok(
-            contrast(pixelColor(freshStroke), 'rgb(15, 108, 189)') < 1.05,
-            `fresh source stroke must remain canonical blue, got ${JSON.stringify(freshStroke)}`,
-          );
-          assert.equal(provenance.version, 2);
-          assert.equal(provenance.capture.beforeSignature, provenance.capture.afterSignature);
-          assert.notEqual(provenance.capture.beforeSignature, refreshed.view.signature);
-          assert.deepEqual(provenance.capture.selectors, []);
-          assert.equal(report.split(unanchoredDisclosure).length - 1, 2);
-          assert.doesNotMatch(report, /Portable target revision:|Host-review target/);
-          assert.deepEqual(files, ['annotated.png', 'provenance.json', 'report.md', 'working.json']);
-          assert.deepEqual(
-            fs.readFileSync(path.join(changed.reviewDirectory, 'working.json')),
-            workingBeforeSeal,
-          );
-          assert.equal(waiter?.phase, 'pending');
-          evidence.json('svg-paint-result.json', {
-            case: context.name,
-            browser: changed.browser.info.Browser,
-            signatures: {
-              original: originalSignature,
-              refreshed: refreshed.view.signature,
-              changed: originalSignature !== refreshed.view.signature,
-              captureBefore: provenance.capture.beforeSignature,
-              captureAfter: provenance.capture.afterSignature,
-            },
-            sameBoundsMutation: geometryMutation,
-            positiveControl,
-            profileOwnership: {
-              ...profileProof,
-              exactProcessCreatedReceipts: profileOwnership.createdSince(0).length,
-              survivingAtResult: profileOwnership.survivorsSince(0).length,
-            },
-            live: {
-              fill: liveFill,
-              stroke: liveStroke,
-              expectedFill: '#107c10',
-              expectedStroke: '#ca5010',
-              image: liveImageEvidence,
-            },
-            freshCapture: {
-              fill: freshFill,
-              stroke: freshStroke,
-              canonicalFill: '#d13438',
-              canonicalStroke: '#0f6cbd',
-              image: sealedImageEvidence,
-            },
-            semanticTargets: provenance.capture.selectors,
-            unanchoredDisclosureCount: report.split(unanchoredDisclosure).length - 1,
-            seal: { status: seal.response.status, payload: seal.payload },
-            files,
-            waiterPhase: waiter?.phase ?? null,
-          });
-        } finally {
-          await changed.close();
-        }
-
-        // Arrange: a third owned review records an anchored target only after
-        // a live transform changes that target's portable rectangle.
-        const anchored = await createT010ReviewHarness(context, {
-          number: '713',
-          slug: 'svg-anchored-geometry-drift',
-          html: paintHtml,
-          profileOwnership,
-        });
-        try {
-          const originalSignature = await evaluate(anchored.page, 'window.__review.getState().view.signature');
-          await evaluate(anchored.page, `document.querySelector('.dude-review-frame iframe').contentWindow.postMessage({
-            type: 't010-set-svg-transform', transform: 'matrix(1 0 0 1 60 0)'
-          }, '*')`);
-          const rectMutation = await until(
-            () => evaluate(anchored.page, `window.__t010FixtureMessages.find(message =>
-              message.type === 't010-svg-transform-settled'
-              && message.transform === 'matrix(1 0 0 1 60 0)')`),
-            'rect-changing SVG transform applied in the live review frame',
-          );
-          await anchored.command({ type: 'scroll', x: 0, y: 0 });
-          const changedState = await evaluate(anchored.page, 'window.__review.getState()');
-          assert.notDeepEqual(
-            rectMutation.after,
-            rectMutation.before,
-            'the anchored counterexample changes a portable target rectangle',
-          );
-          assert.notEqual(changedState.view.signature, originalSignature);
-          await anchored.command({ type: 'element', selector: '#geometry-change' });
-          const annotationId = await anchored.command({ type: 'addComment' });
-          await anchored.command({
-            type: 'edit',
-            id: annotationId,
-            changes: { comment: 'The moved anchored target must retain its measured rectangle.' },
-          });
-          const saved = await anchored.command({ type: 'save' });
-          const working = anchored.readWorking();
-          const anchoredAnnotation = working.state.annotations.find(({ id }) => id === annotationId);
-          assert.deepEqual(anchoredAnnotation.element.rect, rectMutation.after);
-
-          // Act.
-          const seal = await anchored.postJson('/api/needs-you/review/seal', {
-            requestHandle: anchored.record.requestHandle,
-            revision: anchored.request.revision,
-            submissionId: anchored.opened.submissionId,
-            workingRevision: saved.workingRevision,
-            revisionText: 'Keep the anchored target aligned with the reviewed rectangle.',
-          });
-          const files = fs.readdirSync(anchored.reviewDirectory).sort();
-          const waiter = anchored.provider.read().requests.find(
-            ({ requestHandle }) => requestHandle === anchored.record.requestHandle,
-          );
-
-          // Assert: portable anchored geometry remains a sealing gate even
-          // though whole-page and same-bounds painting are not compared.
-          assert.notEqual(seal.response.status, 202);
-          assert.equal(seal.payload.error, 'review_anchor_invalid');
-          assert.deepEqual(files, ['working.json']);
-          assert.equal(waiter?.phase, 'pending');
-          evidence.json('svg-anchored-geometry-result.json', {
-            case: context.name,
-            browser: anchored.browser.info.Browser,
-            mutation: rectMutation,
-            hostSignatureChanged: originalSignature !== changedState.view.signature,
-            recordedRect: anchoredAnnotation.element.rect,
-            seal: { status: seal.response.status, payload: seal.payload },
-            files,
-            waiterPhase: waiter?.phase ?? null,
-          });
-        } finally {
-          await anchored.close();
+          await harness.close();
         }
       });
 
@@ -10259,7 +6333,7 @@ test('T010 review regression: pointer-cancelled drag cannot become durable throu
           // actual caret are already persisted through the production HTTP route.
           const seeded = await seedTwoReviewAnnotations(harness);
           const geometry = (state, id) => {
-            const annotation = state.annotations.find((entry) => entry.id === id);
+            const annotation = (state.annotations ?? state.snapshots[0].annotations).find((entry) => entry.id === id);
             return {
               x1: annotation.x1,
               y1: annotation.y1,
@@ -10269,7 +6343,7 @@ test('T010 review regression: pointer-cancelled drag cannot become durable throu
           };
           const committedB = geometry(seeded.committed, seeded.secondId);
           const workingAtCommit = harness.readWorking();
-          assert.equal(workingAtCommit.state.annotations.length, 2);
+          assert.equal(workingAtCommit.state.snapshots[0].annotations.length, 2);
           assert.deepEqual(geometry(workingAtCommit.state, seeded.secondId), committedB);
           const saveRequests = () => harness.network.filter(({ request }) => (
             new URL(request.url).pathname === '/api/needs-you/review/save'
@@ -10517,129 +6591,6 @@ test('T010 review regression: pointer-cancelled drag cannot become durable throu
         }
       });
 
-test('T010 review regression: click-only selection persists across unchanged-source reopen', { timeout: 120_000, concurrency: false }, async (context) => {
-        if (!t010BrowserReady(context)) return;
-        const profileOwnership = trackT010ReviewProfiles();
-        context.after(() => profileOwnership.finish(
-          'selection regression leaves no exact Review profile created by this test process',
-        ));
-        const evidence = createT010Evidence(context, 't010-click-selection-regression');
-        const html = [
-          '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">',
-          '<style>html,body{margin:0;min-height:100%;background:#ffffff;color:#242424;font:16px system-ui}</style>',
-          '<main><h1>Selection persistence fixture</h1><p>No source or annotation geometry changes.</p></main>',
-          '',
-        ].join('\n');
-        const harness = await createT010ReviewHarness(context, {
-          number: '715',
-          slug: 'click-selection-persistence',
-          html,
-          profileOwnership,
-        });
-        try {
-          // Arrange: B is the persisted selection in a clean two-annotation review.
-          const seeded = await seedTwoReviewAnnotations(harness);
-          const annotationsAtCommit = structuredClone(seeded.committed.annotations);
-          const savesBeforeClick = harness.network.filter(({ request }) => (
-            new URL(request.url).pathname === '/api/needs-you/review/save'
-          )).length;
-          assert.equal(seeded.committed.selectedId, seeded.secondId);
-          assert.equal(seeded.committed.dirty, false);
-
-          // Act: an actual mouse press/release on A's border has zero movement.
-          await harness.page.send('Input.dispatchMouseEvent', {
-            type: 'mousePressed',
-            x: 60,
-            y: 125,
-            button: 'left',
-            buttons: 1,
-            clickCount: 1,
-          });
-          await harness.page.send('Input.dispatchMouseEvent', {
-            type: 'mouseReleased',
-            x: 60,
-            y: 125,
-            button: 'left',
-            buttons: 0,
-            clickCount: 1,
-          });
-          const afterClick = await until(async () => {
-            const state = await evaluate(harness.page, 'window.__review.getState()');
-            return !state.busy && state.selectedId === seeded.firstId ? state : null;
-          }, 'click-only live selection of A');
-          const afterSelectionUndo = await harness.command({ type: 'undo' });
-          const afterSelectionRedo = await harness.command({ type: 'redo' });
-          const explicit = await harness.command({ type: 'save' });
-          assert.equal(explicit.status, 'saved');
-          const persisted = harness.readWorking();
-          const reopen = await harness.postJson('/api/needs-you/review/open', {
-            requestHandle: harness.record.requestHandle,
-            revision: harness.request.revision,
-            submissionId: harness.opened.submissionId,
-          });
-          assert.equal(reopen.response.status, 202);
-          await harness.mount(reopen.payload);
-          const reopened = await evaluate(harness.page, 'window.__review.getState()');
-          const screenshot = await harness.screenshot();
-          const screenshotEvidence = evidence.image('click-selection-reopen.png', screenshot);
-          const savesAfterClick = harness.network.filter(({ request }) => (
-            new URL(request.url).pathname === '/api/needs-you/review/save'
-          )).length;
-          evidence.json('click-selection-result.json', {
-            case: context.name,
-            browser: harness.browser.info.Browser,
-            selected: {
-              persistedBeforeClick: seeded.secondId,
-              clickedLive: afterClick.selectedId,
-              workingFile: persisted.state.selectedId,
-              openResponse: reopen.payload.working.selectedId,
-              remountedLive: reopened.selectedId,
-            },
-            dirtyAfterClick: afterClick.dirty,
-            historyAfterClick: {
-              firstUndoSecond: afterSelectionUndo.annotations.find(({ id }) => id === seeded.secondId),
-              expectedSecond: seeded.secondBeforeEdit,
-              redoRestoredCommitted: JSON.stringify(afterSelectionRedo.annotations) === JSON.stringify(annotationsAtCommit),
-            },
-            saveRequests: {
-              beforeClick: savesBeforeClick,
-              afterExplicitSave: savesAfterClick,
-            },
-            annotationGeometryUnchanged: JSON.stringify(afterClick.annotations) === JSON.stringify(annotationsAtCommit),
-            sourceRevision: harness.request.fields.artifact.revision,
-            reopenedSourceRevision: reopen.payload.preview.artifact.revision,
-            screenshot: screenshotEvidence,
-          });
-
-          // Assert: selection is a persisted working-state change in its own right.
-          // No geometry/text edit or undo entry is needed to make A survive reopen.
-          const failures = [];
-          collect(failures, () => assert.equal(afterClick.selectedId, seeded.firstId));
-          collect(failures, () => assert.equal(afterClick.dirty, true));
-          collect(failures, () => assert.deepEqual(afterClick.annotations, annotationsAtCommit));
-          collect(failures, () => assert.deepEqual(
-            afterSelectionUndo.annotations.find(({ id }) => id === seeded.secondId),
-            seeded.secondBeforeEdit,
-          ));
-          collect(failures, () => assert.deepEqual(
-            afterSelectionUndo.annotations.find(({ id }) => id === seeded.firstId),
-            annotationsAtCommit.find(({ id }) => id === seeded.firstId),
-          ));
-          collect(failures, () => assert.equal(afterSelectionUndo.selectedId, seeded.firstId));
-          collect(failures, () => assert.deepEqual(afterSelectionRedo.annotations, annotationsAtCommit));
-          collect(failures, () => assert.equal(afterSelectionRedo.selectedId, seeded.firstId));
-          collect(failures, () => assert.equal(persisted.state.selectedId, seeded.firstId));
-          collect(failures, () => assert.deepEqual(persisted.state.annotations, annotationsAtCommit));
-          collect(failures, () => assert.equal(reopen.payload.preview.artifact.revision, harness.request.fields.artifact.revision));
-          collect(failures, () => assert.equal(reopen.payload.working.selectedId, seeded.firstId));
-          collect(failures, () => assert.equal(reopened.selectedId, seeded.firstId));
-          collect(failures, () => assert.deepEqual(reopened.annotations, annotationsAtCommit));
-          assert.deepEqual(failures, [], failures.join('\n'));
-        } finally {
-          await harness.close();
-        }
-      });
-
 test('T010 review regression: Comment-armed pins select, move, open, and still capture elsewhere', {
         timeout: 240_000,
         concurrency: false,
@@ -10680,7 +6631,7 @@ test('T010 review regression: Comment-armed pins select, move, open, and still c
             return state.busy ? null : state;
           }, label);
           const geometryOf = (state, id) => {
-            const annotation = state.annotations.find((entry) => entry.id === id);
+            const annotation = (state.annotations ?? state.snapshots[0].annotations).find((entry) => entry.id === id);
             assert.ok(annotation, `annotation ${id} is present`);
             return {
               x1: annotation.x1,
@@ -10860,7 +6811,7 @@ test('T010 review regression: Comment-armed pins select, move, open, and still c
           assert.equal((await harness.command({ type: 'save' })).status, 'saved');
           const arrangedWorking = harness.readWorking();
           const arrangedView = structuredClone(secondPlaced.view);
-          const firstIdentity = structuredClone(arrangedWorking.state.annotations[0]);
+          const firstIdentity = structuredClone(arrangedWorking.state.snapshots[0].annotations[0]);
           const artifactPath = path.join(
             harness.workspace.root,
             ...harness.feature.artifactPath.split('/'),
@@ -11088,46 +7039,22 @@ test('T010 review regression: Comment-armed pins select, move, open, and still c
           assert.ok(shapeOnly.annotations[6].element);
           assert.deepEqual(geometryOf(shapeOnly, enclosingBox.id), enclosingBeforeComment);
 
-          // Arrange a retained viewport-hidden pin through the supported edit
-          // path. Its invisible point cannot become a Comment grab target.
-          const shapeOnlyOriginal = geometryOf(shapeOnly, shapeOnlyId);
-          await harness.command({
-            type: 'edit',
-            id: shapeOnlyId,
-            changes: { x1: 10, y1: 10, x2: 10, y2: 10 },
-          });
+          // A pin cannot be moved where its paint would leave the screen, so none can hide there. A press there adds none.
+          const shapeOnlyPlace = geometryOf(shapeOnly, shapeOnlyId);
+          assert.equal((await reviewCommandOutcome(harness, {
+            type: 'edit', id: shapeOnlyId, changes: { x1: 10, y1: 10 },
+          })).code, 'review_drawing_outside');
           await harness.command({ type: 'select', id: firstId });
-          const hiddenBefore = await idle('the hidden-pin fixture is idle');
-          assert.ok(hiddenBefore.hiddenIds.includes(shapeOnlyId));
-          assert.equal(
-            await evaluate(harness.page,
-              `document.querySelector('[data-annotation="${shapeOnlyId}"]') === null`),
-            true,
-            'the retained out-of-viewport pin has no painted marker',
-          );
-          const hiddenCursor = await actionAt(
-            { x: 10, y: 10 },
-            { action: null, cursor: 'crosshair' },
-            'an invisible pin is not offered as movable',
-          );
-          const hiddenAdds = await addCount();
-          const hiddenOpens = await openCount();
+          const edgeAdds = await addCount(), edgeOpens = await openCount();
+          await actionAt({ x: 10, y: 10 }, { action: null, cursor: 'crosshair' }, 'nothing at the edge is offered as movable');
           await clickAt({ x: 10, y: 10 });
-          const hiddenAfter = await until(async () => {
+          const edgeAfter = await until(async () => {
             const state = await readState();
-            return !state.busy && state.error?.code === 'review_drawing_outside'
-              ? state
-              : null;
-          }, 'the edge press is refused as a new candidate, not routed to the hidden pin');
-          assert.equal(hiddenAfter.annotations.length, 7);
-          assert.equal(hiddenAfter.selectedId, firstId);
-          assert.deepEqual(geometryOf(hiddenAfter, shapeOnlyId), {
-            x1: 10, y1: 10, x2: 10, y2: 10,
-          });
-          assert.equal(await addCount(), hiddenAdds);
-          assert.equal(await openCount(), hiddenOpens);
-          const hiddenRestored = await harness.command({ type: 'undo' });
-          assert.deepEqual(geometryOf(hiddenRestored, shapeOnlyId), shapeOnlyOriginal);
+            return !state.busy && state.error?.code === 'review_drawing_outside' ? state : null;
+          }, 'the edge press is refused');
+          assert.deepEqual([edgeAfter.annotations.length, edgeAfter.selectedId, edgeAfter.hiddenIds], [7, firstId, []]);
+          assert.deepEqual(geometryOf(edgeAfter, shapeOnlyId), shapeOnlyPlace);
+          assert.deepEqual([await addCount(), await openCount()], [edgeAdds, edgeOpens]);
 
           // Arrange one redo opportunity, then make a genuine out-and-back pin
           // motion followed immediately by one press. The net-equal motion adds
@@ -11287,9 +7214,9 @@ test('T010 review regression: Comment-armed pins select, move, open, and still c
           assert.deepEqual(workingBytes(), finalBytes);
           const finalState = await readState();
           const finalWorking = harness.readWorking();
-          const finalFirst = finalWorking.state.annotations.find(({ id }) => id === firstId);
-          assert.deepEqual(finalWorking.state.annotations, finalState.annotations);
-          assert.equal(finalWorking.state.annotations.length, 7);
+          const finalFirst = finalWorking.state.snapshots[0].annotations.find(({ id }) => id === firstId);
+          assert.deepEqual(finalWorking.state.snapshots[0].annotations, finalState.annotations);
+          assert.equal(finalWorking.state.snapshots[0].annotations.length, 7);
           assert.equal(finalWorking.state.selectedId, firstId);
           assert.equal(finalWorking.state.tool, 'comment');
           assert.equal(finalWorking.state.caret, null);
@@ -11361,7 +7288,6 @@ test('T010 review regression: Comment-armed pins select, move, open, and still c
               first: firstCursor,
               boxOverPin: boxOverPinCursor,
               CommentInsideBox: overlapCursor,
-              hidden: hiddenCursor,
               final: finalCursor,
             },
             history: {
@@ -11372,7 +7298,7 @@ test('T010 review regression: Comment-armed pins select, move, open, and still c
               finalCanRedo: finalState.canRedo,
             },
             persistence: {
-              annotationCount: finalWorking.state.annotations.length,
+              annotationCount: finalWorking.state.snapshots[0].annotations.length,
               selectedId: finalWorking.state.selectedId,
               tool: finalWorking.state.tool,
               firstCoordinates: geometryOf(finalWorking.state, firstId),
@@ -11814,7 +7740,7 @@ test('T010 review regression: armed drawing tools reach selected handles and bor
             'a tiny effective move cannot prime its following single press');
           const tinySaved = await harness.command({ type: 'save' });
           assert.equal(tinySaved.status, 'saved');
-          const tinyPersisted = harness.readWorking().state.annotations
+          const tinyPersisted = harness.readWorking().state.snapshots[0].annotations
             .find(({ id }) => id === box.id);
           assert.deepEqual(
             { x1: tinyPersisted.x1, y1: tinyPersisted.y1, x2: tinyPersisted.x2, y2: tinyPersisted.y2 },
@@ -11882,7 +7808,7 @@ test('T010 review regression: armed drawing tools reach selected handles and bor
           await harness.command({ type: 'notes', text: 'Committed geometry survives a preview save.' });
           assert.equal((await harness.command({ type: 'save' })).status, 'saved');
           const persistedDuringPreview = harness.readWorking();
-          assert.deepEqual(persistedDuringPreview.state.annotations, committedBeforePreview,
+          assert.deepEqual(persistedDuringPreview.state.snapshots[0].annotations, committedBeforePreview,
             'the working save keeps the last committed geometry, not the preview');
           assert.equal(persistedDuringPreview.state.notes, 'Committed geometry survives a preview save.',
             'while the metadata change it was asked to save is persisted');
@@ -11952,7 +7878,7 @@ test('T010 review regression: armed drawing tools reach selected handles and bor
             history: { committedStart, committedGeometry },
             previewSave: {
               notes: persistedDuringPreview.state.notes,
-              annotations: persistedDuringPreview.state.annotations.map(({ id, x1, y1, x2, y2 }) => ({ id, x1, y1, x2, y2 })),
+              annotations: persistedDuringPreview.state.snapshots[0].annotations.map(({ id, x1, y1, x2, y2 }) => ({ id, x1, y1, x2, y2 })),
             },
             availability: {
               beforeUpdate: availableCursor,
@@ -13147,9 +9073,7 @@ test('T002 production shell retains the mounted Review frame, markup, and caret 
             await click(`[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].find(node => node.textContent.startsWith('Design'))`);
           }
           await click(button('Open in Review'));
-          await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
-            && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`),
-          'T002 Review engine ready', 60_000);
+          await pauseReview(page);
           await click(`document.querySelector('[aria-label="Box (B)"]')`);
           await click(button('Notes and more'));
           await until(() => evaluate(page, `Boolean(document.querySelector(
@@ -13258,10 +9182,10 @@ test('T002 production shell retains the mounted Review frame, markup, and caret 
             if (!submission) return null;
             const file = path.join(reviews, submission, 'working.json');
             const value = JSON.parse(fs.readFileSync(file, 'utf8'));
-            return value.state.annotations.some(annotation => annotation.comment === comment)
+            return value.state.snapshots[0]?.annotations.some(annotation => annotation.comment === comment)
               ? { file, value } : null;
           }, 'persisted T002 Review annotation');
-          const selectedAnnotation = working.value.state.annotations.find(annotation =>
+          const selectedAnnotation = working.value.state.snapshots[0].annotations.find(annotation =>
             annotation.id === working.value.state.selectedId);
           const before = await evaluate(page, `(() => {
             window.__t002ReviewWorkspace = document.querySelector('[data-review-workspace]');
@@ -13279,7 +9203,8 @@ test('T002 production shell retains the mounted Review frame, markup, and caret 
             };
           })()`);
           assert.equal(before.workspaceVisible, true);
-          assert.equal(working.value.state.annotations.length, 2);
+          assert.equal(working.value.state.snapshots.length, 1);
+          assert.equal(working.value.state.snapshots[0].annotations.length, 2);
           assert.equal(selectedAnnotation.tool, 'comment');
           assert.ok(selectedAnnotation.element?.selector);
           assert.equal(selectedAnnotation.comment, comment);
@@ -13497,7 +9422,7 @@ test('T002 production shell retains the mounted Review frame, markup, and caret 
             restored,
             working: {
               submissionId: working.value.submissionId,
-              annotations: working.value.state.annotations.length,
+              annotations: working.value.state.snapshots[0].annotations.length,
               selectedId: working.value.state.selectedId,
               selectedTool: selectedAnnotation.tool,
               selectedElement: selectedAnnotation.element,
@@ -14590,8 +10515,7 @@ test('074 About: Settings and About visits keep the mounted Review, its markup, 
     const click = expression => clickSettingsControl(page, expression);
     const reviewReady = label => until(() => evaluate(page, `Boolean(document.querySelector('[data-review-workspace]')?.getClientRects().length)
       && Boolean(document.querySelector('.dude-review-overlay'))
-      && Boolean(document.querySelector('[aria-label="Box (B)"]'))
-      && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`), label, 60_000);
+      && Boolean(document.querySelector('[aria-label="Box (B)"]:not([aria-disabled="true"])'))`), label, 60_000);
     const contextSettled = label => until(() => evaluate(page, `Boolean(document.querySelector('#dude-panel-context:not([hidden]) [aria-label="Work item views"]'))
       && document.querySelector('#dude-panel-context')?.innerText.includes('Defined')
       && document.querySelector('[aria-label="Refresh"]')?.getAttribute('aria-busy') !== 'true'`), label);
@@ -14608,7 +10532,7 @@ test('074 About: Settings and About visits keep the mounted Review, its markup, 
     await click(`document.querySelector('[data-work-path="${feature.ideaPath}"]')`);
     await contextSettled('selected Review fixture');
     await openReviewFromContext();
-    await reviewReady('Review engine ready');
+    await pauseReview(page);
     await click(`document.querySelector('[aria-label="Box (B)"]')`);
     await click(button('Notes and more'));
     await until(() => evaluate(page, `Boolean(document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]')
@@ -14632,7 +10556,7 @@ test('074 About: Settings and About visits keep the mounted Review, its markup, 
       if (!submission) return null;
       const file = path.join(reviews, submission, 'working.json');
       const value = JSON.parse(fs.readFileSync(file, 'utf8'));
-      return value.state.annotations.length === 1 ? { file, bytes: fs.readFileSync(file) } : null;
+      return value.state.snapshots[0]?.annotations.length === 1 ? { file, bytes: fs.readFileSync(file) } : null;
     }, 'persisted Review annotation');
     await evaluate(page, `(() => {
       window.__074ReviewWorkspace = document.querySelector('[data-review-workspace]');
@@ -22794,6 +18718,874 @@ test('073 Add/import: the complete permission, result, return, and Show in Insta
   });
 });
 
+/**
+ * One mock in the mounted engine, opened in Play, with this browser's own presses, keys, and wheel. The area has a
+ * border outside the window, so a point of the mock is the same point of the window.
+ *
+ * @param {any} context @param {string} name @param {string} html @param {(rig: any) => Promise<void>} work @param {any} [options]
+ */
+async function inPlay(context, name, html, work, options = {}) {
+  if (!t010BrowserReady(context)) return;
+  const profiles = trackT010ReviewProfiles();
+  // Added before the bridge, this listener can keep Review's questions until the test lets the mock answer.
+  const slow = `<script>{ const late = []; addEventListener('message', (e) => { if (window.slow && e.data?.type === 'dude-review-query') { e.stopImmediatePropagation(); late.push(e); } });
+window.asked = () => late.length; window.answer = () => { window.slow = false; for (const { data, origin, source } of late.splice(0)) dispatchEvent(new MessageEvent('message', { data, origin, source })); }; }</script>`;
+  const harness = await createT010ReviewHarness(context, { number: '790', slug: name, html: `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;font:14px/20px system-ui}</style>${slow}${html}`,
+    width: 640, height: 480, play: true, profileOwnership: profiles, ...options });
+  const { page } = harness, mouse = (type, x, y, more = {}) => page.send('Input.dispatchMouseEvent', { type, x, y, ...more });
+  const rig = { harness, page, mouse, run: (action) => reviewCommandOutcome(harness, action), state: () => evaluate(page, 'window.__review.getState()'),
+    messages: () => evaluate(page, 'window.__reviewMessages'), top: (expression) => evaluate(page, expression),
+    /** In the document that is shown now. Every Pause replaces it. */
+    mock: async (expression) => (await attachT010SourceFrame(harness)).evaluate(expression),
+    at: async (selector, x = 0.5, y = 0.5) => rig.mock(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [r.left + r.width * ${x}, r.top + r.height * ${y}]; })()`),
+    // This browser sends a press where its last picture shows a frame, so one right after a swap could miss the new mock. No person is that fast.
+    reach: (selector, x = 0.5, y = 0.5) => until(async () => {
+      const at = await rig.at(selector, x, y);
+      await mouse('mouseMoved', ...at);
+      return await rig.mock(`document.querySelector(${JSON.stringify(selector)}).matches(':hover')`) ? at : null;
+    }, `the pointer over ${selector}`),
+    async press(selector, { x = 0.5, y = 0.5 } = {}) { await rig.pressAt(...await rig.reach(selector, x, y)); },
+    async pressAt(x, y) { await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y, { button: 'left', buttons: 1, clickCount: 1 }); await mouse('mouseReleased', x, y, { button: 'left', buttons: 0, clickCount: 1 }); },
+    async drag([x, y], [toX, toY]) {
+      await mouse('mouseMoved', x, y); await mouse('mousePressed', x, y, { button: 'left', buttons: 1, clickCount: 1 });
+      for (let step = 1; step <= 5; step += 1) await mouse('mouseMoved', x + (toX - x) * step / 5, y + (toY - y) * step / 5, { button: 'left', buttons: 1 });
+      await mouse('mouseReleased', toX, toY, { button: 'left', buttons: 0, clickCount: 1 });
+    },
+    /** A real press on a Review button, which takes the focus out of the mock. @param {object} action */
+    async pressButton(action) {
+      const at = await rig.top(`(() => { const button = window.__button = document.createElement('button'); button.textContent = 'Review'; button.style.cssText = 'position:fixed;right:10px;bottom:10px;z-index:2147483647';
+        button.onclick = () => { window.__asked = window.__review.command(${JSON.stringify(action)}).then(() => 'done', (error) => error.code); };
+        document.querySelector('[data-t010-regression-host]').append(button); const r = button.getBoundingClientRect(); return [r.x + 5, r.y + 5]; })()`);
+      await until(async () => { await mouse('mouseMoved', ...at); return rig.top("window.__button.matches(':hover')"); }, 'the pointer over the button');
+      await rig.pressAt(...at);
+      return rig.top('window.__asked');
+    },
+    async key(name, modifiers = 0, more = {}) {
+      const known = { Enter: ['\r', 13], Space: [' ', 32], Tab: [null, 9], Escape: [null, 27], Backspace: [null, 8], ArrowDown: [null, 40], ArrowRight: [null, 39], ArrowLeft: [null, 37] }[name];
+      const text = known ? known[0] : modifiers & 6 ? null : name, code = known ? name : `Key${name.toUpperCase()}`;
+      const event = { key: name === 'Space' ? ' ' : name, code, windowsVirtualKeyCode: known?.[1] ?? name.toUpperCase().charCodeAt(0), modifiers };
+      await page.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...event, ...(text ? { text } : {}), ...more });
+      await page.send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
+    },
+    async type(text) { for (const letter of text) await rig.key(letter === ' ' ? 'Space' : letter); },
+    async pause() { const done = await rig.run({ type: 'pause' }); assert.ok(done.ok, `Pause: ${done.message}`); return done.value; },
+    async play() { assert.ok((await rig.run({ type: 'play' })).ok); await rig.settled(); },
+    /** Does something that asks the mock, then something else before the mock answers. @param {() => Promise<any>} first @param {() => Promise<any>} then */
+    async late(first, then) {
+      await rig.mock('window.slow = true; 0');
+      await first();
+      await until(() => rig.mock('window.asked() > 0'), 'the mock to be asked');
+      await then();
+      await rig.mock('window.answer()');
+    },
+    settled: () => until(async () => { const now = await rig.state(); return now.ready && !now.busy ? now : null; }, 'the engine to be idle'),
+    /** The steps of the shown screen as they are saved, without the parts of a target that its selector already tells. */
+    async steps() {
+      await harness.command({ type: 'save' });
+      const { activeId } = await rig.state(), { trace } = harness.readWorking().state.snapshots.find(({ id }) => id === activeId);
+      return trace.map(({ kind, target, ...rest }) => [kind, target.selector, ...Object.values(rest).map((v) => (typeof v === 'number' ? Math.round(v * 10) / 10 : v))]);
+    },
+    async box(from, to) { await harness.command({ type: 'tool', tool: 'box' }); const before = (await rig.state()).annotations.length; await rig.drag(from, to); return until(async () => { const now = await rig.settled(); return now.annotations.length > before ? now.annotations.at(-1) : null; }, 'the box'); },
+  };
+  try { await work(rig); } finally { await harness.close(); profiles.finish(`${name} leaves no capture profile`); }
+}
+const T100 = { timeout: 120_000, concurrency: false };
+
+test('100 Play records each action of the reviewer once, whatever the page then does by itself', T100, (context) => inPlay(context, 'recording', `
+<button id="plain">Plain</button><button id="icon"><svg width="20" height="20"><rect id="shape" width="20" height="20"/></svg></button><a id="link" href="#end">Link</a><button id="off" disabled>Off</button>
+<p><input type="checkbox" id="box"><label for="box" id="label">Label</label><input type="radio" name="r" id="one" checked><input type="radio" name="r" id="two"></p>
+<p><input id="text"><textarea id="area"></textarea><input id="count" type="number" value="1" style="width:60px"><input id="secret" type="password"></p>
+<p><select id="list"><option value="a">Alpha</option><option value="b">Beta</option></select><select id="menu"><option value="">Add</option><option value="x">Xray</option><option value="y">Yak</option></select></p>
+<details><summary id="more">More</summary>Text</details><button id="open">Open</button><button id="busy">Busy</button><div id="redrawn"></div><p id="out"></p><p id="end">End</p><dialog id="dialog"><button id="ok">OK</button></dialog><script>
+const $ = (id) => document.getElementById(id), add = (text) => { $('out').textContent += text; };
+$('plain').onclick = () => add('p'); $('icon').onclick = () => add('i'); $('open').onclick = () => $('dialog').showModal();
+$('menu').onchange = () => { add($('menu').value); $('menu').value = ''; };
+// One press, after which the page itself does what looks like more actions.
+$('busy').onclick = () => { $('box').click(); $('text').value = 'set'; $('text').dispatchEvent(new Event('input', { bubbles: true })); $('plain').dispatchEvent(new MouseEvent('click', { bubbles: true })); };
+// Like mockup 099, this field is drawn again at every letter.
+const draw = (value) => { $('redrawn').innerHTML = '<input id="again">'; $('again').value = value; $('again').oninput = (e) => { draw(e.target.value); $('again').focus(); $('again').setSelectionRange(9, 9); }; }; draw('');
+</script>`, async (rig) => {
+  const { press, key, type } = rig, chosen = async (selector, letter) => { await rig.mock(`document.activeElement.blur(); document.querySelector('${selector}').focus()`); await key(letter); };
+  let known = 0;
+  /** @param {string} name @param {() => Promise<any>} act @param {any[][]} expected */
+  const records = async (name, act, expected) => {
+    await act();
+    const played = await rig.mock('document.body.innerText');
+    await rig.pause();
+    const steps = await rig.steps();
+    assert.deepEqual(steps.slice(known), expected, name);
+    assert.equal(await rig.mock('document.body.innerText'), played, `${name}: the locked copy shows the same`);
+    known = steps.length;
+    const { snapshots, activeId } = await rig.state();
+    for (const { id } of snapshots) if (id !== activeId) await rig.harness.command({ type: 'remove', id });
+    await rig.play();
+  };
+  await records('presses, at their own point', async () => { await press('#plain', { x: 0.2, y: 0.7 }); await press('#shape'); await press('#link'); await press('#off'); }, [['click', '#plain', 0.2, 0.7], ['click', '#shape', 0.5, 0.5], ['click', '#link', 0.5, 0.5]]);
+  await records('a box, its label, and a radio button by arrow key', async () => { await press('#box'); await press('#label'); await press('#one'); await key('ArrowDown'); }, [['click', '#box', 0.5, 0.5], ['click', '#label', 0.5, 0.5], ['click', '#one', 0.5, 0.5], ['key', '#one', 'ArrowDown', false]]);
+  await records('Space on a box is a key, not a press too', async () => { await rig.mock("document.getElementById('box').focus()"); await key('Space'); }, [['key', '#box', 'Space', false]]);
+  await records('typing is one edit, and its space no key', async () => { await press('#text'); await type('a b'); await key('Enter'); await key('Tab', 8); }, [['click', '#text', 0.5, 0.5], ['input', '#text', 'a b'], ['key', '#text', 'Enter', false], ['key', '#text', 'Tab', true]]);
+  await records('a press elsewhere commits a text once', async () => { await press('#area'); await type('xy'); await press('#plain'); }, [['click', '#area', 0.5, 0.5], ['change', '#area', 'xy'], ['click', '#plain', 0.5, 0.5]]);
+  await records('the arrows of a number field are an edit', async () => { await rig.mock("document.getElementById('count').focus()"); await key('ArrowDown'); }, [['key', '#count', 'ArrowDown', false], ['change', '#count', '0']]);
+  await records('one choice in a list', () => chosen('#list', 'b'), [['change', '#list', 'b']]);
+  await records('two choices in a list that the page puts back', async () => { await chosen('#menu', 'x'); await chosen('#menu', 'y'); }, [['change', '#menu', 'x'], ['change', '#menu', 'y']]);
+  await records('a disclosure, a dialog, and Escape', async () => { await press('#more'); await press('#open'); await key('Escape'); }, [['click', '#more', 0.5, 0.5], ['click', '#open', 0.5, 0.5], ['key', '#ok', 'Escape', false]]);
+  await records('what the page does by itself', () => press('#busy'), [['click', '#busy', 0.5, 0.5]]);
+  // A hand slips. The browser still presses what holds both places, unless that is not the pressed control any more.
+  const slip = async (selector, by) => { const at = await rig.reach(selector); await rig.drag(at, [at[0] + by, at[1]]); };
+  await records('a press that slips by 6 px', () => slip('#plain', 6), [['click', '#plain', 0.5, 0.5]]);
+  await records('a press on an icon that ends beside it, on the same button', () => slip('#shape', 12), [['click', '#shape', 0.5, 0.5]]);
+  await records('a press that someone takes back', () => slip('#plain', 400), []);
+  // This browser commits a field that is taken away while someone types in it.
+  await records('a field drawn again at every letter', async () => { await press('#again'); await type('abc'); }, [['click', '#again', 0.5, 0.5], ['change', '#again', 'abc']]);
+  await records('held keys and shortcuts', async () => { await press('#text'); await key('ArrowLeft', 4); await key('ArrowLeft', 1); await key('ArrowLeft', 0, { autoRepeat: true }); await key('ArrowLeft'); }, [['click', '#text', 0.5, 0.5], ['key', '#text', 'ArrowLeft', false]]);
+  await press('#secret'); await type('geheim'); await press('#plain');
+  const refused = await rig.run({ type: 'pause' });
+  assert.match(refused.message, /^Review does not record a password, and without it this screen is different/);
+  const file = fs.readFileSync(path.join(rig.harness.reviewDirectory, 'working.json'), 'utf8');
+  assert.ok(![file, JSON.stringify(await rig.state()), JSON.stringify(await rig.messages())].some((text) => text.includes('geheim')), 'and its text appears nowhere');
+}));
+
+test('100 a repeated press or key does what this browser did, unless the page canceled it', T100, (context) => inPlay(context, 'repeating', `
+<svg id="art" width="101" height="41"><rect id="part" x="10" y="5" width="80" height="30"/></svg><p><button id="button">Button</button><button id="stubborn">Stubborn</button><input type="checkbox" id="box"><input type="checkbox" id="kept">
+<a id="link" href="#log">Link</a><input id="field"><button id="open">Open</button></p><dialog id="dialog"><button id="inside">In</button></dialog><p id="log"></p><script>
+const say = (text) => { document.getElementById('log').textContent += text + ' '; };
+// Everything that a recorded step stands for. Which letters were typed, one by one, is not recorded.
+for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'keydown', 'keyup', 'change']) addEventListener(type, (e) => {
+  if (!/^[a-z]$/.test(e.key ?? '')) say(type + ':' + (e.key ?? e.target.id) + (e.target.closest('svg') ? '@' + Math.round(e.clientX) + ',' + Math.round(e.clientY) : ''));
+}, true);
+stubborn.onkeydown = kept.onkeydown = (e) => e.preventDefault(); button.onclick = () => say('PRESSED'); field.onfocus = () => say('ENTERED'); field.onblur = () => say('LEFT'); open.onclick = () => dialog.showModal();</script>`.replace('open.onclick', "document.getElementById('open').onclick"), async (rig) => {
+  const { press, key, type } = rig, focusOn = (id) => rig.mock(`document.getElementById('${id}').focus()`);
+  await press('#part', { x: 0.25, y: 0.6 });
+  await press('#button'); await key('Enter'); await key('Space');
+  await press('#stubborn'); await key('Enter');
+  for (const id of ['box', 'kept']) { await focusOn(id); await key('Space'); }
+  await focusOn('link'); await key('Enter');
+  await press('#field'); await type('ab'); await key('Enter');
+  await press('#open'); await key('Escape'); await press('#button');
+  const page = () => rig.mock("[document.getElementById('log').textContent.trim().split(' '), box.checked, kept.checked, dialog.open, field.value, location.hash]");
+  const [events, ...rest] = await page();
+  assert.deepEqual(rest, [true, false, false, 'ab', '#log']);
+  assert.equal(events.filter((entry) => entry === 'PRESSED').length, 4, 'a press, Enter, Space, and a press');
+  assert.equal(events.filter((entry) => entry.startsWith('click:part@')).length, 1);
+  assert.deepEqual(events.filter((entry) => ['ENTERED', 'LEFT'].includes(entry)), ['ENTERED', 'LEFT']);
+
+  await rig.pause();
+
+  assert.deepEqual(await page(), [events, ...rest], 'the copy saw the same events, each once, in the same order and place');
+}));
+
+test('100 a copy keeps a focus of its own, and a press or key ends where the browser sent it', T100, (context) => inPlay(context, 'own-focus', `
+<style>p{margin:0}</style><div id="tabs"></div><button id="find">Find</button><p id="finder" hidden><input id="query"> <span id="hits"></span></p><input id="name"><p id="error"></p><button id="save">Save</button><p id="log"></p><script>
+const $ = (id) => document.getElementById(id), say = (text) => { $('log').textContent += text + ' '; }; let on = 0, at = 0;
+const draw = () => { $('tabs').innerHTML = [0, 1, 2].map((i) => '<button role="tab" id="tab' + i + '" aria-selected="' + (i === on) + '">Tab ' + i + '</button>').join(''); $('tab' + on).focus(); }; draw();
+$('tabs').onclick = (e) => { on = Number(e.target.id.slice(3)); draw(); };
+$('find').onclick = () => { $('finder').hidden = false; at = 0; $('hits').textContent = at; $('query').focus(); };
+// Like most mocks in this repository, this one asks who has the focus before it answers a key.
+document.addEventListener('keydown', (e) => {
+  const has = document.activeElement;
+  if (has.role === 'tab' && e.key === 'ArrowRight') { on = (on + 1) % 3; draw(); }
+  if (has === $('query') && e.key === 'ArrowDown') $('hits').textContent = at += 1;
+  if (has === $('query') && e.key === 'Enter') { say('took ' + at); $('finder').hidden = true; $('find').focus(); }
+});
+document.addEventListener('click', () => say('click')); $('save').onclick = () => say('SAVED'); $('name').onblur = () => { $('error').textContent = 'Too short'; };</script>`, async (rig) => {
+  const page = () => rig.mock("[on, document.querySelector('#finder').hidden, document.querySelector('#hits').textContent, document.querySelector('#error').textContent, document.querySelector('#log').textContent]");
+  await rig.press('#tab1'); await rig.key('ArrowRight'); await rig.key('ArrowRight');
+  // Enter closes the finder and gives the focus to its button, which the same key then presses.
+  await rig.press('#find'); await rig.key('ArrowDown'); await rig.key('Enter');
+  // The message that appears moves the button away before it is released, so the page gets a click, but the button does not.
+  await rig.press('#name'); await rig.type('x'); await rig.press('#save');
+  const played = await page();
+  assert.deepEqual(played, [0, false, '0', 'Too short', 'click click took 1 click click click ']);
+
+  await rig.pause();
+
+  assert.deepEqual(await page(), played);
+  assert.deepEqual((await rig.steps()).map(([kind, target]) => `${kind} ${target}`), ['click #tab1', 'key #tab1', 'key #tab2', 'click #find', 'key #query', 'key #query', 'click #name', 'change #name', 'click body']);
+
+  // In Play the browser's own focus counts again.
+  await rig.play(); await rig.press('#name'); await rig.key('Backspace'); await rig.type('y');
+  assert.deepEqual(await rig.mock("[document.activeElement.id, document.querySelector('#name').value]"), ['name', 'y']);
+}));
+
+test('100 a shortcut or a held key is not recorded, and Pause names it if the screen looks different without it', T100, (context) => inPlay(context, 'shortcuts', `<input id="field"><p id="p">Text</p><script>
+addEventListener('keydown', (e) => { if (e.key === 'd' && e.target === document.body) document.getElementById('p').style.background = 'gold'; });</script>`, async (rig) => {
+  // None of these changes anything, so they do no harm: a letter, a modifier alone, a shortcut in a field, and a key held down.
+  await rig.press('#p'); await rig.key('z'); await rig.page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16, modifiers: 8 });
+  await rig.press('#field'); await rig.key('k', 4); await rig.key('ArrowLeft', 0, { autoRepeat: true });
+  await rig.press('#p'); await rig.key('ArrowDown'); await rig.key('ArrowDown', 0, { autoRepeat: true });
+  await rig.pause();
+  assert.deepEqual((await rig.steps()).map(([kind, target]) => `${kind} ${target}`), ['click #p', 'click #field', 'click #p', 'key body']);
+  await rig.play();
+  // The state of a screen says nothing about colors. Only the exact look shows what this key did.
+  await rig.key('d');
+  const refused = await rig.run({ type: 'pause' });
+  assert.equal(refused.code, 'review_capture_mismatch');
+  assert.match(refused.message, /^Review does not record a shortcut or a held key, and without it this screen is different/);
+}));
+
+test('100 a Pause that is refused leaves page, position, field, tool, and recording as they were', T100, (context) => inPlay(context, 'refused', `
+<input id="name"><button id="roll">Roll</button><p id="p">-</p><div style="display:flex;width:400px;height:60px"><div id="left" style="width:150px;background:#cde"></div><div id="grip" style="width:10px;background:#888"></div></div>
+<p id="words">Some words that anyone may select</p><div style="height:900px"></div><script>roll.onclick = () => { p.textContent = Math.random(); };
+grip.onpointerdown = (e) => { grip.setPointerCapture(e.pointerId); grip.onpointermove = (m) => { document.getElementById('left').style.width = m.clientX + 'px'; }; }; grip.onpointerup = () => { grip.onpointermove = null; };</script>`, async (rig) => {
+  await rig.mock('scrollTo(0, 7)'); await rig.press('#roll'); await rig.press('#name'); await rig.type('abc'); await rig.key('ArrowLeft');
+  const page = () => rig.mock('[p.textContent, scrollY, document.activeElement.id, document.activeElement.selectionStart, document.getElementById("name").value]');
+  const before = await page();
+
+  assert.equal(await rig.pressButton({ type: 'tool', tool: 'arrow' }), 'review_capture_mismatch', 'the same number never comes twice');
+  const now = await rig.state();
+  assert.deepEqual([now.mode, now.ready, now.pending, now.tool, now.snapshots, now.pause.available, now.error.action], ['play', true, null, 'select', [], true, 'tool']);
+  assert.match(now.error.message, /could not recreate this screen/);
+  assert.deepEqual(await page(), before);
+  assert.equal(await rig.top("document.querySelectorAll('.dude-review-frame iframe').length"), 1);
+  await rig.key('x');
+  assert.equal(await rig.mock('document.getElementById("name").value'), 'abxc', 'the next letter goes on in the field');
+
+  // A drag is not recorded. If nothing looks different without it, it does no harm. Otherwise Pause names it.
+  assert.ok((await rig.run({ type: 'restart' })).ok);
+  const [x, y] = await rig.reach('#words', 0.01), [end] = await rig.at('#words', 0.2);
+  await rig.drag([x, y], [end, y]);
+  assert.ok((await rig.pause()).created);
+  await rig.play();
+  const grip = await rig.reach('#grip');
+  await rig.drag(grip, [grip[0] + 90, grip[1]]);
+  const width = await rig.mock("document.getElementById('left').offsetWidth"), refused = await rig.run({ type: 'pause' });
+  assert.equal(refused.code, 'review_capture_mismatch');
+  assert.match(refused.message, /^Review does not record a drag, and without it this screen is different, so nothing was locked\./);
+  assert.ok(width > 200 && await rig.mock("document.getElementById('left').offsetWidth") === width);
+}));
+
+test('100 a tool chosen in Play pauses first, once, and no toolbar press becomes a step', T100, (context) => inPlay(context, 'tool', '<button id="more">More</button><p id="n">0</p><script>more.onclick = () => { n.textContent = +n.textContent + 1; }</script>', async (rig) => {
+  await rig.press('#more');
+  const answers = await rig.top(`Promise.all([{ type: 'tool', tool: 'arrow' }, { type: 'tool', tool: 'box' }, { type: 'pause' }, { type: 'play' }].map((action) => window.__review.command(action)))`);
+  const now = await rig.state();
+  assert.deepEqual(answers, [{ snapshotId: now.activeId, created: true }, null, null, null], 'only the first press counts');
+  assert.deepEqual([now.mode, now.tool, now.snapshots.length, now.snapshots[0].trace], ['pause', 'arrow', 1, { steps: 1, clicks: 1, edits: 0, keys: 0 }]);
+  // The next press on the screen draws, and does not reach the mock.
+  await rig.drag([200, 200], [120, 160]);
+  await until(async () => (await rig.settled()).annotations.length === 1, 'the arrow');
+  assert.equal(await rig.mock('n.textContent'), '1');
+  // A native menu that opens over the screen keeps the release, so the drawing ends there.
+  await rig.mouse('mousePressed', 300, 200, { button: 'left', buttons: 1, clickCount: 1 });
+  assert.equal((await rig.state()).busy, true);
+  await rig.top("document.querySelector('.dude-review-overlay').dispatchEvent(new MouseEvent('contextmenu')); 0");
+  assert.deepEqual([(await rig.state()).busy, (await rig.state()).annotations.length], [false, 1]);
+}));
+
+test('100 Pause returns to the screen just left when nothing changed, and locks a scroll end 4 px earlier', T100, (context) => inPlay(context, 'returning', `<style>div{scrollbar-width:none}</style>
+<button id="more">More</button><p id="n">0</p><div id="list" style="height:100px;width:200px;overflow:auto"><div style="height:400px;width:600px"></div></div><div id="short" style="height:60px;width:200px;overflow:auto"><div style="height:63px"></div></div>
+<div id="rtl" dir="rtl" style="width:200px;overflow:auto"><div style="width:500px;height:20px"></div></div><script>more.onclick = () => { n.textContent = +n.textContent + 1; }</script>`, async (rig) => {
+  const places = () => rig.mock('[list.scrollLeft, list.scrollTop, short.scrollTop, rtl.scrollLeft]');
+  const scroll = async (script) => { await rig.mock(script); await until(async () => (await rig.state()).pause.returnsTo === null, 'the scroll to be noticed'); };
+  const first = await rig.pause();
+  await rig.play();
+  assert.deepEqual((await rig.state()).pause, { available: true, returnsTo: first.snapshotId, code: null, reason: null });
+  assert.deepEqual(await rig.pause(), { snapshotId: first.snapshotId, created: false });
+
+  await rig.play();
+  await scroll('list.scrollTo(9999, 9999); short.scrollTo(0, 9999); rtl.scrollLeft = -9999');
+  assert.deepEqual(await places(), [400, 300, 3, -300]);
+  const second = await rig.pause();
+  assert.ok(second.created, 'scrolling alone makes a new screen');
+  assert.deepEqual(await places(), [396, 296, 0, -296], 'and an area that scrolls less than 4 px rests at its start');
+
+  await rig.play();
+  await scroll('list.scrollTo(0, 0)');
+  await rig.mock('list.scrollTo(9999, 9999)');
+  assert.deepEqual(await rig.pause(), { snapshotId: second.snapshotId, created: false }, 'away and back again is no change');
+
+  // Going on from the second screen compares with that one only.
+  await rig.run({ type: 'snapshot', id: first.snapshotId });
+  assert.deepEqual(await places(), [0, 0, 0, 0]);
+  await rig.play();
+  await rig.press('#more'); await rig.key('Enter');
+  await until(async () => (await rig.state()).pause.returnsTo === null, 'the press to be noticed');
+  assert.ok((await rig.pause()).created);
+  assert.equal(await rig.mock('n.textContent'), '2', 'a press and a key');
+  await rig.harness.command({ type: 'tool', tool: 'box' });
+  for (const { id } of (await rig.state()).snapshots) { await rig.run({ type: 'snapshot', id }); await rig.harness.command({ type: 'addAtCenter' }); }
+  assert.equal((await rig.run({ type: 'seal' })).value?.status, 'sealed', 'every one of these places, and the key, can be captured');
+}));
+
+test('100 a mock that reloads, leaves its page, or falls silent starts again, and the draft stays whole', T100, (context) => inPlay(context, 'lost', `
+<button id="more">More</button><p id="n">0</p><a id="part" href="#n">Part</a><button id="reload">Reload</button><a id="away" href="data:text/html,elsewhere">Away</a><script>
+more.onclick = () => { n.textContent = +n.textContent + 1; }; reload.onclick = () => location.reload(); let silent = false;
+addEventListener('message', (e) => { if (silent) e.stopImmediatePropagation(); }, true);</script>`, async (rig) => {
+  const { snapshotId } = await rig.pause();
+  const mark = await rig.box([200, 200], [300, 260]);
+  await rig.play();
+  await rig.press('#more'); await rig.press('#part');
+  await settleBrowserWork(rig.page);
+  assert.deepEqual([(await rig.messages()).some(({ code }) => code === 'review_restarted'), await rig.mock('n.textContent')], [false, '1'], 'a jump within the page is an ordinary step');
+  for (const [index, [name, lose]] of [['reload', () => rig.press('#reload')], ['leaving', () => rig.press('#away')], ['silence', async () => { await rig.mock('silent = true'); await rig.run({ type: 'pause' }); }]].entries()) {
+    // An edit that is not saved yet must survive as well.
+    await rig.harness.command({ type: 'notes', text: `before ${name}` });
+    await rig.press('#more');
+    await lose();
+    await until(async () => (await rig.messages()).filter(({ code }) => code === 'review_restarted').length === index + 1, `${name} is told`, 15_000);
+    const now = await rig.settled();
+    assert.deepEqual([now.mode, now.notes, now.snapshots.map(({ id, annotations }) => [id, annotations.map((a) => a.id)]), now.pause],
+      ['play', `before ${name}`, [[snapshotId, [mark.id]]], { available: true, returnsTo: null, code: null, reason: null }], name);
+    assert.equal(await rig.mock('n.textContent'), '0', `${name}: from the beginning`);
+  }
+  await rig.press('#more');
+  await rig.pause();
+  assert.deepEqual(await rig.steps(), [['click', '#more', 0.5, 0.5]], 'the recording starts again as well');
+}));
+
+test('100 a locked mock takes no focus, key, or wheel, and only the area around it pans', T100, (context) => inPlay(context, 'locked', `
+<input id="field"><button id="later">Later</button><div id="list" style="height:120px;overflow:auto"><div style="height:900px"></div></div><script>later.onclick = () => setTimeout(() => { field.focus(); window.asked = true; }, 1500);</script>`, async (rig) => {
+  await rig.press('#later');
+  await rig.pause();
+  await focus(rig.page, '.dude-review-overlay');
+  await until(() => rig.mock('window.asked'), 'the page to ask for the focus');
+  await settleBrowserWork(rig.page);
+  assert.equal(await rig.top('document.activeElement.classList.contains("dude-review-overlay")'), true, 'it stays in Review');
+  await rig.key('b');
+  assert.deepEqual([(await rig.state()).tool, await rig.mock('document.getElementById("field").value')], ['box', '']);
+
+  // A smaller panel: the locked screen keeps its size, and the wheel moves the area, never the list.
+  await rig.top(`(() => { const host = document.querySelector('[data-t010-regression-host]'); host.style.width = '402px'; host.style.height = '302px'; })()`);
+  await rig.mouse('mouseWheel', 100, 80, { deltaX: 90, deltaY: 60 });
+  await until(() => rig.top('document.querySelector(".dude-review-engine").scrollTop > 0'), 'the area to pan');
+  await rig.top("window.__review.update({ active: false }); window.__review.update({ active: true })");
+  const now = await rig.settled();
+  assert.deepEqual([now.view.viewport.width, now.view.viewport.height, now.drifted, await rig.mock('list.scrollTop')], [640, 480, false, 0]);
+  assert.deepEqual(await rig.top('(({ scrollLeft, scrollTop }) => [scrollLeft, scrollTop])(document.querySelector(".dude-review-engine"))'), [90, 60], 'Back and Open Review keep the place');
+  const mark = await rig.box([50, 100], [150, 160]);
+  assert.deepEqual([mark.x1, mark.y1], [140, 160], 'marks follow the panned area');
+}));
+
+test('100 a mark belongs to what lies at its exact point, wherever it goes, and stays where it was if that fails', T100, (context) => inPlay(context, 'targets', `<style>div{position:absolute;top:40px;width:140px;height:80px;background:#def}</style>
+<div id="one" style="left:40px">One</div><div id="two" style="left:220px">Two</div><div id="long" style="left:400px;overflow:hidden">${'word '.repeat(2000)}</div><div id="under" style="top:160px;left:40px">Under</div><div id="over" style="top:160px;left:40px">Over</div>`, async (rig) => {
+  const { harness, run } = rig, marks = async () => (await rig.settled()).annotations.map((a) => [a.tool, a.x1, a.y1, a.element?.selector ?? null]);
+  const refused = async (code, message) => { const { error } = await rig.settled(); assert.equal(error?.code, code); assert.match(error.message, message); };
+  await rig.pause(); await harness.command({ type: 'tool', tool: 'comment' });
+  await rig.pressAt(100, 80);
+  await until(async () => (await marks()).length === 1, 'the pin');
+  await rig.drag([100, 80], [300, 80]);
+  assert.deepEqual(await marks(), [['comment', 300, 80, '#two']]);
+  await harness.command({ type: 'undo' });
+  assert.deepEqual(await marks(), [['comment', 100, 80, '#one']], 'Undo brings back the place and its target');
+  await harness.command({ type: 'redo' });
+  // The locked page may draw an element again. As long as it is the same, so is the target of a mark.
+  await rig.mock("(() => { const box = document.getElementById('one'); box.replaceWith(box.cloneNode(true)); })()");
+  await rig.pressAt(60, 60);
+  assert.deepEqual((await marks()).at(-1), ['comment', 60, 60, '#one']);
+  await harness.command({ type: 'undo' });
+
+  // Refused places: more text than Review keeps, the edge, nowhere, and a point with nothing on it.
+  const { id } = (await rig.state()).annotations[0];
+  await rig.drag([300, 80], [460, 80]);
+  await refused('review_element_too_large', /^The mark stays where it was\. Choose a smaller element/);
+  await rig.drag([300, 80], [635, 80]);
+  await refused('review_drawing_outside', /^The mark stays where it was\. Keep it fully inside/);
+  assert.equal((await run({ type: 'edit', id, changes: { x1: 5000 } })).code, 'review_drawing_outside');
+  assert.equal((await run({ type: 'edit', id, changes: { x1: -5 } })).code, 'review_invalid_input');
+  assert.deepEqual(await marks(), [['comment', 300, 80, '#two']]);
+  assert.ok((await run({ type: 'edit', id, changes: { x1: 100 } })).ok);
+  assert.deepEqual(await marks(), [['comment', 100, 80, '#one']], 'a typed place asks as well');
+
+  // Other shapes: the center counts, and an arrow counts by its head, which is where its drag began.
+  const box = await rig.box([230, 50], [350, 110]);
+  assert.equal(box.element.selector, '#two');
+  await rig.drag([350, 110], [250, 180]);
+  assert.deepEqual((await marks()).at(-1), ['box', 230, 50, '#two'], 'a new size keeps the target while its center does');
+  await harness.command({ type: 'edit', id: box.id, changes: { x1: 50, x2: 170 } });
+  assert.deepEqual((await marks()).at(-1), ['box', 50, 50, '#one']);
+  await harness.command({ type: 'tool', tool: 'arrow' });
+  await rig.drag([300, 100], [200, 220]);
+  assert.deepEqual((await marks()).at(-1), ['arrow', 200, 220, '#two']);
+
+  // A drawing over too much text is free: it points at nothing, and its words can still be edited.
+  const free = await rig.box([420, 50], [520, 110]);
+  assert.deepEqual([free.element, 'scrollBasis' in free], [null, false]);
+  await harness.command({ type: 'edit', id: free.id, changes: { comment: 'Too long', replacement: 'Shorter' } });
+
+  // A comment by keyboard goes to a point where the browser finds the chosen element, or nowhere.
+  await harness.command({ type: 'element', selector: '#two' });
+  assert.ok((await run({ type: 'addComment' })).ok);
+  assert.deepEqual((await marks()).at(-1), ['comment', 290, 80, '#two']);
+  await harness.command({ type: 'element', selector: '#under' });
+  const none = await run({ type: 'addComment' });
+  assert.deepEqual([none.code, /Choose another part/.test(none.message), (await marks()).length], ['review_anchor_invalid', true, 5]);
+  assert.equal((await run({ type: 'seal' })).value?.status, 'sealed', 'Send finds the same targets');
+  // Afterward the marks can be read. Choosing one is nothing to save.
+  await harness.command({ type: 'select', id });
+  const now = await rig.state();
+  assert.deepEqual([now.selectedId, now.dirty, now.editable], [id, false, false]);
+}));
+
+test('100 a mark whose place is still being checked is there when Play or another screen comes, and gone when it is deleted', T100, (context) => inPlay(context, 'waiting', '<button id="more">More</button><p id="n">0</p><script>more.onclick = () => { n.textContent = +n.textContent + 1; }</script>', async (rig) => {
+  const { harness } = rig, counts = async () => (await rig.state()).snapshots.map(({ annotations }) => annotations.length);
+  const { snapshotId: a } = await rig.pause();
+  await rig.play(); await rig.press('#more');
+  const { snapshotId: b } = await rig.pause();
+  await harness.command({ type: 'tool', tool: 'box' });
+  await rig.late(() => rig.drag([200, 200], [260, 240]), async () => { await rig.key('p'); assert.deepEqual([(await rig.state()).busy, (await rig.state()).mode], [true, 'pause']); });
+  await until(async () => (await rig.state()).mode === 'play', 'Play');
+  assert.deepEqual(await counts(), [0, 1], 'the box is on its screen');
+  assert.equal((await rig.pause()).snapshotId, b);
+  await rig.late(() => rig.drag([200, 300], [260, 340]), () => rig.top(`(() => { void window.__review.command({ type: 'snapshot', id: '${a}' }); })()`));
+  await until(async () => (await rig.state()).activeId === a, 'the other screen');
+  assert.deepEqual(await counts(), [0, 2]);
+
+  // An arrow key is held down, and then the mark is deleted. Nothing is left to move, and nothing to say about it.
+  await rig.box([300, 200], [360, 240]);
+  const said = (await rig.messages()).length;
+  await rig.late(async () => { await rig.key('ArrowRight'); await rig.key('ArrowRight', 0, { autoRepeat: true }); }, () => rig.key('Backspace'));
+  const now = await rig.settled();
+  assert.deepEqual([await counts(), now.error, (await rig.messages()).slice(said).filter(({ error }) => error)], [[0, 2], null, []]);
+}));
+
+test('100 a screen opens only when its copy is proven equal, and nobody loses the focus or a change meanwhile', T100, (context) => inPlay(context, 'meanwhile', '<button id="more">More</button><p id="n">0</p><script>more.onclick = () => { n.textContent = +n.textContent + 1; }</script>', async (rig) => {
+  const { harness } = rig;
+  await rig.top("(() => { const field = document.createElement('input'); field.id = 'notes'; field.style.cssText = 'position:fixed;right:0;bottom:0;z-index:2147483647'; document.querySelector('[data-t010-regression-host]').append(field); })()");
+  /** Starts a command, goes on to a field of Review at once, and types there until the command has ended. @param {any} action */
+  const typing = async (action) => {
+    await rig.top(`(() => { window.__done = null; window.__review.command(${JSON.stringify(action)}).then(() => 'done', ({ code }) => code).then((how) => { window.__done = how; });
+      const field = document.getElementById('notes'); field.value = ''; field.focus(); })()`);
+    let typed = '';
+    while (!await rig.top('window.__done')) { await rig.key('x'); typed += 'x'; }
+    assert.deepEqual(await rig.top("[document.activeElement.id, document.getElementById('notes').value]"), ['notes', typed]);
+    return rig.top('window.__done');
+  };
+  await rig.press('#more');
+  assert.equal(await typing({ type: 'pause' }), 'done');
+  const { activeId: a } = await rig.state();
+  await rig.play(); await rig.press('#more');
+  await rig.mock("document.body.append(document.createElement('video')); 0");
+  assert.equal(await typing({ type: 'pause' }), 'review_transient_unsupported');
+  await rig.mock("document.querySelector('video').remove()");
+  await rig.pause();
+  await rig.box([40, 5], [60, 25]);
+  const { workingRevision } = await harness.command({ type: 'save' }), working = structuredClone(harness.readWorking().state);
+
+  // One recording that leads to another screen, one mark whose target reads differently now, and one screen that looked different.
+  const like = (label, change) => ({ ...structuredClone(working.snapshots[0]), id: randomUUID(), label, ...change });
+  working.snapshots[1].annotations[0].element.text += ' or less';
+  working.snapshots.splice(1, 0, like('Screen C', { trace: [] }));
+  working.snapshots.push(like('Screen D', { view: { ...working.snapshots[0].view, signature: `sha256:${'0'.repeat(64)}` } }));
+  await harness.mount({ ...harness.opened, working, workingRevision });
+  assert.ok((await rig.run({ type: 'snapshot', id: a })).ok);
+  await rig.mock("setTimeout(() => { n.textContent = 'later'; }, 200); 0");
+  for (const { id, label } of (await rig.state()).snapshots.slice(1)) {
+    const refused = await rig.run({ type: 'snapshot', id });
+    assert.deepEqual([refused.code, refused.message.startsWith(`${label} could not be recreated exactly`), (await rig.state()).activeId], ['review_capture_mismatch', true, a]);
+    // The locked one had changed in the first of these eight seconds, when nobody could look.
+    await until(async () => (await rig.state()).drifted, 'the change to be noticed');
+  }
+
+  // A mark, or a Send, that comes right after a change does not wait for anyone to notice it.
+  assert.ok((await rig.run({ type: 'snapshot', id: a })).ok);
+  await rig.box([40, 5], [60, 25]);
+  for (const action of [{ type: 'addAtCenter' }, { type: 'seal' }]) {
+    await rig.mock("n.textContent += '!'; 0");
+    assert.equal((await rig.run(action)).code, 'review_capture_mismatch', action.type);
+    const now = await rig.state();
+    assert.deepEqual([now.drifted, now.annotations.length, now.blockers, fs.readdirSync(harness.reviewDirectory)], [true, 1, [], ['working.json']]);
+    assert.ok((await rig.run({ type: 'snapshot', id: a })).ok);
+  }
+}));
+
+test('100 a draft holds eight screens, 300 marks, and 100 steps for each screen', T100, (context) => inPlay(context, 'limits', '<button id="more">More</button><input id="name"><p id="n">0</p><script>more.onclick = () => { n.textContent = +n.textContent + 1; }</script>', async (rig) => {
+  const { harness } = rig;
+  await rig.pause();
+  await rig.box([200, 200], [300, 260]);
+  const saved = await harness.command({ type: 'save' }), { state } = harness.readWorking(), [screen] = state.snapshots;
+  const copy = (label, marks) => ({ ...screen, id: randomUUID(), label, annotations: Array.from({ length: marks }, () => ({ ...screen.annotations[0], id: randomUUID() })) });
+  const full = await harness.postJson('/api/needs-you/review/save', { requestHandle: harness.record.requestHandle, revision: harness.request.revision, submissionId: harness.opened.submissionId, workingRevision: saved.workingRevision,
+    working: { ...state, selectedId: null, caret: null, snapshots: [copy('Screen A', 299), ...[...'BCDEFGH'].map((letter) => copy(`Screen ${letter}`, 0))] } });
+  assert.equal(full.response.status, 202);
+  let now = await harness.mount({ ...harness.opened, working: harness.readWorking().state, workingRevision: full.payload.workingRevision });
+  assert.deepEqual([now.mode, now.totals, now.pause.code], ['play', { screens: 8, marks: 299, marked: 1 }, 'review_screen_limit']);
+  await rig.press('#name'); await rig.type('ab');
+  assert.equal(await rig.pressButton({ type: 'tool', tool: 'box' }), 'review_screen_limit');
+  await until(() => rig.mock("document.hasFocus() && document.activeElement.id === 'name'"), 'the field to have the focus again');
+  await rig.key('c');
+  assert.equal(await rig.mock("document.getElementById('name').value"), 'abc', 'a refusal at once keeps nobody from typing on');
+  const [first, second] = now.snapshots.map(({ id }) => id);
+
+  await rig.run({ type: 'snapshot', id: first });
+  await harness.command({ type: 'tool', tool: 'box' });
+  assert.ok((await rig.run({ type: 'addAtCenter' })).ok);
+  assert.equal((await rig.run({ type: 'addAtCenter' })).code, 'review_mark_limit');
+  assert.equal((await rig.state()).annotations.length, 300);
+
+  // At eight an unchanged Pause still returns. The first action ends that, and Retake still works.
+  await rig.play();
+  assert.deepEqual((await rig.state()).pause, { available: true, returnsTo: first, code: null, reason: null });
+  assert.equal((await rig.pause()).created, false);
+  await rig.play();
+  await rig.press('#more');
+  await until(async () => (await rig.state()).pause.code === 'review_screen_limit', 'the limit to count at once');
+  assert.ok((await rig.run({ type: 'retake', id: second })).ok);
+  now = await rig.state();
+  assert.deepEqual([now.activeId, now.snapshots.length, now.snapshots[1].trace.steps], [second, 8, 1]);
+
+  await rig.play();
+  await rig.mock('document.getElementById("more").focus()');
+  for (let step = 0; step < 99; step += 1) await rig.key('ArrowDown');
+  await until(async () => (await rig.state()).pause.returnsTo === null, 'the keys to be noticed');
+  assert.ok((await rig.run({ type: 'retake', id: second })).ok, 'a hundred steps are allowed');
+  await rig.play();
+  await rig.mock('document.getElementById("more").focus()');
+  await rig.key('ArrowDown');
+  await until(async () => (await rig.state()).pause.code === 'review_capture_mismatch', 'the step too many');
+  const refused = await rig.run({ type: 'retake', id: second });
+  assert.match(refused.message, /^This view took more than 100 steps/);
+  assert.deepEqual([(await rig.state()).pause.reason, (await rig.state()).snapshots[1].trace.steps], [refused.message, 100], 'the locked screen keeps all of its own');
+}));
+
+test('100 screens are renamed, retaken, and removed in place, each with its own history', T100, (context) => inPlay(context, 'screens', '<button id="more">More</button><p id="n">0</p><script>more.onclick = () => { n.textContent = +n.textContent + 1; }</script>', async (rig) => {
+  const { harness, run } = rig, labels = async () => (await rig.state()).snapshots.map(({ label }) => label);
+  const { snapshotId: a } = await rig.pause(), own = await rig.box([100, 200], [160, 240]);
+  await rig.play(); await rig.press('#more');
+  const { snapshotId: b } = await rig.pause();
+  await rig.box([200, 200], [260, 240]); await rig.box([200, 300], [260, 340]);
+
+  // A mark opens its screen, and Undo touches only that one, also in a later copy of it.
+  assert.ok((await run({ type: 'select', id: own.id })).ok);
+  let now = await rig.state();
+  assert.deepEqual([now.activeId, now.selectedId, now.canUndo], [a, own.id, true]);
+  await harness.command({ type: 'undo' });
+  assert.deepEqual((await rig.state()).snapshots.map(({ annotations }) => annotations.length), [0, 2]);
+  await run({ type: 'snapshot', id: b }); await run({ type: 'snapshot', id: a }); await harness.command({ type: 'redo' });
+  now = await rig.state();
+  assert.deepEqual([now.annotations, now.hiddenIds], [[own], []]);
+
+  for (const [label, expected] of [['  Invite  ', 'Invite'], ['Screen B', 'Screen B'], ['', 'Screen A']]) { assert.equal((await run({ type: 'rename', id: a, label })).value, expected); }
+  await run({ type: 'rename', id: a, label: 'Screen B' });
+  assert.deepEqual((await rig.state()).snapshots.map(({ name }) => name), ['Screen B (screen 1)', 'Screen B (screen 2)']);
+  for (const [label, message] of [['two\nlines', /one line/], ['a\u2028b', /one line/], ['\u00e4'.repeat(41), /limit is 80 bytes and this one has 82/]]) {
+    const refused = await run({ type: 'rename', id: a, label });
+    assert.equal(refused.code, 'review_label_invalid');
+    assert.match(refused.message, message);
+  }
+  await run({ type: 'rename', id: a, label: ' ' });
+  assert.deepEqual(await labels(), ['Screen A', 'Screen B']);
+
+  assert.equal((await run({ type: 'retake', id: a })).ok, false, 'only in Play');
+  await rig.play(); await rig.press('#more'); await rig.press('#more');
+  assert.deepEqual((await run({ type: 'retake', id: a })).value, { snapshotId: a, created: true });
+  now = await rig.state();
+  assert.deepEqual([now.activeId, now.snapshots[0].label, now.snapshots[0].annotations, now.snapshots[0].trace.steps, now.canUndo, now.canRedo], [a, 'Screen A', [], 2, false, false]);
+
+  assert.equal((await run({ type: 'remove', id: a })).value, b);
+  now = await rig.settled();
+  assert.deepEqual([now.mode, now.activeId, now.annotations.length, await rig.mock('n.textContent')], ['pause', b, 2, '1'], 'its neighbor is shown');
+  await run({ type: 'remove', id: b });
+  now = await rig.settled();
+  assert.deepEqual([now.mode, now.snapshots, now.pause.available], ['play', [], true]);
+  await rig.press('#more');
+  await rig.pause();
+  assert.deepEqual([await labels(), (await rig.steps()).length], [['Screen A'], 2], 'Play went on where that screen stood');
+  assert.equal(harness.readWorking().state.snapshots.length, 1);
+}));
+
+test('100 a conflict, a failed save, or a late one overwrites nothing, and what is not saved stays visible', T100, (context) => inPlay(context, 'saving', '<button id="more">More</button><p>Text</p>', async (rig) => {
+  const { harness } = rig, save = (working, workingRevision) => harness.postJson('/api/needs-you/review/save', { requestHandle: harness.record.requestHandle, revision: harness.request.revision, submissionId: harness.opened.submissionId, workingRevision, working });
+  await rig.pause();
+  const mark = await rig.box([200, 200], [300, 260]);
+  await until(async () => !(await rig.state()).dirty, 'the automatic save');
+  assert.equal(harness.readWorking().state.snapshots[0].annotations.length, 1);
+
+  // The server cannot write for a moment.
+  const real = harness.adapter.saveReview;
+  const { ReviewError } = await import('../../src/extensions/dude/lib/review.mjs');
+  harness.adapter.saveReview = async () => { throw new ReviewError('review_write_failed', 503); };
+  await harness.command({ type: 'edit', id: mark.id, changes: { comment: 'Match the width.' } });
+  await harness.command({ type: 'notes', text: 'Two\nlines' });
+  let now = await until(async () => { const state = await rig.state(); return state.saveError && state; }, 'the failed save');
+  assert.deepEqual([now.dirty, now.unsaved, now.error.action], [true, ['Screen A, mark 1: \u201cMatch the width.\u201d', 'Overall notes: \u201cTwo\nlines\u201d'], 'save']);
+  assert.deepEqual(now.saveError, { code: 'review_write_failed', message: 'Review files could not be saved. Your working markup is retained.' });
+  harness.adapter.saveReview = real;
+  await harness.command({ type: 'tool', tool: 'comment' });
+  now = await until(async () => { const state = await rig.state(); return !state.dirty && state; }, 'the next automatic save');
+  assert.deepEqual([now.saveError, now.unsaved, now.error], [null, [], null]);
+
+  // What changes while a save is under way, here a note and the shown screen, is not lost and is saved next.
+  const held = () => { /** @type {any} */ const save = {}; harness.adapter.saveReview = async (input) => { harness.adapter.saveReview = real; await new Promise((resolve) => { save.goOn = resolve; }); return real(input); }; return save; };
+  let late = held();
+  await harness.command({ type: 'notes', text: 'first' });
+  await until(() => late.goOn, 'the automatic save to start');
+  await harness.command({ type: 'notes', text: 'second' });
+  await rig.play();
+  assert.deepEqual([(await rig.state()).saving, harness.readWorking().state.notes], [true, 'Two\nlines']);
+  late.goOn();
+  now = await until(async () => { const state = await rig.state(); return !state.dirty && state; }, 'the save after it');
+  assert.deepEqual([now.mode, now.notes, harness.readWorking().state.notes], ['play', 'second', 'second']);
+  await rig.pause();
+  now = await until(async () => { const state = await rig.state(); return !state.dirty && state; }, 'everything to be saved');
+
+  // Another window saves first.
+  const other = { ...harness.readWorking().state, notes: 'from elsewhere' };
+  assert.equal((await save(other, now.workingRevision)).response.status, 202);
+  await harness.command({ type: 'rename', id: now.activeId, label: 'Mine' });
+  await until(async () => (await rig.state()).saveError?.code === 'review_conflict', 'the conflict');
+  const saves = () => harness.network.filter(({ request }) => request.url.endsWith('/review/save')).length, tried = saves();
+  await harness.command({ type: 'edit', id: mark.id, changes: { x1: 210 } });
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  assert.equal(saves(), tried, 'nothing is tried again by itself');
+  assert.deepEqual((await rig.state()).unsaved, ['Mine was called \u201cScreen A\u201d.', 'Mine, mark 1 was moved.']);
+  assert.equal((await rig.run({ type: 'save' })).code, 'review_conflict');
+  assert.equal((await rig.run({ type: 'seal' })).code, 'review_conflict');
+  assert.deepEqual([harness.readWorking().state.notes, fs.readdirSync(harness.reviewDirectory)], ['from elsewhere', ['working.json']]);
+
+  // Opened again, the newer draft is there, in Play, and its mark finds its target.
+  const again = await harness.postJson('/api/needs-you/review/open', { requestHandle: harness.record.requestHandle, revision: harness.request.revision, submissionId: harness.opened.submissionId });
+  now = await harness.mount(again.payload);
+  assert.deepEqual([now.mode, now.notes, now.snapshots[0].label, now.selectedId, now.canUndo, now.dirty, now.saveError], ['play', 'from elsewhere', 'Screen A', null, false, false, null]);
+  await rig.run({ type: 'select', id: mark.id });
+  now = await rig.state();
+  assert.deepEqual([now.mode, now.selectedId, now.hiddenIds], ['pause', mark.id, []]);
+
+  // An answer that comes after the workspace has closed reaches nobody.
+  late = held();
+  await harness.command({ type: 'notes', text: 'last' });
+  await until(() => late.goOn, 'the last save to start');
+  await rig.top('window.__review.dispose()');
+  const told = await rig.top('window.__reviewChanges.length');
+  late.goOn();
+  await settleBrowserWork(rig.page);
+  assert.equal(await rig.top('window.__reviewChanges.length'), told);
+}));
+
+test('100 a failed Send names the mark or the screen, and late answers change nothing but their own review', T100, (context) => inPlay(context, 'sending', '<button id="more">More</button><p id="n">0</p><script>more.onclick = () => { n.textContent = +n.textContent + 1; }</script>', async (rig) => {
+  const { harness, run } = rig, { ReviewError } = await import('../../src/extensions/dude/lib/review.mjs'), real = harness.adapter.sealReview;
+  const { snapshotId: a } = await rig.pause(), mark = await rig.box([100, 200], [160, 240]);
+  await rig.play(); await rig.press('#more');
+  const { snapshotId: b } = await rig.pause();
+  await rig.box([200, 200], [260, 240]);
+  let asked = 0;
+  const refuse = (code, detail, message) => { harness.adapter.sealReview = async () => { asked += 1; throw Object.assign(new ReviewError(code, 409, detail), { message }); }; };
+
+  refuse('review_anchor_invalid', { snapshotId: a, annotationId: mark.id }, 'Screen 1 (Screen A): The marked element is missing.');
+  let refused = await rig.top(`window.__review.command({ type: 'seal' }).catch(({ code, snapshotId, annotationId }) => ({ code, snapshotId, annotationId }))`);
+  assert.deepEqual(refused, { code: 'review_anchor_invalid', snapshotId: a, annotationId: mark.id });
+  assert.deepEqual((await rig.messages()).at(-1), { message: 'Screen 1 (Screen A): The marked element is missing.', error: true, code: 'review_anchor_invalid', action: 'seal', snapshotId: a, annotationId: mark.id });
+  const blockers = async () => (await rig.state()).blockers.map(({ snapshotId, annotationId, message }) => [snapshotId, annotationId, message]);
+  assert.deepEqual(await blockers(), [[a, mark.id, 'The marked element is missing.']], 'without a name that a change could make wrong');
+  assert.equal((await run({ type: 'seal' })).code, 'review_anchor_invalid');
+  assert.equal(asked, 1, 'the same mark is not tried again');
+  assert.ok((await run({ type: 'select', id: mark.id })).ok, 'Show the mark');
+  await harness.command({ type: 'edit', id: mark.id, changes: { comment: 'Only a text' } });
+  assert.equal((await blockers()).length, 1);
+  await harness.command({ type: 'edit', id: mark.id, changes: { x1: 110 } });
+  assert.deepEqual(await blockers(), [], 'a new place may be right');
+
+  refuse('review_capture_mismatch', { snapshotId: b }, 'Screen 2 (Screen B): Another screen.');
+  assert.equal((await run({ type: 'seal' })).code, 'review_capture_mismatch');
+  assert.deepEqual(await blockers(), [[b, null, 'Another screen.']]);
+  await run({ type: 'seal' });
+  assert.equal(asked, 3, 'a screen may come out right the next time');
+  await run({ type: 'snapshot', id: b });
+  await harness.command({ type: 'delete', id: (await rig.state()).annotations[0].id });
+  assert.deepEqual(await blockers(), []);
+  assert.deepEqual(fs.readdirSync(harness.reviewDirectory), ['working.json']);
+
+  // While a Send is under way, the mock in Play takes no press. It does again after one that failed.
+  await rig.play();
+  harness.adapter.sealReview = () => new Promise((_, reject) => { harness.goOn = () => reject(new ReviewError('review_capture_failed', 503)); });
+  await rig.top(`(() => { window.__sent = window.__review.command({ type: 'seal' }).catch(({ code }) => code); })()`);
+  await until(() => harness.goOn, 'the first Send to reach the server');
+  await rig.pressAt(...await rig.at('#more'));
+  harness.goOn(); harness.goOn = null;
+  assert.equal(await rig.top('window.__sent'), 'review_capture_failed');
+  assert.equal(await rig.mock('n.textContent'), '1');
+  await rig.press('#more');
+
+  // Back, while a Pause waits for the mock: the screen is not added, and Play goes on where it was.
+  await rig.late(() => rig.top(`(() => { window.__late = window.__review.command({ type: 'pause' }).then(() => 'locked', ({ code }) => code); })()`), () => rig.top('window.__review.update({ active: false })'));
+  assert.equal(await rig.top('window.__late'), 'review_superseded');
+  await rig.top('window.__review.update({ active: true })');
+  let now = await rig.settled();
+  assert.deepEqual([now.mode, now.snapshots.length, now.pending, await rig.mock('n.textContent')], ['play', 2, null, '2']);
+  assert.ok((await rig.pause()).created);
+  assert.equal((await rig.steps()).length, 2, 'its recording went on');
+
+  // Back does not end a Send. Its result still belongs to this review, and moves no focus.
+  harness.adapter.sealReview = async (input) => { await new Promise((resolve) => { harness.goOn = resolve; }); return real(input); };
+  await rig.top(`(() => { const field = document.createElement('input'); field.id = 'elsewhere'; document.body.append(field); window.__sent = window.__review.command({ type: 'seal' }); })()`);
+  await until(() => harness.goOn, 'the Send to reach the server');
+  now = await rig.state();
+  assert.deepEqual([now.off.code, now.sealing, now.pause.available], ['review_busy', true, false]);
+  assert.equal((await run({ type: 'play' })).code, 'review_busy');
+  await rig.top("window.__review.update({ active: false }); document.getElementById('elsewhere').focus()");
+  harness.goOn();
+  assert.equal((await rig.top('window.__sent')).response.action, 'annotations');
+  now = await rig.state();
+  assert.deepEqual([now.status, now.ready, now.off.code, await rig.top('document.activeElement.id')], ['sealed', true, 'review_historical', 'elsewhere']);
+
+  // Nothing speaks after the engine is gone, although the mock still owed it an answer.
+  await rig.mock('window.slow = true; 0');
+  await rig.top('window.__review.update({ active: true })');
+  await until(() => rig.mock('window.asked() > 0'), 'the locked screen to be looked at again');
+  const said = () => rig.top('[window.__reviewChanges.length, window.__reviewMessages.length]');
+  await rig.top('window.__review.dispose()');
+  const last = await said();
+  await settleBrowserWork(rig.page);
+  assert.deepEqual(await said(), last);
+}));
+
+test('100 Pause names each thing that it cannot check, in fixed words, and never repeats a word of the mock', T100, (context) => inPlay(context, 'reasons', `
+<p id="place"></p><img id="photo" alt="" src="photo.svg" style="width:9px"><script>window.forge = null; addEventListener('message', (e) => {
+  if (!window.forge || e.data?.op !== window.forge.op) return; e.stopImmediatePropagation(); parent.postMessage({ type: 'dude-review-result', channel: e.data.channel, id: e.data.id, ...window.forge.answer }, '*'); }, true);
+addEventListener('message', (e) => { window.channel ??= e.data?.channel; }, true);</script>`, async (rig) => {
+  const { PAUSE_REASONS, UNSUPPORTED_REASONS } = await import('../../src/extensions/dude/ui/review/inspector.mjs'), WORDS = 'Words of the mock';
+  const svg = (inner) => `<svg width="24" height="24"><title>${WORDS}</title>${inner}</svg>`;
+  const moving = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"><animate attributeName="x" to="9" dur="1s"/></rect></svg>')}`;
+  const content = { 'icon-reference': svg('<use href="#none"/>'), 'other-svg': svg(`<text>${WORDS}</text>`), 'paint-reference': svg('<rect width="9" height="9" fill="url(#none)"/>'),
+    'embedded-page': `<iframe title="${WORDS}"></iframe>`, video: `<video width="40" height="30" title="${WORDS}"></video>`, 'unreadable-image': `<img alt="${WORDS}" src="${moving}">`, 'unreadable-canvas': '<canvas id="canvas" width="9" height="9"></canvas>' };
+  assert.deepEqual(Object.keys(content), Object.keys(UNSUPPORTED_REASONS));
+  const refusal = async () => { const { ok, code, message } = await rig.run({ type: 'pause' }); assert.equal(ok, false); assert.ok(!message.includes(WORDS)); return [code, message]; };
+  for (const [reason, html] of Object.entries(content)) {
+    await rig.mock(`(async () => { place.innerHTML = ${JSON.stringify(html)}; await photo.decode(); document.getElementById('canvas')?.getContext('2d').drawImage(photo, 0, 0); await Promise.all([...document.images].map((i) => i.decode().catch(() => {}))); })()`);
+    assert.deepEqual(await refusal(), ['review_transient_unsupported', `This view contains something that a fresh capture cannot verify. ${UNSUPPORTED_REASONS[reason]}`]);
+  }
+  await rig.mock("place.innerHTML = ''");
+
+  // The mock can answer for its bridge. Only a listed reason gets through, and only with its own fixed words.
+  const unavailable = ['review_unavailable', 'The review is unavailable. Your markup stays in this tab.'];
+  for (const [answer, expected] of [
+    [{ error: 'review_transient_unsupported', reason: WORDS }, unavailable], [{ error: 'review_transient_unsupported', reason: 'video', note: WORDS }, unavailable],
+    [{ error: `<b>${WORDS}</b>` }, unavailable], [{ result: {}, reason: 'video' }, unavailable], [{ error: 'review_not_ready', reason: 'constructor' }, unavailable],
+    ...[{ error: 'review_transient_unsupported', reason: 'form-submission' }, { result: { trace: [], skipped: [], submitted: true } }].map((answer) => [answer, ['review_transient_unsupported', PAUSE_REASONS['form-submission']]]),
+  ]) {
+    await rig.mock(`window.forge = ${JSON.stringify({ op: 'freeze', answer })}; 0`);
+    assert.deepEqual(await refusal(), expected, JSON.stringify(answer));
+  }
+  await rig.mock('window.forge = null; 0');
+  const { snapshotId } = await rig.pause();
+  assert.ok(snapshotId, 'and the same mock can be locked without any of it');
+
+  // This browser's sandbox runs no submit handler, WebKit's does. Its bridge then says so at once, as here.
+  await rig.play();
+  await rig.mock("parent.postMessage({ type: 'dude-review-played', channel, steps: 1, changed: true, submitted: true }, '*')");
+  const now = await until(async () => { const state = await rig.state(); return !state.pause.available && state; }, 'the submitted form');
+  assert.deepEqual(now.pause, { available: false, returnsTo: null, code: 'review_transient_unsupported', reason: 'Capture cannot repeat a submitted form.' });
+  assert.ok((await rig.run({ type: 'restart' })).ok);
+  assert.equal((await rig.state()).pause.available, true, 'starting again is the way out');
+}, { assets: { 'photo.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/></svg>' } }));
+
+test('100 another theme, palette, or display scale closes the screens of a draft until it is back or they are gone', T100, (context) => inPlay(context, 'settings', '<button id="more">More</button><p id="n">0</p><script>more.onclick = () => { n.textContent = +n.textContent + 1; }</script>', async (rig) => {
+  const { harness, page, run } = rig, update = async (next) => { await rig.top(`window.__review.update(${JSON.stringify(next)})`); return rig.state(); };
+  const dark = () => rig.mock("matchMedia('(prefers-color-scheme: dark)').matches");
+  await update({ theme: 'dark' });
+  await until(dark, 'the mock to follow the tone, which no screen binds yet');
+  const { snapshotId } = await rig.pause(), mark = await rig.box([200, 200], [300, 260]);
+  const closed = (now, code) => assert.deepEqual([now.stale, now.staleCode, now.editable, now.canRemove, now.hiddenIds, now.snapshots[0].annotations.length], [true, code, false, code === 'view', [mark.id], 1]);
+
+  let now = await update({ theme: 'light' });
+  closed(now, 'view');
+  assert.match(now.staleReason, /in the other theme.*can be read.*Change back, or remove them/);
+  for (const action of [{ type: 'seal' }, { type: 'edit', id: mark.id, changes: { comment: 'no' } }, { type: 'rename', id: snapshotId, label: 'no' }]) assert.equal((await run(action)).code, 'review_source_changed');
+  now = await update({ theme: 'dark' });
+  assert.deepEqual([now.stale, now.hiddenIds, now.error], [false, [], null], 'it ends by itself');
+
+  // The same display scale and colors belong to it.
+  // Emulation reports a new scale only together with a new size.
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 650, height: 480, deviceScaleFactor: 2, mobile: false });
+  await until(async () => (await rig.state()).stale, 'the other display scale');
+  assert.match((await rig.state()).staleReason, /display with another scale/);
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 640, height: 480, deviceScaleFactor: 1, mobile: false });
+  await until(async () => !(await rig.state()).stale, 'the first display scale');
+  await rig.top("document.querySelector('[data-t010-regression-host]').style.setProperty('--colorBrandStroke1', '#ff00ff')");
+  assert.match((await update({})).staleReason, /other theme colors/);
+
+  // Play goes on in the new tone, with its recording. Without the old screen it can be locked again.
+  await update({ theme: 'light' });
+  assert.ok((await run({ type: 'play' })).ok);
+  await until(async () => !await dark(), 'the played mock to follow');
+  await rig.press('#more');
+  now = await rig.state();
+  assert.deepEqual([now.off, now.pause.available, now.pause.reason], [null, false, now.staleReason]);
+  assert.equal((await run({ type: 'snapshot', id: snapshotId })).code, 'review_source_changed');
+  await run({ type: 'remove', id: snapshotId });
+  now = await rig.state();
+  assert.deepEqual([now.stale, now.staleCode, now.pause.available], [false, null, true]);
+  await rig.pause();
+  now = await rig.state();
+  assert.deepEqual([now.view.viewport.theme, now.palette.selection, now.snapshots[0].trace.steps], ['light', 'rgb(255, 0, 255)', 1]);
+
+  // A changed source is for good.
+  await rig.box([200, 200], [300, 260]);
+  now = await update({ revision: 'another' });
+  assert.deepEqual([now.staleCode, now.off.code, now.canRemove], ['source', 'review_source_changed', false]);
+  assert.match(now.staleReason, /Ask for a new review/);
+  assert.equal(harness.readWorking().version, 2);
+}));
+
+test('100 the live mock has its size before it loads, follows the panel until the first action, and fits the image limit', T100, (context) => inPlay(context, 'size', `
+<button id="more">More</button><p id="first"></p><div id="wide" style="height:20px"></div><script>document.getElementById('first').textContent = innerWidth + ' x ' + innerHeight;</script>`, async (rig) => {
+  const size = () => rig.top('(({ clientWidth, clientHeight }) => [clientWidth, clientHeight])([...document.querySelectorAll(".dude-review-frame iframe")].at(-1))'), first = () => rig.mock("document.getElementById('first').textContent");
+  const area = (width, height) => rig.top(`(() => { const { style } = document.querySelector('[data-t010-regression-host]'); style.width = '${width + 2}px'; style.height = '${height + 2}px'; })()`);
+  assert.deepEqual([await first(), await size()], ['640 x 480', [640, 480]], 'its first script already sees the final size');
+  await area(500, 400);
+  await until(async () => (await size())[0] === 500, 'the mock to follow');
+  await rig.press('#more');
+  await until(() => rig.top("document.querySelector('.dude-review-frame').classList.contains('dude-review-frame-pinned')"), 'the first action');
+  await area(300, 250);
+  await settleBrowserWork(rig.page);
+  assert.deepEqual(await size(), [500, 400], 'a notice or the strip takes room from the area, never from the mock in use');
+  assert.equal((await rig.run({ type: 'restart' })).ok, true);
+  assert.deepEqual([await size(), await first()], [[300, 250], '300 x 250']);
+  await rig.pause();
+  assert.equal(await first(), '300 x 250', 'and so does every copy');
+
+  // A drag of the toolbar ends in Review, although it passes over the mock.
+  await rig.play();
+  await area(640, 480);
+  await rig.top(`(() => { const grip = document.createElement('div'); grip.style.cssText = 'position:fixed;right:0;top:0;width:40px;height:40px;z-index:2147483647'; window.__dragged = [];
+    grip.onpointerdown = () => { window.__dragged.push('down'); }; document.addEventListener('pointerup', () => window.__dragged.push('up')); document.querySelector('[data-t010-regression-host]').append(grip); })()`);
+  await rig.drag([620, 20], [100, 100]);
+  assert.deepEqual(await rig.top('window.__dragged'), ['down', 'up']);
+  // A native menu keeps the release for itself. On a Mac, a press with Ctrl opens one as well.
+  for (const menu of [{ button: 'right', buttons: 2 }, { button: 'left', buttons: 1, modifiers: 2 }]) {
+    await rig.mouse('mousePressed', 620, 20, { clickCount: 1, ...menu });
+    await rig.top("document.dispatchEvent(new MouseEvent('contextmenu')); 0");
+    await rig.reach('#more');
+  }
+  await rig.press('#more');
+  await until(async () => (await rig.state()).pause.returnsTo === null, 'the mock to take presses again');
+}));
+
+test('100 in a panel wider than an image may be, the mock is as wide as the image', T100, (context) => inPlay(context, 'wide', '<p>Text</p>', async (rig) => {
+  assert.equal(await rig.mock('innerWidth'), 2048, 'at two device pixels for each CSS pixel');
+  assert.ok((await rig.pause()).created);
+}, { width: 2300, deviceScale: 2 }));
+
+test('100 keys reach the tools and the selected mark, and a drawer leaves room to see it', T100, (context) => inPlay(context, 'keys', '<div id="one" style="position:absolute;left:40px;top:80px;width:160px;height:120px;background:#def">One</div><div id="two" style="position:absolute;left:560px;top:80px;width:70px;height:60px;background:#fed">Two</div>', async (rig) => {
+  const { harness } = rig, name = () => rig.top("document.querySelector('.dude-review-overlay').getAttribute('aria-label')");
+  await rig.top("(() => { const button = document.createElement('button'); button.id = 'tool'; button.style.cssText = 'position:fixed;right:0;bottom:0;z-index:2147483647'; document.querySelector('[data-t010-regression-host]').append(button); button.addEventListener('keydown', (e) => window.__review.handleKeyDown(e)); button.focus(); })()");
+  await rig.key('p');
+  await until(async () => (await rig.state()).mode === 'pause', 'P to pause');
+  assert.equal(await rig.top('document.activeElement.id'), 'tool', 'someone at the keyboard stays on the button');
+  await rig.key('b');
+  assert.deepEqual([(await rig.state()).tool, await name()], ['box', 'Screen A, locked. Box tool.']);
+  const mark = await rig.box([60, 100], [140, 160]);
+
+  for (let press = 0; press < 6; press += 1) await rig.key('ArrowRight');
+  let [moved] = (await rig.settled()).annotations;
+  assert.deepEqual([moved.x1, moved.y1, moved.x2, moved.y2, moved.element.selector], [84, 100, 164, 160, '#one']);
+  await rig.key('ArrowDown', 8);
+  [moved] = (await rig.settled()).annotations;
+  assert.deepEqual([moved.x1, moved.y1, moved.x2, moved.y2], [84, 100, 164, 164], 'Shift changes the size');
+  assert.match((await rig.messages()).at(-1).message, /^Mark 1: x 84, y 100, 80 by 64\./);
+
+  await harness.command({ type: 'edit', id: mark.id, changes: { x1: 562, y1: 90, x2: 600, y2: 130 } });
+  // The area is 640 px wide, less a scroll bar that takes room, as with a mouse on a Mac.
+  const area = (name) => rig.top(`document.querySelector(".dude-review-engine").${name}`), left = () => area('scrollLeft');
+  await rig.run({ type: 'reveal', right: 300 });
+  const just = 600 + 12 + 12 - (await area('clientWidth') - 300);
+  assert.equal(await left(), just, 'just enough');
+  await rig.run({ type: 'reveal', right: 600 });
+  assert.equal(await left(), just, 'too little room moves nothing');
+  await rig.run({ type: 'reveal', right: 0 });
+  assert.deepEqual([await left(), await area('clientWidth'), await area('clientHeight')], [0, 640, 480], 'closed, it leaves no scroll bar behind');
+  await rig.key('p');
+  await until(async () => (await rig.state()).mode === 'play', 'P to play');
+}));
+
 test('T010 mounts the vanilla engine under current Fluent tokens and seals real source-aligned evidence', { timeout: 120_000, concurrency: false }, async (reviewTest) => {
       const baseline = await prepareT010Baseline(reviewTest);
       if (!baseline) return;
@@ -22979,7 +19771,7 @@ test('T010 mounts the vanilla engine under current Fluent tokens and seals real 
           instance.url,
         ), { headers: { origin: 'null' }, signal: AbortSignal.timeout(DEADLINE_MS) })).status, 403);
 
-        const mount = async (openReview, pending, theme, zeroWidth = false) => {
+        const mount = async (openReview, pending, theme, zeroWidth = false, scroll = 0) => {
           await evaluate(reviewPage, `(async () => {
             window.__review?.dispose?.();
             document.querySelector('[data-t010-review-host]')?.remove();
@@ -23020,6 +19812,19 @@ test('T010 mounts the vanilla engine under current Fluent tokens and seals real 
             `${openReview.submissionId} mounted review ready`,
             15_000,
           );
+          // Play scrolls the mock itself, with the ordinary wheel. Pause locks what it reached.
+          if (scroll) {
+            // This browser sends a wheel turn where its last picture shows a frame, so the pointer has to arrive in the mock first.
+            const source = await attachT010SourceFrame({ page: reviewPage, opened: openReview });
+            await until(async () => {
+              await reviewPage.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 200, y: 300 });
+              return source.evaluate("document.documentElement.matches(':hover')");
+            }, 'the pointer over the mock');
+            await reviewPage.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 200, y: 300, deltaX: 0, deltaY: scroll });
+            await until(() => evaluate(reviewPage, `window.__review.getState().pause.available
+              && document.querySelector('.dude-review-frame').classList.contains('dude-review-frame-pinned')`), 'the first scroll');
+          }
+          await evaluate(reviewPage, `window.__review.command({ type: 'pause' })`);
           return evaluate(reviewPage, `window.__review.getState()`);
         };
         const command = (action, timeout = 10_000) => evaluate(reviewPage, `Promise.race([
@@ -23086,21 +19891,26 @@ test('T010 mounts the vanilla engine under current Fluent tokens and seals real 
         // A transient video is rejected by real CDP capture. Working markup
         // survives and the owned browser profile exits on the failure path.
         const hostileWorking = {
-          annotations: [{
-            id: randomUUID(), tool: 'box', x1: 40, y1: 60, x2: 160, y2: 140,
-            comment: '', replacement: '', styleNote: '', element: null,
+          snapshots: [{
+            id: randomUUID(), label: 'Screen A', trace: [],
+            view: {
+              viewport: {
+                width: 360, height: 600, scrollX: 0, scrollY: 0, deviceScale: 1,
+                theme: 'light', documentWidth: 360, documentHeight: 900,
+              },
+              scrolls: [],
+              signature: workspace.revision('hostile-view-that-must-not-be-trusted'),
+            },
+            stateRevision: workspace.revision('hostile-state-that-must-not-be-trusted'),
+            annotations: [{
+              id: randomUUID(), tool: 'box', x1: 40, y1: 60, x2: 160, y2: 140,
+              comment: '', replacement: '', styleNote: '', element: null,
+            }],
           }],
           notes: 'Transient fixture must not seal.',
           tool: 'box',
           selectedId: null,
           caret: null,
-          view: {
-            viewport: {
-              width: 360, height: 600, scrollX: 0, scrollY: 0, deviceScale: 1,
-              theme: 'light', documentWidth: 360, documentHeight: 900,
-            },
-            signature: workspace.revision('hostile-view-that-must-not-be-trusted'),
-          },
           palette: {
             stroke: '#d13438', background: '#ffffff', foreground: '#242424',
             highlightFill: '#fff4ce', highlightStroke: '#c19c00',
@@ -23161,7 +19971,12 @@ test('T010 mounts the vanilla engine under current Fluent tokens and seals real 
         let engineState;
         for (const entry of matrix) {
           await navigate(reviewPage, null, entry.width, entry.theme, origin, 600, false, entry.scale);
-          engineState = await mount(stableOpen, stablePending, entry.theme, entry.zero);
+          const current = await postJson('/api/needs-you/review/open', {
+            requestHandle: stablePending.record.requestHandle,
+            revision: stableRequest.revision,
+            submissionId: stableOpen.submissionId,
+          });
+          engineState = await mount(current.payload, stablePending, entry.theme, entry.zero, entry === matrix.at(-1) ? 300 : 0);
           await evaluate(reviewPage, `(() => {
             const host = document.querySelector('[data-t010-review-host]');
             const probe = document.createElement('button');
@@ -23206,15 +20021,19 @@ test('T010 mounts the vanilla engine under current Fluent tokens and seals real 
           assert.equal(geometry.iframeTitle, 'Canonical HTML mock');
           assert.equal(geometry.sandbox, 'allow-scripts');
           assert.equal(geometry.overlayRole, 'group');
-          assert.match(geometry.overlayLabel, /Reviewed HTML document/);
+          assert.equal(geometry.overlayLabel, 'Screen A, locked. Select tool.');
           assert.equal(geometry.focused, true);
           assert.notEqual(geometry.outline, 'none');
           assert.ok(geometry.tokenStroke);
           assert.deepEqual(paletteChannels(engineState.palette.stroke), paletteChannels(geometry.tokenStroke));
-          if (entry !== matrix.at(-1)) await evaluate(reviewPage, `window.__review.dispose()`);
+          if (entry !== matrix.at(-1)) {
+            await command({ type: 'remove', id: engineState.activeId });
+            await command({ type: 'save' });
+            await evaluate(reviewPage, `window.__review.dispose()`);
+          }
         }
+        assert.equal(engineState.view.viewport.scrollY, 300);
 
-        await command({ type: 'scroll', x: 0, y: 300 });
         await focus(reviewPage, '.dude-review-overlay');
         await key(reviewPage, 'b', 'KeyB');
         await until(() => evaluate(reviewPage, `window.__review.getState().tool === 'box'`), 'box keyboard shortcut');
@@ -23594,7 +20413,7 @@ test('T010 mounts the vanilla engine under current Fluent tokens and seals real 
 
         // Inject each reachable exclusive-write failure after a real capture.
         // Cleanup may remove only adapter-created partials and must retain work.
-        for (const filename of ['report.md', 'annotated.png', 'provenance.json']) {
+        for (const filename of ['report.md', 'snapshot-01.png', 'provenance.json']) {
           const originalOpenSync = fs.openSync;
           const failureProfiles = profileOwnership.receipt();
           fs.openSync = function injectedOpen(target, ...args) {
@@ -23639,9 +20458,9 @@ test('T010 mounts the vanilla engine under current Fluent tokens and seals real 
           text: liveInput.revisionText,
         });
         assert.deepEqual(fs.readdirSync(stableReviewDirectory).sort(), [
-          'annotated.png',
           'provenance.json',
           'report.md',
+          'snapshot-01.png',
           'working.json',
         ]);
         const events = await evaluate(reviewPage, `({
@@ -23665,7 +20484,7 @@ test('T010 mounts the vanilla engine under current Fluent tokens and seals real 
         assert.equal(duplicateSeal.response.status, 409);
         assert.equal(duplicateSeal.payload.error, 'review_sealed');
         const evidenceBytes = Object.fromEntries(
-          ['working.json', 'report.md', 'annotated.png', 'provenance.json']
+          ['working.json', 'report.md', 'snapshot-01.png', 'provenance.json']
             .map((name) => [name, fs.readFileSync(path.join(stableReviewDirectory, name))]),
         );
         const sourceBytes = fs.readFileSync(path.join(workspace.root, ...workspace.stable.artifactPath.split('/')));
@@ -23683,7 +20502,7 @@ test('T010 mounts the vanilla engine under current Fluent tokens and seals real 
         };
         for (const [name, absolute, mutate] of [
           ['report', path.join(stableReviewDirectory, 'report.md'), (bytes) => Buffer.concat([bytes, Buffer.from('tamper')])],
-          ['image', path.join(stableReviewDirectory, 'annotated.png'), (bytes) => {
+          ['image', path.join(stableReviewDirectory, 'snapshot-01.png'), (bytes) => {
             const changed = Buffer.from(bytes);
             changed[Math.floor(changed.length / 2)] ^= 1;
             return changed;
@@ -23694,7 +20513,7 @@ test('T010 mounts the vanilla engine under current Fluent tokens and seals real 
         ]) {
           const original = name === 'source' ? sourceBytes : evidenceBytes[
             name === 'report' ? 'report.md'
-              : name === 'image' ? 'annotated.png'
+              : name === 'image' ? 'snapshot-01.png'
                 : name === 'provenance' ? 'provenance.json' : 'working.json'
           ];
           fs.writeFileSync(absolute, mutate(original));
@@ -23730,10 +20549,7 @@ test('T010 mounts the vanilla engine under current Fluent tokens and seals real 
           assert.equal(historical.status, 'historical');
           assert.equal(historical.editable, false);
           assert.equal(historical.evidence.report, validated.report.text);
-          assert.equal(
-            Buffer.from(historical.evidence.image.base64, 'base64').equals(validated.image.bytes),
-            true,
-          );
+          assert.equal(historical.evidence.snapshots[0].imageRevision, `sha256:${sha256(evidenceBytes['snapshot-01.png'])}`);
           await assert.rejects(
             historicalAdapter.saveReview({
               ...validationInput,
@@ -23783,7 +20599,7 @@ test('T010 mounts the vanilla engine under current Fluent tokens and seals real 
         assert.equal(toolDetails.review.report.text.includes(literalComment), true);
         assert.match(toolDetails.review.report.text, /Source-bound JSON asset ✓/);
         for (const tool of ['box', 'circle', 'arrow', 'line', 'highlight', 'comment']) {
-          assert.match(toolDetails.review.report.text, new RegExp(`## \\d+\\. ${tool}`));
+          assert.match(toolDetails.review.report.text, new RegExp(`### S1-\\d+\\. ${tool}`));
         }
         assert.equal(toolDetails.review.provenance.path, `${workspace.stable.specDirectory}/reviews/${stableOpen.submissionId}/provenance.json`);
         assert.equal(toolResult.binaryResultsForLlm.length, 1);
@@ -23792,7 +20608,7 @@ test('T010 mounts the vanilla engine under current Fluent tokens and seals real 
         const image = Buffer.from(toolResult.binaryResultsForLlm[0].data, 'base64');
         const decoded = decodePng(image);
         assert.deepEqual({ width: decoded.width, height: decoded.height }, { width: 1536, height: 1200 });
-        assert.equal(image.equals(evidenceBytes['annotated.png']), true);
+        assert.equal(image.equals(evidenceBytes['snapshot-01.png']), true);
         fs.writeFileSync(path.join(artifactRoot, 't010-sealed-annotated.png'), image);
         fs.writeFileSync(
           path.join(artifactRoot, 't010-sealed-report.md'),
@@ -28412,14 +25228,14 @@ test('089 Redesign: email-client Inbox (unread/read, filters, Mark as unread, Ma
     // Open ReviewWorkspace from preview request -> verify 7-tool floating toolbar, OverlayDrawer, hidden topbar/rail, clean exit.
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes('Review checkout canonical mock'))`);
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button')].find(b => b.textContent.trim() === 'Open Review')`);
-    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay')) && !document.querySelector('[aria-label="Box (B)"]')?.matches(':disabled,[aria-disabled="true"]')`), 'ReviewWorkspace active', 60_000);
+    await pauseReview(page);
     const reviewCheck = await evaluate(page, `({
       tools: ['Select (V)', 'Comment (C)', 'Box (B)', 'Circle (O)', 'Arrow (A)', 'Line (L)', 'Highlight (H)'].every(label => Boolean(document.querySelector(\`[data-review-tools] [aria-label="\${label}"]\`))),
       topBarHidden: !document.querySelector('header[aria-label]') && !document.querySelector('nav[aria-label="Canvas"]'),
     })`);
     assert.deepEqual(reviewCheck, { tools: true, topBarHidden: true }, 'ReviewWorkspace preserves 7-tool floating toolbar and hides chrome');
     await clickSettingsControl(page, `[...document.querySelectorAll('button')].find(b => b.textContent.trim().startsWith('Comments'))`);
-    await until(() => evaluate(page, `Boolean(document.querySelector('[aria-label="Annotations"]'))`), 'Review OverlayDrawer opens');
+    await until(() => evaluate(page, `document.querySelector('.dude-review-drawer [data-snapshot-id]')?.getAttribute('aria-label') === 'Screen A'`), 'Review OverlayDrawer opens with the locked screen');
     await clickSettingsControl(page, `document.querySelector('[aria-label="Close comments"]')`);
     await clickSettingsControl(page, `document.querySelector('[data-review-return]')`);
     await until(() => evaluate(page, `Boolean(document.querySelector('nav[aria-label="Canvas"]'))`), 'Review return restores shell');
@@ -28596,7 +25412,7 @@ test('111 hardening: Review boolean finalFocus, Captured->Defined promotion, lis
     //    - Opening Notes and more then clicking Source keeps focus on Source (not stolen back to Notes and more).
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes('Review checkout canonical mock'))`);
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button')].find(b => b.textContent.trim() === 'Open Review')`);
-    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay')) && !document.querySelector('[aria-label="Box (B)"]')?.matches(':disabled,[aria-disabled="true"]')`), 'ReviewWorkspace ready', 60_000);
+    await pauseReview(page);
 
     const sourceButtonExpr = `[...document.querySelectorAll('[data-review-workspace] button')].find(b => b.textContent.trim() === 'Source')`;
     const commentsButtonExpr = `[...document.querySelectorAll('[data-review-workspace] button')].find(b => b.textContent.trim().startsWith('Comments'))`;
@@ -28635,7 +25451,9 @@ test('111 hardening: Review boolean finalFocus, Captured->Defined promotion, lis
 
     // Notes and more Escape returns focus to Notes and more trigger.
     await clickSettingsControl(page, notesButtonExpr);
-    await until(() => evaluate(page, `document.activeElement === document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]:not([data-closed])')`), 'Notes and more popover open and focused');
+    // 100: writing goes on in Overall notes at once.
+    const notesFocused = `document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]:not([data-closed])')?.contains(document.activeElement) && document.activeElement.tagName === 'TEXTAREA'`;
+    await until(() => evaluate(page, notesFocused), 'Notes and more popover open and focused');
     await key(page, 'Escape');
     await until(() => evaluate(page, `!document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]:not([data-closed])')`), 'Notes and more closed on Escape');
     await settleFrames();
@@ -28643,7 +25461,7 @@ test('111 hardening: Review boolean finalFocus, Captured->Defined promotion, lis
 
     // Notes and more open -> click Source keeps focus on Source (not stolen back to Notes and more).
     await clickSettingsControl(page, notesButtonExpr);
-    await until(() => evaluate(page, `document.activeElement === document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]:not([data-closed])')`), 'Notes and more reopened and focused');
+    await until(() => evaluate(page, notesFocused), 'Notes and more reopened and focused');
     await clickSettingsControl(page, sourceButtonExpr);
     await until(() => evaluate(page, `!document.querySelector('[data-slot="popover-content"][aria-label="Notes and more"]:not([data-closed])')`), 'Notes and more closed when clicking Source');
     await settleFrames();

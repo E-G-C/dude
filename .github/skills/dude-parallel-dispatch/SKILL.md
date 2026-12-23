@@ -13,6 +13,8 @@ description: "Use to decide and coordinate safe fan-out for independent ready wo
 - Prefer different companion ideas and spec packages. Same-companion and same-package tasks may run together only when each is `[P]` and the no-relation, known-disjoint-write proof passes.
 - Preserve tracker ready order; re-query the authoritative board after each round.
 - Never parallelize implementation with its review, sequential phases, unresolved ownership, or competing edits.
+- While implementation runs and the cap allows, have the verifier prepare any check scripts it needs from the requirements. It writes only outside the workspace, reads no unfinished code, and returns no result until it receives the finished version.
+- Give the finished version to the verifier and the independent reviewer together, with no repair or polish round in between. If the verifier must edit workspace files, the reviewer starts after those edits. An approval still needs the verifier's result.
 - Specialists may execute concurrently, but synthesis, state mutation, mirror, log append, and close are serialized through the coordinator.
 
 Worktrees remain optional. Offer one only for an already-safe split where risky or high-churn work materially benefits from checkout isolation; never use one to excuse overlap. State the benefit, cost, and sequential fallback, and do not repeat a declined suggestion without changed conditions.

@@ -222,7 +222,10 @@ function installBrowserWithPersistentHelper(options = {}) {
     '    }) + "\\n");',
     '  }',
     '  writes += 1;',
-    '  fs.writeFileSync(path.join(profile, "persistent-helper.json"), JSON.stringify({ writes }));',
+    // Cleanup may remove the folder between the check above and this write: ENOENT, or EINVAL on macOS.
+    // That must not end the helper, or it would look as if cleanup had killed it.
+    '  try { fs.writeFileSync(path.join(profile, "persistent-helper.json"), JSON.stringify({ writes })); }',
+    '  catch (error) { if (!["ENOENT", "EINVAL"].includes(error.code)) throw error; }',
     '}, 5);',
   ].join('\n');
   return installOwnedBrowser([

@@ -22,7 +22,8 @@ export function decodePng(png) {
   let offset = 8, width = 0, height = 0, channels = 0, ended = false, afterData = false, chunks = 0;
   const data = [];
   while (offset < png.length) {
-    if (++chunks > 1024 || offset + 12 > png.length || ended) invalid();
+    // Chromium writes 4 KiB chunks. Keep this limit equal to the one in needs-you.mjs, or a review could seal and never be delivered.
+    if (++chunks > 4096 || offset + 12 > png.length || ended) invalid();
     const length = png.readUInt32BE(offset), end = offset + 12 + length;
     if (end > png.length) invalid();
     const kind = png.toString('ascii', offset + 4, offset + 8);

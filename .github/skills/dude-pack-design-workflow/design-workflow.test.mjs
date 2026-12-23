@@ -369,7 +369,7 @@ test('design workflow retains ownership, approval, quality, realism, and lane ga
   );
   expectText(
     approval,
-    'If the user asks to implement before approval, stop and ask for approval or revision instead of proceeding.',
+    'If the user asks to implement the designed surface before approval, stop and ask for approval or revision instead of proceeding.',
     'implementation still requires explicit approval',
   );
   expectText(

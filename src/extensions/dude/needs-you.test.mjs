@@ -2215,9 +2215,9 @@ function decodePngFixture(png) {
   return { width, height, decoded };
 }
 
-/** @param {any} input @param {{png?:Buffer,report?:string,mutate?:(value:any)=>any}} [options] */
+/** @param {any} input @param {{images?:Buffer[],report?:string,mutate?:(value:any)=>any}} [options] */
 function sealedReview(input, options = {}) {
-  const png = options.png ?? validPng();
+  const images = options.images ?? [validPng()];
   const report = options.report ?? '# Review\n\nMove the current action below the explanation.\n';
   const value = {
     binding: {
@@ -2234,12 +2234,15 @@ function sealedReview(input, options = {}) {
     preview: input.request.fields,
     revisionText: input.revisionText,
     report: { text: report, revision: revision(report) },
-    image: {
-      bytes: png,
-      revision: revision(png),
-      width: decodePngFixture(png).width,
-      height: decodePngFixture(png).height,
-    },
+    snapshots: images.map((bytes, index) => ({
+      id: `S${index + 1}`,
+      label: `Screen ${String.fromCharCode(65 + index)}`,
+      filename: `snapshot-0${index + 1}.png`,
+      marks: index + 1,
+      traceSummary: { steps: index * 3, clicks: index, edits: index, keys: index },
+      traceRevision: revision(`trace ${index}`),
+      image: { bytes, revision: revision(bytes), width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) },
+    })),
     provenanceRevision: revision('fixture seal'),
   };
   return options.mutate ? options.mutate(value) : value;
@@ -4705,7 +4708,7 @@ test('annotation response without T010 review adapter is explicitly unavailable 
           const adapter = new Proxy({
             async readSealedSubmission(input) {
               adapterInputs.push(input);
-              return sealedReview(input, { png, report });
+              return sealedReview(input, { images: [png], report });
             },
           }, {
             get(target, property, receiver) {
@@ -4764,12 +4767,18 @@ test('annotation response without T010 review adapter is explicitly unavailable 
               text: report,
               revision: revision(report),
             });
-            assert.deepEqual(resultDetails.review.image, {
-              path: `${feature.directory}/reviews/${submissionId}/annotated.png`,
+            const image = {
+              path: `${feature.directory}/reviews/${submissionId}/snapshot-01.png`,
               revision: revision(png),
               width: 3,
               height: 2,
-            });
+            };
+            assert.deepEqual(resultDetails.review.image, image, 'a sole screen keeps the single-image name');
+            assert.deepEqual(resultDetails.review.snapshots, [{
+              id: 'S1', label: 'Screen A', filename: 'snapshot-01.png', imageRevision: revision(png), width: 3, height: 2,
+              traceSummary: { steps: 0, clicks: 0, edits: 0, keys: 0 }, traceRevision: revision('trace 0'),
+              markerRange: { first: 'S1-1', last: 'S1-1' }, image,
+            }]);
             assert.deepEqual(resultDetails.review.provenance, {
               path: `${feature.directory}/reviews/${submissionId}/provenance.json`,
               revision: revision('fixture seal'),
@@ -4809,15 +4818,31 @@ test('annotation response without T010 review adapter is explicitly unavailable 
         });
 
         test('report-only, path-only, fake MIME, wrong binding/submission/source, malformed PNG, and limit failures retain preview waiter', { timeout: 15_000 }, async () => {
-          // Arrange
+          // Arrange: three images that together fill the 16 MiB allowance exactly.
           const root = temporaryRoot();
           const feature = createFeature(root);
+          const imageOf = (bytes, width, height) => ({ bytes, revision: revision(bytes), width, height });
+          const last = (change) => (value) => ({ ...value, snapshots: value.snapshots.with(-1, change(value.snapshots.at(-1))) });
+          const lastImage = (change) => last((entry) => ({ ...entry, image: change(entry.image) }));
+          const sized = (length) => {
+            const small = validPng(2, 2);
+            // Ancillary chunks are legal, so padding one keeps the image decodable.
+            return Buffer.concat([small.subarray(0, -12), pngChunk('teSt', Buffer.alloc(length - small.length - 12)), small.subarray(-12)]);
+          };
+          // The review seals as many chunks as this. A different limit here would seal a review that can never be delivered.
+          const chunked = (count) => {
+            const small = validPng(2, 2);
+            return Buffer.concat([small.subarray(0, -12), ...Array.from({ length: count - 3 }, () => pngChunk('IDAT', Buffer.alloc(0))), small.subarray(-12)]);
+          };
+          const most = chunked(4_096), rest = REVIEW_LIMITS.pngTotalBytes - NEEDS_YOU_LIMITS.pngBytes - most.length;
+          const atBudget = [sized(NEEDS_YOU_LIMITS.pngBytes), sized(rest), most];
+          const overBudget = [atBudget[0], sized(rest + 1), most];
           let mutate = (value) => value;
           let calls = 0;
           const adapter = {
             async readSealedSubmission(input) {
               calls += 1;
-              return mutate(sealedReview(input));
+              return mutate(sealedReview(input, { images: atBudget }));
             },
           };
           const fixture = createProviderFixture(root, { reviewAdapter: adapter });
@@ -4847,17 +4872,23 @@ test('annotation response without T010 review adapter is explicitly unavailable 
           ]);
           const invalidCases = [
             ['report only', (value) => {
-              delete value.image;
+              delete value.snapshots;
               return value;
             }],
-            ['path only image', (value) => ({
-              ...value,
-              image: { path: '/tmp/annotated.png', mimeType: 'image/png' },
-            })],
-            ['fake MIME authority', (value) => ({
-              ...value,
-              image: { ...value.image, mimeType: 'image/jpeg' },
-            })],
+            ['no screens', (value) => ({ ...value, snapshots: [] })],
+            ['nine screens', (value) => ({ ...value, snapshots: Array.from({ length: 9 }, (_, index) => ({
+              ...value.snapshots[0], id: `S${index + 1}`, filename: `snapshot-0${index + 1}.png` })) })],
+            ['a gap in the sequence', (value) => ({ ...value, snapshots: [value.snapshots[0], value.snapshots[2]] })],
+            ['screens out of order', (value) => ({ ...value, snapshots: value.snapshots.toReversed() })],
+            ['a filename other than its position', last((entry) => ({ ...entry, filename: '../snapshot-03.png' }))],
+            ['an unknown screen field', last((entry) => ({ ...entry, path: '/tmp/snapshot-03.png' }))],
+            ['a label that splits its line', last((entry) => ({ ...entry, label: 'Screen\u2028S9' }))],
+            ['a label over 80 bytes', last((entry) => ({ ...entry, label: 'x'.repeat(81) }))],
+            ['a screen without marks', last((entry) => ({ ...entry, marks: 0 }))],
+            ['a trace summary that does not add up', last((entry) => ({ ...entry, traceSummary: { ...entry.traceSummary, steps: 7 } }))],
+            ['a malformed trace digest', last((entry) => ({ ...entry, traceRevision: 'not-a-hash' }))],
+            ['path only image', lastImage(() => ({ path: '/tmp/annotated.png', mimeType: 'image/png' }))],
+            ['fake MIME authority', lastImage((image) => ({ ...image, mimeType: 'image/jpeg' }))],
             ['wrong live handle', (value) => ({
               ...value,
               binding: { ...value.binding, requestHandle: randomUUID() },
@@ -4877,50 +4908,19 @@ test('annotation response without T010 review adapter is explicitly unavailable 
               report: { ...value.report, revision: revision('different report') },
             })],
             ['malformed provenance hash', (value) => ({ ...value, provenanceRevision: 'not-a-hash' })],
-            ['bad PNG CRC', (value) => ({
-              ...value,
-              image: {
-                ...value.image,
-                bytes: badCrc,
-                revision: revision(badCrc),
-              },
-            })],
-            ['bad PNG compression', (value) => ({
-              ...value,
-              image: {
-                ...value.image,
-                bytes: invalidCompressedPng,
-                revision: revision(invalidCompressedPng),
-              },
-            })],
-            ['wrong declared dimensions', (value) => ({
-              ...value,
-              image: { ...value.image, width: value.image.width + 1 },
-            })],
-            ['PNG byte limit', (value) => ({
-              ...value,
-              image: {
-                ...value.image,
-                bytes: oversizedPng,
-                revision: revision(oversizedPng),
-              },
-            })],
+            ['last image bytes that no longer match its digest', lastImage((image) => ({ ...image, bytes: sized(4_095) }))],
+            ['bad PNG CRC', lastImage(() => imageOf(badCrc, 2, 2))],
+            ['bad PNG compression', lastImage(() => imageOf(invalidCompressedPng, 2, 2))],
+            ['wrong declared dimensions', lastImage((image) => ({ ...image, width: image.width + 1 }))],
+            ['PNG byte limit', lastImage(() => imageOf(oversizedPng, 2, 2))],
+            ['PNG chunk limit', (value) => ({ ...value, snapshots: value.snapshots.map((entry) => ({ ...entry, image: imageOf(chunked(4_097), 2, 2) })) })],
+            ['combined PNG bytes', (value) => ({ ...value, snapshots: value.snapshots.map((entry, index) => ({
+              ...entry, image: imageOf(overBudget[index], 2, 2) })) })],
             ['report byte limit', (value) => {
               const text = 'r'.repeat(NEEDS_YOU_LIMITS.reportBytes + 1);
               return { ...value, report: { text, revision: revision(text) } };
             }],
-            ['image dimension limit', (value) => {
-              const image = validPng(NEEDS_YOU_LIMITS.imageDimension + 1, 1);
-              return {
-                ...value,
-                image: {
-                  bytes: image,
-                  revision: revision(image),
-                  width: NEEDS_YOU_LIMITS.imageDimension + 1,
-                  height: 1,
-                },
-              };
-            }],
+            ['image dimension limit', lastImage(() => imageOf(validPng(NEEDS_YOU_LIMITS.imageDimension + 1, 1), NEEDS_YOU_LIMITS.imageDimension + 1, 1))],
           ];
           try {
             for (const [name, mutation] of invalidCases) {
@@ -4953,12 +4953,142 @@ test('annotation response without T010 review adapter is explicitly unavailable 
             assert.equal(delivered.status, 'delivered');
             const result = await pending.result;
             assert.equal(details(result).status, 'awaiting_acknowledgment');
-            assert.equal(result.binaryResultsForLlm.length, 1);
+            assert.deepEqual(result.binaryResultsForLlm.map(({ data }) => Buffer.from(data, 'base64').length), atBudget.map(({ length }) => length),
+              'exactly 16 MiB is delivered whole, the last of it in 4,096 chunks');
             assert.equal(calls, invalidCases.length + 1);
             assert.equal(fixture.calls.sends.length, 0);
           } finally {
             fixture.provider.dispose();
             await Promise.allSettled([pending.result]);
+            fs.rmSync(root, { recursive: true, force: true });
+          }
+        });
+
+        test('100 two and eight screens reach the original waiter once, each image paired with its own entry', { timeout: 15_000 }, async (t) => {
+          for (const count of [2, 8]) {
+            await t.test(`${count} screens`, async () => {
+              // Arrange
+              const root = temporaryRoot();
+              const feature = createFeature(root);
+              const images = Array.from({ length: count }, (_, index) => validPng(index + 1, 2));
+              const fixture = createProviderFixture(root, { reviewAdapter: {
+                readSealedSubmission: async (input) => sealedReview(input, { images, mutate: (value) => {
+                  value.snapshots[1].label = 'Say "hi"';
+                  return value;
+                } }),
+              } });
+              const request = previewRequest(feature, { requestRef: `ordered-${count}` });
+              const pending = await publishRequest(fixture.provider, request, fixture.session.sessionId);
+              const submissionId = randomUUID();
+              const directory = `${feature.directory}/reviews/${submissionId}`;
+              const send = () => fixture.provider.respond({
+                requestHandle: pending.record.requestHandle, revision: request.revision,
+                response: { class: 'preview', action: 'annotations', submissionId },
+              });
+              try {
+                // Act
+                await send();
+                const result = await pending.result;
+                const { review } = details(result);
+
+                // Assert
+                assert.equal(Object.hasOwn(review, 'image'), false, 'several screens have no single image');
+                assert.deepEqual(review.snapshots.map(({ id, filename, imageRevision, width, markerRange, image }) => (
+                  { id, filename, imageRevision, width, markerRange, image })), images.map((bytes, index) => ({
+                  id: `S${index + 1}`, filename: `snapshot-0${index + 1}.png`, imageRevision: revision(bytes), width: index + 1,
+                  markerRange: { first: `S${index + 1}-1`, last: `S${index + 1}-${index + 1}` },
+                  image: { path: `${directory}/snapshot-0${index + 1}.png`, revision: revision(bytes), width: index + 1, height: 2 },
+                })));
+                assert.equal(result.binaryResultsForLlm.length, count);
+                for (const [index, binary] of result.binaryResultsForLlm.entries()) {
+                  const entry = review.snapshots[index];
+                  assert.deepEqual(Object.keys(binary).sort(), ['data', 'description', 'mimeType', 'type']);
+                  assert.equal(revision(Buffer.from(binary.data, 'base64')), entry.imageRevision, `${entry.id} carries its own pixels`);
+                  assert.equal(binary.description, `${entry.id} ${JSON.stringify(entry.label)}: ${entry.filename}, ${entry.imageRevision}, `
+                    + `marks ${entry.markerRange.first} through ${entry.markerRange.last}. Source-bound annotated HTML mock; revision feedback, not approval.`);
+                }
+                await assert.rejects(send(), (error) => error instanceof NeedsYouError && error.code === 'already_consumed');
+                assert.equal(fixture.calls.sends.length, 0);
+              } finally {
+                fixture.provider.dispose();
+                fs.rmSync(root, { recursive: true, force: true });
+              }
+            });
+          }
+        });
+
+        test('100 a seal may outlast one capture, up to a ceiling the client cannot set', async (t) => {
+          // Arrange
+          const root = temporaryRoot();
+          const feature = createFeature(root);
+          const ran = async (input) => ({ submissionId: input.submissionId, workingRevision: revision('working') });
+          const fixture = createProviderFixture(root, { reviewAdapter: { openReview: ran, saveReview: ran, sealReview: ran } });
+          const request = previewRequest(feature, { requestRef: 'seal-ceiling' });
+          const pending = await publishRequest(fixture.provider, request, fixture.session.sessionId);
+          const live = { requestHandle: pending.record.requestHandle, revision: request.revision };
+          const allowances = async (operation) => {
+            const timeout = t.mock.method(AbortSignal, 'timeout');
+            const result = await operation();
+            const longest = Math.max(...timeout.mock.calls.map((call) => call.arguments[0]));
+            timeout.mock.restore();
+            return { longest, result };
+          };
+          try {
+            // Act
+            const opened = await allowances(() => fixture.provider.openReview(live));
+            const change = { ...live, submissionId: opened.result.submissionId, workingRevision: revision('working') };
+            const saved = await allowances(() => fixture.provider.saveReview({ ...change, working: {} }));
+            const sealed = await allowances(() => fixture.provider.sealReview(change));
+
+            // Assert
+            assert.deepEqual([opened.longest, saved.longest, sealed.longest], [30_000, 5_000, 270_000]);
+            for (const field of ['snapshots', 'count', 'timeout']) {
+              await assert.rejects(fixture.provider.sealReview({ ...change, [field]: 1 }),
+                (error) => error instanceof NeedsYouError && error.code === 'invalid_input', field);
+            }
+          } finally {
+            pending.controller.abort();
+            fixture.provider.dispose();
+            await pending.result;
+            fs.rmSync(root, { recursive: true, force: true });
+          }
+        });
+
+        test('100 one history image needs its exact record, position, and seal before the adapter is asked', async () => {
+          // Arrange
+          const root = temporaryRoot();
+          const feature = createFeature(root);
+          const asked = [];
+          const fixture = createProviderFixture(root, { reviewAdapter: {
+            readHistory: ({ signal, ...input }) => { asked.push(['record', input]); return 'record'; },
+            readHistoryImage: ({ signal, ...input }) => { asked.push(['image', input]); return 'image'; },
+          } });
+          const scope = { kind: 'feature', ideaPath: feature.ideaPath, specPath: feature.specPath };
+          const image = { scope, submissionId: randomUUID(), snapshotId: 'S8', provenanceRevision: revision('seal') };
+          try {
+            // Act + Assert
+            assert.equal(fixture.provider.readReviewHistory(image), 'image');
+            assert.equal(fixture.provider.readReviewHistory({ scope, submissionId: image.submissionId }), 'record');
+            const answered = structuredClone(asked);
+            assert.deepEqual(answered, [['image', image], ['record', { scope, submissionId: image.submissionId }]]);
+            for (const [name, value] of [
+              ['no submission', { ...image, submissionId: undefined }],
+              ['no seal', { scope, submissionId: image.submissionId, snapshotId: 'S1' }],
+              ['a seal without a position', { scope, submissionId: image.submissionId, provenanceRevision: image.provenanceRevision }],
+              ['position zero', { ...image, snapshotId: 'S0' }],
+              ['position nine', { ...image, snapshotId: 'S9' }],
+              ['a file name', { ...image, snapshotId: 'snapshot-01.png' }],
+              ['a path', { ...image, snapshotId: 'S1/../../working.json' }],
+              ['a client filename', { ...image, filename: 'snapshot-01.png' }],
+              ['a malformed seal', { ...image, provenanceRevision: 'sha256:abc' }],
+              ['an idea without a spec', { ...image, scope: { kind: 'idea', ideaPath: feature.ideaPath } }],
+            ]) {
+              assert.throws(() => fixture.provider.readReviewHistory(value),
+                (error) => error instanceof NeedsYouError && error.code === 'invalid_input', name);
+            }
+            assert.deepEqual(asked, answered, 'a refused selection never reaches the adapter');
+          } finally {
+            fixture.provider.dispose();
             fs.rmSync(root, { recursive: true, force: true });
           }
         });
@@ -5215,35 +5345,39 @@ test('annotation response without T010 review adapter is explicitly unavailable 
               mode: 'fresh-viewport',
             });
             const state = {
-              annotations: [{
+              snapshots: [{
                 id: randomUUID(),
-                tool: 'box',
-                x1: 20,
-                y1: 20,
-                x2: 80,
-                y2: 60,
-                comment: 'Retain this exact working annotation.',
-                replacement: '',
-                styleNote: '',
-                element: null,
+                label: 'Checkout',
+                trace: [],
+                view: {
+                  viewport: {
+                    width: 320,
+                    height: 240,
+                    scrollX: 0,
+                    scrollY: 0,
+                    deviceScale: 1,
+                    theme: 'light',
+                    documentWidth: 320,
+                    documentHeight: 240,
+                  },
+                  scrolls: [],
+                  signature: revision('capture-timeout-view'),
+                },
+                stateRevision: revision('capture-timeout-state'),
+                annotations: [{
+                  id: randomUUID(),
+                  tool: 'box',
+                  x1: 20,
+                  y1: 20,
+                  x2: 80,
+                  y2: 60,
+                  comment: 'Retain this exact working annotation.',
+                  replacement: '',
+                  styleNote: '',
+                  element: null,
+                }],
               }],
               notes: 'Working bytes must survive capture failure.',
-              tool: 'box',
-              selectedId: null,
-              caret: null,
-              view: {
-                viewport: {
-                  width: 320,
-                  height: 240,
-                  scrollX: 0,
-                  scrollY: 0,
-                  deviceScale: 1,
-                  theme: 'light',
-                  documentWidth: 320,
-                  documentHeight: 240,
-                },
-                signature: revision('capture-timeout-view'),
-              },
               palette: {
                 stroke: '#d13438',
                 background: '#ffffff',
@@ -5253,6 +5387,9 @@ test('annotation response without T010 review adapter is explicitly unavailable 
                 selection: '#0f6cbd',
                 fontFamily: 'Segoe UI',
               },
+              tool: 'box',
+              selectedId: null,
+              caret: null,
             };
             const saved = await fixture.provider.saveReview({
               requestHandle: pending.record.requestHandle,
@@ -5289,6 +5426,7 @@ test('annotation response without T010 review adapter is explicitly unavailable 
             // Assert
             assert.ok(failure instanceof ReviewError);
             assert.equal(failure.code, 'review_capture_timeout');
+            assert.match(failure.message, /^Screen 1 \(Checkout\): Capture timed out/, 'the refusal names its screen');
             assert.equal(failure.detail?.stage, 'command_timeout');
             assert.ok(captureMs >= 3_700 && captureMs < 7_000,
               `the real failed capture did not use the post-startup command bound: ${captureMs}ms`);

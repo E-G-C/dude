@@ -860,6 +860,16 @@
     },
     "updated_at": "2026-12-16T12:25:17.611Z"
   },
+  ".dude/specs/100-canvas-interactive-review/tasks.md": {
+    "glyphs": {
+      "T000@6e2a41bd": "x",
+      "T001@9c84f3a7": "x",
+      "T004@bfa29c77": "x",
+      "T002@37d80ec6": "x",
+      "T003@b6a5192f": "x"
+    },
+    "updated_at": "2026-12-23T20:09:57.465Z"
+  },
   ".dude/specs/103-pack-mini-app-contract/tasks.md": {
     "glyphs": {
       "T001@103a01f1": "x",

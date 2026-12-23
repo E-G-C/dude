@@ -125,6 +125,11 @@ body,
   --strokeWidthThicker: 3px;
 }
 
+/* The marks of Review stand on the mock, not on a Canvas surface. This red has at least 3:1 on a white and on a dark page. */
+[data-review-workspace] {
+  --colorPaletteRedBorder2: #d13438;
+}
+
 @layer base {
   [hidden] {
     display: none !important;
@@ -4612,35 +4617,6 @@ body,
     max-width: calc(100% - 88px);
   }
 
-  .dude-review-actions {
-    position: relative;
-    flex-shrink: 0;
-    display: grid;
-    grid-template-columns: auto auto auto minmax(0, 1fr);
-    grid-auto-rows: 28px;
-    min-width: 0;
-    gap: 4px;
-    padding: 0 2px;
-  }
-
-  @container (max-width: 600px) {
-    .dude-review-actions {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-  }
-
-  .dude-review-feedback {
-    position: absolute;
-    z-index: 2;
-    inset-inline-end: 0;
-    top: calc(100% + 4px);
-    width: 480px;
-    max-width: 100%;
-    max-height: 50dvh;
-    overflow-y: auto;
-    overflow-wrap: anywhere;
-  }
-
   .dude-review-status {
     height: 28px;
     flex-shrink: 0;
@@ -4728,24 +4704,6 @@ body,
     gap: 4px;
   }
 
-  .dude-review-feedback-body {
-    display: flex;
-    align-items: flex-start;
-    gap: 4px;
-  }
-
-  .dude-review-feedback-body > div {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .dude-status-text {
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-
   .dude-picker {
     display: flex;
     align-items: end;
@@ -4756,10 +4714,6 @@ body,
   .dude-picker-field {
     flex: 1 1 100%;
     min-width: 0;
-  }
-
-  .dude-context-text {
-    white-space: normal;
   }
 
   .dude-selection-heading {
@@ -4802,6 +4756,297 @@ body,
     width: 100%;
     height: auto;
     border: 1px solid var(--dude-border-default);
+  }
+
+  .dude-history-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+    gap: 16px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .dude-history-card {
+    display: grid;
+    align-content: start;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .dude-history-card h3 {
+    margin: 0;
+    font-size: var(--dude-text-300, 14px);
+    font-weight: var(--dude-font-weight-semibold, 600);
+    overflow-wrap: anywhere;
+  }
+
+  .dude-history-report {
+    max-height: 360px;
+    overflow: auto;
+    padding: 12px;
+    border: 1px solid var(--dude-border-default);
+    border-radius: var(--dude-radius-md, 4px);
+    background-color: var(--dude-bg-sunken);
+  }
+
+  /* Review in Play and Pause: rows across the top, then the mock fills what is left.
+     Where the window is too short for that, the whole workspace scrolls. */
+  [data-review-workspace] {
+    overflow: hidden auto;
+  }
+
+  [data-review-workspace] .dude-review-bar {
+    flex-wrap: wrap;
+  }
+
+  [data-review-workspace] .dude-review-identity {
+    flex: 1 1 220px;
+  }
+
+  .dude-review-mode {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: var(--dude-font-weight-semibold, 600);
+    overflow-wrap: anywhere;
+  }
+
+  [data-review-mode="pause"] .dude-review-mode {
+    color: var(--dude-accent-fg);
+  }
+
+  .dude-review-mode svg,
+  .dude-screen-refusal svg {
+    flex-shrink: 0;
+    width: 14px;
+    height: 14px;
+  }
+
+  .dude-review-actions,
+  .dude-screens {
+    flex-shrink: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+    min-width: 0;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--dude-border-default);
+  }
+
+  .dude-send-action,
+  .dude-screens-capture,
+  .dude-review-footer > :last-child {
+    margin-inline-start: auto;
+  }
+
+  .dude-review-notice {
+    border-width: 0 0 1px 3px;
+    border-radius: 0;
+  }
+
+  @container (max-width: 599px) {
+    .dude-review-footer > :nth-child(2) {
+      display: none;
+    }
+  }
+
+  @container (min-width: 600px) {
+    .dude-review-notice {
+      grid-template: "icon body actions" auto / auto minmax(0, 1fr) auto;
+    }
+  }
+
+  /* The locked screens: one line of names, or cards with their recorded steps. */
+  .dude-screens {
+    background-color: var(--dude-bg-nav);
+  }
+
+  .dude-screens-head {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .dude-screens-list {
+    flex: 1 1 260px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 4px;
+    min-width: 0;
+    /* A screen's row: a small button and its 2px line. Without it, the first Pause would make the area below lower
+       than the screen it locks, and permanent scroll bars would appear. */
+    min-height: 30px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .dude-screen {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+    border-bottom: 2px solid transparent;
+  }
+
+  .dude-screen-current {
+    border-bottom-color: var(--dude-accent-fg);
+  }
+
+  .dude-screens-notes {
+    flex-basis: 100%;
+    order: 1;
+    margin: 0;
+  }
+
+  .dude-screens-open .dude-screens-list {
+    order: 1;
+    flex-basis: 100%;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+    align-items: stretch;
+    gap: 0;
+    max-height: min(38dvh, 300px);
+    overflow-y: auto;
+    border-top: 1px solid var(--dude-border-default);
+  }
+
+  .dude-screens-open .dude-screen {
+    flex-wrap: wrap;
+    align-content: start;
+    margin-inline-end: 10px;
+    padding: 6px 10px 6px 0;
+    border-inline-end: 1px solid var(--dude-border-default);
+  }
+
+  .dude-screen-steps {
+    flex-basis: 100%;
+    margin: 0;
+    padding-inline-start: 10px;
+  }
+
+  .dude-screen-rename {
+    position: relative;
+    width: 260px;
+    max-width: 100%;
+  }
+
+  /* Out of flow, so the press that leaves the field still lands on what it was aimed at. */
+  .dude-screen-refusal {
+    position: absolute;
+    z-index: 3;
+    inset-inline-start: 0;
+    top: calc(100% + 2px);
+    display: flex;
+    gap: 4px;
+    width: 260px;
+    padding: 4px 6px;
+    border: 1px solid var(--dude-danger-fg);
+    border-radius: var(--dude-radius-md, 4px);
+    background-color: var(--dude-bg-surface);
+    color: var(--dude-danger-fg);
+    font-size: var(--dude-text-200, 12px);
+    line-height: var(--dude-leading-200, 16px);
+    overflow-wrap: anywhere;
+  }
+
+  .dude-menu-note {
+    max-width: 260px;
+    margin: 0;
+    padding: 2px 8px 6px;
+  }
+
+  /* The toolbar has a lane of its own at its default spot. A transform parks it elsewhere,
+     so moving it changes neither the lane nor the mock. */
+  [data-review-workspace] .dude-canvas-band {
+    container: dude-band / size;
+    flex: 1 0 300px;
+    padding: 4px;
+    background-color: var(--dude-bg-nav);
+  }
+
+  .dude-lane-top {
+    flex-direction: column;
+  }
+
+  [data-review-workspace] .dude-drawing-toolbar {
+    position: relative;
+    z-index: 2;
+    inset: auto;
+    order: -1;
+    align-self: flex-start;
+    flex-wrap: wrap;
+    width: auto;
+    max-width: calc(100% - 8px);
+    max-height: none;
+    margin: 4px 8px 4px 4px;
+    padding: 4px;
+  }
+
+  .dude-lane-start .dude-drawing-toolbar {
+    flex-wrap: nowrap;
+  }
+
+  /* Comments: one group for each screen, with the chosen mark edited in its row. */
+  .dude-screen-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    padding: 8px 14px 10px 11px;
+    border-bottom: 1px solid var(--dude-border-default);
+    border-inline-start: 3px solid transparent;
+  }
+
+  .dude-screen-group-current {
+    border-inline-start-color: var(--dude-accent-fg);
+  }
+
+  .dude-screen-group > .dude-eyebrow {
+    padding-inline-start: 10px;
+  }
+
+  .dude-screen-group p {
+    margin: 0;
+  }
+
+  .dude-marks,
+  .dude-send-list {
+    display: grid;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .dude-mark-number {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border: 1px solid currentColor;
+    border-radius: 9999px;
+    font-size: var(--dude-text-200, 12px);
+    font-weight: 700;
+  }
+
+  .dude-mark-text {
+    display: grid;
+    min-width: 0;
+  }
+
+  .dude-mark-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    padding: 6px 6px 8px 38px;
   }
 
   /* =====================================================================
@@ -5575,24 +5820,100 @@ body,
   align-self: stretch;
 }
 
-.dude-send-action {
-  justify-self: end;
+/* Review toolbar: 32px tools, so one column fits beside the mock, and two columns where the panel is short */
+[data-review-workspace] .dude-tool-button,
+.dude-tool-mode {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
 }
 
-@container (max-width: 600px) {
-  .dude-send-action {
-    justify-self: stretch;
+.dude-lane-top .dude-tool-mode {
+  width: auto;
+  padding-inline: 8px;
+}
+
+[data-review-workspace] .dude-tool-button[aria-pressed="true"] {
+  border-color: var(--dude-accent-fg);
+}
+
+/* The engine's own style sheet is not in a layer either. */
+[data-review-mode="pause"] .dude-review-engine {
+  border-color: var(--dude-accent-fg);
+}
+
+[data-review-workspace] .dude-drawing-tools {
+  flex: none;
+  align-items: center;
+  width: auto;
+  max-width: 100%;
+  overflow: visible;
+  scrollbar-gutter: auto;
+}
+
+[data-review-workspace] .dude-drawing-tools[data-off] {
+  border-radius: var(--dude-radius-md, 4px);
+  outline: 1px dashed var(--dude-border-control);
+  outline-offset: 1px;
+}
+
+@container dude-band (max-height: 459px) {
+  .dude-lane-start .dude-drawing-toolbar {
+    flex-flow: row wrap;
+    width: 76px;
+  }
+
+  .dude-lane-start .dude-tool-grip {
+    width: 32px;
+    height: 32px;
+  }
+
+  .dude-lane-start .dude-drawing-tools {
+    display: grid;
+    grid-template-columns: repeat(2, 32px);
+  }
+
+  .dude-lane-start [data-slot="toolbar-separator"] {
+    grid-column: 1 / -1;
+    width: auto;
   }
 }
 
-.dude-review-notice {
-  flex: 1 1 auto;
+/* Wrapping overrides that must outrank button utility whitespace-nowrap/padding */
+.dude-screen-name,
+.dude-mark {
   min-width: 0;
   max-width: 100%;
   justify-content: flex-start;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
-/* Wrapping overrides that must outrank button utility whitespace-nowrap/padding */
+/* Nothing opens a screen of a sent or outdated review, but its names and comments are still there to read. */
+.dude-screen-name[aria-disabled="true"],
+.dude-mark[aria-disabled="true"] {
+  color: inherit;
+}
+
+.dude-screen-current .dude-screen-name {
+  font-weight: var(--dude-font-weight-semibold, 600);
+}
+
+.dude-mark {
+  width: 100%;
+  align-items: flex-start;
+  padding-inline: 6px;
+  font-weight: inherit;
+}
+
+.dude-mark-chosen {
+  border-color: var(--dude-accent-fg);
+  background-color: var(--dude-bg-selected);
+}
+
 .dude-pack-document[data-slot="button"],
 .dude-update-actions [data-slot="button"] {
   max-width: 100%;
@@ -6139,6 +6460,31 @@ body,
 
   .dude-nw-gh-sel svg {
     color: HighlightText;
+  }
+
+  /* Review: forced colors paint transparent borders too, so only the current screen may show one. The engine reads
+     its mark colors through a probe, and forced colors would turn all of them into one. */
+  .dude-review-engine > span {
+    forced-color-adjust: none;
+  }
+
+  .dude-screen {
+    border-bottom-color: Canvas;
+  }
+
+  .dude-screen-group {
+    border-inline-start-color: Canvas;
+  }
+
+  .dude-screen-current,
+  .dude-screen-group-current,
+  [data-review-mode="pause"] .dude-review-engine {
+    border-color: Highlight;
+  }
+
+  .dude-mark-chosen {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 
   /* Current nav, chip, row, card, and annotation markers */

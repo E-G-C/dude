@@ -100,6 +100,8 @@ Read project memory and conventions. If only bundle guardrails exist, infer a mi
 
 For an admitted definition clarification, ratification, or design-approval stop, return the bounded owner request to the coordinator under `dude-work-intake` `## Needs You Handoff`. The Spec Lead never publishes or acknowledges directly; the coordinator returns the reply through normal delegation, and this owner applies it only through the existing authorized definition or design path.
 
+Before planning, the Spec Lead names each unchecked assumption that would change the plan if wrong, such as two runtimes giving the same result or existing files being accepted. The coordinator has a matching specialist measure it with the project's real inputs, all of them when that is cheap, and the plan records the result. If it cannot be measured yet, make measuring it the first task and let dependent tasks wait.
+
 ### Explicit Ship
 
 During an existing explicit Ship lifecycle subaction and before Work begins, definition first applies every normal eligibility, prerequisite, authority, and safety gate. A failed gate returns its existing refusal before answerability. Only then may the definition owner apply the qualitative owner-first rule in `dude-work-intake`; a checkpoint label alone does not stop.
@@ -163,6 +165,8 @@ Canonical task units live below any generated board and use:
 ```
 
 States are `[ ]`, `[~]`, `[!]`, and `[x]`. Durable keys survive only while task meaning survives. `[P]` is only a parallel candidate signal; actual fan-out still requires no dependency or blocker relation and known disjoint implementation write sets. `deps:` adds real durable-key blockers; `blocked-by:` explains `[!]`. Spec-derived IDs stay below `T9000`.
+
+Make a task wait only for what can change its result: approval of a design blocks the tasks that build that design, not a backend it cannot change. Order tasks so that everything that worked before a task still works after it. When a contract changes, keep its old form until its last user has moved, or change both sides in one task.
 
 `tasks.md` carries the exact owner breadcrumb, for example `<!-- audit log: .dude/ideas/<NNN>-<slug>.md#coordinator-log -->`. An optional balanced Dude board fence is a complete regenerated view of canonical units, never canonical state. Supporting checklists are advisory, not another board. Phases normally progress Setup, Foundational, prioritized User Stories, then Polish; every task traces to the plan and every plan decision to the spec.
 

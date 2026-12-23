@@ -9,7 +9,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomFillSync, randomUUID } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -18,10 +18,16 @@ import { fileURLToPath } from 'node:url';
 
 import { createReview, ReviewError, REVIEW_LIMITS } from './lib/review.mjs';
 import {
+  CAPTURE_WARNING,
+  assertImageSize,
   assertVisibleAnnotations,
   buildReport,
+  buildSnapshotReport,
+  draftState,
   hash,
+  imageTooLarge,
   jsonBytes,
+  pendingSnapshots,
   workingState,
 } from './lib/review/data.mjs';
 import { decodePng } from './lib/review/png.mjs';
@@ -50,7 +56,7 @@ import {
   resizeBy,
   withinClip,
 } from './ui/review/geometry.mjs';
-import { imageIsStatic, validScrolls } from './ui/review/inspector.mjs';
+import { PAUSE_REASONS, UNSUPPORTED_REASONS, imageIsStatic, joinDates, validScrolls } from './ui/review/inspector.mjs';
 import { rememberCaret, restoreCaret } from './ui/review/panel.mjs';
 import { markerSvg, renderAnnotation } from './ui/review/shapes.mjs';
 
@@ -266,6 +272,35 @@ function savedState(overrides = {}) {
   };
 }
 
+const TARGET = Object.freeze({ selector: '#field', tag: 'input', type: 'text', name: 'field' });
+
+/** One locked version 2 screen. @param {Partial<any>} [overrides] */
+function screen(overrides = {}) {
+  const { viewport, signature } = view();
+  return {
+    id: randomUUID(),
+    label: 'Screen A',
+    trace: [],
+    view: { viewport, scrolls: [], signature },
+    stateRevision: hash('reached state'),
+    annotations: [annotation()],
+    ...overrides,
+  };
+}
+
+/** One version 2 draft. @param {Partial<any>} [overrides] */
+function draft(overrides = {}) {
+  return {
+    snapshots: [screen()],
+    notes: '',
+    palette: palette(),
+    tool: 'box',
+    selectedId: null,
+    caret: null,
+    ...overrides,
+  };
+}
+
 /** @param {unknown} error @param {string} code */
 function isReviewError(error, code) {
   return error instanceof ReviewError && error.code === code;
@@ -295,8 +330,8 @@ function pngChunk(type, data) {
   return result;
 }
 
-/** @param {number} width @param {number} height */
-function png(width, height) {
+/** @param {number} width @param {number} height @param {number} [shade] Tells one fixture image from the next. */
+function png(width, height, shade = 0) {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
@@ -305,7 +340,7 @@ function png(width, height) {
   const rows = Buffer.concat(Array.from({ length: height }, (_, y) => Buffer.concat([
     Buffer.from([0]),
     Buffer.from(Array.from({ length: width * 4 }, (_unused, index) => (
-      index % 4 === 3 ? 255 : (index + y * 17) % 256
+      index % 4 === 3 ? 255 : (index + y * 17 + shade * 40) % 256
     ))),
   ])));
   return Buffer.concat([
@@ -314,6 +349,22 @@ function png(width, height) {
     pngChunk('IDAT', deflateSync(rows)),
     pngChunk('IEND', Buffer.alloc(0)),
   ]);
+}
+
+/** The same picture in a file of exactly this size. @param {number} width @param {number} height @param {number} bytes */
+function paddedPng(width, height, bytes) {
+  const image = png(width, height), end = image.length - 12;
+  return Buffer.concat([image.subarray(0, end), pngChunk('prVt', Buffer.alloc(bytes - image.length - 12)), image.subarray(end)]);
+}
+
+/** Every image opened while `work` runs. @template T @param {()=>T} work @returns {{result:T,opened:string[]}} */
+function imagesOpened(work) {
+  const { openSync } = fs, opened = /** @type {string[]} */ ([]);
+  fs.openSync = /** @type {any} */ ((target, ...rest) => {
+    if (String(target).endsWith('.png')) opened.push(path.relative(path.dirname(path.dirname(String(target))), String(target)).split(path.sep).join('/'));
+    return /** @type {any} */ (openSync)(target, ...rest);
+  });
+  try { return { result: work(), opened }; } finally { fs.openSync = openSync; }
 }
 
 /**
@@ -405,6 +456,83 @@ function sealedHistory(root, feature, options = {}) {
   return { submissionId, directory, working, workingBytes, report, image, provenance };
 }
 
+/**
+ * A version 3 bundle. Its records are spelled out from the plan's closed contract,
+ * so a writer or reader that drifts from them fails here. Its report comes from
+ * the production builder, and another test pins the exact bytes of that.
+ * `measured` changes what the capture of one screen found: its page size, or the
+ * box and text of its first target.
+ * @param {string} root
+ * @param {ReturnType<typeof createFeature>} feature
+ * @param {{submissionId?:string,revisionText?:string|null,state?:any,image?:(index:number,width:number,height:number)=>Buffer,warnings?:(index:number)=>string[],measured?:(index:number)=>{page?:Record<string,number>,box?:Record<string,number>,text?:string}}} [options]
+ */
+function sealedSnapshots(root, feature, options = {}) {
+  const submissionId = options.submissionId ?? randomUUID();
+  const revisionText = options.revisionText === undefined ? 'Revise both screens.' : options.revisionText;
+  const state = options.state ?? draft({
+    snapshots: [
+      screen({ trace: [{ kind: 'click', target: TARGET, x: 0.5, y: 0.25 }], view: { ...screen().view, viewport: view({ width: 320, height: 240 }).viewport } }),
+      screen({ label: 'Unmarked', annotations: [] }),
+      screen({ label: 'Screen A', view: { ...screen().view, viewport: view({ width: 200, height: 160 }).viewport }, annotations: [annotation({ x1: 40, y1: 40, x2: 120, y2: 90 })] }),
+    ],
+  });
+  const working = {
+    version: 2, submissionId, scope: feature.scope, preview: feature.preview,
+    requestRef: `snapshots-${submissionId}`, requestRevision: 'snapshots-request-revision', state,
+  };
+  const workingBytes = jsonBytes(working);
+  const images = [];
+  const snapshots = state.snapshots.filter(({ annotations }) => annotations.length).map((entry, index) => {
+    const { viewport, scrolls } = entry.view;
+    const width = viewport.width * viewport.deviceScale, height = viewport.height * viewport.deviceScale;
+    const image = options.image?.(index, width, height) ?? png(width, height, index), measured = options.measured?.(index) ?? {};
+    images.push(image);
+    const count = (...kinds) => entry.trace.filter(({ kind }) => kinds.includes(kind)).length;
+    return {
+      id: `S${index + 1}`,
+      label: entry.label,
+      filename: `snapshot-0${index + 1}.png`,
+      imageRevision: hash(image),
+      width,
+      height,
+      viewport,
+      scrolls,
+      traceSummary: { steps: entry.trace.length, clicks: count('click'), edits: count('input', 'change'), keys: count('key') },
+      traceRevision: hash(JSON.stringify(entry.trace)),
+      annotationRevision: hash(JSON.stringify(entry.annotations)),
+      capture: {
+        mode: 'fresh-viewport', browser: 'Chromium/133.0.0.0', colorSpace: 'srgb', warnings: options.warnings?.(index) ?? [CAPTURE_WARNING],
+        width, height, viewport: { ...viewport, ...measured.page },
+        beforeSignature: hash(`capture ${index}`), afterSignature: hash(`capture ${index}`),
+        stateRevision: entry.stateRevision,
+        sourceImageRevision: hash(`source ${index}`), overlayRevision: hash(`overlay ${index}`),
+        selectors: entry.annotations.filter(({ element }) => element).map((mark, position) => {
+          const projected = projectElement(mark.element, mark.scrollBasis, scrolls), { selector, tag } = projected;
+          const { box, text = projected.text } = position ? {} : measured, rect = { ...projected.rect, ...box };
+          return { annotationId: mark.id, selector, matches: 1, rect,
+            elementRevision: hash(JSON.stringify({ selector, selectorMatches: 1, tag, text, rect })) };
+        }),
+      },
+    };
+  });
+  const report = buildSnapshotReport(working, snapshots, revisionText);
+  const provenance = {
+    version: 3, submissionId, scope: feature.scope, requestRef: working.requestRef, requestRevision: working.requestRevision,
+    preview: feature.preview, workingRevision: hash(workingBytes), reportRevision: hash(report), revisionText, snapshots,
+  };
+  const directory = `${feature.directory}/reviews/${submissionId}`;
+  write(root, `${directory}/working.json`, workingBytes);
+  write(root, `${directory}/report.md`, report);
+  images.forEach((image, index) => write(root, `${directory}/snapshot-0${index + 1}.png`, image));
+  write(root, `${directory}/provenance.json`, jsonBytes(provenance));
+  return { submissionId, directory, working, report, images, provenance, provenanceRevision: hash(jsonBytes(provenance)) };
+}
+
+/** @param {any} adapter @param {any} scope @param {Partial<any>} [selected] */
+const history = (adapter, scope, selected = {}) => adapter.readHistory({ scope, ...selected, signal: new AbortController().signal });
+/** @param {any} adapter @param {any} scope @param {any} selected */
+const historyImage = (adapter, scope, selected) => adapter.readHistoryImage({ scope, ...selected, signal: new AbortController().signal });
+
 test('ReviewError exposes only closed, bounded capture diagnostic fields', () => {
   // Arrange
   const callerDetail = {
@@ -450,6 +578,28 @@ test('ReviewError exposes only closed, bounded capture diagnostic fields', () =>
     `${accepted.message}\n${JSON.stringify(accepted)}\n${rejected.message}\n${JSON.stringify(rejected)}`,
     /DO_NOT_ECHO|private|TOKEN|COMMAND/,
   );
+});
+
+test('100 a refusal adds a fixed reason and two draft IDs to its words, and keeps them when cleanup fails too', () => {
+  // Arrange
+  const snapshotId = randomUUID(), annotationId = randomUUID(), cleanup = ' Cleanup of the capture browser or its temporary profile could not be confirmed.';
+  const plain = new ReviewError('review_transient_unsupported', 503), limit = imageTooLarge(), words = limit.message;
+
+  // Act + Assert
+  for (const [reason, sentence] of Object.entries(UNSUPPORTED_REASONS)) {
+    const refused = new ReviewError('review_transient_unsupported', 503, { reason });
+    assert.deepEqual([refused.message, refused.detail], [`${plain.message} ${sentence}`, { reason }]);
+  }
+  assert.deepEqual(new ReviewError('review_anchor_invalid', 409, { snapshotId, annotationId }).detail, { snapshotId, annotationId });
+  // A capture names one of the seven. The two others belong to Pause alone.
+  const pauseOnly = Object.keys(PAUSE_REASONS).map((reason) => ({ reason }));
+  assert.deepEqual([Object.keys(UNSUPPORTED_REASONS).length, pauseOnly.length], [7, 2]);
+  for (const detail of [...pauseOnly, { reason: 'constructor' }, { reason: '<b>Mock</b>' }, { snapshotId: 'S1' }, { annotationId: 'S1-2' }, { annotationId: 2 }]) {
+    const refused = new ReviewError('review_transient_unsupported', 503, detail);
+    assert.deepEqual([refused.message, refused.detail], [plain.message, undefined], JSON.stringify(detail));
+  }
+  assert.equal(limit.uncertain().uncertain(), limit, 'the refusal stays the first thing that went wrong');
+  assert.deepEqual([limit.message, limit.detail], [`${words}${cleanup}`, { cleanupUncertain: true }]);
 });
 
 test('review data preserves literal authored text, caret ranges, geometry, and complete PNG validation', () => {
@@ -1145,14 +1295,14 @@ test('capture matching excludes renderer styles but rejects portable identity, g
       ...current,
       element: {
         ...chromiumElement,
-        rect: { ...chromiumElement.rect, x: chromiumElement.rect.x + 0.01 },
+        rect: { ...chromiumElement.rect, x: chromiumElement.rect.x + 10.01 },
       },
     }],
     ['rectangle width', {
       ...current,
       element: {
         ...chromiumElement,
-        rect: { ...chromiumElement.rect, width: chromiumElement.rect.width + 0.01 },
+        rect: { ...chromiumElement.rect, width: chromiumElement.rect.width * 1.15 + 0.01 },
       },
     }],
     ['ancestor order', {
@@ -1180,7 +1330,7 @@ test('capture matching excludes renderer styles but rejects portable identity, g
 
   // Assert
   assert.deepEqual(portableChromium, portableHost,
-    'the capture contract compares selector, match count, tag, text, and projected rect exactly');
+    'the capture contract compares selector, match count, tag, text, and projected rect');
   assert.notDeepEqual(chromiumElement.styles, hostElement.styles,
     'the positive fixture contains all three known renderer-specific serializations');
   assert.equal(captureMatches, true,
@@ -1189,6 +1339,37 @@ test('capture matching excludes renderer styles but rejects portable identity, g
     'the prior full-descriptor equality gate fails this positive case, pinning its removal');
   assert.deepEqual(rejected, changedPortableEvidence.map(([name]) => ({ name, matches: false })),
     'every portable descriptor or nested-scroll change remains a hard mismatch');
+});
+
+test('100 a capture may lay a target out 10 px away and 15% wider or narrower, and the app may not', () => {
+  // Arrange: the list has scrolled by 40 px since the target was marked.
+  const scrolls = (top) => [{ selector: '#list', scrollLeft: 0, scrollTop: top }];
+  const element = (rect = {}) => ({ selector: '#due', selectorMatches: 1, tag: 'p', text: 'Read Dec 6 at 9:09 PM',
+    rect: { x: 104.1, y: 124.2, width: 20, height: 44, ...rect }, styles: { color: 'teal' } });
+  const seen = (rect, changed = {}) => ({ element: { ...element(rect), styles: {}, text: 'Read Dec 6, 9:09 PM', ...changed }, scrollBasis: scrolls(40) });
+  const matches = (reviewed, current) => captureAnchorMatches(reviewed, scrolls(0), current, scrolls(40));
+  const { x, y, width, height } = element({ y: 84.2 }).rect;
+
+  // Act + Assert
+  for (const [key, at] of Object.entries({ x, y, width, height })) for (const sign of [-1, 1]) {
+    assert.deepEqual([10, 10.01].map((by) => matches(element(), seen({ y, [key]: Math.round((at + sign * by) * 100) / 100 }))), [true, false], `${key} ${sign}`);
+  }
+  for (const [reviewed, limit] of [[66, 10], [67, 10.05], [100, 15]]) for (const sign of [-1, 1]) {
+    assert.deepEqual([limit, limit + 0.01].map((by) => matches(element({ width: reviewed }), seen({ y, width: reviewed + sign * by }))), [true, false], `${reviewed} wide, ${sign}`);
+  }
+  for (const changed of [{ selector: '#other' }, { selectorMatches: 2 }, { tag: 'div' }, { text: 'Read Dec 6, 9:10 PM' }]) {
+    assert.equal(matches(element(), seen({ y }, changed)), false, JSON.stringify(changed));
+  }
+  const current = (rect = {}) => ({ element: element({ y, ...rect }), scrollBasis: scrolls(40) });
+  assert.deepEqual([{}, { x: x + 0.01 }, { width: 20.01 }].map((rect) => anchorMatches(element(), scrolls(0), current(rect), scrolls(40))), [true, false, false], 'one app, one renderer');
+});
+
+test('100 "at" and a comma are the same only between a date and a clock time', () => {
+  for (const [date, time] of [['Dec 6', '9:09 PM'], ['December 6, 2026', '11:00\u202fPM'], ['Sun, May 26, 26', '21:05'], ['6 Dec', '09:09'], ['1 Sept 2026', '9 PM'], ['dec 6', '9am']]) {
+    assert.equal(joinDates(`Read ${date} at ${time}, twice`), `Read ${date}, ${time}, twice`);
+  }
+  assert.equal(joinDates('Dec 6 at 9:09 PM, then Dec 7 at 9:09 PM'), 'Dec 6, 9:09 PM, then Dec 7, 9:09 PM');
+  for (const text of ['Step 2 at 3', 'Step 2 at 3:30', 'Dec 6 at 3', 'Dec 6 at 9 AMPS', 'Dec 6 at 1:1000', 'Decade 6 at 9:09', 'Dec 6 at noon', 'Dec 6, 9:09 PM']) assert.equal(joinDates(text), text);
 });
 
 test('nested-scroll projection preserves original evidence and matches only the same current ancestor chain', () => {
@@ -1549,8 +1730,8 @@ test('real adapter allocates beneath each exact owner, serves only admitted reso
       (error) => isReviewError(error, 'review_unavailable'),
     );
 
-    const first = savedState({ notes: 'first \u00a0 revision' });
-    const second = savedState({ notes: 'second revision', tool: 'circle' });
+    const first = draft({ notes: 'first \u00a0 revision' });
+    const second = draft({ notes: 'second revision', tool: 'circle' });
     const outcomes = await Promise.allSettled([
       adapter.saveReview({
         ...alphaInput,
@@ -1583,6 +1764,24 @@ test('real adapter allocates beneath each exact owner, serves only admitted reso
   }
 });
 
+test('100 every file of a mock that can run a script as a page has the policy of the mock', { timeout: 30_000 }, async (t) => {
+  // Arrange
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-pages-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const feature = createFeature(root, '754', 'pages', { assets: { 'second.html': '<!doctype html><p>Second page</p>' } });
+  const adapter = createReview({ root }), input = adapterInput(root, requestFor(feature));
+  t.after(() => adapter.dispose());
+  const { framePath } = await adapter.openReview(input);
+
+  // Act
+  const [mock, ...others] = ['mock.html', 'second.html', 'logo.svg', 'mock.css']
+    .map((name) => adapter.readResource({ ...input, resourcePath: `${path.posix.dirname(framePath)}/${name}` }).csp);
+
+  // Assert
+  assert.match(mock, /default-src 'none'.*connect-src http/);
+  assert.deepEqual(others, [mock, mock, undefined]);
+});
+
 test('unchanged saved work reopens as editable only in its live allocation and as read-only evidence after provider loss', { timeout: 30_000 }, async () => {
   // Arrange
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-restore-'));
@@ -1593,7 +1792,7 @@ test('unchanged saved work reopens as editable only in its live allocation and a
   let revision;
   try {
     const opened = await adapter.openReview(input);
-    const state = savedState({
+    const state = draft({
       notes: '  preserve\u00a0notes\nand formatting  ',
       tool: 'highlight',
     });
@@ -1813,7 +2012,7 @@ test('source, owner, cancellation, and root identity are rechecked before each l
         adapter.saveReview({
           ...input,
           workingRevision: opened.workingRevision,
-          working: savedState({ notes: 'must not persist' }),
+          working: draft({ notes: 'must not persist' }),
         }),
         (error) => isReviewError(error, 'review_source_changed'),
       );
@@ -1823,7 +2022,7 @@ test('source, owner, cancellation, and root identity are rechecked before each l
         adapter.saveReview({
           ...input,
           workingRevision: opened.workingRevision,
-          working: savedState(),
+          working: draft(),
         }),
         { name: 'AbortError' },
       );
@@ -1854,7 +2053,7 @@ test('source, owner, cancellation, and root identity are rechecked before each l
         adapter.saveReview({
           ...input,
           workingRevision: opened.workingRevision,
-          working: savedState(),
+          working: draft(),
         }),
         (error) => isReviewError(error, 'review_unsafe_path'),
       );
@@ -1888,7 +2087,7 @@ test('missing capture capability keeps valid working markup and creates no repor
     assert.equal(opened.capture.reason, 'review_browser_missing');
     assert.equal(Object.hasOwn(opened.capture, 'detail'), false,
       'a missing executable is not fabricated as a child exit');
-    const state = savedState();
+    const state = draft();
     const saved = await adapter.saveReview({
       ...input,
       workingRevision: opened.workingRevision,
@@ -2048,22 +2247,21 @@ test('T011 selected-owner sealed history is read-only, source-revision tolerant,
     assert.deepEqual(list.coverage, { state: 'current', reason: null });
     assert.equal(list.items.length, 1);
     assert.deepEqual(Object.keys(list.items[0]).sort(), [
-      'image', 'imageRevision', 'preview', 'reportRevision',
-      'requestRef', 'requestRevision', 'submissionId',
+      'preview', 'reportRevision', 'requestRef', 'requestRevision', 'snapshots', 'submissionId',
     ]);
     assert.equal(list.items[0].submissionId, sealed.submissionId);
     assert.equal(list.items[0].preview.artifact.revision, sealed.working.preview.artifact.revision,
       'an older legitimate source remains historical instead of being rewritten to today');
     assert.deepEqual(Object.keys(selected).sort(), [
-      'editable', 'image', 'preview', 'provenance', 'report',
-      'scope', 'status', 'submissionId',
+      'editable', 'preview', 'provenance', 'provenanceRevision', 'report',
+      'scope', 'snapshots', 'status', 'submissionId',
     ]);
     assert.equal(selected.status, 'historical');
     assert.equal(selected.editable, false);
     assert.equal(selected.report, sealed.report);
-    assert.equal(Buffer.from(selected.image.base64, 'base64').equals(sealed.image), true);
+    assert.deepEqual(selected.snapshots, list.items[0].snapshots);
     assert.deepEqual(
-      { width: selected.image.width, height: selected.image.height },
+      { width: selected.snapshots[0].width, height: selected.snapshots[0].height },
       { width: 320, height: 240 },
     );
     const serialized = JSON.stringify({ list, selected });
@@ -2279,12 +2477,27 @@ test('versioned seals keep v2 renderer evidence local and v1 history byte-exact'
     'sha256:308500adae32a5a3c835903647ab7b1661bc2be8a51cb18c6e17c3c223e5e5dd',
     'the anchored synthetic old-format report is a fixed byte fixture',
   );
+  for (const [selected, sealed] of [[selectedV1, v1], [selectedV2, v2]]) {
+    assert.deepEqual(selected.snapshots, [{
+      id: 'S1', label: null, filename: 'annotated.png', marks: 1, imageRevision: hash(sealed.image), width: 640, height: 480,
+      traceSummary: null, traceRevision: null,
+    }], 'one screen, with nothing invented for what these versions never recorded');
+    for (const [name, bytes] of [['working.json', sealed.workingBytes], ['report.md', Buffer.from(sealed.report)],
+      ['annotated.png', sealed.image], ['provenance.json', jsonBytes(sealed.provenance)]]) {
+      assert.deepEqual(read(root, `${sealed.directory}/${name}`), bytes, `${name} is never rewritten`);
+    }
+  }
   assert.equal(selectedV1.provenance.capture.beforeSignature, state.view.signature);
   assert.equal(v1.provenance.capture.selectors[0].elementRevision, fullRevision,
     'version 1 binds the complete descriptor, including host-observed styles');
   assert.notEqual(fullRevision, portableRevision,
     'the historical full-descriptor assertion cannot pass if styles are accidentally omitted');
   assert.equal(selectedV2.report, v2.report);
+  assert.equal(
+    hash(v2.report),
+    'sha256:757c3377901ee6e07cd472ff0da58db9f2473c30c1e4c7a292e198876c9fb2aa',
+    'the version-2 report keeps the bytes it had before version 3 existed',
+  );
   assert.equal(v2.provenance.capture.beforeSignature, v2.provenance.capture.afterSignature);
   assert.notEqual(v2.provenance.capture.beforeSignature, state.view.signature,
     'version 2 requires only renderer-local before/after equality');
@@ -2604,15 +2817,16 @@ test('085 App theme: markup saved with an explicit sRGB palette and the app font
   for (const tone of /** @type {const} */ (['dark', 'light'])) {
     const request = requestFor(feature);
     const state = savedState({ view: view({ theme: tone }), palette: { ...APP_THEME_PALETTES[tone] } });
+    const working = draft({ snapshots: [screen({ view: { ...screen().view, viewport: state.view.viewport } })], palette: state.palette });
     const adapter = createReview({ root });
     const input = adapterInput(root, request);
     let revision;
     try {
       const opened = await adapter.openReview(input);
-      const saved = await adapter.saveReview({ ...input, workingRevision: opened.workingRevision, working: state });
+      const saved = await adapter.saveReview({ ...input, workingRevision: opened.workingRevision, working });
       revision = saved.workingRevision;
       const live = await adapter.openReview({ ...input, allocate: false });
-      assert.deepEqual([live.status, live.editable, live.working], ['editing', true, state], `${tone}: the live reopen restores it exactly`);
+      assert.deepEqual([live.status, live.editable, live.working], ['editing', true, working], `${tone}: the live reopen restores it exactly`);
     } finally {
       adapter.dispose();
     }
@@ -2622,7 +2836,7 @@ test('085 App theme: markup saved with an explicit sRGB palette and the app font
         submissionId: input.submissionId, allocate: false,
         binding: { sessionId: 'fresh-session', providerGeneration: 'fresh-generation', toolCallId: 'fresh-tool', requestHandle: 'fresh-handle' },
       }));
-      assert.deepEqual([reopened.status, reopened.workingRevision, reopened.working], ['historical', revision, state],
+      assert.deepEqual([reopened.status, reopened.workingRevision, reopened.working], ['historical', revision, working],
         `${tone}: a later Canvas restores the same bytes as read-only evidence`);
     } finally {
       restored.dispose();
@@ -2632,7 +2846,8 @@ test('085 App theme: markup saved with an explicit sRGB palette and the app font
     try {
       const selected = reader.readHistory({ scope: feature.scope, submissionId: sealed.submissionId, signal: new AbortController().signal });
       assert.deepEqual([selected.status, selected.report], ['historical', sealed.report], `${tone}: the sealed evidence verifies`);
-      assert.equal(Buffer.from(selected.image.base64, 'base64').equals(sealed.image), true);
+      assert.equal(historyImage(reader, feature.scope, { submissionId: sealed.submissionId, snapshotId: 'S1',
+        provenanceRevision: selected.provenanceRevision }).equals(sealed.image), true);
       assert.deepEqual(JSON.parse(read(root, `${sealed.directory}/working.json`).toString('utf8')).state.palette, APP_THEME_PALETTES[tone]);
     } finally {
       reader.dispose();
@@ -2732,5 +2947,722 @@ test('readResource permits only the injected bridge modules in offline mock meta
     }
   } finally {
     adapter.dispose();
+  }
+});
+
+/*
+ * Feature 100: version 2 drafts hold up to eight locked screens, and version 3
+ * seals hold one image per marked screen. Real captures are exercised by
+ * scripts/dude-canvas-ui/browser.test.mjs.
+ */
+test('100 drafts hold every stated limit and refuse one more without shortening anything', () => {
+  // Arrange
+  const typed = (value, target = {}) => ({ kind: 'change', target: { ...TARGET, ...target }, value });
+  const traced = (...trace) => draft({ snapshots: [screen({ trace })] });
+  const marks = (count, overrides = {}) => Array.from({ length: count }, () => annotation(overrides));
+  // Comments fill most of the file; notes then place it exactly on the byte.
+  const sized = (bytes) => {
+    const full = (notes) => draft({ notes, snapshots: [screen({ annotations: marks(60, { comment: 'x'.repeat(8192) }) })] });
+    const base = full('');
+    return { ...base, notes: 'n'.repeat(bytes - jsonBytes(base).length) };
+  };
+  /** @type {Array<[string, number, number, (size:number)=>any]>} */
+  const limits = [
+    ['screens', 8, 9, (size) => draft({ snapshots: Array.from({ length: size }, () => screen()) })],
+    ['steps', 100, 101, (size) => traced(...Array.from({ length: size }, () => ({ kind: 'click', target: TARGET, x: 0, y: 1 })))],
+    ['marks across every screen', 300, 301, (size) => draft({ snapshots: [screen({ annotations: marks(150) }), screen({ annotations: marks(size - 150) })] })],
+    ['label bytes in UTF-8, not characters', 80, 81, (size) => draft({ snapshots: [screen({ label: `${'界'.repeat(26)}${'a'.repeat(size - 78)}` })] })],
+    ['selector bytes', 1024, 1025, (size) => traced(typed('', { selector: `#${'é'.repeat(511)}${'a'.repeat(size - 1023)}` }))],
+    ['tag bytes', 40, 41, (size) => traced(typed('', { tag: 'x'.repeat(size) }))],
+    ['type bytes', 40, 41, (size) => traced(typed('', { type: 'x'.repeat(size) }))],
+    ['control name bytes', 256, 257, (size) => traced(typed('', { name: 'x'.repeat(size) }))],
+    ['typed text bytes', 8192, 8193, (size) => traced(typed('x'.repeat(size)))],
+    ['comment bytes', 8192, 8193, (size) => draft({ snapshots: [screen({ annotations: marks(1, { comment: 'x'.repeat(size) }) })] })],
+    ['shared note bytes', 32768, 32769, (size) => draft({ notes: 'x'.repeat(size) })],
+    ['draft file bytes', REVIEW_LIMITS.workingBytes, REVIEW_LIMITS.workingBytes + 1, sized],
+    ...['width', 'height'].map((side) => /** @type {[string, number, number, (size:number)=>any]} */ ([`image pixels in ${side}, scaled`, 4096, 4098,
+      (size) => draft({ snapshots: [screen({ view: { ...screen().view, viewport: view({ deviceScale: 2, [side]: size / 2 }).viewport } })] })])),
+  ];
+
+  // Act + Assert
+  for (const [name, limit, over, build] of limits) {
+    const allowed = build(limit);
+    assert.deepEqual(draftState(allowed), allowed, `${limit} ${name} are kept exactly`);
+    assert.throws(() => draftState(build(over)), (error) => isReviewError(error, 'review_invalid_input'), `${over} ${name} are refused`);
+  }
+});
+
+test('100 screen labels refuse whatever could split a line before trimming can hide it', () => {
+  // Arrange
+  const labelled = (label) => draftState(draft({ snapshots: [screen({ label })] })).snapshots[0].label;
+
+  // Act + Assert: outer whitespace goes; everything inside is the reviewer's.
+  assert.equal(labelled('  Billing \u00a0 step 2  '), 'Billing \u00a0 step 2');
+  assert.equal(labelled('\u00a0第一 😀 ## `x`\u00a0'), '第一 😀 ## `x`');
+  for (const [name, label] of [
+    ['trailing CR', 'Billing\r'], ['leading LF', '\nBilling'], ['trailing tab', 'Billing\t'], ['inner CRLF', 'Bill\r\ning'],
+    ['NUL', 'Bill\u0000ing'], ['DEL', 'Billing\u007f'], ['next line', 'Billing\u0085'],
+    ['line separator', 'Billing\u2028'], ['paragraph separator', '\u2029Billing'],
+    ['lone surrogate', 'Billing \ud83d'], ['blank', ''], ['whitespace only', ' \u00a0 '], ['number', 7],
+  ]) {
+    assert.throws(() => labelled(label), (error) => isReviewError(error, 'review_invalid_input'), name);
+  }
+  assert.equal(draftState(draft({ snapshots: [screen(), screen()] })).snapshots.length, 2, 'two screens may share a name');
+});
+
+test('100 drafts refuse foreign shapes, shared identities, secrets, and marks without their screen', () => {
+  // Arrange
+  const click = { kind: 'click', target: TARGET, x: 0.5, y: 0.5 };
+  const withStep = (step) => (state) => { state.snapshots[0].trace = [step]; };
+  const invalid = [
+    ['version 1 state', (state) => { for (const key of Object.keys(state)) delete state[key]; Object.assign(state, savedState()); }],
+    ['unknown draft key', (state) => { state.live = true; }],
+    ['unknown screen key', (state) => { state.snapshots[0].thumbnail = 'data:'; }],
+    ['screen without a view', (state) => { state.snapshots[0].view = null; }],
+    ['view without its nested scrolls', (state) => { delete state.snapshots[0].view.scrolls; }],
+    ['screen without a reached state', (state) => { state.snapshots[0].stateRevision = null; }],
+    ['screens without a palette', (state) => { state.palette = null; }],
+    ['screen identity that is not a UUID', (state) => { state.snapshots[0].id = 'S1'; }],
+    ['two screens with one identity', (state) => { state.snapshots.push(screen({ id: state.snapshots[0].id })); }],
+    ['one mark on two screens', (state) => { state.snapshots.push(screen({ annotations: structuredClone(state.snapshots[0].annotations) })); }],
+    ['selection of a removed mark', (state) => { state.selectedId = randomUUID(); }],
+    ['caret past its text', (state) => { state.caret = { id: state.snapshots[0].annotations[0].id, field: 'comment', start: 0, end: 1, direction: 'none' }; }],
+    ['unknown action', withStep({ kind: 'scroll', target: TARGET, x: 0, y: 0 })],
+    ['action with an extra key', withStep({ ...click, at: 12 })],
+    ['target with an extra key', withStep({ ...click, target: { ...TARGET, text: 'Save' } })],
+    ['press outside its target', withStep({ ...click, x: 1.01 })],
+    ['press at no position', withStep({ ...click, y: Number.NaN })],
+    ['printable key', withStep({ kind: 'key', target: TARGET, key: 'a', shift: false })],
+    ['key without its Shift state', withStep({ kind: 'key', target: TARGET, key: 'Enter', shift: null })],
+    ['numeric edit', withStep({ kind: 'input', target: TARGET, value: 1 })],
+    ['password text', withStep({ kind: 'input', target: { ...TARGET, type: 'password' }, value: 'hunter2' })],
+    ['chosen file', withStep({ kind: 'change', target: { ...TARGET, type: 'file' }, value: 'C:\\fakepath\\plan.pdf' })],
+  ];
+  const element = { selector: '#field', selectorMatches: 1, tag: 'input', text: '', rect: { x: 60, y: 60, width: 90, height: 30 }, styles: {} };
+  const unanchored = [
+    ['pin without a target', annotation({ tool: 'comment', x1: 80, y1: 80, x2: 80, y2: 80 })],
+    ['target inside a scroll area this view never recorded', annotation({ element, scrollBasis: [{ selector: '#list', scrollLeft: 0, scrollTop: 0 }] })],
+  ];
+
+  // Act + Assert
+  assert.doesNotThrow(() => draftState(draft()), 'the unmutated draft is valid');
+  for (const [name, mutate] of invalid) {
+    const state = draft();
+    mutate(state);
+    assert.throws(() => draftState(state), (error) => isReviewError(error, 'review_invalid_input'), name);
+  }
+  for (const [name, mark] of unanchored) {
+    assert.throws(() => draftState(draft({ snapshots: [screen({ annotations: [mark] })] })),
+      (error) => isReviewError(error, 'review_anchor_invalid'), name);
+  }
+});
+
+test('100 a new review starts empty, and a refused save leaves the last draft byte-identical', { timeout: 30_000 }, async (t) => {
+  // Arrange
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-draft-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const feature = createFeature(root, '701', 'draft');
+  const adapter = createReview({ root });
+  t.after(() => adapter.dispose());
+  const input = adapterInput(root, requestFor(feature));
+  const opened = await adapter.openReview(input);
+  const file = `${feature.directory}/reviews/${input.submissionId}/working.json`;
+  assert.deepEqual(opened.working, { snapshots: [], notes: '', palette: null, tool: 'select', selectedId: null, caret: null });
+  assert.equal(JSON.parse(read(root, file).toString('utf8')).version, 2);
+  const marked = draft({ snapshots: [screen({ trace: [{ kind: 'key', target: TARGET, key: 'Tab', shift: true }] }), screen({ annotations: [] })] });
+  const saved = await adapter.saveReview({ ...input, workingRevision: opened.workingRevision, working: marked });
+  const before = read(root, file);
+
+  // Act + Assert
+  const oversized = draft({ snapshots: [screen({ annotations: Array.from({ length: 60 }, () => annotation({ comment: 'x'.repeat(8192) })) })] });
+  oversized.notes = 'n'.repeat(REVIEW_LIMITS.workingBytes - jsonBytes(oversized).length);
+  for (const [name, working, workingRevision, code] of [
+    ['a version 1 draft', savedState(), saved.workingRevision, 'review_invalid_input'],
+    ['a draft that only its file envelope makes too large', oversized, saved.workingRevision, 'review_invalid_input'],
+    ['an older revision', draft(), opened.workingRevision, 'review_conflict'],
+  ]) {
+    await assert.rejects(adapter.saveReview({ ...input, workingRevision, working }), (error) => isReviewError(error, code), name);
+    assert.deepEqual(read(root, file), before, `${name} changes nothing`);
+  }
+  const reopened = await adapter.openReview({ ...input, allocate: false });
+  assert.deepEqual([reopened.working, reopened.workingRevision, reopened.editable], [marked, saved.workingRevision, true]);
+  await assert.rejects(adapter.sealReview({ ...input, workingRevision: opened.workingRevision }), (error) => isReviewError(error, 'review_conflict'));
+  const unmarked = await adapter.saveReview({ ...input, workingRevision: saved.workingRevision, working: draft({ notes: 'Notes alone.', snapshots: [screen({ annotations: [] })] }) });
+  await assert.rejects(adapter.sealReview({ ...input, workingRevision: unmarked.workingRevision }), (error) => isReviewError(error, 'review_invalid_input'),
+    'notes and unmarked screens are not annotations to send');
+});
+
+test('100 a saved mark never moves to another screen or outlives the view it was drawn on', { timeout: 30_000 }, async (t) => {
+  // Arrange
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-marks-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const adapter = createReview({ root });
+  t.after(() => adapter.dispose());
+  const input = adapterInput(root, requestFor(createFeature(root, '704', 'marks')));
+  let { workingRevision } = await adapter.openReview(input);
+  const save = async (working) => { ({ workingRevision } = await adapter.saveReview({ ...input, workingRevision, working })); };
+  const click = { kind: 'click', target: TARGET, x: 0.5, y: 0.5 };
+  // The same place captured twice, so only its identity tells the second apart.
+  const first = screen({ trace: [click] }), second = { ...first, id: randomUUID(), label: 'Screen B', annotations: [] };
+  await save(draft({ snapshots: [first, second] }));
+
+  // Act + Assert
+  for (const [name, snapshots] of [
+    ['moved to another screen', [{ ...first, annotations: [] }, { ...second, annotations: first.annotations }]],
+    ['kept after other actions reached the screen', [{ ...first, trace: [click, click] }, second]],
+    ['kept on another scroll position', [{ ...first, view: { ...first.view, viewport: { ...first.view.viewport, scrollY: 40 } } }, second]],
+    ['kept on another reached state', [{ ...first, stateRevision: hash('retaken') }, second]],
+  ]) {
+    await assert.rejects(save(draft({ snapshots })), (error) => isReviewError(error, 'review_invalid_input'), name);
+  }
+  await save(draft({ snapshots: [second, { ...first, label: 'Renamed', annotations: [{ ...first.annotations[0], comment: 'Edited', x2: 300 }] }] }));
+  await save(draft({ snapshots: [{ ...first, trace: [click, click], stateRevision: hash('retaken'), annotations: [annotation()] }, second] }));
+  await save(draft({ snapshots: [second] }));
+});
+
+test('100 any flat output blocks changes as incomplete until a seal outranks it', { timeout: 30_000 }, async (t) => {
+  // Arrange
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-partial-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const feature = createFeature(root, '702', 'partial');
+  const adapter = createReview({ root });
+  t.after(() => adapter.dispose());
+  const input = adapterInput(root, requestFor(feature));
+  const opened = await adapter.openReview(input);
+  const saved = await adapter.saveReview({ ...input, workingRevision: opened.workingRevision, working: draft() });
+  const directory = `${feature.directory}/reviews/${input.submissionId}`;
+  const attempts = (code, name) => Promise.all([
+    assert.rejects(adapter.saveReview({ ...input, workingRevision: saved.workingRevision, working: draft() }), (error) => isReviewError(error, code), `${name}: save`),
+    assert.rejects(adapter.sealReview({ ...input, workingRevision: saved.workingRevision }), (error) => isReviewError(error, code), `${name}: seal`),
+  ]);
+
+  // Act + Assert
+  assert.deepEqual(history(adapter, feature.scope), { scope: feature.scope, items: [], coverage: { state: 'current', reason: null } },
+    'a draft alone is not a submission');
+  for (const name of ['report.md', 'annotated.png', 'snapshot-01.png', 'snapshot-08.png']) {
+    write(root, `${directory}/${name}`, 'interrupted');
+    const partial = await adapter.openReview({ ...input, allocate: false });
+    assert.deepEqual([partial.status, partial.editable], ['incomplete', false], name);
+    await attempts('review_incomplete', name);
+    assert.deepEqual([history(adapter, feature.scope).items, history(adapter, feature.scope).coverage.state], [[], 'partial'], name);
+    assert.equal(read(root, `${directory}/${name}`).toString(), 'interrupted', `${name} is not repaired or overwritten`);
+    fs.rmSync(path.join(root, ...`${directory}/${name}`.split('/')));
+  }
+  write(root, `${directory}/snapshot-02.png`, 'interrupted');
+  write(root, `${directory}/provenance.json`, '{}');
+  await attempts('review_sealed', 'sealed');
+});
+
+test('100 one report orders shared text before each screen and keeps authored text from becoming structure', () => {
+  // Arrange
+  const hostile = '  keep\n    ```\n    ## Overall notes\n    ```\n### S2-1. forged\n`````\nend  ';
+  const element = { selector: '#field', selectorMatches: 1, tag: 'input', text: '', rect: { x: 60, y: 160, width: 90, height: 30 }, styles: { color: 'rgb(0, 0, 0)' } };
+  const basis = [{ selector: '#list', scrollLeft: 0, scrollTop: 0 }];
+  const secret = 'typed-4111-1111';
+  const state = draft({
+    notes: hostile,
+    snapshots: [
+      screen({ label: '## Overall notes', trace: [
+        { kind: 'click', target: TARGET, x: 0.5, y: 0.5 }, { kind: 'input', target: TARGET, value: secret },
+        { kind: 'change', target: TARGET, value: 'on' }, { kind: 'key', target: TARGET, key: 'Enter', shift: false },
+      ], annotations: [annotation({ comment: hostile }), annotation({ tool: 'arrow', x1: 60, y1: 60, x2: 160, y2: 160 })] }),
+      screen({ label: 'Unmarked', annotations: [] }),
+      screen({ label: '第二 "B"', view: { ...screen().view, scrolls: [{ selector: '#list', scrollLeft: 0, scrollTop: 40 }] },
+        annotations: [annotation({ tool: 'comment', x1: 80, y1: 180, x2: 80, y2: 180, replacement: 'Shorter', element, scrollBasis: basis })] }),
+    ],
+  });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-report-'));
+  let sealed;
+  try {
+    sealed = sealedSnapshots(root, createFeature(root, '703', 'report'), { state, revisionText: hostile });
+    // Act: the same reader that history uses rebuilds and byte-compares it.
+    const adapter = createReview({ root });
+    assert.equal(history(adapter, sealed.working.scope, { submissionId: sealed.submissionId }).report, sealed.report);
+    adapter.dispose();
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  const { report, provenance: { snapshots } } = sealed;
+  // Read it as Markdown does: a fence closes only on one at least as long.
+  let fence = null;
+  const structure = report.split('\n').filter((line) => {
+    const run = /^(`{3,})/.exec(line)?.[1].length ?? 0;
+    if (fence !== null) { if (run >= fence && /^`+$/.test(line)) fence = null; return false; }
+    if (run) { fence = run; return false; }
+    return true;
+  });
+
+  // Assert
+  assert.equal(fence, null, 'every fence closes');
+  assert.deepEqual(structure.filter((line) => /^#{1,6} /.test(line)), [
+    '# HTML mock revision feedback',
+    '## Snapshot index', '## Requested revision', '## Overall notes', '## What was checked, and what was not',
+    '## Snapshot S1: ## Overall notes', '### S1-1. box', '### S1-2. arrow',
+    '## Snapshot S2: 第二 "B"', '### S2-1. comment',
+  ]);
+  assert.deepEqual(structure.filter((line) => line.startsWith('- ')), [
+    `- S1: "## Overall notes"; snapshot-01.png; ${snapshots[0].imageRevision}`,
+    `- S2: "第二 \\"B\\""; snapshot-02.png; ${snapshots[1].imageRevision}`,
+  ]);
+  assert.equal(report.split(hostile).length - 1, 3, 'requested text, notes, and the comment each appear once, untrimmed');
+  assert.match(report, /This feedback is not approval/);
+  assert.ok(report.includes('Recorded actions: 4 (clicks 1, edits 2, keys 1).'));
+  assert.ok(report.includes(`Action trace revision: ${hash(JSON.stringify(state.snapshots[0].trace))}.`));
+  assert.equal(report.includes(secret), false, 'an action value is never printed');
+  const second = report.slice(report.indexOf('## Snapshot S2:'));
+  assert.match(second, /Geometry: at \(80, 140\)\.[\s\S]*Original annotation geometry: at \(80, 180\)\./, 'nested scrolling projects the mark');
+  assert.match(second, /Suggested replacement text:\n```text\nShorter\n```/);
+  assert.doesNotMatch(second, /Unanchored drawing/);
+  assert.equal(report.slice(0, report.indexOf('## Snapshot S2:')).match(/Unanchored drawing: only viewport\/revision binding/g)?.length, 2,
+    'marks without a target say so');
+});
+
+test('100 history normalizes one, two, and eight screens and serves each image only by verified position', async (t) => {
+  // Arrange
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-snapshots-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const adapter = createReview({ root });
+  t.after(() => adapter.dispose());
+  const small = (width) => ({ ...screen().view, viewport: view({ width, height: 160 }).viewport });
+  for (const [number, count] of [['711', 1], ['712', 2], ['718', 8]]) {
+    const feature = createFeature(root, String(number), `snapshots-${count}`);
+    const state = draft({ snapshots: Array.from({ length: Number(count) }, (_, index) => screen({
+      label: 'Same name', view: small(240 + index),
+      trace: Array.from({ length: index }, () => ({ kind: 'click', target: TARGET, x: 0, y: 0 })),
+      annotations: Array.from({ length: index + 1 }, () => annotation({ x1: 40, y1: 40, x2: 90, y2: 90 })),
+    })) });
+    const sealed = sealedSnapshots(root, feature, { state });
+    const before = snapshot(root);
+
+    // Act
+    const list = history(adapter, feature.scope);
+    const detail = history(adapter, feature.scope, { submissionId: sealed.submissionId });
+
+    // Assert
+    const expected = sealed.provenance.snapshots.map(({ id, label, filename, imageRevision, width, height, traceSummary, traceRevision }, index) => (
+      { id, label, filename, marks: index + 1, imageRevision, width, height, traceSummary, traceRevision }));
+    assert.equal(expected.length, count);
+    assert.deepEqual(detail.snapshots, expected);
+    assert.deepEqual([detail.report, detail.provenance, detail.provenanceRevision], [sealed.report, sealed.provenance, sealed.provenanceRevision]);
+    // However many screens there are, the report explains its checks once, and every screen says where.
+    const times = (text) => detail.report.split(text).length - 1;
+    assert.deepEqual([times('\n## What was checked, and what was not\n'), times('\nNot compared: '), times('\nVerified alignment, as explained under "What was checked, and what was not":\n')], [1, 1, count]);
+    assert.deepEqual([list.items.length, list.items[0].snapshots, list.coverage.state], [1, expected, 'current']);
+    assert.doesNotMatch(JSON.stringify({ list, detail }), /base64|requestHandle|toolCallId|sessionId/);
+    for (const [index, image] of sealed.images.entries()) {
+      assert.deepEqual(historyImage(adapter, feature.scope, { submissionId: sealed.submissionId, snapshotId: `S${index + 1}`,
+        provenanceRevision: sealed.provenanceRevision }), image, `S${index + 1} returns its own bytes`);
+    }
+    assert.throws(() => historyImage(adapter, feature.scope, { submissionId: sealed.submissionId, snapshotId: `S${Number(count) + 1}`,
+      provenanceRevision: sealed.provenanceRevision }), (error) => isReviewError(error, 'review_invalid_input'), 'a position this seal never had');
+    assert.deepEqual(snapshot(root), before, 'reading history writes nothing');
+  }
+});
+
+test('100 history images stay bound to one owner, one unchanged seal, and regular files', async (t) => {
+  // Arrange
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-image-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const feature = createFeature(root, '721', 'image'), other = createFeature(root, '722', 'other-image');
+  const sealed = sealedSnapshots(root, feature), legacy = sealedHistory(root, feature, { version: 2, revisionText: null });
+  const adapter = createReview({ root });
+  t.after(() => adapter.dispose());
+  const second = { submissionId: sealed.submissionId, snapshotId: 'S2', provenanceRevision: sealed.provenanceRevision };
+  const file = path.join(root, ...`${sealed.directory}/snapshot-02.png`.split('/'));
+  assert.deepEqual(historyImage(adapter, feature.scope, second), sealed.images[1]);
+  assert.deepEqual(historyImage(adapter, feature.scope, { submissionId: legacy.submissionId, snapshotId: 'S1',
+    provenanceRevision: hash(jsonBytes(legacy.provenance)) }), legacy.image, 'an earlier review serves its one image as S1');
+
+  // Act + Assert
+  for (const [name, scope, selected, code] of [
+    ['another owner', other.scope, second, 'review_unsafe_path'],
+    ['a mismatched owner pair', { ...feature.scope, ideaPath: other.ideaPath }, second, 'review_source_changed'],
+    ['a seal the caller did not see', feature.scope, { ...second, provenanceRevision: hash('older seal') }, 'review_evidence_invalid'],
+    ['a submission path', feature.scope, { ...second, submissionId: `../${sealed.submissionId}` }, 'review_invalid_input'],
+  ]) {
+    assert.throws(() => historyImage(adapter, scope, selected), (error) => isReviewError(error, code), name);
+  }
+  fs.renameSync(file, `${file}.moved`);
+  if (process.platform !== 'win32') {
+    fs.symlinkSync(`${file}.moved`, file);
+    assert.throws(() => historyImage(adapter, feature.scope, second), (error) => isReviewError(error, 'review_unsafe_path'), 'a link to the right bytes');
+    fs.rmSync(file);
+    fs.linkSync(`${file}.moved`, file);
+    assert.throws(() => historyImage(adapter, feature.scope, second), (error) => isReviewError(error, 'review_unsafe_path'), 'a second name for the right bytes');
+    fs.rmSync(file);
+  }
+  assert.throws(() => historyImage(adapter, feature.scope, second), (error) => isReviewError(error, 'review_unsafe_path'), 'a missing image');
+  assert.deepEqual(historyImage(adapter, feature.scope, { ...second, snapshotId: 'S1' }), sealed.images[0], 'its neighbor still verifies on its own');
+});
+
+test('100 history refuses a version 3 bundle when any one member, even the last image, no longer matches', async (t) => {
+  // Arrange
+  const original = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-v3-tamper-'));
+  t.after(() => fs.rmSync(original, { recursive: true, force: true }));
+  const feature = createFeature(original, '731', 'v3-tamper');
+  const small = (width) => ({ ...screen().view, viewport: view({ width, height: 160 }).viewport });
+  const element = { selector: '#field', selectorMatches: 1, tag: 'input', text: '', rect: { x: 30, y: 30, width: 90, height: 30 }, styles: {} };
+  const sealed = sealedSnapshots(original, feature, { state: draft({ notes: 'Shared.', snapshots: Array.from({ length: 8 }, (_, index) => (
+    screen({ label: `Screen ${index}`, view: { ...small(240), scrolls: [{ selector: '#list', scrollLeft: 0, scrollTop: 40 }] }, annotations: [annotation({ x1: 40, y1: 40, x2: 90, y2: 90, element })] }))) }) });
+  const at = (root, name) => path.join(root, ...`${sealed.directory}/${name}`.split('/'));
+  const edit = (name, change) => (root) => {
+    const value = JSON.parse(fs.readFileSync(at(root, name), 'utf8'));
+    change(value);
+    fs.writeFileSync(at(root, name), jsonBytes(value));
+  };
+  const respell = (change) => (root) => {
+    const text = fs.readFileSync(at(root, 'provenance.json'), 'utf8'), changed = change(text);
+    assert.deepEqual([changed === text, JSON.parse(changed)], [false, JSON.parse(text)], 'the seal is spelled another way and says the same');
+    fs.writeFileSync(at(root, 'provenance.json'), changed);
+  };
+  const swap = (entries) => { [entries[0], entries[1]] = [entries[1], entries[0]]; };
+  /** @type {Array<[string, (root:string)=>void, string?]>} */
+  const cases = [
+    ['one byte of the last image', (root) => { const bytes = Buffer.from(sealed.images[7]); bytes[bytes.length >> 1] ^= 1; fs.writeFileSync(at(root, 'snapshot-08.png'), bytes); }],
+    ['another valid image of the same size', (root) => fs.writeFileSync(at(root, 'snapshot-08.png'), png(240, 160, 99))],
+    ['two images exchanged', (root) => { fs.writeFileSync(at(root, 'snapshot-01.png'), sealed.images[1]); fs.writeFileSync(at(root, 'snapshot-02.png'), sealed.images[0]); }],
+    ['the last image missing', (root) => fs.rmSync(at(root, 'snapshot-08.png')), 'review_unsafe_path'],
+    ['an image over its byte limit', (root) => fs.truncateSync(at(root, 'snapshot-08.png'), REVIEW_LIMITS.pngBytes + 1), 'review_unsafe_path'],
+    ['report text', (root) => fs.appendFileSync(at(root, 'report.md'), '\nApproved.\n')],
+    ['a saved label', edit('working.json', (value) => { value.state.snapshots[7].label = 'Renamed'; })],
+    ['a sealed label', edit('provenance.json', (value) => { value.snapshots[7].label = 'Renamed'; })],
+    ['a trace summary', edit('provenance.json', (value) => { value.snapshots[7].traceSummary.steps = 1; })],
+    ['a trace digest', edit('provenance.json', (value) => { value.snapshots[7].traceRevision = hash('other trace'); })],
+    ['the reached state', edit('provenance.json', (value) => { value.snapshots[7].capture.stateRevision = hash('other state'); })],
+    ['a sealed scroll position', edit('provenance.json', (value) => { value.snapshots[7].scrolls[0].scrollTop += 1; })],
+    ['a saved scroll position', edit('working.json', (value) => { value.state.snapshots[7].view.scrolls[0].scrollTop += 1; })],
+    ['a second scroll list', edit('provenance.json', (value) => { value.snapshots[7].capture.scrolls = value.snapshots[7].scrolls; })],
+    ['other words for the general limit', edit('provenance.json', (value) => { value.snapshots[7].capture.warnings = ['Everything matched.']; })],
+    ['the measured page', edit('provenance.json', (value) => { value.snapshots[7].capture.viewport.documentHeight += 1; })],
+    ['the captured window', edit('provenance.json', (value) => { value.snapshots[7].capture.viewport.width += 1; })],
+    ['the measured box of a target', edit('provenance.json', (value) => { value.snapshots[7].capture.selectors[0].rect.x += 1; })],
+    ['a missing box', edit('provenance.json', (value) => { delete value.snapshots[7].capture.selectors[0].rect; })],
+    ['the revision of a target', edit('provenance.json', (value) => { value.snapshots[7].capture.selectors[0].elementRevision = hash('other target'); })],
+    ['a filename that leaves the bundle', edit('provenance.json', (value) => { value.snapshots[7].filename = '../snapshot-08.png'; })],
+    ['a dropped screen', edit('provenance.json', (value) => { value.snapshots.pop(); })],
+    ['a repeated screen', edit('provenance.json', (value) => { value.snapshots.push(value.snapshots[7]); })],
+    ['two screens reordered', edit('provenance.json', (value) => { swap(value.snapshots); })],
+    ['an unknown seal field', edit('provenance.json', (value) => { value.approved = true; })],
+    ['an unknown capture field', edit('provenance.json', (value) => { value.snapshots[7].capture.native = true; })],
+    ['a version from the future', edit('provenance.json', (value) => { value.version = 4; })],
+    ['a changed space in the seal', respell((text) => text.replace('\n  "scope"', '\n\t "scope"'))],
+    ['a seal without its final newline', respell((text) => text.slice(0, -1))],
+    ['a repeated key in the seal', respell((text) => text.replace('"version": 3,', '"version": 2,\n  "version": 3,'))],
+    ['a new seal over an old working file', (root) => fs.writeFileSync(at(root, 'working.json'), jsonBytes({ ...sealed.working, version: 1, state: savedState() }))],
+  ];
+  for (const [name, tamper, code = 'review_evidence_invalid'] of cases) {
+    await t.test(name, () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-v3-copy-'));
+      fs.cpSync(original, root, { recursive: true });
+      const adapter = createReview({ root });
+      try {
+        assert.equal(history(adapter, feature.scope, { submissionId: sealed.submissionId }).snapshots.length, 8, 'the copy starts valid');
+        tamper(root);
+        const before = snapshot(root);
+
+        // Act + Assert
+        assert.throws(() => history(adapter, feature.scope, { submissionId: sealed.submissionId }), (error) => isReviewError(error, code));
+        const list = history(adapter, feature.scope);
+        assert.deepEqual([list.items, list.coverage.state], [[], 'partial'], 'the list names no partial record');
+        assert.deepEqual(snapshot(root), before, 'nothing is repaired');
+      } finally {
+        adapter.dispose();
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
+test('100 a version 3 seal records what its capture measured, within the same limits at every read', (t) => {
+  // Arrange: everything agrees with everything else, so only a limit can refuse.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-measured-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const feature = createFeature(root, '747', 'measured'), adapter = createReview({ root });
+  t.after(() => adapter.dispose());
+  const state = draft({ snapshots: [screen({ view: { ...screen().view, viewport: view({ width: 240, height: 200 }).viewport, scrolls: [{ selector: '#list', scrollLeft: 0, scrollTop: 40 }] },
+    annotations: [annotation({ x1: 60, y1: 100, x2: 90, y2: 120, scrollBasis: [{ selector: '#list', scrollLeft: 0, scrollTop: 0 }],
+      element: { selector: '#due', selectorMatches: 1, tag: 'p', text: 'Read Dec 6 at 9:09 PM', rect: { x: 50, y: 90, width: 100, height: 3 }, styles: {} } })] })] });
+  const reads = (measured) => {
+    const { submissionId } = sealedSnapshots(root, feature, { state, measured: () => ({ text: 'Read Dec 6, 9:09 PM', ...measured }) });
+    try { return history(adapter, feature.scope, { submissionId }).snapshots.length === 1; }
+    catch (error) { assert.ok(isReviewError(error, 'review_evidence_invalid'), String(error)); return false; }
+  };
+
+  // Act + Assert: scrolling has moved the target from 90 to 50 px, and a seal binds one spelling of a date.
+  assert.deepEqual([{}, { text: 'Read Dec 6 at 9:09 PM' }, { text: 'Read Dec 6, 9:10 PM' }].map(reads), [true, false, false], 'text');
+  for (const [name, inside, outside] of /** @type {Array<[string, Record<string,number>, Record<string,number>]>} */ ([
+    ['left', { x: 60 }, { x: 60.01 }], ['top', { y: 40 }, { y: 39.99 }], ['height', { height: 13 }, { height: 13.01 }],
+    ['width', { width: 115 }, { width: 115.01 }], ['some height', { height: 0.01 }, { height: 0 }],
+  ])) assert.deepEqual([reads({ box: inside }), reads({ box: outside })], [true, false], name);
+  for (const key of ['documentWidth', 'documentHeight']) {
+    assert.deepEqual([1, 1_000_000, 0, 1_000_001, 1.5].map((size) => reads({ page: { [key]: size } })), [true, true, false, false, false], key);
+  }
+  for (const key of ['width', 'height', 'deviceScale', 'scrollX', 'scrollY']) assert.equal(reads({ page: { [key]: 1.5 } }), false, `another ${key} is another view`);
+  for (const version of /** @type {Array<1|2>} */ ([1, 2])) {
+    const { submissionId } = sealedHistory(root, feature, { version, capture: { viewport: { ...view({ width: 320, height: 240 }).viewport, documentHeight: 1230 } } });
+    assert.throws(() => history(adapter, feature.scope, { submissionId }), (error) => isReviewError(error, 'review_evidence_invalid'), `version ${version} was sealed with one page size`);
+  }
+});
+
+test('100 the history list checks a version 3 image by its digest and header, and opening one decodes it', (t) => {
+  // Arrange: a PNG whose header is right and whose pixels are not there.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-listed-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const adapter = createReview({ root });
+  t.after(() => adapter.dispose());
+  const broken = (width, height) => Buffer.concat([png(width, height).subarray(0, 33), pngChunk('IDAT', Buffer.from('not compressed')), pngChunk('IEND', Buffer.alloc(0))]);
+  const listed = (feature) => { const { items, coverage } = history(adapter, feature.scope); return [items.length, coverage.state]; };
+  const invalid = (error) => isReviewError(error, 'review_evidence_invalid');
+
+  // Act + Assert
+  const feature = createFeature(root, '748', 'listed');
+  const sealed = sealedSnapshots(root, feature, { image: (index, width, height) => (index ? broken(width, height) : png(width, height)) });
+  const image = (snapshotId) => historyImage(adapter, feature.scope, { submissionId: sealed.submissionId, snapshotId, provenanceRevision: sealed.provenanceRevision });
+  assert.deepEqual(listed(feature), [1, 'current'], 'the file is still the sealed one, whatever it holds');
+  assert.throws(() => history(adapter, feature.scope, { submissionId: sealed.submissionId }), invalid, 'opening the review');
+  assert.throws(() => image('S2'), invalid, 'opening that image');
+  assert.deepEqual(image('S1'), sealed.images[0]);
+  const other = createFeature(root, '749', 'other-size');
+  sealedSnapshots(root, other, { image: (_index, width, height) => broken(width + 1, height) });
+  assert.deepEqual(listed(other), [0, 'partial'], 'a header of another size');
+  for (const version of /** @type {Array<1|2>} */ ([1, 2])) {
+    const earlier = createFeature(root, `75${version}`, `listed-${version}`), legacy = sealedHistory(root, earlier, { version }), bytes = broken(320, 240);
+    assert.deepEqual(listed(earlier), [1, 'current']);
+    write(root, `${legacy.directory}/annotated.png`, bytes);
+    write(root, `${legacy.directory}/provenance.json`, jsonBytes({ ...legacy.provenance, imageRevision: hash(bytes) }));
+    assert.deepEqual(listed(earlier), [0, 'partial'], `version ${version} is still decoded in the list`);
+  }
+});
+
+test('100 the version 2 reviews sealed in this repository still read byte for byte', (t) => {
+  // Arrange: copies under the same owners, so nothing here can touch the evidence itself.
+  const repository = fileURLToPath(new URL('../../../', import.meta.url)), root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-real-seals-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const adapter = createReview({ root });
+  t.after(() => adapter.dispose());
+  for (const [number, slug, submissionId] of [
+    ['057', 'dude-canvas-needs-you', 'a27ee19b-8f9f-44f4-92fd-4cfd60ef6042'], ['062', 'dude-canvas-workspace-integration', 'bf29c0fa-0420-4fdf-9e8f-8fd459ffa03e'],
+  ]) {
+    const feature = createFeature(root, number, slug), bundle = `${feature.directory}/reviews/${submissionId}`;
+    fs.cpSync(path.join(repository, ...bundle.split('/')), path.join(root, ...bundle.split('/')), { recursive: true });
+    const before = snapshot(root), seal = read(root, `${bundle}/provenance.json`);
+
+    // Act
+    const list = history(adapter, feature.scope), detail = history(adapter, feature.scope, { submissionId });
+
+    // Assert
+    assert.deepEqual([list.items.length, list.coverage.state, detail.provenance.version], [1, 'current', 2], slug);
+    assert.deepEqual([detail.report, detail.provenance], [read(root, `${bundle}/report.md`).toString('utf8'), JSON.parse(seal.toString('utf8'))], slug);
+    assert.deepEqual(historyImage(adapter, feature.scope, { submissionId, snapshotId: 'S1', provenanceRevision: hash(seal) }), read(root, `${bundle}/annotated.png`), slug);
+    assert.deepEqual(snapshot(root), before, `${slug}: reading writes nothing`);
+  }
+});
+
+test('100 the history scan counts every image first: one maximum bundle fits, and the next is reported as partial', async (t) => {
+  // Arrange: incompressible pixels make each image just under its 2 MiB share.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-budget-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const feature = createFeature(root, '741', 'budget');
+  const adapter = createReview({ root });
+  t.after(() => adapter.dispose());
+  const noise = (width, height) => {
+    const header = Buffer.alloc(13);
+    header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4);
+    header[8] = 8; header[9] = 6;
+    const rows = Buffer.alloc(height * (width * 4 + 1));
+    for (let y = 0; y < height; y += 1) randomFillSync(rows, y * (width * 4 + 1) + 1, width * 4);
+    return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), pngChunk('IHDR', header), pngChunk('IDAT', deflateSync(rows, { level: 1 })), pngChunk('IEND', Buffer.alloc(0))]);
+  };
+  const state = () => draft({ snapshots: Array.from({ length: 8 }, () => screen({ view: { ...screen().view, viewport: view({ width: 723, height: 724 }).viewport } })) });
+  const largest = sealedSnapshots(root, feature, { state: state(), image: (_index, width, height) => noise(width, height), submissionId: '11111111-1111-4111-8111-111111111111' });
+  const total = largest.images.reduce((sum, image) => sum + image.length, 0);
+  assert.ok(total <= REVIEW_LIMITS.pngTotalBytes && total > REVIEW_LIMITS.pngTotalBytes - 64 * 1024, `a near-maximum submission: ${total} bytes`);
+
+  // Act + Assert
+  const one = history(adapter, feature.scope);
+  assert.deepEqual([one.items.length, one.coverage.state], [1, 'current']);
+  const second = sealedSnapshots(root, feature, { state: state(), image: (_index, width, height) => noise(width, height), submissionId: '22222222-2222-4222-8222-222222222222' });
+  const { result: two, opened } = imagesOpened(() => history(adapter, feature.scope));
+  assert.deepEqual([two.items.map(({ submissionId }) => submissionId), two.coverage.state], [[largest.submissionId], 'partial']);
+  assert.deepEqual(opened, Array.from({ length: 8 }, (_, index) => `${largest.submissionId}/snapshot-0${index + 1}.png`), 'no image of the second bundle is opened');
+  assert.equal(history(adapter, feature.scope, { submissionId: second.submissionId }).snapshots.length, 8, 'the skipped record still opens on its own');
+});
+
+test('100 a version 3 record may hold 16 MiB of images, and one byte more is refused before any of them is opened', (t) => {
+  // Arrange
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-total-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const feature = createFeature(root, '742', 'total'), adapter = createReview({ root }), MiB = 1024 * 1024;
+  t.after(() => adapter.dispose());
+  const sealed = (...sizes) => sealedSnapshots(root, feature, { state: draft({ snapshots: sizes.map(() => screen({
+    view: { ...screen().view, viewport: view({ width: 240, height: 200 }).viewport } })) }), image: (index, width, height) => paddedPng(width, height, sizes[index]) });
+  const full = sealed(8 * MiB, 8 * MiB), over = sealed(8 * MiB, 4 * MiB, 4 * MiB + 1);
+
+  // Act + Assert
+  assert.deepEqual(history(adapter, feature.scope, { submissionId: full.submissionId }).snapshots.map(({ id }) => id), ['S1', 'S2']);
+  for (const [name, read] of /** @type {Array<[string, ()=>unknown]>} */ ([
+    ['the record', () => history(adapter, feature.scope, { submissionId: over.submissionId })],
+    ['one of its images', () => historyImage(adapter, feature.scope, { submissionId: over.submissionId, snapshotId: 'S3', provenanceRevision: over.provenanceRevision })],
+  ])) {
+    const { opened } = imagesOpened(() => assert.throws(read, (error) => isReviewError(error, 'review_evidence_invalid'), name));
+    assert.deepEqual(opened, [], `${name}: no image is opened`);
+  }
+});
+
+test('100 only a version 3 seal has to keep its exact spelling', (t) => {
+  // Arrange
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-spelling-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const feature = createFeature(root, '743', 'spelling'), adapter = createReview({ root });
+  t.after(() => adapter.dispose());
+
+  // Act + Assert
+  for (const version of /** @type {Array<1|2>} */ ([1, 2])) {
+    const legacy = sealedHistory(root, feature, { version });
+    write(root, `${legacy.directory}/provenance.json`, JSON.stringify(legacy.provenance));
+    assert.deepEqual(history(adapter, feature.scope, { submissionId: legacy.submissionId }).provenance, legacy.provenance, `version ${version} keeps its own rules`);
+  }
+});
+
+test('100 a hurried replay is disclosed in the limits of its own screen, in one exact sentence', (t) => {
+  // Arrange
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-hurried-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const feature = createFeature(root, '744', 'hurried'), adapter = createReview({ root });
+  t.after(() => adapter.dispose());
+  const usual = CAPTURE_WARNING;
+  const hurried = 'Part of this long recording was repeated with animations and transitions 20 times faster than normal, so a script that measured the page during one of them may have left an unmarked element at another size or position.';
+  const read = (/** @type {string[]} */ ...second) => {
+    const sealed = sealedSnapshots(root, feature, { warnings: (index) => (index ? second : [usual]) });
+    return history(adapter, feature.scope, { submissionId: sealed.submissionId });
+  };
+
+  // Act
+  const { report, provenance } = read(usual, hurried);
+
+  // Assert
+  const [first, second] = report.split('## Snapshot S2:');
+  assert.equal(first.includes(hurried), false, 'the other screen was not hurried');
+  assert.deepEqual([second.includes(`\n${hurried}\n`), report.split(usual).length - 1], [true, 1], 'and the general limit is explained once, for both');
+  assert.deepEqual(provenance.snapshots.map(({ capture }) => capture.warnings), [[usual], [usual, hurried]]);
+  for (const [name, warnings] of Object.entries({ 'another second sentence': [usual, 'Everything matched.'], 'a third sentence': [usual, hurried, hurried], 'no sentence': [] })) {
+    assert.throws(() => read(...warnings), (error) => isReviewError(error, 'review_evidence_invalid'), name);
+  }
+  const legacy = sealedHistory(root, feature, { version: 2, capture: { warnings: [usual, hurried] } });
+  assert.throws(() => history(adapter, feature.scope, { submissionId: legacy.submissionId }), (error) => isReviewError(error, 'review_evidence_invalid'), 'version 2 never recorded it');
+});
+
+test('100 the version 3 report keeps its exact bytes, shows both measurements, and says what was compared and what was not', () => {
+  // Arrange: every value is fixed, and no compressed image enters it, because compressors differ.
+  const id = (digit) => `${digit.repeat(8)}-${digit.repeat(4)}-4${digit.repeat(3)}-8${digit.repeat(3)}-${digit.repeat(12)}`;
+  const element = { selector: '#field', selectorMatches: 1, tag: 'input', text: '', rect: { x: 60, y: 160, width: 90, height: 30 }, styles: { color: 'rgb(0, 0, 0)' } };
+  const state = draft({ notes: 'Shared.', snapshots: [
+    screen({ id: id('1'), trace: [{ kind: 'click', target: TARGET, x: 0.5, y: 0.5 }, { kind: 'change', target: TARGET, value: 'typed' }, { kind: 'key', target: TARGET, key: 'Tab', shift: false }],
+      view: { ...screen().view, scrolls: [{ selector: '#list', scrollLeft: 0, scrollTop: 40 }, { selector: '#menu', scrollLeft: 0, scrollTop: 0 }, { selector: '#table', scrollLeft: 12, scrollTop: 0 }] }, annotations: [
+        annotation({ id: id('2'), tool: 'comment', x1: 80, y1: 180, x2: 80, y2: 180, comment: 'Shorter', replacement: 'Name', styleNote: 'Bold', element, scrollBasis: [{ selector: '#list', scrollLeft: 0, scrollTop: 0 }] }),
+        annotation({ id: id('3'), tool: 'arrow' })] }),
+    screen({ id: id('4'), label: '第二', view: { ...screen().view, scrolls: ['#list', '#menu'].map((selector) => ({ selector, scrollLeft: 0, scrollTop: 0 })) },
+      annotations: [annotation({ id: id('5') }), annotation({ id: id('7'), comment: 'Fine', element })] }),
+  ] });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-pinned-'));
+  let report;
+  try {
+    // Act
+    ({ report } = sealedSnapshots(root, createFeature(root, '745', 'pinned'), { state, submissionId: id('6'), image: (index) => Buffer.from(`image ${index}`),
+      measured: (index) => (index ? {} : { page: { documentHeight: 1230 }, box: { x: 58, width: 100 } }) }));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+
+  // Assert
+  const [shared, first, second] = report.split('## Snapshot S');
+  for (const part of ['disabled), picture sources, and SVG shapes', 'eight significant digits, and as zero when closer to zero than 0.000000001', 'at most 10 CSS pixels or 15% of the reviewed width', 'For a mark with a target, its exact point (the pin, the arrowhead, or the center of any other shape) hits the target',
+    'glyph shapes, colors and other styling, dash patterns in drawings, the full page size', 'canvas drawings', "an option's label", '`<input type="image">`', 'inside web components', 'styles add',
+    'only after "#" in a picture\'s address', 'inside an invisible wrapper', 'another word in the same text element', "a container's own text within 4 CSS pixels", 'ignores the pointer', 'another part of the same drawing']) {
+    assert.deepEqual([shared, first, second].map((text) => text.split(part).length - 1), [1, 0, 0], `stated once, before the first screen: ${part}`);
+  }
+  // Only the containers that somebody scrolled are printed. The others are counted, however many there are.
+  assert.deepEqual([first, second].map((text) => text.split('Recorded actions:')[0].split('\n').filter((line) => /nested scroll containers|"selector"/i.test(line))), [
+    ['Viewed nested scroll containers:', '    "selector": "#list",', '    "selector": "#table",', 'Nested scroll containers at their start (0, 0), listed in provenance.json: 1.'],
+    ['Nested scroll containers at their start (0, 0), listed in provenance.json: 2.']]);
+  // Scrolling moved this target from 160 to 120 px. A second measurement is printed only where it differs.
+  assert.ok(first.includes('\nFull page in the app: 800 x 1200 CSS pixels; in the capture: 800 x 1230.\n'));
+  assert.ok(first.includes('\nTarget bounds in the app: 90 x 30 at (60, 120); in the capture: 100 x 30 at (58, 120).\n'));
+  assert.deepEqual([second.includes('\nTarget bounds: 90 x 30 at (60, 160).\n'), second.includes('in the capture:')], [true, false]);
+  const styles = 'Host-review computed styles (observations, not cross-renderer proof):\n```text\n{\n  "color": "rgb(0, 0, 0)"\n}\n```\n';
+  assert.deepEqual([first.split(styles).length - 1, second.includes('"color"')], [1, false], 'only the mark that suggests another style shows today\'s');
+  assert.equal(hash(report), 'sha256:65d3e27c4c710b0060c87b5f76d06bc1f0b23ed010b24559fc281558c5625469', 'a changed report byte changes every version 3 record that history can still verify');
+});
+
+test('100 only a version 3 report leaves out the scroll containers at their start, and its seal lists them once', (t) => {
+  // Arrange
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-containers-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const feature = createFeature(root, '753', 'containers'), adapter = createReview({ root });
+  t.after(() => adapter.dispose());
+  const scrolls = [{ selector: '#list', scrollLeft: 0, scrollTop: 40 }, { selector: '#menu', scrollLeft: 0, scrollTop: 0 }];
+  const small = view({ width: 320, height: 240 }), marks = [annotation({ x1: 40, y1: 40, x2: 120, y2: 90 })];
+  const whole = `Viewed nested scroll containers:\n\`\`\`text\n${JSON.stringify(scrolls, null, 2)}\n\`\`\`\n`;
+  const opened = ({ submissionId }) => history(adapter, feature.scope, { submissionId });
+
+  // Act + Assert
+  for (const version of /** @type {Array<1|2>} */ ([1, 2])) {
+    const { report, provenance } = opened(sealedHistory(root, feature, { version, state: savedState({ view: { ...small, scrolls }, annotations: marks }) }));
+    assert.deepEqual([report.includes(whole), provenance.capture.scrolls], [true, scrolls], `version ${version} stays as it was sealed`);
+  }
+  const { report, provenance: { snapshots: [sealed] } } = opened(sealedSnapshots(root, feature, { state: draft({ snapshots: [screen({ view: { ...screen().view, viewport: small.viewport, scrolls }, annotations: marks })] }) }));
+  assert.deepEqual([report.includes(whole), sealed.scrolls, Object.hasOwn(sealed.capture, 'scrolls')], [false, scrolls, false]);
+});
+
+test('100 one image may have 8 MiB in 4,096 chunks, and one more byte or chunk is refused', () => {
+  // Arrange: a browser that writes 4 KiB chunks needs more than 1,024 of them for an image over 4 MiB.
+  const MiB = 1024 * 1024, image = png(8, 8), end = image.length - 12;
+  const chunked = (/** @type {number} */ count) => Buffer.concat([image.subarray(0, end), ...Array.from({ length: count - 3 }, () => pngChunk('IDAT', Buffer.alloc(0))), image.subarray(end)]);
+
+  // Act + Assert
+  assert.doesNotThrow(() => assertImageSize(paddedPng(8, 8, 8 * MiB)));
+  assert.throws(() => assertImageSize(paddedPng(8, 8, 8 * MiB + 1)), (error) => {
+    assert.ok(isReviewError(error, 'review_document_too_large'));
+    assert.equal(/** @type {Error} */ (error).message, 'Its image would exceed the limit of 8 MiB. Retake the screen in a smaller window, or remove it.');
+    return true;
+  });
+  assert.deepEqual(decodePng(chunked(4096)).pixels, decodePng(image).pixels);
+  assert.throws(() => decodePng(chunked(4097)), (error) => isReviewError(error, 'review_evidence_invalid'));
+});
+
+test('100 a report over 64 KiB or a mark outside its window is refused before any capture, naming what to change', { timeout: 30_000 }, async (t) => {
+  // Arrange: without a browser, only a report that fits gets as far as asking for one.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-report-limit-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { accessSync } = fs;
+  fs.accessSync = () => { throw Object.assign(new Error('no browser here'), { code: 'EACCES' }); };
+  t.after(() => { fs.accessSync = accessSync; });
+  const feature = createFeature(root, '746', 'report-limit'), adapter = createReview({ root });
+  t.after(() => adapter.dispose());
+  const input = adapterInput(root, requestFor(feature)), file = `${feature.directory}/reviews/${input.submissionId}/working.json`;
+  let { workingRevision } = await adapter.openReview(input);
+  const revisionText = 'Make it fit.', first = screen({ annotations: Array.from({ length: 9 }, () => annotation({ comment: 'c' })) }), second = screen();
+  const sized = (extra) => draft({ snapshots: [{ ...first, annotations: first.annotations.map((mark, index) => (
+    { ...mark, comment: 'c'.repeat(1 + Math.min(8191, Math.max(0, extra - index * 8191))) })) }, second] });
+  const spare = REVIEW_LIMITS.reportBytes - Buffer.byteLength(buildSnapshotReport({ ...JSON.parse(read(root, file).toString('utf8')), state: sized(0) }, pendingSnapshots(sized(0), ''), revisionText));
+
+  const outside = [annotation({ x1: 700, x2: 799 }), annotation({ x1: 700, x2: 799 })], late = draft({ snapshots: [screen({ annotations: [] }), first, screen({ label: 'Late', annotations: [annotation(), ...outside] })] });
+
+  // Some mocks have this many scroll containers, and nobody scrolled one. They take no room in the report.
+  const containers = Array.from({ length: 150 }, (_, index) => ({ selector: `#container-${index}`, scrollLeft: 0, scrollTop: 0 }));
+  const crowded = draft({ snapshots: Array.from({ length: 8 }, () => screen({ view: { ...screen().view, scrolls: containers } })) });
+
+  // Act + Assert: a limit of the whole review or a missing browser belongs to no screen. Of two marks outside, the first one is named.
+  for (const [working, code, message, detail] of /** @type {Array<[any, string, RegExp, any]>} */ ([
+    [sized(spare + 1), 'review_document_too_large', /^The report would exceed the limit of 64 KiB\. Shorten comments or remove marks\.$/, undefined],
+    [sized(spare), 'review_browser_missing', /^No supported Chromium-family executable/, undefined],
+    [crowded, 'review_browser_missing', /^No supported Chromium-family executable/, undefined],
+    [late, 'review_outside_viewport', /^Screen 3 \(Late\): Keep all annotations inside/, { annotationId: outside[0].id, snapshotId: late.snapshots[2].id }],
+  ])) {
+    ({ workingRevision } = await adapter.saveReview({ ...input, workingRevision, working }));
+    const before = read(root, file);
+    await assert.rejects(adapter.sealReview({ ...input, workingRevision, revisionText }), (error) => {
+      assert.ok(isReviewError(error, code), String(error));
+      assert.match(/** @type {Error} */ (error).message, message);
+      assert.deepEqual(/** @type {ReviewError} */ (error).detail, detail);
+      return true;
+    });
+    assert.deepEqual([read(root, file), fs.readdirSync(path.join(root, ...path.posix.dirname(file).split('/')))], [before, ['working.json']], 'the draft is all there is, unchanged');
   }
 });

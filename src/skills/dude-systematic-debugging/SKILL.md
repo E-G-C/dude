@@ -26,6 +26,8 @@ No fixes without root cause investigation first.
    - Read errors completely.
    - Note file paths, line numbers, stack traces, and exit codes.
    - Check recent changes, config differences, and boundary inputs when multiple components are involved.
+   - When one real input fails, count how many comparable inputs fail the same
+     way before working around it.
    - Confirm exact input delivery to the intended receiver. For browser or UI
      automation, distinguish a responsive control channel from a progressing
      target frame; inspect the frame's focus, visibility, occlusion, and

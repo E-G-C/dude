@@ -1,4 +1,6 @@
 // Adapted from Sharpie. Copyright (c) 2026 Enrique Gonzalez. MIT; see NOTICE.txt.
+import { joinDates } from './inspector.mjs';
+
 /** Stored geometry uses its original document/ancestor-scroll basis. */
 export const TOOLS = Object.freeze(['select', 'comment', 'box', 'circle', 'arrow', 'line', 'highlight']);
 export const BOX_TOOLS = new Set(['box', 'circle', 'highlight']);
@@ -31,14 +33,19 @@ export function projectElement(element, basis, scrolls) {
 }
 
 /** Missing legacy basis is UNKNOWN, usable only after proving no scroll ancestors. */
-export function anchorMatches(original, basis, current, scrolls) {
+function sameContainers(basis, current, scrolls) {
   if (!current || !Array.isArray(current.scrollBasis)) return false;
   if (basis === undefined && current.scrollBasis.length) return false;
   if (JSON.stringify((basis ?? []).map(s => s.selector))
     !== JSON.stringify(current.scrollBasis.map(s => s.selector))) return false;
-  if (current.scrollBasis.some(s => !scrolls?.some(v => v.selector === s.selector
-    && v.scrollLeft === s.scrollLeft && v.scrollTop === s.scrollTop))) return false;
-  return JSON.stringify(projectElement(original, basis, scrolls)) === JSON.stringify(current.element);
+  return current.scrollBasis.every(s => scrolls?.some(v => v.selector === s.selector
+    && v.scrollLeft === s.scrollLeft && v.scrollTop === s.scrollTop));
+}
+
+/** The live app alone: one renderer, so every measured value is exact. */
+export function anchorMatches(original, basis, current, scrolls) {
+  return sameContainers(basis, current, scrolls)
+    && JSON.stringify(projectElement(original, basis, scrolls)) === JSON.stringify(current.element);
 }
 
 /** Capture compares identity and geometry, not renderer-specific style observations. */
@@ -46,10 +53,26 @@ export function portableElement({ selector, selectorMatches, tag, text, rect }) 
   return { selector, selectorMatches, tag, text, rect };
 }
 
+/** What a version 3 seal binds: that identity and box, and the text with one spelling for dates. */
+export const capturedElement = element => ({ ...portableElement(element), text: joinDates(element.text) });
+
+/**
+ * How far WebKit and Chromium may lay out one element apart. Chromium draws a
+ * native list 8 px taller, which also moves all that follows it. A box can be as
+ * wide as its text, which differs with the font and with how a date is printed,
+ * so width has more room.
+ */
+export function withinTolerance(reviewed, captured) {
+  const apart = k => Math.abs(reviewed[k] - captured[k]) - 1e-9; // 110.1 - 100.1 is a little over 10.
+  return ['x', 'y', 'height'].every(k => apart(k) <= 10) && apart('width') <= Math.max(10, reviewed.width * 0.15);
+}
+
+/** App against capture: the same target in the same containers, within the tolerance. */
 export function captureAnchorMatches(original, basis, current, scrolls) {
-  if (!current?.element) return false;
-  return anchorMatches(portableElement(original), basis,
-    { ...current, element: portableElement(current.element) }, scrolls);
+  if (!current?.element || !sameContainers(basis, current, scrolls)) return false;
+  const reviewed = projectElement(original, basis, scrolls), captured = current.element;
+  return withinTolerance(reviewed.rect, captured.rect)
+    && JSON.stringify(capturedElement({ ...reviewed, rect: captured.rect })) === JSON.stringify(capturedElement(captured));
 }
 
 export function bounds(a) {
