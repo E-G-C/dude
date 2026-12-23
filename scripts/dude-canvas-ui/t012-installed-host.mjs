@@ -278,7 +278,7 @@ const DEVELOPMENT_ABOUT = Object.freeze({
   rows: installedAboutRows('Development (main), based on v1.3.0', 'Development (main)'),
   footer: 'About · Development (main), based on v1.3.0',
 });
-const SOURCE_CSS_SHA256 = 'aa240ac6b60dab45af054cf4bd8ae9d67dcba4c0b3b1a14e95e5a61640c870a3';
+const SOURCE_CSS_SHA256 = 'd48040faa28ec78b8b16f31038448bbce146f933185e8fec1d207a3cd51d3421';
 const SOURCE_APP_SHA256 = '6bb4f7d01a70cb3d84b047af5c4c7b6bd06e13a3c1e5838203ce3764b13abd0b';
 const TASKS_PATH = path.posix.join(path.posix.dirname(SPEC_PATH), 'tasks.md');
 const DONE_IDEA_PATH = '.dude/ideas/052-dude-canvas-ui.md';

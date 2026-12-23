@@ -41,7 +41,7 @@ const PACKAGE_SECTION_END = '----- END BUNDLED PACKAGE LICENSE -----';
 const SCOPED_DEPENDENCY_SKIP = 'requires installed scoped dependencies; run `npm ci --prefix scripts/dude-canvas-ui` (intentionally outside recursive tests)';
 // 406 KiB: recalibrated from 402 KiB (+4 KiB) for 100-canvas-interactive-review
 // (Play and Pause, the strip of screens, marks grouped by screen, `Start again`, the Send question,
-// and history cards; +3,521 B combined gzip -9 -n: 409,215 B -> 412,736 B, keeping 3,008 B >= 2,048 B
+// and history cards; +3,524 B combined gzip -9 -n: 409,215 B -> 412,739 B, keeping 3,005 B >= 2,048 B
 // BSD/GNU gzip margin).
 const APP_GZIP_BUDGET_BYTES = 415_744;
 const LEGACY_FRAMEWORK_PATTERN = /@fluentui|@griffel|\btabster\b|\bkeyborg\b/i;
@@ -746,10 +746,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 159_441, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 159_457, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    'aa240ac6b60dab45af054cf4bd8ae9d67dcba4c0b3b1a14e95e5a61640c870a3',
+    'd48040faa28ec78b8b16f31038448bbce146f933185e8fec1d207a3cd51d3421',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);

@@ -4876,6 +4876,9 @@ body,
     align-items: center;
     gap: 2px 4px;
     min-width: 0;
+    /* A screen's row: a small button and its 2px line. Without it, the first Pause would make the area below lower
+       than the screen it locks, and permanent scroll bars would appear. */
+    min-height: 30px;
     margin: 0;
     padding: 0;
     list-style: none;

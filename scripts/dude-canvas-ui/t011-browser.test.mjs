@@ -7593,6 +7593,7 @@ test('T012 review regression: short-panel floating tools stay inside their palet
       const buttons = [...tools.querySelectorAll('button')], places = buttons.map(box);
       return {
         palette, frame: at, size: [frame.clientWidth, frame.clientHeight], offset: tools.dataset.reviewToolsOffset,
+        area: document.querySelector('.dude-review-engine').getBoundingClientRect().height,
         mark: mark && [box(mark).left - at.left, box(mark).top - at.top],
         controls: buttons.length, columns: new Set(places.slice(2, 9).map(place => place.left)).size, inBand: inside(palette, band),
         unreachable: buttons.filter((node, index) => {
@@ -7618,8 +7619,9 @@ test('T012 review regression: short-panel floating tools stay inside their palet
     // Every control is in reach in Play and in Pause, in one column and, in a short panel, in two.
     await reachable('a tall panel in Play', 1);
     await viewport(page, 1000, 'light', 500);
-    await reachable('a short panel in Play', 2);
+    const playing = await reachable('a short panel in Play', 2);
     await pauseReview(page);
+    assert.equal((await layout()).area, playing.area, 'the first screen in the strip takes no height from the area it was locked in');
     await drawBox(page, [60, 60], [200, 140]);
     await markupSaved(page);
     const home = await reachable('a short panel in Pause', 2), before = bytes();
