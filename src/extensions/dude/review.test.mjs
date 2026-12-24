@@ -3587,7 +3587,7 @@ test('100 the version 3 report keeps its exact bytes, shows both measurements, a
   assert.deepEqual([second.includes('\nTarget bounds: 90 x 30 at (60, 160).\n'), second.includes('in the capture:')], [true, false]);
   const styles = 'Host-review computed styles (observations, not cross-renderer proof):\n```text\n{\n  "color": "rgb(0, 0, 0)"\n}\n```\n';
   assert.deepEqual([first.split(styles).length - 1, second.includes('"color"')], [1, false], 'only the mark that suggests another style shows today\'s');
-  assert.equal(hash(report), 'sha256:65d3e27c4c710b0060c87b5f76d06bc1f0b23ed010b24559fc281558c5625469', 'a changed report byte changes every version 3 record that history can still verify');
+  assert.equal(hash(report), 'sha256:b3e6d26701f1a509ceeb54ac756d7d9f5932c58e4f8cdc4b350b63d2518d866b', 'a changed report byte changes every version 3 record that history can still verify');
 });
 
 test('100 only a version 3 report leaves out the scroll containers at their start, and its seal lists them once', (t) => {

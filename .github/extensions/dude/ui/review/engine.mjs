@@ -539,7 +539,7 @@ export function mountReview(container, { review, requestHandle, revision, theme,
   // ---- Reading a frame ----
 
   function checkView(link, seen) {
-    requireValue(isHash(seen?.signature) && isHash(seen.stateRevision) && seen.viewport && seen.rest && validScrolls(seen.scrolls)
+    requireValue(isHash(seen?.signature) && isHash(seen.stateRevision) && isHash(seen.exactRevision) && seen.viewport && seen.rest && validScrolls(seen.scrolls)
       && validScrolls(seen.rest.scrolls) && Array.isArray(seen.targets) && seen.targets.length <= 300);
     const v = seen.viewport, { rest } = seen;
     requireValue(['width', 'height', 'scrollX', 'scrollY', 'deviceScale', 'documentWidth', 'documentHeight'].every(k => Number.isFinite(v[k]))
@@ -547,7 +547,7 @@ export function mountReview(container, { review, requestHandle, revision, theme,
     // The opaque frame can still report its old size or scale while this window has changed.
     if (v.width !== link.iframe.clientWidth || v.height !== link.iframe.clientHeight || v.deviceScale !== devicePixelRatio) fail('review_not_ready');
     const view = { viewport: v, scrolls: seen.scrolls, signature: seen.signature };
-    return { view, stateRevision: seen.stateRevision, targets: seen.targets,
+    return { view, stateRevision: seen.stateRevision, exactRevision: seen.exactRevision, targets: seen.targets,
       /** The same view where Pause locks it: a little before any end that the reviewer scrolled to. */
       rest: { ...view, viewport: { ...v, scrollX: rest.scrollX, scrollY: rest.scrollY }, scrolls: rest.scrolls } };
   }
@@ -555,7 +555,7 @@ export function mountReview(container, { review, requestHandle, revision, theme,
    * Waits up to `ms` until a frame stands still, at the given positions and on the
    * given screen. A mock may have to finish its own delayed work first, so a
    * difference is final only at the end. One frame can be too short to notice a
-   * change, so two equal reads are 100 ms apart.
+   * change, so two equal reads are 100 ms apart. `stateRevision` may be the exact one.
    */
   async function reach(link, check, { at = null, stateRevision = null, signature = null, reads = 2, ms = 8000 } = {}) {
     let over = false, seen = null, equal = 0, moved = at !== null, cause = null;
@@ -565,7 +565,7 @@ export function mountReview(container, { review, requestHandle, revision, theme,
         try {
           const now = checkView(link, await (moved ? link.ask('restore', { view: at }, ms) : link.ask('view'))); check();
           moved = at !== null && !same(offsets(now.view), offsets(at));
-          const right = !moved && (!stateRevision || now.stateRevision === stateRevision) && (!signature || now.view.signature === signature);
+          const right = !moved && (!stateRevision || [now.stateRevision, now.exactRevision].includes(stateRevision)) && (!signature || now.view.signature === signature);
           equal = right ? same(seen, now) ? equal + 1 : 1 : 0;
           seen = now;
           if (equal >= reads) return seen;
@@ -716,9 +716,9 @@ export function mountReview(container, { review, requestHandle, revision, theme,
         const link = await recreate(trace, reached.view.viewport, turn, check);
         // The state does not hold sizes, colors, or a password, which can be all that such an action changed.
         if (skipped.length) {
-          await reach(link, check, { at: reached.view, stateRevision: reached.stateRevision, signature: reached.view.signature });
+          await reach(link, check, { at: reached.view, stateRevision: reached.exactRevision, signature: reached.view.signature });
         }
-        const seen = await reach(link, check, back ? saved(back) : { at: reached.rest, stateRevision: reached.stateRevision });
+        const seen = await reach(link, check, back ? saved(back) : { at: reached.rest, stateRevision: reached.exactRevision });
         if (back) return { snapshot: back, link, seen, known: await findAnchors(link, back, check) };
         const next = { id: retake ?? crypto.randomUUID(), label: retake ? screenOf(retake).label : freeLabel(),
           trace, view: seen.view, stateRevision: seen.stateRevision, annotations: [] };

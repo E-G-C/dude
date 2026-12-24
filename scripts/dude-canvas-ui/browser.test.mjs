@@ -3596,6 +3596,33 @@ const radar = [0.9, 0.4, 0.7, 0.55].map((value, axis) => at(axis / 4, 45 * value
         assert.notEqual(await state('group', 'transform', 'scale(0.001)'), await state('group', 'transform', 'scale(0.00099)'), 'one percent of a small scale');
       });
 
+test('100 a drawing with text seals although the other browser measures its labels differently, but not with other text or another line', {
+        timeout: 60_000,
+        concurrency: false,
+      }, async (context) => {
+        if (!t010BrowserReady(context)) return;
+        const profiles = trackT010ReviewProfiles();
+        context.after(() => profiles.finish('a drawing with text leaves no profile'));
+        // Arrange: a script fits a box, a line, and the whole drawing to a label, as diagram libraries do.
+        const page = ({ label = 'Comment saved', wider = 1, line = 'L', icon = 'new' } = {}) => `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden}</style>
+<svg id="chart" height="40"></svg><svg width="24" height="24"><use href="#i-tag"/></svg><svg style="display:none"><symbol id="i-tag" viewBox="0 0 24 24"><text y="16">${icon}</text></symbol></svg><script>
+const pen = document.createElement('canvas').getContext('2d'); pen.font = '14px sans-serif'; const width = pen.measureText('${label}').width * ${wider} + 20;
+chart.setAttribute('viewBox', '0 0 ' + (width + 40) + ' 40'); chart.setAttribute('width', width + 40);
+chart.innerHTML = '<rect width="' + width + '" height="30" fill="#eee"/><path d="M' + width + ' 15${line}' + (width + 40) + ' 15" stroke="#000"/><text id="label" x="' + width / 2 + '" y="20" text-anchor="middle" font-size="14"><tspan>${label}</tspan></text>';</script>`;
+        const reviewer = await startReviewer(context), other = page({ wider: 1.01 });
+        const revisions = async (html) => { await reviewer.open(html); return Promise.all(['', 'true'].map((exact) => reviewer.inspect(`stateRevision(${exact})`))); };
+        const [theirs, theirsExact] = await revisions(other), [ours, oursExact] = await revisions(page());
+        assert.deepEqual([ours === theirs, oursExact === theirsExact], [true, false], 'only its numbers differ, and within one browser they count');
+        const snapshot = await reviewer.lock({ pins: ['#label'] });
+        const cases = [[other, null], [page({ label: 'Comment moved' }), 'review_capture_mismatch'], [page({ line: 'T' }), 'review_capture_mismatch'], [page({ icon: 'old' }), 'review_capture_mismatch']];
+
+        // Act
+        const outcomes = await inGroups(cases, ([html]) => captureDirectly(/** @type {string} */ (html), snapshot), 4);
+
+        // Assert
+        assert.deepEqual(outcomes.map(({ code }) => code), cases.map(([, code]) => code));
+      });
+
 test('100 whatever a capture cannot verify is refused with one fixed reason, in the app and at Send', {
         timeout: 120_000,
         concurrency: false,
@@ -3613,7 +3640,7 @@ test('100 whatever a capture cannot verify is refused with one fixed reason, in 
         /** @type {Record<string, string[]>} The first of each also goes through a capture. */
         const refused = {
           'icon-reference': ['href="icons.svg#i-play"', '', 'href="#"', 'href="#i-none"', 'href="#i-twice"', 'href="#card"', 'href="#line"', 'href="#i-nested"', 'xlink:href="#i-play"', 'href="#i-play" xlink:href="#i-play"'].map(icon),
-          'other-svg': ['<text>MOCK_TEXT</text>', '<linearGradient id="g"/>', '<image href="photo.svg"/>', '<circle r="4"><animate attributeName="r" to="9" dur="1s"/></circle>'].map(svg),
+          'other-svg': ['<foreignObject width="9" height="9"><p>MOCK_TEXT</p></foreignObject>', '<linearGradient id="g"/>', '<mask id="m"/>', '<image href="photo.svg"/>', '<circle r="4"><animate attributeName="r" to="9" dur="1s"/></circle>'].map(svg),
           'paint-reference': [svg('<rect width="9" height="9" fill="url(#card)"/>'), '<p style="mask-image:linear-gradient(#000,transparent)">Text</p>', '<p style="filter:url(#card)">Text</p>'],
           'embedded-page': ['<iframe></iframe>', '<object style="display:block;width:40px;height:30px"></object>'],
           video: ['<video width="40" height="30"></video>'],
@@ -18923,9 +18950,30 @@ addEventListener('keydown', (e) => { if (e.key === 'd' && e.target === document.
   assert.match(refused.message, /^Review does not record a shortcut or a held key, and without it this screen is different/);
 }));
 
+test('100 a zoom with the wheel is not recorded, and Pause names it if the screen looks different without it', T100, (context) => inPlay(context, 'zoom', `
+<div id="pic" style="width:200px;height:100px;background:#8bd">Map</div><p id="words">Words</p><div style="height:900px"></div>
+<script>let wide = 200; pic.addEventListener('wheel', (e) => { e.preventDefault(); wide -= e.deltaY; pic.style.width = wide + 'px'; }, { passive: false });</script>`, async (rig) => {
+  const turn = async (selector, deltaY, done) => { await rig.mouse('mouseWheel', ...await rig.reach(selector), { deltaX: 0, deltaY }); await until(() => rig.mock(done), done); };
+  // Beside the picture the wheel only scrolls, and the view of a screen holds that.
+  await turn('#words', 30, 'scrollY === 30');
+  assert.ok((await rig.pause()).created);
+  assert.equal(await rig.mock('scrollY'), 30);
+  await rig.play();
+  // The state of a screen says nothing about sizes in a style. Only the exact look shows what the wheel did.
+  await turn('#pic', -80, 'pic.offsetWidth === 280');
+  const refused = await rig.run({ type: 'pause' });
+  assert.equal(refused.code, 'review_capture_mismatch');
+  assert.match(refused.message, /^Review does not record a zoom with the wheel or trackpad, and without it this screen is different, so nothing was locked\./);
+  assert.equal(await rig.mock('pic.offsetWidth'), 280, 'the zoom is still there');
+  // Turned back, it does no harm.
+  await turn('#pic', 80, 'pic.offsetWidth === 200');
+  await rig.pause();
+}));
+
 test('100 a Pause that is refused leaves page, position, field, tool, and recording as they were', T100, (context) => inPlay(context, 'refused', `
 <input id="name"><button id="roll">Roll</button><p id="p">-</p><div style="display:flex;width:400px;height:60px"><div id="left" style="width:150px;background:#cde"></div><div id="grip" style="width:10px;background:#888"></div></div>
-<p id="words">Some words that anyone may select</p><div style="height:900px"></div><script>roll.onclick = () => { p.textContent = Math.random(); };
+<p id="words">Some words that anyone may select</p><button id="draw">Draw</button><svg width="60" height="30"><text y="12">Share</text><rect id="bar" y="16" width="9" height="9"/></svg><div style="height:900px"></div>
+<script>roll.onclick = () => { p.textContent = Math.random(); }; draw.onclick = () => { bar.setAttribute('width', Math.random() * 50); };
 grip.onpointerdown = (e) => { grip.setPointerCapture(e.pointerId); grip.onpointermove = (m) => { document.getElementById('left').style.width = m.clientX + 'px'; }; }; grip.onpointerup = () => { grip.onpointermove = null; };</script>`, async (rig) => {
   await rig.mock('scrollTo(0, 7)'); await rig.press('#roll'); await rig.press('#name'); await rig.type('abc'); await rig.key('ArrowLeft');
   const page = () => rig.mock('[p.textContent, scrollY, document.activeElement.id, document.activeElement.selectionStart, document.getElementById("name").value]');
@@ -18952,6 +19000,11 @@ grip.onpointerdown = (e) => { grip.setPointerCapture(e.pointerId); grip.onpointe
   assert.equal(refused.code, 'review_capture_mismatch');
   assert.match(refused.message, /^Review does not record a drag, and without it this screen is different, so nothing was locked\./);
   assert.ok(width > 200 && await rig.mock("document.getElementById('left').offsetWidth") === width);
+
+  // Between two browsers the numbers in a drawing with text do not count. Pause has only one, so there they do.
+  assert.ok((await rig.run({ type: 'restart' })).ok);
+  await rig.press('#draw');
+  assert.equal((await rig.run({ type: 'pause' })).code, 'review_capture_mismatch', 'the same chart never comes twice');
 }));
 
 test('100 a tool chosen in Play pauses first, once, and no toolbar press becomes a step', T100, (context) => inPlay(context, 'tool', '<button id="more">More</button><p id="n">0</p><script>more.onclick = () => { n.textContent = +n.textContent + 1; }</script>', async (rig) => {
@@ -19434,7 +19487,7 @@ addEventListener('message', (e) => { window.channel ??= e.data?.channel; }, true
   const { PAUSE_REASONS, UNSUPPORTED_REASONS } = await import('../../src/extensions/dude/ui/review/inspector.mjs'), WORDS = 'Words of the mock';
   const svg = (inner) => `<svg width="24" height="24"><title>${WORDS}</title>${inner}</svg>`;
   const moving = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"><animate attributeName="x" to="9" dur="1s"/></rect></svg>')}`;
-  const content = { 'icon-reference': svg('<use href="#none"/>'), 'other-svg': svg(`<text>${WORDS}</text>`), 'paint-reference': svg('<rect width="9" height="9" fill="url(#none)"/>'),
+  const content = { 'icon-reference': svg('<use href="#none"/>'), 'other-svg': svg(`<foreignObject width="9" height="9">${WORDS}</foreignObject>`), 'paint-reference': svg('<rect width="9" height="9" fill="url(#none)"/>'),
     'embedded-page': `<iframe title="${WORDS}"></iframe>`, video: `<video width="40" height="30" title="${WORDS}"></video>`, 'unreadable-image': `<img alt="${WORDS}" src="${moving}">`, 'unreadable-canvas': '<canvas id="canvas" width="9" height="9"></canvas>' };
   assert.deepEqual(Object.keys(content), Object.keys(UNSUPPORTED_REASONS));
   const refusal = async () => { const { ok, code, message } = await rig.run({ type: 'pause' }); assert.equal(ok, false); assert.ok(!message.includes(WORDS)); return [code, message]; };

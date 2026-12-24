@@ -1435,8 +1435,10 @@ Pause does not photograph the panel. Review repeats your clicks, typing, and
 scrolling on a fresh copy of the exact mock and locks the screen only when the
 result matches. A screen that shows something new each time, such as a random
 number, cannot be locked. Neither can one that comes after a submitted form or
-after more than 100 steps. The message then offers `Start again`, which restarts
-the mock and keeps your screens, marks, and notes.
+after more than 100 steps. The same goes for a screen that needs something
+Review does not record, such as a drag, a shortcut, or a zoom with the wheel or
+trackpad. The message then offers `Start again`, which restarts the mock and
+keeps your screens, marks, and notes.
 
 One review holds up to eight screens. The strip above the mock lists them in the
 order in which they are sent. Select a screen to recreate it and go on marking.
@@ -1515,8 +1517,11 @@ its view is read. The report always travels with its images, so there is no
 marker-only or report-only send.
 
 Source, asset, geometry, or selector mismatches refuse submission and retain
-markup. Capture checks reproducible basic SVG shapes and explicitly refuses
-unsupported SVG reference/effect modes or transient state it cannot reproduce.
+markup. Capture checks basic SVG shapes and text. In a drawing that contains
+text, it compares the parts and the text but not the shapes' sizes and
+positions, because browsers measure text differently. It refuses gradients,
+patterns, arrowhead markers, masks, HTML in a drawing, animations, and
+transient state that it cannot reproduce.
 
 Three separate conditions refuse pausing, annotating, or sending while the mock
 cannot be read reliably, and each names its own cause. "The mock has not

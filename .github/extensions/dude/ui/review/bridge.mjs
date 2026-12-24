@@ -68,6 +68,9 @@ listen('pointerdown', down);
 // After a choice in a native list, WebKit can miss the release. The next press then has no pointerdown.
 listen('mousedown', event => { if (!press || far(event)) down(event); });
 listen('pointermove', event => { if (event.buttons) drag(event); });
+// The view holds every scroll position. Only a turn that the page used for itself, or a pinch, can go unrecorded.
+listen('wheel', event => setTimeout(() => { if (event.defaultPrevented) skip('zoom'); }));
+listen('gesturechange', () => skip('zoom'));
 listen('click', event => {
   drag(event);
   const p = press; press = null;
@@ -278,7 +281,7 @@ async function look(view) {
   document.activeElement?.blur();
   const seen = await (view ? inspector.restoreView(view) : inspector.readView());
   if (view) watch.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
-  return { ...seen, stateRevision: await inspector.stateRevision(), rest: inspector.restingScrolls() };
+  return { ...seen, stateRevision: await inspector.stateRevision(), exactRevision: await inspector.stateRevision(true), rest: inspector.restingScrolls() };
 }
 const OPERATIONS = {
   /** Records from now on. Asked again while it does, it answers that this document is still there, and can take the focus back. */
