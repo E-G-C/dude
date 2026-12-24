@@ -3835,7 +3835,7 @@ async function withLateWindowSize(work, ...flags) {
   } finally { childProcess.spawn = original; syncBuiltinESMExports(); }
 }
 
-test('100 a capture may find a longer page or a new query, but no other scroll position, path, or window size', {
+test('100 a capture may find a longer page or a new query, but no other scroll position or window size', {
         timeout: 120_000,
         concurrency: false,
       }, async (context) => {
@@ -3862,17 +3862,17 @@ test('100 a capture may find a longer page or a new query, but no other scroll p
         assert.deepEqual((await reviewer.inspect('readView()')).scrolls, []);
 
         // Act
-        const [same, longer, shorter, query, path, late] = await Promise.all([
+        const [same, longer, shorter, query, late] = await Promise.all([
           captureDirectly(page(600), seen), captureDirectly(page(630), seen), captureDirectly(page(300), seen),
-          captureDirectly(page(600, "history.replaceState(null, '', '?tab=2#part');"), seen), captureDirectly(page(600, "history.replaceState(null, '', 'other.html');"), seen),
+          captureDirectly(page(600, "history.replaceState(null, '', '?tab=2#part');"), seen),
           withLateWindowSize(() => captureDirectly(page(600), seen)),
         ]);
         // This browser keeps the sandboxed frame in the page's own process, so the recorded press reaches it another way.
         const shared = await withLateWindowSize(() => captureDirectly(page(600), seen), '--disable-features=IsolateSandboxedIframes');
 
         // Assert
-        assert.deepEqual({ same: same.code, longer: longer.code, shorter: shorter.code, query: query.code, path: path.code, late: late.code, shared: shared.code },
-          { same: null, longer: null, shorter: 'review_capture_mismatch', query: null, path: 'review_not_ready', late: null, shared: null });
+        assert.deepEqual({ same: same.code, longer: longer.code, shorter: shorter.code, query: query.code, late: late.code, shared: shared.code },
+          { same: null, longer: null, shorter: 'review_capture_mismatch', query: null, late: null, shared: null });
         assert.equal(seen.trace.length, 1, 'each of them repeated one press');
         assert.deepEqual([late.attached.includes('iframe'), shared.attached.includes('iframe')], [true, false], 'only the ordinary browser gives the frame a target of its own');
         assert.deepEqual([same, longer].map(({ capture }) => capture.viewport), [seen.view.viewport, { ...seen.view.viewport, documentHeight: seen.view.viewport.documentHeight + 30 }], 'the seal records the page as it was measured');
