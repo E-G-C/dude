@@ -118,7 +118,7 @@ export async function launchBrowser(signal, deviceScale = 1) {
     const cleanupUncertain = profile !== undefined && !removeProfile(profile);
     throw new ReviewError('review_capture_failed', 503, { stage: 'launch', cleanupUncertain });
   }
-  let nextId = 0, buffer = Buffer.alloc(0), failure = null, closing = null;
+  let nextId = 0, parts = [], size = 0, failure = null, closing = null;
   const pending = new Map(), listeners = new Map();
   const exited = new Promise(resolve => child.once('close', resolve));
   const withExit = error => new ReviewError(error.code, error.status, {
@@ -137,15 +137,18 @@ export async function launchBrowser(signal, deviceScale = 1) {
   child.stdio[3].on('error', () => fail(captureError('pipe_write')));
   child.stdio[4].on('error', () => fail(captureError('pipe_read')));
   child.stdio[4].on('data', chunk => {
-    buffer = Buffer.concat([buffer, chunk]);
-    if (buffer.length > WIRE_BYTES) {
+    parts.push(chunk); size += chunk.length;
+    if (size > WIRE_BYTES) {
       // A screenshot this long holds an image far over its own limit.
       fail([...pending.values()].some(p => p.method === 'Page.captureScreenshot') ? imageTooLarge() : captureError('protocol'));
       return;
     }
-    let split;
+    // Joined only once a message ends: a large image comes in hundreds of chunks, and every join copies them all.
+    if (!chunk.includes(0)) return;
+    let buffer = Buffer.concat(parts), split;
     while ((split = buffer.indexOf(0)) !== -1) {
       const bytes = buffer.subarray(0, split); buffer = buffer.subarray(split + 1);
+      parts = [buffer]; size = buffer.length;
       let message;
       try { message = JSON.parse(bytes.toString('utf8')); } catch { fail(captureError('protocol')); return; }
       if (!message || typeof message !== 'object' || Array.isArray(message)) { fail(captureError('protocol')); return; }

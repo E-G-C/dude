@@ -2081,10 +2081,13 @@ async function seedTwoReviewAnnotations(harness) {
 
       /** Attach CDP directly to the current opaque canonical-source frame. */
 async function attachT010SourceFrame(harness) {
-        const targetInfos = (await harness.page.send('Target.getTargets')).targetInfos;
-        const target = targetInfos.find(info => (
-          info.type === 'iframe' && info.url.includes(harness.opened.framePath)
-        ));
+        let targetInfos;
+        // Right after a swap, the browser can still list the frame that the page has already removed.
+        const [target] = await until(async () => {
+          ({ targetInfos } = await harness.page.send('Target.getTargets'));
+          const listed = targetInfos.filter(info => info.type === 'iframe' && info.url.includes(harness.opened.framePath));
+          return listed.length <= await evaluate(harness.page, "document.querySelectorAll('iframe').length") && listed;
+        }, 'the browser to list only the frames of the page');
         assert.ok(target, `the canonical source iframe is attached: ${JSON.stringify(targetInfos)}`);
         const { sessionId } = await harness.page.send('Target.attachToTarget', {
           targetId: target.targetId,
