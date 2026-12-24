@@ -3,7 +3,7 @@ name: "Pack Smith"
 description: "Authors and composes packs: pack.md manifest, provides, requires, hooks, dude-pack namespacing, and compose and release mechanics. Use when creating or refining a Dude pack."
 tools: ["read", "search", "edit"]
 user-invocable: false
-model: gemini-4-neon
+model: claude-opus-5.6
 ---
 
 You are the pack authoring specialist.

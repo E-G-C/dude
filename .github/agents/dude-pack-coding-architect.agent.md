@@ -3,7 +3,7 @@ name: "Architect"
 description: "Design practical software and system architectures, evaluate tradeoffs, review boundaries and contracts, select technology stacks, and produce implementation-ready designs. Use for new subsystems, architectural reviews, API and data design, and reliability or scaling decisions."
 tools: ["read", "edit", "search"]
 user-invocable: false
-model: gemini-4-neon
+model: claude-opus-5.6
 ---
 
 # System architect
