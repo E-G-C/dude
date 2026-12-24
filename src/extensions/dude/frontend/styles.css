@@ -4502,6 +4502,89 @@ body,
     min-width: 12em;
   }
 
+  /* A mermaid block: Pele's drawing in a frame like that of Canvas's own diagrams, then its text. */
+  .dude-mermaid-group {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .dude-mermaid-group > .dude-disclosure > pre {
+    margin-top: 4px;
+  }
+
+  .dude-mermaid {
+    position: relative;
+    padding: 12px;
+    border: 1px solid var(--dude-border-default);
+    border-radius: var(--dude-radius-md, 4px);
+  }
+
+  .dude-mermaid > div > svg {
+    margin-inline: auto;
+  }
+
+  /* Pele's colors, here and in the viewer. */
+  .dude-mermaid,
+  .dude-viewer-stage > svg {
+    --pele-bg: var(--dude-bg-surface);
+    --pele-fg: var(--dude-fg-default);
+    --pele-muted: var(--dude-fg-muted);
+    --pele-line: var(--dude-fg-muted);
+    --pele-surface: var(--dude-bg-sunken);
+    --pele-surface-alt: var(--dude-bg-selected);
+    --pele-border: var(--dude-border-control);
+    --pele-accent: var(--dude-accent-fg);
+    --pele-critical: var(--dude-danger-fg);
+    --pele-radius: var(--dude-radius-md, 4px);
+  }
+
+  /* Opens the viewer. It waits 0.1 s, so it doesn't flash when the pointer only passes. */
+  .dude-mermaid > button {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background-color: var(--dude-bg-selected);
+    color: var(--dude-fg-default);
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+
+  .dude-mermaid:hover > button {
+    opacity: 1;
+    transition-delay: 0.1s;
+  }
+
+  .dude-mermaid > button:focus-visible {
+    opacity: 1;
+  }
+
+  /* On a small drawing its face is 20px wide, and the button 24px. */
+  .dude-mermaid[data-small] > button {
+    top: 0;
+    right: 0;
+    width: 24px;
+    height: 24px;
+    border-width: 2px;
+    background-clip: padding-box;
+    font-size: 10px;
+  }
+
+  .dude-mermaid-error {
+    font-size: var(--dude-text-200, 12px);
+    line-height: var(--dude-leading-200, 16px);
+    color: var(--dude-danger-fg);
+  }
+
   /* =====================================================================
      8. Review workspace: floating palette (TOOLS_COLUMN_FLOOR) & overlay drawer
      ===================================================================== */
@@ -6147,6 +6230,19 @@ body,
 }
 
 @media (forced-colors: active) {
+  /* An SVG keeps the page's colors in this mode, so Pele gets the system's here. */
+  .dude-mermaid,
+  .dude-viewer-stage > svg {
+    --pele-bg: Canvas;
+    --pele-fg: CanvasText;
+    --pele-muted: CanvasText;
+    --pele-line: CanvasText;
+    --pele-surface: Canvas;
+    --pele-surface-alt: Canvas;
+    --pele-border: CanvasText;
+    --pele-accent: CanvasText;
+  }
+
   [data-dude-canvas-root] :focus-visible,
   [data-slot]:focus-visible,
   [data-slot] :focus-visible,

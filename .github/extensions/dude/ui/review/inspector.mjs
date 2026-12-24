@@ -66,7 +66,7 @@ export function imageIsStatic(bytes) {
  */
 export const UNSUPPORTED_REASONS = Object.freeze({
   'icon-reference': 'An icon points to something other than one symbol on the same page.',
-  'other-svg': 'An SVG drawing contains something that Review cannot check, such as text, a gradient, or an animation.',
+  'other-svg': 'An SVG drawing contains something that Review cannot check, such as a gradient, a pattern, an arrowhead marker, HTML, or an animation.',
   'paint-reference': 'The page uses a mask, or a color, clip, filter, or marker that points to another element.',
   'embedded-page': 'The page embeds another page or object.',
   video: 'The page shows a video.',
@@ -80,7 +80,8 @@ export const PAUSE_REASONS = Object.freeze({
 });
 /** What a recording leaves out, in words that complete "Review does not record ...". */
 export const SKIPPED_ACTIONS = Object.freeze({
-  drag: 'a drag', key: 'a shortcut or a held key', range: 'a slider', date: 'a date or time field', color: 'a color field',
+  drag: 'a drag', zoom: 'a zoom with the wheel or trackpad', key: 'a shortcut or a held key', range: 'a slider',
+  date: 'a date or time field', color: 'a color field',
   'multi-select': 'a list with several choices', 'rich-text': 'formatted text',
   'long-text': 'a text over 8 KB or with control characters',
   unnamed: 'an action on an element that it cannot tell from the others',
@@ -153,7 +154,7 @@ export function createInspector(doc, win, staticImage = imageIsStatic, checkScro
     'visibility', 'overflow', 'clip-path', 'filter', 'box-shadow'];
   // Private signature evidence, not the bounded element.styles/report contract.
   const SVG_TAGS = new Set(['svg', 'g', 'path', 'rect', 'circle', 'ellipse', 'line',
-    'polyline', 'polygon', 'title', 'desc', 'style', 'script', 'defs', 'symbol', 'use']);
+    'polyline', 'polygon', 'text', 'tspan', 'title', 'desc', 'style', 'script', 'defs', 'symbol', 'use']);
   const SVG_ATTRIBUTES = ['d', 'points', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy',
     'r', 'rx', 'ry', 'width', 'height', 'pathLength', 'transform', 'viewBox', 'preserveAspectRatio'];
   const SVG_STYLES = ['fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-opacity',
@@ -328,27 +329,31 @@ export function createInspector(doc, win, staticImage = imageIsStatic, checkScro
    * between renderers, so it holds no measured geometry or computed style text,
    * and "rendered" means display, visibility, and opacity rather than a viewport
    * edge that font metrics can move.
+   *
+   * Renderers also measure text differently, and a script can fit a whole drawing to its labels. So the numbers of a
+   * drawing with text are left out. `exact` keeps them, for a comparison within one renderer.
    */
-  async function stateRevision() {
+  async function stateRevision(exact = false) {
     assertReady();
     // WebKit and Chromium disagree on whether these unpainted elements display. A symbol counts below, where an icon draws it.
     const unpainted = new Set(['script', 'style', 'link', 'meta', 'noscript', 'template', 'title', 'desc', 'defs', 'symbol']);
     const dated = value => typeof value === 'string' ? sameDates(value) : value;
     // The two compute sin and cos differently in the last digits, so a script can draw the same chart with other text.
     // Spaces keep two numbers apart that only a sign or a leading zero separated.
-    const shape = node => SVG_ATTRIBUTES.map(k => node.getAttribute(k)?.replace(/[-+]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?/gi,
-      n => ` ${Math.abs(n) < 1e-9 ? 0 : Number(Number(n).toPrecision(8))} `) ?? null);
+    const shape = (node, labelled) => SVG_ATTRIBUTES.map(k => node.getAttribute(k)?.replace(/[-+]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?/gi,
+      n => labelled ? ' # ' : ` ${Math.abs(n) < 1e-9 ? 0 : Number(Number(n).toPrecision(8))} `) ?? null);
     // WebKit alone keeps a picture's fragment, and Chromium alone keeps the line breaks in a data URL.
     const picture = src => normalize(src ?? '').replace(/#.*|%0[9ad]/gi, '');
     const rows = [], symbols = new Set();
     let examined = 0;
-    const visit = node => {
+    const visit = (node, labelled) => {
       if (++examined > 10000) throw new Error('review_document_too_large');
       if (unpainted.has(node.localName)) return;
       const style = win.getComputedStyle(node);
       // A custom switch hides its real checkbox or radio and draws something else in that state.
       const toggle = node.localName === 'input' && ['checkbox', 'radio'].includes(node.type);
       if (!toggle && (style.display === 'none' || Number(style.opacity) === 0)) return;
+      labelled ||= !exact && node.localName === 'svg' && Boolean(node.querySelector('text'));
       if (toggle || style.visibility === 'visible') {
         const symbol = node.localName === 'use' ? drawn(node) : null;
         if (symbol) symbols.add(symbol);
@@ -357,14 +362,14 @@ export function createInspector(doc, win, staticImage = imageIsStatic, checkScro
           'value' in node && !['password', 'file'].includes(node.type) ? dated(node.value) : null,
           node.checked ?? null, node.indeterminate ?? null, node.selected ?? null, node.open ?? null, node.disabled ?? null,
           ...['aria-checked', 'aria-current', 'aria-disabled', 'aria-expanded', 'aria-pressed', 'aria-selected', 'placeholder'].map(k => node.getAttribute(k)),
-          node.namespaceURI === 'http://www.w3.org/2000/svg' ? shape(node) : null, symbol?.id ?? null, picture(node.currentSrc)]);
+          node.namespaceURI === 'http://www.w3.org/2000/svg' ? shape(node, labelled) : null, symbol?.id ?? null, picture(node.currentSrc)]);
       }
-      for (const child of node.children) visit(child);
+      for (const child of node.children) visit(child, labelled);
     };
     if (doc.body) visit(doc.body);
     // An inline picture can be megabytes of text, so its digest takes its place.
     for (const row of rows) if (row.at(-1)) row.push(await sha256(row.pop()));
-    for (const symbol of symbols) for (const part of [symbol, ...symbol.querySelectorAll('*')]) rows.push([part.localName, shape(part)]);
+    for (const symbol of symbols) for (const part of [symbol, ...symbol.querySelectorAll('*')]) rows.push([part.localName, shape(part), ...(part.localName === 'text' ? [part.textContent] : [])]);
     return sha256(rows);
   }
   async function readView() {

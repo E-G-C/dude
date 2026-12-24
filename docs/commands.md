@@ -1415,6 +1415,33 @@ map` of installed roles dispatched by Dude and never claims live assignment.
 `Memory` searches file bodies and offers `Save memory update` on the four
 updatable memory files through the direct lifecycle route.
 
+#### Mermaid diagrams
+
+Canvas draws code blocks marked `mermaid` wherever it shows Markdown: in
+`Spec & Plan`, pack documents, `Specialists`, `Skills`, `Memory`, forms in
+`Inbox`, apps, and GitHub issues with their comments. Other code blocks stay as
+they are. Open `Mermaid source` below a diagram to read its original text.
+
+To enlarge a diagram, point at it or press Tab until a button appears in its top
+right corner, then select the button. The diagram opens in a viewer that fills
+the Canvas window:
+
+| To | Use |
+| --- | --- |
+| Zoom | The mouse wheel or trackpad, `Zoom in` and `Zoom out`, or `+` and `-` |
+| Move the diagram | Drag it, or press the arrow keys |
+| See all of it again | `Fit to screen` or `0` |
+| Share or keep it | `Copy as PNG`, `Download as PNG`, or `Download as SVG` |
+| Make the viewer dark or light, or let it follow Canvas | The theme button |
+| Close the viewer | `Close viewer`, Escape, or a click on the diagram or its background |
+
+Copies and downloads contain the whole diagram in the viewer's colors. The theme
+button changes only the viewer, and its choice lasts until Canvas reloads.
+
+If Canvas can't draw a block, it shows the original text with one line above it
+that explains the problem and, when known, gives the line number in the block.
+Links and pictures inside diagrams are turned off.
+
 #### Review
 
 Enter `Review` from a current preview request or from `Open in Review` on an
@@ -1435,8 +1462,10 @@ Pause does not photograph the panel. Review repeats your clicks, typing, and
 scrolling on a fresh copy of the exact mock and locks the screen only when the
 result matches. A screen that shows something new each time, such as a random
 number, cannot be locked. Neither can one that comes after a submitted form or
-after more than 100 steps. The message then offers `Start again`, which restarts
-the mock and keeps your screens, marks, and notes.
+after more than 100 steps. The same goes for a screen that needs something
+Review does not record, such as a drag, a shortcut, or a zoom with the wheel or
+trackpad. The message then offers `Start again`, which restarts the mock and
+keeps your screens, marks, and notes.
 
 One review holds up to eight screens. The strip above the mock lists them in the
 order in which they are sent. Select a screen to recreate it and go on marking.
@@ -1515,8 +1544,11 @@ its view is read. The report always travels with its images, so there is no
 marker-only or report-only send.
 
 Source, asset, geometry, or selector mismatches refuse submission and retain
-markup. Capture checks reproducible basic SVG shapes and explicitly refuses
-unsupported SVG reference/effect modes or transient state it cannot reproduce.
+markup. Capture checks basic SVG shapes and text. In a drawing that contains
+text, it compares the parts and the text but not the shapes' sizes and
+positions, because browsers measure text differently. It refuses gradients,
+patterns, arrowhead markers, links, masks, HTML in a drawing, animations, and
+transient state that it cannot reproduce.
 
 Three separate conditions refuse pausing, annotating, or sending while the mock
 cannot be read reliably, and each names its own cause. "The mock has not
@@ -3041,10 +3073,10 @@ WCAG 2.2 AA target checks use 24-by-24 CSS pixels or a demonstrated equivalent
 control path. Review engine handles use equivalent numeric/keyboard controls.
 
 Test committed/published bytes before regeneration. Do not run `build-dev` or
-regenerate UI assets first when checking drift. Two clean disposable builds
-must match the committed UI (`app.css`, `app.js`), static, and legal
-(`app.js.LEGAL.txt`) bytes, with source/deployed equality. Preserve all nine
-adopted Review static files, including the MIT `NOTICE.txt`. The Canvas
+regenerate UI assets first when checking drift. Two clean disposable builds must
+match the committed UI (`app.css`, `app.js`, `pele.js`, `viewer.js`), static,
+and legal (`app.js.LEGAL.txt`) bytes, with source/deployed equality. Preserve
+all nine adopted Review static files, including the MIT `NOTICE.txt`. The Canvas
 frontend builds owned shadcn/ui components on `@base-ui/react`, `lucide-react`,
 and Tailwind CSS v4 (compiled to `/assets/app.css`) with zero Fluent UI,
 Griffel, Tabster, or Keyborg dependencies. The enforced combined `app.js` +
@@ -3054,7 +3086,8 @@ or package count.
 
 Once those checks are done and frontend source has changed, rebuild the UI
 assets with `node scripts/dude-canvas-ui/build.mjs`, which writes `app.css`,
-`app.js`, and `app.js.LEGAL.txt` under `src/extensions/dude/ui/assets/`.
+`app.js`, `app.js.LEGAL.txt`, `pele.js`, and `viewer.js` under
+`src/extensions/dude/ui/assets/`.
 `node scripts/build-dev.mjs` projects the already-built runtime into
 `.github/extensions/dude/`; it does not re-bundle the frontend.
 

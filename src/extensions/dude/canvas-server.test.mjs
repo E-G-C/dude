@@ -1650,6 +1650,8 @@ test('only exact workspace shell assets are served with fixed MIME and cache hea
       ['/assets/app.css', 'text/css; charset=utf-8', 'ui/assets/app.css'],
       ['/assets/app.js', 'text/javascript; charset=utf-8', 'ui/assets/app.js'],
       ['/assets/app.js.LEGAL.txt', 'text/plain; charset=utf-8', 'ui/assets/app.js.LEGAL.txt'],
+      ['/assets/pele.js', 'text/javascript; charset=utf-8', 'ui/assets/pele.js'],
+      ['/assets/viewer.js', 'text/javascript; charset=utf-8', 'ui/assets/viewer.js'],
     ];
 
     // Act + Assert
@@ -3167,6 +3169,8 @@ test('read-only API route matrix permits only projection GETs and refresh POST',
       '/assets/app.css',
       '/assets/app.js',
       '/assets/app.js.LEGAL.txt',
+      '/assets/pele.js',
+      '/assets/viewer.js',
     ]);
   } finally {
     await closeInstance('default-routes');

@@ -80,6 +80,8 @@ export const ASSET_ROUTES = Object.freeze({
   '/assets/app.css': 'assets/app.css',
   '/assets/app.js': 'assets/app.js',
   '/assets/app.js.LEGAL.txt': 'assets/app.js.LEGAL.txt',
+  '/assets/pele.js': 'assets/pele.js',
+  '/assets/viewer.js': 'assets/viewer.js',
 });
 
 /** Review assets are inert unless the instance has the joined provider. */
@@ -101,6 +103,8 @@ const ASSET_MIME_TYPES = Object.freeze({
   '/assets/app.css': 'text/css; charset=utf-8',
   '/assets/app.js': 'text/javascript; charset=utf-8',
   '/assets/app.js.LEGAL.txt': 'text/plain; charset=utf-8',
+  '/assets/pele.js': 'text/javascript; charset=utf-8',
+  '/assets/viewer.js': 'text/javascript; charset=utf-8',
   '/review/engine.mjs': 'text/javascript; charset=utf-8',
   '/review/geometry.mjs': 'text/javascript; charset=utf-8',
   '/review/shapes.mjs': 'text/javascript; charset=utf-8',
