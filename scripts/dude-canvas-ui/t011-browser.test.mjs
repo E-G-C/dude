@@ -54,7 +54,7 @@ const BROWSER = process.env.DUDE_CANVAS_BROWSER
   ?? '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 const REQUIRED = process.env.DUDE_CANVAS_BROWSER_REQUIRED === '1';
 const DEADLINE = 20_000;
-const PUBLISHED_APP_SHA256 = '6bb4f7d01a70cb3d84b047af5c4c7b6bd06e13a3c1e5838203ce3764b13abd0b';
+const PUBLISHED_APP_SHA256 = '1aa8313f8df6bc559a3fb0102d92b0b3d19f489ac89ad8f76aa6eec901d8cf95';
 /*
  * 085 App theme: every Canvas server here serves `/` with the one Canvas
  * preference, read from this owned, project-relative home, never the real
@@ -13476,5 +13476,335 @@ test('T013 review regression: startup readiness timeout shows Review not ready w
     if (browserState) await cleanupBrowserDriver(browserState);
     await board.close();
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
+/* ------------------------------ 101: Mermaid diagrams in documents, and their viewer */
+
+/** @param {string} text @param {string} [lang] */
+const fence = (text, lang = 'mermaid') => `\`\`\`${lang}\n${text}\n\`\`\`\n`;
+/** The three types this project's own documents use, and one more. The keys are Pele's names for them. */
+const DIAGRAMS = Object.freeze({
+  flowchart: 'flowchart LR\n  subgraph G["A group"]\n    A["First step"] --> B{"Ready?"}\n  end\n  B -->|Yes| C["Done"]',
+  state: 'stateDiagram-v2\n  [*] --> Waiting\n  Waiting --> Shown: 2 minutes pass\n  Shown --> [*]',
+  er: 'erDiagram\n  PERSON ||--o{ NOTICE : gets\n  PERSON {\n    string name PK\n  }',
+  sequence: 'sequenceDiagram\n  User->>Page: Save comment\n  Page-->>User: Saved',
+});
+/** The one block of this project that can't be drawn, from docs/prd-drafts.md. Line 13 has an unquoted @. */
+const UNQUOTED = String.raw`flowchart LR
+  PRD["PRD draft or product brief\nMarkdown document"] --> DUDE["@dude brainstorm"]
+  DUDE --> IDEA[".dude/ideas/<NNN>-<slug>.md\ncollaboration file"]
+  IDEA --> SPEC["@dude-spec-lead\nnormalizes intent"]
+    SPEC --> CLARIFY{"Material ambiguity?"}
+    CLARIFY -->|Yes| Q["Ask focused clarifications"]
+  Q --> IDEA
+    CLARIFY -->|No| PACKAGE["Define into .dude/specs/<feature>/\nspec.md + plan.md + tasks.md"]
+    PACKAGE --> REVIEW["Optional review\n@dude-reviewer"]
+    REVIEW --> EXECMODE{"Execution lane?"}
+    EXECMODE -->|Definition Only| STOP["Stop at reusable package"]
+    EXECMODE -->|Lightweight Execution| LIGHT["Execute from tasks.md\nvia @dude"]
+    EXECMODE -->|Tracked Execution| IMPORT[@dude track\nautomatic handoff]
+    IMPORT --> EXEC["Execute from Beads\nvia @dude"]`;
+/** Script, event attributes, links, and pictures. Drawn with Pele's own defaults, three of them would be active. */
+const HOSTILE = Object.freeze([
+  'flowchart LR\n  A["<script>window.pwned = 1</script><img src=x onerror=window.pwned=1>"] --> B["<svg onload=window.pwned=1>"]',
+  'flowchart LR\n  A[Link] --> B[Other]\n  click A "javascript:window.pwned=1"\n  click B href "https://evil.example/link" "Tip" _blank',
+  'flowchart LR\n  A@{ img: "https://evil.example/picture.png", label: "Picture", w: 60, h: 60 }\n  A --> B["![x](https://evil.example/inline.png)"]',
+  '%%{init: {"themeCSS": "@import url(https://evil.example/theme.css)", "securityLevel": "loose", "links": true, "images": true}}%%\nflowchart LR\n  A --> B\n  click A "https://evil.example/loose"',
+  'flowchart LR\n  accTitle: </title><script>window.pwned = 1</script>\n  accDescr: "><img src=https://evil.example/acc.png onerror=window.pwned=1>\n  A["<a href=\'https://evil.example/a\' onclick=\'window.pwned = 1\'>x</a>"] --> B["<foreignObject><iframe src=https://evil.example/f></iframe></foreignObject>"]',
+]);
+
+/** Write the work item's plan. @param {any} fixture @param {string} plan */
+const writePlan = (fixture, plan) => write(fixture.root, `${path.posix.dirname(fixture.work.specPath)}/plan.md`, `# Plan\n\n${plan}`);
+/** Open Canvas anew and the plan in it, as a reader would. @param {Cdp} page @param {any} fixture @param {string} plan */
+async function openPlan(page, fixture, plan) {
+  writePlan(fixture, plan);
+  await navigate(page, fixture, 1200);
+  await click(page, `document.querySelector('[data-work-path="${fixture.work.ideaPath}"]')`);
+  await click(page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].find(node => node.innerText.trim().startsWith('Spec'))`);
+}
+/** Exactly this many drawings, and this many explained blocks. @param {Cdp} page @param {number} drawn @param {number} [explained] */
+const settledDiagrams = (page, drawn, explained = 0) => until(() => evaluate(page, `document.querySelectorAll('.dude-mermaid:not([hidden]) svg').length === ${drawn}
+  && document.querySelectorAll('.dude-mermaid-error').length === ${explained}`), `${drawn} diagrams and ${explained} explanations`);
+/** @param {number} index */
+const diagramButton = index => `[...document.querySelectorAll('.dude-mermaid > button')].filter(node => node.getClientRects().length)[${index}]`;
+/** @param {string} label how its label starts */
+const viewerTool = label => `document.querySelector('.dude-viewer-toolbar [aria-label^="${label}"]')`;
+
+/** What the open viewer shows, or null. `covers`: it is modal, has the focus, and no part of Canvas lies above it. @param {Cdp} page */
+const readViewer = page => evaluate(page, `(() => {
+  const viewer = document.querySelector('.dude-viewer');
+  if (!viewer) return null;
+  const drawing = viewer.querySelector('.dude-viewer-stage > svg'), { x, y, width } = drawing.getBoundingClientRect(), own = drawing.viewBox.baseVal;
+  return { x, y, scale: width / own.width, width: own.width, height: own.height, background: getComputedStyle(viewer).backgroundColor,
+    covers: viewer.matches(':modal') && viewer.contains(document.activeElement) && [[1, 1], [innerWidth - 2, 1], [1, innerHeight - 2], [innerWidth - 2, innerHeight - 2], [innerWidth / 2, innerHeight / 2]]
+      .every(([left, top]) => viewer.contains(document.elementFromPoint(left, top))) };
+})()`);
+/** @param {Cdp} page @param {number} [index] */
+async function openDiagram(page, index = 0) {
+  await click(page, diagramButton(index));
+  const shown = await until(() => readViewer(page), 'the diagram viewer opens');
+  assert.equal(shown.covers, true, 'the viewer has the focus and covers all of Canvas');
+  return shown;
+}
+/** @param {Cdp} page @param {number} [index] */
+async function closeDiagram(page, index = 0) {
+  await press(page, 'Escape');
+  await until(async () => !await readViewer(page), 'Escape closes the diagram viewer');
+  assert.equal(await evaluate(page, `document.activeElement === ${diagramButton(index)}`), true, 'the focus returns to the opening button');
+}
+
+test('101 documents: Mermaid blocks are drawn and other code stays code, a broken block names its line, and Pele and the viewer load only when needed or are explained', {
+  timeout: 240_000,
+  concurrency: false,
+}, async context => {
+  if (!browserReady(context)) return;
+  await withPackJourney(context, 'install', { name: '101-documents' }, async ({ fixture, page, network }) => {
+    const loaded = () => network.splice(0).map(({ path: file }) => file).filter(file => /\/(?:pele|viewer)\.js$/.test(file));
+    const blocks = () => evaluate(page, `[...document.querySelectorAll('.dude-mermaid-group')].map(group => ({
+      type: group.querySelector('.dude-mermaid:not([hidden]) svg')?.getAttribute('aria-roledescription') ?? null,
+      line: group.querySelector('.dude-mermaid-error')?.textContent ?? null,
+      source: group.querySelector('pre').textContent,
+      folded: group.querySelector('details')?.open === false,
+    }))`);
+
+    await openPlan(page, fixture, `${fence('const answer = 42;', 'js')}\n${fence('flowchart LR\n  A --> B', 'mermaidx')}`);
+    await until(() => evaluate(page, `document.querySelectorAll('.dude-markdown-code').length === 2`), 'both code blocks');
+    await settleFocusPaint(page);
+    assert.deepEqual([await blocks(), loaded()], [[], []], 'nothing is drawn or loaded without a Mermaid block');
+
+    await openPlan(page, fixture, [...Object.values(DIAGRAMS), UNQUOTED].map(text => fence(text)).join('\n'));
+    await settledDiagrams(page, 4, 1);
+    assert.deepEqual(await blocks(), [
+      ...Object.entries(DIAGRAMS).map(([type, source]) => ({ type, line: null, source, folded: true })),
+      { type: null, line: String.raw`Can’t draw this diagram: syntax error on line 13, near IMPORT[@dude track\nautomatic handoff]`, source: UNQUOTED, folded: false },
+    ]);
+    assert.deepEqual(loaded(), ['/assets/pele.js'], 'all blocks share one request');
+
+    // One file at a time can't load: first Pele, then the viewer.
+    page.on('Fetch.requestPaused', ({ requestId }) => page.send('Fetch.failRequest', { requestId, errorReason: 'ConnectionRefused' }).catch(() => {}));
+    await page.send('Fetch.enable', { patterns: [{ urlPattern: '*/assets/pele.js' }] });
+    await openPlan(page, fixture, fence(DIAGRAMS.state));
+    await settledDiagrams(page, 0, 1);
+    assert.deepEqual(await blocks(), [{ type: null, line: 'Can’t draw this diagram: Pele, which draws it, did not load.', source: DIAGRAMS.state, folded: false }]);
+    await page.send('Fetch.enable', { patterns: [{ urlPattern: '*/assets/viewer.js' }] });
+    await openPlan(page, fixture, fence(DIAGRAMS.state));
+    await settledDiagrams(page, 1);
+    await click(page, diagramButton(0));
+    await settledDiagrams(page, 1, 1);
+    assert.deepEqual(await blocks(), [{ type: 'state', line: 'Can’t open this diagram: its viewer did not load.', source: DIAGRAMS.state, folded: false }]);
+  });
+});
+
+test('101 viewer: keyboard and mouse open it, every wheel notch zooms 1.1 times, dragging, 0, the theme button, and Escape work, and repeated openings load each file once', {
+  timeout: 240_000,
+  concurrency: false,
+}, async context => {
+  if (!browserReady(context)) return;
+  await withPackJourney(context, 'install', { name: '101-viewer' }, async ({ fixture, page, network }) => {
+    await openPlan(page, fixture, `${fence(DIAGRAMS.flowchart)}\n${fence(DIAGRAMS.state)}`);
+    await settledDiagrams(page, 2);
+
+    // By keyboard, from the tab above the document.
+    await evaluate(page, `document.querySelector('[aria-label="Work item views"] [role="tab"][aria-selected="true"]').focus()`);
+    const onButton = () => evaluate(page, `document.activeElement === ${diagramButton(0)}`);
+    for (let stop = 0; stop < 20 && !await onButton(); stop += 1) await press(page, 'Tab');
+    await until(() => evaluate(page, `document.activeElement === ${diagramButton(0)} && getComputedStyle(document.activeElement).opacity === '1'`), 'Tab shows the opening button');
+    await press(page, 'Enter');
+    let shown = await until(() => readViewer(page), 'Enter opens the viewer');
+    assert.deepEqual([shown.covers, shown.scale], [true, 1], 'a small diagram opens at its own size');
+    await press(page, 'Tab', 'Tab', 8);
+    assert.equal(await evaluate(page, `document.activeElement.getAttribute('aria-label')`), 'Close viewer', 'Shift+Tab goes to the last button first');
+
+    /** One wheel event, however it is sent, zooms exactly one step. @param {string} what @param {() => Promise<unknown>} send */
+    const zoomsOnce = async (what, send) => {
+      const { scale } = shown;
+      await send();
+      shown = await until(async () => { const now = await readViewer(page); return now.scale !== scale && now; }, `${what} zooms`);
+      assert.ok(Math.abs(shown.scale / scale - 1.1) < 1e-3, `${what} zooms ${shown.scale / scale} times`);
+    };
+    await zoomsOnce('the real wheel', () => page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 500, y: 300, deltaX: 0, deltaY: -120 }));
+    // One notch is 4.000244140625 on macOS, and 100 or 120 elsewhere. WebKit adds a wheelDeltaY of only 12, which the real wheel here never has.
+    for (const notch of [4.000244140625, 100, 120]) {
+      await zoomsOnce(`a notch of ${notch}`, () => evaluate(page, `document.querySelector('.dude-viewer-stage').dispatchEvent(new WheelEvent('wheel',
+        { deltaY: ${-notch}, wheelDeltaY: 12, clientX: 500, clientY: 300, bubbles: true, cancelable: true }))`));
+    }
+    await mouse(page, [500, 300], [560, 340]);
+    const dragged = await readViewer(page);
+    assert.deepEqual([Math.round(dragged.x - shown.x), Math.round(dragged.y - shown.y)], [60, 40], 'the drawing follows the pointer');
+    await press(page, '0', 'Digit0');
+    const fitted = await readViewer(page);
+    assert.ok(Math.abs(fitted.scale - Math.min(1200 / fitted.width, (900 - 82) / fitted.height)) < 1e-3, `0 fits the drawing above the toolbar: ${JSON.stringify(fitted)}`);
+
+    await click(page, viewerTool('Auto theme'));
+    const dark = await until(async () => { const { background } = await readViewer(page); return background !== shown.background && background; }, 'the viewer turns dark');
+    assert.equal(await evaluate(page, `getComputedStyle(document.querySelector('.dude-mermaid')).getPropertyValue('--dude-bg-surface').trim()`), '#ffffff', 'Canvas itself stays light');
+    await closeDiagram(page);
+
+    // By mouse, and the viewer remembers its theme.
+    assert.equal((await openDiagram(page, 1)).background, dark);
+    await closeDiagram(page, 1);
+    assert.deepEqual(network.map(({ path: file }) => file).filter(file => /\/(?:pele|viewer)\.js$/.test(file)), ['/assets/pele.js', '/assets/viewer.js']);
+  });
+});
+
+test('101 GitHub issue: hostile diagrams stay inert in the side drawer and in the viewer, which alone closes on Escape', {
+  timeout: 240_000,
+  concurrency: false,
+}, async context => {
+  if (!browserReady(context)) return;
+  const { createGitHubSession } = await import('../../src/extensions/dude/lib/github-session.mjs');
+  const githubSession = createGitHubSession({ clientId: 'Iv1.t101fixtureclient' }), realFetch = globalThis.fetch;
+  globalThis.fetch = async (/** @type {any} */ input, /** @type {any} */ init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.origin !== 'https://api.github.com') return realFetch(input, init);
+    const at = '2026-12-20T10:00:00Z', issue = { number: 42, title: 'Charts', state: 'open', user: { login: 'octocat' }, labels: [], comments: 0,
+      created_at: at, updated_at: at, body: HOSTILE.map(text => fence(text)).join('\n') };
+    return new Response(JSON.stringify(url.pathname === '/repos/acme/demo/issues' ? [issue] : []), { headers: { 'content-type': 'application/json; charset=utf-8' } });
+  };
+  try {
+    await withPackJourney(context, 'install', { name: '101-issue', githubSession }, async ({ fixture, page, foreign }) => {
+      /** Everything in a drawing that could run, load, or lead somewhere. */
+      const active = (/** @type {string} */ place) => evaluate(page, `[...document.querySelectorAll('${place} svg, ${place} svg *')].filter(node =>
+        /^(?:script|style|a|image|img|foreignObject|iframe|use|animate|set)$/i.test(node.localName)
+        || [...node.attributes].some(({ name, value }) => /^on|href$|^src$/i.test(name) || /script:|url\\((?!["']?#)/i.test(value))).map(node => node.outerHTML)`);
+      write(fixture.root, '.git/config', '[remote "origin"]\n\turl = https://github.com/acme/demo.git\n');
+      await viewport(page, 900, 'light');
+      await clickRailTab(page, 'new');
+      await click(page, `[...document.querySelectorAll('[aria-label="New work type"] [role="tab"]')].find(node => node.textContent.includes('GitHub issue'))`);
+      await until(() => evaluate(page, `Boolean(document.querySelector('[data-gh-option="42"]'))`), 'the issue is listed');
+      await click(page, `document.querySelector('[aria-label="Context pane"]')`);
+      await settledDiagrams(page, HOSTILE.length);
+      assert.deepEqual(await active('.dude-mermaid'), []);
+      for (const index of HOSTILE.keys()) {
+        await openDiagram(page, index);
+        assert.deepEqual(await active('.dude-viewer-stage'), []);
+        await closeDiagram(page, index);
+        assert.equal(await evaluate(page, `Boolean(document.querySelector('.dude-modal-panel[role="dialog"]'))`), true, 'the side drawer stays open');
+      }
+      assert.deepEqual([await evaluate(page, `window.pwned ?? null`), foreign], [null, []]);
+    });
+  } finally {
+    githubSession.end();
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('101 pack document: the viewer covers its native dialog, and the copied PNG and the downloads keep the viewer\'s colors', {
+  timeout: 240_000,
+  concurrency: false,
+}, async context => {
+  if (!browserReady(context)) return;
+  await withPackJourney(context, 'install', { name: '101-pack-document' }, async ({ fixture, page }) => {
+    write(fixture.root, 'packs/diagrams/pack.md', `---\nname: diagrams\ndescription: "Its document has a chart."\n---\n\n# diagrams\n\n${fence(DIAGRAMS.flowchart)}`);
+    await clickRailTab(page, 'packs');
+    await reloadPacks(page);
+    await click(page, `document.querySelector('[data-pack-context="available"]')`);
+    await click(page, `document.querySelector('[data-pack-row*="diagrams"]')`);
+    await click(page, `document.querySelector('[data-pack-document]')`);
+    await settledDiagrams(page, 1);
+    const { width, height } = await openDiagram(page);
+    await click(page, viewerTool('Auto theme'));
+    const { background } = await until(async () => { const now = await readViewer(page); return now.background !== 'rgb(255, 255, 255)' && now; }, 'the viewer turns dark');
+
+    // Neither the real clipboard nor the downloads folder is touched.
+    await evaluate(page, `(() => {
+      window.exported = {};
+      navigator.clipboard.write = async ([item]) => { exported.copied = await item.getType('image/png'); };
+      HTMLAnchorElement.prototype.click = function () { fetch(this.href).then(answer => answer.blob()).then(blob => { exported[this.download] = blob; }); };
+    })()`);
+    for (const [tool, name] of [['Copy as PNG', 'copied'], ['Download as PNG', 'diagram.png'], ['Download as SVG', 'diagram.svg']]) {
+      await click(page, viewerTool(tool));
+      await until(() => evaluate(page, `Boolean(exported['${name}'])`), tool);
+    }
+    for (const name of ['copied', 'diagram.png']) {
+      const picture = await evaluate(page, `(async () => {
+        const bitmap = await createImageBitmap(exported['${name}']), context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+        context.drawImage(bitmap, 0, 0);
+        const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height), corner = [...data.slice(0, 3)];
+        let drawn = 0;
+        for (let at = 0; at < data.length; at += 4) if (corner.some((value, part) => Math.abs(data[at + part] - value) > 60)) drawn += 1;
+        return { width: bitmap.width, height: bitmap.height, corner: 'rgb(' + corner.join(', ') + ')', drawn };
+      })()`);
+      assert.ok(picture.width >= 2 * Math.floor(width) && picture.height >= 2 * Math.floor(height), `${name} has at least twice the drawing's size: ${JSON.stringify(picture)}`);
+      assert.equal(picture.corner, background, `${name} has the viewer's background`);
+      assert.ok(picture.drawn > 1_000, `${name} shows the drawing on it: ${JSON.stringify(picture)}`);
+    }
+    const svg = await evaluate(page, `exported['diagram.svg'].text()`);
+    assert.doesNotMatch(svg, /var\(/, 'no color depends on this page');
+    assert.ok(svg.includes(`background-color: ${background}`), 'the SVG has the viewer\'s background');
+
+    await closeDiagram(page);
+    assert.equal(await evaluate(page, `document.querySelector('[data-pack-reader]').open`), true, 'the pack document stays open');
+  });
+});
+
+test('101 live changes: a theme keeps the drawing, a text size draws it again, text above an open diagram leaves it alone, and the page is free again when it breaks or disappears', {
+  timeout: 240_000,
+  concurrency: false,
+}, async context => {
+  if (!browserReady(context)) return;
+  try {
+    await withPackJourney(context, 'install', { name: '101-live' }, async ({ fixture, page }) => {
+      const rest = 'One more paragraph.\n\n'.repeat(60), good = `${fence(DIAGRAMS.flowchart)}\n${rest}`;
+      const drawing = `document.querySelector('.dude-mermaid svg')`;
+      const label = (/** @type {string} */ name) => evaluate(page, `getComputedStyle([...${drawing}.querySelectorAll('text')].find(node => node.textContent === 'First step')).${name}`);
+      await openPlan(page, fixture, good);
+      await settledDiagrams(page, 1);
+      await evaluate(page, `(() => { window.first = ${drawing}; })()`);
+      const light = await label('fill');
+      await viewport(page, 1200, 'dark');
+      await settleFocusPaint(page);
+      assert.notEqual(await label('fill'), light, 'the labels take the new color');
+      assert.equal(await evaluate(page, `${drawing} === window.first`), true, 'without a new drawing');
+      assert.equal(await label('fontSize'), '14px');
+      await evaluate(page, `fetch('/api/canvas-preferences', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ textScale: 16 }) })
+        .then(() => { window.dispatchEvent(new Event('focus')); })`);
+      await until(async () => await label('fontSize') === '16px', 'labels in the new text size');
+
+      /** As when Dude edits the plan while someone reads it. */
+      const change = (/** @type {string} */ plan) => {
+        writePlan(fixture, plan);
+        fixture.provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+      };
+      let held;
+      page.on('Fetch.requestPaused', event => { held = event; });
+      await page.send('Fetch.enable', { patterns: [{ urlPattern: '*/assets/viewer.js' }] });
+      await click(page, diagramButton(0));
+      const { requestId } = await until(() => held, 'the viewer is requested');
+      change(rest);
+      await settledDiagrams(page, 0);
+      await page.send('Fetch.continueRequest', { requestId });
+      await evaluate(page, `import('/assets/viewer.js').then(() => undefined)`);
+      assert.equal(await evaluate(page, `document.documentElement.style.overflow`), '', 'a diagram that is gone before the viewer arrives locks nothing');
+      change(good);
+      await settledDiagrams(page, 1);
+
+      // Two paragraphs, because React could then move the diagram, and a moved viewer is no longer modal.
+      await click(page, `document.querySelector('.dude-mermaid-group summary')`);
+      await evaluate(page, `(() => { window.first = ${drawing}; })()`);
+      await openDiagram(page);
+      for (const above of ['Added above.\n\nAdded above.\n\n', '']) {
+        change(`${above}${good}`);
+        await until(() => evaluate(page, `document.body.textContent.includes('Added above.') === ${Boolean(above)}`), 'the plan is read again');
+        assert.equal((await readViewer(page))?.covers, true, `the viewer stays open with the focus when text above ${above ? 'comes' : 'goes'}`);
+      }
+      await closeDiagram(page);
+      assert.deepEqual(await evaluate(page, `[${drawing} === window.first, document.querySelector('.dude-mermaid-group details').open]`), [true, true], 'its drawing and its open source stay');
+
+      const pane = `[...document.querySelectorAll('.dude-detail')].find(node => node.getClientRects().length)`;
+      for (const [what, plan] of [['breaks', good.replace('A["First step"]', 'A[@first]')], ['disappears', rest]]) {
+        await openDiagram(page);
+        change(plan);
+        await until(async () => !await readViewer(page), `the viewer closes when its diagram ${what}`);
+        const top = await evaluate(page, `${pane}.scrollTop`);
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 500, y: 600, deltaX: 0, deltaY: 120 });
+        await until(async () => await evaluate(page, `${pane}.scrollTop`) > top, `the page scrolls after its diagram ${what}`);
+        change(good);
+        await settledDiagrams(page, 1);
+      }
+    });
+  } finally {
+    fs.rmSync(PREFERENCE_FILE, { force: true });
   }
 });

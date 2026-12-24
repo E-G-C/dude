@@ -16,7 +16,10 @@ const CSS_OUTPUT_FILE = path.join(ASSETS_DIRECTORY, 'app.css');
 const OUTPUT_FILE = path.join(ASSETS_DIRECTORY, 'app.js');
 const LEGAL_OUTPUT_FILE = `${OUTPUT_FILE}.LEGAL.txt`;
 const DEPENDENCY_DIRECTORY = path.join(TOOL_ROOT, 'node_modules');
-const ALLOWED_OUTPUTS = new Set(['app.css', 'app.js', 'app.js.LEGAL.txt']);
+const PELE_DIRECTORY = path.join(DEPENDENCY_DIRECTORY, 'pele');
+const PELE_OUTPUT_FILE = path.join(ASSETS_DIRECTORY, 'pele.js');
+const VIEWER_OUTPUT_FILE = path.join(ASSETS_DIRECTORY, 'viewer.js');
+const ALLOWED_OUTPUTS = new Set(['app.css', 'app.js', 'app.js.LEGAL.txt', 'pele.js', 'viewer.js']);
 const LICENSE_FILENAME = /^(?:licen[cs]e|copying)(?:\.[A-Za-z0-9._-]+)?$/i;
 const PACKAGE_SECTION_START = '----- BEGIN BUNDLED PACKAGE LICENSE -----';
 const PACKAGE_SECTION_END = '----- END BUNDLED PACKAGE LICENSE -----';
@@ -327,7 +330,7 @@ function verifyOutputs() {
     names.length !== ALLOWED_OUTPUTS.size
     || names.some((name) => !ALLOWED_OUTPUTS.has(name))
   ) {
-    throw new Error('frontend build did not emit exactly app.css, app.js, and app.js.LEGAL.txt');
+    throw new Error('frontend build did not emit exactly app.css, app.js, app.js.LEGAL.txt, pele.js, and viewer.js');
   }
 }
 
@@ -741,6 +744,35 @@ export async function buildCanvasUi() {
     throw new Error('esbuild did not emit a safe app.js.LEGAL.txt');
   }
   fs.appendFileSync(LEGAL_OUTPUT_FILE, renderThirdPartyLicenses(packages));
+
+  // Pele ships unchanged in its own file, so only a page that draws a diagram loads it.
+  const pele = JSON.parse(fs.readFileSync(path.join(PELE_DIRECTORY, 'package.json'), 'utf8'));
+  const peleLicense = fs.readFileSync(path.join(PELE_DIRECTORY, 'LICENSE'), 'utf8');
+  fs.writeFileSync(PELE_OUTPUT_FILE, `/*!\n${pele.name} ${pele.version}\n\n${peleLicense}*/\n`);
+  fs.appendFileSync(PELE_OUTPUT_FILE, fs.readFileSync(path.join(PELE_DIRECTORY, 'dist', 'pele.js')));
+
+  // The diagram viewer brings its own styles, so a page loads one file when a diagram opens.
+  await build({
+    bundle: true,
+    charset: 'utf8',
+    format: 'esm',
+    legalComments: 'inline',
+    loader: { '.css': 'text' },
+    logLevel: 'info',
+    minify: true,
+    outfile: VIEWER_OUTPUT_FILE,
+    stdin: {
+      contents: `
+        export * from './viewer.mjs';
+        import css from './viewer.css';
+        const style = document.createElement('style');
+        style.textContent = css;
+        document.head.append(style);
+      `,
+      resolveDir: FRONTEND_DIRECTORY,
+    },
+    target: 'es2022',
+  });
   verifyOutputs();
 }
 

@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "submissionId": "83dc0a93-53e4-4317-97c1-2490e46e7a48",
+  "scope": {
+    "kind": "feature",
+    "ideaPath": ".dude/ideas/101-canvas-pele-diagrams.md",
+    "specPath": ".dude/specs/101-canvas-pele-diagrams/spec.md"
+  },
+  "preview": {
+    "artifact": {
+      "path": ".dude/specs/101-canvas-pele-diagrams/design/canvas-pele-diagrams.html",
+      "revision": "sha256:41219c49a44fd283b9ae250d093193667bc018851d9d7c0704d322bd2eeb23da"
+    },
+    "assets": []
+  },
+  "requestRef": "preview:101-canvas-pele-diagrams",
+  "requestRevision": "sha256:41219c49a44fd283b9ae250d093193667bc018851d9d7c0704d322bd2eeb23da",
+  "state": {
+    "snapshots": [],
+    "notes": "",
+    "palette": null,
+    "tool": "select",
+    "selectedId": null,
+    "caret": null
+  }
+}

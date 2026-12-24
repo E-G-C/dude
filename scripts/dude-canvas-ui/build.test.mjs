@@ -21,7 +21,7 @@ const TOOL_ROOT = path.join(ROOT, 'scripts', 'dude-canvas-ui');
 const FRONTEND_ROOT = path.join(ROOT, 'src', 'extensions', 'dude', 'frontend');
 const ASSET_ROOT = path.join(ROOT, 'src', 'extensions', 'dude', 'ui', 'assets');
 const DEPLOYED_ASSET_ROOT = path.join(ROOT, '.github', 'extensions', 'dude', 'ui', 'assets');
-const EXPECTED_ASSETS = Object.freeze(['app.css', 'app.js', 'app.js.LEGAL.txt']);
+const EXPECTED_ASSETS = Object.freeze(['app.css', 'app.js', 'app.js.LEGAL.txt', 'pele.js', 'viewer.js']);
 const REVIEW_ROOT = path.join(ROOT, 'src', 'extensions', 'dude', 'ui', 'review');
 const DEPLOYED_REVIEW_ROOT = path.join(ROOT, '.github', 'extensions', 'dude', 'ui', 'review');
 const EXPECTED_REVIEW_STATIC = Object.freeze([
@@ -41,8 +41,9 @@ const PACKAGE_SECTION_END = '----- END BUNDLED PACKAGE LICENSE -----';
 const SCOPED_DEPENDENCY_SKIP = 'requires installed scoped dependencies; run `npm ci --prefix scripts/dude-canvas-ui` (intentionally outside recursive tests)';
 // 406 KiB: recalibrated from 402 KiB (+4 KiB) for 100-canvas-interactive-review
 // (Play and Pause, the strip of screens, marks grouped by screen, `Start again`, the Send question,
-// and history cards; +3,524 B combined gzip -9 -n: 409,215 B -> 412,739 B, keeping 3,005 B >= 2,048 B
-// BSD/GNU gzip margin).
+// and history cards; +3,524 B combined gzip -9 -n: 409,215 B -> 412,739 B). 101-canvas-pele-diagrams
+// keeps it: +1,224 B for the reader -> 413,963 B, keeping 1,781 B >= 1,024 B. Pele and the diagram
+// viewer load on demand, so they don't count.
 const APP_GZIP_BUDGET_BYTES = 415_744;
 const LEGACY_FRAMEWORK_PATTERN = /@fluentui|@griffel|\btabster\b|\bkeyborg\b/i;
 
@@ -544,6 +545,7 @@ test('scoped manifest and lock have the exact minimal production build closure',
     clsx: '2.1.1',
     'lucide-react': '1.91.0',
     marked: '18.1.0',
+    pele: '1.13.0',
     react: '19.2.8',
     'react-dom': '19.2.8',
     'tailwind-merge': '3.7.3',
@@ -655,7 +657,7 @@ test('build configuration has one fixed browser-ESM entry, Tailwind v4 styleshee
   assert.match(build, /metafile: true/);
   assert.match(build, /sourcemap: false/);
   assert.match(build, /outfile: OUTPUT_FILE/);
-  assert.match(build, /new Set\(\['app\.css', 'app\.js', 'app\.js\.LEGAL\.txt'\]\)/);
+  assert.match(build, /new Set\(\['app\.css', 'app\.js', 'app\.js\.LEGAL\.txt', 'pele\.js', 'viewer\.js'\]\)/);
   assert.match(build, /customCssResolver: resolveScopedCssImport/);
   assert.match(build, /resolveScopedTailwindSources/);
   assert.doesNotMatch(build, LEGACY_FRAMEWORK_PATTERN, 'build.mjs contains no legacy UI framework or keyborg alias');
@@ -746,10 +748,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 159_457, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 161_044, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    'd48040faa28ec78b8b16f31038448bbce146f933185e8fec1d207a3cd51d3421',
+    '9832641ada796b95957f8acebd72624ac44cdd9897aa1c830d8093a2a2a221f1',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);
@@ -769,10 +771,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_295_294, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_297_652, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    '6bb4f7d01a70cb3d84b047af5c4c7b6bd06e13a3c1e5838203ce3764b13abd0b',
+    '1aa8313f8df6bc559a3fb0102d92b0b3d19f489ac89ad8f76aa6eec901d8cf95',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');
@@ -797,6 +799,56 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   );
   assert.match(html, /<link rel="stylesheet" href="\/assets\/app\.css" \/>[\s\S]*?<script type="module" src="\/assets\/app\.js"><\/script>/);
   assert.doesNotMatch(html, /(?:https?:)?\/\//);
+});
+
+test('committed pele.js is the license comment plus the exact file from the installed pele 1.13.0', (context) => {
+  if (!hasFrontendTestRuntime()) {
+    skipScopedDependencies(context);
+    return;
+  }
+  const packageRoot = path.join(TOOL_ROOT, 'node_modules', 'pele');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')).version, '1.13.0');
+  const expected = Buffer.concat([
+    Buffer.from('/*!\npele 1.13.0\n\n'),
+    fs.readFileSync(path.join(packageRoot, 'LICENSE')),
+    Buffer.from('*/\n'),
+    fs.readFileSync(path.join(packageRoot, 'dist', 'pele.js')),
+  ]);
+  assert.ok(fs.readFileSync(path.join(ASSET_ROOT, 'pele.js')).equals(expected));
+});
+
+test('committed viewer.js keeps the license comment of viewer.mjs', () => {
+  const source = read('src/extensions/dude/frontend/viewer.mjs');
+  const start = source.indexOf('/*!');
+  const license = source.slice(start, source.indexOf('*/', start) + 2);
+  assert.match(license, /MIT License[\s\S]*Permission is hereby granted/);
+  assert.ok(read('src/extensions/dude/ui/assets/viewer.js').includes(license));
+});
+
+test('101 viewer arithmetic: first view, fit above the toolbar, a very large drawing, zoom at a point, and limits', async () => {
+  const { viewport: { firstView, fitToScreen, zoomBy, pan } } = await import('../../src/extensions/dude/frontend/viewer.mjs');
+  const inWindow = (imageWidth, imageHeight) => ({ imageWidth, imageHeight, containerWidth: 1_000, containerHeight: 700 });
+  const bottom = ({ containerHeight, imageHeight, scale, offsetY }) => (containerHeight + imageHeight * scale) / 2 + offsetY;
+  const near = (actual, expected, what) => assert.ok(Math.abs(actual - expected) < 1e-9, `${what}: ${actual} instead of ${expected}`);
+
+  const small = firstView(inWindow(200, 100));
+  assert.deepEqual([small.scale, small.offsetX, small.offsetY], [1, 0, 0], 'a small drawing opens at its own size in the middle');
+  near(fitToScreen(small).scale, 5, 'Fit to screen enlarges it to the width');
+  // The toolbar covers the lowest 82 pixels.
+  const tall = firstView(inWindow(100, 1_000));
+  near(tall.scale, 0.618, 'a tall drawing is made smaller');
+  near(bottom(tall), 618, 'and ends above the toolbar');
+  const large = firstView(inWindow(12_000, 9_000));
+  near(large.scale, 618 / 9_000, 'a very large drawing is shown whole, even below 0.2');
+  near(zoomBy(large, 0.5).scale, large.scale, 'and gets no smaller');
+
+  const zoomed = zoomBy(small, 1.1, 120, -60);
+  near((120 - zoomed.offsetX) / zoomed.scale, 120, 'the point under the pointer stays, across');
+  near((-60 - zoomed.offsetY) / zoomed.scale, -60, 'the point under the pointer stays, down');
+  near(zoomBy(small, 1_000).scale, 20, 'the largest zoom');
+  near(zoomBy(small, 0.001).scale, 0.2, 'the smallest zoom');
+  const moved = pan(small, 1e6, -1e6);
+  assert.deepEqual([moved.offsetX, moved.offsetY], [400, -300], 'a drawing stops at the edges of the window');
 });
 
 test('metafile-derived legal inventory contains every contributing package and complete MIT/ISC terms', async (context) => {

@@ -738,6 +738,8 @@ test('T011 release stages exact published Canvas runtime bytes without frontend,
     'ui/assets/app.css',
     'ui/assets/app.js',
     'ui/assets/app.js.LEGAL.txt',
+    'ui/assets/pele.js',
+    'ui/assets/viewer.js',
     ...REVIEW_UI_FILES.map((filename) => `ui/review/${filename}`),
   ];
   try {

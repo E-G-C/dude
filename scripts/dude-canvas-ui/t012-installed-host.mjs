@@ -278,14 +278,15 @@ const DEVELOPMENT_ABOUT = Object.freeze({
   rows: installedAboutRows('Development (main), based on v1.3.0', 'Development (main)'),
   footer: 'About · Development (main), based on v1.3.0',
 });
-const SOURCE_CSS_SHA256 = 'd48040faa28ec78b8b16f31038448bbce146f933185e8fec1d207a3cd51d3421';
-const SOURCE_APP_SHA256 = '6bb4f7d01a70cb3d84b047af5c4c7b6bd06e13a3c1e5838203ce3764b13abd0b';
+const SOURCE_CSS_SHA256 = '9832641ada796b95957f8acebd72624ac44cdd9897aa1c830d8093a2a2a221f1';
+const SOURCE_APP_SHA256 = '1aa8313f8df6bc559a3fb0102d92b0b3d19f489ac89ad8f76aa6eec901d8cf95';
 const TASKS_PATH = path.posix.join(path.posix.dirname(SPEC_PATH), 'tasks.md');
 const DONE_IDEA_PATH = '.dude/ideas/052-dude-canvas-ui.md';
 const DONE_SPEC_PATH = '.dude/specs/052-dude-canvas-ui/spec.md';
 const MIXED_IDEA_PATH = '.dude/ideas/061-installed-controlled-tasks.md';
 const MIXED_SPEC_PATH = '.dude/specs/061-installed-controlled-tasks/spec.md';
 const SOURCE_LEGAL_SHA256 = 'e549bc9be0755020be9ffc9affab1d615984114cd96a37c6641e02313777f535';
+const SOURCE_PELE_SHA256 = '3268259381cc8cc8aae50d3b2e73e781210b5c9c020733c4f99c970f1e395aa9';
 /**
  * The Review gesture behavior lives in these static modules, not in the bundled
  * frontend, so the frontend hash alone cannot show which engine an installed
@@ -5463,6 +5464,8 @@ async function servedIdentity(canvasUrl) {
     ['/assets/app.css', SOURCE_CSS_SHA256],
     ['/assets/app.js', SOURCE_APP_SHA256],
     ['/assets/app.js.LEGAL.txt', SOURCE_LEGAL_SHA256],
+    ['/assets/pele.js', SOURCE_PELE_SHA256],
+    ['/assets/viewer.js', sha256(sourceBytes('src/extensions/dude/ui/assets/viewer.js'))],
     ...Object.entries(SOURCE_REVIEW_MODULES).map(([relative, expected]) => (
       [`/${relative.slice('ui/'.length)}`, expected]
     )),
@@ -5506,6 +5509,8 @@ function installedParity(root) {
     'ui/assets/app.css',
     'ui/assets/app.js',
     'ui/assets/app.js.LEGAL.txt',
+    'ui/assets/pele.js',
+    'ui/assets/viewer.js',
     'ui/review/engine.mjs',
     'ui/review/geometry.mjs',
     'ui/review/shapes.mjs',
@@ -5527,6 +5532,7 @@ function installedParity(root) {
   assert.equal(pairs['ui/assets/app.css'], SOURCE_CSS_SHA256);
   assert.equal(pairs['ui/assets/app.js'], SOURCE_APP_SHA256);
   assert.equal(pairs['ui/assets/app.js.LEGAL.txt'], SOURCE_LEGAL_SHA256);
+  assert.equal(pairs['ui/assets/pele.js'], SOURCE_PELE_SHA256);
   for (const [relative, expected] of Object.entries(SOURCE_REVIEW_MODULES)) {
     assert.equal(pairs[relative], expected, `installed Review module is not the current source: ${relative}`);
   }
@@ -7878,7 +7884,8 @@ const UPGRADE_REPLACED = Object.freeze([
 ]);
 /** Every interface asset an old server serves until its write gate closes. */
 const UPGRADE_ASSET_ROUTES = Object.freeze([
-  '/assets/app.css', '/assets/app.js', '/assets/app.js.LEGAL.txt', '/review/engine.mjs', '/review/geometry.mjs',
+  '/assets/app.css', '/assets/app.js', '/assets/app.js.LEGAL.txt', '/assets/pele.js', '/assets/viewer.js',
+  '/review/engine.mjs', '/review/geometry.mjs',
   '/review/shapes.mjs', '/review/inspector.mjs', '/review/panel.mjs', '/review/capture.mjs',
   '/review/bridge.mjs', '/review/image-editor.mjs', '/review/styles.css', '/review/NOTICE.txt',
 ]);
@@ -9570,6 +9577,8 @@ try {
       bytes: sourceBytes('src/extensions/dude/ui/assets/app.js.LEGAL.txt').length,
       sha256: SOURCE_LEGAL_SHA256,
     },
+    pele: { bytes: sourceBytes('src/extensions/dude/ui/assets/pele.js').length, sha256: SOURCE_PELE_SHA256 },
+    viewer: sha256(sourceBytes('src/extensions/dude/ui/assets/viewer.js')),
     review: Object.fromEntries(Object.entries(SOURCE_REVIEW_MODULES).map(([relative, expected]) => [
       relative,
       { bytes: sourceBytes(`src/extensions/dude/${relative}`).length, sha256: expected },

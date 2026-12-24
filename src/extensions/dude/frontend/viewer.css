@@ -1,0 +1,150 @@
+/*!
+ * Diagram viewer for Dude Canvas, ported from styles/lightbox.css of Expand 0.0.6
+ * (https://github.com/E-G-C/expand). Copyright (c) 2026 Enrique Gonzalez. MIT; full text in viewer.mjs.
+ * Sizes and places are the extension's. Colors are Canvas's.
+ */
+
+.dude-viewer {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background-color: var(--dude-bg-surface);
+  color: var(--dude-fg-default);
+  outline: none;
+}
+
+.dude-viewer-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.dude-viewer-stage.dude-viewer-dragging {
+  cursor: grabbing;
+}
+
+.dude-viewer-stage > svg {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  max-width: none !important;
+}
+
+.dude-viewer-toolbar {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 4px;
+  padding: 6px 10px;
+  border: 1px solid var(--dude-border-default);
+  border-radius: 10px;
+  background-color: var(--dude-bg-raised);
+  box-shadow: var(--dude-shadow-overlay);
+}
+
+.dude-viewer-toolbar button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background-color: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.dude-viewer-toolbar button:hover {
+  background-color: var(--dude-bg-hover);
+}
+
+.dude-viewer-toolbar button:focus-visible {
+  outline: 2px solid var(--dude-focus-ring);
+  outline-offset: 2px;
+}
+
+/* Tooltips */
+.dude-viewer-toolbar button::after {
+  content: attr(aria-label);
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-bottom: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--dude-border-default);
+  border-radius: 4px;
+  background-color: var(--dude-bg-raised);
+  color: var(--dude-fg-default);
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.dude-viewer-toolbar button:is(:hover, :focus-visible)::after {
+  opacity: 1;
+}
+
+.dude-viewer-separator {
+  align-self: stretch;
+  margin: 4px;
+  border-left: 1px solid var(--dude-border-default);
+}
+
+.dude-viewer-toolbar .dude-viewer-copied,
+.dude-viewer-toolbar .dude-viewer-copied:hover {
+  background-color: var(--dude-success-fg);
+  color: var(--dude-bg-surface);
+  transition: background-color 0.3s ease;
+}
+
+/* Forced colors take the green away, so the system's own highlight says that the picture is copied. */
+@media (forced-colors: active) {
+  .dude-viewer-toolbar .dude-viewer-copied,
+  .dude-viewer-toolbar .dude-viewer-copied:hover {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+}
+
+/* New: says that copying or saving failed. Sits above the tooltips. */
+.dude-viewer-message {
+  position: fixed;
+  bottom: 104px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  margin: 0;
+  padding: 6px 12px;
+  border: 1px solid var(--dude-danger-fg);
+  border-radius: 6px;
+  background-color: var(--dude-danger-subtle);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.dude-viewer-message:empty {
+  display: none;
+}
