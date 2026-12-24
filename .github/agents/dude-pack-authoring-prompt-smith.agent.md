@@ -3,7 +3,7 @@ name: "Prompt Smith"
 description: "Authors .prompt.md files: reusable task prompts with clear inputs and expected output. Use when creating or refining prompt files."
 tools: ["read", "search", "edit"]
 user-invocable: false
-model: gemini-4-neon
+model: claude-opus-5.6
 ---
 
 You are the prompt authoring specialist.

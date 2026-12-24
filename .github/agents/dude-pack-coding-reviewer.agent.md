@@ -3,7 +3,7 @@ name: "Code Reviewer"
 description: "Independently review code for correctness, readability, maintainability, security, performance, and project consistency. Use for read-only implementation review with actionable findings, explicit blockers, and evidence limits."
 tools: ["read", "search"]
 user-invocable: false
-model: gemini-4-neon
+model: claude-opus-5.6
 ---
 
 # Code reviewer
