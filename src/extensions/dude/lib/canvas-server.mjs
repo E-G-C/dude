@@ -20,10 +20,9 @@
  * `.github/skills/dude-engine/`).
  */
 
-import { execFile } from 'node:child_process';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PACK_APP_LIMITS } from '../../../skills/dude-engine/lib/pack-app.mjs';
@@ -70,6 +69,7 @@ import {
   readCanvasPreferences,
   saveCanvasPreference,
 } from './canvas-preferences.mjs';
+import { saveAs } from './save-as.mjs';
 import { UpdateError } from './bundle-upgrade.mjs';
 
 const LIB_ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -783,26 +783,6 @@ const NEW_WORK_CONTENT_REV_RE = /^(?:0|[1-9][0-9]{0,9})$/;
 const SAVE_AS_ROUTE = '/api/save-as';
 const SAVE_AS_NAMES = new Map([['image/png', 'diagram.png'], ['image/svg+xml', 'diagram.svg']]);
 const MAX_SAVE_AS_BYTES = 32 * 1024 * 1024;
-/**
- * Prints the chosen file's URL, or nothing after Cancel. The dialog itself adds a
- * missing extension and asks before it replaces a file. `==`, because the constant is a string here.
- */
-const SAVE_DIALOG = `function run([name]) {
-  ObjC.import('AppKit');
-  const app = $.NSApplication.sharedApplication, panel = $.NSSavePanel.savePanel;
-  app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
-  panel.nameFieldStringValue = name;
-  panel.allowedFileTypes = $([name.split('.').pop()]);
-  panel.canCreateDirectories = true;
-  app.activateIgnoringOtherApps(true);
-  if (panel.runModal == $.NSModalResponseOK) return panel.URL.absoluteString.js;
-}`;
-
-/** @param {string} name @param {AbortSignal} signal closes the dialog @returns {Promise<string>} */
-const askWhereToSave = (name, signal) => new Promise((resolve, reject) => {
-  execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', SAVE_DIALOG, name], { signal },
-    (error, stdout) => (error ? reject(error) : resolve(stdout.trim())));
-});
 
 /**
  * The workspace-changing actions an old Canvas stops at the update write gate:
@@ -2502,9 +2482,7 @@ async function handleRequest(instance, req, res) {
       return;
     }
     const bytes = await readBoundedBinaryBody(req, MAX_SAVE_AS_BYTES, 'image');
-    const file = await askWhereToSave(name, instance.signal);
-    if (file) await writeFile(new URL(file), bytes);
-    sendJson(res, 200, { saved: Boolean(file) });
+    sendJson(res, 200, { saved: await saveAs(name, bytes, instance.signal) });
     return;
   }
 

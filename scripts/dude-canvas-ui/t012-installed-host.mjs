@@ -5488,6 +5488,7 @@ function installedParity(root) {
     'lib/about.mjs',
     'lib/canvas-server.mjs',
     'lib/canvas-preferences.mjs',
+    'lib/save-as.mjs',
     'lib/projection.mjs',
     'lib/packs.mjs',
     'lib/pack-action.mjs',
