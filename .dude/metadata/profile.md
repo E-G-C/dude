@@ -67,7 +67,7 @@ It is maintained by `dude-compose`. Do not hand-edit the `installed` map.
       ],
       "source": {
         "type": "local",
-        "location": "/Users/eg/work/AI/ghc-app/dude/packs"
+        "location": "/Users/eg/work/AI/ghc-app/copilot-worktrees/dude/e-g-c-fuzzy-funicular/packs"
       }
     },
     "fluent-ui": {
