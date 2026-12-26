@@ -1,12 +1,13 @@
-import React, { useId, useLayoutEffect, useRef } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, Inbox, Search } from 'lucide-react';
 import { Button } from './components/ui/button.jsx';
 import { Input } from './components/ui/input.jsx';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from './components/ui/select.jsx';
 import { Spinner } from './components/ui/spinner.jsx';
 import { currentRequests, Notice } from './needs-you.jsx';
+import { Expand, loadDrawing } from './markdown.jsx';
 import {
-  BoardColumn, Ico, LANE, plural, PrerequisiteGraph, Segmented, SegmentedProgressBar, StagePill, Words, workstreams,
+  ARROWS, BoardColumn, Ico, LANE, plural, Segmented, SegmentedProgressBar, StagePill, Words, workBox, workstreams,
 } from './diagrams.jsx';
 
 /*
@@ -48,6 +49,12 @@ const itemCounts = list => {
   return { ...c, total: c.done + c.inProgress + c.blocked + c.open };
 };
 
+/** A group of linked work, named after its earliest item. */
+const streamTitle = members => {
+  const first = [...members].sort((a, b) => a.ideaPath.localeCompare(b.ideaPath))[0];
+  return `${first.number} ${first.title} and ${plural(members.length - 1, 'linked item')}`;
+};
+
 function groupsFor(mode, visible, rows, links) {
   const group = (id, title, sub, list, closed = false, bar = null) => list.length > 0 && { id, title, sub: sub ?? String(list.length), rows: list, closed, bar };
   let out;
@@ -56,7 +63,7 @@ function groupsFor(mode, visible, rows, links) {
     out = workstreams(rows, links).map(members => {
       members.forEach(row => linked.add(row));
       const first = [...members].sort((a, b) => a.ideaPath.localeCompare(b.ideaPath))[0];
-      return group(`ws:${first.ideaPath}`, `${first.number} ${first.title} and ${plural(members.length - 1, 'linked item')}`,
+      return group(`ws:${first.ideaPath}`, streamTitle(members),
         `${plural(members.length, 'item')} linked by depends-on`, visible.filter(row => members.includes(row)), false, itemCounts(members));
     });
     out.push(group('ws:none', 'Standalone', 'no declared prerequisites', visible.filter(row => !linked.has(row)), true));
@@ -78,6 +85,29 @@ function groupsFor(mode, visible, rows, links) {
     out = STAGES.map(stage => group(`stage:${stage}`, stage || 'Stage unavailable', null, visible.filter(row => row.stage === stage)));
   }
   return out.filter(Boolean);
+}
+
+const LOADING = 'Loading the map';
+/** Pele and the viewer, once the map has loaded them. */
+let loaded = null;
+/**
+ * All linked work in one drawing that zooms and moves. The viewer keeps the
+ * drawing with its place while someone reads a work item.
+ */
+function WorkMap({ groups, onOpen }) {
+  const place = useRef(null), drawing = useRef(null), [status, setStatus] = useState(loaded ? null : LOADING);
+  useLayoutEffect(() => {
+    if (!loaded) return;
+    // Without this, an error in the drawing would leave all of Canvas blank.
+    try { drawing.current = loaded[1].showMap(loaded[0].render, place.current, groups, onOpen); } catch { setStatus('Can’t draw the map.'); }
+  });
+  useEffect(() => {
+    if (!loaded) loadDrawing().then(files => { loaded = files; setStatus(null); }, () => setStatus('Can’t draw the map: the files that draw it did not load.'));
+  }, []);
+  return <figure ref={place} className="dude-figure dude-map">
+    {status === LOADING ? <Spinner label={LOADING} /> : status ? <p className="dude-mermaid-error">{status}</p>
+      : <Expand draw={() => drawing.current} onProblem={setStatus} />}
+  </figure>;
 }
 
 export function Workbench({ data, rows, links, selection, wb, onWb, scroll, position, onOpen, onNew, search, resultsId }) {
@@ -129,7 +159,7 @@ export function Workbench({ data, rows, links, selection, wb, onWb, scroll, posi
   const note = `${wb.view === 'map' ? '' : wb.group === 'epics' ? 'Read-only 094 shared outcomes and Beads epics from recorded links. '
     : wb.group === 'workstreams' ? 'Linked only by declared depends-on, never by numbers or names. ' : ''}${unknown && wb.scope !== 'all'
     ? `${plural(unknown, 'record')} with an unavailable stage appear in every scope.` : ''}`;
-  return <div ref={root} className="dude-workbench" data-workbench="" onFocusCapture={event => {
+  return <div ref={root} className="dude-workbench flex-1" data-workbench="" onFocusCapture={event => {
     const path = event.target.closest('[data-work-path]')?.getAttribute('data-work-path');
     if (path) position.current = rows.find(row => row.ideaPath === path)?.context || null;
   }}>
@@ -160,13 +190,12 @@ export function Workbench({ data, rows, links, selection, wb, onWb, scroll, posi
       && <Notice intent="warning" title="Some recorded work could not be confirmed">{data.issues.index
         || 'Unreadable sources show no invented stage or progress.'}</Notice>}
     {note && <p className="dude-quiet">{note}</p>}
-    <div id={resultsId} role="region" aria-label="Recorded work" className="flex flex-col gap-3 min-w-0">
-      {wb.view === 'map' ? (streams.length ? streams.map(members => {
-        const first = [...members].sort((a, b) => a.ideaPath.localeCompare(b.ideaPath))[0];
-        const title = `${first.number} ${first.title} and ${plural(members.length - 1, 'linked item')}`;
-        return <section key={first.ideaPath} className="dude-section"><h3>{title}</h3>
-          <PrerequisiteGraph rows={members} links={links} onOpen={row => onOpen(row.context)} label={`Prerequisite graph: ${title}`} /></section>;
-      }) : <Notice title="No declared prerequisites">No <code>depends-on:</code> links are declared, so every work item ships on its own.</Notice>)
+    <div id={resultsId} role="region" aria-label="Recorded work" className="flex flex-1 flex-col gap-3 min-w-0">
+      {wb.view === 'map' ? (streams.length ? <>
+        <WorkMap groups={streams.map(members => ({ heading: streamTitle(members), boxes: members.map(row => workBox(row, links)) }))}
+          onOpen={path => onOpen(rows.find(row => row.ideaPath === path).context)} />
+        <p className="dude-eyebrow">{ARROWS}</p>
+      </> : <Notice title="No declared prerequisites">No <code>depends-on:</code> links are declared, so every work item ships on its own.</Notice>)
         : !groups.length ? <p className="dude-section">No work matches. <Button variant="ghost" size="sm" className="self-start" onClick={() => set({ query: '', scope: 'all' })}>
           Clear filter</Button></p>
           : wb.view === 'board' ? <div className="dude-board">{groups.map(g => <BoardColumn key={g.id} title={g.title}

@@ -278,8 +278,8 @@ const DEVELOPMENT_ABOUT = Object.freeze({
   rows: installedAboutRows('Development (main), based on v1.3.0', 'Development (main)'),
   footer: 'About · Development (main), based on v1.3.0',
 });
-const SOURCE_CSS_SHA256 = '9832641ada796b95957f8acebd72624ac44cdd9897aa1c830d8093a2a2a221f1';
-const SOURCE_APP_SHA256 = '1aa8313f8df6bc559a3fb0102d92b0b3d19f489ac89ad8f76aa6eec901d8cf95';
+const SOURCE_CSS_SHA256 = '821abaee6dee92e7e9127a42ebfaa4cb69d610ccfdbcc74ce595ce5f061a48b2';
+const SOURCE_APP_SHA256 = 'fb875d43dc0e0909ca86007e17bab7c5f87ca2296e4cce1589121e927a000f31';
 const TASKS_PATH = path.posix.join(path.posix.dirname(SPEC_PATH), 'tasks.md');
 const DONE_IDEA_PATH = '.dude/ideas/052-dude-canvas-ui.md';
 const DONE_SPEC_PATH = '.dude/specs/052-dude-canvas-ui/spec.md';
@@ -294,7 +294,7 @@ const SOURCE_PELE_SHA256 = '3268259381cc8cc8aae50d3b2e73e781210b5c9c020733c4f99c
  * Canvas server actually serves.
  */
 const SOURCE_REVIEW_MODULES = Object.freeze({
-  'ui/review/engine.mjs': '207a70dddde0438ad91bfded6b1793607a08e323b2838efd3b896061915aecab',
+  'ui/review/engine.mjs': '4eed632b7def0e5ab141d318ddbb7ad1e04bd42b97eebc27485f5177bc66deb0',
   'ui/review/geometry.mjs': '47825d1da6b40336538d83c1c345f87f5fc245d0d9bc1d8c69e379c9cb86e5a3',
   'ui/review/styles.css': '0a24004bf80cc152ff9e8babc882a9f655db24aaa0587187bd35b9a4c6f74809',
 });
@@ -5488,6 +5488,7 @@ function installedParity(root) {
     'lib/about.mjs',
     'lib/canvas-server.mjs',
     'lib/canvas-preferences.mjs',
+    'lib/save-as.mjs',
     'lib/projection.mjs',
     'lib/packs.mjs',
     'lib/pack-action.mjs',

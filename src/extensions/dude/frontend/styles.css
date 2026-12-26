@@ -4502,6 +4502,19 @@ body,
     min-width: 12em;
   }
 
+  /* The Workbench map fills the space below the filters. In a low window it keeps 320px, and the page scrolls. */
+  .dude-detail:has(.dude-map) {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 12px;
+  }
+
+  .dude-map {
+    position: relative;
+    flex: 1 0 320px;
+    overflow: clip;
+  }
+
   /* A mermaid block: Pele's drawing in a frame like that of Canvas's own diagrams, then its text. */
   .dude-mermaid-group {
     display: grid;
@@ -4540,10 +4553,11 @@ body,
   }
 
   /* Opens the viewer. It waits 0.1 s, so it doesn't flash when the pointer only passes. */
-  .dude-mermaid > button {
+  .dude-expand {
     position: absolute;
     top: 8px;
     right: 8px;
+    z-index: 2;
     display: grid;
     place-items: center;
     width: 32px;
@@ -4559,17 +4573,24 @@ body,
     transition: opacity 0.15s;
   }
 
-  .dude-mermaid:hover > button {
+  :hover > .dude-expand {
     opacity: 1;
     transition-delay: 0.1s;
   }
 
-  .dude-mermaid > button:focus-visible {
+  .dude-expand:focus-visible {
     opacity: 1;
   }
 
+  /* On Canvas's own diagrams it stays in view while a tall one scrolls by. The margin takes back its height and the gap below. */
+  .dude-figure > .dude-expand {
+    position: sticky;
+    align-self: flex-end;
+    margin: -4px -4px -36px 0;
+  }
+
   /* On a small drawing its face is 20px wide, and the button 24px. */
-  .dude-mermaid[data-small] > button {
+  .dude-mermaid[data-small] > .dude-expand {
     top: 0;
     right: 0;
     width: 24px;

@@ -114,6 +114,24 @@ function reason({ code, line, column, message }, text) {
   return <>syntax error on line {line}{near && <>, near <code>{near}</code></>}</>;
 }
 
+/** Pele and the diagram viewer. */
+export const loadDrawing = () => Promise.all([import(PELE), import(VIEWER)]);
+
+/**
+ * The button in a diagram's corner. It opens the diagram in the whole window.
+ * @param {{ draw: (loaded: any[]) => { svg: string, onPick?: (box: string) => void }, onProblem: (line: string | null) => void }} props
+ */
+export function Expand({ draw, onProblem }) {
+  const open = async ({ currentTarget: opener }) => {
+    try {
+      const loaded = await loadDrawing();
+      onProblem(null);
+      loaded[1].openViewer({ ...draw(loaded), opener, tokens: mode => scopedThemeStyle({ mode, followAppTheme: false }) });
+    } catch { onProblem('Can’t open this diagram: its viewer did not load.'); }
+  };
+  return <button type="button" className="dude-expand" aria-label="View diagram in lightbox" onClick={open}>⛶</button>;
+}
+
 /**
  * One mermaid block: Pele's drawing with the block's text below it, or just the
  * text while Pele loads and when it can't draw it. A document may come from
@@ -150,21 +168,14 @@ function Mermaid({ text }) {
     }).catch(() => setProblem('Can’t draw this diagram: Pele, which draws it, did not load.'));
     return () => { gone = true; drawn?.destroy(); size?.disconnect(); };
   }, [text, font]);
-  const open = async ({ currentTarget: opener }) => {
-    try {
-      const [{ render }, { openViewer }] = await Promise.all([import(PELE), import(VIEWER)]);
-      setProblem(null);
-      // Drawn for the window, so a chart turned to fit the column gets its own layout back.
-      openViewer({ svg: render(text, { ...options, maxWidth: innerWidth }).svg, opener,
-        tokens: mode => scopedThemeStyle({ mode, followAppTheme: false }) });
-    } catch { setProblem('Can’t open this diagram: its viewer did not load.'); }
-  };
+  // Drawn for the window, so a chart turned to fit the column gets its own layout back.
+  const draw = ([{ render }]) => ({ svg: render(text, { ...options, maxWidth: innerWidth }).svg });
   const code = <pre className="dude-markdown-code"><code>{text}</code></pre>;
   return <div className="dude-mermaid-group">
     {problem && <p className="dude-mermaid-error">{problem}</p>}
     <div className="dude-mermaid" hidden>
       <div ref={place} />
-      <button type="button" aria-label="View diagram in lightbox" onClick={open}>⛶</button>
+      <Expand draw={draw} onProblem={setProblem} />
     </div>
     {problem === null ? <details className="dude-disclosure"><summary>Mermaid source</summary>{code}</details> : code}
   </div>;

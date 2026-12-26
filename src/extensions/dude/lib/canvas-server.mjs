@@ -69,6 +69,7 @@ import {
   readCanvasPreferences,
   saveCanvasPreference,
 } from './canvas-preferences.mjs';
+import { saveAs } from './save-as.mjs';
 import { UpdateError } from './bundle-upgrade.mjs';
 
 const LIB_ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -773,6 +774,15 @@ const NEW_WORK_ISSUE_SIGNED_OUT = 'The GitHub read stopped because the GitHub si
 const NEW_WORK_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const NEW_WORK_ISSUE_NUMBER_RE = /^[1-9][0-9]{0,9}$/;
 const NEW_WORK_CONTENT_REV_RE = /^(?:0|[1-9][0-9]{0,9})$/;
+
+/**
+ * `POST /api/save-as`: the diagram viewer's picture, written to the file that the
+ * user chooses in macOS's own save dialog, because the Copilot app ignores
+ * downloads there. Other systems get 501, and the page downloads the picture.
+ */
+const SAVE_AS_ROUTE = '/api/save-as';
+const SAVE_AS_NAMES = new Map([['image/png', 'diagram.png'], ['image/svg+xml', 'diagram.svg']]);
+const MAX_SAVE_AS_BYTES = 32 * 1024 * 1024;
 
 /**
  * The workspace-changing actions an old Canvas stops at the update write gate:
@@ -2450,6 +2460,29 @@ async function handleRequest(instance, req, res) {
     instance.eventClients.add(res);
     req.on('close', () => instance.eventClients.delete(res));
     await instance.log(`Dude canvas ${instance.instanceId}: renderer attached.`);
+    return;
+  }
+
+  if (pathname === SAVE_AS_ROUTE) {
+    if (req.method !== 'POST' || rawUrl !== pathname) {
+      sendJson(res, 404, { error: 'Not found.' });
+      return;
+    }
+    if (req.headers.origin !== new URL(instance.url).origin) {
+      sendJson(res, 403, { error: 'Same-origin action required.' });
+      return;
+    }
+    const name = SAVE_AS_NAMES.get(req.headers['content-type'] ?? '');
+    if (!name) {
+      sendJson(res, 415, { error: 'PNG or SVG required.' });
+      return;
+    }
+    if (process.platform !== 'darwin') {
+      sendJson(res, 501, { error: 'No save dialog on this system.' });
+      return;
+    }
+    const bytes = await readBoundedBinaryBody(req, MAX_SAVE_AS_BYTES, 'image');
+    sendJson(res, 200, { saved: await saveAs(name, bytes, instance.signal) });
     return;
   }
 

@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "submissionId": "42e2bd46-0000-4635-aaec-b535f2a54713",
+  "scope": {
+    "kind": "feature",
+    "ideaPath": ".dude/ideas/120-canvas-diagram-viewer.md",
+    "specPath": ".dude/specs/120-canvas-diagram-viewer/spec.md"
+  },
+  "preview": {
+    "artifact": {
+      "path": ".dude/specs/120-canvas-diagram-viewer/design/canvas-diagram-viewer.html",
+      "revision": "sha256:cc43c6e4f485b5df7bb3e71bdbc0adf0009384013ce2a993d48b97791e764ad8"
+    },
+    "assets": []
+  },
+  "requestRef": "design:120-canvas-diagram-viewer:round-2",
+  "requestRevision": "round-2",
+  "state": {
+    "snapshots": [],
+    "notes": "",
+    "palette": {
+      "stroke": "rgb(209, 52, 56)",
+      "background": "rgb(251, 250, 255)",
+      "foreground": "rgb(55, 48, 107)",
+      "highlightFill": "rgb(255, 244, 206)",
+      "highlightStroke": "rgb(122, 88, 0)",
+      "selection": "rgb(74, 47, 161)",
+      "fontFamily": "-apple-system, BlinkMacSystemFont, Segoe UI, Noto Sans, Helvetica, Arial, sans-serif, Apple Color Emoji, Segoe UI Emoji"
+    },
+    "tool": "circle",
+    "selectedId": null,
+    "caret": null
+  }
+}

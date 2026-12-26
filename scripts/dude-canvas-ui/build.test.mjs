@@ -42,8 +42,9 @@ const SCOPED_DEPENDENCY_SKIP = 'requires installed scoped dependencies; run `npm
 // 406 KiB: recalibrated from 402 KiB (+4 KiB) for 100-canvas-interactive-review
 // (Play and Pause, the strip of screens, marks grouped by screen, `Start again`, the Send question,
 // and history cards; +3,524 B combined gzip -9 -n: 409,215 B -> 412,739 B). 101-canvas-pele-diagrams
-// keeps it: +1,224 B for the reader -> 413,963 B, keeping 1,781 B >= 1,024 B. Pele and the diagram
-// viewer load on demand, so they don't count.
+// keeps it: +1,224 B for the reader -> 413,963 B. Pele and the diagram viewer load on demand, so they don't
+// count. 120-canvas-diagram-viewer keeps it too: +358 B for the Workbench map and the button on Canvas's own
+// diagrams -> 414,321 B, keeping 1,423 B >= 1,024 B.
 const APP_GZIP_BUDGET_BYTES = 415_744;
 const LEGACY_FRAMEWORK_PATTERN = /@fluentui|@griffel|\btabster\b|\bkeyborg\b/i;
 
@@ -748,10 +749,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 161_044, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 161_264, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    '9832641ada796b95957f8acebd72624ac44cdd9897aa1c830d8093a2a2a221f1',
+    '821abaee6dee92e7e9127a42ebfaa4cb69d610ccfdbcc74ce595ce5f061a48b2',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);
@@ -771,10 +772,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_297_652, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_298_440, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    '1aa8313f8df6bc559a3fb0102d92b0b3d19f489ac89ad8f76aa6eec901d8cf95',
+    'fb875d43dc0e0909ca86007e17bab7c5f87ca2296e4cce1589121e927a000f31',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');

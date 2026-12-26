@@ -497,7 +497,7 @@ function sealedSnapshots(root, feature, options = {}) {
       height,
       viewport,
       scrolls,
-      traceSummary: { steps: entry.trace.length, clicks: count('click'), edits: count('input', 'change'), keys: count('key') },
+      traceSummary: { steps: entry.trace.length, clicks: count('click', 'drag'), edits: count('input', 'change'), keys: count('key') },
       traceRevision: hash(JSON.stringify(entry.trace)),
       annotationRevision: hash(JSON.stringify(entry.annotations)),
       capture: {
@@ -2970,6 +2970,7 @@ test('100 drafts hold every stated limit and refuse one more without shortening 
   const limits = [
     ['screens', 8, 9, (size) => draft({ snapshots: Array.from({ length: size }, () => screen()) })],
     ['steps', 100, 101, (size) => traced(...Array.from({ length: size }, () => ({ kind: 'click', target: TARGET, x: 0, y: 1 })))],
+    ['drag distance', 1000000, 1000001, (size) => traced({ kind: 'drag', target: TARGET, x: 0, y: 1, dx: -size, dy: 0.5 })],
     ['marks across every screen', 300, 301, (size) => draft({ snapshots: [screen({ annotations: marks(150) }), screen({ annotations: marks(size - 150) })] })],
     ['label bytes in UTF-8, not characters', 80, 81, (size) => draft({ snapshots: [screen({ label: `${'界'.repeat(26)}${'a'.repeat(size - 78)}` })] })],
     ['selector bytes', 1024, 1025, (size) => traced(typed('', { selector: `#${'é'.repeat(511)}${'a'.repeat(size - 1023)}` }))],
@@ -3032,6 +3033,9 @@ test('100 drafts refuse foreign shapes, shared identities, secrets, and marks wi
     ['target with an extra key', withStep({ ...click, target: { ...TARGET, text: 'Save' } })],
     ['press outside its target', withStep({ ...click, x: 1.01 })],
     ['press at no position', withStep({ ...click, y: Number.NaN })],
+    ['drag without its distance', withStep({ ...click, kind: 'drag' })],
+    ['drag to no position', withStep({ ...click, kind: 'drag', dx: 0, dy: null })],
+    ['click with a distance', withStep({ ...click, dx: 0, dy: 0 })],
     ['printable key', withStep({ kind: 'key', target: TARGET, key: 'a', shift: false })],
     ['key without its Shift state', withStep({ kind: 'key', target: TARGET, key: 'Enter', shift: null })],
     ['numeric edit', withStep({ kind: 'input', target: TARGET, value: 1 })],
@@ -3165,6 +3169,7 @@ test('100 one report orders shared text before each screen and keeps authored te
       screen({ label: '## Overall notes', trace: [
         { kind: 'click', target: TARGET, x: 0.5, y: 0.5 }, { kind: 'input', target: TARGET, value: secret },
         { kind: 'change', target: TARGET, value: 'on' }, { kind: 'key', target: TARGET, key: 'Enter', shift: false },
+        { kind: 'drag', target: TARGET, x: 0.5, y: 0.5, dx: -40, dy: 12.5 },
       ], annotations: [annotation({ comment: hostile }), annotation({ tool: 'arrow', x1: 60, y1: 60, x2: 160, y2: 160 })] }),
       screen({ label: 'Unmarked', annotations: [] }),
       screen({ label: '第二 "B"', view: { ...screen().view, scrolls: [{ selector: '#list', scrollLeft: 0, scrollTop: 40 }] },
@@ -3204,7 +3209,7 @@ test('100 one report orders shared text before each screen and keeps authored te
   ]);
   assert.equal(report.split(hostile).length - 1, 3, 'requested text, notes, and the comment each appear once, untrimmed');
   assert.match(report, /This feedback is not approval/);
-  assert.ok(report.includes('Recorded actions: 4 (clicks 1, edits 2, keys 1).'));
+  assert.ok(report.includes('Recorded actions: 5 (clicks 2, edits 2, keys 1).'), 'a drag counts as a click');
   assert.ok(report.includes(`Action trace revision: ${hash(JSON.stringify(state.snapshots[0].trace))}.`));
   assert.equal(report.includes(secret), false, 'an action value is never printed');
   const second = report.slice(report.indexOf('## Snapshot S2:'));
