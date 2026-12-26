@@ -1,7 +1,7 @@
 ---
 title: Mockup Opens in Review
 slug: mockup-opens-in-review
-status: draft
+status: resolved
 spec_path:
 ---
 
@@ -16,7 +16,13 @@ file and open it themselves. The user wants the mockup to open directly in the
 visual review canvas instead. In the user's framing, this functionality does
 not exist in Sharpie yet.
 
+At 2026-12-26T21:51:04Z, through Canvas, the user wrote:
+
+> that's it feature holds that's still needed review the code I think this has become obsolete check if we still need to implement this
+
 ## Open Questions
+
+These questions no longer need answers because this idea is resolved.
 
 1. Where should this capability live: as a change to Sharpie itself, as a
    change to the design workflow that opens the existing Sharpie canvas, or
@@ -78,89 +84,29 @@ not exist in Sharpie yet.
   choices on the user's behalf.
 
 <!-- dude:managed:start -->
-## Normalized Intent
+## Resolved
 
-- Remove the repeated need for the user to locate and manually open a design
-  mockup after Dude creates or updates it.
-- Connect the design workflow's known mockup path to the visual review canvas
-  so the intended artifact can open directly for review.
-- Preserve the user's framing that this capability does not exist in Sharpie
-  yet while leaving component ownership open for definition.
-- Keep this as a focused connection between existing endpoints rather than
-  folding in critique, a broader Review surface, or unrelated canvas behavior.
+Resolved on 2026-12-26 after the user asked whether this is still needed. A
+check of the code found that nobody has to look for a mockup file anymore.
 
-## Coordinator-Verified Findings
+- **Works today:** Dude sends a preview request that names the exact HTML mockup
+  and version. The user opens it with `Open Review` in `Inbox` or
+  `Open in Review` on the feature page. If Canvas is unavailable, Dude gives the
+  exact path in chat. Feature 057 built Review into Dude Canvas, so the separate
+  Sharpie extension is not needed. Feature 089 added `Inbox` and the feature
+  page, and 100 made the mockup interactive during review.
+- **Not built:** Review does not open by itself, because 057 made opening it a
+  deliberate step. The extension SDK in Copilot 1.0.126-4 has
+  `session.rpc.canvas.open`, but nobody has tried it for this. Review also takes
+  only HTML mockups, not PDFs.
+- **Gap closed on 2026-12-26:** The user said "add it", so the design pack now
+  tells Dude to send this preview request for each HTML mockup it shows.
 
-### Demonstrated friction
-
-- During feature 052's design work, several mockups were produced under
-  `.dude/specs/052-dude-canvas-ui/design/`. Each time, the user had to be handed
-  a URL or path and open it themselves.
-- A local static file server was started purely so those artifacts could be
-  viewed. That manual step is exactly what this idea would remove.
-
-### Existing pieces that can connect
-
-- The `dude-pack-design-workflow` already names one exact primary artifact
-  through `preview_path` in the feature's `spec.md`. Every design-loop response
-  that creates, updates, or resumes the mock must report that exact current
-  path, so the system already knows which file should open.
-- Sharpie is a working Copilot canvas extension in the separate `E-G-C/sharpie`
-  repository at `.github/extensions/sharpie/`.
-- Sharpie's canvas declares `id: "sharpie"` and an open `inputSchema` with
-  `path` for a project-relative HTML, image, or PDF file, `page` as a number for
-  PDFs, and `blank` as a boolean for a blank artboard.
-- Sharpie exposes `list_sources`, `load_page`, `set_page`, `set_device`, and
-  `get_latest_submission`.
-- The mechanism plausibly exists on both sides already: the design workflow
-  knows the exact path, and the Sharpie canvas accepts a path when opened. The
-  missing piece is the connection, not either endpoint.
-- On the host side, `open_canvas` takes a `canvasId` and a caller-chosen
-  `instanceId`. Re-opening the same `instanceId` focuses and reloads the
-  existing panel instead of creating a duplicate. This is directly relevant to
-  repeatedly opening the same mock across a design loop without spawning
-  panels.
-
-### Relationship to existing work
-
-- Feature `052-dude-canvas-ui` deliberately defers all copied Sharpie/Review
-  behavior to a later cycle and ships only the read-only Now cockpit. This idea
-  must not be folded into 052.
-- Idea `053-design-stage-critique` concerns adversarial critique during design
-  and is separate from opening a mockup for review.
-- The standing project guardrail requires every UI feature to have an approved
-  mockup before UI source is written. This makes mockup review a mandatory,
-  repeated step and raises the value of removing the manual-open friction.
-
-## Constraints
-
-- Preserve the user's framing that the functionality is not in Sharpie yet.
-- Do not fold this outcome into feature 052 or idea 053.
-- Do not resolve component ownership, automatic-open timing, panel identity,
-  unavailable-canvas behavior, artifact breadth, or sequencing against 052's
-  later Review cycle without the user's answers.
-- Keep the first definition focused on the demonstrated manual-open friction;
-  do not introduce speculative viewer, workflow, state, or review capabilities.
-- This brainstorm creates one idea ledger only. Definition, package artifacts,
-  tasks, and implementation require a later explicit workflow action.
-
-## Definition Checklist
-
-- [x] One bounded capability is captured
-- [x] The user's original wording and Sharpie framing are preserved
-- [x] The demonstrated feature-052 friction is recorded
-- [x] The design workflow's exact `preview_path` contract is recorded
-- [x] Sharpie's canvas input and action contracts are recorded
-- [x] The host's stable-`instanceId` reuse behavior is recorded
-- [x] Separation from feature 052 and idea 053 is explicit
-- [ ] Component ownership is unresolved
-- [ ] Automatic-open timing is unresolved
-- [ ] Stable panel addressing is unresolved
-- [ ] Unavailable-canvas fallback is unresolved
-- [ ] Primary-artifact versus multi-file scope is unresolved
-- [ ] Sequencing against feature 052's later Review cycle is unresolved
+Reopening requires an explicit user `brainstorm mockup-opens-in-review`.
 
 ## Coordinator Log
 
 - 2026-09-02 UTC - brainstorm first-capture draft staged for coordinator publication; captured the request to open Dude-produced or updated mockups directly in the visual review canvas, the demonstrated feature-052 friction, the existing design-workflow and Sharpie canvas contracts, six unanswered questions, and separation from feature 052 and idea 053; definition deferred to explicit `define mockup-opens-in-review`
+- 2026-12-26T21:54:15Z - brainstorm: Resolved this idea without a package because nobody has to look for the mockup file anymore. Through Canvas, the user wrote that it seems obsolete and asked for a check of the code. The check found that Dude's preview request names the exact mockup, and the user opens it in Review from `Inbox` or the feature page (features 057, 089, and 100). Opening Review automatically was not built. Reopening requires an explicit brainstorm.
+- 2026-12-26T22:16:02Z - brainstorm: Recorded that the gap in the design pack was closed after the user said "add it": `dude-pack-design-workflow` now tells Dude to send a preview request for each HTML mockup it shows.
 <!-- dude:managed:end -->
