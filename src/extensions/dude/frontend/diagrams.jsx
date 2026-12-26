@@ -2,6 +2,7 @@ import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { User } from 'lucide-react';
 import { Button } from './components/ui/button.jsx';
 import { cn } from './lib/utils.js';
+import { Expand } from './markdown.jsx';
 
 /*
  * 089: shared work vocabulary and the six accessible visual elements (FR-018).
@@ -181,10 +182,11 @@ export function DagNode({ id, k, label, sub, name, onClick, selected, icon }) {
  * A directed diagram: HTML nodes laid out by CSS, and one SVG of arrows
  * measured from them after layout and again whenever the box resizes. Each
  * edge is [from, to, classes, label]; `loop` runs under, `down` leaves the bottom.
+ * Its corner button draws the same in the whole window, `down` from top to bottom.
  */
-export function Dag({ label, edges, className, children }) {
+export function Dag({ label, edges, className, down, children }) {
   const box = useRef(null), marker = useId().replace(/[^\w-]/g, ''), draw = useRef(null);
-  const [art, setArt] = useState(null);
+  const [art, setArt] = useState(null), [problem, setProblem] = useState(null);
   draw.current = () => {
     const el = box.current, b = el?.getBoundingClientRect();
     if (!b?.width) return;
@@ -224,16 +226,20 @@ export function Dag({ label, edges, className, children }) {
     observer.observe(box.current);
     return () => observer.disconnect();
   }, []);
-  return <div ref={box} role="group" aria-label={label} className={cn('dude-dag', className)}>
-    {art && <svg className="dude-dag-edges" width={art.w} height={art.h} aria-hidden="true" focusable="false">
-      <defs><marker id={marker} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse"
-        orient="auto-start-reverse"><path data-mk="" d="M0 0L10 5L0 10z" /></marker></defs>
-      {art.paths.map(([d, cls, lx, ly, text]) => <React.Fragment key={d}>
-        <path d={d} data-e={cls} markerEnd={`url(#${marker})`} markerStart={cls.includes('both') ? `url(#${marker})` : undefined} />
-        {text && lx !== null && <text x={Math.round(lx)} y={Math.round(ly)} textAnchor="middle">{text}</text>}</React.Fragment>)}
-    </svg>}
-    {children}
-  </div>;
+  return <>
+    <Expand draw={([{ render }, viewer]) => viewer.drawPage(render, box.current, edges, down)} onProblem={setProblem} />
+    {problem && <p className="dude-mermaid-error">{problem}</p>}
+    <div ref={box} role="group" aria-label={label} className={cn('dude-dag', className)}>
+      {art && <svg className="dude-dag-edges" width={art.w} height={art.h} aria-hidden="true" focusable="false">
+        <defs><marker id={marker} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse"
+          orient="auto-start-reverse"><path data-mk="" d="M0 0L10 5L0 10z" /></marker></defs>
+        {art.paths.map(([d, cls, lx, ly, text]) => <React.Fragment key={d}>
+          <path d={d} data-e={cls} markerEnd={`url(#${marker})`} markerStart={cls.includes('both') ? `url(#${marker})` : undefined} />
+          {text && lx !== null && <text x={Math.round(lx)} y={Math.round(ly)} textAnchor="middle">{text}</text>}</React.Fragment>)}
+      </svg>}
+      {children}
+    </div>
+  </>;
 }
 function Column({ heading, extra, children }) {
   return <div className="dude-dag-col"><p className="dude-dag-head"><span>{heading}</span>{extra}</p>{children}</div>;
@@ -267,7 +273,7 @@ export function TaskFlowDiagram({ tasks, filter, selected, onSelect, title }) {
     .map(key => [key, task.taskKey, state.get(key) === 'done' ? 'done' : '']));
   const after = task => (task.deps?.length ? `after ${task.deps.map(shortKey).join(', ')}` : 'no dependencies');
   return <figure className="dude-figure" aria-label={`Task flow for ${title}`}>
-    <Dag label={`Task flow: ${plural(shown.length, 'task')}${filter === 'all' ? '' : `, ${TASK_WORD[filter]} only`}`} edges={edges} className="dude-dag-cols">
+    <Dag label={`Task flow: ${plural(shown.length, 'task')}${filter === 'all' ? '' : `, ${TASK_WORD[filter]} only`}`} edges={edges} className="dude-dag-cols" down>
       {columns.map(([heading, list], i) => list.some(task => keys.has(task.taskKey)) && <Column key={i} heading={heading}
         extra={<SegmentedProgressBar c={taskCounts(list)} w={80} />}>
         {list.filter(task => keys.has(task.taskKey)).map(task => <DagNode key={task.taskKey} id={task.taskKey} k={TASK_K[task.state]}
@@ -282,41 +288,30 @@ export function TaskFlowDiagram({ tasks, filter, selected, onSelect, title }) {
 }
 
 const STAGE_K = { Completed: 'done', Closed: 'res', 'In progress': 'cur', Blocked: 'blk' };
+/** One work item as a box: its state, its words, its name for a screen reader, and the IDs of its declared prerequisites. */
+export function workBox(row, links) {
+  const before = links.prereqs(row), label = `${row.number} ${row.title}`,
+    sub = `${row.stage || 'Stage unavailable'}${row.counts?.total ? ` · ${row.counts.done}/${row.counts.total}` : ''}`;
+  return { id: row.ideaPath, k: STAGE_K[row.stage] || 'up', label, sub, after: before.map(other => other.ideaPath),
+    name: `${label}, ${sub}${before.length ? `, after ${before.map(other => other.number).join(' and ')}` : ''}. Open work item.` };
+}
+export const ARROWS = <>Arrows mean “is a prerequisite of”: declared <code>depends-on:</code> links, not parentage.</>;
 /**
- * Shared-outcome / Ship prerequisite graph from declared `depends-on:` links
- * only. With a focus row: its prerequisites, the row, and the work that
- * Follows it. Otherwise one whole workstream in prerequisite-first levels.
+ * The work around one row, from declared `depends-on:` links only: its
+ * prerequisites, the row, and the work that Follows it.
  */
-export function PrerequisiteGraph({ rows, links, focus, onOpen, label }) {
-  let columns;
-  if (focus) {
-    columns = [['Prerequisites', links.prereqs(focus)], ['This work item', [focus]], ['Follows', links.dependents(focus)]];
-  } else {
-    const level = new Map(), of = (row, trail = []) => {
-      if (!level.has(row)) {
-        const before = links.prereqs(row).filter(other => rows.includes(other) && !trail.includes(other));
-        level.set(row, before.length ? 1 + Math.max(...before.map(other => of(other, [...trail, row]))) : 0);
-      }
-      return level.get(row);
-    };
-    const max = Math.max(...rows.map(row => of(row)));
-    columns = Array.from({ length: max + 1 }, (_, i) => [i === 0 ? 'Prerequisites' : i === max ? 'Follows' : 'Then',
-      rows.filter(row => of(row) === i).sort((a, b) => a.ideaPath.localeCompare(b.ideaPath))]);
-  }
+export function PrerequisiteGraph({ links, focus, onOpen, label }) {
+  const columns = [['Prerequisites', links.prereqs(focus)], ['This work item', [focus]], ['Follows', links.dependents(focus)]];
   const shown = columns.flatMap(([, list]) => list);
   const edges = shown.flatMap(row => links.prereqs(row).filter(other => shown.includes(other))
     .map(other => [other.ideaPath, row.ideaPath, other.stage === 'Completed' ? 'done' : '']));
-  const sub = row => `${row.stage || 'Stage unavailable'}${row.counts?.total ? ` · ${row.counts.done}/${row.counts.total}` : ''}`;
-  const after = row => links.prereqs(row).map(other => other.number).join(' and ');
   return <figure className="dude-figure" aria-label={label}>
     <Dag label={`${label}: prerequisites first, then the work that follows`} edges={edges} className="dude-dag-cols">
       {columns.map(([heading, list], i) => list.length > 0 && <Column key={i} heading={heading}>
-        {list.map(row => <DagNode key={row.ideaPath} id={row.ideaPath} k={STAGE_K[row.stage] || 'up'} label={`${row.number} ${row.title}`}
-          sub={sub(row)} onClick={row === focus ? undefined : () => onOpen(row)}
-          name={`${row.number} ${row.title}, ${sub(row)}${after(row) ? `, after ${after(row)}` : ''}. Open work item.`} />)}
+        {list.map(row => <DagNode key={row.ideaPath} {...workBox(row, links)} onClick={row === focus ? undefined : () => onOpen(row)} />)}
       </Column>)}
     </Dag>
-    <figcaption className="dude-eyebrow">Arrows mean “is a prerequisite of”: declared <code>depends-on:</code> links, not parentage.</figcaption>
+    <figcaption className="dude-eyebrow">{ARROWS}</figcaption>
   </figure>;
 }
 
@@ -352,7 +347,7 @@ export function TeamCoordinationMap({ items, onPick }) {
   return <details className="dude-disclosure" open>
     <summary>Team coordination map</summary>
     <figure className="dude-figure" aria-label="Team coordination map">
-      <Dag label="Team coordination map" edges={[...(dude ? [['you', dude.key, 'strong both']] : []),
+      <Dag down label="Team coordination map" edges={[...(dude ? [['you', dude.key, 'strong both']] : []),
         ...(dude ? bands.map(([tier]) => [dude.key, `band:${tier}`, 'down']) : [])]}>
         <div className="dude-team-top"><DagNode id="you" k="up" label="You" sub="Ask in chat or act in Canvas" icon={<User aria-hidden="true" />} />
           {dude && node(dude, 'cur', 'Coordinator')}</div>

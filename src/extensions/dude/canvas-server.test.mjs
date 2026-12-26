@@ -18065,3 +18065,45 @@ test('119 T001 HTTP routes return brainstorm ledger + index question counts/stat
   });
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('101 save as: the file chosen in macOS\'s dialog gets the bytes, Cancel writes nothing, other origins are refused, other systems answer 501, and the dialog ends with the server', async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-save-as-')), file = path.join(folder, 'Übersicht 1 & 2.svg');
+  const { execFile } = childProcess, { platform } = process;
+  /** @type {any[]} */
+  const dialogs = [];
+  let printed = `${pathToFileURL(file)}\n`;
+  // Stands in for osascript, so that no test opens a real dialog.
+  childProcess.execFile = /** @type {any} */ ((/** @type {string} */ command, /** @type {string[]} */ args, /** @type {any} */ { signal }, /** @type {any} */ callback) => {
+    dialogs.push({ command, name: args.at(-1), signal });
+    callback(null, printed, '');
+  });
+  syncBuiltinESMExports();
+  try {
+    const instance = await openInstance('save-as', () => {});
+    const saveAs = async (/** @type {string | null} */ origin = new URL(instance.url).origin) => {
+      const answer = await call(instance.url, { path: '/api/save-as', method: 'POST', headers: { 'content-type': 'image/svg+xml', ...(origin && { origin }) }, body: '<svg/>' });
+      return [answer.status, (await answer.json()).saved];
+    };
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    assert.deepEqual(await saveAs(), [200, true]);
+    assert.equal(fs.readFileSync(file, 'utf8'), '<svg/>');
+    assert.deepEqual([dialogs[0].command, dialogs[0].name], ['/usr/bin/osascript', 'diagram.svg']);
+    fs.rmSync(file);
+    printed = '';
+    assert.deepEqual(await saveAs(), [200, false]);
+    assert.deepEqual(fs.readdirSync(folder), []);
+    assert.deepEqual([await saveAs('https://evil.example'), await saveAs(null)], [[403, undefined], [403, undefined]]);
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    assert.deepEqual(await saveAs(), [501, undefined]);
+    assert.equal(dialogs.length, 2, 'a refused request opens no dialog');
+    assert.equal(dialogs[1].signal.aborted, false);
+    await closeInstance('save-as');
+    assert.equal(dialogs[1].signal.aborted, true);
+  } finally {
+    Object.defineProperty(process, 'platform', { value: platform });
+    childProcess.execFile = execFile;
+    syncBuiltinESMExports();
+    await closeInstance('save-as');
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});

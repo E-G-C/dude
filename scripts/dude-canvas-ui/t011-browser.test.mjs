@@ -36,7 +36,7 @@ import { deflateSync } from 'node:zlib';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 
 import { NEEDS_YOU_LIMITS, createNeedsYou } from '../../src/extensions/dude/lib/needs-you.mjs';
@@ -54,7 +54,7 @@ const BROWSER = process.env.DUDE_CANVAS_BROWSER
   ?? '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 const REQUIRED = process.env.DUDE_CANVAS_BROWSER_REQUIRED === '1';
 const DEADLINE = 20_000;
-const PUBLISHED_APP_SHA256 = '1aa8313f8df6bc559a3fb0102d92b0b3d19f489ac89ad8f76aa6eec901d8cf95';
+const PUBLISHED_APP_SHA256 = 'fb875d43dc0e0909ca86007e17bab7c5f87ca2296e4cce1589121e927a000f31';
 /*
  * 085 App theme: every Canvas server here serves `/` with the one Canvas
  * preference, read from this owned, project-relative home, never the real
@@ -13527,7 +13527,7 @@ async function openPlan(page, fixture, plan) {
 const settledDiagrams = (page, drawn, explained = 0) => until(() => evaluate(page, `document.querySelectorAll('.dude-mermaid:not([hidden]) svg').length === ${drawn}
   && document.querySelectorAll('.dude-mermaid-error').length === ${explained}`), `${drawn} diagrams and ${explained} explanations`);
 /** @param {number} index */
-const diagramButton = index => `[...document.querySelectorAll('.dude-mermaid > button')].filter(node => node.getClientRects().length)[${index}]`;
+const diagramButton = index => `[...document.querySelectorAll('.dude-expand')].filter(node => node.getClientRects().length)[${index}]`;
 /** @param {string} label how its label starts */
 const viewerTool = label => `document.querySelector('.dude-viewer-toolbar [aria-label^="${label}"]')`;
 
@@ -13690,7 +13690,7 @@ test('101 GitHub issue: hostile diagrams stay inert in the side drawer and in th
   }
 });
 
-test('101 pack document: the viewer covers its native dialog, and the copied PNG and the downloads keep the viewer\'s colors', {
+test('101 pack document: the viewer covers its native dialog, and copied and saved pictures keep the viewer\'s colors', {
   timeout: 240_000,
   concurrency: false,
 }, async context => {
@@ -13707,32 +13707,62 @@ test('101 pack document: the viewer covers its native dialog, and the copied PNG
     await click(page, viewerTool('Auto theme'));
     const { background } = await until(async () => { const now = await readViewer(page); return now.background !== 'rgb(255, 255, 255)' && now; }, 'the viewer turns dark');
 
-    // Neither the real clipboard nor the downloads folder is touched.
+    // Stand-ins for the clipboard and for a download.
     await evaluate(page, `(() => {
       window.exported = {};
-      navigator.clipboard.write = async ([item]) => { exported.copied = await item.getType('image/png'); };
-      HTMLAnchorElement.prototype.click = function () { fetch(this.href).then(answer => answer.blob()).then(blob => { exported[this.download] = blob; }); };
+      navigator.clipboard.write = async ([item]) => { exported.png = await item.getType('image/png'); };
+      navigator.clipboard.writeText = async text => { exported.svg = text; };
+      HTMLAnchorElement.prototype.click = function () { fetch(this.href).then(answer => answer.text()).then(text => { exported[this.download] = text; }); };
     })()`);
-    for (const [tool, name] of [['Copy as PNG', 'copied'], ['Download as PNG', 'diagram.png'], ['Download as SVG', 'diagram.svg']]) {
+    for (const [tool, name] of [['Copy as PNG', 'png'], ['Copy as SVG', 'svg']]) {
       await click(page, viewerTool(tool));
-      await until(() => evaluate(page, `Boolean(exported['${name}'])`), tool);
+      await until(() => evaluate(page, `Boolean(exported.${name}) && ${viewerTool(tool)}.classList.contains('dude-viewer-copied')`), tool);
     }
-    for (const name of ['copied', 'diagram.png']) {
-      const picture = await evaluate(page, `(async () => {
-        const bitmap = await createImageBitmap(exported['${name}']), context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
-        context.drawImage(bitmap, 0, 0);
-        const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height), corner = [...data.slice(0, 3)];
-        let drawn = 0;
-        for (let at = 0; at < data.length; at += 4) if (corner.some((value, part) => Math.abs(data[at + part] - value) > 60)) drawn += 1;
-        return { width: bitmap.width, height: bitmap.height, corner: 'rgb(' + corner.join(', ') + ')', drawn };
-      })()`);
-      assert.ok(picture.width >= 2 * Math.floor(width) && picture.height >= 2 * Math.floor(height), `${name} has at least twice the drawing's size: ${JSON.stringify(picture)}`);
-      assert.equal(picture.corner, background, `${name} has the viewer's background`);
-      assert.ok(picture.drawn > 1_000, `${name} shows the drawing on it: ${JSON.stringify(picture)}`);
-    }
-    const svg = await evaluate(page, `exported['diagram.svg'].text()`);
+    const picture = await evaluate(page, `(async () => {
+      const bitmap = await createImageBitmap(exported.png), context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+      context.drawImage(bitmap, 0, 0);
+      const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height), corner = [...data.slice(0, 3)];
+      let drawn = 0;
+      for (let at = 0; at < data.length; at += 4) if (corner.some((value, part) => Math.abs(data[at + part] - value) > 60)) drawn += 1;
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await exported.png.arrayBuffer()));
+      return { width: bitmap.width, height: bitmap.height, corner: 'rgb(' + corner.join(', ') + ')', drawn, sha256: [...digest].map(byte => byte.toString(16).padStart(2, '0')).join('') };
+    })()`);
+    assert.ok(picture.width >= 2 * Math.floor(width) && picture.height >= 2 * Math.floor(height), `the PNG has at least twice the drawing's size: ${JSON.stringify(picture)}`);
+    assert.equal(picture.corner, background, 'the PNG has the viewer\'s background');
+    assert.ok(picture.drawn > 1_000, `the PNG shows the drawing on it: ${JSON.stringify(picture)}`);
+    const svg = await evaluate(page, 'exported.svg');
     assert.doesNotMatch(svg, /var\(/, 'no color depends on this page');
     assert.ok(svg.includes(`background-color: ${background}`), 'the SVG has the viewer\'s background');
+
+    // The real route, with a stand-in for macOS's save dialog. Any other system downloads the file.
+    const { execFile } = childProcess, { platform } = process, file = path.join(fixture.directory, 'Übersicht 1 & 2.png');
+    /** @type {any[]} */
+    const dialogs = [];
+    childProcess.execFile = (/** @type {any} */ command, /** @type {any} */ args, /** @type {any} */ options, /** @type {any} */ callback) => {
+      if (command !== '/usr/bin/osascript') return execFile(command, args, options, callback);
+      return dialogs.push(callback);
+    };
+    syncBuiltinESMExports();
+    /** Click again and again, like an impatient user, until something happens. */
+    const clickUntil = (/** @type {string} */ tool, /** @type {() => any} */ done, /** @type {string} */ what) => until(async () => {
+      await evaluate(page, `${viewerTool(tool)}.click()`);
+      return done();
+    }, what);
+    try {
+      Object.defineProperty(process, 'platform', { value: 'darwin' });
+      const started = Date.now();
+      await clickUntil('Save as PNG', () => dialogs.length === 2, 'a new dialog while the first is still open');
+      assert.ok(Date.now() - started > 900, 'not at once, because a double-click would open two');
+      dialogs[0](null, '', '');
+      dialogs[1](null, `${pathToFileURL(file)}\n`, '');
+      await until(() => sha256(fs.readFileSync(file)) === picture.sha256, 'the chosen file gets the same PNG');
+      Object.defineProperty(process, 'platform', { value: 'linux' });
+      assert.equal(await clickUntil('Save as SVG', () => evaluate(page, `exported['diagram.svg']`), 'the download'), svg, 'the file holds the same SVG');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      childProcess.execFile = execFile;
+      syncBuiltinESMExports();
+    }
 
     await closeDiagram(page);
     assert.equal(await evaluate(page, `document.querySelector('[data-pack-reader]').open`), true, 'the pack document stays open');
@@ -13807,4 +13837,202 @@ test('101 live changes: a theme keeps the drawing, a text size draws it again, t
   } finally {
     fs.rmSync(PREFERENCE_FILE, { force: true });
   }
+});
+
+/* ------------------------------ 120: the Workbench map, and the viewer for Canvas's other diagrams */
+
+/** Quotes, HTML, and nearly everything else that means something to Mermaid. */
+const DIFFICULT = '"Quotes" #35; <b>tags</b> & [list] {map} | `code` %% end --> n0; @me :::done';
+
+/** An idea with this title and these declared prerequisites. @param {string} root @param {number} number @param {string} title @param {number[]} before @param {string} [tasks] */
+function linkedIdea(root, number, title, before, tasks) {
+  const work = createIdea(root, number, `linked-${number}`, tasks ? 'defined' : 'draft', tasks), content = fs.readFileSync(path.join(root, work.ideaPath), 'utf8');
+  write(root, work.ideaPath, content.replace(/^title: .*$/m, () => `title: "${title}"\ndepends-on: ${before.map(other => `linked-${other}`).join(', ')}`));
+  return work;
+}
+
+/**
+ * What a drawing shows: its headings, the words of each box, and its arrows. An arrow goes from the first word of one box to that of another, and can have words of its own.
+ * @param {Cdp} page @param {string} place
+ */
+const readDrawing = (page, place) => evaluate(page, `(() => {
+  const all = kind => [...document.querySelectorAll('${place} > .dude-viewer-stage > svg .pele-' + kind)];
+  // A long text breaks into several lines.
+  const words = node => { const lines = [...node.querySelectorAll('tspan')]; return (lines.length ? lines : [node]).map(line => line.textContent.trim()).join(' '); };
+  const [boxes, headings, labels] = [all('node'), all('cluster-label'), all('edge-label')].map(nodes => new Map(nodes.map(node => [node.closest('[data-id]').dataset.id, words(node)])));
+  const first = id => (boxes.get(id) ?? headings.get(id)).match(/[\\p{L}\\p{N}]+/u)[0];
+  return { headings: [...headings.values()].sort(), boxes: [...boxes.values()].sort(), arrows: all('edge').map(({ dataset: { id } }) => {
+    const [, from, to] = id.split('_');
+    return first(from) + ' > ' + first(to) + (labels.has(id) ? ': ' + labels.get(id) : '');
+  }).sort() };
+})()`);
+/** @param {string} words @param {string} place */
+const drawnBox = (words, place) => `[...document.querySelectorAll('${place} > .dude-viewer-stage .pele-node')].find(node => node.textContent.includes('${words}'))`;
+/** @param {Cdp} page @param {string} expression @returns {Promise<number[]>} */
+const middle = (page, expression) => evaluate(page, `(() => { const { x, y, width, height } = ${expression}.getBoundingClientRect(); return [x + width / 2, y + height / 2]; })()`);
+/** @param {Cdp} page @param {string} number */
+const workItem = (page, number) => until(() => evaluate(page, `[...document.querySelectorAll('h1')].some(node => node.getClientRects().length && node.textContent.startsWith('${number}'))`), `work item ${number}`);
+/** @param {string} group @param {string} text */
+const choice = (group, text) => `[...document.querySelectorAll('[aria-label="${group}"] :is(button, [role="tab"])')].find(node => node.textContent.trim().startsWith('${text}'))`;
+
+test('120 Workbench map: it shows every group, feature, and arrow, moves without opening anything, opens a feature by click or Enter, and keeps its place', {
+  timeout: 240_000,
+  concurrency: false,
+}, async context => {
+  if (!browserReady(context)) return;
+  await withPackJourney(context, 'install', { name: '120-map' }, async ({ fixture, page, network }) => {
+    const { root } = fixture, tasks = (/** @type {string} */ line) => `# Tasks\n\n- ${line}\n`;
+    linkedIdea(root, 30, 'Shared start', [], tasks('[x] T001@a1111111 Finished.'));
+    linkedIdea(root, 31, 'Under way', [30], tasks('[~] T001@a1111111 Started.'));
+    linkedIdea(root, 32, DIFFICULT, [30], tasks('[!] T001@a1111111 Waits.\n  blocked-by: A decision'));
+    linkedIdea(root, 33, 'Needs both', [31, 32]);
+    for (const number of [34, 35, 36]) linkedIdea(root, number, 'Further to the right', [number - 1]);
+    linkedIdea(root, 40, 'Another group', []);
+    linkedIdea(root, 41, 'Its second item', [40]);
+    await navigate(page, fixture, 1200);
+    const loaded = () => network.map(({ path: file }) => file).filter(file => /\/(?:pele|viewer)\.js$/.test(file)).sort();
+    assert.deepEqual(loaded(), [], 'the list needs no drawing code');
+
+    const features = (/** @type {number} */ count) => until(() => evaluate(page, `document.querySelectorAll('.dude-map-view .pele-node').length === ${count}`), `${count} features on the map`);
+    await click(page, choice('View', 'Map'));
+    await features(9);
+    assert.deepEqual(await readDrawing(page, '.dude-map-view'), {
+      headings: ['030 Shared start and 6 linked items', '040 Another group and 1 linked item'],
+      boxes: ['✓ 030 Shared start Completed · 1/1', '◉ 031 Under way In progress · 0/1', `✕ 032 ${DIFFICULT} Blocked · 0/1`, '○ 033 Needs both Captured', '○ 034 Further to the right Captured',
+        '○ 035 Further to the right Captured', '○ 036 Further to the right Captured', '○ 040 Another group Captured', '○ 041 Its second item Captured'].sort(),
+      arrows: ['030 > 031', '030 > 032', '031 > 033', '032 > 033', '033 > 034', '034 > 035', '035 > 036', '040 > 041'],
+    });
+    assert.deepEqual(await evaluate(page, `[...document.querySelectorAll('.dude-map-view [role="button"]')].slice(0, 4).map(node => node.getAttribute('aria-label'))`), [
+      '030 Shared start, Completed · 1/1. Open work item.', '031 Under way, In progress · 0/1, after 030. Open work item.',
+      `032 ${DIFFICULT}, Blocked · 0/1, after 030. Open work item.`, '033 Needs both, Captured, after 031 and 032. Open work item.',
+    ]);
+
+    /** Its corner and its zoom. @returns {Promise<number[]>} */
+    const place = () => evaluate(page, `(() => { const drawing = document.querySelector('.dude-map-view > .dude-viewer-stage > svg'), { x, y, width } = drawing.getBoundingClientRect();
+      return [Math.round(x), Math.round(y), Math.round(1000 * width / drawing.viewBox.baseVal.width) / 1000]; })()`);
+    const feature = (/** @type {string} */ number) => drawnBox(number, '.dude-map-view'), back = () => click(page, `document.querySelector('[aria-label="Back to Workbench"]')`);
+    const [left, top, zoom] = await place(), at = await middle(page, feature('030'));
+    assert.ok(zoom >= 0.85, `the labels can be read at once: ${zoom}`);
+    await mouse(page, at, [at[0] + 60, at[1] + 40]);
+    await mouse(page, await middle(page, `document.querySelector('.dude-map-view .pele-cluster-label')`));
+    const moved = [left + 60, top + 40, zoom];
+    assert.deepEqual(await place(), moved, 'dragging a feature moves the map, and a click beside the features does nothing');
+    await click(page, feature('031'));
+    await workItem(page, '031');
+    await back();
+    await features(9);
+    assert.deepEqual(await place(), moved, 'the map is where it was');
+    assert.equal(await evaluate(page, `document.activeElement === ${feature('031')}`), true, 'with the focus on the feature');
+    linkedIdea(root, 42, 'Written meanwhile', [41]);
+    fixture.provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+    await features(10);
+    assert.deepEqual(await place(), moved, 'also after new data');
+
+    const pointer = await middle(page, feature('031'));
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: pointer[0], y: pointer[1], deltaX: 0, deltaY: -120 });
+    await until(async () => Math.abs((await place())[2] / zoom - 1.1) < 2e-3, 'a wheel notch zooms 1.1 times');
+    assert.ok((await middle(page, feature('031'))).every((value, axis) => Math.abs(value - pointer[axis]) < 1), 'around the pointer');
+    const tool = (/** @type {string} */ label) => `document.querySelector('.dude-map-view [aria-label="${label}"]')`;
+    /** In the frame, above the toolbar. */
+    const inView = (/** @type {string} */ expression) => evaluate(page, `(() => { const [frame, tools] = ['.dude-map', '.dude-map-view > .dude-viewer-toolbar'].map(name => document.querySelector(name).getBoundingClientRect()), box = ${expression}.getBoundingClientRect();
+      return box.left >= frame.left && box.right <= frame.right && box.top >= frame.top && box.bottom <= tools.top; })()`);
+    await click(page, tool('Fit to screen'));
+    assert.equal(await inView(`document.querySelector('.dude-map-view > .dude-viewer-stage > svg')`), true, 'Fit to screen shows everything');
+    for (let step = 0; step < 6; step += 1) await click(page, tool('Zoom in'));
+    assert.equal(await inView(feature('036')), false);
+    await evaluate(page, `${diagramButton(0)}.focus()`);
+    for (let stop = 0; stop < 7; stop += 1) await press(page, 'Tab');
+    assert.equal(await evaluate(page, `document.activeElement === ${feature('036')} && Boolean(document.querySelector('.dude-map-ring'))`), true, 'Tab reaches the feature and marks it');
+    assert.equal(await inView(feature('036')), true, 'and brings it into view');
+    await press(page, 'Enter');
+    await workItem(page, '036');
+
+    await back();
+    await features(10);
+    await openDiagram(page);
+    assert.deepEqual(await readDrawing(page, '.dude-viewer'), await readDrawing(page, '.dude-map-view'), 'the whole window shows the same');
+    assert.equal(await evaluate(page, `document.querySelectorAll('.dude-viewer svg [tabindex]').length`), 0, 'its boxes take no focus');
+    const from = await middle(page, drawnBox('041', '.dude-viewer'));
+    await mouse(page, from, [from[0] - 50, from[1] - 50]);
+    assert.ok(await readViewer(page), 'dragging closes nothing');
+    await click(page, drawnBox('041', '.dude-viewer'));
+    await workItem(page, '041');
+    assert.equal(await readViewer(page), null);
+    assert.deepEqual(loaded(), ['/assets/pele.js', '/assets/viewer.js'], 'each file loads once');
+  });
+});
+
+test('120 viewer: prerequisites, task flow with its filter, design loop, and team map show the boxes and arrows of the page, and a click on a box does the same as there', {
+  timeout: 240_000,
+  concurrency: false,
+}, async context => {
+  if (!browserReady(context)) return;
+  await withPackJourney(context, 'install', { name: '120-viewer' }, async ({ fixture, page }) => {
+    const { root } = fixture;
+    linkedIdea(root, 29, 'Comes first', []);
+    const work = linkedIdea(root, 30, 'In the middle', [29], ['# Tasks', '', '## Phase 1: Prepare', '', '- [x] T001@a1111111 Prepare it', '- [~] T002@b2222222 Draw "it" & <b>more</b> [now]', '  deps: T001@a1111111', '',
+      '## Phase 2: Finish', '', '- [ ] T003@c3333333 Check it', '  deps: T002@b2222222', '- [!] T004@d4444444 Ship it', '  deps: T002@b2222222', '  blocked-by: A decision', '- [ ] T005@e5555555 Tell people', '  deps: T003@c3333333', ''].join('\n'));
+    linkedIdea(root, 31, DIFFICULT, [30]);
+    createPreview(root, /** @type {{ ideaPath: string, specPath: string }} */ (work));
+    write(root, '.github/agents/dude.agent.md', '---\nname: Dude\ndescription: Coordinates.\n---\n# Dude\n');
+    write(root, '.github/agents/dude-reviewer.agent.md', '---\nname: Reviewer\ndescription: Reviews.\n---\n# Reviewer\n');
+    await navigate(page, fixture, 1200);
+
+    /** Open the diagram of this page and compare the two. @param {string[]} arrows the only ones it may have */
+    const compare = async arrows => {
+      /** The words on the page. A state is a picture there and a symbol in the drawing. */
+      const { count, ...shown } = await until(async () => {
+        const now = await evaluate(page, `(() => {
+          const page = [...document.querySelectorAll('.dude-dag')].find(node => node.getClientRects().length), text = node => node?.textContent.trim();
+          const symbols = { done: '✓', up: '○', cur: '◉', blk: '✕', gate: '!' };
+          return { count: page.querySelectorAll('.dude-dag-edges path[data-e]').length, headings: [...page.querySelectorAll('.dude-dag-head > :first-child, .dude-band > p')].map(text).sort(),
+            boxes: [...page.querySelectorAll('.dude-dag-node')].map(node => [node.querySelector('.dude-glyph') && symbols[node.dataset.k], text(node.querySelector('.dude-dag-label')), text(node.querySelector('.dude-dag-sub'))].filter(Boolean).join(' ')).sort() };
+        })()`);
+        return now.count === arrows.length && now;
+      }, `${arrows.length} arrows on the page`);
+      await openDiagram(page);
+      assert.deepEqual(await readDrawing(page, '.dude-viewer'), { ...shown, arrows: arrows.sort() });
+      return shown.boxes;
+    };
+    /** @param {string} words */
+    const pick = async words => {
+      await click(page, drawnBox(words, '.dude-viewer'));
+      await until(async () => !await readViewer(page), 'the viewer closes');
+    };
+    /** It only closed: the same page, and the focus on the button. */
+    const unchanged = async () => {
+      await workItem(page, '030');
+      assert.equal(await evaluate(page, `document.activeElement === ${diagramButton(0)}`), true);
+    };
+
+    await click(page, `document.querySelector('[data-work-path="${work.ideaPath}"]')`);
+    const around = await compare(['029 > 030', '030 > 031']);
+    assert.ok(around.includes(`○ 031 ${DIFFICULT} Captured`), JSON.stringify(around));
+    await pick('030 In the middle');
+    await unchanged();
+    await openDiagram(page);
+    await pick('031 ');
+    await workItem(page, '031');
+
+    await click(page, `document.querySelector('[aria-label="Back to Workbench"]')`);
+    await click(page, `document.querySelector('[data-work-path="${work.ideaPath}"]')`);
+    await click(page, choice('Work item views', 'Tasks'));
+    await click(page, choice('Task view', 'Flow'));
+    assert.equal((await compare(['T001 > T002', 'T002 > T003', 'T002 > T004', 'T003 > T005'])).length, 5);
+    await closeDiagram(page);
+    await click(page, choice('Filter tasks by status', 'Open'));
+    assert.equal((await compare(['T003 > T005'])).length, 2, 'a filtered task stays away');
+    await pick('T005');
+    await until(() => evaluate(page, `[...document.querySelectorAll('h2, h3')].some(node => node.textContent.startsWith('T005@e5555555'))`), 'the details of the task');
+
+    await click(page, choice('Work item views', 'Design'));
+    await compare(['Exploring > Proposed', 'Proposed > Review', 'Review > Approved', 'Review > Proposed: revise', 'Approved > Proposed: design-gap reopens']);
+    await pick('Approved');
+    await unchanged();
+
+    await clickRailTab(page, 'specialists');
+    await compare(['You > Dude', 'Dude > Core', 'Dude > Pack', 'Dude > Local']);
+    await pick('Reviewer');
+    await until(() => evaluate(page, `[...document.querySelectorAll('h2')].some(node => node.getClientRects().length && node.textContent.trim() === 'Reviewer')`), 'the profile of the specialist');
+  });
 });

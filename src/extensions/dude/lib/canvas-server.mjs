@@ -20,9 +20,10 @@
  * `.github/skills/dude-engine/`).
  */
 
+import { execFile } from 'node:child_process';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PACK_APP_LIMITS } from '../../../skills/dude-engine/lib/pack-app.mjs';
@@ -773,6 +774,35 @@ const NEW_WORK_ISSUE_SIGNED_OUT = 'The GitHub read stopped because the GitHub si
 const NEW_WORK_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const NEW_WORK_ISSUE_NUMBER_RE = /^[1-9][0-9]{0,9}$/;
 const NEW_WORK_CONTENT_REV_RE = /^(?:0|[1-9][0-9]{0,9})$/;
+
+/**
+ * `POST /api/save-as`: the diagram viewer's picture, written to the file that the
+ * user chooses in macOS's own save dialog, because the Copilot app ignores
+ * downloads there. Other systems get 501, and the page downloads the picture.
+ */
+const SAVE_AS_ROUTE = '/api/save-as';
+const SAVE_AS_NAMES = new Map([['image/png', 'diagram.png'], ['image/svg+xml', 'diagram.svg']]);
+const MAX_SAVE_AS_BYTES = 32 * 1024 * 1024;
+/**
+ * Prints the chosen file's URL, or nothing after Cancel. The dialog itself adds a
+ * missing extension and asks before it replaces a file. `==`, because the constant is a string here.
+ */
+const SAVE_DIALOG = `function run([name]) {
+  ObjC.import('AppKit');
+  const app = $.NSApplication.sharedApplication, panel = $.NSSavePanel.savePanel;
+  app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+  panel.nameFieldStringValue = name;
+  panel.allowedFileTypes = $([name.split('.').pop()]);
+  panel.canCreateDirectories = true;
+  app.activateIgnoringOtherApps(true);
+  if (panel.runModal == $.NSModalResponseOK) return panel.URL.absoluteString.js;
+}`;
+
+/** @param {string} name @param {AbortSignal} signal closes the dialog @returns {Promise<string>} */
+const askWhereToSave = (name, signal) => new Promise((resolve, reject) => {
+  execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', SAVE_DIALOG, name], { signal },
+    (error, stdout) => (error ? reject(error) : resolve(stdout.trim())));
+});
 
 /**
  * The workspace-changing actions an old Canvas stops at the update write gate:
@@ -2450,6 +2480,31 @@ async function handleRequest(instance, req, res) {
     instance.eventClients.add(res);
     req.on('close', () => instance.eventClients.delete(res));
     await instance.log(`Dude canvas ${instance.instanceId}: renderer attached.`);
+    return;
+  }
+
+  if (pathname === SAVE_AS_ROUTE) {
+    if (req.method !== 'POST' || rawUrl !== pathname) {
+      sendJson(res, 404, { error: 'Not found.' });
+      return;
+    }
+    if (req.headers.origin !== new URL(instance.url).origin) {
+      sendJson(res, 403, { error: 'Same-origin action required.' });
+      return;
+    }
+    const name = SAVE_AS_NAMES.get(req.headers['content-type'] ?? '');
+    if (!name) {
+      sendJson(res, 415, { error: 'PNG or SVG required.' });
+      return;
+    }
+    if (process.platform !== 'darwin') {
+      sendJson(res, 501, { error: 'No save dialog on this system.' });
+      return;
+    }
+    const bytes = await readBoundedBinaryBody(req, MAX_SAVE_AS_BYTES, 'image');
+    const file = await askWhereToSave(name, instance.signal);
+    if (file) await writeFile(new URL(file), bytes);
+    sendJson(res, 200, { saved: Boolean(file) });
     return;
   }
 

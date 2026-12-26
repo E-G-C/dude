@@ -24648,14 +24648,14 @@ test('089 Redesign: Workbench grouping (Stage, Workstreams, Domain & Kind, Lane 
       await until(() => evaluate(page, `document.querySelector('[aria-label="Recorded work"]')?.innerText.includes(${JSON.stringify(expectedHeading)})`), `grouping ${groupLabel}`);
     }
 
-    // Walk Board and Map views; Visual #4: PrerequisiteGraph in Workbench Map.
+    // Walk Board and Map views; the Map is one drawing of all linked work (120).
     await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="View"] button')].find(b => b.textContent.trim() === 'Board')`);
     await until(() => evaluate(page, `document.querySelectorAll('[aria-label="Recorded work"] section[aria-label]').length >= 3`), 'Workbench Board columns render');
     await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="View"] button')].find(b => b.textContent.trim() === 'Map')`);
-    await until(() => evaluate(page, `document.querySelectorAll('[aria-label="Recorded work"] figure svg path[marker-end]').length >= 2`), 'Visual #4 PrerequisiteGraph renders SVG arrows in Workbench Map');
+    await until(() => evaluate(page, `document.querySelectorAll('[aria-label="Recorded work"] figure .pele-edge').length >= 2`), 'the Workbench Map draws its arrows');
 
     // Open Feature 011 from Map and verify 5-tab Feature workspace.
-    await clickSettingsControl(page, `document.querySelector('[data-n=".dude/ideas/011-beta-checkout.md"]')`);
+    await clickSettingsControl(page, `document.querySelector('.dude-map [data-work-path=".dude/ideas/011-beta-checkout.md"]')`);
     await until(() => evaluate(page, `document.querySelectorAll('[aria-label="Work item views"] [role="tab"]').length === 5`), 'all 5 FeatureView tabs render');
     const tabLabels = await evaluate(page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].map(t => t.innerText.trim().replace(/(?:\\d+\\/\\d+|\\d+|Proposed|Approved|Exploring)$/, '').trim())`);
     assert.deepEqual(tabLabels, ['Overview', 'Tasks', 'Spec & Plan', 'Design', 'Activity'], 'exact 5 FeatureView tabs');

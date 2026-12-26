@@ -24,7 +24,8 @@
   position: relative;
   width: 100%;
   height: 100%;
-  overflow: hidden;
+  /* Not hidden: the browser would scroll that to a box that gets the focus. */
+  overflow: clip;
   cursor: grab;
   touch-action: none;
   -webkit-user-select: none;
@@ -43,7 +44,7 @@
 }
 
 .dude-viewer-toolbar {
-  position: fixed;
+  position: absolute;
   bottom: 24px;
   left: 50%;
   transform: translateX(-50%);
@@ -79,6 +80,17 @@
 .dude-viewer-toolbar button:focus-visible {
   outline: 2px solid var(--dude-focus-ring);
   outline-offset: 2px;
+}
+
+/* A narrow window has less room for each button. */
+@media (max-width: 480px) {
+  .dude-viewer-toolbar {
+    gap: 2px;
+  }
+
+  .dude-viewer-toolbar button {
+    width: 30px;
+  }
 }
 
 /* Tooltips */
@@ -130,7 +142,7 @@
 
 /* New: says that copying or saving failed. Sits above the tooltips. */
 .dude-viewer-message {
-  position: fixed;
+  position: absolute;
   bottom: 104px;
   left: 50%;
   transform: translateX(-50%);
@@ -147,4 +159,59 @@
 
 .dude-viewer-message:empty {
   display: none;
+}
+
+/* New: Canvas's own diagrams. Their boxes are as white as on the page, and the pointer shows which ones open something. */
+.dude-own {
+  --pele-surface: var(--dude-bg-surface);
+}
+
+.dude-viewer-stage:not(.dude-viewer-dragging) .dude-opens {
+  cursor: pointer;
+}
+
+.dude-viewer-stage:not(.dude-viewer-dragging) .dude-opens:hover > rect {
+  fill: var(--dude-bg-hover);
+}
+
+/* New: the Workbench map, the same stage in a frame of the page. */
+.dude-map-view {
+  position: absolute;
+  inset: 0;
+  background-color: var(--dude-bg-surface);
+  outline: none;
+}
+
+.dude-map-view > .dude-viewer-toolbar {
+  bottom: 12px;
+}
+
+.dude-map-view > .dude-viewer-message {
+  bottom: 92px;
+}
+
+.dude-map-view .pele-node {
+  outline: none;
+}
+
+/* Outside the box, because a thick outline means that work is in progress. */
+.dude-map-ring {
+  fill: none;
+  stroke: var(--dude-focus-ring);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+/* An SVG keeps the page's colors in this mode, so it gets the system's here, like Pele's own colors in styles.css. */
+@media (forced-colors: active) {
+  .dude-own {
+    --dude-bg-surface: Canvas;
+    --dude-bg-hover: Canvas;
+    --dude-fg-muted: CanvasText;
+    --dude-border-control: CanvasText;
+    --dude-accent-fg: CanvasText;
+    --dude-danger-fg: CanvasText;
+    --dude-attention-fg: CanvasText;
+    --dude-focus-ring: Highlight;
+  }
 }

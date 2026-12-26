@@ -1148,7 +1148,8 @@ Review markup.
 `Workstreams (dependencies)` (declared `depends-on:` links, never inferred from
 numbers or names), `Domain & Kind`, `Lane & Authority`, and lane-agnostic
 `Epics` (recorded Beads parent/epic links or `094` shared-outcome links). Switch
-between `List`, `Board`, and `Map` views.
+between `List`, `Board`, and `Map` views. `Map` draws all linked work in one
+diagram that you can drag and zoom; select an item in it to open the item.
 
 Canvas shares the six work stages with `@dude status` (`Captured`, `Defined`,
 `In progress`, `Blocked`, `Completed`, `Closed`) and shows `Stage unavailable`
@@ -1431,12 +1432,17 @@ the Canvas window:
 | Zoom | The mouse wheel or trackpad, `Zoom in` and `Zoom out`, or `+` and `-` |
 | Move the diagram | Drag it, or press the arrow keys |
 | See all of it again | `Fit to screen` or `0` |
-| Share or keep it | `Copy as PNG`, `Download as PNG`, or `Download as SVG` |
+| Share or keep it | `Copy as PNG`, `Copy as SVG`, `Save as PNG`, or `Save as SVG` |
 | Make the viewer dark or light, or let it follow Canvas | The theme button |
 | Close the viewer | `Close viewer`, Escape, or a click on the diagram or its background |
 
-Copies and downloads contain the whole diagram in the viewer's colors. The theme
-button changes only the viewer, and its choice lasts until Canvas reloads.
+Copies and saved files contain the whole diagram in the viewer's colors. On
+macOS, the save buttons open the system's save dialog; elsewhere, the browser
+downloads the file. The theme button changes only the viewer, and its choice
+lasts until Canvas reloads.
+
+Canvas's own diagrams, such as the task `Flow`, have the same button. In the
+viewer, a click on a box also opens its item.
 
 If Canvas can't draw a block, it shows the original text with one line above it
 that explains the problem and, when known, gives the line number in the block.
