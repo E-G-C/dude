@@ -1464,14 +1464,15 @@ pauses first and then selects that tool. `Play the mockup` goes on from the
 locked screen, so you can reach the next one and lock it too. If you pause again
 without having changed anything, Review returns to the screen you left.
 
-Pause does not photograph the panel. Review repeats your clicks, typing, and
-scrolling on a fresh copy of the exact mock and locks the screen only when the
-result matches. A screen that shows something new each time, such as a random
-number, cannot be locked. Neither can one that comes after a submitted form or
-after more than 100 steps. The same goes for a screen that needs something
-Review does not record, such as a drag, a shortcut, or a zoom with the wheel or
-trackpad. The message then offers `Start again`, which restarts the mock and
-keeps your screens, marks, and notes.
+Pause does not photograph the panel. Review repeats your clicks, drags, typing,
+and scrolling on a fresh copy of the exact mock and locks the screen only when
+the result matches. A drag is repeated in a straight line from its start to its
+end. A screen that shows something new each time, such as a random number,
+cannot be locked. Neither can one that comes after a submitted form or after
+more than 100 steps. The same goes for a screen that needs something Review does
+not record, such as a slider, a shortcut, a zoom with the wheel or trackpad, or
+the exact path of a drag. The message then offers `Start again`, which restarts
+the mock and keeps your screens, marks, and notes.
 
 One review holds up to eight screens. The strip above the mock lists them in the
 order in which they are sent. Select a screen to recreate it and go on marking.

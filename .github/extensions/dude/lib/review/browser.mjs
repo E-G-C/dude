@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { UNSUPPORTED_REASONS, createInspector, imageIsStatic, joinDates, validScrolls } from '../../ui/review/inspector.mjs';
+import { DRAG_MOVES, UNSUPPORTED_REASONS, createInspector, imageIsStatic, joinDates, validScrolls } from '../../ui/review/inspector.mjs';
 import { captureAnchorMatches, capturedElement, probePoint, projectAnnotation, insideClip, clipHidesAnchor } from '../../ui/review/geometry.mjs';
 import { CAPTURE_WARNING, HURRIED_WARNING, REVIEW_LIMITS, ReviewError, assertImageSize, element, hash, imageTooLarge, same } from './data.mjs';
 import { verifyComposite } from './png.mjs';
@@ -332,24 +332,31 @@ function createReplay(doc, win, inspector) {
     else if (doc.activeElement !== node) node.focus({ preventScroll: true });
     if (!doc.hasFocus() || doc.activeElement !== node) refuse();
   }
+  // In a drag only the page acts, as in the app's copy. By itself, this browser would select text, or take a link along instead of clicking it.
+  const plain = new win.CSSStyleSheet();
+  plain.replaceSync('* { user-select: none !important; -webkit-user-drag: none !important }');
   return {
     /** The recorded point on the exact target, in view and not covered. */
     aim({ target, x, y }) {
       inspector.assertReady();
-      control = inspector.resolveTarget(target);
+      const pressed = inspector.resolveTarget(target);
       const root = doc.scrollingElement ?? doc.documentElement;
-      const point = () => { const r = control.getBoundingClientRect(); return { x: r.left + r.width * x, y: r.top + r.height * y }; };
-      const open = () => { const at = point(); return control.contains(doc.elementFromPoint(at.x, at.y)); };
+      const point = () => { const r = pressed.getBoundingClientRect(); return { x: r.left + r.width * x, y: r.top + r.height * y }; };
+      // As for a mark, another part of the same drawing will do: letters can start a little earlier in this browser.
+      const under = () => { const at = point(), found = doc.elementFromPoint(at.x, at.y);
+        return pressed.contains(found) ? pressed : pressed.closest('svg')?.contains(found) ? found : null; };
       // Scrolling is not an action, so center the point itself; a target can be
       // taller than its port. The recorded offsets are restored afterward.
-      if (!open()) for (let port = control.parentElement ?? root; port; port = port.parentElement) {
+      if (!under()) for (let port = pressed.parentElement ?? root; port; port = port.parentElement) {
         const at = point(), r = port === root ? { left: 0, top: 0, width: win.innerWidth, height: win.innerHeight } : port.getBoundingClientRect();
         port.scrollBy({ left: at.x - r.left - r.width / 2, top: at.y - r.top - r.height / 2, behavior: 'instant' });
       }
-      if (!open()) refuse();
+      control = under();
+      if (!control) refuse();
       return point();
     },
     over() { if (!control.matches(':hover')) refuse(); return true; },
+    dragging(on) { doc.adoptedStyleSheets = on ? [...doc.adoptedStyleSheets, plain] : doc.adoptedStyleSheets.filter(s => s !== plain); },
     away: () => !doc.querySelector(':hover'),
     keys(target) { inspector.assertReady(); focus(inspector.resolveTarget(target)); return true; },
     /** The next input that brings a control to its recorded value, or `done`. */
@@ -401,7 +408,7 @@ async function replayTrace(trace, { ask, parent, send, sendFrame, signal, deadli
     }
     return probe();
   }, signal, ['review_anchor_invalid', 'review_capture_mismatch'], 20);
-  const mouse = (type, point, buttons = 0) => send('Input.dispatchMouseEvent', { type, ...point, buttons,
+  const mouse = (type, point, buttons = 0, to = send) => to('Input.dispatchMouseEvent', { type, ...point, buttons,
     ...(type === 'mouseMoved' ? {} : { button: 'left', clickCount: 1 }) });
   const press = async (name, shift = false) => {
     const text = { Enter: '\r', Space: ' ' }[name];
@@ -412,15 +419,25 @@ async function replayTrace(trace, { ask, parent, send, sendFrame, signal, deadli
   await parent("(() => { const frame = document.querySelector('iframe'); frame.style.pointerEvents = 'auto'; frame.focus(); })()");
   for (const step of trace) {
     ahead -= 1;
-    if (step.kind === 'click') {
+    if (step.kind === 'click' || step.kind === 'drag') {
       // Input routing trails layout, so press only once the pointer has arrived.
       const point = await settled(async () => {
         const at = await ask('aim', step);
         await mouse('mouseMoved', at);
         return await ask('over') && at;
       });
+      if (step.kind === 'click') {
+        await mouse('mousePressed', point, 1);
+        await mouse('mouseReleased', point);
+        continue;
+      }
+      await ask('dragging', true);
       await mouse('mousePressed', point, 1);
-      await mouse('mouseReleased', point);
+      // A move that does not name the button would end a capture of the pointer. Outside the window, only the frame itself can be told.
+      const at = part => ({ x: point.x + step.dx * part, y: point.y + step.dy * part, button: 'left' });
+      for (const part of DRAG_MOVES) await mouse('mouseMoved', at(part), 1, sendFrame);
+      await mouse('mouseReleased', at(1), 0, sendFrame);
+      await ask('dragging', false);
       continue;
     }
     if (step.kind === 'key') {

@@ -235,9 +235,9 @@ export function workingState(value) {
 }
 
 /** One fixed field order, so a trace has one serialization and one digest. */
-function step({ kind, target: { selector, tag, type, name }, x, y, value, key, shift }) {
+function step({ kind, target: { selector, tag, type, name }, x, y, dx, dy, value, key, shift }) {
   return { kind, target: { selector, tag, type, name },
-    ...(kind === 'click' ? { x, y } : kind === 'key' ? { key, shift } : { value }) };
+    ...(kind === 'click' ? { x, y } : kind === 'drag' ? { x, y, dx, dy } : kind === 'key' ? { key, shift } : { value }) };
 }
 /** A locked screen has its view and action state before it has its first mark. */
 function snapshot(value) {
@@ -287,7 +287,8 @@ export function sealedSnapshot(snapshot, index, imageRevision, capture) {
   const count = (...kinds) => trace.filter(s => kinds.includes(s.kind)).length;
   return { id, label: snapshot.label, filename, imageRevision, width: capture.width, height: capture.height,
     viewport: view.viewport, scrolls: view.scrolls,
-    traceSummary: { steps: trace.length, clicks: count('click'), edits: count('input', 'change'), keys: count('key') },
+    // A drag counts as a click, because sealed summaries and reports know only these three kinds.
+    traceSummary: { steps: trace.length, clicks: count('click', 'drag'), edits: count('input', 'change'), keys: count('key') },
     traceRevision: hash(JSON.stringify(trace)), annotationRevision: hash(JSON.stringify(annotations)), capture };
 }
 

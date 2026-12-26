@@ -2734,8 +2734,9 @@ async function startReviewer(context, { width = 320, height = 240, deviceScale =
     inspect,
     target,
     record: (step) => { trace.push(step); },
-    async click(selector, { x = 0.5, y = 0.5 } = {}) {
-      const step = { kind: 'click', target: await target(selector), x, y };
+    /** With a `slip`, it is recorded as WebKit would do it: the hand moves on, and a link or a label still gets its click. */
+    async click(selector, { x = 0.5, y = 0.5, slip = 0 } = {}) {
+      const step = { kind: 'click', target: await target(selector), x, y, ...(slip ? { kind: 'drag', dx: slip, dy: 0 } : {}) };
       const point = await until(async () => {
         const at = await source.evaluate(`(() => { const r = document.querySelector(${quote(selector)}).getBoundingClientRect(); return { x: r.left + r.width * ${x}, y: r.top + r.height * ${y} }; })()`);
         await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
@@ -3125,6 +3126,9 @@ test('100 a direct capture reaches the same screen from its recorded actions alo
           'Shift held with a key': [async () => { await reviewer.type('#what', 'Call', 'input'); await reviewer.press('Enter', 13, true); },
             "document.getElementById('items').textContent === 'Call later'"],
           'a link inside the page': [() => reviewer.click('#jump'), "location.hash === '#far' && scrollY > 0 && document.getElementById('jump').textContent === 'Jumped'"],
+          'a hand that slips on a label and on a link, where this browser alone would select text or take the link along': [async () => {
+            await reviewer.click('label:has(#two)', { x: 0.7, slip: 8 }); await reviewer.click('#jump', { x: 0.2, slip: 12 });
+          }, "document.getElementById('two').checked && document.getElementById('jump').textContent === 'Jumped'"],
           'a target that was scrolled into view, then both scroll positions': [async () => {
             await reviewer.evaluate("document.getElementById('far').scrollIntoView({ block: 'center' })"); await reviewer.click('#far');
             await reviewer.evaluate("scrollTo(0, 35); document.getElementById('list').scrollTop = 95");
@@ -3616,11 +3620,13 @@ chart.innerHTML = '<rect width="' + width + '" height="30" fill="#eee"/><path d=
         const revisions = async (html) => { await reviewer.open(html); return Promise.all(['', 'true'].map((exact) => reviewer.inspect(`stateRevision(${exact})`))); };
         const [theirs, theirsExact] = await revisions(other), [ours, oursExact] = await revisions(page());
         assert.deepEqual([ours === theirs, oursExact === theirsExact], [true, false], 'only its numbers differ, and within one browser they count');
+        // A press on the box, just before its label begins. Where the box is narrower, the letters are there already.
+        await reviewer.click('#chart > rect', { x: await reviewer.evaluate("(({ left, width }) => (label.getBoundingClientRect().left - 2 - left) / width)(chart.querySelector('rect').getBoundingClientRect())") });
         const snapshot = await reviewer.lock({ pins: ['#label'] });
-        const cases = [[other, null], [page({ label: 'Comment moved' }), 'review_capture_mismatch'], [page({ line: 'T' }), 'review_capture_mismatch'], [page({ icon: 'old' }), 'review_capture_mismatch']];
+        const cases = [[other, null], [page({ wider: 0.9 }), null], [page({ label: 'Comment moved' }), 'review_capture_mismatch'], [page({ line: 'T' }), 'review_capture_mismatch'], [page({ icon: 'old' }), 'review_capture_mismatch']];
 
         // Act
-        const outcomes = await inGroups(cases, ([html]) => captureDirectly(/** @type {string} */ (html), snapshot), 4);
+        const outcomes = await inGroups(cases, ([html]) => captureDirectly(/** @type {string} */ (html), snapshot));
 
         // Assert
         assert.deepEqual(outcomes.map(({ code }) => code), cases.map(([, code]) => code));
@@ -18862,9 +18868,10 @@ const draw = (value) => { $('redrawn').innerHTML = '<input id="again">'; $('agai
   await records('what the page does by itself', () => press('#busy'), [['click', '#busy', 0.5, 0.5]]);
   // A hand slips. The browser still presses what holds both places, unless that is not the pressed control any more.
   const slip = async (selector, by) => { const at = await rig.reach(selector); await rig.drag(at, [at[0] + by, at[1]]); };
-  await records('a press that slips by 6 px', () => slip('#plain', 6), [['click', '#plain', 0.5, 0.5]]);
-  await records('a press on an icon that ends beside it, on the same button', () => slip('#shape', 12), [['click', '#shape', 0.5, 0.5]]);
-  await records('a press that someone takes back', () => slip('#plain', 400), []);
+  await records('a press that slips by 2 px', () => slip('#plain', 2), [['click', '#plain', 0.5, 0.5]]);
+  await records('a press that slips by 3 px', () => slip('#plain', 3), [['drag', '#plain', 0.5, 0.5, 3, 0]]);
+  await records('a press on an icon that ends beside it, on the same button', () => slip('#shape', 12), [['drag', '#shape', 0.5, 0.5, 12, 0]]);
+  await records('a press that someone takes back', () => slip('#plain', 400), [['drag', '#plain', 0.5, 0.5, 400, 0]]);
   // This browser commits a field that is taken away while someone types in it.
   await records('a field drawn again at every letter', async () => { await press('#again'); await type('abc'); }, [['click', '#again', 0.5, 0.5], ['change', '#again', 'abc']]);
   await records('held keys and shortcuts', async () => { await press('#text'); await key('ArrowLeft', 4); await key('ArrowLeft', 1); await key('ArrowLeft', 0, { autoRepeat: true }); await key('ArrowLeft'); }, [['click', '#text', 0.5, 0.5], ['key', '#text', 'ArrowLeft', false]]);
@@ -18877,8 +18884,10 @@ const draw = (value) => { $('redrawn').innerHTML = '<input id="again">'; $('agai
 
 test('100 a repeated press or key does what this browser did, unless the page canceled it', T100, (context) => inPlay(context, 'repeating', `
 <svg id="art" width="101" height="41"><rect id="part" x="10" y="5" width="80" height="30"/></svg><p><button id="button">Button</button><button id="stubborn">Stubborn</button><input type="checkbox" id="box"><input type="checkbox" id="kept">
-<a id="link" href="#log">Link</a><input id="field"><button id="open">Open</button></p><dialog id="dialog"><button id="inside">In</button></dialog><p id="log"></p><script>
+<a id="link" href="#log">Link</a><input id="field"><button id="open">Open</button> <b id="handle" style="user-select:none">Handle</b></p><dialog id="dialog"><button id="inside">In</button></dialog><p id="log"></p><script>
 const say = (text) => { document.getElementById('log').textContent += text + ' '; };
+// Like the dividers of mockup 113, this handle is drawn again at every move, so the browser sends no click at the end.
+addEventListener('pointermove', (e) => { if (e.buttons) handle.replaceWith(handle.cloneNode(true)); });
 // Everything that a recorded step stands for. Which letters were typed, one by one, is not recorded.
 for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'keydown', 'keyup', 'change']) addEventListener(type, (e) => {
   if (!/^[a-z]$/.test(e.key ?? '')) say(type + ':' + (e.key ?? e.target.id) + (e.target.closest('svg') ? '@' + Math.round(e.clientX) + ',' + Math.round(e.clientY) : ''));
@@ -18886,6 +18895,7 @@ for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click',
 stubborn.onkeydown = kept.onkeydown = (e) => e.preventDefault(); button.onclick = () => say('PRESSED'); field.onfocus = () => say('ENTERED'); field.onblur = () => say('LEFT'); open.onclick = () => dialog.showModal();</script>`.replace('open.onclick', "document.getElementById('open').onclick"), async (rig) => {
   const { press, key, type } = rig, focusOn = (id) => rig.mock(`document.getElementById('${id}').focus()`);
   await press('#part', { x: 0.25, y: 0.6 });
+  await rig.drag(await rig.reach('#handle'), await rig.at('#button'));
   await press('#button'); await key('Enter'); await key('Space');
   await press('#stubborn'); await key('Enter');
   for (const id of ['box', 'kept']) { await focusOn(id); await key('Space'); }
@@ -18953,6 +18963,50 @@ addEventListener('keydown', (e) => { if (e.key === 'd' && e.target === document.
   assert.match(refused.message, /^Review does not record a shortcut or a held key, and without it this screen is different/);
 }));
 
+test('100 a dragged map is locked and sealed where it was, and Pause names the path of a drag if it mattered', T100, (context) => inPlay(context, 'dragging', `<style>#stage{width:640px;height:300px;overflow:hidden;user-select:none}rect{fill:#cde}</style>
+<div id="stage"><svg id="map" width="900" height="500"><g id="one"><rect x="250" y="150" width="120" height="40"/><text x="280" y="175">First</text></g><g id="two"><rect x="450" y="230" width="120" height="40"/><text x="480" y="255">Second</text></g></svg></div><p id="opened">-</p><script>
+// Like the diagram viewer of Canvas: the stage captures the pointer, the map stops at its edges, and a box opens only if nothing was dragged.
+// It draws once in each frame, and no more after the release.
+let x = 0, y = 0, first = null, last, box, dragged, frame; const within = (n, least) => Math.min(0, Math.max(least, n));
+stage.onpointerdown = (e) => { if (first) return; box = e.target.closest('g'); stage.setPointerCapture(e.pointerId); first = last = e; dragged = false; };
+stage.onpointermove = (e) => { if (!stage.hasPointerCapture(e.pointerId)) return; dragged ||= Math.hypot(e.clientX - first.clientX, e.clientY - first.clientY) >= 3; if (!dragged) return;
+  x = within(x + e.clientX - last.clientX, -300); y = within(y + e.clientY - last.clientY, -200); last = e; cancelAnimationFrame(frame); frame = requestAnimationFrame(() => { map.style.transform = 'translate(' + x + 'px,' + y + 'px)'; }); };
+stage.addEventListener('lostpointercapture', () => { first = null; cancelAnimationFrame(frame); }); stage.onclick = () => { if (!dragged && box) opened.textContent = box.id; };</script>`, async (rig) => {
+  const { harness } = rig, page = () => rig.mock("[map.style.transform.replaceAll(' ', ''), opened.textContent]");
+  const left = { button: 'left', clickCount: 1 }, [px, py] = await rig.reach('#one', 0.1, 0.3);
+  // Past its edge and back: how far the map moves then depends on the way, not only on both ends.
+  await rig.mouse('mousePressed', px, py, { ...left, buttons: 1 });
+  for (const to of [px + 60, px - 40]) await rig.mouse('mouseMoved', to, py, { button: 'left', buttons: 1 });
+  await rig.mouse('mouseReleased', px - 40, py, left);
+  const refused = await rig.run({ type: 'pause' });
+  assert.equal(refused.code, 'review_capture_mismatch');
+  assert.match(refused.message, /^Review does not record the exact path of a drag, and without it this screen is different, so nothing was locked\./);
+  assert.deepEqual(await page(), ['translate(-100px,0px)', '-']);
+
+  // It starts on a box, which it does not open.
+  assert.ok((await rig.run({ type: 'restart' })).ok);
+  const from = await rig.reach('#one', 0.1, 0.3);
+  await rig.drag(from, [from[0] - 120, from[1] - 60]);
+  await rig.pause();
+  assert.deepEqual(await page(), ['translate(-120px,-60px)', '-']);
+  await rig.box([125, 85], [255, 135]);
+  // The next one ends outside the window, where only the frame that has the pointer hears of it. The release tells of a place that no move
+  // did, so the map is not there. After that, a box still opens.
+  await rig.play();
+  const { sessionId } = await attachT010SourceFrame(harness), start = await rig.reach('#one', 0.1, 0.3), end = [start[0] + 20, -30];
+  await rig.mouse('mousePressed', ...start, { ...left, buttons: 1 });
+  for (const y of [start[1] / 2, end[1]]) await rig.page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: end[0], y, button: 'left', buttons: 1 }, sessionId);
+  await rig.page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: end[0], y: end[1] - 5, ...left }, sessionId);
+  await rig.press('#two', { x: 0.1, y: 0.3 });
+  await rig.pause();
+  assert.deepEqual(await page(), ['translate(-100px,-192px)', 'two']);
+  assert.deepEqual((await rig.steps()).map(([kind, target]) => `${kind} ${target}`), ['drag #one > rect', 'drag #one > rect', 'click #stage'], 'a click goes to what has the pointer');
+  await rig.box([345, 33], [475, 83]);
+
+  // Each capture repeats this with real input, and accepts a mark only where it finds its box.
+  assert.equal((await harness.command({ type: 'seal' }, 60_000)).status, 'sealed');
+}));
+
 test('100 a zoom with the wheel is not recorded, and Pause names it if the screen looks different without it', T100, (context) => inPlay(context, 'zoom', `
 <div id="pic" style="width:200px;height:100px;background:#8bd">Map</div><p id="words">Words</p><div style="height:900px"></div>
 <script>let wide = 200; pic.addEventListener('wheel', (e) => { e.preventDefault(); wide -= e.deltaY; pic.style.width = wide + 'px'; }, { passive: false });</script>`, async (rig) => {
@@ -18974,10 +19028,8 @@ test('100 a zoom with the wheel is not recorded, and Pause names it if the scree
 }));
 
 test('100 a Pause that is refused leaves page, position, field, tool, and recording as they were', T100, (context) => inPlay(context, 'refused', `
-<input id="name"><button id="roll">Roll</button><p id="p">-</p><div style="display:flex;width:400px;height:60px"><div id="left" style="width:150px;background:#cde"></div><div id="grip" style="width:10px;background:#888"></div></div>
-<p id="words">Some words that anyone may select</p><button id="draw">Draw</button><svg width="60" height="30"><text y="12">Share</text><rect id="bar" y="16" width="9" height="9"/></svg><div style="height:900px"></div>
-<script>roll.onclick = () => { p.textContent = Math.random(); }; draw.onclick = () => { bar.setAttribute('width', Math.random() * 50); };
-grip.onpointerdown = (e) => { grip.setPointerCapture(e.pointerId); grip.onpointermove = (m) => { document.getElementById('left').style.width = m.clientX + 'px'; }; }; grip.onpointerup = () => { grip.onpointermove = null; };</script>`, async (rig) => {
+<input id="name"><button id="roll">Roll</button><p id="p">-</p><p id="words">Some words that anyone may select</p><button id="draw">Draw</button><svg width="60" height="30"><text y="12">Share</text><rect id="bar" y="16" width="9" height="9"/></svg><div style="height:900px"></div>
+<script>roll.onclick = () => { p.textContent = Math.random(); }; draw.onclick = () => { bar.setAttribute('width', Math.random() * 50); };</script>`, async (rig) => {
   await rig.mock('scrollTo(0, 7)'); await rig.press('#roll'); await rig.press('#name'); await rig.type('abc'); await rig.key('ArrowLeft');
   const page = () => rig.mock('[p.textContent, scrollY, document.activeElement.id, document.activeElement.selectionStart, document.getElementById("name").value]');
   const before = await page();
@@ -18991,18 +19043,12 @@ grip.onpointerdown = (e) => { grip.setPointerCapture(e.pointerId); grip.onpointe
   await rig.key('x');
   assert.equal(await rig.mock('document.getElementById("name").value'), 'abxc', 'the next letter goes on in the field');
 
-  // A drag is not recorded. If nothing looks different without it, it does no harm. Otherwise Pause names it.
+  // Text that the mouse selected is not repeated, and does no harm.
   assert.ok((await rig.run({ type: 'restart' })).ok);
   const [x, y] = await rig.reach('#words', 0.01), [end] = await rig.at('#words', 0.2);
   await rig.drag([x, y], [end, y]);
   assert.ok((await rig.pause()).created);
   await rig.play();
-  const grip = await rig.reach('#grip');
-  await rig.drag(grip, [grip[0] + 90, grip[1]]);
-  const width = await rig.mock("document.getElementById('left').offsetWidth"), refused = await rig.run({ type: 'pause' });
-  assert.equal(refused.code, 'review_capture_mismatch');
-  assert.match(refused.message, /^Review does not record a drag, and without it this screen is different, so nothing was locked\./);
-  assert.ok(width > 200 && await rig.mock("document.getElementById('left').offsetWidth") === width);
 
   // Between two browsers the numbers in a drawing with text do not count. Pause has only one, so there they do.
   assert.ok((await rig.run({ type: 'restart' })).ok);

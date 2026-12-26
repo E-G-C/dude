@@ -294,7 +294,7 @@ const SOURCE_PELE_SHA256 = '3268259381cc8cc8aae50d3b2e73e781210b5c9c020733c4f99c
  * Canvas server actually serves.
  */
 const SOURCE_REVIEW_MODULES = Object.freeze({
-  'ui/review/engine.mjs': '207a70dddde0438ad91bfded6b1793607a08e323b2838efd3b896061915aecab',
+  'ui/review/engine.mjs': '4eed632b7def0e5ab141d318ddbb7ad1e04bd42b97eebc27485f5177bc66deb0',
   'ui/review/geometry.mjs': '47825d1da6b40336538d83c1c345f87f5fc245d0d9bc1d8c69e379c9cb86e5a3',
   'ui/review/styles.css': '0a24004bf80cc152ff9e8babc882a9f655db24aaa0587187bd35b9a4c6f74809',
 });

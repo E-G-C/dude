@@ -80,7 +80,7 @@ export const PAUSE_REASONS = Object.freeze({
 });
 /** What a recording leaves out, in words that complete "Review does not record ...". */
 export const SKIPPED_ACTIONS = Object.freeze({
-  drag: 'a drag', zoom: 'a zoom with the wheel or trackpad', key: 'a shortcut or a held key', range: 'a slider',
+  drag: 'the exact path of a drag', zoom: 'a zoom with the wheel or trackpad', key: 'a shortcut or a held key', range: 'a slider',
   date: 'a date or time field', color: 'a color field',
   'multi-select': 'a list with several choices', 'rich-text': 'formatted text',
   'long-text': 'a text over 8 KB or with control characters',
@@ -119,6 +119,8 @@ export const TRACE_STEPS = 100;
 /** Discrete keys only. Printable typing is recorded as the edit it produced. */
 export const TRACE_KEYS = ['Enter', 'Space', 'Escape', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
   'Home', 'End', 'PageUp', 'PageDown'];
+/** Only both ends of a drag are recorded. It is repeated in a straight line, with a move at each of these parts of the way. */
+export const DRAG_MOVES = [0.25, 0.5, 0.75, 1];
 
 /**
  * The same closed action-record boundary is used by storage and the live
@@ -133,8 +135,11 @@ export function validTrace(value) {
     const target = step?.target;
     if (!closed(target, ['selector', 'tag', 'type', 'name']) || !text(target.selector, 1024) || !target.selector.trim()
       || !text(target.tag, 40) || !target.tag || !text(target.type, 40) || !text(target.name, 256)) return false;
-    if (step.kind === 'click') return closed(step, ['kind', 'target', 'x', 'y'])
-      && [step.x, step.y].every(n => Number.isFinite(n) && n >= 0 && n <= 1);
+    const point = [step.x, step.y].every(n => Number.isFinite(n) && n >= 0 && n <= 1);
+    if (step.kind === 'click') return closed(step, ['kind', 'target', 'x', 'y']) && point;
+    // The distance is in CSS pixels, and a drag can end outside the window.
+    if (step.kind === 'drag') return closed(step, ['kind', 'target', 'x', 'y', 'dx', 'dy']) && point
+      && [step.dx, step.dy].every(n => Number.isFinite(n) && Math.abs(n) <= 1000000);
     if (step.kind === 'key') return closed(step, ['kind', 'target', 'key', 'shift'])
       && TRACE_KEYS.includes(step.key) && typeof step.shift === 'boolean';
     // A password or chosen file never enters a trace, so it never reaches disk.

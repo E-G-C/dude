@@ -5,7 +5,7 @@
 // The captured page contains this bridge too. Nobody asks it anything there, so
 // without a question it must leave the page and the capture's own input alone.
 import {
-  PAUSE_REASONS, TRACE_KEYS, TRACE_STEPS, UNSUPPORTED_REASONS, createInspector, validTrace,
+  DRAG_MOVES, PAUSE_REASONS, TRACE_KEYS, TRACE_STEPS, UNSUPPORTED_REASONS, createInspector, validTrace,
 } from './inspector.mjs';
 
 const inspector = createInspector(document, window);
@@ -59,32 +59,35 @@ function down(event) {
   begin(node);
   if (event.isPrimary !== false && event.button === 0) press = { node, clientX, clientY, step: clickOn(node, event) };
 }
-const far = event => Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) > 4;
-/** A press can slip a little, and the page then still gets its click. So the drag is noted, and the press goes on. */
-const drag = event => { if (press && !press.dragged && far(event)) { press.dragged = true; skip('drag'); } };
-const CONTROL = 'a[href], button, input, textarea, summary, label, [role], [tabindex]';
+/** The diagram viewer of Canvas takes the same 3 px for a drag, and then opens nothing. */
+const far = event => Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) >= 3;
+/** A page follows only the moves, so the last one ends a drag. It is noted as well: Pause then also compares the exact look, because the path is not recorded. */
+function drag(event) {
+  if (!press) return;
+  if (!press.dragged && far(event)) { press.dragged = true; skip('drag'); }
+  Object.assign(press, { dx: event.clientX - press.clientX, dy: event.clientY - press.clientY });
+}
+/** A press on a list only opens it. */
+const recordPress = (node, step) => { if (node.closest('select')) return; if (step.target) record(step); else skip('unnamed'); };
 
 listen('pointerdown', down);
 // After a choice in a native list, WebKit can miss the release. The next press then has no pointerdown.
 listen('mousedown', event => { if (!press || far(event)) down(event); });
 listen('pointermove', event => { if (event.buttons) drag(event); });
+listen('pointerup', () => {
+  if (!press?.dragged) return;
+  const { node, step, dx, dy } = press; press = null;
+  recordPress(node, { ...step, kind: 'drag', dx, dy });
+});
 // The view holds every scroll position. Only a turn that the page used for itself, or a pinch, can go unrecorded.
 listen('wheel', event => setTimeout(() => { if (event.defaultPrevented) skip('zoom'); }));
 listen('gesturechange', () => skip('zoom'));
 listen('click', event => {
-  drag(event);
   const p = press; press = null;
-  // Without a press of its own, a label passed this click on, or a key caused it. A press on a list only opens it.
-  if (!p || p.node.closest('select')) return;
-  let { step } = p;
-  // When press and release are in two places, the click goes to what holds both.
-  if (p.node.isConnected && event.target !== p.node) {
-    // The pressed element moved away from under the pointer.
-    if (!p.dragged) step = clickOn(event.target, event);
-    // The pointer left the control, which is how someone takes a press back.
-    else if (!(p.node.closest(CONTROL)?.contains(event.target) ?? true)) return;
-  }
-  if (step.target) record(step); else skip('unnamed');
+  // Without a press of its own, a drag is recorded already, a label passed this click on, or a key caused it.
+  if (!p) return;
+  // If the pressed element moved away from under the pointer, the click goes to what holds both places.
+  recordPress(p.node, p.node.isConnected && event.target !== p.node ? clickOn(event.target, event) : p.step);
 });
 listen('keydown', event => {
   const node = event.target, key = event.key === ' ' ? 'Space' : event.key;
@@ -180,6 +183,18 @@ function releaseFocus() {
   Object.assign(HTMLElement.prototype, native);
   focused = null;
 }
+/** Scripted moves do not follow a captured pointer either, so a copy keeps that as well. */
+let captured = null;
+const ownCapture = {
+  setPointerCapture() { captured = this; },
+  hasPointerCapture() { return captured === this; },
+  releasePointerCapture() {
+    if (captured !== this) return;
+    captured = null;
+    send(this, new PointerEvent('lostpointercapture', { bubbles: true, composed: true, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+  },
+};
+const nativeCapture = Object.fromEntries(Object.keys(ownCapture).map(name => [name, Element.prototype[name]]));
 /** Waits up to 8 s for a still page on which `find` succeeds. A hidden window gets no frames, and its time does not count. */
 async function settled(find) {
   let left = 8000, last = performance.now(), refusal;
@@ -208,17 +223,33 @@ function aim({ target, x, y }) {
   if (!found) throw new Error('review_capture_mismatch');
   return found;
 }
-/** A page may listen to any of the five events, so a click alone would not repeat a press. */
-async function repeatClick(step) {
+/** A page may listen to any of these events, so a click alone would not repeat a press. A drag is a press with moves before its end. */
+async function repeatPress(step) {
   const { node, x, y } = await settled(() => aim(step));
   const init = { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, detail: 1,
     pointerId: 1, pointerType: 'mouse', isPrimary: true };
   const mouse = send(node, new PointerEvent('pointerdown', { ...init, buttons: 1 }));
   if (mouse && send(node, new MouseEvent('mousedown', { ...init, buttons: 1 }))) focus(node.closest(FOCUSED_BY_PRESS));
-  // The page can have moved or replaced the element by now. The click then goes to what holds both places.
-  const under = () => document.elementFromPoint(x, y) ?? document.body, up = under();
+  // The page can have captured the pointer by now, or moved or replaced the element.
+  const under = () => captured ?? document.elementFromPoint(init.clientX, init.clientY) ?? document.documentElement;
+  if (step.kind === 'drag') {
+    // A page may follow the pointer only once in each frame.
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    for (const part of DRAG_MOVES) {
+      await frame();
+      Object.assign(init, { clientX: x + step.dx * part, clientY: y + step.dy * part });
+      const to = under();
+      send(to, new PointerEvent('pointermove', { ...init, buttons: 1 }));
+      if (mouse) send(to, new MouseEvent('mousemove', { ...init, buttons: 1 }));
+    }
+    await frame();
+  }
+  const up = under();
   send(up, new PointerEvent('pointerup', init));
+  captured?.releasePointerCapture();
   if (mouse) send(up, new MouseEvent('mouseup', init));
+  // No browser sends a click if the page has replaced what was dragged. Otherwise it goes to what holds both places.
+  if (step.kind === 'drag' && !node.isConnected) return;
   let both = node.isConnected ? node : under();
   while (!both.contains(up) && up.isConnected && both.parentElement) both = both.parentElement;
   send(both, new PointerEvent('click', init));
@@ -272,7 +303,7 @@ async function repeatEdit({ kind, target, value }) {
   if (list) commit(); else if (kind === 'change') focus(null);
 }
 
-const REPEAT = { click: repeatClick, key: repeatKey, input: repeatEdit, change: repeatEdit };
+const REPEAT = { click: repeatPress, drag: repeatPress, key: repeatKey, input: repeatEdit, change: repeatEdit };
 
 // ---- What Review may ask ----
 
@@ -288,7 +319,7 @@ const OPERATIONS = {
   play({ focus: back }) {
     if (!playing) {
       playing = true;
-      watch.disconnect(); releaseFocus();
+      watch.disconnect(); releaseFocus(); Object.assign(Element.prototype, nativeCapture);
       home ??= resting(); moved = resting() !== home;
     }
     if (back && held?.isConnected) held.focus({ preventScroll: true });
@@ -302,7 +333,7 @@ const OPERATIONS = {
     return { trace, skipped: [...skipped], submitted };
   },
   async replay({ trace: steps }) {
-    keepFocus();
+    keepFocus(); Object.assign(Element.prototype, ownCapture);
     for (const step of steps) await REPEAT[step.kind](step);
     trace = steps; repeated = group = steps.length;
   },
