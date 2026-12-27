@@ -54,7 +54,7 @@ const BROWSER = process.env.DUDE_CANVAS_BROWSER
   ?? '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 const REQUIRED = process.env.DUDE_CANVAS_BROWSER_REQUIRED === '1';
 const DEADLINE = 20_000;
-const PUBLISHED_APP_SHA256 = '4840d2c47b4bc86bae0de06da8b9106ca4b7f60d9891d0931fef38fa90c3da55';
+const PUBLISHED_APP_SHA256 = 'b7fd033ba73392a878c91daa81b8f88ffcaee7abead1c04c7568b945e99d34ce';
 /*
  * 085 App theme: every Canvas server here serves `/` with the one Canvas
  * preference, read from this owned, project-relative home, never the real
@@ -5492,7 +5492,7 @@ test('T011 browser: complete finder, six owner forms, keyboard context, late rea
     await choose(page, 'Show', 'Closed');
     await until(() => evaluate(page, `document.querySelectorAll('[data-work-path]').length === 2`), '2 closed records');
     await click(page, `document.querySelector('[data-work-path=".dude/ideas/054-resolved-without-implementation.md"]')`);
-    await visible(page, 'Closed without a definition package; it was not necessarily implemented.');
+    await visible(page, 'Closed without a definition package. Activity shows how it ended.');
     await clearSelection();
     await until(() => evaluate(page, `document.querySelectorAll('[data-work-path]').length === 54`), 'all 54 records');
 
@@ -14034,5 +14034,60 @@ test('120 viewer: prerequisites, task flow with its filter, design loop, and tea
     await compare(['You > Dude', 'Dude > Core', 'Dude > Pack', 'Dude > Local']);
     await pick('Reviewer');
     await until(() => evaluate(page, `[...document.querySelectorAll('h2')].some(node => node.getClientRects().length && node.textContent.trim() === 'Reviewer')`), 'the profile of the specialist');
+  });
+});
+
+/* ------------------------------ 121: express shipping in the Ship dialog */
+
+test('121 Ship dialog: with the keyboard alone, express shipping sends what is still allowed, and a cancel brings back the full path and all three checkboxes', {
+  timeout: 120_000,
+  concurrency: false,
+}, async context => {
+  if (!browserReady(context)) return;
+  await withPackJourney(context, 'install', { name: '121-ship' }, async ({ fixture, page, network }) => {
+    const LOOK = 'change how something looks', SCREEN = 'add or rearrange a screen', ARCHITECTURE = 'change the architecture, a public interface, or stored data';
+    /** Tab until this is true for the focused element. @param {string} expected */
+    const tabTo = async expected => {
+      const reached = () => evaluate(page, `(node => ${expected})(document.activeElement)`);
+      for (let stop = 0; stop < 60 && !await reached(); stop += 1) await press(page, 'Tab');
+      assert.equal(await reached(), true, `Tab reaches ${expected}`);
+    };
+    const onButton = (/** @type {string} */ words) => `node.localName === 'button' && node.textContent.trim() === '${words}'`;
+    /** Wait until exactly these are selected in the dialog, or until it is closed. @param {string[] | null} expected */
+    const shows = expected => until(async () => isDeepStrictEqual(await evaluate(page, `(() => { const dialog = document.querySelector('dialog[open]');
+      return dialog && [...dialog.querySelectorAll('[aria-checked="true"]')].map(node => node.parentElement.querySelector('label').firstChild.textContent); })()`), expected), `the dialog with ${expected}`);
+    const chooseExpress = async () => {
+      await press(page, 'Enter');
+      await shows(['Full path']);
+      await press(page, 'ArrowDown');
+      await shows(['Express shipping', LOOK, SCREEN, ARCHITECTURE]);
+    };
+    const deselect = async (/** @type {string} */ words) => {
+      await tabTo(`node.role === 'checkbox' && node.parentElement.textContent === '${words}'`);
+      await press(page, ' ', 'Space');
+    };
+
+    await tabTo(`node.matches('[data-work-path]')`);
+    await press(page, 'Enter');
+    await until(() => evaluate(page, `[...document.querySelectorAll('.dude-status-card button')].some(node => node.textContent === 'Ship' && node.ariaDisabled !== 'true')`), 'the work item');
+    await tabTo(onButton('Ship'));
+    await chooseExpress();
+    await deselect(LOOK);
+    await shows(['Express shipping', SCREEN, ARCHITECTURE]);
+    await tabTo(onButton('Cancel'));
+    await press(page, 'Enter');
+    await shows(null);
+    // Canvas hears of it in the next frame. A person needs longer than that for the next key.
+    await evaluate(page, `new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))`);
+
+    await chooseExpress();
+    await deselect(SCREEN);
+    await shows(['Express shipping', LOOK, ARCHITECTURE]);
+    await tabTo(onButton('Ship'));
+    await press(page, 'Enter');
+    await visible(page, 'Ship: sent to Dude');
+    const { kind, ideaPath, specPath } = fixture.work, body = { action: 'ship', target: { kind, ideaPath, specPath }, confirmed: true, express: { allow: ['look', 'architecture'] } };
+    assert.deepEqual(network.filter(request => request.path === '/api/actions/lifecycle').map(request => request.body), [body], 'only the second one was sent');
+    assert.deepEqual(await evaluate(page, `JSON.parse(document.querySelector('.dude-status-card pre').textContent)`), body, 'and Session prompt shows it');
   });
 });

@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "submissionId": "5bb05947-6cf7-49a9-8c2f-830c63052d05",
+  "scope": {
+    "kind": "feature",
+    "ideaPath": ".dude/ideas/121-canvas-direct-fix.md",
+    "specPath": ".dude/specs/121-canvas-direct-fix/spec.md"
+  },
+  "preview": {
+    "artifact": {
+      "path": ".dude/specs/121-canvas-direct-fix/design/express-shipping-dialog.html",
+      "revision": "sha256:05aaa1a4d5f79b0e692830f7076cb01b053e51da1d092a08badf7db69749fb51"
+    },
+    "assets": []
+  },
+  "requestRef": "design:121-canvas-direct-fix:round-2",
+  "requestRevision": "round-2",
+  "state": {
+    "snapshots": [],
+    "notes": "",
+    "palette": null,
+    "tool": "select",
+    "selectedId": null,
+    "caret": null
+  }
+}

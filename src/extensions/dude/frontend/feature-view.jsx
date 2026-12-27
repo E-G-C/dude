@@ -1,8 +1,10 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, Inbox, MessageSquare, X } from 'lucide-react';
 import { Button } from './components/ui/button.jsx';
-import { Field, FieldLabel } from './components/ui/field.jsx';
+import { Checkbox } from './components/ui/checkbox.jsx';
+import { Field, FieldLabel, FieldLegend, FieldSet } from './components/ui/field.jsx';
 import { Menu, MenuContent, MenuGroup, MenuItem, MenuTrigger } from './components/ui/menu.jsx';
+import { RadioGroup, RadioGroupItem } from './components/ui/radio-group.jsx';
 import { Spinner } from './components/ui/spinner.jsx';
 import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs.jsx';
 import { Textarea } from './components/ui/textarea.jsx';
@@ -31,16 +33,23 @@ const ACTIONS = { define: 'Define', ship: 'Ship', work: 'Start work', flag: 'Fla
   track: 'Track in Beads' };
 const ICON = { define: 'defined', ship: 'play', work: 'play', flag: 'flag', reopen: 'restore', track: 'epic' };
 const CONFIRM = {
-  ship: 'Dude runs the remaining work up to the next gate or stop.',
+  ship: true,
   reopen: 'It returns to Captured so it can be defined or shipped again.',
   track: 'Beads becomes the live task authority and tasks.md becomes a one-way mirror.',
 };
+// 121: the two ways in the Ship dialog, and what the user can allow in express shipping. The server knows the same three values.
+const WAYS = { full: ['Full path', 'Dude stops when it needs your decision.'],
+  express: ['Express shipping', 'Done in one go. The Reviewer decides in your place, and you see its decisions with the result.'] };
+const ALLOW = { look: 'change how something looks', screens: 'add or rearrange a screen',
+  architecture: 'change the architecture, a public interface, or stored data' };
+// The dialog starts with the full path, and express shipping starts with everything allowed.
+const SHIP = { way: 'full', look: true, screens: true, architecture: true };
 const NOTE = new Set(['flag', 'brainstorm']);
 const targetFor = (action, row) => (action === 'reopen' || !row.specPath ? { kind: 'idea', ideaPath: row.ideaPath }
   : { kind: 'feature', ideaPath: row.ideaPath, specPath: row.specPath });
 // The exact closed request body Canvas sends; a user note travels inside it as data, never as a command.
-const bodyFor = (action, row, note) => ({ action, target: targetFor(action, row), ...(CONFIRM[action] && { confirmed: true }),
-  ...(NOTE.has(action) && note?.trim() && { note }) });
+const bodyFor = (action, row, note, express) => ({ action, target: targetFor(action, row), ...(CONFIRM[action] && { confirmed: true }),
+  ...(NOTE.has(action) && note?.trim() && { note }), ...(express && { express }) });
 function actionsFor(stage, row) {
   const feature = Boolean(row.specPath), work = feature ? ['work'] : [], track = feature && row.lane !== 'tracked' ? ['track'] : [];
   if (stage === 'Closed') return ['reopen'];
@@ -93,25 +102,49 @@ function capturedStepSub(p) {
   return p?.unansweredQuestions > 0 ? `${plural(p.unansweredQuestions, 'question')} open` : 'Waiting to be defined';
 }
 
+/** The choice in the Ship dialog: Dude stops for the user, or ships in one go within the selected limits. */
+function ShipChoice({ id, ship, onShip }) {
+  return <>
+    <RadioGroup aria-labelledby={`${id}-c`} value={ship.way} onValueChange={way => onShip({ ...ship, way })}>
+      {Object.entries(WAYS).map(([way, [text, hint]]) => <div key={way} className="inline-flex items-start gap-2 max-w-full min-w-0">
+        <RadioGroupItem id={`${id}-${way}`} value={way} aria-labelledby={`${id}-${way}-label`} />
+        <label id={`${id}-${way}-label`} htmlFor={`${id}-${way}`} className="min-w-0 min-h-6 flex-1 break-words pt-0.5 cursor-pointer text-foreground">
+          {text}<span className="dude-option-hint">{hint}</span></label>
+      </div>)}
+    </RadioGroup>
+    {ship.way === 'express' && <FieldSet className="gap-1.5 ps-8">
+      <FieldLegend variant="label">Allow Dude to</FieldLegend>
+      <div className="grid gap-2 min-w-0">
+        {Object.entries(ALLOW).map(([change, text]) => <div key={change} className="inline-flex items-start gap-2 max-w-full">
+          <Checkbox id={`${id}-${change}`} checked={ship[change]} onCheckedChange={on => onShip({ ...ship, [change]: on })} />
+          <label htmlFor={`${id}-${change}`} className="min-w-0 break-words pt-0.5 cursor-pointer text-foreground">{text}</label>
+        </div>)}
+      </div>
+    </FieldSet>}
+  </>;
+}
+
 function StatusCard({ data, row, p, design, requests, preview, view, onView, onInbox, onRequest, onReview }) {
-  const id = useId(), dialog = useRef(null);
+  const id = useId(), dialog = useRef(null), [ship, setShip] = useState(SHIP);
   const stage = p?.stage ?? row.stage, c = p?.tasks || row.counts, act = view.act;
   // The confirmation is a native modal dialog: the page behind is inert, Escape cancels, and focus returns to the action.
   useEffect(() => {
     const box = dialog.current;
-    if (view.confirm && !box.open) box.showModal();
+    // 121: not right now, because the first radio button gets the focus, and its group is complete only after this effect.
+    if (view.confirm && !box.open) queueMicrotask(() => box.showModal());
     if (!view.confirm && box.open) box.close();
   }, [view.confirm]);
   const gate = hasDesignGate(p);
   const blocker = lifecycleBlocker(data), sending = act?.phase === 'sending';
   const why = sending ? 'Sending…' : blocker?.text;
   const label = action => (action === 'work' && (c?.done || c?.inProgress) ? 'Continue work' : ACTIONS[action]);
+  const express = view.confirm === 'ship' && ship.way === 'express' ? { allow: Object.keys(ALLOW).filter(change => ship[change]) } : undefined;
   const send = async (action, note) => {
     const before = fingerprint(data, row, p);
     const sentNote = NOTE.has(action) && note?.trim() ? note : '';
-    onView({ act: { action, phase: 'sending', note: sentNote }, compose: null, confirm: null, note: '' });
-    const result = await data.lifecycleAction(bodyFor(action, row, sentNote));
-    onView({ act: { action, phase: result.status, reason: result.reason, before, note: sentNote } });
+    onView({ act: { action, phase: 'sending', note: sentNote, express }, compose: null, confirm: null, note: '' });
+    const result = await data.lifecycleAction(bodyFor(action, row, sentNote, express));
+    onView({ act: { action, phase: result.status, reason: result.reason, before, note: sentNote, express } });
   };
   const start = action => {
     if (why) return;
@@ -134,7 +167,8 @@ function StatusCard({ data, row, p, design, requests, preview, view, onView, onI
   const currentFp = fingerprint(data, row, p);
   const applied = Boolean(act?.phase === 'sent' && act.before !== null && act.before !== undefined && currentFp !== null && currentFp !== act.before);
   const previewAction = view.compose || view.confirm || act?.action || list[0];
-  const previewNote = view.compose ? view.note : (!view.confirm && act?.action === previewAction ? act?.note : '');
+  const last = !view.confirm && act?.action === previewAction ? act : null;
+  const payload = bodyFor(previewAction, row, view.compose ? view.note : last?.note, express ?? last?.express);
   return <section className="dude-status-card" aria-labelledby={`${id}-h`}>
     <div className="flex flex-wrap items-center gap-2 min-w-0"><Glyph k={glyph} /><h2 id={`${id}-h`}>{headline}</h2><span className="dude-quiet">Who acts: {who}</span></div>
     <p>{context}</p>
@@ -189,15 +223,20 @@ function StatusCard({ data, row, p, design, requests, preview, view, onView, onI
           : 'Sent to Dude. Waiting for recorded workspace update...'}</Notice>
         : <Notice intent="warning" title={act.phase === 'uncertain' ? 'Delivery uncertain' : `${ACTIONS[act.action]} was not sent`}>{act.reason}</Notice>)}</div>
     <details className="dude-disclosure"><summary>Session prompt</summary>
-      <pre className="dude-markdown-code">{JSON.stringify(bodyFor(previewAction, row, previewNote), null, 1)}</pre></details>
-    <dialog ref={dialog} aria-labelledby={`${id}-c`} aria-describedby={`${id}-d`} className="dude-confirm" onClose={() => onView({ confirm: null })}>
+      <pre className="dude-markdown-code">{JSON.stringify(payload, null, 1)}</pre></details>
+    <dialog ref={dialog} aria-labelledby={`${id}-c`} aria-describedby={`${id}-d`} className="dude-confirm"
+      onClose={() => { onView({ confirm: null }); setShip(SHIP); }}>
       {view.confirm && <>
-        <h2 id={`${id}-c`}>Confirm: {ACTIONS[view.confirm]}</h2>
-        <div id={`${id}-d`}><p>{ACTIONS[view.confirm]} <b>{row.number} {row.title}</b>. {CONFIRM[view.confirm]}</p>
-          <p className="dude-quiet">Cancel leaves your session and workspace unchanged.</p>
-          {why && <p className="dude-why"><Ico n="warn" />{why}</p>}</div>
-        <div className="flex flex-wrap items-center gap-2 pt-2"><Button onClick={() => onView({ confirm: null })}>Cancel</Button>
-          <Button variant="default" disabled={Boolean(why)} focusableWhenDisabled onClick={() => !why && void send(view.confirm)}>{ACTIONS[view.confirm]}</Button></div>
+        <h2 id={`${id}-c`}>{view.confirm !== 'ship' && 'Confirm: '}{ACTIONS[view.confirm]}</h2>
+        {view.confirm === 'ship' ? <>
+          <p id={`${id}-d`}><b>{row.number} {row.title}</b></p>
+          <ShipChoice id={id} ship={ship} onShip={setShip} />
+        </> : <div id={`${id}-d`}><p>{ACTIONS[view.confirm]} <b>{row.number} {row.title}</b>. {CONFIRM[view.confirm]}</p>
+          <p className="dude-quiet">Cancel leaves your session and workspace unchanged.</p></div>}
+        {why && <p id={`${id}-stop`} className="dude-why"><Ico n="warn" />{why}</p>}
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-2"><Button onClick={() => onView({ confirm: null })}>Cancel</Button>
+          <Button variant="default" disabled={Boolean(why)} focusableWhenDisabled aria-describedby={why ? `${id}-stop` : undefined}
+            onClick={() => !why && void send(view.confirm)}>{ACTIONS[view.confirm]}</Button></div>
       </>}
     </dialog>
   </section>;
@@ -208,7 +247,7 @@ const STATUS = {
   'In progress': ['cur', 'In progress', 'You, to continue work', 'In progress is recorded state, not proof that an agent is working now.'],
   Blocked: ['blk', 'Blocked', 'The blocked task’s owner'],
   Completed: ['done', 'Completed', 'No one', 'Completed claims no verification or release.'],
-  Closed: ['res', 'Closed', 'No one', 'Closed without a definition package; it was not necessarily implemented. Reopen returns it to Captured.'],
+  Closed: ['res', 'Closed', 'No one', 'Closed without a definition package. Activity shows how it ended. Reopen returns it to Captured.'],
 };
 
 const UNKNOWN = { phases: 'current phase', design: 'design status', gates: 'required gate' };

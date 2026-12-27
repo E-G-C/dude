@@ -128,13 +128,17 @@ Key rules:
 ### Completion closeout timing and evidence
 
 Existing workflow owners still decide whether work is verified and ready to
-close. Once the current invocation successfully closes at least one bounded
-task or feature, Dude includes exactly one `Completion Closeout:` in that
-invocation's final response. Completed Ship work and completed release work use
-the same closeout, though Ship performs no release action. Several successful
-closes share one closeout. When later work blocks or fails, the success claims
-cover only the closed targets, and normal stop and blocker reporting still
-covers everything unfinished. No successful close means no success closeout.
+close. Once a Work or Ship run successfully closes at least one bounded task or
+feature, Dude includes exactly one `Completion Closeout:` in that run's final
+response. Several successful closes share one closeout. When later work blocks
+or fails, the success claims cover only the closed targets, and normal stop and
+blocker reporting still covers everything unfinished. No successful close means
+no success closeout.
+
+After a close outside Work and Ship, such as a direct fix, a merged pull
+request, or a release, there is no block. Dude says in the reply what closed,
+links what was delivered, and mentions uncommitted changes or a failed check.
+The evidence rules below apply to those statements too.
 
 For repository-backed work, Dude observes mutable worktree and branch state
 after the close and before composing the response, using read-only operations.
@@ -157,9 +161,8 @@ only applicable categories:
    memory authorities, with that disposition unchanged.
 
 Unsupported categories disappear entirely rather than leaving headings or
-placeholders. This keeps a bounded-task closeout small while allowing feature
-and release closeouts to include their evidenced delivery and follow-up facts.
-A Ship closeout scales by the same rule.
+placeholders. This keeps a bounded-task closeout small while allowing a feature
+closeout to include its evidenced delivery and follow-up facts.
 
 Closeout rendering is read-only and grants no authority. It performs no cleanup,
 Git or delivery change, release action, workflow transition, learning promotion,
@@ -182,7 +185,7 @@ Findings are advisory and cannot block or delay close.
 The coordinator records each result as a dated, append-only entry in
 `.dude/specs/<NNN>-<slug>/retrospective.md`; the Rubber Duck does not write the
 file. This fixed feature-package path is the durable discovery point. The
-universal `Completion Closeout:` remains independent: it neither requires nor
+`Completion Closeout:` remains independent: it neither requires nor
 links the file and works unchanged when `rubber-duck` is not installed.
 
 ## Who Owns What

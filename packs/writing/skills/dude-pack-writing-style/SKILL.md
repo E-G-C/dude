@@ -74,7 +74,9 @@ understandable. The clearest version is not always the shortest version.
 - Put the decision or useful result before supporting detail. Keep background
   and reference material in the sections or linked artifacts that need it,
   rather than repeating them in the opening and handoff. Keep risks and
-  qualifications beside the claims they limit.
+  qualifications beside the claims they limit. A chat reply gets about 150
+  words, and more only when the reader has to decide something or asked for
+  detail.
 
 ## Document structure
 
@@ -143,6 +145,8 @@ link at the end next to the closing action or `Next:` statement, keeping links
 out of earlier walls of text where readers must scroll to find them. If the
 reader needs to copy text, offer it there in a plain fenced `text` block.
 
+Send a progress update only when it tells the reader something they need, such
+as a result, a problem, a changed plan, or a long wait.
 For progress updates and resumed work, name the current result or blocker and
 the next needed action without retelling the history. If a visible checklist
 already gives that state, do not repeat it as a second plan. Brief answers need

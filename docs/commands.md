@@ -20,6 +20,7 @@ it with `@dude add pack beads`.
 | Command | Description |
 | ------- | ----------- |
 | `@dude ship [<target>]` | Advance one target through only the lifecycle stages it still needs, until it is done or an existing Work stop fires. Exactly one optional target and no flags. |
+| `@dude express ship [<target>]` | Ship one item in one go. You set what the change may do, and the Reviewer decides where Dude would otherwise stop for you. See [Express shipping](#express-shipping). |
 | `@dude status` | Read-only report of the current lane, live artifact, next step, and blockers. |
 | `@dude brainstorm <idea>` | Create or refresh one flat `.dude/ideas/<NNN>-<slug>.md` collaboration file without creating a spec package. |
 | `@dude define <slug>` | Turn the matching idea into a reusable package under `.dude/specs/<feature>/`. |
@@ -310,6 +311,9 @@ Blockers:
 - Stopped on T006@2f7b81ce: learning review found no credible alternative
 Next:
 - Run @dude status for a read-only snapshot
+Completion Closeout:
+- Closed: T003@a1b2c3d4, T004@e4f5g6h7, and T005@91ac4e2f
+- Repository state: after close, the worktree has modified implementation, task, and coordinator-log files on branch feature/expense-entry
 ```
 
 Illustrative result — pre-mutation disambiguation:
@@ -348,6 +352,41 @@ needs your approval of the exact plan before anything starts. Complete
 prerequisites are skipped and do not prove the round trip. Progress stays per
 feature: [`@dude status`](#dude-status) shows each feature's own stage.
 
+#### Express shipping
+
+With express shipping, Dude ships one item in one go, and you set the limits.
+Where Dude would otherwise stop for your decision, for example on an open
+question or a mockup, the Reviewer decides in your place.
+
+```text
+@dude express ship expense-entry
+@dude express ship expense-entry. Don't change how anything looks.
+```
+
+You can also ask for it in your own words. Without a target, Dude finds one as
+it does for `@dude ship`, which keeps its one optional target and no flags.
+
+Dude may do these things unless you rule them out for this run:
+
+- change how something looks
+- add or rearrange a screen
+- change the architecture, a public interface, or stored data
+
+Dude asks at most one question, at the start: if several items match, if the
+work needs something that you ruled out or a step that stays with you, or if
+other items have to ship first.
+
+These always stay with you: commits, pushes, merges, releases, deleting data,
+anything else that leaves your computer or can't be undone, sign-ins, costs, and
+permission prompts.
+
+At the end, you get the finished change, uncommitted, and a report that gives
+every decision with its reason and names what your limits left out. The item's
+`## Coordinator Log` keeps the decisions too. An agent run that made none of
+them has reviewed the change and checked it against your limits. If the work
+can't be finished, you get a report instead of a question. An item with a spec
+ends as `Completed`, and one without as `Closed`.
+
 ### `@dude brainstorm`
 
 Brainstorm takes a raw feature idea, a PRD, or incomplete requirements and
@@ -373,8 +412,6 @@ Supported input shapes:
 Illustrative result:
 
 ```text
-Action: brainstorm
-Updated:
 - .dude/ideas/001-authentication.md created or refreshed
 Next:
 - Review ## Idea, then edit it or answer any open-question prompts
@@ -459,8 +496,6 @@ Illustrative results:
 Definition completed:
 
 ```text
-Action: define
-Updated:
 - .dude/specs/001-authentication/spec.md created or refreshed
 - .dude/ideas/001-authentication.md updated with status: defined and exact spec_path
 - Definition event appended to .dude/ideas/001-authentication.md Coordinator Log
@@ -474,15 +509,13 @@ Next:
 Guardrail ratification required:
 
 ```text
-Action: define
-Updated:
 - .dude/specs/001-authentication/spec.md created or refreshed
 - Candidate guardrails inferred from the repo, current feature, and remembered context
+Blockers:
+- plan.md and later definition artifacts are paused until guardrails are ratified or bundle defaults are accepted
 Next:
 - Accept, edit, reject, or skip the proposed guardrails
 - Planning will continue after guardrails are ratified
-Blockers:
-- plan.md and later definition artifacts are paused until guardrails are ratified or bundle defaults are accepted
 ```
 
 On success, define updates the same idea to `status: defined`, records the exact
@@ -901,6 +934,9 @@ Updated:
 Next:
 - Run @dude work expense-entry --max 3 to continue
 - Or @dude status for a read-only snapshot
+Completion Closeout:
+- Closed: T003@a1b2c3d4, T004@e4f5g6h7, and T005@91ac4e2f
+- Repository state: after close, the worktree has modified implementation, task, and coordinator-log files on branch feature/expense-entry
 ```
 
 Illustrative result — Tracked Execution with an early stop:
@@ -916,6 +952,9 @@ Blockers:
 - Stopped after iteration 2: verification failed on dude-def
 Next:
 - Run @dude flag test-failure: <details> to route the failure, or explicitly opt in to recovery on a later Work run
+Completion Closeout:
+- Closed: dude-abc
+- Repository state: after close, the worktree has modified implementation, task, and coordinator-log files on branch feature/expense-entry
 ```
 
 Illustrative result — refusal when no execution lane is live:
@@ -973,21 +1012,23 @@ files, and outcome examples; the Work skill owns the rules.
 
 ### Completion closeouts
 
-When an invocation successfully closes at least one bounded task or feature, its
-same final response contains exactly one `Completion Closeout:`. Completed Ship
-work and completed release work use the same closeout, though Ship performs no
-release action. Several closes share that block. If later work stops, the block
-covers only the successful closures, while the usual `Blockers:` and `Next:`
-lines describe unfinished work. An invocation with no successful close has no
-success closeout.
+When a Work or Ship run successfully closes at least one bounded task or
+feature, its final response contains exactly one `Completion Closeout:`. Several
+closes share that block. If later work stops, the block covers only the
+successful closures, while the usual `Blockers:` and `Next:` lines describe
+unfinished work. A run with no successful close has no success closeout.
 
-After the closed scope, applicable categories appear in this order: repository
-state; delivery identities and links; optional cleanup; retained or proposed
-learning. Empty or inapplicable categories do not appear. Delivery entries use
-only relevant, evidenced identities and actual URLs. Cleanup names an exact
-action and target and remains explicitly optional and unexecuted. A learning
-entry only repeats a disposition already retained or proposed through the
-existing learning process; reporting never creates or persists one.
+After any other close, such as a direct fix, a merged pull request, or a
+release, Dude says in the reply what closed, links what was delivered, and
+mentions uncommitted changes or a failed check.
+
+In the block, applicable categories follow the closed scope in this order:
+repository state; delivery identities and links; optional cleanup; retained or
+proposed learning. Empty or inapplicable categories do not appear. Delivery
+entries use only relevant, evidenced identities and actual URLs. Cleanup names
+an exact action and target and remains explicitly optional and unexecuted. A
+learning entry only repeats a disposition already retained or proposed through
+the existing learning process; reporting never creates or persists one.
 
 Before reporting repository state, Dude freshly reads the mutable worktree and
 branch state after the close. Earlier evidence can support immutable delivery
@@ -1005,7 +1046,7 @@ Next:
 - Continue with T004@e4f5g6h7
 Completion Closeout:
 - Closed: T003@a1b2c3d4
-- Repository state: after close, the worktree has modified task and coordinator-log files on branch feature/authentication
+- Repository state: after close, the worktree has modified implementation, task, and coordinator-log files on branch feature/authentication
 ```
 
 Rendering the closeout is read-only. It runs no cleanup, Git, delivery, release,
@@ -1069,8 +1110,6 @@ Illustrative result:
 
 ```text
 Lane: Definition Only · Live: .dude/specs/001-authentication/
-Action: status
-Updated:
 - Current lane: Definition Only
 - Live artifact: .dude/specs/001-authentication/
 - Defined features waiting for track: 1
@@ -1085,8 +1124,6 @@ When Lightweight Execution is active, the same command should point to
 
 ```text
 Lane: Lightweight Execution · Live: .dude/specs/001-authentication/tasks.md
-Action: status
-Updated:
 - Current lane: Lightweight Execution
 - Live artifact: .dude/specs/001-authentication/tasks.md
 - Not started: 5
@@ -1094,6 +1131,8 @@ Updated:
 - Blocked: 1
 - Done: 3
 - Ready now: T004@91ac4e2f
+Blockers:
+- T006@2f7b81ce waits for access to the email service
 Next:
 - Continue execution from tasks.md
 - Or use @dude flag ... if the current blocker is a real definition or plan gap
@@ -1104,8 +1143,6 @@ state:
 
 ```text
 Lane: Tracked Execution · Live: Beads
-Action: status
-Updated:
 - Current lane: Tracked Execution
 - Tracked board from Beads: 2 ready, 1 in progress (tracker-provided, not coordinator-computed counts)
 - Defined features waiting for track: 1
@@ -1213,6 +1250,11 @@ action panel keeps a collapsed `Session prompt` disclosure showing the exact
 JSON payload. A sent action reports `Sent to Dude` and never claims applied
 until a later canonical reread finds a changed source identity. Uncertain
 delivery is reported plainly and never replayed automatically.
+
+In the `Ship` dialog, `Full path` is selected at first and works like
+`@dude ship`. With [`Express shipping`](#express-shipping), Dude ships the item
+in one go. All three checkboxes start selected, so deselect what Dude must not do
+in this run.
 
 Lifecycle actions and `New work` capture check send blockers in one fixed
 five-step order: disconnected session, unfinished artifact import, waiting
@@ -2444,15 +2486,13 @@ Illustrative result:
 
 ```text
 Lane: Lightweight Execution · Live: .dude/specs/001-authentication/tasks.md
-Action: flag
 Classified as: spec-gap
-Updated:
 - Blockage recorded as spec-gap
 - Routed to @dude-spec-lead for analysis and recommendations
-Next:
-- Run @dude define authentication before any definition artifacts are changed
 Blockers:
 - Current implementation work is blocked on the missing definition
+Next:
+- Run @dude define authentication before any definition artifacts are changed
 ```
 
 The `Classified as:` line is always present on `flag` replies, even when you
@@ -2515,8 +2555,6 @@ Lightweight Execution instead of using `@dude track`.
 Illustrative result:
 
 ```text
-Action: track
-Updated:
 - Imported .dude/specs/001-authentication/spec.md into Beads
 - Beads is now authoritative; tasks.md will mirror successful Dude-owned closes
 - Selected ready task T001@a1b2c3d4 for implementation
@@ -2561,8 +2599,6 @@ Illustrative result:
 
 ```text
 Lane: Tracked Execution · Live: Beads
-Action: sync Beads to tasks.md
-Updated:
 - Mirrored 8 Beads tasks into .dude/specs/001-authentication/tasks.md
 - Appended 1 discovered Beads issue under ## Discovered During Execution as T9001@4f2a91c0 [Shared] ... (Beads: dude-abc)
 - Refreshed the derived board region
@@ -3087,7 +3123,7 @@ all nine adopted Review static files, including the MIT `NOTICE.txt`. The Canvas
 frontend builds owned shadcn/ui components on `@base-ui/react`, `lucide-react`,
 and Tailwind CSS v4 (compiled to `/assets/app.css`) with zero Fluent UI,
 Griffel, Tabster, or Keyborg dependencies. The enforced combined `app.js` +
-`app.css` deterministic `gzip -9 -n` ceiling is 358,400 bytes (350 KiB); byte
+`app.css` deterministic `gzip -9 -n` ceiling is 416,768 bytes (407 KiB); byte
 comparison and complete license accounting matter more than a frozen raw size
 or package count.
 

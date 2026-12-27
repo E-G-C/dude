@@ -235,6 +235,8 @@ On approval:
 
 If the user asks to implement the designed surface before approval, stop and ask for approval or revision instead of proceeding.
 
+In an express run (`dude-work-intake` `### Express Shipping`), a separate Reviewer run judges screenshots of the exact mock wherever this workflow needs the user's approval, and the user gets no `preview` request. Record the approval as the Reviewer's. Outside an express run, this gate is unchanged.
+
 ## Task Generation
 
 Derive the tasks for the designed surface after approval, or block them until then. Tasks that the design cannot change are derived during definition and do not wait. Design tasks should be phrased as applying the approved spec to concrete surfaces, for example:

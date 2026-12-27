@@ -666,6 +666,8 @@ Stop on the first natural boundary and report partial results, exact reason, and
 - `tool error: <detail>` — unverifiable or after acceptance; a qualifying pre-acceptance host incident that proves no effect is nonterminal
 - `iteration limit reached (<N>)`
 
+In an express run (`dude-work-intake` `### Express Shipping`), do not stop or cancel where Work would stop for the user's decision. A separate Reviewer run decides, and Work continues in the same invocation with its choice. Every other stop keeps its behavior and asks the user nothing.
+
 Never silently retry a failed task or iteration.
 
 ## Boundaries

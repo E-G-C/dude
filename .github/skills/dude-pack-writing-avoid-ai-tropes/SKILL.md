@@ -1,6 +1,6 @@
 ---
 name: dude-pack-writing-avoid-ai-tropes
-description: "Use when writing, editing, or reviewing human-facing prose: docs, posts, release notes, PRs, commit messages, change summaries, agent and skill descriptions, UI copy, or email. Triggers: 'make this sound less like AI', 'humanize this', 'remove AI tells/tropes', 'de-slop this', 'too many em dashes', 'sounds robotic/generic/salesy', or 'why does this read like ChatGPT'."
+description: "Use when writing, editing, or reviewing human-facing prose: docs, posts, release notes, PRs, commit messages, change summaries, chat replies, agent and skill descriptions, UI copy, or email. Triggers: 'make this sound less like AI', 'humanize this', 'remove AI tells/tropes', 'de-slop this', 'too many em dashes', 'sounds robotic/generic/salesy', or 'why does this read like ChatGPT'."
 ---
 
 # Avoid AI Writing Tropes
@@ -21,6 +21,10 @@ supports, or a citation nobody checked. Restore the detail or cut the claim.
 Rewording alone can hide the problem while leaving it in place.
 
 ## Editing pass
+
+Apply the whole pass to every text a person will read, including chat replies
+and progress notes, because checking for a few patterns leaves the rest in
+place.
 
 1. Read any writing sample the user provides, or the surrounding document when
    you revise part of one, and adopt its habits: word choice, sentence length,
@@ -112,10 +116,12 @@ Rewording alone can hide the problem while leaving it in place.
   rather than Y", "does not by itself establish", or "should not be confused
   with" when no reader proposed that reading. Keep scope limits and
   alternatives that affect a decision.
-- Manufactured drama: self-answered questions ("The result? Devastating."),
-  punchy fragment chains, repeated sentence openings, and stacked tricolons.
-- Empty scaffolding: "it's worth noting", "Moreover", "At its core", and
-  trailing claims such as "highlighting its importance".
+- Manufactured drama: self-answered questions ("The result? Devastating." or a
+  list of bold questions that the writer answers), punchy fragment chains,
+  repeated sentence openings, and stacked tricolons.
+- Empty scaffolding: "it's worth noting", "Moreover", "At its core", trailing
+  claims such as "highlighting its importance", and sentences that only announce
+  the next one ("There is one real risk.", "This is how I understand it:").
 - Significance padding: saying a detail "marks a pivotal moment", "reflects
   broader trends", "sparked debate", or "matters because" without support.
   Keep the underlying fact and delete the inflation, even when the text
@@ -129,7 +135,9 @@ Rewording alone can hide the problem while leaving it in place.
 
 - Cut scene-setting, flattery, and assistant boilerplate: "In today's
   fast-paced world", "Great question", "Sure, here's", "I hope this message
-  finds you well", and "No event would be complete without...".
+  finds you well", and "No event would be complete without...". Treat an
+  opening that agrees before it answers ("You're right", "Good point") the same
+  way, unless the agreement is the answer.
 - Replace false suspense ("Here's the kicker"), teacherly setups
   ("Let's unpack this"), and forced analogies with the useful information.
 - Remove scripted rescue: assume confusion, amplify difficulty, then present
@@ -167,7 +175,8 @@ Rewording alone can hide the problem while leaving it in place.
 - State each point once. Cut repeated paragraphs, overworked metaphors,
   section-by-section recaps, and a single argument stretched across a document.
 - Cut a one-line closer that restates its paragraph ("And that makes all the
-  difference.") and an opening sentence that repeats its heading.
+  difference.") or gives a short verdict that only reassures ("It does no
+  harm."), and an opening sentence that repeats its heading.
 - Remove hollow endings ("Only time will tell"), announced conclusions, and
   repeated inspirational calls to action. Replace a "Despite these
   challenges, it continues to thrive" ending with the last concrete fact. End

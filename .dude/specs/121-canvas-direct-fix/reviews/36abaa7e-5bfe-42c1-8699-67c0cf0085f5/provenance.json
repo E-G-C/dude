@@ -1,0 +1,105 @@
+{
+  "version": 3,
+  "submissionId": "36abaa7e-5bfe-42c1-8699-67c0cf0085f5",
+  "scope": {
+    "kind": "feature",
+    "ideaPath": ".dude/ideas/121-canvas-direct-fix.md",
+    "specPath": ".dude/specs/121-canvas-direct-fix/spec.md"
+  },
+  "requestRef": "design:121-canvas-direct-fix:round-1",
+  "requestRevision": "round-1",
+  "preview": {
+    "artifact": {
+      "path": ".dude/specs/121-canvas-direct-fix/design/express-shipping-dialog.html",
+      "revision": "sha256:e5d924e6f3c1aa4b8d712cf275766b5fd90656ba2e091e688cf709c882985f6c"
+    },
+    "assets": []
+  },
+  "workingRevision": "sha256:bba0bbcfdabeb40958b39ece0e12eb16dbed2bcbefe3b3b4327e29e025f14e84",
+  "reportRevision": "sha256:4ba7e28f7c7d7f8de8e5be5537cb469d90d8f3663a8e76dd956d507be42616cd",
+  "revisionText": null,
+  "snapshots": [
+    {
+      "id": "S1",
+      "label": "Screen A",
+      "filename": "snapshot-01.png",
+      "imageRevision": "sha256:423e9b5e03e106868203eb158c7d9f740c0c97b370d6c6bd5ee1fbaf88bbf90b",
+      "width": 2248,
+      "height": 1204,
+      "viewport": {
+        "width": 2248,
+        "height": 1204,
+        "scrollX": 0,
+        "scrollY": 0,
+        "deviceScale": 1,
+        "theme": "light",
+        "documentWidth": 2248,
+        "documentHeight": 1204
+      },
+      "scrolls": [
+        {
+          "selector": "span.dude-find-label",
+          "scrollLeft": 0,
+          "scrollTop": 0
+        },
+        {
+          "selector": "span.dude-visually-hidden",
+          "scrollLeft": 0,
+          "scrollTop": 0
+        },
+        {
+          "selector": "#dude-panel-context",
+          "scrollLeft": 0,
+          "scrollTop": 0
+        }
+      ],
+      "traceSummary": {
+        "steps": 18,
+        "clicks": 18,
+        "edits": 0,
+        "keys": 0
+      },
+      "traceRevision": "sha256:40ef9d56d5fe2866da5ce4e3d4626cc7f070c89db03eb96f4c268113103d366e",
+      "annotationRevision": "sha256:74808b2a50f0afabd951817f1af4be5606fb208e6aeb126a9b16c0bb0273abb5",
+      "capture": {
+        "mode": "fresh-viewport",
+        "browser": "Chrome/159.0.8154.112",
+        "colorSpace": "srgb",
+        "warnings": [
+          "This is a fresh source rendering, not a recording of native host pixels. For anchored marks, target identity, geometry, visibility, and clipping were checked against the reviewed viewport; computed styles are host observations, not cross-renderer proof."
+        ],
+        "width": 2248,
+        "height": 1204,
+        "viewport": {
+          "width": 2248,
+          "height": 1204,
+          "scrollX": 0,
+          "scrollY": 0,
+          "deviceScale": 1,
+          "theme": "light",
+          "documentWidth": 2248,
+          "documentHeight": 1204
+        },
+        "beforeSignature": "sha256:38d0832d538b629f07f39fb204110ebe4e47c8cccf4f8e2259c4a1ad1003b3b5",
+        "afterSignature": "sha256:38d0832d538b629f07f39fb204110ebe4e47c8cccf4f8e2259c4a1ad1003b3b5",
+        "stateRevision": "sha256:bb82eb9e7adf7ca3738880d5c9ea62c7cf2f41c98639b58993115d32b38341bf",
+        "sourceImageRevision": "sha256:f89b1c946f021399aa7fb585f49703e000d1d4dd6a758f455f98d8b5a20cabe0",
+        "overlayRevision": "sha256:7f0a6053a082a951e76be9713c8c5604643e060aea009d8b29012564193efc92",
+        "selectors": [
+          {
+            "annotationId": "98ddd256-c857-452f-9096-bf27bcff568a",
+            "selector": "div.grid.gap-2:nth-of-type(2) > div.inline-flex.items-start:nth-of-type(2)",
+            "matches": 1,
+            "rect": {
+              "x": 937,
+              "y": 669,
+              "width": 406,
+              "height": 24
+            },
+            "elementRevision": "sha256:900147a4995678edd86ee9317186c0e9417bf9653904af70f70e433be6315ae5"
+          }
+        ]
+      }
+    }
+  ]
+}

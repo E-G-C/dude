@@ -1238,6 +1238,9 @@ test('plain-language writing reaches definitions and replies without replacing e
   for (const pattern of [
     /user replies, generated documentation, definitions, reviews, and handoffs/,
     /When installed, load `dude-pack-writing-style`.*`dude-pack-writing-avoid-ai-tropes`/,
+    /a reply to the user has about 150 words, and more only when the user has to decide something or has asked for detail/,
+    /A required format, such as a full status report or a Work report, may be longer/,
+    /Send a progress note only when it tells the user something they need/,
     /Without the writing pack, use these defaults/,
     /Lead with the answer, result, or decision needed/,
     /Keep it concise; skip preambles, tangents, recaps, and pleasantries/,
@@ -1256,6 +1259,10 @@ test('plain-language writing reaches definitions and replies without replacing e
 
   for (const agentPath of ['src/agents/dude.agent.md', '.github/agents/dude.agent.md']) {
     const response = normalizeMarkdownBlock(markdownSection(read(agentPath), '## Response'));
+    assert.match(response, /During Work and Ship, report `Action:`, concise `Updated:`/);
+    assert.match(response, /Every other reply omits `Action:` and `Updated:` and ends with `Next:`/);
+    assert.match(response, /In any reply, add `Blockers:` before `Next:` only when blocked/);
+    assert.match(response, /before each reply or progress note to the user, load [^.]*make the tropes skill's full editing pass over the whole draft/);
     assert.match(response, /clickable Markdown links at the end right beside `Next:`/);
     assert.match(response, /copy text.*plain fenced `text` block/);
   }
@@ -2176,7 +2183,7 @@ test('T008 coordinator Status, Diff, Self-Check, and Flag procedures are section
   assert.match(flagDocsSource, /Routed to @dude-spec-lead for analysis and recommendations/);
   assert.match(flagDocsSource, /Run @dude define authentication before any definition artifacts are changed/);
 
-  const walkthroughFlag = fencedBlockContaining(read('docs/walkthrough.md'), 'Action: flag');
+  const walkthroughFlag = fencedBlockContaining(read('docs/walkthrough.md'), 'Classified as: spec-gap');
   assert.match(walkthroughFlag, /Routed to @dude-spec-lead for analysis and recommendations/);
   assert.match(walkthroughFlag, /Run @dude define authentication before any definition artifacts are changed/);
   assert.doesNotMatch(walkthroughFlag, /for definition updates/);
@@ -6412,6 +6419,27 @@ test('094 Epic continuity: no active Ship surface keeps the blanket combined-out
   }
 });
 
+test('121 Express shipping: the limits, the one question, the deciding Reviewer, the user\'s own steps, and the final review stay in force', () => {
+  assertSectionMatchesAll(SHIP_RESOLVER_OWNER, '### Express Shipping', [
+    /`look` \(change how something looks\), `screens` \(add or rearrange a screen\), and `architecture` \(change the architecture, a public interface, or stored data\)/,
+    /Whichever of these the user does not allow is forbidden/,
+    /Before any definition or implementation[^\n]*Put everything into one question[^\n]*ask nothing after it/,
+    /a separate Reviewer run decides wherever a rule would stop for the user's decision[^\n]*Never record it as the user's answer or approval/,
+    /Commit, push, merge, release, deleting data[^\n]*Neither the limits nor the Reviewer can allow them/,
+    /final independent review comes from an agent run that made none of these decisions[^\n]*compares the finished change with the limits/,
+  ]);
+
+  for (const [relative, heading] of [
+    [SHIP_DEFINITION_OWNER, '### Explicit Ship'],
+    ['src/skills/dude-work/SKILL.md', '## Stops'],
+    ['packs/design/skills/dude-pack-design-workflow/SKILL.md', '## Approval Gate'],
+    [SHIP_COORDINATOR, '## Ship'],
+    ['src/agents/dude-reviewer.agent.md', '## Deciding In An Express Run'],
+  ]) {
+    assertSectionIncludesAll(relative, heading, ['`dude-work-intake` `### Express Shipping`']);
+  }
+});
+
 test('T002 Work guidance leads with simple sequential forms', () => {
   const owner = read(GOVERNANCE_POLICY_OWNER);
   const ownerInvocations = owner.split('\n')
@@ -10632,24 +10660,28 @@ const COMPLETION_CLOSEOUT_CATEGORY_ANCHORS = [
   '**Retained or proposed learning:**',
 ];
 const COMPLETION_CLOSEOUT_REQUIREMENTS = [
-  ['successful-close trigger', 'When the current invocation successfully closes', [
+  ['successful-close trigger', 'When a Work or Ship invocation successfully closes', [
     /at least one workflow target/i,
     /include exactly one `Completion Closeout:` block/i,
   ]],
-  ['exactly one same-response closeout', 'When the current invocation successfully closes', [
+  ['exactly one same-response closeout', 'When a Work or Ship invocation successfully closes', [
     /same final coordinator response/i,
     /Do not emit a closeout per target or in an interim response/i,
   ]],
-  ['no closeout without successful close', 'When the current invocation successfully closes', [
+  ['no closeout without successful close', 'When a Work or Ship invocation successfully closes', [
     /If no target closes successfully, emit no success closeout/i,
+  ]],
+  ['a close outside Work and Ship is reported in the reply without a block', 'When a Work or Ship invocation successfully closes', [
+    /After a successful close outside Work and Ship, such as a direct fix, a merged pull request, or a release, emit no block/i,
+    /Say in the reply what closed, link what was delivered, and mention uncommitted changes or a failed check if there are any/i,
   ]],
   ['FR-005 successful-target/evidence scoping', 'Identify the successfully closed target or targets', [
     /without broadening the claim/i,
     /only facts supported by evidence available to the coordinator/i,
     /Never invent a status, identity, relationship, cleanliness claim, or link/i,
   ]],
-  ['proportional bounded, feature, Ship, and release scope', 'When the current invocation successfully closes', [
-    /proportionally to a bounded task, completed feature work, Ship work, release work, or several successful closures together/i,
+  ['proportional bounded, feature, and multiple-closure scope', 'When a Work or Ship invocation successfully closes', [
+    /proportionally to a bounded task, completed feature work, or several successful closures together/i,
   ]],
   ['mixed-result scope preserves normal unfinished-work reporting', 'In a mixed-result invocation', [
     /limit the closeout to those closures/i,
@@ -10717,7 +10749,7 @@ const COMPLETION_CLOSEOUT_REQUIREMENTS = [
   ['inapplicable categories are omitted completely', 'Omit every inapplicable category completely', [
     /heading, placeholder, and negative boilerplate/i,
     /routine bounded-task close therefore stays small/i,
-    /feature, Ship, and release closes surface only their evidenced delivery facts and follow-up/i,
+    /feature and Ship closes surface only their evidenced delivery facts and follow-up/i,
   ]],
   ['closeout is read-only and grants no authority', 'The closeout is read-only and grants no authority.', [
     /no cleanup, Git or delivery mutation, release action, workflow transition, reopening, learning promotion, or memory persistence/i,

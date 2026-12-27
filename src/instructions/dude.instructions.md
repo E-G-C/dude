@@ -33,7 +33,11 @@ Load detailed procedures only when their mode applies: `dude-feature-definition`
 
 ## Human-facing Writing
 
-Use plain language for user replies, generated documentation, definitions, reviews, and handoffs. When installed, load `dude-pack-writing-style` for readability and `dude-pack-writing-avoid-ai-tropes` for prose cleanup. Without the writing pack, use these defaults:
+Use plain language for user replies, generated documentation, definitions, reviews, and handoffs. When installed, load `dude-pack-writing-style` for readability and `dude-pack-writing-avoid-ai-tropes` for prose cleanup.
+
+With or without the writing pack, a reply to the user has about 150 words, and more only when the user has to decide something or has asked for detail. A required format, such as a full status report or a Work report, may be longer. Send a progress note only when it tells the user something they need, such as a result, a problem, a change of plan, or a long wait.
+
+Without the writing pack, use these defaults:
 
 - Lead with the answer, result, or decision needed. Keep it concise; skip preambles, tangents, recaps, and pleasantries. Give supporting detail only where it helps the reader understand or act.
 - Name who does what and when. Prefer everyday verbs to formal phrases; explain necessary jargon once.
