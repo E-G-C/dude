@@ -44,7 +44,7 @@ const SCOPED_DEPENDENCY_SKIP = 'requires installed scoped dependencies; run `npm
 // and history cards; +3,524 B combined gzip -9 -n: 409,215 B -> 412,739 B). 101-canvas-pele-diagrams
 // keeps it: +1,224 B for the reader -> 413,963 B. Pele and the diagram viewer load on demand, so they don't
 // count. 120-canvas-diagram-viewer keeps it too: +358 B for the Workbench map and the button on Canvas's own
-// diagrams -> 414,321 B, keeping 1,423 B >= 1,024 B.
+// diagrams -> 414,321 B. 116-canvas-apps-single-click-open: +5 B -> 414,326 B, keeping 1,418 B >= 1,024 B.
 const APP_GZIP_BUDGET_BYTES = 415_744;
 const LEGACY_FRAMEWORK_PATTERN = /@fluentui|@griffel|\btabster\b|\bkeyborg\b/i;
 
@@ -772,10 +772,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_298_440, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_298_566, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    'fb875d43dc0e0909ca86007e17bab7c5f87ca2296e4cce1589121e927a000f31',
+    '4840d2c47b4bc86bae0de06da8b9106ca4b7f60d9891d0931fef38fa90c3da55',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');

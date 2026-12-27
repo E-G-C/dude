@@ -32744,11 +32744,25 @@ test('104 T002 Pack Apps launcher: rail, 2-state catalog, topic search, single-c
       && document.querySelector('[data-app-tile="writing/prose-polisher"]')?.getAttribute('data-app-status') === 'installed'`), 'live switch to Installed and rail updated');
     assert.equal(fs.readFileSync(customSkill, 'utf8'), customBytes, 'customized writing skill stayed byte-for-byte untouched');
 
-    // Single-click Installed tile stays selection-only; Find work launches declarative Prose Polisher natively (zero iframes) and runs AG-UI end-to-end.
-    await clickSettingsControl(page, `document.querySelector('[data-app-tile="writing/prose-polisher"]')`);
-    assert.equal(await evaluate(page, `Boolean(document.querySelector('[data-app-host="writing/prose-polisher"]'))`), false, 'single-click on Installed tile is selection-only');
+    // One click on an Installed tile opens the app. Going back returns to the tile, with its details in the right pane.
+    const installedTile = `document.querySelector('[data-app-tile="writing/prose-polisher"]')`;
+    const backAtTile = `document.activeElement === ${installedTile} && getComputedStyle(${installedTile}).pointerEvents === 'auto'
+      && document.querySelector('#dude-context-pane').innerText.includes('Open app')`;
+    await clickSettingsControl(page, installedTile);
+    await until(() => evaluate(page, `Boolean(document.activeElement?.matches('[data-app-host="writing/prose-polisher"] [data-app-heading]'))`), 'one click opens the app and focuses its title');
+    await key(page, 'Escape');
+    await until(() => evaluate(page, backAtTile), 'going back returns to the tile and its details');
 
-    // Verify Find work discovers and opens the declarative installed app.
+    // A double-click opens the app once. Its second click reaches nothing in the app and leaves the focus on the title.
+    await evaluate(page, `window.pressesInApp = 0;
+      window.addEventListener('pointerdown', event => { if (event.target.closest('[data-app-host]')) window.pressesInApp += 1; }, true)`);
+    await doubleClick114Element(page, installedTile);
+    assert.deepEqual(await evaluate(page, `({ open: document.querySelectorAll('[data-app-host]').length, presses: window.pressesInApp,
+      titleFocused: Boolean(document.activeElement?.hasAttribute('data-app-heading')) })`), { open: 1, presses: 0, titleFocused: true }, 'a double-click only opens the app');
+    await key(page, 'Escape');
+    await until(() => evaluate(page, backAtTile), 'back at the tile after the double-click');
+
+    // Find work also opens declarative Prose Polisher natively (zero iframes), which then runs AG-UI end-to-end.
     await clickSettingsControl(page, `document.querySelector('header [aria-haspopup="dialog"]')`);
     await until(() => evaluate(page, `Boolean(document.querySelector('[role="combobox"][aria-label*="Find work"]'))`), 'Find work open');
     await evaluate(page, `document.querySelector('[role="combobox"][aria-label*="Find work"]').focus()`);
