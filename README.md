@@ -121,13 +121,15 @@ code exposes a missing decision, Dude routes the gap back to the artifact and
 owner responsible for it. When work finishes, tests and independent review
 provide the evidence for closing the task.
 
-After Dude successfully closes one or more targets, the same final response
-contains one proportional `Completion Closeout:`. A bounded task usually needs
-only its closed scope and freshly observed worktree and branch state. Feature
-and release closeouts can also include evidenced delivery identities and actual
-URLs, exact optional cleanup that was not run, and learning already retained or
-proposed. Ship closeouts scale the same way. Empty categories are omitted, and a
-mixed result covers only the successful closures.
+When a Work or Ship run successfully closes one or more targets, its final
+response contains one proportional `Completion Closeout:`. A bounded task
+usually needs only its closed scope and freshly observed worktree and branch
+state. A feature closeout can also include evidenced delivery identities and
+actual URLs, exact optional cleanup that was not run, and learning already
+retained or proposed. Empty categories are omitted, and a mixed result covers
+only the successful closures. After any other close, such as a direct fix, a
+merged pull request, or a release, Dude says in its reply what closed, links
+what was delivered, and mentions uncommitted changes or a failed check.
 
 The closeout is read-only, writes no state or report artifact, and works without
 optional packs. Pack advice already available may supply evidence, but cannot
@@ -142,7 +144,7 @@ stable place to find its retrospective history.
 
 This retrospective does not run for ordinary or bounded task closes, successful
 release runs, or failed, blocked, cancelled, or abandoned endings. Its findings
-are advisory and never block or delay close. The universal `Completion Closeout:`
+are advisory and never block or delay close. The `Completion Closeout:`
 does not require or link the retrospective file and works unchanged without the
 pack.
 

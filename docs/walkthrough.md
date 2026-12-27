@@ -215,8 +215,6 @@ You: @dude status
 
 Dude:
 Lane: Lightweight Execution · Live: .dude/specs/001-authentication/tasks.md
-Action: status
-Updated:
 - Current lane: Lightweight Execution
 - Live artifact: .dude/specs/001-authentication/tasks.md
 - Not started: 11
@@ -231,20 +229,19 @@ You: @dude work authentication
 
 Dude:
 Lane: Lightweight Execution · Live: .dude/specs/001-authentication/tasks.md
-Routed T001@a1b2c3d4 to the owning specialist and ran the Lightweight close workflow.
-`.dude/specs/001-authentication/tasks.md` remains the live markdown execution board, and Dude marked
-T001@a1b2c3d4 complete after verification.
-
+Action: work
+Updated:
+- T001@a1b2c3d4 implemented, verified, and marked [x]
 Next:
-- Continue execution from tasks.md
-- Run @dude status for an updated snapshot
+- Continue with T002@b5d7e1c3
+Completion Closeout:
+- Closed: T001@a1b2c3d4
+- Repository state: after close, the worktree has modified implementation, task, and coordinator-log files on branch feature/authentication
 
 You: @dude status
 
 Dude:
 Lane: Lightweight Execution · Live: .dude/specs/001-authentication/tasks.md
-Action: status
-Updated:
 - Current lane: Lightweight Execution
 - Live artifact: .dude/specs/001-authentication/tasks.md
 - Not started: 10
@@ -259,15 +256,13 @@ You: @dude flag authentication does not define lockout behavior after repeated f
 
 Dude:
 Lane: Lightweight Execution · Live: .dude/specs/001-authentication/tasks.md
-Action: flag
 Classified as: spec-gap
-Updated:
 - Blockage recorded as spec-gap
 - Routed to @dude-spec-lead for analysis and recommendations
-Next:
-- Run @dude define authentication before any definition artifacts are changed
 Blockers:
 - The current task stays unchecked and blocked until the definition gap is resolved
+Next:
+- Run @dude define authentication before any definition artifacts are changed
 ```
 
 The point of this lane is that you can keep moving with one live markdown
