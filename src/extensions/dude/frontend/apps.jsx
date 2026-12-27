@@ -332,6 +332,17 @@ function StatusBadge({ installed }) {
   </span>;
 }
 
+/** The first click of a double-click opens the app under the pointer. For half a second, the second one presses nothing in it and leaves the focus alone. */
+function ignoreSecondClick(panel) {
+  const keepFocus = e => e.preventDefault();
+  panel.style.pointerEvents = 'none';
+  window.addEventListener('mousedown', keepFocus);
+  setTimeout(() => {
+    panel.style.pointerEvents = '';
+    window.removeEventListener('mousedown', keepFocus);
+  }, 500);
+}
+
 export function AppsLauncher({ ctl }) {
   const { data, view, setView, installed, available, visible, selected, dialogOpen, open, openPacks, requestAction } = ctl;
   const gridRef = useRef(null), searchRef = useRef(null);
@@ -353,7 +364,11 @@ export function AppsLauncher({ ctl }) {
   ].filter(Boolean).map(([title, body, actions]) => <Notice key={title} intent="warning" title={title} actions={actions}>{body}</Notice>);
 
   const activate = (app, trigger, fromClick = false) => {
-    if (app.status === 'installed') { open(app.key); return; }
+    if (app.status === 'installed') {
+      if (fromClick) ignoreSecondClick(trigger.closest('[role="tabpanel"]'));
+      open(app.key);
+      return;
+    }
     patch({ sel: app.key });
     if (!dialogOpen && (!fromClick || fromClick < 2)) requestAction(app.packInstalled ? 'add-app' : 'install', app, trigger);
   };
@@ -410,9 +425,7 @@ export function AppsLauncher({ ctl }) {
         const on = selected?.key === app.key;
         return <button key={app.key} type="button" role="option" className="dude-app-tile"
           data-app-tile={app.key} data-app-status={app.status} aria-selected={on} tabIndex={on ? 0 : -1}
-          onClick={e => app.status !== 'installed' ? activate(app, e.currentTarget, e.detail) : e.detail >= 2 ? open(app.key) : patch({ sel: app.key })}
-          onDoubleClick={() => { if (!dialogOpen && app.status === 'installed') open(app.key); }}
-          onKeyDown={e => onTileKey(app, e)}>
+          onClick={e => activate(app, e.currentTarget, e.detail)} onKeyDown={e => onTileKey(app, e)}>
           <span className="dude-app-ico" aria-hidden="true"><AppIcon icon={app.icon} /></span>
           <span className="font-semibold break-words">{app.name}</span>
           <span className="dude-eyebrow">{app.pack}</span>

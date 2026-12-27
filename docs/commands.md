@@ -1375,10 +1375,10 @@ inspector without opening dialogs on `Available` tiles. Single-clicking an
 `Available` tile (or pressing `Enter` or `Space`) selects it and opens the
 matching confirmation dialog: `Install app` (`add-app`) when the owning pack is
 already installed, or `Install pack` (`install`) when uninstalled. Cancel or
-`Escape` returns focus to that tile. On `Installed` tiles, single-click selects
-and double-click, `Enter`, or `Space` launches the app. Layered `Escape` closes
-an open app first, then clears an active search query. Completing `Install app`
-or a mini-app-including `Install pack` switches to `Installed` with the new app
+`Escape` returns focus to that tile. On `Installed` tiles, a single click,
+`Enter`, or `Space` opens the app. Layered `Escape` closes an open app first,
+then clears an active search query. Completing `Install app` or a
+mini-app-including `Install pack` switches to `Installed` with the new app
 selected.
 
 The right-pane inspector displays the app's badge, owning pack state, read-only
