@@ -39,13 +39,16 @@ const EXPECTED_REVIEW_STATIC = Object.freeze([
 const PACKAGE_SECTION_START = '----- BEGIN BUNDLED PACKAGE LICENSE -----';
 const PACKAGE_SECTION_END = '----- END BUNDLED PACKAGE LICENSE -----';
 const SCOPED_DEPENDENCY_SKIP = 'requires installed scoped dependencies; run `npm ci --prefix scripts/dude-canvas-ui` (intentionally outside recursive tests)';
+// 407 KiB: raised from 406 KiB (+1 KiB) for 121-canvas-direct-fix (the two ways and the three checkboxes in the
+// `Ship` dialog; +635 B combined gzip -9 -n: 414,326 B -> 414,961 B). Of the 1,418 B that were free, 1,024 B
+// have to stay free, so 394 B were left. Now 1,807 B are free.
 // 406 KiB: recalibrated from 402 KiB (+4 KiB) for 100-canvas-interactive-review
 // (Play and Pause, the strip of screens, marks grouped by screen, `Start again`, the Send question,
 // and history cards; +3,524 B combined gzip -9 -n: 409,215 B -> 412,739 B). 101-canvas-pele-diagrams
 // keeps it: +1,224 B for the reader -> 413,963 B. Pele and the diagram viewer load on demand, so they don't
 // count. 120-canvas-diagram-viewer keeps it too: +358 B for the Workbench map and the button on Canvas's own
 // diagrams -> 414,321 B. 116-canvas-apps-single-click-open: +5 B -> 414,326 B, keeping 1,418 B >= 1,024 B.
-const APP_GZIP_BUDGET_BYTES = 415_744;
+const APP_GZIP_BUDGET_BYTES = 416_768;
 const LEGACY_FRAMEWORK_PATTERN = /@fluentui|@griffel|\btabster\b|\bkeyborg\b/i;
 
 /** @param {string} relative */
@@ -749,10 +752,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 161_264, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 161_446, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    '821abaee6dee92e7e9127a42ebfaa4cb69d610ccfdbcc74ce595ce5f061a48b2',
+    '07c71d86d558981a096fe19e0901762f9b6d8816b73c27d6cfd21a6db22bcd1a',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);
@@ -772,10 +775,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_298_566, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_300_590, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    '4840d2c47b4bc86bae0de06da8b9106ca4b7f60d9891d0931fef38fa90c3da55',
+    'b7fd033ba73392a878c91daa81b8f88ffcaee7abead1c04c7568b945e99d34ce',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');
@@ -1334,7 +1337,7 @@ function assertT011CurrentWorkAuthority() {
   assert.match(featureView, /Not exposed: tracked work is authoritative \(no Markdown backfill\)/);
   assert.match(featureView, /In progress is recorded state, not proof that an agent is working now\./);
   assert.match(featureView, /Completed claims no verification or release\./);
-  assert.match(featureView, /Closed without a definition package; it was not necessarily implemented\./);
+  assert.match(featureView, /Closed without a definition package\. Activity shows how it ended\./);
   assert.match(featureView, /<BrainstormQuestions\b/);
   assert.match(brainstormQuestions, /Recorded questions and assumptions/);
   assert.match(brainstormQuestions, /Recorded in this ledger, not Inbox requests\./);

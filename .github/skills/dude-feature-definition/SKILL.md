@@ -118,6 +118,8 @@ Resolve a clarification only when accepted intent or material evidence already s
 
 Never materially rewrite a candidate under autonomous authority. For a stop, state the missing basis, why bounded delegation is insufficient, and the user choice that changes the outcome. Identify every autonomous adoption, narrowing, or reject-all result as a Ship-authorized definition-owner action, never direct user ratification or a user `accept`, `edit`, `reject`, or `skip`. The coordinator reports it in the same Ship invocation's existing final or stop response; add no durable attribution or disposition record.
 
+In an express run (`dude-work-intake` `### Express Shipping`), a guardrail candidate that needs the user's choice is not adopted. Wherever else this section stops for the user's choice, a separate Reviewer run decides, and the spec and the item's log name the decision as the Reviewer's.
+
 Write and validate the technology-agnostic `spec.md` before `plan.md`. The spec covers WHAT and WHY with prioritized, independently testable user scenarios, edge cases, numbered requirements, applicable entities, measurable success criteria, and assumptions. Allow at most three `[NEEDS CLARIFICATION: ...]` markers, ordered scope, security/privacy, UX, then technical; keep overflow visible as deferred clarification. Resolve all markers before planning or task derivation.
 
 The spec gate requires complete sections, testable requirements, measurable technology-agnostic criteria, acceptance scenarios, edge cases, and no implementation details. `plan.md` owns HOW: technical context, one chosen structure, guardrail checks, justified complexity, and phases. Create only materially useful supporting artifacts.

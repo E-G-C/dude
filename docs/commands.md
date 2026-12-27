@@ -20,6 +20,7 @@ it with `@dude add pack beads`.
 | Command | Description |
 | ------- | ----------- |
 | `@dude ship [<target>]` | Advance one target through only the lifecycle stages it still needs, until it is done or an existing Work stop fires. Exactly one optional target and no flags. |
+| `@dude express ship [<target>]` | Ship one item in one go. You set what the change may do, and the Reviewer decides where Dude would otherwise stop for you. See [Express shipping](#express-shipping). |
 | `@dude status` | Read-only report of the current lane, live artifact, next step, and blockers. |
 | `@dude brainstorm <idea>` | Create or refresh one flat `.dude/ideas/<NNN>-<slug>.md` collaboration file without creating a spec package. |
 | `@dude define <slug>` | Turn the matching idea into a reusable package under `.dude/specs/<feature>/`. |
@@ -350,6 +351,41 @@ Because you named only `invoice-roundtrip`, an unfinished prerequisite still
 needs your approval of the exact plan before anything starts. Complete
 prerequisites are skipped and do not prove the round trip. Progress stays per
 feature: [`@dude status`](#dude-status) shows each feature's own stage.
+
+#### Express shipping
+
+With express shipping, Dude ships one item in one go, and you set the limits.
+Where Dude would otherwise stop for your decision, for example on an open
+question or a mockup, the Reviewer decides in your place.
+
+```text
+@dude express ship expense-entry
+@dude express ship expense-entry. Don't change how anything looks.
+```
+
+You can also ask for it in your own words. Without a target, Dude finds one as
+it does for `@dude ship`, which keeps its one optional target and no flags.
+
+Dude may do these things unless you rule them out for this run:
+
+- change how something looks
+- add or rearrange a screen
+- change the architecture, a public interface, or stored data
+
+Dude asks at most one question, at the start: if several items match, if the
+work needs something that you ruled out or a step that stays with you, or if
+other items have to ship first.
+
+These always stay with you: commits, pushes, merges, releases, deleting data,
+anything else that leaves your computer or can't be undone, sign-ins, costs, and
+permission prompts.
+
+At the end, you get the finished change, uncommitted, and a report that gives
+every decision with its reason and names what your limits left out. The item's
+`## Coordinator Log` keeps the decisions too. An agent run that made none of
+them has reviewed the change and checked it against your limits. If the work
+can't be finished, you get a report instead of a question. An item with a spec
+ends as `Completed`, and one without as `Closed`.
 
 ### `@dude brainstorm`
 
@@ -1214,6 +1250,11 @@ action panel keeps a collapsed `Session prompt` disclosure showing the exact
 JSON payload. A sent action reports `Sent to Dude` and never claims applied
 until a later canonical reread finds a changed source identity. Uncertain
 delivery is reported plainly and never replayed automatically.
+
+In the `Ship` dialog, `Full path` is selected at first and works like
+`@dude ship`. With [`Express shipping`](#express-shipping), Dude ships the item
+in one go. All three checkboxes start selected, so deselect what Dude must not do
+in this run.
 
 Lifecycle actions and `New work` capture check send blockers in one fixed
 five-step order: disconnected session, unfinished artifact import, waiting
@@ -3082,7 +3123,7 @@ all nine adopted Review static files, including the MIT `NOTICE.txt`. The Canvas
 frontend builds owned shadcn/ui components on `@base-ui/react`, `lucide-react`,
 and Tailwind CSS v4 (compiled to `/assets/app.css`) with zero Fluent UI,
 Griffel, Tabster, or Keyborg dependencies. The enforced combined `app.js` +
-`app.css` deterministic `gzip -9 -n` ceiling is 358,400 bytes (350 KiB); byte
+`app.css` deterministic `gzip -9 -n` ceiling is 416,768 bytes (407 KiB); byte
 comparison and complete license accounting matter more than a frozen raw size
 or package count.
 

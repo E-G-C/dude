@@ -1208,7 +1208,16 @@ body,
     margin: 0;
   }
 
+  /* 121: the checkboxes in the Ship dialog open downwards, so nothing moves under the pointer. 14em is half its height with them. */
+  .dude-confirm:has([role="radiogroup"]) {
+    --dude-confirm-top: max(16px, 50dvh - 14em);
+    margin-top: var(--dude-confirm-top);
+    max-height: calc(100dvh - var(--dude-confirm-top) - 16px);
+  }
+
   .dude-confirm h2 {
+    /* Not the 240px of .dude-status-card h2: in this column, they would be its height. */
+    flex: none;
     font-size: var(--dude-text-500, 20px);
     line-height: var(--dude-leading-500, 28px);
     font-weight: var(--dude-font-weight-semibold, 600);

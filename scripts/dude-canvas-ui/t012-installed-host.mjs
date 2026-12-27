@@ -278,8 +278,8 @@ const DEVELOPMENT_ABOUT = Object.freeze({
   rows: installedAboutRows('Development (main), based on v1.3.0', 'Development (main)'),
   footer: 'About · Development (main), based on v1.3.0',
 });
-const SOURCE_CSS_SHA256 = '821abaee6dee92e7e9127a42ebfaa4cb69d610ccfdbcc74ce595ce5f061a48b2';
-const SOURCE_APP_SHA256 = '4840d2c47b4bc86bae0de06da8b9106ca4b7f60d9891d0931fef38fa90c3da55';
+const SOURCE_CSS_SHA256 = '07c71d86d558981a096fe19e0901762f9b6d8816b73c27d6cfd21a6db22bcd1a';
+const SOURCE_APP_SHA256 = 'b7fd033ba73392a878c91daa81b8f88ffcaee7abead1c04c7568b945e99d34ce';
 const TASKS_PATH = path.posix.join(path.posix.dirname(SPEC_PATH), 'tasks.md');
 const DONE_IDEA_PATH = '.dude/ideas/052-dude-canvas-ui.md';
 const DONE_SPEC_PATH = '.dude/specs/052-dude-canvas-ui/spec.md';

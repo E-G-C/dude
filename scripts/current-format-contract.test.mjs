@@ -6419,6 +6419,27 @@ test('094 Epic continuity: no active Ship surface keeps the blanket combined-out
   }
 });
 
+test('121 Express shipping: the limits, the one question, the deciding Reviewer, the user\'s own steps, and the final review stay in force', () => {
+  assertSectionMatchesAll(SHIP_RESOLVER_OWNER, '### Express Shipping', [
+    /`look` \(change how something looks\), `screens` \(add or rearrange a screen\), and `architecture` \(change the architecture, a public interface, or stored data\)/,
+    /Whichever of these the user does not allow is forbidden/,
+    /Before any definition or implementation[^\n]*Put everything into one question[^\n]*ask nothing after it/,
+    /a separate Reviewer run decides wherever a rule would stop for the user's decision[^\n]*Never record it as the user's answer or approval/,
+    /Commit, push, merge, release, deleting data[^\n]*Neither the limits nor the Reviewer can allow them/,
+    /final independent review comes from an agent run that made none of these decisions[^\n]*compares the finished change with the limits/,
+  ]);
+
+  for (const [relative, heading] of [
+    [SHIP_DEFINITION_OWNER, '### Explicit Ship'],
+    ['src/skills/dude-work/SKILL.md', '## Stops'],
+    ['packs/design/skills/dude-pack-design-workflow/SKILL.md', '## Approval Gate'],
+    [SHIP_COORDINATOR, '## Ship'],
+    ['src/agents/dude-reviewer.agent.md', '## Deciding In An Express Run'],
+  ]) {
+    assertSectionIncludesAll(relative, heading, ['`dude-work-intake` `### Express Shipping`']);
+  }
+});
+
 test('T002 Work guidance leads with simple sequential forms', () => {
   const owner = read(GOVERNANCE_POLICY_OWNER);
   const ownerInvocations = owner.split('\n')

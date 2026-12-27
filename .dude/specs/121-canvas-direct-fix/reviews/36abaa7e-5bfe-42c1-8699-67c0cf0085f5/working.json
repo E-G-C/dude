@@ -1,0 +1,335 @@
+{
+  "version": 2,
+  "submissionId": "36abaa7e-5bfe-42c1-8699-67c0cf0085f5",
+  "scope": {
+    "kind": "feature",
+    "ideaPath": ".dude/ideas/121-canvas-direct-fix.md",
+    "specPath": ".dude/specs/121-canvas-direct-fix/spec.md"
+  },
+  "preview": {
+    "artifact": {
+      "path": ".dude/specs/121-canvas-direct-fix/design/express-shipping-dialog.html",
+      "revision": "sha256:e5d924e6f3c1aa4b8d712cf275766b5fd90656ba2e091e688cf709c882985f6c"
+    },
+    "assets": []
+  },
+  "requestRef": "design:121-canvas-direct-fix:round-1",
+  "requestRevision": "round-1",
+  "state": {
+    "snapshots": [
+      {
+        "id": "72cda5c4-4eab-4373-8018-25e1ca43430e",
+        "label": "Screen A",
+        "trace": [
+          {
+            "kind": "click",
+            "target": {
+              "selector": "section.dude-status-card:nth-of-type(1) > div.flex.flex-wrap:nth-of-type(2) > button.inline-flex.shrink-0:nth-of-type(1)",
+              "tag": "button",
+              "type": "button",
+              "name": ""
+            },
+            "x": 0.708402489626556,
+            "y": 0.6456298828125
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "#_r_p_-express-label > span.dude-option-hint",
+              "tag": "span",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.16248460591133004,
+            "y": 0.62890625
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "div.grid.gap-2:nth-of-type(2) > div.inline-flex.items-start:nth-of-type(1) > label.min-w-0.break-words",
+              "tag": "label",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.25229185765480455,
+            "y": 0.7457386363636364
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "div.grid.gap-2:nth-of-type(2) > div.inline-flex.items-start:nth-of-type(2)",
+              "tag": "div",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.41734336514778325,
+            "y": 0.9430338541666666
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "div.inline-flex.items-start:nth-of-type(3) > label.min-w-0.break-words",
+              "tag": "label",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.34521709918535315,
+            "y": 0.68359375
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "div.grid.gap-2:nth-of-type(2) > div.inline-flex.items-start:nth-of-type(2) > label.min-w-0.break-words",
+              "tag": "label",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.3887952032977328,
+            "y": 0.9438920454545454
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "dialog.dude-confirm > div.flex.flex-wrap:nth-of-type(2) > button.inline-flex.shrink-0:nth-of-type(2)",
+              "tag": "button",
+              "type": "button",
+              "name": ""
+            },
+            "x": 0.49756063562865904,
+            "y": 0.3568115234375
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "section.dude-status-card:nth-of-type(1) > div.flex.flex-wrap:nth-of-type(2) > button.inline-flex.shrink-0:nth-of-type(1)",
+              "tag": "button",
+              "type": "button",
+              "name": ""
+            },
+            "x": 0.5018672199170124,
+            "y": 0.5408935546875
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "#_r_p_-express-label > span.dude-option-hint",
+              "tag": "span",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.03629156403940887,
+            "y": 0.8524169921875
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "div.grid.gap-2:nth-of-type(2) > div.inline-flex.items-start:nth-of-type(1) > label.min-w-0.break-words",
+              "tag": "label",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.49779148262355194,
+            "y": 0.12517755681818182
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "div.grid.gap-2:nth-of-type(2) > div.inline-flex.items-start:nth-of-type(2) > label.min-w-0.break-words",
+              "tag": "label",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.7010492786209481,
+            "y": 0.4431818181818182
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "div.inline-flex.items-start:nth-of-type(3) > label.min-w-0.break-words",
+              "tag": "label",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.31635802469135804,
+            "y": 0.9488636363636364
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "dialog.dude-confirm > div.flex.flex-wrap:nth-of-type(2) > button.inline-flex.shrink-0:nth-of-type(2)",
+              "tag": "button",
+              "type": "button",
+              "name": ""
+            },
+            "x": 0.470030666294954,
+            "y": 0.5408935546875
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "section.dude-status-card:nth-of-type(1) > div.flex.flex-wrap:nth-of-type(2) > button.inline-flex.shrink-0:nth-of-type(1)",
+              "tag": "button",
+              "type": "button",
+              "name": ""
+            },
+            "x": 0.6842842323651452,
+            "y": 0.9285888671875
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "#_r_p_-express-label > span.dude-option-hint",
+              "tag": "span",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.18100561884236452,
+            "y": 0.119140625
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "dialog.dude-confirm > div.flex.flex-wrap:nth-of-type(2) > button.inline-flex.shrink-0:nth-of-type(1)",
+              "tag": "button",
+              "type": "button",
+              "name": ""
+            },
+            "x": 0.568316181300635,
+            "y": 0.8304443359375
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "section.dude-status-card:nth-of-type(1) > div.flex.flex-wrap:nth-of-type(2) > button.inline-flex.shrink-0:nth-of-type(1)",
+              "tag": "button",
+              "type": "button",
+              "name": ""
+            },
+            "x": 0.5740145228215767,
+            "y": 0.434326171875
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "#_r_p_-express-label > span.dude-option-hint",
+              "tag": "span",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.38732489224137934,
+            "y": 0.2501220703125
+          }
+        ],
+        "view": {
+          "viewport": {
+            "width": 2248,
+            "height": 1204,
+            "scrollX": 0,
+            "scrollY": 0,
+            "deviceScale": 1,
+            "theme": "light",
+            "documentWidth": 2248,
+            "documentHeight": 1204
+          },
+          "scrolls": [
+            {
+              "selector": "span.dude-find-label",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            },
+            {
+              "selector": "span.dude-visually-hidden",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            },
+            {
+              "selector": "#dude-panel-context",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            }
+          ],
+          "signature": "sha256:9f73ee433422a99b4236601f0fba0dcfddb746128a67d03d7e121580a9f8e220"
+        },
+        "stateRevision": "sha256:bb82eb9e7adf7ca3738880d5c9ea62c7cf2f41c98639b58993115d32b38341bf",
+        "annotations": [
+          {
+            "id": "98ddd256-c857-452f-9096-bf27bcff568a",
+            "tool": "box",
+            "x1": 936.5859375,
+            "y1": 633.30859375,
+            "x2": 1352.30859375,
+            "y2": 734.61328125,
+            "comment": "By default, these options are selected as the intentions of the user is already an express process. ",
+            "replacement": "",
+            "styleNote": "",
+            "element": {
+              "selector": "div.grid.gap-2:nth-of-type(2) > div.inline-flex.items-start:nth-of-type(2)",
+              "selectorMatches": 1,
+              "tag": "div",
+              "text": "add or rearrange a screen",
+              "rect": {
+                "x": 937,
+                "y": 669,
+                "width": 406,
+                "height": 24
+              },
+              "styles": {
+                "color": "rgb(32, 31, 30)",
+                "background-color": "rgba(0, 0, 0, 0)",
+                "background-image": "none",
+                "font-family": "system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif",
+                "font-size": "14px",
+                "font-weight": "400",
+                "line-height": "20px",
+                "letter-spacing": "normal",
+                "text-align": "start",
+                "display": "flex",
+                "position": "static",
+                "width": "406px",
+                "height": "24px",
+                "margin": "0px",
+                "padding": "0px",
+                "gap": "8px",
+                "border": "0px solid rgb(32, 31, 30)",
+                "border-radius": "0px",
+                "opacity": "1",
+                "transform": "none",
+                "visibility": "visible",
+                "overflow": "visible",
+                "clip-path": "none",
+                "filter": "none",
+                "box-shadow": "none"
+              }
+            },
+            "scrollBasis": [
+              {
+                "selector": "#dude-panel-context",
+                "scrollLeft": 0,
+                "scrollTop": 0
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "notes": "",
+    "palette": {
+      "stroke": "rgb(209, 52, 56)",
+      "background": "rgb(251, 250, 255)",
+      "foreground": "rgb(55, 48, 107)",
+      "highlightFill": "rgb(255, 244, 206)",
+      "highlightStroke": "rgb(122, 88, 0)",
+      "selection": "rgb(74, 47, 161)",
+      "fontFamily": "-apple-system, BlinkMacSystemFont, Segoe UI, Noto Sans, Helvetica, Arial, sans-serif, Apple Color Emoji, Segoe UI Emoji"
+    },
+    "tool": "box",
+    "selectedId": "98ddd256-c857-452f-9096-bf27bcff568a",
+    "caret": {
+      "id": "98ddd256-c857-452f-9096-bf27bcff568a",
+      "field": "comment",
+      "start": 100,
+      "end": 100,
+      "direction": "none"
+    }
+  }
+}

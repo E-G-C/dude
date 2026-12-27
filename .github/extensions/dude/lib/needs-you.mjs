@@ -700,6 +700,13 @@ const BRAINSTORM_ACTION_INSTRUCTIONS = Object.freeze({
   recommend: 'Delegate a recommendation-only brainstorm refresh to the Spec Lead for the exact validated target below. Record only advisory Recommendation: (and concise Rationale:) lines beneath the requested unanswered question(s) in ## Open Questions, leave Answer: blank, preserve all existing user answers and user-controlled text verbatim, never record a recommendation as a user answer, append one ## Coordinator Log brainstorm event, and do not define or execute.',
 });
 
+// What the user can allow in express shipping (121 T001), in the words of the Ship dialog.
+const EXPRESS_CHANGES = Object.freeze({
+  look: 'change how something looks',
+  screens: 'add or rearrange a screen',
+  architecture: 'change the architecture, a public interface, or stored data',
+});
+
 /**
  * @typedef {{ number: number, prompt: string, text: string, action: 'answer' | 'edit' }} BrainstormAnswerItem
  * @typedef {{ action: 'add', text: string } | { action: 'edit', index: number, previousText: string, text: string }} BrainstormAssumptionItem
@@ -708,6 +715,8 @@ const BRAINSTORM_ACTION_INSTRUCTIONS = Object.freeze({
  *   { mode: 'recommend', scope: 'question', number: number, prompt: string, guidance: string | null } |
  *   { mode: 'recommend', scope: 'all_open', guidance: string | null }
  * )} BrainstormActionPayload
+ * @typedef {'look' | 'screens' | 'architecture'} ExpressChange
+ * @typedef {{ allow: readonly ExpressChange[] }} ExpressActionPayload
  */
 
 /** @param {unknown} value @param {number} min @param {number} max */
@@ -797,14 +806,31 @@ function parseBrainstormActionPayload(value) {
 }
 
 /**
+ * Parse and strictly validate the optional `express` payload on
+ * `LIFECYCLE_ACTIONS.ship`. An empty `allow` is valid: the user allows none of
+ * the `EXPRESS_CHANGES`.
+ * @param {unknown} value
+ * @returns {ExpressActionPayload}
+ */
+function parseExpressActionPayload(value) {
+  const record = object(value, ['allow']);
+  const allow = list(record.allow, (entry) => {
+    requireInput(typeof entry === 'string' && Object.hasOwn(EXPRESS_CHANGES, entry));
+    return /** @type {ExpressChange} */ (entry);
+  }, Object.keys(EXPRESS_CHANGES).length);
+  requireInput(new Set(allow).size === allow.length);
+  return freeze({ allow });
+}
+
+/**
  * Parse and strictly validate a direct lifecycle action request body against
  * the closed 8-action allowlist without performing filesystem reads.
  * @param {unknown} value
- * @returns {{ bytes: number, action: LifecycleAction, target: LifecycleTarget, confirmed: boolean, note: string | null, brainstorm: BrainstormActionPayload | null, promptSummary: string }}
+ * @returns {{ bytes: number, action: LifecycleAction, target: LifecycleTarget, confirmed: boolean, note: string | null, brainstorm: BrainstormActionPayload | null, express: ExpressActionPayload | null, promptSummary: string }}
  */
 function parseLifecycleActionBody(value) {
   const bytes = inputBytes(value);
-  const body = object(value, ['action', 'target'], ['confirmed', 'note', 'brainstorm']);
+  const body = object(value, ['action', 'target'], ['confirmed', 'note', 'brainstorm', 'express']);
   requireInput(typeof body.action === 'string' && Object.hasOwn(LIFECYCLE_ACTIONS, body.action));
   const action = /** @type {LifecycleAction} */ (body.action);
   const rule = LIFECYCLE_ACTIONS[action];
@@ -832,6 +858,13 @@ function parseLifecycleActionBody(value) {
   if (Object.hasOwn(body, 'brainstorm')) {
     requireInput(action === 'brainstorm');
     brainstorm = parseBrainstormActionPayload(body.brainstorm);
+  }
+
+  /** @type {ExpressActionPayload | null} */
+  let express = null;
+  if (Object.hasOwn(body, 'express')) {
+    requireInput(action === 'ship');
+    express = parseExpressActionPayload(body.express);
   }
 
   requireInput(isObject(body.target) && typeof body.target.kind === 'string'
@@ -863,12 +896,13 @@ function parseLifecycleActionBody(value) {
     confirmed,
     note,
     brainstorm,
-    promptSummary: lifecyclePromptSummary(action, target, brainstorm),
+    express,
+    promptSummary: lifecyclePromptSummary(action, target, brainstorm, express),
   };
 }
 
-/** @param {LifecycleAction} action @param {LifecycleTarget} target @param {BrainstormActionPayload | null} [brainstorm] */
-function lifecyclePromptSummary(action, target, brainstorm = null) {
+/** @param {LifecycleAction} action @param {LifecycleTarget} target @param {BrainstormActionPayload | null} [brainstorm] @param {ExpressActionPayload | null} [express] */
+function lifecyclePromptSummary(action, target, brainstorm = null, express = null) {
   if (action === 'memory-update' && target.kind === 'memory') {
     return `Update memory ${target.memoryPath}`;
   }
@@ -889,6 +923,7 @@ function lifecyclePromptSummary(action, target, brainstorm = null) {
     }
     return `Record ${parts.join(' and ')} on ${label}`;
   }
+  if (action === 'ship' && express) return `Express shipping for ${label}`;
   switch (action) {
     case 'define': return `Define ${label}`;
     case 'ship': return `Ship ${label}`;
@@ -902,15 +937,31 @@ function lifecyclePromptSummary(action, target, brainstorm = null) {
 }
 
 /**
+ * State every express change as allowed or forbidden, so that an empty or a
+ * full selection needs no wording of its own.
+ * @param {ExpressActionPayload} express
+ */
+function expressActionInstruction(express) {
+  const allow = /** @type {readonly string[]} */ (express.allow);
+  return [
+    'Run express shipping (`dude-work-intake`, `### Express Shipping`) for the exact validated target below. The user confirmed it in Canvas and set these limits:',
+    ...Object.entries(EXPRESS_CHANGES)
+      .map(([value, change]) => `- ${change}: ${allow.includes(value) ? 'allowed' : 'forbidden'}`),
+  ].join('\n');
+}
+
+/**
  * Build a bounded session prompt from the closed action enum and validated
  * canonical target, serializing any user-supplied note or structured brainstorm
- * data strictly inside a literal JSON data payload.
+ * data strictly inside a literal JSON data payload. The instruction also states
+ * the express limits, which are closed values and not user text.
  * @param {{
  *   receiptId: string,
  *   action: LifecycleAction,
  *   target: LifecycleTarget,
  *   note: string | null,
  *   brainstorm?: BrainstormActionPayload | null,
+ *   express?: ExpressActionPayload | null,
  *   promptSummary: string,
  *   workspaceId: string,
  *   sessionId: string,
@@ -920,7 +971,9 @@ function lifecyclePromptSummary(action, target, brainstorm = null) {
 function lifecyclePrompt(input) {
   const instruction = input.action === 'brainstorm' && input.brainstorm
     ? BRAINSTORM_ACTION_INSTRUCTIONS[input.brainstorm.mode]
-    : LIFECYCLE_ACTION_INSTRUCTIONS[input.action];
+    : input.action === 'ship' && input.express
+      ? expressActionInstruction(input.express)
+      : LIFECYCLE_ACTION_INSTRUCTIONS[input.action];
   return [
     `Dude Canvas explicit lifecycle action (${input.action}) in this joined workspace/session.`,
     `Summary: ${input.promptSummary}.`,
@@ -934,6 +987,7 @@ function lifecyclePrompt(input) {
       target: input.target,
       note: input.note,
       ...(input.brainstorm ? { brainstorm: input.brainstorm } : {}),
+      ...(input.express ? { express: input.express } : {}),
       workspaceId: input.workspaceId,
       sessionId: input.sessionId,
       providerGeneration: input.providerGeneration,
@@ -2628,7 +2682,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
    * @returns {Promise<LifecycleActionResult>}
    */
   async function requestLifecycleAction(value, { signal } = {}) {
-    const { bytes, action, target, note, brainstorm, promptSummary } = parseLifecycleActionBody(value);
+    const { bytes, action, target, note, brainstorm, express, promptSummary } = parseLifecycleActionBody(value);
     if (closed || !session || unavailable) {
       return lifecycleResult('unavailable', null, action, target, promptSummary, unavailable || 'provider_unavailable');
     }
@@ -2703,6 +2757,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
         target,
         note,
         brainstorm,
+        express,
         promptSummary,
         workspaceId,
         sessionId: currentSessionId,
