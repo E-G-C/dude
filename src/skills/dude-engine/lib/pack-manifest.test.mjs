@@ -20,6 +20,7 @@ const REPOSITORY_ROOT = path.resolve(
 
 const EXPECTED_CATALOG_USE_CASES = new Map([
   ['a2a', ['software-development']],
+  ['agent-ui', ['software-development', 'ui']],
   ['authoring', ['bundle-authoring']],
   ['beads', ['work-tracking']],
   ['clearline', ['ui', 'visual-design']],

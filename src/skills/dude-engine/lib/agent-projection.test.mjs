@@ -73,6 +73,14 @@ const PACK_CATALOG = Object.freeze({
       },
     },
   },
+  'agent-ui': {
+    manifestAgents: ['dude-pack-agent-ui-specialist'],
+    agents: {
+      'dude-pack-agent-ui-specialist': {
+        modelClass: 'reasoning', tools: ['read', 'search', 'execute'],
+      },
+    },
+  },
   authoring: {
     manifestAgents: [
       'dude-pack-authoring-agent-smith',
@@ -776,7 +784,7 @@ test('preserves the T005 catalog manifests, source metadata, and local delegatio
     }
     assert.doesNotThrow(() => projection.validateAgentSet(records), `${pack} local source set`);
   }
-  assert.equal(sourceCount, 33, 'the complete catalog retains its 33 authoritative pack sources');
+  assert.equal(sourceCount, 34, 'the complete catalog retains its 34 authoritative pack sources');
 });
 
 test('keeps coding roles on stable leaf identities and canonical Copilot projections', async () => {
