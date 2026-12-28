@@ -17,6 +17,7 @@ import {
   createA2uiAction,
   deletePointer,
   evaluateA2uiChecks,
+  expandA2uiSurface,
   getA2uiPath,
   getPointer,
   parseA2uiMessages,
@@ -779,14 +780,16 @@ function DeclarativeAppHost({ launched, data, draft, onDraftChange, onBack, onRe
       return;
     }
 
-    // Agent event action: validate A2UI checks before opening an AG-UI run.
+    // Agent event action: validate A2UI checks before opening an AG-UI run. Another button's own checks don't count.
+    let shown;
     let checkResult;
     try {
+      shown = expandA2uiSurface(activeSurface, effectiveModel, MINI_APP_PROTOCOL_REGISTRY);
       checkResult = evaluateA2uiChecks(
-        activeSurface,
+        shown,
         effectiveModel,
         MINI_APP_PROTOCOL_REGISTRY,
-        { maxStringBytes: MAX_MINI_APP_STRING_BYTES },
+        { maxStringBytes: MAX_MINI_APP_STRING_BYTES, componentId: sourceComponentId },
       );
     } catch {
       setRunError('Could not validate form input before starting the run.');
@@ -801,7 +804,7 @@ function DeclarativeAppHost({ launched, data, draft, onDraftChange, onBack, onRe
     setValidationErrors(null);
 
     const actionContext = context && typeof context === 'object' && !Array.isArray(context) ? context : {};
-    const files = collectBoundFiles(activeSurface, effectiveModel);
+    const files = collectBoundFiles(shown, effectiveModel);
 
     const declaredModeIds = new Set((launched.modes ?? []).map(m => m.id));
     const mode = typeof actionContext.mode === 'string' && declaredModeIds.has(actionContext.mode)
@@ -831,7 +834,7 @@ function DeclarativeAppHost({ launched, data, draft, onDraftChange, onBack, onRe
           context: actionContext,
         },
         {
-          surface: activeSurface,
+          surface: shown,
           requireDeclaredAction: true,
           registry: MINI_APP_PROTOCOL_REGISTRY,
           maxPayloadBytes: AGUI_LIMITS.maxPayloadBytes,
@@ -884,7 +887,7 @@ function DeclarativeAppHost({ launched, data, draft, onDraftChange, onBack, onRe
 
     let runAgentInput = buildPayload(combinedLocks, sendExplicitLocks);
     if (UTF8_ENCODER.encode(JSON.stringify(runAgentInput)).length > AGUI_LIMITS.maxRunBodyBytes && files.length > 0) {
-      const dropPtrs = findFileDropZonePointers(activeSurface);
+      const dropPtrs = findFileDropZonePointers(shown);
       const trimmedLocks = combinedLocks.filter(
         ptr => !dropPtrs.some(dp => ptr === dp || isDescendantPointer(dp, ptr)),
       );

@@ -26,6 +26,7 @@ import {
   NeedsYouError,
   createNeedsYou,
 } from './lib/needs-you.mjs';
+import { expandA2uiSurface } from './lib/a2ui.mjs';
 import { PACK_APP_LIMITS } from '../../skills/dude-engine/lib/pack-app.mjs';
 import { PackAppsRuntimeError, readInstalledPackApps } from './lib/pack-apps.mjs';
 import { resolveRequestDisplay } from './lib/request-display.mjs';
@@ -297,14 +298,15 @@ function details(result) {
   return JSON.parse(result.textResultForLlm);
 }
 
-/** @param {any} result @param {string} reason */
-function assertRefused(result, reason) {
+/** @param {any} result @param {string} reason @param {string} [message] What the owner reads about a refused form. */
+function assertRefused(result, reason, message) {
   assert.equal(result.resultType, 'failure');
   assert.deepEqual(details(result), {
     status: 'refused',
     acceptedAnswer: false,
     response: null,
     reason,
+    ...(message === undefined ? {} : { message }),
   });
 }
 
@@ -7663,6 +7665,15 @@ test('098 T001 NEEDS_YOU_PARAMETERS is deeply frozen with zero oneOf/anyOf/not c
       'a2ui.messages.items.updateDataModel',
       req.properties.a2ui.properties.messages.items.properties.updateDataModel,
     ],
+    // One `createSurface` message can hold a whole form.
+    [
+      'a2ui.messages.items.createSurface.components.items',
+      req.properties.a2ui.properties.messages.items.properties.createSurface.properties.components.items,
+    ],
+    [
+      'a2ui.messages.items.createSurface.dataModel',
+      req.properties.a2ui.properties.messages.items.properties.createSurface.properties.dataModel,
+    ],
   ])) {
     assert.equal(openSchema.type, 'object', `${label}: type`);
     assert.equal(openSchema.additionalProperties, true, `${label}: additionalProperties`);
@@ -7817,6 +7828,7 @@ test('098 T001 admits optional A2UI v1.0 surfaces on eligible classes and strict
           invocation(fixture.session.sessionId).invocation,
         ),
         'invalid_input',
+        'A "permission" request can\'t have a form in "a2ui".',
       );
       assertRefused(
         await fixture.provider.tool.handler(
@@ -7824,64 +7836,67 @@ test('098 T001 admits optional A2UI v1.0 surfaces on eligible classes and strict
           invocation(fixture.session.sessionId).invocation,
         ),
         'invalid_input',
+        'A "preview" request can\'t have a form in "a2ui".',
       );
     }
 
-    // Malformed, cyclic, wrong-version, unsafe-regex, stripped-empty, display-only, and all-degraded A2UI payloads are refused before admission.
-    for (const badEnvelope of [
-      null,
-      { version: '0.8', surfaceId: 's', components: [{ id: 'root', component: 'Column', children: [] }] },
-      {
+    const UNSUPPORTED_PATTERN = 'Component "tf": The "pattern" of "regex" is too long or uses something unsupported, such as lookahead or a backreference.';
+    const NOT_ANSWERABLE = 'The form shows no input with a path in "value" and no button with an event, so it can\'t be answered.';
+    // Malformed, cyclic, wrong-version, unsafe-regex, stripped-empty, display-only, and all-degraded A2UI payloads are refused before admission, with the reason.
+    for (const [message, badEnvelope] of [
+      ['A2UI payload must be an object or array.', null],
+      ['Expected A2UI version "1.0".', { version: '0.8', surfaceId: 's', components: [{ id: 'root', component: 'Column', children: [] }] }],
+      ['Cycle detected at component "root".', {
         version: '1.0',
         surfaceId: 's-cyc',
         components: [
           { id: 'root', component: 'Column', children: ['a'] },
           { id: 'a', component: 'Column', children: ['root'] },
         ],
-      },
-      {
+      }],
+      [UNSUPPORTED_PATTERN, {
         version: '1.0',
         surfaceId: 's-redos-backref',
         components: [
           { id: 'root', component: 'Column', children: ['tf'] },
           { id: 'tf', component: 'TextField', label: 'Tag', value: { path: '/t' }, checks: [{ call: 'regex', args: { pattern: '(a+)\\1+' }, message: 'Bad' }] },
         ],
-      },
-      {
+      }],
+      [UNSUPPORTED_PATTERN, {
         version: '1.0',
         surfaceId: 's-redos',
         components: [
           { id: 'root', component: 'Column', children: ['tf'] },
           { id: 'tf', component: 'TextField', label: 'Tag', value: { path: '/t' }, checks: [{ call: 'regex', args: { pattern: '(?:a{64}){10}' }, message: 'Bad' }] },
         ],
-      },
+      }],
       // Exact stripped incident payload (host schema stripping left only id + component).
-      {
+      ['Component "root": "children" must be a non-empty list of component IDs.', {
         version: '1.0',
         surfaceId: 's-stripped-incident',
         components: [
           { id: 'root', component: 'Column' },
           { id: 'cp-baseline', component: 'ChoicePicker' },
         ],
-      },
+      }],
       // Display-only surface with zero interactive controls or submit actions.
-      {
+      [NOT_ANSWERABLE, {
         version: '1.0',
         surfaceId: 's-display-only',
         components: [
           { id: 'root', component: 'Column', children: ['tx'] },
           { id: 'tx', component: 'Text', text: 'Read-only notice.' },
         ],
-      },
+      }],
       // All-degraded surface (external media only) with zero interactive controls.
-      {
+      [NOT_ANSWERABLE, {
         version: '1.0',
         surfaceId: 's-all-degraded',
         components: [
           { id: 'root', component: 'Column', children: ['img'] },
           { id: 'img', component: 'Image', alt: 'External banner', url: 'https://example.invalid/x.png' },
         ],
-      },
+      }],
     ]) {
       assertRefused(
         await fixture.provider.tool.handler(
@@ -7889,6 +7904,7 @@ test('098 T001 admits optional A2UI v1.0 surfaces on eligible classes and strict
           invocation(fixture.session.sessionId).invocation,
         ),
         'invalid_input',
+        /** @type {string} */ (message),
       );
     }
   } finally {
@@ -8420,6 +8436,86 @@ function installPackAppFixture(root, opts = {}) {
   const item = discovered.items.find((entry) => entry.pack === pack && entry.id === appId);
   return { pack, appId, dirName, appRel, manifest, revision: item?.revision ?? null };
 }
+
+test('124 the agent learns which button was clicked and, in a list, which entry it belongs to', async () => {
+  const root = temporaryRoot();
+  const feature = createFeature(root, '124', 'clicked-entry');
+  const fixture = createProviderFixture(root);
+  const a2ui = {
+    version: '1.0',
+    messages: [{
+      version: '1.0',
+      createSurface: {
+        surfaceId: 's-booking',
+        dataModel: { guests: '2', restaurants: [{ name: 'The Golden Fork' }, { name: 'Pizzeria Roma' }] },
+        components: [
+          { id: 'root', component: 'Column', children: ['guests', 'restaurants'] },
+          { id: 'guests', component: 'TextField', label: 'Guests', value: { '@path': '/guests' } },
+          { id: 'restaurants', component: 'List', children: { path: '/restaurants', componentId: 'book' } },
+          {
+            id: 'book',
+            component: 'Button',
+            label: { '@call': 'formatString', args: { value: 'Book for ${/guests}' } },
+            action: { event: { name: 'book_now', context: { restaurant: { '@path': 'name' }, guests: { '@path': '/guests' } } } },
+          },
+        ],
+      },
+    }],
+  };
+  const dataModel = { guests: '4', restaurants: a2ui.messages[0].createSurface.dataModel.restaurants };
+
+  try {
+    // A manual observation is checked a second time before it is sent, so it covers more than a fact.
+    for (const cls of ['fact', 'manual_observation']) {
+      const request = sessionRequest(cls, { a2ui, scope: feature.scope, source: feature.fileSource() });
+      const open = async () => {
+        const pending = await publishRequest(fixture.provider, { ...request, requestRef: `${request.requestRef}-${++fixtureSequence}` }, fixture.session.sessionId);
+        /** @param {object} fields */
+        const answer = (fields) => fixture.provider.respond({
+          requestHandle: pending.record.requestHandle,
+          revision: request.revision,
+          response: { class: cls, action: 'a2ui_submit', surfaceId: 's-booking', actionName: 'book_now', dataModel, ...fields },
+        });
+        return { pending, answer };
+      };
+
+      const { pending, answer } = await open();
+      const shown = Object.values(expandA2uiSurface(pending.record.request.a2ui, dataModel).componentsById);
+      const [, second] = shown.filter((node) => node.sourceId === 'book');
+      for (const forged of [
+        { componentId: 'book' }, // The list shows only copies of this button.
+        { componentId: 'guests' },
+        { componentId: second.id, actionName: 'submit' },
+        { componentId: second.id, actionContext: { restaurant: 'Forged' } },
+      ]) {
+        await assert.rejects(answer(forged), (err) => err instanceof NeedsYouError && err.code === 'invalid_input' && err.status === 400);
+      }
+      const note = 'By the window, please.';
+      const delivered = await answer({ componentId: second.id, text: note });
+      const { response } = details(await bounded(pending.result));
+      assert.deepEqual(delivered.receipt.summary, [
+        { label: 'Guests', value: '4' },
+        { label: 'Button', value: 'Book for 4 (entry 2)' },
+        { label: 'Note', value: note },
+      ]);
+      assert.equal(response.actionName, 'book_now');
+      assert.equal(response.sourceComponentId, 'book');
+      assert.equal(response.entryPath, '/restaurants/1');
+      assert.deepEqual(response.actionContext, { restaurant: 'Pizzeria Roma', guests: '4' });
+
+      // Without the button, the answer doesn't pretend to know the entry.
+      const unnamed = await open();
+      await unnamed.answer({});
+      const { response: plain } = details(await bounded(unnamed.pending.result));
+      assert.deepEqual(plain.summary, [{ label: 'Guests', value: '4' }]);
+      assert.equal(plain.actionName, 'book_now');
+      for (const field of ['sourceComponentId', 'entryPath', 'actionContext']) assert.equal(Object.hasOwn(plain, field), false, field);
+    }
+  } finally {
+    fixture.provider.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('103 T004 requestPackAppAction dispatches verified routes with fenced dropped .md file, suppresses idle probe while sent, and settles on session.idle', async () => {
   const root = temporaryRoot();
@@ -9047,6 +9143,7 @@ test('114 T001 parseRequest admits valid 1- and 60-code-point titles across all 
         invocation(fixture.session.sessionId).invocation,
       ),
       'invalid_input',
+      'A "permission" request can\'t have a form in "a2ui".',
     );
     assertRefused(
       await fixture.provider.tool.handler(
@@ -9054,6 +9151,7 @@ test('114 T001 parseRequest admits valid 1- and 60-code-point titles across all 
         invocation(fixture.session.sessionId).invocation,
       ),
       'invalid_input',
+      'A "preview" request can\'t have a form in "a2ui".',
     );
 
     // 3. Invalid titles rejected with invalid_input (never silently truncated or rewritten).

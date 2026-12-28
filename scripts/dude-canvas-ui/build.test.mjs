@@ -39,6 +39,9 @@ const EXPECTED_REVIEW_STATIC = Object.freeze([
 const PACKAGE_SECTION_START = '----- BEGIN BUNDLED PACKAGE LICENSE -----';
 const PACKAGE_SECTION_END = '----- END BUNDLED PACKAGE LICENSE -----';
 const SCOPED_DEPENDENCY_SKIP = 'requires installed scoped dependencies; run `npm ci --prefix scripts/dude-canvas-ui` (intentionally outside recursive tests)';
+// 413 KiB: raised from 407 KiB (+6 KiB) for 124-canvas-official-a2ui (official A2UI screens: lists from the data,
+// `justify`, `align`, and `weight`, names for screen readers, reasons on blocked buttons, and all 59 icon names;
+// +6,289 B combined gzip -9 -n: 414,961 B -> 421,250 B, keeping 1,662 B >= 1,024 B).
 // 407 KiB: raised from 406 KiB (+1 KiB) for 121-canvas-direct-fix (the two ways and the three checkboxes in the
 // `Ship` dialog; +635 B combined gzip -9 -n: 414,326 B -> 414,961 B). Of the 1,418 B that were free, 1,024 B
 // have to stay free, so 394 B were left. Now 1,807 B are free.
@@ -48,7 +51,7 @@ const SCOPED_DEPENDENCY_SKIP = 'requires installed scoped dependencies; run `npm
 // keeps it: +1,224 B for the reader -> 413,963 B. Pele and the diagram viewer load on demand, so they don't
 // count. 120-canvas-diagram-viewer keeps it too: +358 B for the Workbench map and the button on Canvas's own
 // diagrams -> 414,321 B. 116-canvas-apps-single-click-open: +5 B -> 414,326 B, keeping 1,418 B >= 1,024 B.
-const APP_GZIP_BUDGET_BYTES = 416_768;
+const APP_GZIP_BUDGET_BYTES = 422_912;
 const LEGACY_FRAMEWORK_PATTERN = /@fluentui|@griffel|\btabster\b|\bkeyborg\b/i;
 
 /** @param {string} relative */
@@ -752,10 +755,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 161_446, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 164_217, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    '07c71d86d558981a096fe19e0901762f9b6d8816b73c27d6cfd21a6db22bcd1a',
+    '30ede8d385404df199727d83e72369b5c3b09dc387f9a2a9a779c20ca436e579',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);
@@ -775,10 +778,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_300_590, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_310_296, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    'b7fd033ba73392a878c91daa81b8f88ffcaee7abead1c04c7568b945e99d34ce',
+    '00365af99c35a3f0d1a61e3ff36378781014ff3aa6b7dad5fdfea6fc4e6b4fba',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');

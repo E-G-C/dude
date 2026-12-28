@@ -77,7 +77,7 @@ Use this procedure only when an existing workflow owner has a current human-only
 2. Prompt only one current blocking clarification at a time in the active interaction. Other contexts remain independent; the request creates no global lock.
 3. Preserve the owning workflow's policy. Ordinary definition ratification, eligible Ship pre-Work owner dispositions, and Work-governed stops keep their existing attribution and rules. Canvas creates no answerability exception, continuation authority, second queue, transport-based Work revival, or automatic Git action.
 4. The Spec Lead decides whether definition or design needs human input, but it has only read, edit, and search tools. It returns a bounded request to the coordinator, receives the reply through normal delegation, and applies or declines it only through the existing authorized definition or design path. It never publishes, acknowledges, or gains execute tools; the coordinator retains execution and close state. An optional visual specialist relays through that existing owner rather than becoming a core dependency.
-5. Treat source inventory and live handoff availability as separate coverage. Ideas, features, or old requests do not prove a live waiter exists. If the provider or writable response surface is unavailable, partial, or read-only, identify the affected coverage and use the existing chat behavior instead. Never strand the user waiting on an unsupported surface.
+5. Treat source inventory and live handoff availability as separate coverage. Ideas, features, or old requests do not prove a live waiter exists. If the provider or writable response surface is unavailable, partial, or read-only, identify the affected coverage and use the existing chat behavior instead. Never strand the user waiting on an unsupported surface. If your instructions say `You are a Side chat attached to this code workspace`, always ask in the chat itself, and give a link to the mockup file instead of sending a `preview` request. In a Side chat, `dude_needs_you` accepts requests, but the user never sees them, because Canvas shows only requests from the main chat.
 
 ### Publish The Request
 
@@ -98,14 +98,54 @@ Use the closed class that matches the interaction:
 | `fact` | Request one outcome-changing literal answer or configured choice; do not reassign technical research to the user. |
 | `preview` | Bind the exact current canonical mock and assets. Keep annotation/revision feedback separate from explicit approval of the viewed revision. |
 | `manual_observation` | Give exact bounded steps, name the unavailable automation or human-only judgment, and state the evidence the owner must evaluate. |
-| `permission` | Reserve for high-trust operations. Name the exact current operation, target revisions, effects, consequences, eligibility, and confirmation token. In Canvas, users grant click-first explicit consent (an unchecked consent checkbox and **Approve**, with technical IDs and target revisions inspectable under **Technical details**, plus zero-typing **Decline**); chat-only sessions without Canvas require exact literal typed confirmation. Never prefill consent or treat a copied token, generic assent, or prior permission as current authorization or technical proof. |
+| `permission` | Reserve for high-trust operations. Name the exact current operation, target revisions, effects, consequences, eligibility, and confirmation token. In Canvas, users grant click-first explicit consent (an unchecked consent checkbox and **Approve**, with technical IDs and target revisions inspectable under **Technical details**, plus zero-typing **Decline**); Side chats and chat-only sessions without Canvas require exact literal typed confirmation. Never prefill consent or treat a copied token, generic assent, or prior permission as current authorization or technical proof. |
 | `scope_choice` | Give the real alternatives, each consequence, and the clarification or choice that changes the outcome. Use `scope_choice` with a click-first A2UI surface (`request.a2ui`) for non-destructive approvals and plan confirmations, such as Ship prerequisite plans, instead of `permission`. |
 
 Include an optional A2UI v1.0 surface (`request.a2ui`) as the authoring default on `fact`, `scope_choice`, `onboarding`, and `manual_observation` requests whenever bounded choices or structured fields exist, so Canvas users click instead of typing. `prompt`, `whyHuman`, `unblocks`, `blocking`, and the existing class-specific plain-text `fields` remain strictly required on every request so fallback always works. High-trust `permission` requests (native Canvas click-first consent or chat-only literal typed confirmation) and `preview` requests (native canonical Review annotation and approval) stay strictly native; never attach `a2ui` to either class, because the provider rejects `a2ui` on both at runtime.
 
-- Author surfaces from the supported A2UI v1.0 Basic Catalog subset: 15 components covering 7 interactive controls (`ChoicePicker` in `radio`, `checkboxes`, `select`, or `chips` variants; `CheckBox`; `TextField`; `Slider`; `DateTimeInput`; `Tabs`; `Button`) and 8 layout/display controls (`Column`, `Row`, `List`, `Card`, `Divider`, `Text`, `Icon`, `Modal`), plus 13 client-side functions (`required`, `regex`, `length`, `numeric`, `email`, `formatString`, `formatNumber`, `formatCurrency`, `formatDate`, `pluralize`, `and`, `or`, `not`).
-- External media (`Image`, `Video`, `AudioPlayer`) and `openUrl` execution are excluded under Canvas's offline policy. Excluded or unsupported nodes degrade calmly in place without external requests or URL launches while valid sibling controls stay usable; invalid full payloads fall back to plain-text options or an auto-opened free-text note.
-- When Canvas is unavailable or not open, format admitted A2UI surfaces into concise numbered plain-text options using the deterministic formatter (`renderA2uiTextFallback` in `.github/extensions/dude/lib/a2ui.mjs`) with zero raw A2UI JSON in chat.
+- Write official A2UI 1.0. Canvas ignores unknown fields of a component without an error, so if you aren't sure about a name or a value, look it up in the spec (https://a2ui.org/specification/v1.0-a2ui.md) or the Basic Catalog (https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json) instead of writing from memory. Everything in the catalog works except `Image`, `Video`, `AudioPlayer`, and `openUrl`: Canvas stays offline, so a short note takes their place, and the rest of the form stays usable.
+- Use only official names in new forms. Canvas's older names still work, such as `checks` (now `@checks`), `tabItems` (`tabs`), `{"path": "/x"}` (`{"@path": "/x"}`), and the variant `radio` (`mutuallyExclusive`), but Canvas refuses a component that has both names of a field.
+- When Canvas is unavailable or not open, or in a Side chat, format admitted A2UI surfaces into concise numbered plain-text options using the deterministic formatter (`renderA2uiTextFallback` in `.github/extensions/dude/lib/a2ui.mjs`) with zero raw A2UI JSON in chat.
+
+`request.a2ui` wraps the official messages in one object. This form has a choice, a text field with a rule, and a button that stays disabled until the user chooses something. Clicking a button answers the request even if every field is empty, so add a rule for each field you need (in a list, on the entry's button):
+
+```json
+{"version":"1.0","messages":[{"version":"1.0","createSurface":{
+  "surfaceId":"cleanup_scope",
+  "catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+  "components":[
+    {"id":"root","component":"Column","children":["scope","reason","confirm"]},
+    {"id":"scope","component":"ChoicePicker","label":"Which files should we clean up?","variant":"mutuallyExclusive",
+      "options":[{"value":"all","label":"All files"},{"value":"changed","label":"Only changed files"}],
+      "value":{"@path":"/scope"}},
+    {"id":"reason","component":"TextField","label":"Reason","value":{"@path":"/reason"},
+      "@checks":[{"condition":{"@call":"required","args":{"value":{"@path":"/reason"}}},"message":"Give a short reason."}]},
+    {"id":"confirm","component":"Button","variant":"primary","child":"confirm_label",
+      "@checks":[{"condition":{"@call":"required","args":{"value":{"@path":"/scope"}}},"message":"Choose which files."}],
+      "action":{"event":{"name":"confirm_scope","context":{"scope":{"@path":"/scope"},"reason":{"@path":"/reason"}}}}},
+    {"id":"confirm_label","component":"Text","text":"Confirm"}
+  ],
+  "dataModel":{"scope":[],"reason":""}
+}}]}
+```
+
+Canvas differs from the spec in these points:
+
+- A failing rule on a field blocks every button of the form. A failing rule on a button blocks only that button. If each entry of a list has its own button, put the rule there, because a rule on a field makes the user fill in every entry first.
+- `required` also fails for blank text and an unticked `CheckBox`.
+- A single choice comes back as text, unless the data starts with a list, as in the example.
+- Without `steps`, a `Slider` with whole numbers moves in steps of 1. Set `steps` only for something finer, such as `"steps": 10` for 0 to 5 in halves.
+- `DateTimeInput` asks for a date unless you set `enableTime`. `min` and `max` must be fixed values, and each value must match the input: `2026-12-31`, `14:30`, or `2026-12-31T14:30`.
+- `regex` allows no lookahead and at most 160 characters. Links in `Text` can't be clicked.
+- Only a `Text` without a variant or with `body` reads Markdown. Put file names and code in backticks there, or `src/__init__.py` loses its underscores. Captions, button texts, labels, and options are plain text.
+- An object with `path` as its only key is read as a binding, even as a button's `context`. For a file, use another key, such as `{"file": "docs/setup.md"}`.
+- Limits: 64 components in the form and 256 on the screen, 50 options or list entries, 128 keys in the data, 4,096 bytes per text, and 64 KiB per form.
+
+If Canvas refuses a form, nothing is published, and the result gives the reason in `message`. Correct the form and send the request again.
+
+When the user clicks a button of the form, the response also has `sourceComponentId` (the button), `actionContext` (its `context`, worked out by the server), and, for a button in a list, `entryPath` (its entry in the data, such as `/items/2`). `Send response`, which Canvas adds below every form, arrives as `actionName: 'submit'` without any of these. It needs a value in at least one field or a note; in a form with only buttons, that means a note. Every rule has to pass too, but on `fact`, a note alone is enough, even if a rule fails.
+
+An empty field is no answer. Don't fill it with a default or your recommendation, and don't read it as approval. Ask again if you need it.
 
 Preserve user-authored text, meaning, and intentional whitespace exactly through response and recording. Preserve selected option identity. Do not substitute normalized prose, raw card payloads, secrets, or consent tokens.
 

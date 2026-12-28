@@ -30,8 +30,10 @@ import {
   A2UI_LIMITS,
   A2uiError,
   buildA2uiSummary,
+  expandA2uiSurface,
   hasInteractiveA2uiControls,
   parseA2uiSurface,
+  resolveDynamic,
   validateA2uiSubmission,
 } from './a2ui.mjs';
 import {
@@ -121,6 +123,13 @@ export const NEEDS_YOU_LIMITS = Object.freeze({
 /** @typedef {Readonly<import('./a2ui.mjs').A2uiSurface>} A2uiSurface */
 /** @typedef {Readonly<{label:string,value:string}>} SummaryRow */
 /**
+ * What the owner learns about the clicked button. Canvas works all of it out from the published form.
+ * @typedef {object} ClickedButton
+ * @property {string} sourceComponentId The declared component, also for a button in a list.
+ * @property {Record<string,unknown>} actionContext The button's `context` with the submitted data.
+ * @property {string} [entryPath] In a list, the path of the button's entry in `dataModel`.
+ */
+/**
  * @typedef {RequestBase & (
  *   {class:'onboarding'|'fact',fields:{input:AnswerInput},a2ui?:A2uiSurface} |
  *   {class:'preview',fields:Preview} |
@@ -132,8 +141,8 @@ export const NEEDS_YOU_LIMITS = Object.freeze({
 /**
  * @typedef {(
  * {class:RequestClass,action:'defer',text?:string} |
- * {class:'onboarding'|'fact'|'scope_choice',action:'a2ui_submit',surfaceId:string,actionName:string,dataModel:Record<string,unknown>,text?:string} |
- * {class:'manual_observation',action:'a2ui_submit',surfaceId:string,actionName:string,dataModel:Record<string,unknown>,text?:string,evidence?:FileRevision[]} |
+ * ({class:'onboarding'|'fact'|'scope_choice',action:'a2ui_submit',surfaceId:string,actionName:string,dataModel:Record<string,unknown>,text?:string} & Partial<ClickedButton>) |
+ * ({class:'manual_observation',action:'a2ui_submit',surfaceId:string,actionName:string,dataModel:Record<string,unknown>,text?:string,evidence?:FileRevision[]} & Partial<ClickedButton>) |
  * {class:'onboarding'|'fact',action:'answer',text:string} |
  * {class:'onboarding'|'fact',action:'choose',optionId:string} |
  * {class:'preview',action:'approve',artifactRevision:string} |
@@ -421,11 +430,16 @@ export const NEEDS_YOU_LIMITS = Object.freeze({
  * 'new_work_unreconciled'|'new_work_send_uncertain'} ErrorCode
  */
 export class NeedsYouError extends Error {
-  /** @param {ErrorCode} code @param {number} [status] */
-  constructor(code, status = 409) {
+  /**
+   * @param {ErrorCode} code
+   * @param {number} [status]
+   * @param {string} [explanation] Why a form was refused, for the agent that wrote it. The page never gets it.
+   */
+  constructor(code, status = 409, explanation = undefined) {
     super(code);
     this.code = code;
     this.status = status;
+    this.explanation = explanation;
   }
 }
 /** The shared send exclusion names whichever action still needs its owner. @param {'capture'|'import'|'lifecycle'|'pack_app'|'new_work'} kind */
@@ -580,17 +594,43 @@ function operationTarget(value) {
   // An operation target is displayed data, never a filesystem/RPC destination.
   return { target: text(record.target, 2_048), revision: identifier(record.revision) };
 }
+/** @param {string} explanation */
+function refusedForm(explanation) {
+  return new NeedsYouError('invalid_input', 400, explanation.replace(/\p{Cc}+/gu, ' ').slice(0, 512));
+}
 /** @param {unknown} value @returns {A2uiSurface} */
 function parseRequestA2ui(value) {
   let surface;
   try {
     surface = parseA2uiSurface(value);
   } catch (error) {
-    if (error instanceof A2uiError) throw new NeedsYouError('invalid_input', 400);
+    if (error instanceof A2uiError) throw refusedForm(error.message);
     throw error;
   }
-  if (!hasInteractiveA2uiControls(surface)) throw new NeedsYouError('invalid_input', 400);
+  if (!hasInteractiveA2uiControls(surface)) {
+    throw refusedForm('The form shows no input with a path in "value" and no button with an event, so it can\'t be answered.');
+  }
   return surface;
+}
+/**
+ * Find the button that the page says was clicked. The page only names it; what it sends comes from the
+ * published form and the checked data.
+ * @param {A2uiSurface} surface
+ * @param {Record<string,unknown>} dataModel
+ * @param {unknown} componentId
+ * @param {string} actionName
+ * @returns {ClickedButton}
+ */
+function clickedButton(surface, dataModel, componentId, actionName) {
+  const { componentsById } = expandA2uiSurface(surface, dataModel);
+  requireInput(typeof componentId === 'string' && Object.hasOwn(componentsById, componentId));
+  const button = /** @type {Record<string,any>} */ (componentsById[componentId]);
+  requireInput(button.component === 'Button' && button.action?.event?.name === actionName);
+  return {
+    sourceComponentId: button.sourceId ?? componentId,
+    actionContext: /** @type {Record<string,unknown>} */ (resolveDynamic(button.action.event.context ?? {}, dataModel)),
+    ...(button.entryPath ? { entryPath: button.entryPath } : {}),
+  };
 }
 /** @param {unknown} value @returns {HumanRequest} */
 function parseRequest(value) {
@@ -601,8 +641,8 @@ function parseRequest(value) {
   requireInput(typeof record.blocking === 'boolean');
   const hasA2ui = Object.hasOwn(record, 'a2ui');
   const hasTitle = Object.hasOwn(record, 'title');
-  if (record.class === 'permission' || record.class === 'preview') {
-    requireInput(!hasA2ui);
+  if (hasA2ui && (record.class === 'permission' || record.class === 'preview')) {
+    throw refusedForm(`A "${record.class}" request can't have a form in "a2ui".`);
   }
   const base = {
     owner: identifier(record.owner), requestRef: identifier(record.requestRef),
@@ -1477,12 +1517,15 @@ const a2uiComponentSchema = {
   additionalProperties: true,
   description: 'A2UI v1.0 component object (id, component, and component-specific properties; validated at runtime).',
 };
+const a2uiDataModelSchema = { type: 'object', additionalProperties: true };
 const a2uiMessageSchema = schemaObject({
   version: { type: 'string', enum: ['1.0'] },
   createSurface: schemaObject({
     surfaceId: shortSchema,
     catalogId: pathSchema,
     sendDataModel: { type: 'boolean' },
+    components: arraySchema(a2uiComponentSchema, A2UI_LIMITS.maxComponents, 1),
+    dataModel: a2uiDataModelSchema,
   }, ['surfaceId']),
   updateComponents: schemaObject({
     surfaceId: shortSchema,
@@ -1503,7 +1546,7 @@ const a2uiSchema = schemaObject({
   catalogId: pathSchema,
   messages: arraySchema(a2uiMessageSchema, A2UI_LIMITS.maxComponents * 2, 1),
   components: arraySchema(a2uiComponentSchema, A2UI_LIMITS.maxComponents, 1),
-  dataModel: { type: 'object', additionalProperties: true },
+  dataModel: a2uiDataModelSchema,
 }, ['version']);
 const requestSchema = schemaObject({
   owner: shortSchema,
@@ -2055,7 +2098,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
   function responseFor(request, value) {
     const response = object(value, ['class', 'action'], ['text', 'optionId', 'artifactRevision',
       'submissionId', 'evidence', 'operation', 'targets', 'confirmation',
-      'surfaceId', 'actionName', 'dataModel']);
+      'surfaceId', 'actionName', 'componentId', 'dataModel']);
     requireInput(response.class === request.class);
     if (response.action === 'defer') {
       object(response, ['class', 'action'], ['text']);
@@ -2063,7 +2106,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     }
     if (response.action === 'a2ui_submit') {
       requireInput(request.class !== 'permission' && request.class !== 'preview' && 'a2ui' in request && Boolean(request.a2ui));
-      const allowedOptional = request.class === 'manual_observation' ? ['text', 'evidence'] : ['text'];
+      const allowedOptional = request.class === 'manual_observation' ? ['componentId', 'text', 'evidence'] : ['componentId', 'text'];
       object(response, ['class', 'action', 'surfaceId', 'actionName', 'dataModel'], allowedOptional);
       const surface = /** @type {A2uiSurface} */ (request.a2ui);
       requireInput(response.surfaceId === surface.surfaceId);
@@ -2081,21 +2124,27 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
           if (digest(readFile(entry.path, budget)) !== entry.revision) throw new NeedsYouError('source_changed');
         }
       }
+      const componentId = /** @type {string|undefined} */ (response.componentId);
       let validated;
+      /** @type {ClickedButton|undefined} */
+      let clicked;
       try {
         validated = validateA2uiSubmission(surface, response.dataModel, validatedText, {
-          allowNoteOnly: request.class === 'fact',
+          allowNoteOnly: request.class === 'fact', componentId,
         });
+        requireInput(validated.ok);
+        // Without the button, the answer names only the action: several entries of a list may share it.
+        if (componentId !== undefined) clicked = clickedButton(surface, validated.dataModel, componentId, actionName);
       } catch (error) {
         if (error instanceof A2uiError) throw new NeedsYouError('invalid_input', 400);
         throw error;
       }
-      requireInput(validated.ok);
       return /** @type {HumanResponse} */ ({
         class: request.class,
         action: 'a2ui_submit',
         surfaceId: surface.surfaceId,
         actionName,
+        ...clicked,
         dataModel: validated.dataModel,
         ...(validatedText !== undefined ? { text: validatedText } : {}),
         ...(evidence !== undefined ? { evidence } : {}),
@@ -2259,9 +2308,11 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
       if (!isWaiting(record)) throw new NeedsYouError('already_consumed');
       if (epoch !== lifecycleRevision) throw new NeedsYouError('operation_unavailable', 503);
       // Manual evidence can drift independently of the request during queue/source reads.
-      if (response.class === 'manual_observation') responseFor(record.request, response);
+      if (response.class === 'manual_observation') responseFor(record.request, body.response);
       const summary = response.action === 'a2ui_submit' && 'a2ui' in record.request && record.request.a2ui
-        ? freeze(buildA2uiSummary(record.request.a2ui, response.dataModel, response.text))
+        ? freeze(buildA2uiSummary(record.request.a2ui, response.dataModel, response.text, undefined, {
+          componentId: /** @type {{componentId?: string}} */ (body.response).componentId,
+        }))
         : null;
       reserve(bytes + (summary ? Buffer.byteLength(JSON.stringify(summary)) : 0));
       record.receipt = newReceipt(record, 'canvas_response', summary);
@@ -3471,8 +3522,10 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
       }
       return await acknowledge(parseAcknowledgment(operation.acknowledgment), invocation, bytes);
     } catch (error) {
+      const refusal = error instanceof NeedsYouError ? error : null;
       return toolResult({ status: 'refused', acceptedAnswer: false, response: null,
-        reason: error instanceof NeedsYouError ? error.code : 'provider_unavailable' }, 'failure');
+        reason: refusal?.code ?? 'provider_unavailable',
+        ...(refusal?.explanation ? { message: refusal.explanation } : {}) }, 'failure');
     }
   }
   /** @param {HostSessionEvent | null | undefined} hostEvent */

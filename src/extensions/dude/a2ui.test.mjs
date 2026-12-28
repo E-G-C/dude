@@ -14,6 +14,7 @@ import {
   A2UI_LIMITS,
   A2uiError,
   DEFAULT_A2UI_CATALOG_ID,
+  a2uiText,
   applyA2uiOperations,
   buildA2uiSummary,
   compileLinearRegex,
@@ -21,6 +22,7 @@ import {
   createA2uiRegistry,
   deletePointer,
   evaluateA2uiChecks,
+  expandA2uiSurface,
   getA2uiPath,
   getPointer,
   hasInteractiveA2uiControls,
@@ -36,6 +38,7 @@ import {
   validateA2uiAction,
   validateA2uiSubmission,
 } from './lib/a2ui.mjs';
+import { createMiniAppA2uiRegistry } from './lib/mini-app-catalog.mjs';
 
 const A2UI_SOURCE_PATH = fileURLToPath(new URL('./lib/a2ui.mjs', import.meta.url));
 
@@ -1023,7 +1026,7 @@ test('validateA2uiSubmission rejects tampered values and supports verbatim note-
 });
 
 test('parseA2uiSurface memoizes DAG heights in O(V+E) while enforcing maxDepth on diamond paths', () => {
-  // 9-component repeated-child DAG: 50 duplicate edges per level across depth 8 (50^8 paths without memoization).
+  // 9-component repeated-child DAG: 50 duplicate edges per level across depth 8. It would show 50^8 components, so it has to be refused quickly.
   const repeatedDag = [
     { id: 'root', component: 'Column', children: Array(A2UI_LIMITS.maxListItems).fill('n1') },
     { id: 'n1', component: 'Column', children: Array(A2UI_LIMITS.maxListItems).fill('n2') },
@@ -1036,9 +1039,11 @@ test('parseA2uiSurface memoizes DAG heights in O(V+E) while enforcing maxDepth o
     { id: 'n8', component: 'Text', text: 'leaf' },
   ];
   const t0 = performance.now();
-  const parsedDag = parseA2uiSurface({ version: '1.0', surfaceId: 's-dag-fast', components: repeatedDag });
+  assert.throws(
+    () => parseA2uiSurface({ version: '1.0', surfaceId: 's-dag-fast', components: repeatedDag }),
+    (err) => err instanceof A2uiError && err.code === 'max_components_exceeded',
+  );
   const elapsed = performance.now() - t0;
-  assert.equal(parsedDag.surfaceId, 's-dag-fast');
   assert.ok(elapsed < 500, `expected memoized DAG walk < 500ms, got ${elapsed.toFixed(2)}ms`);
 
   // Diamond DAG: short path caches `shared` with height 2; deeper path reaching `shared` at depth 6 succeeds (6 + 2 = 8).
@@ -1418,6 +1423,9 @@ test('hasInteractiveA2uiControls distinguishes interactive/submit surfaces from 
     ],
   });
   assert.equal(hasInteractiveA2uiControls(interactive), true);
+  assert.deepEqual(validateA2uiSubmission(interactive, {}).errorsByComponentId, {
+    root: ['Provide at least one structured answer or a note.'],
+  });
 
   const submitButtonOnly = parseA2uiSurface({
     version: '1.0',
@@ -1429,7 +1437,12 @@ test('hasInteractiveA2uiControls distinguishes interactive/submit surfaces from 
     ],
   });
   assert.equal(hasInteractiveA2uiControls(submitButtonOnly), true);
-  assert.equal(validateA2uiSubmission(submitButtonOnly, {}).ok, true);
+  // `Send response` alone wouldn't say what the user decided. A click or a note does.
+  assert.deepEqual(validateA2uiSubmission(submitButtonOnly, {}).errors, [
+    { componentId: 'root', label: 'Submission', message: 'Click a button in the form, or add a note.' },
+  ]);
+  assert.equal(validateA2uiSubmission(submitButtonOnly, {}, undefined, { componentId: 'go' }).ok, true);
+  assert.equal(validateA2uiSubmission(submitButtonOnly, {}, 'Not before Monday.').ok, true);
 
   // parseA2uiSurface stays surface-agnostic: display-only and all-degraded surfaces still parse.
   const displayOnly = parseA2uiSurface({
@@ -2755,4 +2768,590 @@ test('117 T001 polish: UTF-8 BOM-prefixed strings pass across A2UI while lone UT
       (err) => err instanceof A2uiError && err.code === 'invalid_component',
     );
   }
+});
+
+// Official A2UI 1.0 in Canvas (124).
+
+const OFFICIAL = new URL('../../../scripts/fixtures/124-canvas-official-a2ui/', import.meta.url);
+
+/** @param {string} file */
+function readOfficial(file) {
+  return JSON.parse(fs.readFileSync(new URL(file, OFFICIAL), 'utf8'));
+}
+
+/**
+ * Group what a surface shows by its declared components. A component in a list is there once for each entry.
+ * @param {ReturnType<typeof parseA2uiSurface>} surface
+ * @param {Record<string, any>} [dataModel]
+ * @returns {Record<string, any[]>}
+ */
+function shownBy(surface, dataModel = surface.initialDataModel) {
+  /** @type {Record<string, any[]>} */
+  const shown = {};
+  for (const node of Object.values(expandA2uiSurface(surface, dataModel).componentsById)) {
+    (shown[String(node.sourceId ?? node.id)] ??= []).push(node);
+  }
+  return shown;
+}
+
+/**
+ * The texts that one declared component shows.
+ * @param {ReturnType<typeof parseA2uiSurface>} surface
+ * @param {string} id
+ * @param {Record<string, any>} [dataModel]
+ */
+function textsOf(surface, id, dataModel = surface.initialDataModel) {
+  return (shownBy(surface, dataModel)[id] ?? []).map((node) => a2uiText(resolveDynamic(node.text, dataModel)));
+}
+
+test('124: accepts all 43 official A2UI 1.0 screens and keeps every field except media', () => {
+  /** Write an official component with Canvas's own names. @param {Record<string, unknown>} component */
+  const inCanvasTerms = (component) => {
+    const { displayStyle, ...fields } = JSON.parse(JSON.stringify(component)
+      .replace(/"@(path|call|checks)":/g, '"$1":')
+      .replace('"tabs":', '"tabItems":'));
+    if (fields.component === 'ChoicePicker') {
+      const single = fields.variant === 'mutuallyExclusive';
+      fields.variant = displayStyle === 'chips' ? 'chips' : single ? 'radio' : 'checkboxes';
+      if (displayStyle === 'chips' && single) fields.maxAllowedSelections = 1;
+    }
+    return fields;
+  };
+
+  const screens = Object.entries(readOfficial('screens.json'));
+  assert.equal(screens.length, 43);
+  const media = new Set();
+  /** @type {string[]} */
+  const replaced = [];
+  for (const [name, messages] of screens) {
+    const surface = parseA2uiSurface({ version: '1.0', messages });
+    assert.deepEqual(parseA2uiSurface(surface), surface, `${name}: the page reads the same surface again`);
+    const [raw] = Object.values(parseA2uiMessages(messages).rawSurfacesById);
+    for (const [id, component] of Object.entries(raw.componentsById)) {
+      const node = surface.componentsById[id];
+      if (!node) {
+        replaced.push(id);
+      } else if (node.degraded) {
+        media.add(node.component);
+      } else {
+        const expected = inCanvasTerms(component);
+        assert.deepEqual(Object.fromEntries(Object.keys(expected).map((key) => [key, node[key]])), expected, `${name}: ${id}`);
+      }
+    }
+  }
+  assert.deepEqual([...media].sort(), ['AudioPlayer', 'Image', 'Video']);
+  // `incremental-dashboard` replaces its loading placeholders.
+  assert.deepEqual(replaced, ['panel_a_loading', 'panel_b_loading']);
+});
+
+test('124: official screens show their dates, amounts, and list entries', () => {
+  const screens = readOfficial('screens.json');
+  /** @type {Record<string, Record<string, string[]>>} */
+  const expected = {
+    'advanced-form-validator': { welcome_text: ['Hello! Today is Monday, December 15.'] },
+    'countdown-timer': { target_date: ['January 15, 2025'] },
+    'event-detail': { time_text: ['Fri, Dec 19 • 2:00 PM - 3:30 PM'] },
+    'financial-data-grid': {
+      asset_price: ['$43,500.25', '$2,250.50', '$95.80'],
+      asset_change: ['1.2%', '-0.5%', '5.4%'],
+    },
+    'flight-status': { date: ['Mon, Dec 15'], departure_time: ['10:15 AM'], arrival_time: ['2:30 PM'] },
+    'live-invitation-builder': { invite_date_text: ['Tuesday, July 15, 2025 at 7:00 PM'] },
+    'product-card': { reviews: ['(2,847 reviews)'] },
+    'software-purchase': { total_value: ['$1,188.00/year'] },
+    'step-counter': { goal_text: ['84% of 10,000 goal'] },
+    'workout-summary': { date: ['Monday, Dec 15 at 7:30 AM'] },
+  };
+  for (const [name, texts] of Object.entries(expected)) {
+    const surface = parseA2uiSurface({ version: '1.0', messages: screens[name] });
+    for (const [id, shown] of Object.entries(texts)) assert.deepEqual(textsOf(surface, id), shown, `${name}: ${id}`);
+  }
+
+  // `You sent` shows a date as its input does, without the seconds and the time zone.
+  const invitation = parseA2uiSurface({ version: '1.0', messages: screens['live-invitation-builder'] });
+  assert.deepEqual(buildA2uiSummary(invitation, invitation.initialDataModel).slice(2), [
+    { label: 'Event Date & Time', value: 'Jul 15, 2025 · 19:00' },
+    { label: 'Location', value: 'Sunset Terrace' },
+  ]);
+});
+
+test('124: gives the official results for texts, numbers, dates, @index, checks, and @accessibility', () => {
+  const { functions, surfaces } = readOfficial('behavior.json');
+  for (const { name, function: call, args, dataModel = {}, expect } of functions) {
+    assert.equal(resolveDynamic({ '@call': call, args }, dataModel), expect, name);
+  }
+  for (const { name, messages, refused, texts = {}, errors = {}, accessibility = {} } of surfaces) {
+    const input = { version: '1.0', messages };
+    if (refused) {
+      assert.throws(() => parseA2uiSurface(input), A2uiError, name);
+      continue;
+    }
+    const surface = parseA2uiSurface(input);
+    const { errorsByComponentId } = evaluateA2uiChecks(surface, surface.initialDataModel);
+    for (const [id, expected] of Object.entries(texts)) assert.deepEqual(textsOf(surface, id), expected, `${name}: ${id}`);
+    for (const [id, expected] of Object.entries(errors)) {
+      assert.deepEqual(errorsByComponentId[id] ?? [], expected, `${name}: ${id}`);
+    }
+    for (const [id, expected] of Object.entries(accessibility)) {
+      const attributes = resolveDynamic(surface.componentsById[id].accessibility, surface.initialDataModel);
+      assert.deepEqual(attributes, expected, `${name}: ${id}`);
+    }
+  }
+});
+
+test('124: refuses a component that uses an official name and the older name together', () => {
+  const required = [{ condition: { '@call': 'required', args: { value: { '@path': '/a' } } } }];
+  for (const [official, older, component] of [
+    ['@checks', 'checks', { component: 'TextField', value: { '@path': '/a' }, '@checks': required, checks: required }],
+    ['@accessibility', 'accessibility', { component: 'Text', text: 'Hi', '@accessibility': { label: 'A' }, accessibility: { label: 'B' } }],
+    ['tabs', 'tabItems', { component: 'Tabs', tabs: [{ title: 'A', child: 'a' }], tabItems: [{ title: 'A', child: 'a' }] }],
+    ['steps', 'step', { component: 'Slider', max: 4, steps: 4, step: 1, value: { '@path': '/a' } }],
+  ]) {
+    assert.throws(
+      () => parseA2uiSurface({ version: '1.0', surfaceId: 's', components: [{ id: 'root', .../** @type {object} */ (component) }] }),
+      (err) => err instanceof A2uiError && err.message === `Component "root": Use either "${official}" or "${older}", not both.`,
+    );
+  }
+});
+
+test('124: refuses a check that calls an unknown function, because nobody could ever answer the form', () => {
+  const name = { '@path': '/name' };
+  /** @param {object} check @param {Parameters<typeof parseA2uiSurface>[1]} [options] */
+  const formWith = (check, options) => parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-check-function',
+    components: [{ id: 'root', component: 'TextField', label: 'Name', value: name, '@checks': [check] }],
+  }, options);
+
+  const unknown = { '@call': 'minLength', args: { value: name, min: 2 } };
+  for (const check of [
+    { condition: unknown },
+    { call: 'minLength', args: { min: 2 } },
+    { condition: { '@call': 'not', args: { value: { '@call': 'or', args: { values: [false, unknown] } } } } },
+  ]) {
+    assert.throws(
+      () => formWith(check),
+      (err) => err instanceof A2uiError && err.message === 'Component "root": Unknown function "minLength".',
+    );
+  }
+
+  // In a mini-app, a check can also call the functions of the mini-app catalog, inside others as well.
+  const registry = createMiniAppA2uiRegistry();
+  const isMarkdown = { '@call': 'regex', args: { value: { '@call': 'deriveFilename', args: { name } }, pattern: '[.]md$' } };
+  const surface = formWith({
+    condition: {
+      '@call': 'and',
+      args: { values: [{ '@call': 'or', args: { values: [false, isMarkdown] } }, { '@call': 'not', args: { value: { '@call': 'not', args: { value: isMarkdown } } } }] },
+    },
+  }, { registry });
+  assert.equal(evaluateA2uiChecks(surface, { name: 'notes.md' }, registry).valid, true);
+  assert.equal(evaluateA2uiChecks(surface, { name: 'notes.txt' }, registry).valid, false);
+});
+
+test('124: refuses a text that calls an unknown function, because it would leave a gap', () => {
+  assert.throws(
+    () => parseA2uiSurface({
+      version: '1.0',
+      surfaceId: 's-text-function',
+      components: [{ id: 'root', component: 'Text', text: { '@call': 'formatString', args: { value: 'Hello ${upper(value: /name)}!' } } }],
+    }),
+    (err) => err instanceof A2uiError && err.message === 'Component "root": Unknown function "upper".',
+  );
+});
+
+test('124: a check on a button blocks only that button, and a check on a field blocks every answer', () => {
+  const required = (/** @type {string} */ path) => ({ '@call': 'required', args: { value: { '@path': path } } });
+  const surface = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-approval',
+    dataModel: { reviewer: '', reason: '' },
+    components: [
+      { id: 'root', component: 'Column', children: ['reviewer', 'reason', 'approve', 'reject'] },
+      {
+        id: 'reviewer',
+        component: 'TextField',
+        label: 'Reviewer',
+        value: { '@path': '/reviewer' },
+        '@checks': [{ condition: required('/reviewer') }],
+      },
+      { id: 'reason', component: 'TextField', label: 'Reason', value: { '@path': '/reason' } },
+      { id: 'approve', component: 'Button', label: 'Approve', action: { event: { name: 'approve' } } },
+      {
+        id: 'reject',
+        component: 'Button',
+        label: 'Reject',
+        action: { event: { name: 'reject' } },
+        '@checks': [{ condition: required('/reason'), message: 'Give a reason first.' }],
+      },
+    ],
+  });
+  /**
+   * @param {Record<string, string>} dataModel
+   * @param {string} [componentId]
+   * @param {string} [note]
+   */
+  const errorsFor = (dataModel, componentId, note) => validateA2uiSubmission(
+    surface, dataModel, note, { componentId, allowNoteOnly: note !== undefined },
+  ).errorsByComponentId;
+
+  const noReviewer = { reviewer: ['This field is required.'] };
+  const noReason = { reject: ['Give a reason first.'] };
+  assert.deepEqual(errorsFor({ reviewer: '', reason: '' }, 'approve'), noReviewer);
+  assert.deepEqual(errorsFor({ reviewer: 'Ada', reason: '' }, 'approve'), {});
+  assert.deepEqual(errorsFor({ reviewer: 'Ada', reason: '' }, 'reject'), noReason);
+  assert.deepEqual(errorsFor({ reviewer: 'Ada', reason: 'Too early' }, 'reject'), {});
+  // Without a button, as for Canvas's own `Send response`, every check counts.
+  assert.deepEqual(errorsFor({ reviewer: '', reason: '' }), { ...noReviewer, ...noReason });
+  // A note can replace the fields, but not what the clicked button asks for.
+  assert.deepEqual(errorsFor({ reviewer: '', reason: '' }, 'approve', 'I decide later.'), {});
+  assert.deepEqual(errorsFor({ reviewer: '', reason: '' }, 'reject', 'I decide later.'), noReason);
+});
+
+test('124: the click on a button is an answer even when every field is empty', () => {
+  const surface = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-empty',
+    components: [
+      { id: 'root', component: 'Column', children: ['comment', 'approve'] },
+      { id: 'comment', component: 'TextField', label: 'Comment', value: { '@path': '/comment' } },
+      { id: 'approve', component: 'Button', label: 'Approve', action: { event: { name: 'approve' } } },
+    ],
+  });
+  assert.equal(validateA2uiSubmission(surface, {}, undefined, { componentId: 'approve' }).ok, true);
+  // The message names the button first, because only a click tells the agent what the user decided.
+  assert.deepEqual(validateA2uiSubmission(surface, {}).errorsByComponentId, {
+    root: ['Click a button in the form, fill in a field, or add a note.'],
+  });
+});
+
+/** A list with an input, a check, and a button for each entry. */
+const TASK_LIST = {
+  version: '1.0',
+  surfaceId: 's-tasks',
+  dataModel: {
+    tasks: [{ title: 'Write tests', done: false, days: 1 }, { title: 'Ship it', done: false, days: 2 }],
+  },
+  components: [
+    { id: 'root', component: 'List', children: { path: '/tasks', componentId: 'task' } },
+    { id: 'task', component: 'Row', children: ['done', 'days', 'open'] },
+    { id: 'done', component: 'CheckBox', label: { '@path': 'title' }, value: { '@path': 'done' } },
+    {
+      id: 'days',
+      component: 'TextField',
+      variant: 'number',
+      label: 'Days',
+      value: { '@path': 'days' },
+      '@checks': [{ condition: { '@call': 'numeric', args: { value: { '@path': 'days' }, max: 5 } }, message: 'At most 5 days.' }],
+    },
+    {
+      id: 'open',
+      component: 'Button',
+      label: 'Open',
+      action: { event: { name: 'open_task', context: { title: { '@path': 'title' }, position: { '@call': '@index', args: { offset: 1 } } } } },
+    },
+  ],
+};
+
+test('124: an input in a list belongs to its own entry in checks, answers, summary, and text version', () => {
+  const surface = parseA2uiSurface(TASK_LIST);
+  const answer = { tasks: [{ title: 'Write tests', done: false, days: 1 }, { title: 'Ship it', done: true, days: 9 }] };
+
+  const [, second] = shownBy(surface, answer).days;
+  assert.deepEqual(
+    [second.sourceId, second.entryPath, second.position, second.value],
+    ['days', '/tasks/1', '2', { path: '/tasks/1/days' }],
+  );
+  assert.deepEqual(
+    Object.keys(expandA2uiSurface(surface, answer).componentsById),
+    Object.keys(expandA2uiSurface(surface, surface.initialDataModel).componentsById),
+    'the IDs of the copies stay the same while the user edits',
+  );
+  assert.deepEqual(validateA2uiSubmission(surface, answer).errors, [
+    { componentId: second.id, label: 'Days (2)', message: 'At most 5 days.' },
+  ]);
+
+  answer.tasks[1].days = 3;
+  const accepted = validateA2uiSubmission(surface, answer);
+  assert.deepEqual([accepted.ok, accepted.dataModel], [true, answer]);
+  assert.deepEqual(buildA2uiSummary(surface, accepted.dataModel), [
+    { label: 'Days (1)', value: '1' },
+    { label: 'Ship it', value: 'Yes' },
+    { label: 'Days (2)', value: '3' },
+  ]);
+  const text = renderA2uiTextFallback(surface);
+  for (const label of ['Write tests', 'Days (1)', 'Ship it', 'Days (2)']) assert.ok(text.includes(label), label);
+
+  // The entry's other data stays protected, and the user can't add entries.
+  const [first] = answer.tasks;
+  for (const tasks of [[first, { ...answer.tasks[1], title: 'Forged' }], [...answer.tasks, { done: true, days: 1 }]]) {
+    assert.equal(validateA2uiSubmission(surface, { tasks }).ok, false);
+  }
+});
+
+test('124: a list in a list has its own entries, positions, and paths', () => {
+  const surface = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-orders',
+    dataModel: {
+      shop: 'Corner shop',
+      orders: [
+        { customer: 'Ada', items: [{ name: 'Tea' }, { name: 'Milk' }] },
+        { customer: 'Bo', items: [{ name: 'Bread' }] },
+        { customer: 'Cy' },
+      ],
+    },
+    components: [
+      { id: 'root', component: 'Column', children: { path: '/orders', componentId: 'order' } },
+      { id: 'order', component: 'Column', children: ['customer', 'items'] },
+      { id: 'customer', component: 'Text', text: { '@path': 'customer' } },
+      { id: 'items', component: 'List', children: { path: 'items', componentId: 'item' } },
+      { id: 'item', component: 'Row', children: ['line', 'remove'] },
+      { id: 'line', component: 'Text', text: { '@call': 'formatString', args: { value: '${@index(offset: 1)}. ${name}, ${/shop}' } } },
+      { id: 'remove', component: 'Button', child: 'remove_text', action: { event: { name: 'remove' } } },
+      { id: 'remove_text', component: 'Text', text: { '@call': 'formatString', args: { value: 'Remove ${name}' } } },
+    ],
+  });
+  const shown = shownBy(surface);
+  assert.deepEqual(textsOf(surface, 'customer'), ['Ada', 'Bo', 'Cy']);
+  assert.deepEqual(textsOf(surface, 'line'), ['1. Tea, Corner shop', '2. Milk, Corner shop', '1. Bread, Corner shop']);
+  assert.deepEqual(shown.item.map(({ position }) => position), ['1.1', '1.2', '2.1']);
+  assert.equal(new Set(shown.item.map(({ id }) => id)).size, 3);
+  // `You sent` names the clicked button and its entry.
+  assert.deepEqual(buildA2uiSummary(surface, surface.initialDataModel, undefined, undefined, { componentId: shown.remove[1].id }), [
+    { label: 'Button', value: 'Remove Milk (entry 1.2)' },
+  ]);
+
+  // A path that gets too deep below its entry is refused at once, not when the user sends the answer.
+  assert.throws(
+    () => parseA2uiSurface({
+      version: '1.0',
+      surfaceId: 's-deep',
+      dataModel: { a: [{ b: [{ c: [{}] }] }] },
+      components: [
+        { id: 'root', component: 'List', children: { path: '/a', componentId: 'b' } },
+        { id: 'b', component: 'List', children: { path: 'b', componentId: 'c' } },
+        { id: 'c', component: 'List', children: { path: 'c', componentId: 'name' } },
+        { id: 'name', component: 'TextField', label: 'Name', value: { '@path': 'x/y/z' } },
+      ],
+    }),
+    (err) => err instanceof A2uiError && err.code === 'invalid_pointer' && err.message.startsWith('Component "name": '),
+  );
+});
+
+test('124: an empty or missing list shows nothing until the agent fills it', () => {
+  const [, ...components] = TASK_LIST.components;
+  const list = [{ id: 'root', component: 'Column', children: ['tasks'] }, { ...TASK_LIST.components[0], id: 'tasks' }, ...components];
+  let state = parseA2uiMessages([{ version: '1.0', createSurface: { surfaceId: 's-tasks', components: list } }]);
+  for (const [value, titles] of /** @type {Array<[unknown, string[]]>} */ ([
+    [null, []],
+    [[], []],
+    [TASK_LIST.dataModel.tasks, ['Write tests', 'Ship it']],
+  ])) {
+    state = applyA2uiOperations(state, [{ version: '1.0', updateDataModel: { surfaceId: 's-tasks', path: '/tasks', value } }]);
+    const surface = state.surfacesById['s-tasks'];
+    const shown = shownBy(surface);
+    assert.deepEqual(shown.tasks[0].children, (shown.task ?? []).map(({ id }) => id));
+    assert.deepEqual((shown.done ?? []).map((node) => resolveDynamic(node.label, surface.initialDataModel)), titles);
+  }
+});
+
+test('124: refuses a list that shows more than 256 components at once', () => {
+  const tasks = Array.from({ length: 50 }, (_, index) => ({ title: `Task ${index}` }));
+  /** @param {string[]} children @param {unknown[]} entries */
+  const taskList = (children, entries) => ({
+    ...TASK_LIST,
+    dataModel: { tasks: entries },
+    components: TASK_LIST.components.map((component) => (component.id === 'task' ? { ...component, children } : component)),
+  });
+  const tooMany = (/** @type {unknown} */ err) => err instanceof A2uiError
+    && err.code === 'max_components_exceeded' && err.message.includes('more than 256 components');
+
+  const short = ['done', 'days', 'open'];
+  assert.equal(shownBy(parseA2uiSurface(taskList(short, tasks))).open.length, 50);
+  const long = [...short, ...short];
+  assert.throws(() => parseA2uiSurface(taskList(long, tasks)), tooMany);
+  // The data can also grow later.
+  assert.throws(() => expandA2uiSurface(parseA2uiSurface(taskList(long, [])), { tasks }), tooMany);
+});
+
+test('124: text from the data is never read as an expression', () => {
+  const surface = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-data-text',
+    dataModel: { template: '${/secret} {key}', secret: 'LEAK', rows: [{ text: '${/secret}' }] },
+    components: [
+      { id: 'root', component: 'Column', children: ['whole', 'inserted', 'list'] },
+      { id: 'whole', component: 'Text', text: { '@call': 'formatString', args: { value: { '@path': '/template' }, values: { key: 'LEAK' } } } },
+      { id: 'inserted', component: 'Text', text: { '@call': 'formatString', args: { value: 'Says: ${/template}' } } },
+      { id: 'list', component: 'List', children: { path: '/rows', componentId: 'row' } },
+      { id: 'row', component: 'Text', text: { '@call': 'formatString', args: { value: '${text}' } } },
+    ],
+  });
+  assert.deepEqual(textsOf(surface, 'whole'), ['${/secret} {key}']);
+  assert.deepEqual(textsOf(surface, 'inserted'), ['Says: ${/secret} {key}']);
+  assert.deepEqual(textsOf(surface, 'row'), ['${/secret}']);
+
+  const nested = (/** @type {number} */ depth) => `${'${'.repeat(depth)}/secret${'}'.repeat(depth)}`;
+  const formOf = (/** @type {string} */ value) => ({
+    version: '1.0',
+    surfaceId: 's-nested',
+    components: [{ id: 'root', component: 'Text', text: { '@call': 'formatString', args: { value } } }],
+  });
+  assert.deepEqual(textsOf(parseA2uiSurface(formOf(nested(4))), 'root', { secret: 'shown' }), ['shown']);
+  assert.throws(() => parseA2uiSurface(formOf(nested(40))), (err) => err instanceof A2uiError && err.code === 'max_depth_exceeded');
+});
+
+test('124: a number from the data counts as text in a text field', () => {
+  const surface = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-zip',
+    dataModel: { zip: 80331 },
+    components: [{
+      id: 'root',
+      component: 'TextField',
+      label: 'Zip code',
+      value: { '@path': '/zip' },
+      '@checks': [
+        { condition: { '@call': 'regex', args: { value: { '@path': '/zip' }, pattern: '^[0-9]+$' } } },
+        { condition: { '@call': 'length', args: { value: { '@path': '/zip' }, min: 5, max: 5 } } },
+      ],
+    }],
+  });
+  assert.equal(validateA2uiSubmission(surface, { zip: 80331 }).ok, true);
+});
+
+test('124: without steps, a slider moves in steps of 1 if it counts whole things', () => {
+  /** @param {object} slider @param {number} [start] */
+  const stepOf = (slider, start) => parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-default-step',
+    dataModel: start === undefined ? {} : { amount: start },
+    components: [{ id: 'root', component: 'Slider', value: { '@path': '/amount' }, ...slider }],
+  }).componentsById.root.step;
+
+  assert.equal(stepOf({ max: 10 }, 3), 1);
+  assert.equal(stepOf({ max: 10 }), 1);
+  assert.equal(stepOf({ max: 10, value: 3 }), 1);
+  assert.equal(stepOf({ max: 10 }, 2.5), 'any');
+  assert.equal(stepOf({ max: 10, value: 2.5 }), 'any');
+  assert.equal(stepOf({ max: 9.5 }, 3), 'any');
+  assert.equal(stepOf({ max: 1 }, 0), 'any');
+});
+
+test('124: the start value that the agent sent decides how a slider moves, not the current one', () => {
+  const empty = parseA2uiMessages([{
+    version: '1.0',
+    createSurface: {
+      surfaceId: 's-hours',
+      components: [
+        { id: 'root', component: 'Column', children: ['total', 'tasks'] },
+        { id: 'total', component: 'Slider', max: 10, value: { '@path': '/total' } },
+        { id: 'tasks', component: 'List', children: { path: '/tasks', componentId: 'hours' } },
+        { id: 'hours', component: 'Slider', max: 10, value: { '@path': 'hours' } },
+      ],
+    },
+  }]);
+  /** @param {typeof empty} state @param {Record<string, unknown>} [dataModel] */
+  const steps = (state, dataModel) => {
+    const { total, hours = [] } = shownBy(state.surfacesById['s-hours'], dataModel);
+    return [...total, ...hours].map(({ step }) => step);
+  };
+  assert.deepEqual(steps(empty), [1]);
+
+  // In a mini-app, the agent can fill the data later.
+  const filled = applyA2uiOperations(empty, [{
+    version: '1.0',
+    updateDataModel: { surfaceId: 's-hours', path: '/', value: { total: 4.5, tasks: [{ hours: 2.5 }, { hours: 2 }] } },
+  }]);
+  assert.deepEqual(steps(filled), ['any', 'any', 1]);
+  // The user moves every slider to a whole number.
+  assert.deepEqual(steps(filled, { total: 4, tasks: [{ hours: 3 }, { hours: 4 }] }), ['any', 'any', 1]);
+});
+
+test('124: a slider moves freely without steps, and in equal parts with them', () => {
+  const answer = (/** @type {object} */ step, /** @type {number} */ volume, sent = 0) => validateA2uiSubmission(parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-slider',
+    dataModel: { volume: sent },
+    components: [{ id: 'root', component: 'Slider', label: 'Volume', max: 1, value: { '@path': '/volume' }, ...step }],
+  }), { volume }).ok;
+  assert.equal(answer({}, 0.45), true);
+  assert.equal(answer({ steps: 4 }, 0.75), true);
+  assert.equal(answer({ steps: 4 }, 0.45), false);
+  assert.equal(answer({ steps: 4 }, 0.45, 0.45), true, 'the agent sent this value, and the user left it');
+});
+
+test('124: chips allow one or several choices, depending on the variant', () => {
+  const answer = (/** @type {string} */ variant) => validateA2uiSubmission(parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-chips',
+    dataModel: { sizes: [] },
+    components: [{
+      id: 'root',
+      component: 'ChoicePicker',
+      variant,
+      displayStyle: 'chips',
+      value: { '@path': '/sizes' },
+      options: [{ label: 'S', value: 's' }, { label: 'M', value: 'm' }],
+    }],
+  }), { sizes: ['s', 'm'] }).ok;
+  assert.equal(answer('multipleSelection'), true);
+  assert.equal(answer('mutuallyExclusive'), false);
+});
+
+test('124: accepts an empty label and an icon with its own path, and names the control for screen readers', () => {
+  const surface = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-unlabeled',
+    dataModel: { done: true, urgent: true },
+    components: [
+      { id: 'root', component: 'Row', children: ['send', 'done', 'urgent'] },
+      { id: 'send', component: 'Button', child: 'icon', action: { event: { name: 'send' } }, '@accessibility': { label: 'Send to the team' } },
+      { id: 'icon', component: 'Icon', name: { svgPath: 'M0 0h24v24H0z' } },
+      { id: 'done', component: 'CheckBox', label: '', value: { '@path': '/done' }, '@accessibility': { label: 'Mark as done' } },
+      { id: 'urgent', component: 'CheckBox', label: '', value: { '@path': '/urgent' } },
+    ],
+  });
+  assert.equal(surface.componentsById.icon.name, '');
+  assert.deepEqual(buildA2uiSummary(surface, { done: true, urgent: true }, undefined, undefined, { componentId: 'send' }), [
+    { label: 'Mark as done', value: 'Yes' },
+    { label: 'urgent', value: 'Yes' },
+    { label: 'Button', value: 'Send to the team' },
+  ]);
+});
+
+test('124: a component that an update leaves behind is not shown, and can be used again', () => {
+  const update = (/** @type {object[]} */ components) => ({ version: '1.0', updateComponents: { surfaceId: 's-loading', components } });
+  let state = parseA2uiMessages([
+    { version: '1.0', createSurface: { surfaceId: 's-loading' } },
+    update([
+      { id: 'root', component: 'Column', children: ['loading'] },
+      { id: 'loading', component: 'Row', children: ['spinner'] },
+      { id: 'spinner', component: 'Text', text: 'Loading' },
+    ]),
+  ]);
+  for (const [children, shown] of [
+    [['result'], ['root', 'result']],
+    [['result', 'loading'], ['root', 'result', 'loading', 'spinner']],
+  ]) {
+    state = applyA2uiOperations(state, [update([
+      { id: 'root', component: 'Column', children },
+      { id: 'result', component: 'Text', text: 'Ready' },
+    ])]);
+    assert.deepEqual(Object.keys(state.surfacesById['s-loading'].componentsById), shown);
+  }
+});
+
+test('124: a button in a list sends its declared ID with the context of its entry', () => {
+  const surface = parseA2uiSurface({ version: '1.0', messages: readOfficial('screens.json')['scaffold-incremental'] });
+  const model = surface.initialDataModel;
+  const [, button] = shownBy(surface).rc_button;
+  const { action } = createA2uiAction({
+    name: 'book_now',
+    surfaceId: surface.surfaceId,
+    sourceComponentId: button.id,
+    context: /** @type {Record<string, unknown>} */ (resolveDynamic(button.action.event.context, model)),
+  }, { surface: expandA2uiSurface(surface, model) });
+  assert.equal(action.sourceComponentId, 'rc_button');
+  assert.deepEqual(action.context, { restaurantName: "Ocean's Bounty" });
 });

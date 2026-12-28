@@ -2,7 +2,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, Info, Mail, MailOpen, MessageSquare, Search, Shield } from 'lucide-react';
 import { hasInteractiveA2uiControls, parseA2uiSurface, validateA2uiSubmission } from '../lib/a2ui.mjs';
 import { resolveRequestDisplay } from '../lib/request-display.mjs';
-import { A2uiSurface, exceedsA2uiExpandedLimit } from './a2ui/surface.jsx';
+import { A2uiSurface } from './a2ui/surface.jsx';
 import { Button } from './components/ui/button.jsx';
 import { Checkbox } from './components/ui/checkbox.jsx';
 import { Field, FieldDescription, FieldError, FieldLabel } from './components/ui/field.jsx';
@@ -332,7 +332,8 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed, scopeT
   const importBound = boundImport(record, data);
   const [error, setError] = useState('');
   const [captureError, setCaptureError] = useState('');
-  const [showA2uiValidation, setShowA2uiValidation] = useState(false);
+  // The last attempt to send that failed: `{ componentId }` names the clicked button of the form, if it was one.
+  const [a2uiAttempt, setA2uiAttempt] = useState(null);
   const attempt = data.attempts[requestKey(data.needs, record)];
   const busy = Boolean(attempt && !attempt.retryable) || record.responding || record.reviewing;
   const current = record.phase === 'pending' && data.needs?.coverage.state !== 'unavailable' && !data.issues.needs;
@@ -345,7 +346,7 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed, scopeT
     }
     try {
       const surface = parseA2uiSurface(request.a2ui, { allowPartialDegradation: true });
-      if (exceedsA2uiExpandedLimit(surface) || !hasInteractiveA2uiControls(surface)) {
+      if (!hasInteractiveA2uiControls(surface)) {
         return { present: true, ok: false, surface: null };
       }
       return { present: true, ok: true, surface };
@@ -355,11 +356,11 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed, scopeT
   }, [cls, request.a2ui]);
   const a2uiModel = parsedA2ui.ok ? (value.a2uiModel ?? parsedA2ui.surface.initialDataModel) : null;
   const liveA2uiValidation = useMemo(() => {
-    if (!parsedA2ui.ok || !showA2uiValidation) return null;
+    if (!parsedA2ui.ok || !a2uiAttempt) return null;
     return validateA2uiSubmission(parsedA2ui.surface, a2uiModel, value.text, {
-      allowNoteOnly: cls === 'fact',
+      allowNoteOnly: cls === 'fact', ...a2uiAttempt,
     });
-  }, [parsedA2ui, showA2uiValidation, a2uiModel, value.text, cls]);
+  }, [parsedA2ui, a2uiAttempt, a2uiModel, value.text, cls]);
   const send = response => {
     if (response.text && exceedsTextLimit(response.text, data)) { setError(tooLong); return; }
     setError('');
@@ -394,15 +395,15 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed, scopeT
       if (errTab instanceof HTMLElement) errTab.focus();
     });
   };
-  const submitA2ui = (requestedActionName = 'submit') => {
+  const submitA2ui = (requestedActionName = 'submit', componentId = undefined) => {
     if (disabled || !parsedA2ui.ok) return;
     const noteText = typeof value.text === 'string' ? value.text : undefined;
     if (noteText && exceedsTextLimit(noteText, data)) { setError(tooLong); return; }
     const validated = validateA2uiSubmission(parsedA2ui.surface, a2uiModel, noteText, {
-      allowNoteOnly: cls === 'fact',
+      allowNoteOnly: cls === 'fact', componentId,
     });
     if (!validated.ok) {
-      setShowA2uiValidation(true);
+      setA2uiAttempt({ componentId });
       setError(validated.errors[0]?.message || 'Check the highlighted fields before sending.');
       focusFirstInvalid(validated.errors);
       return;
@@ -410,12 +411,13 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed, scopeT
     const actionName = requestedActionName === 'submit'
       || parsedA2ui.surface.submitActions.includes(requestedActionName)
       ? requestedActionName : 'submit';
-    setShowA2uiValidation(false);
+    setA2uiAttempt(null);
     send({
       class: cls,
       action: 'a2ui_submit',
       surfaceId: parsedA2ui.surface.surfaceId,
       actionName,
+      ...(componentId === undefined ? {} : { componentId }),
       dataModel: validated.dataModel,
       ...(noteText && noteText.trim().length > 0 ? { text: noteText } : {}),
       ...(cls === 'manual_observation' ? {
@@ -501,13 +503,14 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed, scopeT
   const owned = `Options from ${request.owner}`;
   const sentSummary = record?.receipt?.summary?.length ? record.receipt.summary
     : attempt?.receipt?.summary?.length ? attempt.receipt.summary : null;
+  const a2uiFallbackNotice = <div className="dude-a2ui-fb-notice">
+    <Info aria-hidden="true" className="dude-a2ui-degraded-icon" />
+    <span>Structured options from {request.owner} could not be displayed. Use the standard options or note below to answer.</span>
+  </div>;
   const a2uiFallbackBanner = parsedA2ui.present && !parsedA2ui.ok && <div className="dude-sinput dude-sinput-fallback"
     data-a2ui-fallback="true" role="note">
     <div className="dude-sinput-h"><h2>{owned}</h2></div>
-    <div className="dude-a2ui-fb-notice">
-      <Info aria-hidden="true" className="dude-a2ui-degraded-icon" />
-      <span>Structured options from {request.owner} could not be displayed. Use the standard options or note below to answer.</span>
-    </div>
+    {a2uiFallbackNotice}
   </div>;
   const a2uiNoteOpen = value.noteOpen ?? Boolean(value.text);
   const a2uiBody = parsedA2ui.ok && <>
@@ -522,10 +525,11 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed, scopeT
         surface={parsedA2ui.surface}
         dataModel={a2uiModel}
         onChange={nextModel => set({ a2uiModel: nextModel })}
-        onAction={actionName => submitA2ui(actionName)}
+        onAction={(actionName, _context, componentId, { kind }) => submitA2ui(actionName, kind === 'event' ? componentId : undefined)}
         disabled={disabled}
-        showValidation={showA2uiValidation && !liveA2uiValidation?.ok}
+        showValidation={liveA2uiValidation?.ok === false}
         errorsByComponentId={liveA2uiValidation?.errorsByComponentId}
+        fallback={a2uiFallbackNotice}
       />
     </section>
     {cls === 'manual_observation' && (request.source.kind === 'file' ? checkbox('source', Boolean(value.includeSource), disabled,

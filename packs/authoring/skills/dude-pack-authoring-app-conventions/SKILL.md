@@ -27,7 +27,7 @@ Author, update, and validate optional Dude pack Canvas mini-apps. Default new mi
 
 ## Closed `app.json` v1 Schema and Route Ownership
 
-Reject unknown keys (`invalid_manifest`) and prototype keys (`__proto__`, `constructor`, `prototype` -> `forbidden_key`) anywhere. Single-line strings disallow blanks and control chars. Default new apps to `"kind": "declarative"`.
+Reject unknown keys (`invalid_manifest`) and prototype keys (`__proto__`, `constructor`, `prototype` -> `forbidden_key`) anywhere. Single-line strings disallow blanks and control chars.
 
 | Key | Req | Rule |
 | --- | --- | --- |
@@ -45,16 +45,43 @@ Routes (`validatePackAppRoute`): allow same-pack `dude-pack-<pack>-<slug>` (`ski
 ## Declarative A2UI 1.0 Surfaces and `dude:mini-app` Catalog (Default)
 
 - Single-surface (`validateDeclarativeSurfaceBytes`): `surface` JSON (`<= 256 KiB` UTF-8, zero prototype keys) holds an A2UI 1.0 message array (`[{"version": "1.0", "createSurface": {...}}]` or `{"version": "1.0", "messages": [...]}`). Strict parse (`allowPartialDegradation: false`, `allowIncomplete: false`) requires one active surface `surfaceId: "<pack>:<id>"`, canonical `root`, and zero deleted/pending/degraded nodes (`invalid_surface`).
-- Composition: Basic Catalog (`https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json`: `Column`, `Row`, `List`, `Card`, `Divider`, `Text`, `Icon`, `Modal`, `Tabs`, `Button`, `ChoicePicker`, `CheckBox`, `TextField`, `Slider`, `DateTimeInput`) + `dude:mini-app` (`"@catalogId": "dude:mini-app"`), `{"@path": "/..."}` bindings, and `{"@call": "<fn>", "args": {...}}`. `A2UI_LIMITS`: `maxComponents: 64`, `maxDepth: 8`, `maxListItems: 50`, `maxChecksPerComponent: 8`, `maxDataModelDepth: 8`, `maxDataModelKeys: 128`.
-- Offline exclusions (all catalogs): `Image`, `Video`, `AudioPlayer` (`excluded_component`) and `openUrl` (`excluded_action`); rejected statically, degraded calmly mid-run.
+- Composition: official Basic Catalog (`https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json`) + `dude:mini-app` (`"@catalogId": "dude:mini-app"`).
+
+### Official A2UI 1.0 and Where Canvas Differs
+
+Write official A2UI 1.0. If you aren't sure about a name or a value, look it up in the spec (https://a2ui.org/specification/v1.0-a2ui.md) or the Basic Catalog instead of writing from memory. This is the reference list of deliberate differences, for mini-apps and `Inbox` forms:
+
+- Left out: `Image`, `Video`, `AudioPlayer` (`excluded_component`), and `openUrl` (`excluded_action`). A `surface.json` that uses them is refused. During a run and in `Inbox` forms, a muted note takes their place.
+- Without effect: `userMessage` on events, `@metadata`, links in `Text`, and unknown fields on Basic Catalog components, so a wrong name goes unnoticed. An icon given as `svgPath` shows a dot.
+- Markdown: only a `Text` without a variant or with `body` reads it. Put file names and code in backticks there, or `src/__init__.py` loses its underscores. Captions, the variants `h1` to `h5`, button texts, labels, and options are plain text.
+- References: Canvas refuses a component that nothing refers to, and a reference to one that doesn't exist. During a run, send a new component in the same `emit` or `finish` as the one that refers to it.
+- Rules (`@checks`): a failing rule on an input blocks every `Button` with an `event`, not only that input. A failing rule on a `Button` disables only that button and shows its `message`. If each entry of a list has its own button, put the rule there, because a rule on an input makes the user fill in every entry first. A result with the `severity` `warning` or `info` doesn't block, but it isn't shown either.
+- `required` also fails for blank text, an unticked `CheckBox`, and an empty object. `regex` allows no lookahead and at most 160 characters, and it accepts some patterns that the spec refuses.
+- `ChoicePicker`: a single choice is sent as text, unless the data starts with a list, such as `[]`.
+- `Slider`: without `steps`, it moves in steps of 1 if `min`, `max`, and the start value are whole numbers. Leave `steps` out for whole numbers, and set it for anything finer, such as `"steps": 10` for 0 to 5 in halves. In a mini-app list, all sliders move freely once the user has changed a free one.
+- `DateTimeInput`: the default is a date. `min` and `max` must be fixed values, and each value must match the input: `2026-12-31`, `14:30`, or `2026-12-31T14:30`.
+- IDs and event names: only ASCII, starting with a letter or a digit. In IDs, the spec also rules out hyphens and a digit at the start, so `send_button` works everywhere.
+- Bindings: an object with `path` as its only key, or with `call` and at most `args` and `returnType`, is read as an expression, even as a button's `context`. For a file, use another key, such as `{"file": "docs/setup.md"}`.
+- Limits (`A2UI_LIMITS`): 64 declared and 256 shown components, depth 8, 50 list entries, options, tabs, or children, 8 rules per component, and 128 keys in the whole data. A list with three fields per entry reaches those at about 42 entries. `Inbox` forms: 4,096 bytes per text and 64 KiB in total; mini-apps: see the table above.
+- `updateDataModel` with `null` removes a list entry and moves the later ones up, while the spec leaves `null` in its place; sending the whole list without the entry works the same everywhere.
+- User edits in a mini-app list stay tied to the position, so an edit can land on another entry when the agent sends a different list. If a list has inputs, the agent keeps the entries in order and only adds new ones at the end. Otherwise, it writes the new list to another path. Put this rule into the skill or agent that the app routes to.
+- `setPaths` in a list needs absolute target pointers. Only its values can use relative paths.
+
+These points follow the spec, but they are easy to miss:
+
+- Without `align`, the parts of a `Row` line up at the top. Set `"align": "center"` if an icon or a text stands next to a button or another text.
+- A click on a `Button` goes through even if every input is empty, so add a `required` rule for each input you need (in a list, on the entry's button).
+- In a list (`"children": {"path": "/items", "componentId": "item"}` on `Row`, `Column`, or `List`), paths without a leading `/` belong to the entry, and `{"@call": "@index", "args": {"offset": 1}}` counts from 1. `sourceComponentId` is the same for every entry, so put what identifies the entry into `context`.
+
+These older names still work: `checks`, `tabItems`, `step`, and `path` and `call` without `@`. Canvas refuses a component that has both names of a field. Also only in Canvas: variants such as `radio`, `select`, `email`, `secondary`, and `h3`, `label` on `Button`, `{key}` in `formatString`, and date presets such as `medium`. New apps use official names only.
 
 ### `dude:mini-app` Components (`"@catalogId": "dude:mini-app"`)
 
-Closed prop sets (`invalid_component`); string props accept literals, `{"@path": ...}`, or `{"@call": ...}`. Capability mismatches fail static checks and degrade calmly in place at runtime.
+Closed prop sets (`invalid_component`), plus `weight` and `@accessibility` on each; string props accept literals, `{"@path": ...}`, or `{"@call": ...}`. Capability mismatches fail static checks and degrade calmly in place at runtime.
 
 | Component | Required Props | Optional Props | Capability & Safety Rules |
 | --- | --- | --- | --- |
-| `FileDropZone` | `value` (`{"@path": "/..."}` array of `{ name, mimeType, content }`) | `label`, `hint`, `accept` (ext subset), `maxFiles` (`1..4`), `maxBytes` (`1..262144`), `samples` (`<= 8` `{ id, label, name, mimeType, content }`), `checks` | Requires `capabilities.fileDrop`; props/samples within manifest bounds; plain UTF-8 (`<= 256 KiB`, BOM OK). |
+| `FileDropZone` | `value` (`{"@path": "/..."}` array of `{ name, mimeType, content }`) | `label`, `hint`, `accept` (ext subset), `maxFiles` (`1..4`), `maxBytes` (`1..262144`), `samples` (`<= 8` `{ id, label, name, mimeType, content }`), `@checks` | Requires `capabilities.fileDrop`; props/samples within manifest bounds; plain UTF-8 (`<= 256 KiB`, BOM OK). |
 | `DiffViewer` | `before`, `after` | `beforeLabel`, `afterLabel`, `emptyText` | Requires `"diff"` in `capabilities.output`. Bounded LCS (`n * m <= 250,000`, linear fallback), split/unified toggle, `-`/`+`/`=` + SR labels, plain text only. |
 | `MarkdownPreview` | `content` | `label`, `emptyText` | No extra capability. Offline Markdown (`allowLinks` off), zero remote media/HTML. |
 | `CopyAction` | `label`, `content` | `variant` (`primary` \| `secondary` \| `borderless` \| `default` \| `danger` \| `quiet`) | Requires `"copy"` in `capabilities.output`. Fail-closed direct click (`event.isTrusted === true`; never on render/snapshot), `<= 256 KiB`, honest feedback. |
@@ -104,14 +131,18 @@ Closed prop sets (`invalid_component`); string props accept literals, `{"@path":
     {"id":"root","component":"Column","children":["drop","note","run","diff","promote","out"]},
     {"id":"drop","component":"FileDropZone","@catalogId":"dude:mini-app","label":"Draft","value":{"@path":"/draft/files"}},
     {"id":"note","component":"TextField","label":"Focus note","value":{"@path":"/draft/note"}},
-    {"id":"run","component":"Button","label":"Run with Dude","variant":"primary",
+    {"id":"run","component":"Button","variant":"primary","child":"run_label",
+      "@checks":[{"condition":{"@call":"required","args":{"value":{"@path":"/draft/files"}}},"message":"Drop a draft first."}],
       "action":{"event":{"name":"run_pass","context":{"input":{"@path":"/draft/note"}}}}},
+    {"id":"run_label","component":"Text","text":"Run with Dude"},
     {"id":"diff","component":"DiffViewer","@catalogId":"dude:mini-app",
       "before":{"@path":"/draft/files/0/content"},"after":{"@path":"/result/revised"}},
-    {"id":"promote","component":"Button","label":"Use revised as draft","variant":"secondary",
+    {"id":"promote","component":"Button","child":"promote_label",
+      "@checks":[{"condition":{"@call":"required","args":{"value":{"@path":"/result/revised"}}},"message":"Run a pass first."}],
       "action":{"functionCall":{"@call":"setPaths","args":{
         "updates":{"/draft/files/0/content":{"@path":"/result/revised"}},
         "clearPaths":["/result/revised"],"resetUserEdits":true}}}},
+    {"id":"promote_label","component":"Text","text":"Use revised as draft"},
     {"id":"out","component":"Row","children":["copy","save"]},
     {"id":"copy","component":"CopyAction","@catalogId":"dude:mini-app","label":"Copy","content":{"@path":"/result/revised"}},
     {"id":"save","component":"DownloadAction","@catalogId":"dude:mini-app","label":"Download",
@@ -124,7 +155,7 @@ Closed prop sets (`invalid_component`); string props accept literals, `{"@path":
 
 ## Custom Sandboxed Iframe Apps (`kind: "iframe"`, One-Way)
 
-`kind: "iframe"` (and omitted `kind`) stays **one-way** for now; use only for custom rendering not covered by catalog widgets. Invocations hand off to `@dude` with fenced JSON and return `{ status, receiptId?, applied: false, message? }` without streaming results back.
+`kind: "iframe"` (and omitted `kind`) stays **one-way** for now: invocations hand off to `@dude` with fenced JSON and return `{ status, receiptId?, applied: false, message? }` without streaming results back.
 
 ### Offline Sandbox, CSP, and Theme Tokens
 
@@ -154,6 +185,6 @@ Import `createPackAppClient`, `PackAppBridgeError` (protocol `"dude-pack-app"` v
 
 ## Reference and Verification
 
-- Reference: `packs/writing/apps/dude-pack-writing-prose-polisher/` (`app.json` + `surface.json`, zero HTML/JS/CSS: `FileDropZone` samples, `ChoicePicker`, `DiffViewer`, `MarkdownPreview`, `setPaths`, `CopyAction`, `DownloadAction` + `deriveFilename`).
+- Reference: `packs/writing/apps/dude-pack-writing-prose-polisher/` (`app.json` + `surface.json`, zero HTML/JS/CSS: `FileDropZone` samples, `ChoicePicker`, `DiffViewer`, `MarkdownPreview`, `setPaths`, `CopyAction`, `DownloadAction` + `deriveFilename`). Its `surface.json` still uses some older names, such as `checks` and `radio`, so take field names from the skeleton.
 - Verify `provides.apps`, closed `app.json` v1, placeholder routes (`@dude-pack-<pack>-<slug>`, `.github/skills/dude-pack-<pack>-<slug>/`), declarative zero-code + capability checks, iframe CSP + neutral `--dude-*` fallbacks, and honest error/handoff states.
 - Project/verify after editing `packs/<pack>/`: `node .github/skills/dude-compose/compose.mjs refresh <pack> --root .` (installed), `compose.mjs add-app <pack> --root .` (`--no-apps`), or `compose.mjs add <pack> --root .` (new), then `node .github/skills/dude-compose/compose.mjs verify --root .` and `node .github/skills/dude-lint/lint.mjs .` (or `compose.mjs verify --root .` alone).

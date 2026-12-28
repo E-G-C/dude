@@ -1350,22 +1350,31 @@ with `Mark as unread`, or clear open badges with `Mark all read`.
 `Open Inbox (n)` on a work item opens a single matching request directly or
 lists all requests when several match. Session requests and requests for other
 work stay reachable through `Inbox`, and opening a preview request does not
-enter `Review` automatically. Each request names its class, blocking state,
-owner, scope, revision, and source. Missing or partial coverage is shown
-explicitly rather than as an empty inbox.
+enter `Review` automatically. In a Side chat of the Copilot app, Dude asks in
+the chat itself, because `Inbox` shows only requests from the main chat. Each
+request names its class, blocking state, owner, scope, revision, and source.
+Missing or partial coverage is shown explicitly rather than as an empty inbox.
 
 On `fact`, `scope_choice`, `onboarding`, and `manual_observation` requests, an
-owner can supply structured A2UI v1.0 controls inside `Options from <owner>`.
+owner can supply a form in official A2UI v1.0 inside `Options from <owner>`.
 Canvas renders 15 Basic Catalog controls: radio rows, multi-column checkboxes,
 searchable select dropdowns, chips, standalone checkboxes, text fields,
-sliders, date/time inputs, tabs, modals, cards, lists, column and row layouts,
-dividers, safe link-free text, bundled icons, and submit buttons. Live inline
-validation and formatting run across 13 client-side functions (`required`,
-`regex`, `length`, `numeric`, `email`, `formatString`, `formatNumber`,
-`formatCurrency`, `formatDate`, `pluralize`, `and`, `or`, and `not`). When an
-owner supplies no structured controls or fixed choices for a text question,
-Canvas renders a reserved `Response` region noting that no fixed choices were
-supplied, with the answer field below.
+sliders, date/time inputs, tabs, modals, cards, lists that repeat their parts
+for each entry, column and row layouts, dividers, safe link-free text, bundled
+icons, and buttons. Live inline validation and formatting run across 13
+client-side functions (`required`, `regex`, `length`, `numeric`, `email`,
+`formatString`, `formatNumber`, `formatCurrency`, `formatDate`, `pluralize`,
+`and`, `or`, and `not`). When an owner supplies no structured controls or fixed
+choices for a text question, Canvas renders a reserved `Response` region noting
+that no fixed choices were supplied, with the answer field below.
+
+A button can have rules of its own. Until they are met, it stays disabled and
+says what is missing, for example `Choose which files.` A rule on a field, such
+as a required reason, blocks every button and `Send response` until it is met.
+Clicking one of the form's own buttons counts as your answer even if you leave
+every field empty. When the button belongs to an entry in a list, Dude also
+learns which entry it is. `Send response` needs at least one filled-in field or
+a note.
 
 An optional note disclosure (`Add a note or custom answer (optional)`) stays
 collapsed directly below `Options from <owner>` and opens automatically when a
@@ -1377,12 +1386,13 @@ state per request across view switches and `source_changed` refusals.
 Structured surfaces stay offline. External media (`Image`, `Video`,
 `AudioPlayer`) and `openUrl` actions degrade in place to a muted notice with
 zero external network requests or link launches, while valid sibling controls
-remain usable. If an entire A2UI payload is invalid or unrenderable, Canvas
-falls back to the request's plain-text options or an auto-opened note box.
-`permission` and `preview` requests reject A2UI payloads and stay strictly
-native. In chat-only sessions without Canvas open, Dude formats admitted
-surfaces into deterministic numbered plain-text options with zero raw A2UI
-JSON.
+remain usable. Canvas refuses a form with mistakes before it reaches your
+`Inbox` and tells Dude the reason, so Dude can correct it and ask again. If a
+form still can't be shown, the request's plain-text options or an auto-opened
+note box take its place. `permission` and `preview` requests reject A2UI
+payloads and stay strictly native. In Side chats and chat-only sessions without
+Canvas open, Dude formats admitted surfaces into deterministic numbered
+plain-text options with zero raw A2UI JSON.
 
 Sending a response leaves it awaiting acknowledgment. `Accepted` means the
 owner accepted the response; `Applied` requires owner confirmation and a fresh
@@ -3123,7 +3133,7 @@ all nine adopted Review static files, including the MIT `NOTICE.txt`. The Canvas
 frontend builds owned shadcn/ui components on `@base-ui/react`, `lucide-react`,
 and Tailwind CSS v4 (compiled to `/assets/app.css`) with zero Fluent UI,
 Griffel, Tabster, or Keyborg dependencies. The enforced combined `app.js` +
-`app.css` deterministic `gzip -9 -n` ceiling is 416,768 bytes (407 KiB); byte
+`app.css` deterministic `gzip -9 -n` ceiling is 422,912 bytes (413 KiB); byte
 comparison and complete license accounting matter more than a frozen raw size
 or package count.
 

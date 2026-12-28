@@ -13,6 +13,7 @@ export const DEFAULT_A2UI_CATALOG_ID =
 export const A2UI_LIMITS = Object.freeze({
   maxPayloadBytes: 64 * 1024,
   maxComponents: 64,
+  maxShownComponents: 256,
   maxDepth: 8,
   maxListItems: 50,
   maxChecksPerComponent: 8,
@@ -80,6 +81,9 @@ const TEXT_VARIANTS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'caption', 'body'])
 const DIVIDER_AXES = new Set(['horizontal', 'vertical']);
 const LIST_DIRECTIONS = new Set(['vertical', 'horizontal']);
 const ALIGN_VALUES = new Set(['start', 'center', 'end', 'stretch']);
+const JUSTIFY_VALUES = new Set([...ALIGN_VALUES, 'spaceBetween', 'spaceAround', 'spaceEvenly']);
+const LIVE_VALUES = new Set(['off', 'polite', 'assertive']);
+const DISPLAY_STYLES = new Set(['checkbox', 'chips']);
 
 /** @param {string} value */
 function utf8Bytes(value) {
@@ -280,22 +284,23 @@ function cloneDataModelObject(value, opts = {}) {
 }
 
 /**
- * Validate a bounded string field in component metadata.
+ * Validate a bounded string field in component metadata. `name` tells the author which field is wrong.
  * @param {unknown} value
- * @param {{ allowEmpty?: boolean, maxBytes?: number, code?: A2uiErrorCode }} [opts]
+ * @param {{ allowEmpty?: boolean, maxBytes?: number, code?: A2uiErrorCode, name?: string }} [opts]
  * @returns {string}
  */
 function checkString(value, opts = {}) {
   const code = opts.code ?? 'invalid_component';
   const maxBytes = opts.maxBytes ?? A2UI_LIMITS.maxStringLength;
+  const field = opts.name ? `"${opts.name}"` : 'Value';
   if (typeof value !== 'string') {
-    throw new A2uiError(code, 'Expected string value.');
+    throw new A2uiError(code, `${field} must be text.`);
   }
   if (!opts.allowEmpty && value.trim().length === 0) {
-    throw new A2uiError(code, 'String value must not be empty.');
+    throw new A2uiError(code, `${field} must not be empty.`);
   }
   if (utf8Bytes(value) > maxBytes || CONTROL_CHAR_RE.test(value) || !isValidUtf8String(value)) {
-    throw new A2uiError(code, 'String value exceeds byte limit or contains invalid characters.');
+    throw new A2uiError(code, `${field} is longer than ${maxBytes} bytes or contains invalid characters.`);
   }
   return value;
 }
@@ -304,13 +309,14 @@ function checkString(value, opts = {}) {
  * Validate a component, surface, or action identifier.
  * @param {unknown} value
  * @param {A2uiErrorCode} [code]
+ * @param {string} [name]
  * @returns {string}
  */
-function checkId(value, code = 'invalid_component') {
-  const str = checkString(value, { maxBytes: 160, code });
+function checkId(value, code = 'invalid_component', name = undefined) {
+  const str = checkString(value, { maxBytes: 160, code, name });
   assertSafeKey(str);
   if (!ID_RE.test(str)) {
-    throw new A2uiError(code, `Invalid identifier "${str}".`);
+    throw new A2uiError(code, `Invalid identifier "${str}". Start with a letter or digit, then use letters, digits, or _ . : / @ -`);
   }
   return str;
 }
@@ -346,6 +352,18 @@ export function parsePointer(pointer) {
     segments.push(decoded);
   }
   return segments;
+}
+
+/**
+ * Make a binding path absolute. A path without a leading `/` belongs to `scope`: a list entry, or the
+ * root of the data when `scope` is empty.
+ * @param {string} path
+ * @param {string} [scope]
+ */
+function absolutePath(path, scope = '') {
+  if (path.startsWith('/')) return path;
+  const relative = path.replace(/^\.(?:\/|$)/, '');
+  return relative ? `${scope}/${relative}` : scope || '/';
 }
 
 /**
@@ -1223,25 +1241,28 @@ function parseIsoTime(str) {
 }
 
 /**
- * Parse a strict ISO datetime `YYYY-MM-DDTHH:MM(:SS)?(Z|[+-]HH:MM)?` into UTC ms or `null`.
+ * Parse a strict ISO datetime `YYYY-MM-DDTHH:MM(:SS(.frac)?)?(Z|[+-]HH:MM)?` into UTC ms or `null`.
+ * With `asWritten`, the offset is ignored, so UTC accessors return the date and time as written.
  * @param {string} str
+ * @param {boolean} [asWritten]
  * @returns {number | null}
  */
-function parseIsoDateTime(str) {
-  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}(?::\d{2})?)(Z|[+-]\d{2}:\d{2})?$/.exec(str);
+function parseIsoDateTime(str, asWritten = false) {
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}(?::\d{2})?)(\.\d+)?(Z|[+-]\d{2}:?\d{2})?$/.exec(str);
   if (!m) return null;
   const dateMs = parseIsoDate(m[1]);
   const timeSec = parseIsoTime(m[2]);
   if (dateMs === null || timeSec === null) return null;
   let offsetMin = 0;
-  if (m[3] && m[3] !== 'Z') {
-    const sign = m[3][0] === '+' ? 1 : -1;
-    const oh = Number(m[3].slice(1, 3));
-    const om = Number(m[3].slice(4, 6));
+  if (m[4] && m[4] !== 'Z') {
+    const sign = m[4][0] === '+' ? 1 : -1;
+    const oh = Number(m[4].slice(1, 3));
+    const om = Number(m[4].slice(-2));
     if (oh > 23 || om > 59) return null;
     offsetMin = sign * (oh * 60 + om);
   }
-  return dateMs + timeSec * 1000 - offsetMin * 60 * 1000;
+  const ms = dateMs + timeSec * 1000 + Math.floor(Number(m[3] ?? 0) * 1000);
+  return asWritten ? ms : ms - offsetMin * 60 * 1000;
 }
 
 /**
@@ -1277,6 +1298,124 @@ function parseDateTimeValue(str, enableDate, enableTime) {
 }
 
 /**
+ * Show a value as text the way A2UI does: nothing for `null`, and JSON for objects and lists.
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function a2uiText(value) {
+  if (value === null || value === undefined) return '';
+  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
+
+/**
+ * Turn a number into the text that a text field shows for it, and leave other values as they are.
+ * @param {unknown} value
+ */
+function numberAsText(value) {
+  return typeof value === 'number' ? String(value) : value;
+}
+
+/**
+ * Read a number, or text in decimal notation. Everything else, such as `""`, `"0x10"`, or `true`, is `NaN`.
+ * @param {unknown} value
+ * @returns {number}
+ */
+function toNumber(value) {
+  if (typeof value === 'number') return value;
+  return typeof value === 'string' && /^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?\s*$/i.test(value)
+    ? Number(value)
+    : NaN;
+}
+
+/**
+ * Create an `Intl` formatter. A missing or invalid locale falls back to US English.
+ * @template F, O
+ * @param {new (locale: string, options?: O) => F} Formatter
+ * @param {unknown} locale
+ * @param {O} [options]
+ * @returns {F}
+ */
+function intl(Formatter, locale, options) {
+  try {
+    return new Formatter(/** @type {string} */ (locale) || 'en-US', options);
+  } catch {
+    return new Formatter('en-US', options);
+  }
+}
+
+/**
+ * Format `args.value` as a number or, with `style`, as an amount of money.
+ * @param {Record<string, unknown>} args
+ * @param {Intl.NumberFormatOptions} [style]
+ */
+function formatAmount(args, style) {
+  const n = toNumber(args?.value);
+  if (!Number.isFinite(n)) return '';
+  const decimals = /** @type {number} */ (args.decimals);
+  const digits = Number.isInteger(decimals) && decimals >= 0 && decimals <= 20 ? decimals : undefined;
+  return intl(Intl.NumberFormat, args.locale, {
+    ...style,
+    useGrouping: args.grouping !== false,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(n);
+}
+
+/** Canvas's own names for date formats, next to the official patterns. */
+const DATE_PRESETS = Object.freeze({
+  short: { month: 'numeric', day: 'numeric', year: '2-digit' },
+  medium: { month: 'short', day: 'numeric', year: 'numeric' },
+  long: { month: 'long', day: 'numeric', year: 'numeric' },
+  full: { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' },
+});
+
+/** Numbers that the letters of a Unicode date pattern stand for. */
+const DATE_FIELDS = Object.freeze({
+  y: (/** @type {Date} */ date) => date.getUTCFullYear(),
+  M: (/** @type {Date} */ date) => date.getUTCMonth() + 1,
+  d: (/** @type {Date} */ date) => date.getUTCDate(),
+  H: (/** @type {Date} */ date) => date.getUTCHours(),
+  h: (/** @type {Date} */ date) => date.getUTCHours() % 12 || 12,
+  m: (/** @type {Date} */ date) => date.getUTCMinutes(),
+  s: (/** @type {Date} */ date) => date.getUTCSeconds(),
+});
+
+/**
+ * Format a date with a Unicode pattern such as `EEEE, MMM d 'at' h:mm a`, or return `null` when the
+ * pattern has a letter that A2UI doesn't define.
+ * @param {Date} date
+ * @param {string} pattern
+ * @param {unknown} locale
+ * @returns {string | null}
+ */
+function formatDatePattern(date, pattern, locale) {
+  let known = true;
+  const text = pattern.replace(/'((?:[^']|'')*)'|([A-Za-z])\2*/g, (letters, quoted, letter) => {
+    if (letter === undefined) return quoted.replace(/''/g, "'") || "'";
+    if (letter === 'a') return date.getUTCHours() < 12 ? 'AM' : 'PM';
+    if (letter === 'E' || letters.startsWith('MMM')) {
+      const name = letters.length > 3 ? 'long' : 'short';
+      return intl(Intl.DateTimeFormat, locale, { timeZone: 'UTC', [letter === 'E' ? 'weekday' : 'month']: name }).format(date);
+    }
+    if (!Object.hasOwn(DATE_FIELDS, letter)) {
+      known = false;
+      return '';
+    }
+    const digits = String(DATE_FIELDS[/** @type {keyof typeof DATE_FIELDS} */ (letter)](date));
+    return letters === 'yy' ? digits.slice(-2) : digits.padStart(letters.length, '0');
+  });
+  return known ? text : null;
+}
+
+/**
+ * Read a boolean the way A2UI rules do: an object with `valid` counts by that field.
+ * @param {unknown} value
+ */
+function isValid(value) {
+  return isPlainObject(value) && Object.hasOwn(value, 'valid') ? value.valid === true : Boolean(value);
+}
+
+/**
  * Default 13 A2UI v1.0 Basic Catalog client-side functions.
  * @type {Readonly<Record<string, (args: Record<string, unknown>, ctx?: { dataModel?: Record<string, unknown> }) => unknown>>}
  */
@@ -1293,7 +1432,7 @@ const DEFAULT_FUNCTIONS = Object.freeze({
     return false;
   },
   regex(args) {
-    const value = args?.value;
+    const value = numberAsText(args?.value);
     const pattern = args?.pattern;
     if (typeof value !== 'string' || value.length > A2UI_LIMITS.maxRegexInputLength) return false;
     if (typeof pattern !== 'string') return false;
@@ -1301,7 +1440,7 @@ const DEFAULT_FUNCTIONS = Object.freeze({
     return matcher !== null ? matcher(value) : false;
   },
   length(args) {
-    const value = args?.value;
+    const value = numberAsText(args?.value);
     let len = 0;
     if (typeof value === 'string' || Array.isArray(value)) {
       len = value.length;
@@ -1315,10 +1454,7 @@ const DEFAULT_FUNCTIONS = Object.freeze({
     return true;
   },
   numeric(args) {
-    const value = args?.value;
-    if (value === undefined || value === null || typeof value === 'boolean') return false;
-    if (typeof value === 'string' && value.trim() === '') return false;
-    const n = typeof value === 'number' ? value : Number(value);
+    const n = toNumber(args?.value);
     if (!Number.isFinite(n)) return false;
     if (typeof args?.min === 'number' && Number.isFinite(args.min) && n < args.min) return false;
     if (typeof args?.max === 'number' && Number.isFinite(args.max) && n > args.max) return false;
@@ -1329,138 +1465,59 @@ const DEFAULT_FUNCTIONS = Object.freeze({
   },
 
   // Formatting (5)
-  formatString(args, ctx) {
-    const raw = typeof args?.value === 'string'
-      ? args.value
-      : typeof args?.template === 'string'
-        ? args.template
-        : '';
-    const values = args?.values && isPlainObject(args.values) ? args.values : null;
-    const dm = ctx?.dataModel ?? null;
-    if (!values && !dm) return raw;
-    // Single-pass expansion prevents `{key}` values from being re-interpolated as
-    // `${/ptr}` pointers and prevents `${/ptr}` values from re-expanding `{key}`.
-    return raw.replace(/\$\{(\/[^}]*)\}|\{([A-Za-z0-9_.-]+)\}/g, (match, ptr, key) => {
-      if (ptr !== undefined) {
-        if (!dm) return match;
-        try {
-          const resolved = getPointer(dm, ptr.trim());
-          return resolved == null ? '' : String(resolved);
-        } catch {
-          return '';
-        }
-      }
-      if (key !== undefined) {
-        if (!values) return match;
-        return Object.hasOwn(values, key) && values[key] != null ? String(values[key]) : '';
-      }
-      return match;
-    });
+  // `resolveDynamic` has already split a literal template into parts and resolved each of them.
+  formatString(args) {
+    return [args?.value ?? args?.template].flat().map(a2uiText).join('');
   },
   formatNumber(args) {
-    const raw = args?.value;
-    if (raw === undefined || raw === null || typeof raw === 'boolean' || raw === '') return '';
-    const n = typeof raw === 'number' ? raw : Number(raw);
-    if (!Number.isFinite(n)) return '';
-    const locale = typeof args?.locale === 'string' && args.locale.trim() ? args.locale.trim() : 'en-US';
-    /** @type {Intl.NumberFormatOptions} */
-    const opts = { useGrouping: args?.grouping !== false };
-    if (typeof args?.decimals === 'number' && Number.isInteger(args.decimals) && args.decimals >= 0 && args.decimals <= 20) {
-      opts.minimumFractionDigits = args.decimals;
-      opts.maximumFractionDigits = args.decimals;
-    }
-    try {
-      return new Intl.NumberFormat(locale, opts).format(n);
-    } catch {
-      return new Intl.NumberFormat('en-US', opts).format(n);
-    }
+    return formatAmount(args);
   },
   formatCurrency(args) {
-    const raw = args?.value;
-    if (raw === undefined || raw === null || typeof raw === 'boolean' || raw === '') return '';
-    const n = typeof raw === 'number' ? raw : Number(raw);
-    if (!Number.isFinite(n)) return '';
-    const currency = typeof args?.currency === 'string' && /^[A-Z]{3}$/.test(args.currency)
-      ? args.currency
-      : 'USD';
-    const locale = typeof args?.locale === 'string' && args.locale.trim() ? args.locale.trim() : 'en-US';
-    /** @type {Intl.NumberFormatOptions} */
-    const opts = { style: 'currency', currency, useGrouping: args?.grouping !== false };
-    if (typeof args?.decimals === 'number' && Number.isInteger(args.decimals) && args.decimals >= 0 && args.decimals <= 20) {
-      opts.minimumFractionDigits = args.decimals;
-      opts.maximumFractionDigits = args.decimals;
-    }
-    try {
-      return new Intl.NumberFormat(locale, opts).format(n);
-    } catch {
-      return new Intl.NumberFormat('en-US', opts).format(n);
-    }
+    const currency = String(args?.currency ?? 'USD').toUpperCase();
+    if (/^[A-Z]{3}$/.test(currency)) return formatAmount(args, { style: 'currency', currency });
+    // Not a currency code: show what the author wrote, never another currency's symbol.
+    return formatAmount(args, { style: 'currency', currency: 'USD', currencyDisplay: 'code' }).replace('USD', () => currency);
   },
   formatDate(args) {
-    const raw = args?.value;
-    if (raw === undefined || raw === null || raw === '') return '';
-    /** @type {Date | null} */
-    let date = null;
-    if (typeof raw === 'number' && Number.isFinite(raw)) {
-      date = new Date(raw);
-    } else if (typeof raw === 'string') {
-      const trimmed = raw.trim();
-      const dateMs = parseIsoDate(trimmed);
-      if (dateMs !== null) {
-        date = new Date(dateMs);
-      } else {
-        const dtMs = parseIsoDateTime(trimmed);
-        if (dtMs !== null) date = new Date(dtMs);
-      }
-    }
-    if (!date || Number.isNaN(date.getTime())) return '';
-    const format = typeof args?.format === 'string' ? args.format : 'medium';
+    const value = typeof args?.value === 'string' ? args.value.trim() : args?.value;
+    const read = (/** @type {boolean} */ asWritten) => new Date(typeof value === 'string'
+      ? parseIsoDate(value) ?? parseIsoDateTime(value, asWritten) ?? NaN
+      : typeof value === 'number' ? value : NaN);
+    const date = read(true);
+    if (Number.isNaN(date.getTime())) return '';
+    const format = typeof args.format === 'string' && args.format ? args.format : 'medium';
+    if (format === 'ISO') return read(false).toISOString();
     if (format === 'iso') return date.toISOString().slice(0, 10);
-    const locale = typeof args?.locale === 'string' && args.locale.trim() ? args.locale.trim() : 'en-US';
-    /** @type {Record<string, Intl.DateTimeFormatOptions>} */
-    const presets = {
-      short: { timeZone: 'UTC', month: 'numeric', day: 'numeric', year: '2-digit' },
-      medium: { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' },
-      long: { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' },
-      full: { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' },
-    };
-    const options = Object.hasOwn(presets, format) ? presets[format] : presets.medium;
-    try {
-      return new Intl.DateTimeFormat(locale, options).format(date);
-    } catch {
-      return new Intl.DateTimeFormat('en-US', options).format(date);
-    }
+    const preset = Object.hasOwn(DATE_PRESETS, format);
+    return (preset ? null : formatDatePattern(date, format, args.locale))
+      ?? intl(Intl.DateTimeFormat, args.locale, {
+        timeZone: 'UTC',
+        .../** @type {Intl.DateTimeFormatOptions} */ (
+          DATE_PRESETS[/** @type {keyof typeof DATE_PRESETS} */ (preset ? format : 'medium')]
+        ),
+      }).format(date);
   },
   pluralize(args) {
-    const raw = args?.value !== undefined ? args.value : args?.count;
-    const n = typeof raw === 'number' ? raw : Number(raw);
-    if (!Number.isFinite(n)) return String(args?.other ?? '');
-    if (n === 0 && typeof args?.zero === 'string') return args.zero;
-    const locale = typeof args?.locale === 'string' && args.locale.trim() ? args.locale.trim() : 'en-US';
-    let category = 'other';
-    try {
-      category = new Intl.PluralRules(locale).select(n);
-    } catch {
-      category = new Intl.PluralRules('en-US').select(n);
-    }
-    const chosen = args && Object.hasOwn(args, category) ? args[category] : undefined;
-    if (typeof chosen === 'string') return chosen;
-    return typeof args?.other === 'string' ? args.other : '';
+    const n = toNumber(args?.value ?? args?.count);
+    const exact = ['zero', 'one', 'two'][n];
+    const form = exact && args[exact] !== undefined ? exact
+      : Number.isFinite(n) ? intl(Intl.PluralRules, args.locale).select(n) : 'other';
+    return a2uiText(args[form] ?? args.other);
   },
 
   // Boolean logic (3)
   and(args) {
     const values = args?.values;
     if (!Array.isArray(values)) return false;
-    return values.every(Boolean);
+    return values.every(isValid);
   },
   or(args) {
     const values = args?.values;
     if (!Array.isArray(values)) return false;
-    return values.some(Boolean);
+    return values.some(isValid);
   },
   not(args) {
-    return !Boolean(args?.value);
+    return !isValid(args?.value);
   },
 });
 
@@ -1786,8 +1843,120 @@ function assertNoMixedExprKeys(value) {
   }
 }
 
+const MAX_EXPRESSION_DEPTH = A2UI_LIMITS.maxDepth * 2;
+
+/**
+ * Split a `formatString` template into literal text and expressions. `${...}` holds a path, a function
+ * call, a literal, or another `${...}`, and `\\${` stays text. With `values`, `{key}` is Canvas's own
+ * shorthand for one of them.
+ * @param {string} template
+ * @param {unknown} [values]
+ * @returns {unknown[]}
+ */
+function parseTemplate(template, values) {
+  let pos = 0;
+  /** @returns {never} */
+  const fail = () => {
+    const place = pos < template.length ? `at "${template.slice(pos, pos + 20)}"` : 'at its end';
+    throw new A2uiError('invalid_component', `"formatString" has a mistake in \${...} ${place}.`);
+  };
+  /** @param {RegExp} pattern Sticky, so that it matches only at `pos`. */
+  const take = (pattern) => {
+    pattern.lastIndex = pos;
+    const text = pattern.exec(template)?.[0] ?? '';
+    pos += text.length;
+    return text;
+  };
+
+  /** @param {number} depth @returns {unknown} */
+  const readExpression = (depth) => {
+    if (depth > MAX_EXPRESSION_DEPTH) {
+      throw new A2uiError('max_depth_exceeded', '"formatString" nests too many expressions.');
+    }
+    take(/\s+/y);
+    const value = readValue(depth);
+    take(/\s+/y);
+    return value;
+  };
+  /** @param {number} depth @returns {unknown} */
+  const readValue = (depth) => {
+    if (take(/\$\{/y)) return readInterpolation(depth + 1);
+    const quoted = take(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/sy);
+    if (quoted) {
+      return quoted.slice(1, -1)
+        .replace(/\\(.)/gs, (_, char) => (char === 'n' ? '\n' : char === 't' ? '\t' : char === 'r' ? '\r' : char));
+    }
+    const number = take(/[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/iy);
+    if (number) return Number(number);
+    // Up to the closing brace, an absolute path may contain any key, as in `${/due date}`.
+    const start = pos;
+    const path = take(/\/[^{}(),'"]*/y);
+    if (path && template[pos] === '}') return { path: path.trim() };
+    pos = start;
+    const name = take(/@?[\p{XID_Continue}/.-]+/uy);
+    take(/\s+/y);
+    if (!take(/\(/y)) {
+      if (name.startsWith('@')) fail();
+      return name === 'true' ? true : name === 'false' ? false : name === 'null' ? null : name && { path: name };
+    }
+    /** @type {Record<string, unknown>} */
+    const args = {};
+    take(/\s+/y);
+    while (!take(/\)/y)) {
+      const key = take(/\p{XID_Continue}+/uy);
+      take(/\s+/y);
+      if (!key || !take(/:/y)) fail();
+      assertSafeKey(key);
+      args[key] = readExpression(depth + 1);
+      take(/,\s*/y);
+    }
+    return { call: name, args };
+  };
+  /** @param {number} depth @returns {unknown} */
+  const readInterpolation = (depth) => {
+    const value = readExpression(depth);
+    if (!take(/\}/y)) fail();
+    return value;
+  };
+
+  /** @param {string} key */
+  const readShorthand = (key) => {
+    const path = getA2uiPath(values);
+    if (path !== null) return { path: `${path.replace(/\/$/, '')}/${key}` };
+    return Object.hasOwn(/** @type {object} */ (values), key) ? /** @type {Record<string, unknown>} */ (values)[key] : '';
+  };
+  const marker = isPlainObject(values)
+    ? /\\\$\{|\$\{(?![\w.-]+\})|\{([\w.-]+)\}/g
+    : /\\?\$\{/g;
+  /** @type {unknown[]} */
+  const parts = [];
+  for (;;) {
+    marker.lastIndex = pos;
+    const found = marker.exec(template);
+    parts.push(template.slice(pos, found?.index));
+    if (!found) return parts;
+    pos = marker.lastIndex;
+    parts.push(found[1] ? readShorthand(found[1]) : found[0] === '${' ? readInterpolation(0) : '${');
+  }
+}
+
+/**
+ * Split the literal template of a `formatString` call into parts. A template that comes from the data
+ * stays as it is, because data is never read as an expression.
+ * @param {string} callName
+ * @param {Record<string, unknown>} args
+ * @returns {Record<string, unknown>}
+ */
+function splitTemplate(callName, args) {
+  const template = args.value ?? args.template;
+  return callName === 'formatString' && typeof template === 'string'
+    ? { value: parseTemplate(template, args.values) }
+    : args;
+}
+
 /**
  * Resolve a dynamic A2UI v1.0 value: literal, `{ "@path" | "path" }` pointer, or `{ "@call" | "call", args }` expression.
+ * A path without a leading `/` belongs to the root of the data. Inside a list, `expandA2uiSurface` has already made it absolute.
  * @param {unknown} expr
  * @param {Record<string, unknown>} dataModel
  * @param {Readonly<A2uiRegistry>} [registry]
@@ -1796,7 +1965,7 @@ function assertNoMixedExprKeys(value) {
  * @returns {unknown}
  */
 export function resolveDynamic(expr, dataModel, registry = DEFAULT_REGISTRY, depth = 0, catalogId) {
-  if (depth > A2UI_LIMITS.maxDepth * 2) {
+  if (depth > MAX_EXPRESSION_DEPTH) {
     throw new A2uiError('max_depth_exceeded', 'Dynamic expression nesting exceeded safe bound.');
   }
   if (expr === null || expr === undefined || typeof expr !== 'object') return expr;
@@ -1807,7 +1976,7 @@ export function resolveDynamic(expr, dataModel, registry = DEFAULT_REGISTRY, dep
   assertNoMixedExprKeys(expr);
   const ptr = getA2uiPath(expr);
   if (ptr !== null) {
-    return getPointer(dataModel, ptr);
+    return getPointer(dataModel, absolutePath(ptr));
   }
   if (isA2uiFunctionCall(expr)) {
     const callName = getA2uiCallName(expr);
@@ -1821,11 +1990,12 @@ export function resolveDynamic(expr, dataModel, registry = DEFAULT_REGISTRY, dep
     if (!isPlainObject(rawArgs)) {
       throw new A2uiError('invalid_component', `Arguments for function "${callName}" must be a plain object.`);
     }
+    const args = splitTemplate(callName, rawArgs);
     /** @type {Record<string, unknown>} */
     const resolvedArgs = {};
-    for (const key of Object.getOwnPropertyNames(rawArgs)) {
+    for (const key of Object.getOwnPropertyNames(args)) {
       assertSafeKey(key);
-      resolvedArgs[key] = resolveDynamic(rawArgs[key], dataModel, registry, depth + 1, catalogId);
+      resolvedArgs[key] = resolveDynamic(args[key], dataModel, registry, depth + 1, catalogId);
     }
     return fn(resolvedArgs, { dataModel });
   }
@@ -1844,11 +2014,14 @@ export function resolveDynamic(expr, dataModel, registry = DEFAULT_REGISTRY, dep
  * @param {Readonly<A2uiRegistry>} registry
  * @param {number} [depth]
  * @param {number} [maxStringBytes]
+ * @param {boolean} [knownOnly] Refuse unknown functions: a check with one would always fail, and in
+ *   `${...}`, one would leave a silent gap in the text.
  */
-function validateDynamicExpr(expr, registry, depth = 0, maxStringBytes = A2UI_LIMITS.maxStringLength) {
-  if (depth > A2UI_LIMITS.maxDepth * 2) {
+function validateDynamicExpr(expr, registry, depth = 0, maxStringBytes = A2UI_LIMITS.maxStringLength, knownOnly = false) {
+  if (depth > MAX_EXPRESSION_DEPTH) {
     throw new A2uiError('max_depth_exceeded', 'Dynamic expression exceeds maximum nesting depth.');
   }
+  const validate = (/** @type {unknown} */ inner) => validateDynamicExpr(inner, registry, depth + 1, maxStringBytes, knownOnly);
   if (expr === null || expr === undefined) return;
   if (typeof expr === 'string') {
     checkString(expr, { allowEmpty: true, maxBytes: maxStringBytes });
@@ -1861,16 +2034,16 @@ function validateDynamicExpr(expr, registry, depth = 0, maxStringBytes = A2UI_LI
   }
   if (Array.isArray(expr)) {
     if (expr.length > A2UI_LIMITS.maxListItems) {
-      throw new A2uiError('max_list_items_exceeded', 'Expression array exceeds maxListItems.');
+      throw new A2uiError('max_list_items_exceeded', `Expression array exceeds maxListItems (${A2UI_LIMITS.maxListItems}).`);
     }
-    for (const item of expr) validateDynamicExpr(item, registry, depth + 1, maxStringBytes);
+    for (const item of expr) validate(item);
     return;
   }
   if (isPlainObject(expr)) {
     assertNoMixedExprKeys(expr);
     const ptr = getA2uiPath(expr);
     if (ptr !== null) {
-      parsePointer(ptr);
+      parsePointer(absolutePath(ptr));
       return;
     }
     if (isA2uiFunctionCall(expr)) {
@@ -1878,6 +2051,10 @@ function validateDynamicExpr(expr, registry, depth = 0, maxStringBytes = A2UI_LI
       assertSafeKey(callName);
       if (Object.hasOwn(registry.excludedFunctions, callName)) {
         throw new A2uiError('excluded_action', registry.excludedFunctions[/** @type {'openUrl'} */ (callName)].reason);
+      }
+      if (knownOnly && callName !== '@index'
+        && ![registry, ...Object.values(registry.catalogs)].some(({ functions }) => Object.hasOwn(functions, callName))) {
+        throw new A2uiError('invalid_component', `Unknown function "${callName}".`);
       }
       if (expr.returnType !== undefined) {
         checkString(expr.returnType, { maxBytes: 64 });
@@ -1888,22 +2065,29 @@ function validateDynamicExpr(expr, registry, depth = 0, maxStringBytes = A2UI_LI
       const args = expr.args ?? {};
       if (callName === 'regex' && typeof args.pattern === 'string') {
         if (compileLinearRegex(args.pattern) === null) {
-          throw new A2uiError('unsafe_regex', 'Unsafe or oversized regular expression rejected.');
+          throw new A2uiError('unsafe_regex', 'The "pattern" of "regex" is too long or uses something unsupported, such as lookahead or a backreference.');
         }
       }
       for (const key of Object.getOwnPropertyNames(args)) {
         assertSafeKey(key);
-        validateDynamicExpr(args[key], registry, depth + 1, maxStringBytes);
+        validate(args[key]);
+      }
+      const split = splitTemplate(callName, args);
+      if (split !== args) {
+        // `resolveDynamic` finds these parts two levels down, in the list that takes the place of the text.
+        for (const part of /** @type {unknown[]} */ (split.value)) {
+          validateDynamicExpr(part, registry, depth + 2, maxStringBytes, true);
+        }
       }
       return;
     }
     const keys = Object.getOwnPropertyNames(expr);
     if (keys.length > A2UI_LIMITS.maxDataModelKeys) {
-      throw new A2uiError('invalid_component', 'Expression object exceeds maxDataModelKeys.');
+      throw new A2uiError('invalid_component', `Expression object exceeds maxDataModelKeys (${A2UI_LIMITS.maxDataModelKeys}).`);
     }
     for (const key of keys) {
       assertSafeKey(key);
-      validateDynamicExpr(expr[key], registry, depth + 1, maxStringBytes);
+      validate(expr[key]);
     }
     return;
   }
@@ -1911,26 +2095,39 @@ function validateDynamicExpr(expr, registry, depth = 0, maxStringBytes = A2UI_LI
 }
 
 /**
- * Validate optional dynamic string (literal string, `{ "@path" | "path" }`, or `{ "@call" | "call", args }`).
- * @param {unknown} value
- * @param {Readonly<A2uiRegistry>} registry
- * @param {{ required?: boolean, allowEmpty?: boolean, maxStringBytes?: number }} [opts]
+ * Read a field under its official name or under Canvas's older name, but never under both.
+ * @param {Record<string, unknown>} raw
+ * @param {string} official
+ * @param {string} older
  */
-function normalizeDynamicString(value, registry, opts = {}) {
-  const maxStringBytes = opts.maxStringBytes ?? A2UI_LIMITS.maxStringLength;
-  if (value === undefined) {
-    if (opts.required) throw new A2uiError('invalid_component', 'Missing required text/label field.');
-    return undefined;
+function readEither(raw, official, older) {
+  const names = [official, older].filter((name) => Object.hasOwn(raw, name));
+  if (names.length > 1) {
+    throw new A2uiError('invalid_component', `Use either "${official}" or "${older}", not both.`);
   }
+  return raw[names[0]];
+}
+
+/**
+ * Validate the dynamic string `raw[key]` (literal string, `{ "@path" | "path" }`, or `{ "@call" | "call", args }`).
+ * @param {Record<string, unknown>} raw
+ * @param {string} key
+ * @param {Readonly<A2uiRegistry>} registry
+ * @param {{ required?: boolean, maxStringBytes?: number }} [opts]
+ */
+function normalizeDynamicString(raw, key, registry, opts = {}) {
+  const maxStringBytes = opts.maxStringBytes ?? A2UI_LIMITS.maxStringLength;
+  const value = raw[key];
+  if (value === undefined && !opts.required) return undefined;
   if (typeof value === 'string') {
-    return checkString(value, { allowEmpty: opts.allowEmpty === true, maxBytes: maxStringBytes });
+    return checkString(value, { allowEmpty: true, maxBytes: maxStringBytes, name: key });
   }
   if (isPlainObject(value)) assertNoMixedExprKeys(value);
   if (isA2uiPathBinding(value) || isA2uiFunctionCall(value)) {
     validateDynamicExpr(value, registry, 0, maxStringBytes);
     return cloneExpr(value);
   }
-  throw new A2uiError('invalid_component', 'Expected string or dynamic expression.');
+  throw new A2uiError('invalid_component', `"${key}" must be text or an expression.`);
 }
 
 /**
@@ -1965,33 +2162,36 @@ function cloneExpr(value) {
 }
 
 /**
- * Normalize a component's `checks` array. Supports both canonical A2UI v1.0
- * `{ condition, message }` and shorthand `{ "@call" | "call", args?, message }`.
- * @param {unknown} rawChecks
+ * Normalize a component's `@checks` (or older `checks`) array. Supports both canonical A2UI v1.0
+ * `{ condition, message? }` and shorthand `{ "@call" | "call", args?, message? }`.
+ * @param {Record<string, unknown>} raw
  * @param {string | null} boundPath
  * @param {Readonly<A2uiRegistry>} registry
  */
-function normalizeChecks(rawChecks, boundPath, registry) {
-  if (rawChecks === undefined) return [];
+function normalizeChecks(raw, boundPath, registry) {
+  const rawChecks = readEither(raw, '@checks', 'checks');
+  if (rawChecks === undefined) return undefined;
   if (!Array.isArray(rawChecks)) {
-    throw new A2uiError('invalid_component', 'Component checks must be an array.');
+    throw new A2uiError('invalid_component', '"@checks" must be a list.');
   }
   if (rawChecks.length > A2UI_LIMITS.maxChecksPerComponent) {
     throw new A2uiError('max_checks_exceeded', `Component exceeds maxChecksPerComponent (${A2UI_LIMITS.maxChecksPerComponent}).`);
   }
-  return rawChecks.map((entry) => {
+  const checks = rawChecks.map((entry) => {
     if (!isPlainObject(entry)) {
       throw new A2uiError('invalid_component', 'Check entry must be a plain object.');
     }
     if (Object.hasOwn(entry, '@call') && Object.hasOwn(entry, 'call')) {
       throw new A2uiError('invalid_component', 'Check cannot mix "@call" and "call".');
     }
-    const message = checkString(entry.message, { maxBytes: 512 });
+    const message = entry.message === undefined
+      ? undefined
+      : checkString(entry.message, { allowEmpty: true, maxBytes: 512, name: 'message' });
     /** @type {unknown} */
     let condition;
     if (Object.hasOwn(entry, 'condition')) {
       assertKeys(entry, ['condition', 'message'], 'invalid_component');
-      validateDynamicExpr(entry.condition, registry);
+      validateDynamicExpr(entry.condition, registry, 0, undefined, true);
       condition = cloneExpr(entry.condition);
     } else if (Object.hasOwn(entry, '@call') || Object.hasOwn(entry, 'call')) {
       assertKeys(entry, ['@call', 'call', 'args', 'returnType', 'message'], 'invalid_component');
@@ -2012,11 +2212,30 @@ function normalizeChecks(rawChecks, boundPath, registry) {
         args: clonedArgs,
         returnType: entry.returnType !== undefined ? checkString(entry.returnType, { maxBytes: 64 }) : undefined,
       });
-      validateDynamicExpr(condition, registry);
+      validateDynamicExpr(condition, registry, 0, undefined, true);
     } else {
-      throw new A2uiError('invalid_component', 'Check must specify a condition or call.');
+      throw new A2uiError('invalid_component', 'A check needs a "condition".');
     }
-    return { condition, message };
+    return compact({ condition, message });
+  });
+  return checks.length > 0 ? checks : undefined;
+}
+
+/**
+ * Normalize the accessibility attributes that every component can have.
+ * @param {Record<string, unknown>} raw
+ * @param {Readonly<A2uiRegistry>} registry
+ */
+function normalizeAccessibility(raw, registry) {
+  const value = readEither(raw, '@accessibility', 'accessibility');
+  if (value === undefined) return undefined;
+  if (!isPlainObject(value)) throw new A2uiError('invalid_component', '"@accessibility" must be an object.');
+  validateDynamicExpr(value.hidden, registry);
+  return compact({
+    label: normalizeDynamicString(value, 'label', registry),
+    description: normalizeDynamicString(value, 'description', registry),
+    live: checkEnum(value, 'live', LIVE_VALUES),
+    hidden: cloneExpr(value.hidden),
   });
 }
 
@@ -2029,12 +2248,30 @@ function normalizeChecks(rawChecks, boundPath, registry) {
 function normalizeChildIds(raw, requireNonEmpty = false) {
   const arr = isPlainObject(raw) && Array.isArray(raw.explicitList) ? raw.explicitList : raw;
   if (!Array.isArray(arr) || (requireNonEmpty && arr.length === 0)) {
-    throw new A2uiError('invalid_component', 'Container children must be a non-empty array of component IDs.');
+    throw new A2uiError('invalid_component', '"children" must be a non-empty list of component IDs.');
   }
   if (arr.length > A2UI_LIMITS.maxListItems) {
     throw new A2uiError('max_list_items_exceeded', `Children list exceeds maxListItems (${A2UI_LIMITS.maxListItems}).`);
   }
-  return arr.map((id) => checkId(id));
+  return arr.map((id) => checkId(id, undefined, 'children'));
+}
+
+/**
+ * Normalize the children of a `Row`, `Column`, or `List`: fixed component IDs, or the template of a
+ * list, `{ path, componentId }`, which repeats one component for each entry in the data.
+ * @param {Record<string, unknown>} raw
+ */
+function normalizeChildren(raw) {
+  const { children } = raw;
+  if (!isPlainObject(children) || Array.isArray(children.explicitList)) {
+    const ids = normalizeChildIds(children, true);
+    return { children: ids, childIds: ids };
+  }
+  assertKeys(children, ['path', 'componentId'], 'invalid_component');
+  const path = checkString(children.path, { allowEmpty: true, maxBytes: 512, name: 'path' });
+  parsePointer(absolutePath(path));
+  const componentId = checkId(children.componentId, undefined, 'componentId');
+  return { children: { path, componentId }, childIds: [componentId] };
 }
 
 /**
@@ -2047,13 +2284,13 @@ function extractValueBinding(raw) {
     if (isPlainObject(raw.value)) assertNoMixedExprKeys(raw.value);
     const ptr = getA2uiPath(raw.value);
     if (ptr !== null) {
-      parsePointer(ptr);
+      parsePointer(absolutePath(ptr));
       return { value: { path: ptr }, boundPath: ptr };
     }
     return { value: cloneExpr(raw.value), boundPath: null };
   }
   if (typeof raw.bind === 'string') {
-    parsePointer(raw.bind);
+    parsePointer(absolutePath(raw.bind));
     return { value: { path: raw.bind }, boundPath: raw.bind };
   }
   return { value: undefined, boundPath: null };
@@ -2088,16 +2325,17 @@ function compact(obj) {
 }
 
 /**
- * Validate an optional enum property against `allowed`.
- * @param {unknown} raw
+ * Validate the optional enum property `raw[key]` against `allowed`.
+ * @param {Record<string, unknown>} raw
+ * @param {string} key
  * @param {Set<string>} allowed
- * @param {string | undefined} fallback
+ * @param {string} [fallback]
  * @returns {string | undefined}
  */
-function checkEnum(raw, allowed, fallback) {
-  const val = raw === undefined ? fallback : checkString(raw, { maxBytes: 32 });
+function checkEnum(raw, key, allowed, fallback) {
+  const val = raw[key] === undefined ? fallback : checkString(raw[key], { maxBytes: 32, name: key });
   if (val !== undefined && !allowed.has(val)) {
-    throw new A2uiError('invalid_component', `Invalid option "${val}".`);
+    throw new A2uiError('invalid_component', `"${key}" can't be "${val}". Use ${[...allowed].join(', ')}.`);
   }
   return val;
 }
@@ -2110,13 +2348,12 @@ function checkEnum(raw, allowed, fallback) {
  */
 function normalizeInteractive(raw, registry, opts = {}) {
   const maxStringBytes = opts.maxStringBytes ?? A2UI_LIMITS.maxStringLength;
-  const label = normalizeDynamicString(raw.label, registry, { required: opts.requireLabel });
-  const hint = normalizeDynamicString(raw.hint, registry);
-  const placeholder = opts.withPlaceholder ? normalizeDynamicString(raw.placeholder, registry) : undefined;
+  const label = normalizeDynamicString(raw, 'label', registry, { required: opts.requireLabel });
+  const hint = normalizeDynamicString(raw, 'hint', registry);
+  const placeholder = opts.withPlaceholder ? normalizeDynamicString(raw, 'placeholder', registry) : undefined;
   const { value, boundPath } = extractValueBinding(raw);
   if (value !== undefined && boundPath === null) validateDynamicExpr(value, registry, 0, maxStringBytes);
-  const checks = normalizeChecks(raw.checks, boundPath, registry);
-  return { label, hint, placeholder, value, checks: checks.length ? checks : undefined };
+  return { label, hint, placeholder, value, checks: normalizeChecks(raw, boundPath, registry) };
 }
 
 /**
@@ -2129,7 +2366,11 @@ function componentOutcome(node, childIds = [], degradedEntry = null, submitActio
   return { node, childIds, degradedEntry, submitAction };
 }
 
-const CUSTOM_SKIP_KEYS = new Set(['id', 'component', '@catalogId', 'value', 'bind', 'checks', 'children', 'child']);
+// Fields that every component shares or that have their own rules.
+const CUSTOM_SKIP_KEYS = new Set([
+  'id', 'component', '@catalogId', '@metadata', '@accessibility', 'accessibility', 'weight',
+  'value', 'bind', '@checks', 'checks', 'children', 'child',
+]);
 
 /**
  * Normalize a custom (non-Basic-Catalog) component definition, enforcing safe expressions and offline exclusions.
@@ -2154,7 +2395,8 @@ function normalizeCustomComponent(raw, id, component, desc, registry, maxStringB
     if (boundPath === null) validateDynamicExpr(value, registry, 0, maxStringBytes);
     cloned.value = value;
   }
-  if (raw.checks !== undefined) cloned.checks = normalizeChecks(raw.checks, boundPath, registry);
+  const checks = normalizeChecks(raw, boundPath, registry);
+  if (checks) cloned.checks = checks;
   /** @type {string[]} */
   let childIds = [];
   if (typeof desc.getChildren === 'function') {
@@ -2202,15 +2444,23 @@ function normalizeComponent(
   maxStringBytes = A2UI_LIMITS.maxStringLength,
 ) {
   const id = checkId(raw.id);
-  const component = checkString(raw.component, { maxBytes: 120 });
+  const component = checkString(raw.component, { maxBytes: 120, name: 'component' });
   assertSafeKey(component);
 
   /** @type {string | undefined} */
   let componentCatalogId;
   if (raw['@catalogId'] !== undefined) {
-    componentCatalogId = checkString(raw['@catalogId'], { maxBytes: 512 });
+    componentCatalogId = checkString(raw['@catalogId'], { maxBytes: 512, name: '@catalogId' });
     assertSafeKey(componentCatalogId);
   }
+  if (raw.weight !== undefined && (typeof raw.weight !== 'number' || !Number.isFinite(raw.weight))) {
+    throw new A2uiError('invalid_component', '"weight" must be a number.');
+  }
+  const common = compact({
+    '@catalogId': componentCatalogId,
+    weight: raw.weight,
+    accessibility: normalizeAccessibility(raw, registry),
+  });
 
   /**
    * @param {Record<string, unknown>} node
@@ -2219,7 +2469,7 @@ function normalizeComponent(
    * @param {string | null} [submitAction]
    */
   const finish = (node, childIds = [], degradedEntry = null, submitAction = null) => componentOutcome(
-    componentCatalogId !== undefined ? { ...node, '@catalogId': componentCatalogId } : node,
+    { ...node, ...common },
     childIds,
     degradedEntry,
     submitAction,
@@ -2235,13 +2485,8 @@ function normalizeComponent(
   if (Object.hasOwn(registry.excludedComponents, component)) {
     const info = registry.excludedComponents[/** @type {keyof typeof A2UI_EXCLUDED_COMPONENTS} */ (component)];
     if (!allowPartialDegradation || isRoot) throw new A2uiError('excluded_component', info.reason);
-    const detail = typeof raw.alt === 'string' && raw.alt.trim()
-      ? checkString(raw.alt, { maxBytes: 512 })
-      : typeof raw.title === 'string' && raw.title.trim()
-        ? checkString(raw.title, { maxBytes: 512 })
-        : typeof raw.detail === 'string' && raw.detail.trim()
-          ? checkString(raw.detail, { maxBytes: 512 })
-          : undefined;
+    const text = [raw.alt, raw.description, raw.title, raw.detail].find((value) => typeof value === 'string' && value.trim());
+    const detail = text && checkString(text, { maxBytes: 512, name: 'description' });
     return finish(
       compact({ id, component, degraded: true, excluded: true, reason: info.reason, detail }),
       [],
@@ -2284,63 +2529,61 @@ function normalizeComponent(
   }
 
   switch (component) {
-    case 'Column': {
-      const children = normalizeChildIds(raw.children, true);
-      return finish({ id, component, children }, children);
-    }
-    case 'Row': {
-      const children = normalizeChildIds(raw.children, true);
-      const align = checkEnum(raw.align, ALIGN_VALUES, undefined);
-      return finish(compact({ id, component, children, align }), children);
-    }
+    case 'Column':
+    case 'Row':
     case 'List': {
-      const children = normalizeChildIds(raw.children, true);
-      const direction = checkEnum(raw.direction, LIST_DIRECTIONS, 'vertical');
-      const align = checkEnum(raw.align, ALIGN_VALUES, undefined);
-      return finish(compact({ id, component, children, direction, align }), children);
+      const { children, childIds } = normalizeChildren(raw);
+      const layout = component === 'List'
+        ? { direction: checkEnum(raw, 'direction', LIST_DIRECTIONS, 'vertical') }
+        : { justify: checkEnum(raw, 'justify', JUSTIFY_VALUES) };
+      return finish(compact({ id, component, children, ...layout, align: checkEnum(raw, 'align', ALIGN_VALUES) }), childIds);
     }
     case 'Card': {
-      const child = checkId(raw.child);
-      const title = normalizeDynamicString(raw.title, registry);
+      const child = checkId(raw.child, undefined, 'child');
+      const title = normalizeDynamicString(raw, 'title', registry);
       return finish(compact({ id, component, child, title }), [child]);
     }
     case 'Divider': {
-      const axis = checkEnum(raw.axis, DIVIDER_AXES, 'horizontal');
+      const axis = checkEnum(raw, 'axis', DIVIDER_AXES, 'horizontal');
       return finish({ id, component, axis });
     }
     case 'Text': {
-      const text = normalizeDynamicString(raw.text, registry, { required: true, allowEmpty: true, maxStringBytes });
-      const variant = checkEnum(raw.variant, TEXT_VARIANTS, 'body');
+      const text = normalizeDynamicString(raw, 'text', registry, { required: true, maxStringBytes });
+      const variant = checkEnum(raw, 'variant', TEXT_VARIANTS, 'body');
       return finish({ id, component, text, variant });
     }
     case 'Icon': {
-      const name = normalizeDynamicString(raw.name, registry, { required: true });
+      // Canvas draws only its bundled icons. A name that it doesn't know, such as this empty one, shows a dot.
+      const name = isPlainObject(raw.name) && Object.hasOwn(raw.name, 'svgPath')
+        ? ''
+        : normalizeDynamicString(raw, 'name', registry, { required: true });
       return finish({ id, component, name });
     }
     case 'Modal': {
-      const trigger = checkId(raw.trigger !== undefined ? raw.trigger : raw.entryPointChild);
-      const content = checkId(raw.content !== undefined ? raw.content : raw.contentChild);
-      const title = normalizeDynamicString(raw.title, registry);
+      const trigger = checkId(raw.trigger ?? raw.entryPointChild, undefined, 'trigger');
+      const content = checkId(raw.content ?? raw.contentChild, undefined, 'content');
+      const title = normalizeDynamicString(raw, 'title', registry);
       return finish(compact({ id, component, trigger, content, title }), [trigger, content]);
     }
     case 'Tabs': {
-      if (!Array.isArray(raw.tabItems) || raw.tabItems.length === 0) {
-        throw new A2uiError('invalid_component', 'Tabs requires non-empty tabItems.');
+      const rawTabs = readEither(raw, 'tabs', 'tabItems');
+      if (!Array.isArray(rawTabs) || rawTabs.length === 0) {
+        throw new A2uiError('invalid_component', '"tabs" must be a list with at least one tab.');
       }
-      if (raw.tabItems.length > A2UI_LIMITS.maxListItems) {
-        throw new A2uiError('max_list_items_exceeded', 'Tabs exceeds maxListItems.');
+      if (rawTabs.length > A2UI_LIMITS.maxListItems) {
+        throw new A2uiError('max_list_items_exceeded', `Tabs exceeds maxListItems (${A2UI_LIMITS.maxListItems}).`);
       }
-      const tabItems = raw.tabItems.map((item) => {
-        if (!isPlainObject(item)) throw new A2uiError('invalid_component', 'Invalid tabItem.');
+      const tabItems = rawTabs.map((item) => {
+        if (!isPlainObject(item)) throw new A2uiError('invalid_component', 'Each tab must be an object.');
         return {
-          title: normalizeDynamicString(item.title, registry, { required: true }),
-          child: checkId(item.child),
+          title: normalizeDynamicString(item, 'title', registry, { required: true }),
+          child: checkId(item.child, undefined, 'child'),
         };
       });
       return finish({ id, component, tabItems }, tabItems.map((t) => t.child));
     }
     case 'Button': {
-      const label = normalizeDynamicString(raw.label, registry);
+      const label = normalizeDynamicString(raw, 'label', registry);
       // Idempotent re-parse of a previously degraded openUrl button.
       if (raw.degraded === true && raw.excluded === true && raw.action === undefined) {
         const info = registry.excludedFunctions.openUrl;
@@ -2351,11 +2594,12 @@ function normalizeComponent(
           { id, component: 'Button:openUrl', excluded: true, reason: info.reason },
         );
       }
-      const child = raw.child === undefined ? undefined : checkId(raw.child);
+      const child = raw.child === undefined ? undefined : checkId(raw.child, undefined, 'child');
       if (child === undefined && label === undefined) {
         throw new A2uiError('invalid_component', 'Button requires child or label.');
       }
-      const variant = checkEnum(raw.variant, BUTTON_VARIANTS, 'default');
+      const variant = checkEnum(raw, 'variant', BUTTON_VARIANTS, 'default');
+      const checks = normalizeChecks(raw, null, registry);
       if (!isPlainObject(raw.action)) {
         throw new A2uiError('invalid_component', 'Button requires action.');
       }
@@ -2377,14 +2621,14 @@ function normalizeComponent(
         }
         validateDynamicExpr(raw.action.functionCall, registry, 0, maxStringBytes);
         return finish(
-          compact({ id, component, variant, child, label, action: { functionCall: cloneExpr(raw.action.functionCall) } }),
+          compact({ id, component, variant, child, label, checks, action: { functionCall: cloneExpr(raw.action.functionCall) } }),
           child !== undefined ? [child] : [],
         );
       }
       if (!isPlainObject(raw.action.event)) {
         throw new A2uiError('invalid_component', 'Button action requires event or functionCall.');
       }
-      const name = checkId(raw.action.event.name);
+      const name = checkId(raw.action.event.name, undefined, 'name');
       if (Object.hasOwn(registry.excludedFunctions, name)) {
         const info = registry.excludedFunctions[/** @type {'openUrl'} */ (name)];
         if (!allowPartialDegradation || isRoot) throw new A2uiError('excluded_action', info.reason);
@@ -2404,33 +2648,32 @@ function normalizeComponent(
         context = /** @type {Record<string, unknown>} */ (cloneExpr(raw.action.event.context));
       }
       return finish(
-        compact({ id, component, variant, child, label, action: { event: compact({ name, context }) } }),
+        compact({ id, component, variant, child, label, checks, action: { event: compact({ name, context }) } }),
         child !== undefined ? [child] : [],
         null,
         name,
       );
     }
     case 'ChoicePicker': {
-      let variantRaw = raw.variant === undefined ? 'radio' : checkString(raw.variant, { maxBytes: 32 });
-      if (variantRaw === 'mutuallyExclusive') variantRaw = 'radio';
-      else if (variantRaw === 'multipleSelection') variantRaw = 'checkboxes';
-      const variant = checkEnum(variantRaw, CHOICE_PICKER_VARIANTS, 'radio');
+      let variant = raw.variant === undefined || raw.variant === 'mutuallyExclusive' ? 'radio'
+        : raw.variant === 'multipleSelection' ? 'checkboxes'
+          : checkEnum(raw, 'variant', CHOICE_PICKER_VARIANTS);
       if (!Array.isArray(raw.options) || raw.options.length === 0) {
         throw new A2uiError('invalid_component', 'ChoicePicker requires non-empty options.');
       }
       if (raw.options.length > A2UI_LIMITS.maxListItems) {
-        throw new A2uiError('max_list_items_exceeded', 'ChoicePicker options exceed maxListItems.');
+        throw new A2uiError('max_list_items_exceeded', `ChoicePicker options exceed maxListItems (${A2UI_LIMITS.maxListItems}).`);
       }
       const seenValues = new Set();
       const options = raw.options.map((entry) => {
         if (!isPlainObject(entry)) throw new A2uiError('invalid_component', 'Invalid ChoicePicker option.');
-        const optValue = checkString(entry.value, { maxBytes: 256 });
+        const optValue = checkString(entry.value, { maxBytes: 256, name: 'value' });
         if (seenValues.has(optValue)) throw new A2uiError('invalid_component', `Duplicate option "${optValue}".`);
         seenValues.add(optValue);
         return compact({
           value: optValue,
-          label: normalizeDynamicString(entry.label, registry, { required: true }),
-          description: normalizeDynamicString(entry.description, registry),
+          label: normalizeDynamicString(entry, 'label', registry, { required: true }),
+          description: normalizeDynamicString(entry, 'description', registry),
         });
       });
       if (raw.filterable !== undefined && typeof raw.filterable !== 'boolean') {
@@ -2445,6 +2688,11 @@ function normalizeComponent(
         }
         maxAllowedSelections = raw.maxAllowedSelections;
       }
+      if (checkEnum(raw, 'displayStyle', DISPLAY_STYLES) === 'chips') {
+        // Canvas's own `chips` allow several choices, so a single choice needs the limit.
+        if (variant === 'radio' || variant === 'select') maxAllowedSelections ??= 1;
+        variant = 'chips';
+      }
       const base = normalizeInteractive(raw, registry, { withPlaceholder: true });
       return finish(compact({
         id, component, variant, options, filterable: raw.filterable, maxAllowedSelections, ...base,
@@ -2455,7 +2703,7 @@ function normalizeComponent(
       return finish(compact({ id, component, ...base }));
     }
     case 'TextField': {
-      const variant = checkEnum(raw.variant, TEXT_FIELD_VARIANTS, 'shortText');
+      const variant = checkEnum(raw, 'variant', TEXT_FIELD_VARIANTS, 'shortText');
       const base = normalizeInteractive(raw, registry, { withPlaceholder: true, maxStringBytes });
       return finish(compact({ id, component, variant, ...base }));
     }
@@ -2466,14 +2714,18 @@ function normalizeComponent(
         || typeof max !== 'number' || !Number.isFinite(max) || max <= min) {
         throw new A2uiError('invalid_component', 'Slider requires finite min < max.');
       }
-      let step;
-      if (raw.step !== undefined) {
-        if (typeof raw.step !== 'number' || !Number.isFinite(raw.step) || raw.step <= 0) {
-          throw new A2uiError('invalid_component', 'Slider step must be positive.');
+      // `steps` counts the divisions, `step` is the size of one, and `any` lets the slider move freely.
+      // Without both, `chooseStep` decides as soon as the agent's data is known.
+      let step = /** @type {number | 'any' | undefined} */ (readEither(raw, 'steps', 'step'));
+      if (raw.steps !== undefined) {
+        if (typeof step !== 'number' || !Number.isInteger(step) || step < 1) {
+          throw new A2uiError('invalid_component', '"steps" must be a whole number of at least 1.');
         }
-        step = raw.step;
+        step = (max - min) / step;
+      } else if (step !== undefined && step !== 'any' && (typeof step !== 'number' || !Number.isFinite(step) || step <= 0)) {
+        throw new A2uiError('invalid_component', '"step" must be a positive number.');
       }
-      const unit = raw.unit === undefined ? undefined : checkString(raw.unit, { maxBytes: 64 });
+      const unit = raw.unit === undefined ? undefined : checkString(raw.unit, { maxBytes: 64, name: 'unit' });
       const base = normalizeInteractive(raw, registry);
       return finish(compact({ id, component, min, max, step, unit, ...base }));
     }
@@ -2489,8 +2741,8 @@ function normalizeComponent(
       if (!enableDate && !enableTime) {
         throw new A2uiError('invalid_component', 'DateTimeInput requires enableDate or enableTime.');
       }
-      const min = raw.min === undefined ? undefined : checkString(raw.min, { maxBytes: 64 });
-      const max = raw.max === undefined ? undefined : checkString(raw.max, { maxBytes: 64 });
+      const min = raw.min === undefined ? undefined : checkString(raw.min, { maxBytes: 64, name: 'min' });
+      const max = raw.max === undefined ? undefined : checkString(raw.max, { maxBytes: 64, name: 'max' });
       const minVal = min !== undefined ? parseDateTimeValue(min, enableDate, enableTime) : null;
       const maxVal = max !== undefined ? parseDateTimeValue(max, enableDate, enableTime) : null;
       if ((min !== undefined && minVal === null) || (max !== undefined && maxVal === null)
@@ -2550,26 +2802,31 @@ function assertPayloadWithinBytes(input, maxBytes) {
 }
 
 /**
- * Validate and apply a batch of raw components onto `rawComponents`, checking duplicate IDs and `maxComponents`.
- * @param {Map<string, Record<string, unknown>>} rawComponents
+ * Validate and apply a batch of raw components onto `surface`, checking duplicate IDs and `maxComponents`.
+ * @param {MutableRawSurface} surface
  * @param {unknown[]} components
+ * @param {Readonly<A2uiRegistry>} registry
  */
-function applyRawComponents(rawComponents, components) {
+function applyRawComponents({ rawComponents, leftBehind, catalogId }, components, registry) {
   const batchIds = new Set();
   for (const comp of components) {
     if (!isPlainObject(comp)) throw new A2uiError('invalid_component', 'Component must be an object.');
     const cid = checkId(comp.id);
     if (batchIds.has(cid)) throw new A2uiError('duplicate_component', `Duplicate component "${cid}".`);
     batchIds.add(cid);
+    const replaced = rawComponents.get(cid);
+    if (replaced) for (const child of collectChildIds(replaced, registry, catalogId)) leftBehind?.add(child);
     rawComponents.set(cid, /** @type {Record<string, unknown>} */ (cloneRawJson(comp)));
     if (rawComponents.size > A2UI_LIMITS.maxComponents) {
-      throw new A2uiError('max_components_exceeded', 'Surface exceeds maxComponents.');
+      throw new A2uiError('max_components_exceeded', `Surface exceeds maxComponents (${A2UI_LIMITS.maxComponents}).`);
     }
   }
 }
 
 /**
- * @typedef {{ surfaceId: string, catalogId: string, rawComponents: Map<string, Record<string, unknown>>, dataModel: Record<string, unknown> }} MutableRawSurface
+ * `leftBehind` holds children of components that a later message replaced, such as loading placeholders.
+ * Nothing may refer to them anymore, but that is no mistake.
+ * @typedef {{ surfaceId: string, catalogId: string, rawComponents: Map<string, Record<string, unknown>>, dataModel: Record<string, unknown>, leftBehind?: Set<string> }} MutableRawSurface
  * @typedef {{ surfaces: Map<string, MutableRawSurface>, deleted: Set<string>, seenSurfaceId: string | null }} MutableMessageState
  */
 
@@ -2602,33 +2859,31 @@ function applyMessageList(state, messages, registry, opts) {
     state.seenSurfaceId = sid;
 
     if (op === 'createSurface') {
-      assertKeys(payload, ['surfaceId', 'catalogId', 'sendDataModel', 'theme', 'components', 'dataModel']);
+      assertKeys(payload, ['surfaceId', 'catalogId', 'sendDataModel', 'theme', 'components', 'dataModel', 'metadata']);
       if (!opts.singleSurface && !state.surfaces.has(sid) && state.surfaces.size >= MAX_MULTI_SURFACES) {
         throw new A2uiError('max_components_exceeded', `Too many active surfaces (max ${MAX_MULTI_SURFACES}).`);
       }
       const catalogId = payload.catalogId === undefined
         ? registry.catalogId
         : checkString(payload.catalogId, { maxBytes: 512, code: 'invalid_envelope' });
-      /** @type {Map<string, Record<string, unknown>>} */
-      const rawComponents = new Map();
+      /** @type {MutableRawSurface} */
+      const surface = { surfaceId: sid, catalogId, rawComponents: new Map(), dataModel: {}, leftBehind: new Set() };
       if (payload.components !== undefined) {
         if (!Array.isArray(payload.components)) {
           throw new A2uiError('invalid_envelope', 'createSurface.components must be an array.');
         }
-        applyRawComponents(rawComponents, payload.components);
+        applyRawComponents(surface, payload.components, registry);
       }
-      const dataModel = payload.dataModel === undefined
-        ? {}
-        : cloneDataModelObject(payload.dataModel, { maxStringBytes });
+      surface.dataModel = cloneDataModelObject(payload.dataModel, { maxStringBytes });
       state.deleted.delete(sid);
-      state.surfaces.set(sid, { surfaceId: sid, catalogId, rawComponents, dataModel });
+      state.surfaces.set(sid, surface);
     } else if (op === 'updateComponents') {
       assertKeys(payload, ['surfaceId', 'components']);
       const entry = state.surfaces.get(sid);
       if (!entry || !Array.isArray(payload.components)) {
         throw new A2uiError('invalid_envelope', 'Invalid updateComponents message.');
       }
-      applyRawComponents(entry.rawComponents, payload.components);
+      applyRawComponents(entry, payload.components, registry);
     } else if (op === 'updateDataModel') {
       assertKeys(payload, ['surfaceId', 'path', 'value']);
       const entry = state.surfaces.get(sid);
@@ -2708,7 +2963,7 @@ function unpackEnvelope(input, registry, maxStringBytes) {
       const comp = input.componentsById[key];
       if (!isPlainObject(comp) || comp.id !== key) throw new A2uiError('invalid_component', `Component "${key}" mismatch.`);
       rawComponents.set(key, comp);
-      if (rawComponents.size > A2UI_LIMITS.maxComponents) throw new A2uiError('max_components_exceeded', 'Surface exceeds maxComponents.');
+      if (rawComponents.size > A2UI_LIMITS.maxComponents) throw new A2uiError('max_components_exceeded', `Surface exceeds maxComponents (${A2UI_LIMITS.maxComponents}).`);
     }
     return {
       surfaceId,
@@ -2726,7 +2981,7 @@ function unpackEnvelope(input, registry, maxStringBytes) {
     throw new A2uiError('invalid_envelope', 'Surface requires non-empty components.');
   }
   if (input.components.length > A2UI_LIMITS.maxComponents) {
-    throw new A2uiError('max_components_exceeded', 'Surface exceeds maxComponents.');
+    throw new A2uiError('max_components_exceeded', `Surface exceeds maxComponents (${A2UI_LIMITS.maxComponents}).`);
   }
   /** @type {Map<string, Record<string, unknown>>} */
   const rawComponents = new Map();
@@ -2772,23 +3027,11 @@ function finalizeSurface(rawSurface, registry, allowPartialDegradation, maxStrin
   const normalizedCache = new Map();
   /** @type {Map<string, number>} */
   const completedHeight = new Map();
+  // Components that may be unreachable: those below a degraded one, and those that an update left behind.
   /** @type {Set<string>} */
   const prunedIds = new Set();
-
-  /** @param {Record<string, unknown>} rawNode */
-  function markPruned(rawNode) {
-    const stack = collectChildIds(rawNode, registry, catalogId);
-    while (stack.length > 0) {
-      const cid = /** @type {string} */ (stack.pop());
-      if (prunedIds.has(cid)) continue;
-      const childRaw = rawComponents.get(cid);
-      if (!childRaw) continue;
-      prunedIds.add(cid);
-      for (const next of collectChildIds(childRaw, registry, catalogId)) {
-        if (!prunedIds.has(next)) stack.push(next);
-      }
-    }
-  }
+  /** @param {Iterable<string>} ids */
+  const markPruned = (ids) => collectSubtrees(ids, rawComponents, registry, catalogId, prunedIds);
 
   /**
    * Memoized O(V + E) DFS verifying acyclicity, reference integrity, and `maxDepth`.
@@ -2810,16 +3053,15 @@ function finalizeSurface(rawSurface, registry, allowPartialDegradation, maxStrin
       }
       return cachedHeight;
     }
-    const raw = rawComponents.get(id);
-    if (!raw) {
-      throw new A2uiError('missing_component', `Referenced component "${id}" does not exist.`);
-    }
+    const raw = /** @type {Record<string, unknown>} */ (rawComponents.get(id));
     let normalized = normalizedCache.get(id);
     if (!normalized) {
-      normalized = normalizeComponent(raw, registry, allowPartialDegradation, id === 'root', catalogId, maxStringBytes);
+      normalized = nameComponent(id, () => (
+        normalizeComponent(raw, registry, allowPartialDegradation, id === 'root', catalogId, maxStringBytes)
+      ));
       normalizedCache.set(id, normalized);
       componentsById[id] = normalized.node;
-      if (normalized.node.degraded === true) markPruned(raw);
+      if (normalized.node.degraded === true) markPruned(collectChildIds(raw, registry, catalogId));
       if (normalized.degradedEntry && !degradedSeen.has(id)) {
         degradedSeen.add(id);
         degradedNodes.push(normalized.degradedEntry);
@@ -2832,6 +3074,9 @@ function finalizeSurface(rawSurface, registry, allowPartialDegradation, maxStrin
     visiting.add(id);
     let maxChildHeight = -1;
     for (const childId of normalized.childIds) {
+      if (!rawComponents.has(childId)) {
+        throw new A2uiError('missing_component', `Component "${id}" refers to "${childId}", which doesn't exist.`);
+      }
       const childHeight = walk(childId, depth + 1);
       if (childHeight > maxChildHeight) maxChildHeight = childHeight;
     }
@@ -2843,13 +3088,14 @@ function finalizeSurface(rawSurface, registry, allowPartialDegradation, maxStrin
 
   walk('root', 0);
 
+  markPruned(rawSurface.leftBehind ?? []);
   for (const id of rawComponents.keys()) {
     if (!Object.hasOwn(componentsById, id) && !prunedIds.has(id)) {
       throw new A2uiError('invalid_component', `Unreachable component "${id}".`);
     }
   }
 
-  return deepFreeze(/** @type {A2uiSurface} */ ({
+  const surface = /** @type {A2uiSurface} */ ({
     version: '1.0',
     surfaceId,
     catalogId,
@@ -2858,7 +3104,177 @@ function finalizeSurface(rawSurface, registry, allowPartialDegradation, maxStrin
     initialDataModel: cloneDataModelObject(dataModel, { maxStringBytes }),
     degradedNodes,
     submitActions,
-  }));
+  });
+  // Refuses a surface that would show too much. Without lists, its paths are absolute from here on.
+  const shown = placeComponents(surface, surface.initialDataModel, registry);
+  return deepFreeze(Object.values(componentsById).some(isListContainer) ? surface : shown);
+}
+
+/**
+ * Run `work` and name the component in its error, so that the author can find the mistake.
+ * @template T
+ * @param {string} id
+ * @param {() => T} work
+ * @returns {T}
+ */
+function nameComponent(id, work) {
+  try {
+    return work();
+  } catch (error) {
+    if (error instanceof A2uiError) error.message = `Component "${id}": ${error.message}`;
+    throw error;
+  }
+}
+
+/**
+ * Return `true` when `node` repeats one component for each entry in the data.
+ * @param {Readonly<Record<string, unknown>>} node
+ */
+function isListContainer(node) {
+  return isPlainObject(node.children) && typeof node.children.componentId === 'string';
+}
+
+/**
+ * Choose how a slider without `step` and `steps` moves: in steps of 1 if it counts whole things, or else
+ * freely. Only the start value that the agent sent counts. With the current value, a free slider would
+ * change to whole steps as soon as the user lands on a whole number.
+ * @param {Readonly<Record<string, any>>} slider
+ * @param {Readonly<A2uiSurface>} surface
+ * @param {Readonly<A2uiRegistry>} registry
+ * @returns {1 | 'any'}
+ */
+function chooseStep({ min, max, value }, surface, registry) {
+  const start = resolveDynamic(value, surface.initialDataModel, registry) ?? min;
+  return max - min > 1 && [min, max, start].every(Number.isInteger) ? 1 : 'any';
+}
+
+/**
+ * Place every component of `surface` as it appears with `dataModel`; see `expandA2uiSurface`.
+ * @param {Readonly<A2uiSurface>} surface
+ * @param {Readonly<Record<string, unknown>> | undefined} dataModel
+ * @param {Readonly<A2uiRegistry>} registry
+ * @returns {A2uiSurface}
+ */
+function placeComponents(surface, dataModel, registry) {
+  const declared = surface.componentsById;
+  // No declared ID contains this separator, so that a copy never gets the ID of another component.
+  let separator = '/';
+  while (Object.keys(declared).some((id) => id.includes(separator))) separator += '/';
+  /** @type {Record<string, Record<string, unknown>>} */
+  const componentsById = {};
+  const actions = new Set();
+  let count = 0;
+
+  /** @typedef {{ suffix: string, path: string, position: string, index?: number }} Scope */
+
+  /**
+   * Copy an expression, or a whole component, into `scope`.
+   * @param {unknown} value
+   * @param {Scope} scope
+   * @returns {unknown}
+   */
+  function bind(value, scope) {
+    if (Array.isArray(value)) return value.map((item) => bind(item, scope));
+    if (!isPlainObject(value)) return value;
+    const path = getA2uiPath(value);
+    if (path !== null) {
+      const absolute = absolutePath(path, scope.path);
+      // In nested lists, the path can get too deep only here.
+      parsePointer(absolute);
+      return { path: absolute };
+    }
+    if (!isA2uiFunctionCall(value)) return bindFields(value, scope);
+    const call = getA2uiCallName(value);
+    const args = bindFields(splitTemplate(call, value.args ?? {}), scope);
+    if (call === '@index') {
+      if (scope.index === undefined) throw new A2uiError('invalid_component', '"@index" works only inside a list.');
+      return scope.index + (toNumber(resolveDynamic(args.offset, dataModel ?? {}, registry)) || 0);
+    }
+    // Outside a list, `resolveDynamic` reads the call as it was written.
+    return scope.suffix ? { ...value, args } : value;
+  }
+  /** @param {Record<string, unknown>} fields @param {Scope} scope */
+  function bindFields(fields, scope) {
+    return Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, bind(value, scope)]));
+  }
+
+  /**
+   * Place component `id` in `scope`, with everything below it, and return the ID it has there.
+   * @param {string} id
+   * @param {Scope} scope
+   * @returns {string}
+   */
+  function place(id, scope) {
+    if (!Object.hasOwn(declared, id)) return id;
+    if (++count > A2UI_LIMITS.maxShownComponents) {
+      throw new A2uiError('max_components_exceeded', `The surface shows more than ${A2UI_LIMITS.maxShownComponents} components at once. `
+        + 'Shorten its lists, or use fewer components for each entry.');
+    }
+    const node = declared[id];
+    const placedId = id + scope.suffix;
+    const copy = nameComponent(id, () => {
+      checkId(placedId, undefined, 'id');
+      return bindFields(node, scope);
+    });
+    if (scope.suffix) Object.assign(copy, { id: placedId, sourceId: id, entryPath: scope.path, position: scope.position });
+    if (copy.component === 'Slider' && copy.step === undefined && !isCustomCatalogNode(node, registry, surface.catalogId)) {
+      copy.step = chooseStep(copy, surface, registry);
+    }
+    componentsById[placedId] = copy;
+    if (isListContainer(node)) {
+      const template = /** @type {{ path: string, componentId: string }} */ (node.children);
+      const path = absolutePath(template.path, scope.path);
+      const entries = nameComponent(id, () => getPointer(dataModel, path));
+      copy.children = (Array.isArray(entries) ? entries : []).map((_, index) => place(template.componentId, {
+        suffix: `${scope.suffix}${separator}${id}${separator}${index}`,
+        path: `${path}/${index}`,
+        position: `${scope.position && `${scope.position}.`}${index + 1}`,
+        index,
+      }));
+    } else {
+      /** @type {Map<unknown, string>} */
+      const placed = new Map();
+      for (const child of collectChildIds(node, registry, surface.catalogId)) placed.set(child, place(child, scope));
+      const rename = (/** @type {unknown} */ child) => placed.get(child) ?? child;
+      if (Array.isArray(copy.children)) copy.children = copy.children.map(rename);
+      for (const key of node.component === 'Modal' ? ['trigger', 'content'] : ['child']) {
+        if (Object.hasOwn(copy, key)) copy[key] = rename(copy[key]);
+      }
+      if (Array.isArray(copy.tabItems)) copy.tabItems = copy.tabItems.map((tab) => ({ ...tab, child: rename(tab.child) }));
+    }
+    const event = isPlainObject(node.action) ? node.action.event : undefined;
+    if (isPlainObject(event)) actions.add(event.name);
+    return placedId;
+  }
+
+  place(surface.rootId, { suffix: '', path: '', position: '' });
+  return { ...surface, componentsById, submitActions: surface.submitActions.filter((name) => actions.has(name)) };
+}
+
+/**
+ * Turn a surface with list templates into an ordinary one for the current data: one copy of the
+ * template for each entry, with absolute paths, and with the position in place of `@index`. Checks,
+ * summaries, and renderers work on the result and need no list logic of their own. A surface without
+ * templates comes back unchanged.
+ *
+ * Every slider in the result has a `step`. With templates, the parser leaves out a step that depends on
+ * the agent's data, because each entry can have its own start value.
+ *
+ * A copy has its own `id`, which stays the same as long as its entry keeps its position, and three
+ * more fields: `sourceId` (the declared component), `entryPath` (its entry in the data), and
+ * `position` (`"2"`, or `"1.3"` in a nested list).
+ *
+ * Throws `max_components_exceeded` when the data makes the surface show more than
+ * `A2UI_LIMITS.maxShownComponents` components.
+ * @param {Readonly<A2uiSurface>} surface
+ * @param {Readonly<Record<string, unknown>>} [dataModel]
+ * @param {Readonly<A2uiRegistry>} [registry]
+ * @returns {Readonly<A2uiSurface>}
+ */
+export function expandA2uiSurface(surface, dataModel, registry = DEFAULT_REGISTRY) {
+  return Object.values(surface.componentsById).some(isListContainer)
+    ? placeComponents(surface, dataModel, registry)
+    : surface;
 }
 
 /**
@@ -3062,7 +3478,7 @@ function hydrateMultiSurfaceState(previousState, registry, maxStringBytes) {
         }
         rawComponents.set(cid, /** @type {Record<string, unknown>} */ (cloneRawJson(comp)));
         if (rawComponents.size > A2UI_LIMITS.maxComponents) {
-          throw new A2uiError('max_components_exceeded', 'Surface exceeds maxComponents.');
+          throw new A2uiError('max_components_exceeded', `Surface exceeds maxComponents (${A2UI_LIMITS.maxComponents}).`);
         }
       }
       state.surfaces.set(sid, {
@@ -3070,6 +3486,8 @@ function hydrateMultiSurfaceState(previousState, registry, maxStringBytes) {
         catalogId,
         rawComponents,
         dataModel: cloneDataModelObject(rawEntry.dataModel, { maxStringBytes }),
+        // The earlier messages are checked already, so whatever is unreachable here was left behind.
+        leftBehind: new Set(rawComponents.keys()),
       });
     }
   }
@@ -3189,7 +3607,7 @@ export function validateA2uiAction(raw, options = {}) {
     throw new A2uiError('excluded_action', info.reason);
   }
   const surfaceId = checkId(raw.action.surfaceId, 'invalid_envelope');
-  const sourceComponentId = checkId(raw.action.sourceComponentId, 'invalid_envelope');
+  let sourceComponentId = checkId(raw.action.sourceComponentId, 'invalid_envelope');
   const timestamp = checkString(raw.action.timestamp, { maxBytes: 64, code: 'invalid_envelope' });
   if (!isValidIsoTimestamp(timestamp)) {
     throw new A2uiError('invalid_envelope', 'Action timestamp must be a valid ISO-8601 date-time string.');
@@ -3230,6 +3648,8 @@ export function validateA2uiAction(raw, options = {}) {
         throw new A2uiError('invalid_envelope', `Action "${name}" does not match Button "${sourceComponentId}".`);
       }
     }
+    // The agent knows the declared component, not its copies in a list. The entry is in `context`.
+    if (typeof sourceNode.sourceId === 'string') sourceComponentId = sourceNode.sourceId;
   }
 
   return deepFreeze(/** @type {A2uiActionEnvelope} */ ({
@@ -3287,17 +3707,55 @@ function collectChildIds(node, registry, surfaceCatalogId) {
   }
   /** @type {string[]} */
   const out = [];
-  const list = isPlainObject(node.children) && Array.isArray(node.children.explicitList)
-    ? node.children.explicitList
+  const list = isPlainObject(node.children)
+    ? node.children.explicitList ?? [node.children.componentId]
     : node.children;
   if (Array.isArray(list)) for (const cid of list) if (typeof cid === 'string') out.push(cid);
-  for (const key of ['child', 'trigger', 'content', 'entryPointChild', 'contentChild']) {
+  // In a component other than `Modal`, `content` is text. An unsupported one may hold IDs anywhere.
+  const keys = comp && node.component !== 'Modal' ? ['child'] : ['child', 'trigger', 'content', 'entryPointChild', 'contentChild'];
+  for (const key of keys) {
     if (typeof node[key] === 'string') out.push(/** @type {string} */ (node[key]));
   }
-  if (Array.isArray(node.tabItems)) {
-    for (const tab of node.tabItems) if (isPlainObject(tab) && typeof tab.child === 'string') out.push(tab.child);
+  const tabs = node.tabItems ?? node.tabs;
+  if (Array.isArray(tabs)) {
+    for (const tab of tabs) if (isPlainObject(tab) && typeof tab.child === 'string') out.push(tab.child);
   }
   return out;
+}
+
+/**
+ * Collect the raw components `ids` and everything below them.
+ * @param {Iterable<string>} ids
+ * @param {ReadonlyMap<string, Readonly<Record<string, unknown>>>} components
+ * @param {Readonly<A2uiRegistry>} registry
+ * @param {string} catalogId
+ * @param {Set<string>} [found]
+ * @returns {Set<string>}
+ */
+function collectSubtrees(ids, components, registry, catalogId, found = new Set()) {
+  const stack = [...ids];
+  while (stack.length > 0) {
+    const id = /** @type {string} */ (stack.pop());
+    const component = components.get(id);
+    if (!component || found.has(id)) continue;
+    found.add(id);
+    stack.push(...collectChildIds(component, registry, catalogId));
+  }
+  return found;
+}
+
+/**
+ * List the raw components of a surface without those that earlier updates left behind, such as loading
+ * placeholders. One `createSurface` message can't contain those, because nothing refers to them.
+ * @param {Readonly<A2uiRawSurfaceState>} raw
+ * @param {Readonly<A2uiRegistry>} [registry]
+ * @returns {Array<Readonly<Record<string, unknown>>>}
+ */
+export function listUsedComponents(raw, registry = DEFAULT_REGISTRY) {
+  const components = new Map(Object.entries(raw.componentsById));
+  // Without a root, the surface is still incomplete, and every component may be needed.
+  const used = collectSubtrees(components.has('root') ? ['root'] : components.keys(), components, registry, raw.catalogId);
+  return [...components.values()].filter(({ id }) => used.has(/** @type {string} */ (id)));
 }
 
 /**
@@ -3342,16 +3800,17 @@ function isWritableInputNode(node, registry, surfaceCatalogId) {
 }
 
 /**
- * Return `true` iff `surface` has at least one reachable non-degraded writable control or submit action.
+ * Return `true` iff `surface` shows at least one non-degraded writable control or submit action with its initial data.
  * @param {Readonly<A2uiSurface>} surface
  * @param {Readonly<A2uiRegistry>} [registry]
  * @returns {boolean}
  */
 export function hasInteractiveA2uiControls(surface, registry = DEFAULT_REGISTRY) {
   if (!surface || !surface.componentsById) return false;
-  if (Array.isArray(surface.submitActions) && surface.submitActions.length > 0) return true;
+  const shown = expandA2uiSurface(surface, surface.initialDataModel, registry);
+  if (Array.isArray(shown.submitActions) && shown.submitActions.length > 0) return true;
   let found = false;
-  traverseSurface(surface, (node) => {
+  traverseSurface(shown, (node) => {
     if (!found && isWritableInputNode(node, registry, surface.catalogId)) found = true;
   }, registry);
   return found;
@@ -3597,27 +4056,55 @@ function nodeCatalogId(node, surfaceCatalogId) {
 }
 
 /**
- * Resolve a component's human-readable label string.
+ * Resolve a component's human-readable label string. Without a visible label, it is the one for
+ * screen readers, or else the component's ID.
  * @param {Readonly<Record<string, unknown>>} node
  * @param {Record<string, unknown>} dataModel
  * @param {Readonly<A2uiRegistry>} registry
  * @param {string} [surfaceCatalogId]
  * @returns {string}
  */
-function resolveLabel(node, dataModel, registry, surfaceCatalogId) {
-  if (node.label !== undefined) {
-    const resolved = resolveDynamic(node.label, dataModel, registry, 0, nodeCatalogId(node, surfaceCatalogId));
-    if (typeof resolved === 'string' && resolved.trim()) return resolved.trim();
+export function resolveLabel(node, dataModel, registry, surfaceCatalogId) {
+  // A fixed label is the same for every entry of a list, so the position tells the entries apart.
+  const position = node.position ? ` (${node.position})` : '';
+  const spoken = isPlainObject(node.accessibility) ? node.accessibility.label : undefined;
+  for (const expr of [node.label, spoken]) {
+    const label = a2uiText(resolveDynamic(expr, dataModel, registry, 0, nodeCatalogId(node, surfaceCatalogId))).trim();
+    if (label) return typeof expr === 'string' ? label + position : label;
   }
-  return String(node.id);
+  return `${node.sourceId ?? node.id}${position}`;
 }
 
 /**
- * Evaluate all declared `checks` on reachable non-degraded components of `surface`.
+ * Return the message of a failing check, or `null` when it passes or only warns.
+ * @param {{ condition: unknown, message?: unknown }} check
+ * @param {unknown} result
+ * @param {boolean} onButton
+ * @returns {string | null}
+ */
+function failedCheckMessage(check, result, onButton) {
+  if (isValid(result)) return null;
+  const detail = isPlainObject(result) ? result : {};
+  if (detail.severity === 'warning' || detail.severity === 'info') return null;
+  // A result in the data brings its own finding, but a function's message is only the default.
+  const messages = isA2uiPathBinding(check.condition) ? [detail.message, check.message] : [check.message, detail.message];
+  const found = messages.find((message) => typeof message === 'string' && message);
+  if (found) return /** @type {string} */ (found);
+  if (onButton) return 'Complete the form first.';
+  const call = isA2uiFunctionCall(check.condition) ? getA2uiCallName(check.condition) : '';
+  return call === 'required' ? 'This field is required.'
+    : call === 'email' ? 'Enter a valid email address.' : 'Check this value.';
+}
+
+/**
+ * Evaluate the declared `checks` on shown non-degraded components of `surface`.
+ *
+ * A button's checks belong to that button alone. With `componentId`, the ID of the clicked button as
+ * `expandA2uiSurface` returns it, the checks of all other buttons are left out. Without it, all count.
  * @param {Readonly<A2uiSurface>} surface
  * @param {Record<string, unknown>} dataModel
  * @param {Readonly<A2uiRegistry>} [registry]
- * @param {{ maxStringBytes?: number }} [options]
+ * @param {{ maxStringBytes?: number, componentId?: string }} [options]
  * @returns {{
  *   valid: boolean,
  *   errorsByComponentId: Record<string, string[]>,
@@ -3626,26 +4113,30 @@ function resolveLabel(node, dataModel, registry, surfaceCatalogId) {
  */
 export function evaluateA2uiChecks(surface, dataModel, registry = DEFAULT_REGISTRY, options = {}) {
   const maxStringBytes = resolveMaxStringBytes(options?.maxStringBytes);
+  const { componentId } = options ?? {};
   const model = cloneDataModelObject(dataModel ?? {}, { maxStringBytes });
   /** @type {Record<string, string[]>} */
   const errorsByComponentId = {};
   /** @type {Array<{ componentId: string, label: string, message: string }>} */
   const errors = [];
 
-  traverseSurface(surface, (node) => {
+  traverseSurface(expandA2uiSurface(surface, model, registry), (node) => {
     if (node.degraded === true || !Array.isArray(node.checks) || node.checks.length === 0) return;
     const id = /** @type {string} */ (node.id);
+    const onButton = node.component === 'Button';
+    if (onButton && componentId !== undefined && componentId !== id) return;
     const catId = nodeCatalogId(node, surface.catalogId);
     const label = resolveLabel(node, model, registry, surface.catalogId);
     for (const check of node.checks) {
-      let passed = false;
+      /** @type {unknown} */
+      let result = false;
       try {
-        passed = Boolean(resolveDynamic(check.condition, model, registry, 0, catId));
+        result = resolveDynamic(check.condition, model, registry, 0, catId);
       } catch {
-        passed = false;
+        // A check that can't be evaluated fails.
       }
-      if (!passed) {
-        const message = typeof check.message === 'string' && check.message ? check.message : 'Invalid value.';
+      const message = failedCheckMessage(check, result, onButton);
+      if (message !== null) {
         if (!Object.hasOwn(errorsByComponentId, id)) errorsByComponentId[id] = [];
         errorsByComponentId[id].push(message);
         errors.push({ componentId: id, label, message });
@@ -3721,10 +4212,13 @@ function inspectStructuredState(surface, dataModel, registry = DEFAULT_REGISTRY)
  * Authoritatively validate a submitted `dataModel` and optional verbatim `text` note
  * against a normalized A2UI v1.0 surface. Never mutates caller input.
  *
+ * `componentId` names the clicked button as `expandA2uiSurface` returns it. Then only that button's
+ * checks and the checks on fields count, and the click is an answer even when every field is empty.
+ *
  * @param {Readonly<A2uiSurface>} surface
  * @param {unknown} dataModel
  * @param {unknown} [text]
- * @param {{ allowNoteOnly?: boolean, registry?: Readonly<A2uiRegistry>, maxStringBytes?: number }} [options]
+ * @param {{ allowNoteOnly?: boolean, registry?: Readonly<A2uiRegistry>, maxStringBytes?: number, componentId?: string }} [options]
  * @returns {{
  *   ok: boolean,
  *   dataModel: Record<string, unknown>,
@@ -3736,6 +4230,7 @@ export function validateA2uiSubmission(surface, dataModel, text, options = {}) {
   const registry = options.registry ?? DEFAULT_REGISTRY;
   const allowNoteOnly = options.allowNoteOnly === true;
   const maxStringBytes = resolveMaxStringBytes(options.maxStringBytes);
+  const { componentId: clickedId } = options;
 
   /** @type {Record<string, string[]>} */
   const errorsByComponentId = {};
@@ -3770,7 +4265,8 @@ export function validateA2uiSubmission(surface, dataModel, text, options = {}) {
   }
 
   // Reconcile submitted keys against writable bound pointers and immutable server initialDataModel.
-  const writableTrie = buildWritableTrie(surface, registry);
+  // In a list, that means the inputs of the entries that the agent sent.
+  const writableTrie = buildWritableTrie(expandA2uiSurface(surface, surface.initialDataModel, registry), registry);
   let authoritativeModel = reconcileDataModel(cloned, surface.initialDataModel ?? {}, writableTrie, addError, maxStringBytes);
   try {
     authoritativeModel = cloneDataModelObject(authoritativeModel, { maxStringBytes });
@@ -3781,7 +4277,8 @@ export function validateA2uiSubmission(surface, dataModel, text, options = {}) {
   }
 
   // Validate types, declared option membership, and domain bounds on every active control.
-  traverseSurface(surface, (node) => {
+  const shown = expandA2uiSurface(surface, authoritativeModel, registry);
+  traverseSurface(shown, (node) => {
     if (!isWritableInputNode(node, registry, surface.catalogId)) return;
     const ptr = getA2uiPath(node.value);
     if (ptr === null) return;
@@ -3790,6 +4287,8 @@ export function validateA2uiSubmission(surface, dataModel, text, options = {}) {
     const isCustomCatalog = isCustomCatalogNode(node, registry, surface.catalogId);
     const label = resolveLabel(node, authoritativeModel, registry, surface.catalogId);
     const val = getPointer(authoritativeModel, ptr);
+    // The user didn't choose a value that the agent sent, so it may be one that this input can't produce.
+    const unchanged = val === getPointer(surface.initialDataModel, ptr);
 
     if (!isCustomCatalog && comp === 'ChoicePicker') {
       const allowed = new Set(
@@ -3858,15 +4357,16 @@ export function validateA2uiSubmission(surface, dataModel, text, options = {}) {
         }
         return;
       }
-      if (typeof val !== 'string') {
+      const content = unchanged ? numberAsText(val) : val;
+      if (typeof content !== 'string') {
         addError(id, label, 'TextField value must be a string.');
         return;
       }
-      if (utf8Bytes(val) > maxStringBytes || CONTROL_CHAR_RE.test(val) || !isValidUtf8String(val)) {
+      if (utf8Bytes(content) > maxStringBytes || CONTROL_CHAR_RE.test(content) || !isValidUtf8String(content)) {
         addError(id, label, 'TextField value exceeds bounds or contains invalid characters.');
         return;
       }
-      if (node.variant === 'email' && val.trim().length > 0 && !isValidEmail(val)) {
+      if (node.variant === 'email' && content.trim().length > 0 && !isValidEmail(content)) {
         addError(id, label, 'Enter a valid email address.');
       }
       return;
@@ -3884,7 +4384,7 @@ export function validateA2uiSubmission(surface, dataModel, text, options = {}) {
         addError(id, label, `Value must be between ${min} and ${max}.`);
         return;
       }
-      if (typeof node.step === 'number') {
+      if (typeof node.step === 'number' && !unchanged) {
         const steps = (val - min) / node.step;
         if (Math.abs(Math.round(steps) - steps) > 1e-9) {
           addError(id, label, `Value must align with step ${node.step}.`);
@@ -3931,27 +4431,27 @@ export function validateA2uiSubmission(surface, dataModel, text, options = {}) {
     return { ok: false, dataModel: authoritativeModel, errors, errorsByComponentId };
   }
 
-  const state = inspectStructuredState(surface, authoritativeModel, registry);
+  const state = inspectStructuredState(shown, authoritativeModel, registry);
 
   // Note-only bypass for `fact` requests when user supplies a non-empty note and no structured edits.
-  if (allowNoteOnly && hasNote && !state.hasStructuredChanges) {
-    return { ok: true, dataModel: authoritativeModel, errors: [], errorsByComponentId: {} };
-  }
+  // A clicked button still needs its own checks.
+  const noteOnly = allowNoteOnly && hasNote && !state.hasStructuredChanges;
 
   // Evaluate declared component checks against authoritative model (with read-only server values).
-  const checkResult = evaluateA2uiChecks(surface, authoritativeModel, registry, { maxStringBytes });
-  if (!checkResult.valid) {
-    return {
-      ok: false,
-      dataModel: authoritativeModel,
-      errors: checkResult.errors,
-      errorsByComponentId: checkResult.errorsByComponentId,
-    };
+  const checkResult = evaluateA2uiChecks(shown, authoritativeModel, registry, { maxStringBytes, componentId: clickedId });
+  for (const { componentId, label, message } of checkResult.errors) {
+    if (!noteOnly || componentId === clickedId) addError(componentId, label, message);
+  }
+  if (errors.length > 0) {
+    return { ok: false, dataModel: authoritativeModel, errors, errorsByComponentId };
   }
 
-  // Reject completely blank submission unless the surface declares a submit action without inputs.
-  if (!state.hasAnyValue && !hasNote && (state.interactiveCount > 0 || !surface.submitActions?.length)) {
-    addError('root', 'Submission', 'Provide at least one structured answer or a note.');
+  // Without a click, a value, or a note, nobody could tell what the user decided.
+  if (clickedId === undefined && !state.hasAnyValue && !hasNote) {
+    const message = !shown.submitActions?.length ? 'Provide at least one structured answer or a note.'
+      : state.interactiveCount > 0 ? 'Click a button in the form, fill in a field, or add a note.'
+        : 'Click a button in the form, or add a note.';
+    addError('root', 'Submission', message);
     return { ok: false, dataModel: authoritativeModel, errors, errorsByComponentId };
   }
 
@@ -3959,15 +4459,40 @@ export function validateA2uiSubmission(surface, dataModel, text, options = {}) {
 }
 
 /**
+ * Name a button by its visible text, or else by what a screen reader says, or else by its ID.
+ * @param {Readonly<Record<string, any>>} button
+ * @param {Readonly<A2uiSurface>} shown The surface as `expandA2uiSurface` returns it.
+ * @param {Record<string, unknown>} model
+ * @param {Readonly<A2uiRegistry>} registry
+ * @returns {string}
+ */
+function nameButton(button, shown, model, registry) {
+  /**
+   * Read the text of a component, or else the texts of everything below it.
+   * @param {Readonly<Record<string, any>>} node
+   * @param {(node: Readonly<Record<string, any>>) => unknown} pick
+   * @returns {string}
+   */
+  const read = (node, pick) => a2uiText(resolveDynamic(pick(node), model, registry, 0, nodeCatalogId(node, shown.catalogId))).trim()
+    || collectChildIds(node, registry, shown.catalogId).map((id) => read(shown.componentsById[id], pick)).filter(Boolean).join(' ');
+  // A button with a `child` shows that instead of its label. Left-out media shows its description.
+  return read(button, (node) => node.text ?? node.detail ?? (node.child ? undefined : node.label))
+    || read(button, (node) => node.accessibility?.label)
+    || (button.sourceId ?? button.id);
+}
+
+/**
  * Deterministically build human-readable `{ label, value }` summary rows from `'root'`
- * for every answered input control, appending `{ label: 'Note', value: text }` verbatim
- * when a non-empty note is supplied.
+ * for every answered input control, followed by one for the clicked button, and by
+ * `{ label: 'Note', value: text }` verbatim when a non-empty note is supplied.
+ *
+ * `componentId` names the clicked button as `expandA2uiSurface` returns it.
  *
  * @param {Readonly<A2uiSurface>} surface
  * @param {Record<string, unknown>} dataModel
  * @param {string} [text]
  * @param {Readonly<A2uiRegistry>} [registry]
- * @param {{ maxStringBytes?: number }} [options]
+ * @param {{ maxStringBytes?: number, componentId?: string }} [options]
  * @returns {Array<{ label: string, value: string }>}
  */
 export function buildA2uiSummary(surface, dataModel, text, registry = DEFAULT_REGISTRY, options = {}) {
@@ -3975,12 +4500,14 @@ export function buildA2uiSummary(surface, dataModel, text, registry = DEFAULT_RE
   const model = cloneDataModelObject(dataModel ?? {}, { maxStringBytes });
   /** @type {Array<{ label: string, value: string }>} */
   const rows = [];
-  const state = inspectStructuredState(surface, model, registry);
+  const shown = expandA2uiSurface(surface, model, registry);
+  const state = inspectStructuredState(shown, model, registry);
+  // A note was the whole answer when the checks on fields fail. No button has an empty ID, so buttons don't count.
   const noteOnlyFallback = typeof text === 'string' && text.trim().length > 0
     && !state.hasStructuredChanges
-    && !evaluateA2uiChecks(surface, model, registry, { maxStringBytes }).valid;
+    && !evaluateA2uiChecks(shown, model, registry, { maxStringBytes, componentId: '' }).valid;
 
-  traverseSurface(surface, (node) => {
+  traverseSurface(shown, (node) => {
     if (!isWritableInputNode(node, registry, surface.catalogId)) return;
     const ptr = getA2uiPath(node.value);
     if (ptr === null) return;
@@ -4004,8 +4531,7 @@ export function buildA2uiSummary(surface, dataModel, text, registry = DEFAULT_RE
         .map((v) => {
           const match = options.find((o) => o.value === v);
           if (!match) return null;
-          const resolved = resolveDynamic(match.label, model, registry, 0, catId);
-          return typeof resolved === 'string' && resolved.trim() ? resolved.trim() : v;
+          return a2uiText(resolveDynamic(match.label, model, registry, 0, catId)).trim() || v;
         })
         .filter((v) => v !== null);
       if (labels.length > 0) {
@@ -4049,9 +4575,10 @@ export function buildA2uiSummary(surface, dataModel, text, registry = DEFAULT_RE
           const formatted = String(DEFAULT_FUNCTIONS.formatDate({ value: val }));
           rows.push({ label, value: formatted || val });
         } else if (enableDate && enableTime) {
-          const parts = val.split('T');
-          const formattedDate = String(DEFAULT_FUNCTIONS.formatDate({ value: parts[0] }));
-          rows.push({ label, value: formattedDate ? `${formattedDate} · ${parts[1]}` : val });
+          const [date, time] = val.split('T');
+          const formattedDate = String(DEFAULT_FUNCTIONS.formatDate({ value: date }));
+          // The input shows hours and minutes, also when the agent sent seconds or a time zone.
+          rows.push({ label, value: formattedDate && time ? `${formattedDate} · ${time.slice(0, 5)}` : val });
         } else {
           rows.push({ label, value: val });
         }
@@ -4065,6 +4592,12 @@ export function buildA2uiSummary(surface, dataModel, text, registry = DEFAULT_RE
       if (custom) rows.push(custom);
     }
   }, registry);
+
+  const button = shown.componentsById[options?.componentId ?? ''];
+  if (button?.component === 'Button') {
+    const entry = button.position ? ` (entry ${button.position})` : '';
+    rows.push({ label: 'Button', value: nameButton(button, shown, model, registry) + entry });
+  }
 
   if (typeof text === 'string' && text.trim().length > 0) {
     rows.push({ label: 'Note', value: text });
@@ -4083,6 +4616,7 @@ export function buildA2uiSummary(surface, dataModel, text, registry = DEFAULT_RE
  */
 export function renderA2uiTextFallback(surface, registry = DEFAULT_REGISTRY) {
   const model = /** @type {Record<string, unknown>} */ (surface.initialDataModel ?? {});
+  const shown = expandA2uiSurface(surface, model, registry);
   /** @type {string[]} */
   const lines = [];
   let itemNum = 0;
@@ -4095,11 +4629,12 @@ export function renderA2uiTextFallback(surface, registry = DEFAULT_REGISTRY) {
   function walk(id) {
     if (visited.has(id)) return;
     visited.add(id);
-    const node = Object.hasOwn(surface.componentsById, id) ? surface.componentsById[id] : undefined;
+    const node = Object.hasOwn(shown.componentsById, id) ? shown.componentsById[id] : undefined;
     if (!node) return;
     const comp = /** @type {string} */ (node.component);
     const isCustomCatalog = isCustomCatalogNode(node, registry, surface.catalogId);
-    const catId = nodeCatalogId(node, surface.catalogId);
+    /** @param {unknown} expr */
+    const read = (expr) => clean(a2uiText(resolveDynamic(expr, model, registry, 0, nodeCatalogId(node, surface.catalogId))));
 
     if (node.degraded === true) {
       const detail = typeof node.detail === 'string' && node.detail ? `: ${clean(node.detail)}` : '';
@@ -4109,10 +4644,8 @@ export function renderA2uiTextFallback(surface, registry = DEFAULT_REGISTRY) {
 
     if (!isCustomCatalog) {
       if (comp === 'Text') {
-        const resolved = resolveDynamic(node.text, model, registry, 0, catId);
-        if (typeof resolved === 'string' && resolved.trim()) {
-          lines.push(clean(resolved));
-        }
+        const text = read(node.text);
+        if (text) lines.push(text);
         return;
       }
 
@@ -4126,16 +4659,12 @@ export function renderA2uiTextFallback(surface, registry = DEFAULT_REGISTRY) {
             ? `choose up to ${node.maxAllowedSelections}`
             : 'choose any';
         lines.push(`${itemNum}. ${label} (${modeHint})`);
-        if (node.hint !== undefined) {
-          const hint = resolveDynamic(node.hint, model, registry, 0, catId);
-          if (typeof hint === 'string' && hint.trim()) lines.push(`   ${clean(hint)}`);
-        }
+        const hint = read(node.hint);
+        if (hint) lines.push(`   ${hint}`);
         const options = /** @type {Array<{ label: unknown, description?: unknown }>} */ (node.options);
         options.forEach((opt, idx) => {
-          const optLabel = resolveDynamic(opt.label, model, registry, 0, catId);
-          const optDesc = opt.description !== undefined ? resolveDynamic(opt.description, model, registry, 0, catId) : '';
-          const descSuffix = typeof optDesc === 'string' && optDesc.trim() ? ` — ${clean(optDesc)}` : '';
-          lines.push(`   ${idx + 1}) ${clean(String(optLabel ?? ''))}${descSuffix}`);
+          const description = read(opt.description);
+          lines.push(`   ${idx + 1}) ${read(opt.label)}${description && ` — ${description}`}`);
         });
         lines.push('');
         return;
@@ -4152,9 +4681,8 @@ export function renderA2uiTextFallback(surface, registry = DEFAULT_REGISTRY) {
       if (comp === 'TextField') {
         itemNum += 1;
         const label = clean(resolveLabel(node, model, registry, surface.catalogId));
-        const hint = node.hint !== undefined ? resolveDynamic(node.hint, model, registry, 0, catId) : '';
-        const hintSuffix = typeof hint === 'string' && hint.trim() ? ` (${clean(hint)})` : '';
-        lines.push(`${itemNum}. ${label}${hintSuffix}`);
+        const hint = read(node.hint);
+        lines.push(`${itemNum}. ${label}${hint && ` (${hint})`}`);
         lines.push('');
         return;
       }
@@ -4188,20 +4716,16 @@ export function renderA2uiTextFallback(surface, registry = DEFAULT_REGISTRY) {
 
       if (comp === 'Tabs' && Array.isArray(node.tabItems)) {
         for (const tab of node.tabItems) {
-          const title = resolveDynamic(tab.title, model, registry, 0, catId);
-          if (typeof title === 'string' && title.trim()) {
-            lines.push(`[${clean(title)}]`);
-          }
+          const title = read(tab.title);
+          if (title) lines.push(`[${title}]`);
           walk(tab.child);
         }
         return;
       }
 
       if (comp === 'Card') {
-        if (node.title !== undefined) {
-          const title = resolveDynamic(node.title, model, registry, 0, catId);
-          if (typeof title === 'string' && title.trim()) lines.push(clean(title));
-        }
+        const title = read(node.title);
+        if (title) lines.push(title);
         if (typeof node.child === 'string') walk(node.child);
         return;
       }

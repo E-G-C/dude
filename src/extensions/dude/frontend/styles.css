@@ -2113,9 +2113,15 @@ body,
     }
   }
 
-  .dude-a2ui-surface,
-  .dude-a2ui-col {
+  .dude-a2ui-surface {
     display: grid;
+    gap: var(--d-gap, 12px);
+    min-width: 0;
+  }
+
+  .dude-a2ui-col {
+    display: flex;
+    flex-direction: column;
     gap: var(--d-gap, 12px);
     min-width: 0;
   }
@@ -2123,7 +2129,6 @@ body,
   .dude-a2ui-row {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
     gap: 8px 12px;
     min-width: 0;
   }
@@ -2144,18 +2149,38 @@ body,
     align-items: stretch;
   }
 
+  .dude-a2ui-justify-center {
+    justify-content: center;
+  }
+
+  .dude-a2ui-justify-end {
+    justify-content: flex-end;
+  }
+
+  .dude-a2ui-justify-spaceBetween {
+    justify-content: space-between;
+  }
+
+  .dude-a2ui-justify-spaceAround {
+    justify-content: space-around;
+  }
+
+  .dude-a2ui-justify-spaceEvenly {
+    justify-content: space-evenly;
+  }
+
   .dude-a2ui-list {
     list-style: none;
     margin: 0;
     padding: 0;
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: 6px;
     min-width: 0;
   }
 
   .dude-a2ui-list-h {
-    display: flex;
-    flex-wrap: wrap;
+    flex-flow: row wrap;
     gap: 8px 12px;
   }
 
@@ -2229,19 +2254,143 @@ body,
     overflow-wrap: anywhere;
   }
 
+  /* As tall as a line of text, so that an icon also lines up with its text at the top of a row. */
   .dude-a2ui-icon {
     width: 16px;
-    height: 16px;
+    height: var(--dude-leading-300, 20px);
     flex-shrink: 0;
     color: var(--dude-fg-muted);
   }
 
-  .dude-a2ui-btn-row {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
+  .dude-a2ui-icon:is([data-a2ui-icon="favorite"], [data-a2ui-icon="star"], [data-a2ui-icon="starhalf"]) {
+    fill: currentColor;
+  }
+
+  /* A part of a row takes the width of its content. When space gets tight, it wraps its text down to
+     8rem before it moves to the next line, so an icon keeps its text and `justify` keeps its effect. */
+  .dude-a2ui-row > * {
+    flex: 1 1 8rem;
     min-width: 0;
+    max-width: max-content;
+  }
+
+  .dude-a2ui-row > :is(svg, hr, .dude-a2ui-btn, .dude-miniapp-action-wrap) {
+    flex: 0 1 auto;
+    max-width: 100%;
+  }
+
+  /* A part that is taller than its content, such as a card beside a longer one, has the free space at the bottom.
+     Rows and lists are left out, because there `align` and `justify` decide. */
+  :is(.dude-a2ui-row, .dude-a2ui-justify-stretch) > :not(.dude-a2ui-row, .dude-a2ui-list) {
+    align-content: start;
+  }
+
+  /* A hint behind a button stays in one piece and moves below the button when it doesn't fit. */
+  .dude-a2ui-row > :is(.dude-a2ui-btn, .dude-a2ui-ruled) ~ :is(.dude-a2ui-text, .dude-a2ui-caption) {
+    flex-basis: auto;
+  }
+
+  /* The note about a missing image gets its own line, so that it doesn't push the text beside it away. */
+  .dude-a2ui-row > .dude-a2ui-degraded {
+    order: 1;
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  /* Shares of the free space. A number never breaks: a part that is too narrow for it gets its own line. */
+  .dude-a2ui-row > [data-a2ui-weight] {
+    flex-basis: 0;
+    min-width: auto;
+    max-width: 100%;
+  }
+
+  .dude-a2ui-row > [data-a2ui-weight],
+  .dude-a2ui-row > [data-a2ui-weight] .dude-markdown {
+    overflow-wrap: break-word;
+  }
+
+  .dude-a2ui-row > .dude-a2ui-col[data-a2ui-weight] {
+    min-width: min(100%, 8rem);
+  }
+
+  /* At the top of a row, a small label sits on the same line as the text beside it. */
+  .dude-a2ui-row:is(.dude-a2ui-align-stretch, .dude-a2ui-align-start) > .dude-a2ui-caption {
+    line-height: var(--dude-leading-300, 20px);
+  }
+
+  .dude-a2ui-justify-stretch:is(.dude-a2ui-row, .dude-a2ui-col) > :not(svg) {
+    flex-grow: 1;
+    max-width: none;
+  }
+
+  .dude-a2ui-row.dude-a2ui-align-stretch > :is(.dude-a2ui-btn, .dude-a2ui-ruled) {
+    align-self: flex-start;
+  }
+
+  /* In a column with `align`, these still fill the width: inputs, tabs, and rows that spread their parts. */
+  .dude-a2ui-col > :is(.dude-a2ui-fill, .dude-a2ui-justify-spaceBetween, .dude-a2ui-justify-spaceAround,
+    .dude-a2ui-justify-spaceEvenly, .dude-a2ui-justify-stretch) {
+    align-self: stretch;
+  }
+
+  .dude-a2ui-col.dude-a2ui-align-center > :is(.dude-a2ui-text, p, h3, h4, h5) {
+    text-align: center;
+  }
+
+  .dude-a2ui-col.dude-a2ui-align-end > :is(.dude-a2ui-text, p, h3, h4, h5) {
+    text-align: end;
+  }
+
+  /* A row in such a column stays centered or at the end, also when its parts wrap. */
+  .dude-a2ui-col.dude-a2ui-align-center > .dude-a2ui-row:not([class*="dude-a2ui-justify-"]) {
+    justify-content: center;
+  }
+
+  .dude-a2ui-col.dude-a2ui-align-end > .dude-a2ui-row:not([class*="dude-a2ui-justify-"]) {
+    justify-content: flex-end;
+  }
+
+  /* Entries with several lines stand apart, so that it's clear which button belongs to which entry. */
+  .dude-a2ui-entries:not(.dude-a2ui-row, .dude-a2ui-list-h) {
+    gap: var(--d-gap, 12px);
+  }
+
+  .dude-a2ui-entries:not(.dude-a2ui-row, .dude-a2ui-list-h) > * + * {
+    padding-top: var(--d-gap, 12px);
+    border-top: 1px solid var(--dude-border-muted);
+  }
+
+  /* A list without entries leaves no gap. */
+  :is(.dude-a2ui-row, .dude-a2ui-col, .dude-a2ui-list):empty {
+    display: none;
+  }
+
+  .dude-a2ui-ruled {
+    display: grid;
+    gap: 4px;
+  }
+
+  .dude-a2ui-row > .dude-a2ui-ruled {
+    justify-items: start;
+  }
+
+  .dude-a2ui-reason {
+    display: flex;
+    gap: 6px;
+    max-width: 40ch;
+    margin: 0;
+    font-size: var(--dude-text-200, 12px);
+    line-height: var(--dude-leading-200, 16px);
+    color: var(--dude-fg-muted);
+    overflow-wrap: anywhere;
+  }
+
+  .dude-a2ui-btn-row {
+    gap: 6px;
+  }
+
+  .dude-a2ui-btn-row[class*="dude-a2ui-justify-"] {
+    flex-grow: 1;
   }
 
   .dude-a2ui-btn .dude-markdown,
@@ -6060,6 +6209,18 @@ body,
   width: 100%;
   min-width: 0;
   max-width: 340px;
+}
+
+.dude-a2ui-btn {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* A date with a time needs this much, or the browser cuts it. */
+.dude-a2ui-row > :has([type="datetime-local"]) {
+  min-width: min(100%, 15rem);
 }
 
 .dude-a2ui-control[aria-invalid="true"],

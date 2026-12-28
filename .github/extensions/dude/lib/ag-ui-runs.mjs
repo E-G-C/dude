@@ -20,9 +20,12 @@ import { resolveMutationPath } from '../../../skills/dude-engine/lib/workspace-p
 import {
   A2UI_LIMITS,
   deletePointer,
+  expandA2uiSurface,
   getPointer,
+  listUsedComponents,
   parseA2uiMessages,
   parsePointer,
+  resolveDynamic,
   setPointer,
 } from './a2ui.mjs';
 import {
@@ -443,6 +446,23 @@ function overlayPointerValues(baseModel, valuesByPointer) {
     }
   }
   return out;
+}
+
+/**
+ * Keep free sliders free in the baseline of a first run. The baseline takes over the user's values as if
+ * the agent had sent them, so a slider that the user moved to a whole number would change to whole steps.
+ * The entries of a list share one component, so all of their sliders move freely then.
+ * @param {ReadonlyArray<Readonly<Record<string, unknown>>>} components
+ * @param {Readonly<import('./a2ui.mjs').A2uiSurface>} surface With the data that the app declares.
+ * @param {Record<string, unknown>} dataModel With the user's values.
+ * @param {Readonly<import('./a2ui.mjs').A2uiRegistry>} registry
+ * @returns {Array<Readonly<Record<string, unknown>>>}
+ */
+function keepFreeSliders(components, surface, dataModel, registry) {
+  const free = new Set(Object.values(expandA2uiSurface(surface, dataModel, registry).componentsById)
+    .filter(({ step, value }) => step === 'any' && Number.isInteger(resolveDynamic(value, dataModel, registry)))
+    .map(({ id, sourceId }) => sourceId ?? id));
+  return components.map((component) => (free.has(component.id) ? { ...component, step: 'any' } : component));
 }
 
 /**
@@ -1178,6 +1198,8 @@ export function createAguiRuns({
       const rawBeforeStart = store.getRawSurface(input.threadId, surfaceId);
       /** @type {Readonly<import('./a2ui.mjs').A2uiRawSurfaceState> | null} */
       let seededRaw = null;
+      /** @type {Readonly<import('./a2ui.mjs').A2uiSurface> | undefined} */
+      let seededSurface;
       if (isDeclarativeSeed && verified.initialSurface) {
         const parsedInitial = parseA2uiMessages(verified.initialSurface, {
           registry,
@@ -1189,10 +1211,11 @@ export function createAguiRuns({
         seededRaw = Object.hasOwn(parsedInitial.rawSurfacesById, surfaceId)
           ? parsedInitial.rawSurfacesById[surfaceId]
           : null;
+        seededSurface = parsedInitial.surfacesById[surfaceId];
         initialDataModel = seededRaw ? seededRaw.dataModel : null;
       }
       if (rawBeforeStart) {
-        const components = Object.values(rawBeforeStart.componentsById);
+        const components = listUsedComponents(rawBeforeStart, registry);
         /** @type {Record<string, unknown>} */
         const createPayload = {
           surfaceId,
@@ -1202,11 +1225,13 @@ export function createAguiRuns({
         };
         priorOperations = [{ version: '1.0', createSurface: createPayload }];
       } else if (seededRaw) {
-        const components = Object.values(seededRaw.componentsById);
+        let components = listUsedComponents(seededRaw, registry);
         let seededDataModel = seededRaw.dataModel;
         if (userEditedValues) {
           try {
-            seededDataModel = overlayPointerValues(seededRaw.dataModel, userEditedValues);
+            const editedDataModel = overlayPointerValues(seededRaw.dataModel, userEditedValues);
+            if (seededSurface) components = keepFreeSliders(components, seededSurface, editedDataModel, registry);
+            seededDataModel = editedDataModel;
           } catch {
             // Defer authoritative userEditedValues validation to store.startRun below;
             // if valid on its own, fall back to the declared baseline and let applySnapshot overlay edits.

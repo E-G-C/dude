@@ -27519,6 +27519,299 @@ test('098 A2UI fallback regression: display-only and empty-children surfaces on 
   }
 });
 
+/*
+ * 124: forms and mini-apps that follow the official A2UI 1.0 spec. The library's own tests cover the data;
+ * these cases cover what a person sees, reaches, and hears, and what the page sends.
+ */
+const T124 = Object.freeze({ timeout: 120_000, concurrency: false });
+
+/** @param {string} prompt @param {unknown} a2ui */
+function request124(prompt, a2ui) {
+  return {
+    owner: 'dude', requestRef: `t124-${randomUUID()}`, revision: 'r1', class: 'fact',
+    scope: { kind: 'session' }, source: { kind: 'session', revision: 'r1' },
+    prompt, whyHuman: 'Only the user knows this.', unblocks: 'The next step', blocking: true,
+    fields: { input: { kind: 'text' } }, a2ui,
+  };
+}
+
+/** Open a published form in the Inbox. @param {any} canvas @param {string} prompt @param {number} [width] */
+async function open124Form({ page, origin }, prompt, width = 420) {
+  await navigate(page, null, width, 'light', origin);
+  await clickRailTab(page, 'needs');
+  await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(row => row.textContent.includes(${JSON.stringify(prompt)}))`);
+  await until(() => evaluate(page, `Boolean(document.querySelector('.dude-sinput [data-a2ui-surface]'))`), `the form "${prompt}" is shown`);
+}
+
+/** What a screen reader gets for one element, or null when it is hidden from it. @param {Cdp} page @param {string} selector */
+async function spoken124(page, selector) {
+  const { result } = await page.send('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(selector)})` });
+  const { nodes: [node] } = await page.send('Accessibility.getPartialAXTree', { objectId: result.objectId, fetchRelatives: false });
+  return node.ignored ? null : { name: node.name?.value ?? '', description: node.description?.value ?? '' };
+}
+
+test('124 Inbox list: each input belongs to its entry, a blocked button says why, and the agent learns which entry was clicked', T124, async context => {
+  if (!t010BrowserReady(context)) return;
+  const reason = 'Enter the number of guests first.';
+  const form = {
+    version: '1.0',
+    messages: [{
+      version: '1.0',
+      createSurface: {
+        surfaceId: 't124-book',
+        dataModel: { restaurants: [{ name: 'The Golden Fork', guests: '' }, { name: 'Pizzeria Roma', guests: '' }] },
+        components: [
+          { id: 'root', component: 'Tabs', tabs: [{ title: 'Restaurants', child: 'list' }, { title: 'Help', child: 'help' }] },
+          { id: 'help', component: 'Text', text: 'Pick one restaurant.' },
+          { id: 'list', component: 'List', children: { path: '/restaurants', componentId: 'entry' } },
+          { id: 'entry', component: 'Column', children: ['name', 'guests', 'book'] },
+          { id: 'name', component: 'Text', text: { '@path': 'name' } },
+          { id: 'guests', component: 'TextField', label: 'Guests', value: { '@path': 'guests' } },
+          {
+            id: 'book', component: 'Button', label: 'Book now',
+            '@checks': [{ condition: { '@call': 'required', args: { value: { '@path': 'guests' } } }, message: reason }],
+            action: { event: { name: 'book_now', context: { restaurant: { '@path': 'name' }, guests: { '@path': 'guests' } } } },
+          },
+        ],
+      },
+    }],
+  };
+  await runAboutCase(context, 't124-list', { packs: { library: false }, upstream: null }, async canvas => {
+    const { page, provider, session } = canvas;
+    const controller = new AbortController();
+    const answer = provider.tool.handler({ op: 'request', request: request124('Where do you want to eat?', form) }, {
+      sessionId: session.sessionId, toolName: 'dude_needs_you', toolCallId: randomUUID(), signal: controller.signal,
+    });
+    try {
+      await until(() => provider.read().requests.length === 1, 'the form is published');
+      await open124Form(canvas, 'Where do you want to eat?');
+      const look = () => evaluate(page, `({
+        blocked: [...document.querySelectorAll('[data-a2ui-action="book_now"]')].map(button => button.getAttribute('aria-disabled') === 'true'),
+        reasons: [...document.querySelectorAll('.dude-a2ui-reason')].map(note => note.innerText.trim()),
+        guests: [...document.querySelectorAll('.dude-sinput input')].map(input => input.value),
+        tabMarks: document.querySelectorAll('[data-a2ui-tab-has-error]').length,
+      })`);
+      const button = index => `document.querySelectorAll('[data-a2ui-action="book_now"]')[${index}]`;
+      assert.deepEqual(await look(), { blocked: [true, true], reasons: [reason, reason], guests: ['', ''], tabMarks: 0 },
+        'both buttons are blocked, the reason is visible text, and a blocked button is no error on its tab');
+
+      // The keyboard reaches the blocked button, a screen reader reads the reason with it, and pressing it sends nothing.
+      await focus(page, '.dude-sinput input');
+      await key(page, 'Tab');
+      assert.equal(await evaluate(page, `document.activeElement === ${button(0)}`), true, 'Tab reaches the blocked button');
+      assert.deepEqual(await spoken124(page, '[data-a2ui-action="book_now"]'), { name: 'Book now', description: reason });
+      await key(page, 'Enter');
+
+      await evaluate(page, `document.querySelectorAll('.dude-sinput input')[1].focus()`);
+      await page.send('Input.insertText', { text: '4' });
+      await until(async () => !(await look()).blocked[1], 'the second entry unblocks its own button');
+      assert.deepEqual(await look(), { blocked: [true, false], reasons: [reason], guests: ['', '4'], tabMarks: 0 },
+        'the input wrote to its own entry, and only the rule of that entry is met');
+
+      // Canvas's own button still needs every rule. It leads to the one that fails.
+      await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(node => node.textContent.trim() === 'Send response')`);
+      await until(() => evaluate(page, `document.activeElement === ${button(0)} && document.querySelector('#dude-panel-needs').innerText.includes('Response not sent')`), '"Send response" points to the blocked button');
+      assert.equal(provider.read().requests[0].phase, 'pending', 'nothing was sent so far');
+
+      // The rule of the first entry doesn't block the second one.
+      await clickSettingsControl(page, button(1));
+      await until(() => provider.read().requests[0].phase === 'awaiting_acknowledgment', 'the click on the second entry is accepted');
+      const { response } = JSON.parse((await answer).textResultForLlm);
+      assert.deepEqual(
+        [response.actionName, response.sourceComponentId, response.entryPath, response.actionContext],
+        ['book_now', 'book', '/restaurants/1', { restaurant: 'Pizzeria Roma', guests: '4' }],
+      );
+      assert.deepEqual(response.dataModel.restaurants.map(entry => entry.guests), ['', '4']);
+      await until(() => evaluate(page, `document.querySelector('.dude-rq-sent')?.innerText.replace(/\\s+/g, ' ').includes('Guests (2) 4')`), '"You sent" names the entry');
+    } finally {
+      controller.abort();
+      await answer;
+    }
+  });
+});
+
+test('124 Inbox button: a form that is just one button can still be clicked after an empty "Send response"', T124, async context => {
+  if (!t010BrowserReady(context)) return;
+  const prompt = 'Publish the release?';
+  const form = {
+    version: '1.0',
+    surfaceId: 't124-button',
+    components: [{ id: 'root', component: 'Button', label: 'Approve', action: { event: { name: 'approve' } } }],
+  };
+  await runAboutCase(context, 't124-button', { packs: { library: false }, upstream: null }, async canvas => {
+    const { page, provider, session } = canvas;
+    const controller = new AbortController();
+    const answer = provider.tool.handler({ op: 'request', request: request124(prompt, form) }, {
+      sessionId: session.sessionId, toolName: 'dude_needs_you', toolCallId: randomUUID(), signal: controller.signal,
+    });
+    try {
+      await until(() => provider.read().requests.length === 1, 'the form is published');
+      await open124Form(canvas, prompt);
+      await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(node => node.textContent.trim() === 'Send response')`);
+      await until(() => evaluate(page, `document.querySelector('#dude-panel-needs').innerText.includes('Click a button in the form, or add a note.')`), 'the message asks for a click');
+      assert.equal(provider.read().requests[0].phase, 'pending', 'nothing was sent so far');
+
+      // The message is about the whole form. It is no failed rule of the button, so the button stays usable.
+      await clickSettingsControl(page, `document.querySelector('[data-a2ui-action="approve"]')`);
+      await until(() => provider.read().requests[0].phase === 'awaiting_acknowledgment', 'the click is accepted');
+      const { response } = JSON.parse((await answer).textResultForLlm);
+      assert.deepEqual([response.actionName, response.sourceComponentId], ['approve', 'root']);
+    } finally {
+      controller.abort();
+      await answer;
+    }
+  });
+});
+
+test('124 official screens: layout, icons, and names for screen readers in the Inbox', T124, async context => {
+  if (!t010BrowserReady(context)) return;
+  const fixture = name => JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts', 'fixtures', '124-canvas-official-a2ui', name), 'utf8'));
+  const screens = fixture('screens.json');
+  // The Inbox takes only forms that a user can answer.
+  const cases = fixture('behavior.json').surfaces.filter(({ accessibility, messages }) => accessibility && JSON.stringify(messages).includes('"Button"'));
+  await runAboutCase(context, 't124-screens', { packs: { library: false }, upstream: null }, async canvas => {
+    const { page } = canvas;
+    await canvas.ask(request124('Play music', { version: '1.0', messages: screens['music-player'] }));
+    await canvas.ask(request124('Enter your name', { version: '1.0', messages: screens['scaffold-complex-layout'] }));
+    for (const { name, messages } of cases) await canvas.ask(request124(name, { version: '1.0', messages }));
+    await canvas.ask(request124('Read it aloud', {
+      version: '1.0',
+      messages: [{
+        version: '1.0',
+        createSurface: {
+          surfaceId: 't124-names',
+          components: [
+            { id: 'root', component: 'Column', children: ['sides', 'city', 'size', 'pay', 'extras'] },
+            { id: 'sides', component: 'Row', children: ['steps', 'order', 'middle', 'bottom'] },
+            { id: 'steps', component: 'Text', text: 'Ordered\n\nPacked\n\nSent\n\nDelivered' },
+            { id: 'middle', component: 'Row', align: 'center', children: ['remove'] },
+            { id: 'bottom', component: 'List', direction: 'horizontal', align: 'end', children: ['dialog'] },
+            { id: 'order', component: 'Card', title: 'Order 7', child: 'total' },
+            { id: 'total', component: 'Text', text: '3 items' },
+            { id: 'remove', component: 'Button', child: 'cross', action: { event: { name: 'remove' } } },
+            { id: 'cross', component: 'Text', text: '✕', '@accessibility': { label: 'Remove the order', description: 'You can undo this.' } },
+            { id: 'dialog', component: 'Modal', trigger: 'more', content: 'details' },
+            { id: 'more', component: 'Button', label: '…', '@accessibility': { label: 'More about the order' }, action: { event: { name: 'more' } } },
+            { id: 'details', component: 'Text', text: 'Arrives on Friday.' },
+            { id: 'city', component: 'TextField', placeholder: 'Search for a city', value: { '@path': '/city' } },
+            { id: 'size', component: 'ChoicePicker', variant: 'select', placeholder: 'Choose a size', options: [{ label: 'Small', value: 's' }], value: { '@path': '/size' } },
+            { id: 'pay', component: 'ChoicePicker', displayStyle: 'chips', options: [{ label: 'By card', value: 'c' }], value: { '@path': '/pay' } },
+            { id: 'extras', component: 'ChoicePicker', displayStyle: 'chips', variant: 'multipleSelection', options: [{ label: 'Gift wrap', value: 'g' }], value: { '@path': '/extras' } },
+          ],
+        },
+      }],
+    }));
+    /** @param {string[]} ids */
+    const boxes = ids => evaluate(page, `Object.fromEntries(${JSON.stringify(ids)}.map(id => {
+      const { left, right, top, bottom, width } = document.querySelector('[data-a2ui-component-id="' + id + '"]').getBoundingClientRect();
+      return [id, { left: Math.round(left), right: Math.round(right), top: Math.round(top), bottom: Math.round(bottom), width: Math.round(width), center: Math.round((left + right) / 2) }];
+    }))`);
+
+    await open124Form(canvas, 'Play music');
+    assert.deepEqual(await evaluate(page, `({
+      icons: [...document.querySelectorAll('.dude-sinput [data-a2ui-icon]')].map(icon => icon.dataset.a2uiIcon),
+      dots: document.querySelectorAll('.dude-sinput [data-a2ui-icon-fallback]').length,
+      position: document.querySelector('.dude-sinput input[type="range"]').value,
+      overflow: document.documentElement.scrollWidth - innerWidth,
+    })`), { icons: ['skipprevious', 'pause', 'skipnext'], dots: 0, position: '0.45', overflow: 0 }, 'the name of the second icon comes from the data');
+    const player = await boxes(['main_column', 'current_time', 'total_time', 'song_title', 'play_btn']);
+    assert.deepEqual([player.current_time.left, player.total_time.right], [player.main_column.left, player.main_column.right],
+      '`spaceBetween` spreads a row over the whole width, also in a centered column');
+    for (const id of ['song_title', 'play_btn']) assert.ok(Math.abs(player[id].center - player.main_column.center) <= 1, `${id} is centered: ${JSON.stringify(player)}`);
+    for (const [selector, name] of [['input[type="range"]', 'progress'], ['[data-a2ui-action="previous"]', 'prev_btn'], ['[data-a2ui-action="playPause"]', 'play_btn']]) {
+      assert.equal((await spoken124(page, `.dude-sinput ${selector}`))?.name, name, 'a control without a label is named by its ID');
+    }
+
+    await open124Form(canvas, 'Enter your name', 900);
+    const profile = await boxes(['form_row', 'first_name', 'last_name']);
+    assert.deepEqual([profile.first_name.top, profile.first_name.width, profile.first_name.left, profile.last_name.right],
+      [profile.last_name.top, profile.last_name.width, profile.form_row.left, profile.form_row.right], '`weight` shares out the whole row');
+
+    assert.equal(cases.length, 2);
+    for (const { name, accessibility } of cases) {
+      await open124Form(canvas, name);
+      for (const [id, expected] of Object.entries(accessibility)) {
+        const selector = `[data-a2ui-component-id="${id}"]`;
+        const spoken = await spoken124(page, selector);
+        if (expected.hidden) {
+          assert.equal(spoken, null, `${id} is hidden from screen readers`);
+          assert.equal(await evaluate(page, `(() => { const node = document.querySelector(${JSON.stringify(selector)}); node.focus(); return document.activeElement === node; })()`), false, `${id} can't be focused`);
+          continue;
+        }
+        if (expected.label) assert.deepEqual(spoken, { name: expected.label, description: expected.description }, 'an explicit label wins over the visible text');
+        assert.equal(await evaluate(page, `document.querySelector(${JSON.stringify(selector)}).getAttribute('aria-live')`), expected.live ?? null);
+      }
+    }
+
+    await open124Form(canvas, 'Read it aloud');
+    for (const [id, name, description = '', control = ''] of [
+      ['order', 'Order 7'], ['remove', 'Remove the order', 'You can undo this.'], ['more', 'More about the order'],
+      ['city', 'Search for a city', '', ' input'], ['size', 'Choose a size', '', ' [role="combobox"]'],
+    ]) {
+      assert.deepEqual(await spoken124(page, `[data-a2ui-component-id="${id}"]${control}`), { name, description },
+        'a visible title names a card, a button speaks for the text inside it, the button of a dialog keeps its own label, and a placeholder names a control without a label');
+    }
+    const beside = await boxes(['steps', 'order', 'total', 'remove', 'more']);
+    /** The free space above and below a part, measured on the taller part beside it. @param {string} id */
+    const free = id => [beside[id].top - beside.steps.top, beside.steps.bottom - beside[id].bottom];
+    const [above, below] = free('remove');
+    assert.ok(above > 20 && Math.abs(above - below) <= 1, `\`align: center\` centers a row beside a taller part: ${JSON.stringify(beside)}`);
+    assert.ok(free('more')[0] > 20 && free('more')[1] === 0, `\`align: end\` puts a list at the bottom: ${JSON.stringify(beside)}`);
+    assert.ok(free('order').join() === '0,0' && free('total')[1] > 30, `a card grows with it and keeps its text at the top: ${JSON.stringify(beside)}`);
+    assert.deepEqual(await evaluate(page, `['pay', 'extras'].map(id => {
+      const mark = document.querySelector('[data-a2ui-component-id="' + id + '"] .dude-a2ui-chip-mark');
+      return parseFloat(getComputedStyle(mark).borderTopLeftRadius) >= mark.offsetWidth / 2;
+    })`), [true, false], 'the empty mark of a chip is round when only one can be picked, and square when several can');
+    assert.deepEqual(canvas.foreign(), [], 'no official screen loads anything');
+  });
+});
+
+test('124 mini-app list: a button sends the context of its own entry, and the rule of another button does not block it', T124, async context => {
+  if (!t010BrowserReady(context)) return;
+  const surface = [{
+    version: '1.0',
+    createSurface: {
+      surfaceId: 'writing:prose-polisher',
+      catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+      dataModel: { ideas: [{ text: 'Shorter' }, { text: 'Friendlier' }] },
+      components: [
+        { id: 'root', component: 'Column', children: ['ideas', 'all'] },
+        { id: 'ideas', component: 'List', children: { path: '/ideas', componentId: 'use' } },
+        { id: 'use', component: 'Button', label: { '@path': 'text' }, action: { event: { name: 'use_idea', context: { idea: { '@path': 'text' } } } } },
+        { id: 'all', component: 'Button', label: 'Use all', '@checks': [{ condition: { '@path': '/sure' } }], action: { event: { name: 'use_all' } } },
+      ],
+    },
+  }];
+  await runAboutCase(context, 't124-mini-app', {
+    packs: { library: false },
+    upstream: null,
+    agui: true,
+    prepare: workspace => {
+      t083Engine(workspace);
+      fs.rmSync(path.join(workspace.root, 'packs'), { recursive: true, force: true });
+      fs.cpSync(path.join(ROOT, 'packs', 'writing'), path.join(workspace.root, 'packs', 'writing'), { recursive: true });
+      workspace.write('.dude/metadata/profile.md', '# Install Profile\n\n```json\n{"installed":{}}\n```\n');
+      const added = spawnSync(process.execPath, [
+        path.join(ROOT, '.github', 'skills', 'dude-compose', 'compose.mjs'),
+        'add', 'writing', '--root', workspace.root, '--library', path.join(workspace.root, 'packs'), '--no-fetch',
+      ], { encoding: 'utf8', windowsHide: true });
+      assert.equal(added.status, 0, added.stderr || added.stdout);
+      workspace.write('.github/apps/dude-pack-writing-prose-polisher/surface.json', JSON.stringify(surface));
+    },
+  }, async canvas => {
+    const { page, session } = canvas;
+    session.send = async () => 't124-message';
+    await navigate(page, null, 420, 'light', canvas.origin);
+    await clickRailTab(page, 'apps');
+    await clickSettingsControl(page, `document.querySelector('[data-app-tile="writing/prose-polisher"]')`);
+    await until(() => evaluate(page, `document.querySelectorAll('[data-a2ui-action="use_idea"]').length === 2`), 'the app shows a button for each idea');
+    await clickSettingsControl(page, `document.querySelectorAll('[data-a2ui-action="use_idea"]')[1]`);
+    await until(() => evaluate(page, `document.querySelector('[data-app-status-badge]')?.dataset.appStatusBadge === 'running'`), 'the run started');
+    const { action } = JSON.parse(canvas.requests.find(({ url }) => url.endsWith('/api/ag-ui/runs')).body).forwardedProps.a2uiAction;
+    assert.deepEqual([action.name, action.sourceComponentId, action.context], ['use_idea', 'use', { idea: 'Friendlier' }]);
+  });
+});
+
 test('113 T001: Click-first native Inbox permission form (Action summary, collapsed/expanded Technical details, zero typing consent & decline, unified action row, exclusive panels, isolated capture validation, settled read-only state, 9 themes WCAG AA, 5 viewports, forced-colors)', {
   timeout: 240_000,
   concurrency: false,

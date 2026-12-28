@@ -4,12 +4,12 @@ import {
   Copy,
   Download,
   FileText,
-  Info,
   Upload,
 } from 'lucide-react';
 import { Button } from '../components/ui/button.jsx';
 import { Markdown } from '../markdown.jsx';
 import { cn } from '../lib/utils.js';
+import { a2uiText } from '../../lib/a2ui.mjs';
 import {
   DUDE_MINI_APP_CATALOG_ID,
   DUDE_MINI_APP_FILE_DROP_ALLOWLIST,
@@ -17,7 +17,7 @@ import {
   createMiniAppA2uiRegistry,
   deriveFilename,
 } from '../../lib/mini-app-catalog.mjs';
-import { createDefaultA2uiRendererRegistry } from './catalog.jsx';
+import { DegradedNote, createDefaultA2uiRendererRegistry, mapButtonVariant, spokenName } from './catalog.jsx';
 
 const UTF8_ENCODER = new TextEncoder();
 const UTF8_DECODER_FATAL = new TextDecoder('utf-8', { fatal: true });
@@ -31,12 +31,6 @@ const MAX_LCS_CELLS = 250_000;
 const OUTPUT_MIME_SET = new Set(DUDE_MINI_APP_OUTPUT_MIMES);
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
 const BINARY_CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u;
-
-function asText(value, fallback = '') {
-  if (typeof value === 'string') return value;
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-  return fallback;
-}
 
 function utf8Bytes(value) {
   return UTF8_ENCODER.encode(value || '').length;
@@ -105,32 +99,6 @@ function isUserActivatedEvent(event) {
   return Boolean(event && (event.nativeEvent?.isTrusted === true || event.isTrusted === true));
 }
 
-function mapActionVariant(variant) {
-  switch (variant) {
-    case 'primary': return 'default';
-    case 'borderless':
-    case 'quiet': return 'ghost';
-    case 'danger': return 'destructive';
-    case 'secondary':
-    case 'default':
-    default: return 'secondary';
-  }
-}
-
-function CapabilityDegraded({ id, reason }) {
-  return (
-    <div
-      className="dude-a2ui-degraded"
-      data-a2ui-degraded="true"
-      data-a2ui-component-id={id}
-      role="note"
-    >
-      <Info aria-hidden="true" className="dude-a2ui-degraded-icon" />
-      <span className="min-w-0 flex-1 break-words">{reason}</span>
-    </div>
-  );
-}
-
 /**
  * Bounded LCS line diff with O(n + m) linear fallback when `n * m > 250,000`.
  * @param {string} beforeText
@@ -186,7 +154,8 @@ export function computeLineDiff(beforeText, afterText) {
   return ops;
 }
 
-function FileDropZoneRenderer({ node, disabled, errors, surfaceContext, resolve, getValue, setValue }) {
+function FileDropZoneRenderer(props) {
+  const { node, root, spoken, disabled, errors, surfaceContext, resolve, getValue, setValue } = props;
   const id = useId();
   const inputRef = useRef(null);
   const [dragOver, setDragOver] = useState(false);
@@ -248,16 +217,14 @@ function FileDropZoneRenderer({ node, disabled, errors, surfaceContext, resolve,
 
   if (!hasCapability || !bounds || bounds.extensionList.length === 0) {
     return (
-      <CapabilityDegraded
-        id={node.id}
-        reason="File drop is not permitted by this mini-app's declared capabilities."
-      />
+      <DegradedNote root={root} reason="File drop is not permitted by this mini-app's declared capabilities." />
     );
   }
 
   const isLocked = Boolean(disabled || surfaceContext?.busy);
-  const label = node.label !== undefined ? asText(resolve(node.label)) : '';
-  const hint = node.hint !== undefined ? asText(resolve(node.hint)) : '';
+  const label = a2uiText(resolve(node.label));
+  const hint = a2uiText(resolve(node.hint));
+  const name = spokenName(props, label);
   const rawFiles = getValue(node.value);
   const loadedFiles = Array.isArray(rawFiles)
     ? rawFiles.filter(
@@ -437,11 +404,7 @@ function FileDropZoneRenderer({ node, disabled, errors, surfaceContext, resolve,
   const hintText = hint || `Plain UTF-8 (${bounds.extensionList.join(', ')}) · up to ${formatBytes(bounds.maxBytes)}`;
 
   return (
-    <div
-      className="dude-miniapp-dz-field"
-      data-a2ui-component-id={node.id}
-      data-miniapp-widget="FileDropZone"
-    >
+    <div {...root} className="dude-miniapp-dz-field" data-miniapp-widget="FileDropZone">
       {(label || hintText) && (
         <div className="dude-miniapp-field-hd">
           {label && <span className="dude-miniapp-lbl" id={`${id}-lbl`}>{label}</span>}
@@ -480,7 +443,9 @@ function FileDropZoneRenderer({ node, disabled, errors, surfaceContext, resolve,
           accept={bounds.acceptAttr}
           multiple={bounds.maxFiles > 1}
           disabled={isLocked}
-          aria-labelledby={label ? `${id}-lbl` : undefined}
+          aria-label={name}
+          aria-labelledby={name ? undefined : `${id}-lbl`}
+          aria-describedby={spoken['aria-describedby']}
           onChange={(event) => {
             const list = event.target.files;
             void ingestFileList(list);
@@ -588,14 +553,12 @@ function DiffRow({ op, side }) {
   );
 }
 
-function DiffViewerRenderer({ node, surfaceContext, resolve }) {
+function DiffViewerRenderer({ node, root, spoken, surfaceContext, resolve }) {
   const [layout, setLayout] = useState('split');
   const allowed = Boolean(surfaceContext?.appCapabilities?.output?.includes('diff'));
-  const beforeText = allowed ? asText(resolve(node.before)) : '';
-  const afterText = allowed ? asText(resolve(node.after)) : '';
-  const beforeLabel = allowed && node.beforeLabel !== undefined ? asText(resolve(node.beforeLabel), 'Before') : 'Before';
-  const afterLabel = allowed && node.afterLabel !== undefined ? asText(resolve(node.afterLabel), 'After') : 'After';
-  const emptyText = allowed && node.emptyText !== undefined ? asText(resolve(node.emptyText), 'No diff lines to display yet.') : 'No diff lines to display yet.';
+  const beforeText = allowed ? a2uiText(resolve(node.before)) : '';
+  const afterText = allowed ? a2uiText(resolve(node.after)) : '';
+  const frame = { role: spoken['aria-label'] && 'group', ...root, ...spoken, 'data-miniapp-widget': 'DiffViewer' };
 
   const ops = useMemo(() => (allowed ? computeLineDiff(beforeText, afterText) : []), [allowed, beforeText, afterText]);
   const stats = useMemo(() => {
@@ -612,32 +575,20 @@ function DiffViewerRenderer({ node, surfaceContext, resolve }) {
 
   if (!allowed) {
     return (
-      <CapabilityDegraded
-        id={node.id}
-        reason="Diff display is not permitted by this mini-app's declared capabilities."
-      />
+      <DegradedNote root={root} reason="Diff display is not permitted by this mini-app's declared capabilities." />
     );
   }
 
   if (!beforeText || !afterText) {
     return (
-      <div
-        className="dude-miniapp-empty"
-        data-a2ui-component-id={node.id}
-        data-miniapp-widget="DiffViewer"
-      >
-        {emptyText}
+      <div {...frame} className="dude-miniapp-empty">
+        {a2uiText(resolve(node.emptyText)) || 'No diff lines to display yet.'}
       </div>
     );
   }
 
   return (
-    <div
-      className="dude-miniapp-diff"
-      data-a2ui-component-id={node.id}
-      data-miniapp-widget="DiffViewer"
-      data-diff-layout={layout}
-    >
+    <div {...frame} className="dude-miniapp-diff" data-diff-layout={layout}>
       <div className="dude-miniapp-diff-head">
         <div className="dude-miniapp-diff-stats">
           <span className="dude-miniapp-diff-stat-add">{`+${stats.added} added`}</span>
@@ -673,13 +624,13 @@ function DiffViewerRenderer({ node, surfaceContext, resolve }) {
       ) : (
         <div className="dude-miniapp-diff-split">
           <div className="dude-miniapp-diff-col">
-            <div className="dude-miniapp-diff-col-hd">{beforeLabel}</div>
+            <div className="dude-miniapp-diff-col-hd">{a2uiText(resolve(node.beforeLabel)) || 'Before'}</div>
             {ops
               .filter((op) => op.type === 'del' || op.type === 'eq')
               .map((op, index) => <DiffRow key={`b-${index}`} op={op} side="b" />)}
           </div>
           <div className="dude-miniapp-diff-col">
-            <div className="dude-miniapp-diff-col-hd">{afterLabel}</div>
+            <div className="dude-miniapp-diff-col-hd">{a2uiText(resolve(node.afterLabel)) || 'After'}</div>
             {ops
               .filter((op) => op.type === 'add' || op.type === 'eq')
               .map((op, index) => <DiffRow key={`a-${index}`} op={op} side="a" />)}
@@ -690,15 +641,16 @@ function DiffViewerRenderer({ node, surfaceContext, resolve }) {
   );
 }
 
-function MarkdownPreviewRenderer({ node, resolve }) {
-  const content = asText(resolve(node.content));
-  const label = node.label !== undefined ? asText(resolve(node.label)) : '';
-  const emptyText = node.emptyText !== undefined ? asText(resolve(node.emptyText), 'No notes returned yet.') : 'No notes returned yet.';
+function MarkdownPreviewRenderer({ node, root, spoken, resolve }) {
+  const content = a2uiText(resolve(node.content));
+  const label = a2uiText(resolve(node.label));
 
   return (
     <div
+      role={spoken['aria-label'] && 'group'}
+      {...root}
+      {...spoken}
       className="dude-miniapp-md-wrap"
-      data-a2ui-component-id={node.id}
       data-miniapp-widget="MarkdownPreview"
     >
       {label && (
@@ -710,27 +662,25 @@ function MarkdownPreviewRenderer({ node, resolve }) {
       <div className="dude-miniapp-md">
         {content.trim().length > 0
           ? <Markdown text={content} allowLinks={false} />
-          : <p className="dude-miniapp-md-empty">{emptyText}</p>}
+          : <p className="dude-miniapp-md-empty">{a2uiText(resolve(node.emptyText)) || 'No notes returned yet.'}</p>}
       </div>
     </div>
   );
 }
 
-function CopyActionRenderer({ node, disabled, surfaceContext, resolve }) {
+function CopyActionRenderer(props) {
+  const { node, root, spoken, disabled, surfaceContext, resolve } = props;
   const [feedback, setFeedback] = useState(null);
   const allowed = Boolean(surfaceContext?.appCapabilities?.output?.includes('copy'));
   if (!allowed) {
     return (
-      <CapabilityDegraded
-        id={node.id}
-        reason="Clipboard copy is not permitted by this mini-app's declared capabilities."
-      />
+      <DegradedNote root={root} reason="Clipboard copy is not permitted by this mini-app's declared capabilities." />
     );
   }
 
   const isLocked = Boolean(disabled || surfaceContext?.busy);
-  const label = asText(resolve(node.label), 'Copy');
-  const content = asText(resolve(node.content));
+  const label = a2uiText(resolve(node.label)) || 'Copy';
+  const content = a2uiText(resolve(node.content));
 
   const handleCopy = async (event) => {
     if (isLocked) return;
@@ -764,12 +714,12 @@ function CopyActionRenderer({ node, disabled, surfaceContext, resolve }) {
   };
 
   return (
-    <div className="dude-miniapp-action-wrap" data-miniapp-widget="CopyAction">
+    <div {...root} className="dude-miniapp-action-wrap" data-miniapp-widget="CopyAction">
       <Button
         type="button"
-        variant={mapActionVariant(node.variant)}
+        variant={mapButtonVariant(node.variant)}
         disabled={isLocked}
-        data-a2ui-component-id={node.id}
+        {...spoken}
         data-miniapp-action="copy"
         className="dude-a2ui-btn"
         onClick={handleCopy}
@@ -791,24 +741,22 @@ function CopyActionRenderer({ node, disabled, surfaceContext, resolve }) {
   );
 }
 
-function DownloadActionRenderer({ node, disabled, surfaceContext, resolve }) {
+function DownloadActionRenderer(props) {
+  const { node, root, spoken, disabled, surfaceContext, resolve } = props;
   const [feedback, setFeedback] = useState(null);
   const allowed = Boolean(surfaceContext?.appCapabilities?.output?.includes('download'));
   if (!allowed) {
     return (
-      <CapabilityDegraded
-        id={node.id}
-        reason="File download is not permitted by this mini-app's declared capabilities."
-      />
+      <DegradedNote root={root} reason="File download is not permitted by this mini-app's declared capabilities." />
     );
   }
 
   const isLocked = Boolean(disabled || surfaceContext?.busy);
-  const label = asText(resolve(node.label), 'Download');
-  const content = asText(resolve(node.content));
-  const rawFilename = asText(resolve(node.filename));
+  const label = a2uiText(resolve(node.label)) || 'Download';
+  const content = a2uiText(resolve(node.content));
+  const rawFilename = a2uiText(resolve(node.filename));
   const safeFilename = deriveFilename({ name: rawFilename, suffix: '', fallback: 'output.txt' });
-  const rawMime = node.mimeType !== undefined ? asText(resolve(node.mimeType), 'text/plain') : 'text/plain';
+  const rawMime = a2uiText(resolve(node.mimeType)) || 'text/plain';
   const baseMime = normalizeBaseMime(rawMime);
 
   const handleDownload = (event) => {
@@ -863,12 +811,12 @@ function DownloadActionRenderer({ node, disabled, surfaceContext, resolve }) {
   };
 
   return (
-    <div className="dude-miniapp-action-wrap" data-miniapp-widget="DownloadAction">
+    <div {...root} className="dude-miniapp-action-wrap" data-miniapp-widget="DownloadAction">
       <Button
         type="button"
-        variant={mapActionVariant(node.variant)}
+        variant={mapButtonVariant(node.variant)}
         disabled={isLocked}
-        data-a2ui-component-id={node.id}
+        {...spoken}
         data-miniapp-action="download"
         data-miniapp-filename={safeFilename}
         className="dude-a2ui-btn"
