@@ -1,32 +1,71 @@
-import React, { useId, useMemo, useState } from 'react';
+import React, { useId, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Bell,
+  BellOff,
   BookOpen,
   Calendar,
+  Camera,
   Check,
   CheckCircle2,
   CircleDot,
+  CircleQuestionMark,
   Clock,
+  CreditCard,
+  Download,
+  Ellipsis,
+  EllipsisVertical,
+  Eye,
+  EyeOff,
+  FastForward,
   FileText,
+  Folder,
+  Heart,
+  House,
+  Image,
   Inbox,
   Info,
   LayoutGrid,
   Lock,
+  LockOpen,
   Mail,
+  MapPin,
+  Menu,
   MessageSquare,
   Palette,
+  Paperclip,
+  Pause,
+  Pencil,
+  Phone,
+  Play,
   Plus,
+  Printer,
   Puzzle,
   RefreshCw,
+  Rewind,
   Search,
+  Send,
   Settings,
+  Share2,
   Shield,
+  ShoppingCart,
+  SkipBack,
+  SkipForward,
   SlidersHorizontal,
+  Square,
+  Star,
+  StarHalf,
+  Trash2,
+  Upload,
   User,
   Users,
+  Volume,
+  Volume1,
+  Volume2,
+  VolumeOff,
   X,
 } from 'lucide-react';
 import { Button } from '../components/ui/button.jsx';
@@ -41,14 +80,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '../components/ui/dialog.jsx';
-import {
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from '../components/ui/field.jsx';
+import { Field, FieldLabel, FieldLegend, FieldSet } from '../components/ui/field.jsx';
 import { Input } from '../components/ui/input.jsx';
 import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group.jsx';
 import {
@@ -65,16 +97,21 @@ import { Markdown } from '../markdown.jsx';
 import { cn } from '../lib/utils.js';
 import {
   A2UI_EXCLUDED_COMPONENTS,
-  A2UI_EXCLUDED_FUNCTIONS,
+  a2uiText,
   createA2uiRegistry,
   getA2uiPath,
   getPointer,
+  resolveLabel,
 } from '../../lib/a2ui.mjs';
 
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const NUMBER_FORMAT = new Intl.NumberFormat('en-US');
 
-/** Closed allowlist of bundled lucide-react icons (zero remote fetches). */
+/**
+ * Closed allowlist of bundled lucide-react icons (zero remote fetches): Canvas's own names and all 59
+ * official ones, in lower case. `styles.css` fills `favorite`, `star`, and `starHalf`, because
+ * `favoriteOff` and `starOff` are the same shapes without a filling.
+ */
 export const A2UI_ICON_ALLOWLIST = Object.freeze({
   info: Info,
   warn: AlertTriangle,
@@ -117,13 +154,55 @@ export const A2UI_ICON_ALLOWLIST = Object.freeze({
   close: X,
   back: ArrowLeft,
   forward: ArrowRight,
+  accountcircle: User,
+  arrowback: ArrowLeft,
+  arrowforward: ArrowRight,
+  attachfile: Paperclip,
+  calendartoday: Calendar,
+  call: Phone,
+  camera: Camera,
+  delete: Trash2,
+  download: Download,
+  edit: Pencil,
+  event: Calendar,
+  fastforward: FastForward,
+  favorite: Heart,
+  favoriteoff: Heart,
+  folder: Folder,
+  help: CircleQuestionMark,
+  home: House,
+  locationon: MapPin,
+  lockopen: LockOpen,
+  menu: Menu,
+  morehoriz: Ellipsis,
+  morevert: EllipsisVertical,
+  notifications: Bell,
+  notificationsoff: BellOff,
+  pause: Pause,
+  payment: CreditCard,
+  person: User,
+  phone: Phone,
+  photo: Image,
+  play: Play,
+  print: Printer,
+  rewind: Rewind,
+  send: Send,
+  share: Share2,
+  shoppingcart: ShoppingCart,
+  skipnext: SkipForward,
+  skipprevious: SkipBack,
+  star: Star,
+  starhalf: StarHalf,
+  staroff: Star,
+  stop: Square,
+  upload: Upload,
+  visibility: Eye,
+  visibilityoff: EyeOff,
+  volumedown: Volume1,
+  volumemute: Volume,
+  volumeoff: VolumeOff,
+  volumeup: Volume2,
 });
-
-function asText(value, fallback = '') {
-  if (typeof value === 'string') return value;
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-  return fallback;
-}
 
 function isMultiChoice(node) {
   if (typeof node.maxAllowedSelections === 'number') {
@@ -132,53 +211,78 @@ function isMultiChoice(node) {
   return node.variant === 'checkboxes' || node.variant === 'chips';
 }
 
-function mapButtonVariant(variant) {
+export function mapButtonVariant(variant) {
   switch (variant) {
     case 'primary': return 'default';
     case 'borderless':
     case 'quiet': return 'ghost';
     case 'danger': return 'destructive';
-    case 'secondary':
-    case 'default':
     default: return 'secondary';
   }
 }
 
-function describedByIds(...ids) {
-  const present = ids.filter(Boolean);
-  return present.length ? present.join(' ') : undefined;
+const describedBy = (...ids) => ids.filter(Boolean).join(' ') || undefined;
+
+/**
+ * What a screen reader calls a control: its explicit label, else the visible one, else its placeholder, else its ID.
+ * @param {string} visible
+ */
+export function spokenName({ node, surface, dataModel, protocolRegistry, spoken, resolve }, visible) {
+  return spoken['aria-label'] ?? (visible ? undefined
+    : a2uiText(resolve(node.placeholder)).trim() || resolveLabel(node, dataModel, protocolRegistry, surface.catalogId));
 }
 
-function FieldErrors({ id, errors, inField = true }) {
-  if (!errors || errors.length === 0) return null;
-  const content = errors.map((message, index) => (
-    <span key={index} className="dude-a2ui-err-row">
-      <AlertCircle aria-hidden="true" className="dude-a2ui-err-icon" />
-      <span className="min-w-0 flex-1 break-words">{message}</span>
-    </span>
-  ));
-  if (!inField) {
-    return (
-      <div id={id} data-slot="field-error" role="alert" className="dude-a2ui-err">
-        {content}
-      </div>
-    );
-  }
+/**
+ * What all inputs share: their texts, and the attributes of the control and of the element around it.
+ * An explicit name or description replaces the visible one for a screen reader. Without a label, a browser
+ * names a text field by its `placeholder`.
+ */
+function useField(props, placeholder) {
+  const { node, root, spoken, disabled, errors, resolve } = props;
+  const id = useId();
+  const label = a2uiText(resolve(node.label)).trim();
+  const hint = a2uiText(resolve(node.hint));
+  const hasError = errors.length > 0;
+  const name = spokenName(props, label || placeholder);
+  return {
+    id,
+    label,
+    hint: hint && <span id={`${id}-hint`} data-slot="field-description" className="dude-a2ui-caption block">{hint}</span>,
+    messages: <FieldErrors id={`${id}-error`} errors={errors} />,
+    naming: {
+      'aria-label': name,
+      'aria-labelledby': label && !name ? `${id}-label` : undefined,
+      'aria-describedby': describedBy(spoken['aria-describedby'] ?? (hint && `${id}-hint`), hasError && `${id}-error`),
+    },
+    invalid: hasError ? 'true' : undefined,
+    frame: {
+      ...root,
+      'data-a2ui-invalid': hasError ? 'true' : undefined,
+      'data-invalid': hasError ? '' : undefined,
+      'data-disabled': disabled ? '' : undefined,
+      disabled,
+    },
+  };
+}
+
+function FieldErrors({ id, errors }) {
+  if (errors.length === 0) return null;
   return (
-    <FieldError id={id} className="dude-a2ui-err">
-      {content}
-    </FieldError>
+    <div id={id} data-slot="field-error" role="alert" className="dude-a2ui-err">
+      {errors.map((message) => (
+        <span key={message} className="dude-a2ui-err-row">
+          <AlertCircle aria-hidden="true" className="dude-a2ui-err-icon" />
+          <span className="min-w-0 flex-1 break-words">{message}</span>
+        </span>
+      ))}
+    </div>
   );
 }
 
-function DegradedInline({ id, reason, detail }) {
+/** The calm note in place of a part that Canvas leaves out. */
+export function DegradedNote({ root, reason, detail }) {
   return (
-    <div
-      className="dude-a2ui-degraded"
-      data-a2ui-degraded="true"
-      data-a2ui-component-id={id}
-      role="note"
-    >
+    <div role="note" {...root} className="dude-a2ui-degraded" data-a2ui-degraded="true">
       <Info aria-hidden="true" className="dude-a2ui-degraded-icon" />
       <span className="min-w-0 flex-1 break-words">
         {reason}
@@ -188,57 +292,16 @@ function DegradedInline({ id, reason, detail }) {
   );
 }
 
-function hasSubtreeErrors(surface, startId, errorsByComponentId, protocolRegistry) {
-  if (!errorsByComponentId || !startId) return false;
-  const visited = new Set();
-  const stack = [startId];
-  while (stack.length > 0) {
-    const id = stack.pop();
-    if (!id || visited.has(id)) continue;
-    visited.add(id);
-    if (Object.hasOwn(errorsByComponentId, id) && errorsByComponentId[id]?.length > 0) {
-      return true;
-    }
-    const node = Object.hasOwn(surface.componentsById, id) ? surface.componentsById[id] : null;
-    if (!node || node.degraded === true) continue;
-    const explicitCid = typeof node['@catalogId'] === 'string' ? node['@catalogId'] : undefined;
-    let desc = null;
-    if (explicitCid && explicitCid !== protocolRegistry?.catalogId) {
-      const cat = protocolRegistry?.catalogs && Object.hasOwn(protocolRegistry.catalogs, explicitCid)
-        ? protocolRegistry.catalogs[explicitCid]
-        : null;
-      desc = cat?.components && Object.hasOwn(cat.components, node.component) ? cat.components[node.component] : null;
-    } else if (
-      surface.catalogId
-      && protocolRegistry?.catalogs
-      && Object.hasOwn(protocolRegistry.catalogs, surface.catalogId)
-      && Object.hasOwn(protocolRegistry.catalogs[surface.catalogId].components, node.component)
-    ) {
-      desc = protocolRegistry.catalogs[surface.catalogId].components[node.component];
-    } else if (protocolRegistry?.components && Object.hasOwn(protocolRegistry.components, node.component)) {
-      desc = protocolRegistry.components[node.component];
-    }
-    if (desc && typeof desc.getChildren === 'function') {
-      for (const cid of desc.getChildren(node)) {
-        if (typeof cid === 'string') stack.push(cid);
-      }
-      continue;
-    }
-    if (Array.isArray(node.children)) {
-      for (const cid of node.children) stack.push(cid);
-    }
-    if (typeof node.child === 'string') stack.push(node.child);
-    if (Array.isArray(node.tabItems)) {
-      for (const tab of node.tabItems) {
-        if (tab && typeof tab.child === 'string') stack.push(tab.child);
-      }
-    }
-    if (node.component === 'Modal' && (!explicitCid || explicitCid === protocolRegistry?.catalogId)) {
-      if (typeof node.trigger === 'string') stack.push(node.trigger);
-      if (typeof node.content === 'string') stack.push(node.content);
-    }
-  }
-  return false;
+/** Whether a field below component `id` shows a message. A blocked button is no mistake of the user. */
+function hasSubtreeErrors({ surface, errorsByComponentId, protocolRegistry }, id) {
+  const node = surface.componentsById[id];
+  if (!node || node.degraded === true) return false;
+  if (node.component !== 'Button' && errorsByComponentId[id]) return true;
+  const catalog = protocolRegistry.catalogs[node['@catalogId'] ?? surface.catalogId];
+  const { getChildren } = catalog?.components?.[node.component] ?? protocolRegistry.components[node.component] ?? {};
+  const children = getChildren?.(node)
+    ?? [node.children, node.child, node.trigger, node.content, node.tabItems?.map((tab) => tab.child)].flat();
+  return children.some((child) => typeof child === 'string' && hasSubtreeErrors({ surface, errorsByComponentId, protocolRegistry }, child));
 }
 
 function FilterBar({ id, label, value, onChange, disabled }) {
@@ -285,36 +348,22 @@ function EmptyFilter({ query, onClear, disabled }) {
   );
 }
 
-function ChoicePickerRenderer({ node, surface, disabled, errors, resolve, getValue, setValue }) {
-  const id = useId();
+function ChoicePickerRenderer(props) {
+  const { node, surface, disabled, resolve, getValue, setValue } = props;
+  const field = useField(props);
+  const { id, label, naming, invalid } = field;
   const [filterText, setFilterText] = useState('');
-  const label = node.label !== undefined ? asText(resolve(node.label)) : '';
-  const hint = node.hint !== undefined ? asText(resolve(node.hint)) : '';
-  const placeholder = node.placeholder !== undefined ? asText(resolve(node.placeholder), 'Choose an option') : 'Choose an option';
-  const hasError = errors.length > 0;
-  const labelId = label ? `${id}-label` : undefined;
-  const hintId = hint ? `${id}-hint` : undefined;
-  const errorId = hasError ? `${id}-error` : undefined;
-  const describedBy = describedByIds(hintId, errorId);
+  const placeholder = a2uiText(resolve(node.placeholder)) || 'Choose an option';
 
-  const options = useMemo(
-    () => (node.options || []).map((opt) => ({
-      value: opt.value,
-      label: asText(resolve(opt.label), opt.value),
-      description: opt.description !== undefined ? asText(resolve(opt.description)) : '',
-    })),
-    [node.options, resolve],
-  );
-
+  const options = node.options.map((opt) => ({
+    value: opt.value,
+    label: a2uiText(resolve(opt.label)) || opt.value,
+    description: a2uiText(resolve(opt.description)),
+  }));
   const query = node.filterable ? filterText.trim().toLocaleLowerCase() : '';
-  const visibleOptions = useMemo(() => {
-    if (!query) return options;
-    return options.filter((opt) => (
-      opt.label.toLocaleLowerCase().includes(query)
-      || opt.description.toLocaleLowerCase().includes(query)
-      || opt.value.toLocaleLowerCase().includes(query)
-    ));
-  }, [options, query]);
+  const visibleOptions = options.filter((opt) => (
+    [opt.label, opt.description, opt.value].some((text) => text.toLocaleLowerCase().includes(query))
+  ));
 
   const multi = isMultiChoice(node);
   const valuePath = getA2uiPath(node.value);
@@ -368,16 +417,9 @@ function ChoicePickerRenderer({ node, surface, disabled, errors, resolve, getVal
       selectItems.push({ value: selectedOpt.value, label: selectedOpt.label });
     }
     return (
-      <Field
-        data-a2ui-component-id={node.id}
-        data-a2ui-invalid={hasError ? 'true' : undefined}
-        invalid={hasError || undefined}
-        data-invalid={hasError ? '' : undefined}
-        disabled={disabled || undefined}
-        data-disabled={disabled ? '' : undefined}
-      >
-        {label && <FieldLabel id={labelId} htmlFor={`${id}-trigger`}>{label}</FieldLabel>}
-        {hint && <FieldDescription id={hintId}>{hint}</FieldDescription>}
+      <Field {...field.frame}>
+        {label && <FieldLabel id={`${id}-label`} htmlFor={`${id}-in`}>{label}</FieldLabel>}
+        {field.hint}
         {node.filterable && (
           <FilterBar
             id={id}
@@ -397,11 +439,9 @@ function ChoicePickerRenderer({ node, surface, disabled, errors, resolve, getVal
             onValueChange={(next) => writeSingle(next == null ? '' : String(next))}
           >
             <SelectTrigger
-              id={`${id}-trigger`}
-              aria-labelledby={labelId}
-              aria-describedby={describedBy}
-              aria-invalid={hasError ? 'true' : undefined}
-              data-invalid={hasError ? '' : undefined}
+              id={`${id}-in`}
+              {...naming}
+              aria-invalid={invalid}
               className="dude-a2ui-select-trigger"
             >
               <SelectValue placeholder={placeholder} />
@@ -426,7 +466,7 @@ function ChoicePickerRenderer({ node, surface, disabled, errors, resolve, getVal
             </SelectContent>
           </Select>
         )}
-        <FieldErrors id={errorId} errors={errors} />
+        {field.messages}
       </Field>
     );
   }
@@ -450,9 +490,8 @@ function ChoicePickerRenderer({ node, surface, disabled, errors, resolve, getVal
       <RadioGroup
         value={selectedSingle}
         disabled={disabled}
-        aria-labelledby={labelId}
-        aria-describedby={describedBy}
-        aria-invalid={hasError ? 'true' : undefined}
+        {...naming}
+        aria-invalid={invalid}
         className="dude-a2ui-opts gap-1"
         onValueChange={(next) => writeSingle(String(next ?? ''))}
       >
@@ -474,8 +513,7 @@ function ChoicePickerRenderer({ node, surface, disabled, errors, resolve, getVal
       <div
         className="dude-a2ui-opts dude-a2ui-opts-cols"
         role="group"
-        aria-labelledby={labelId}
-        aria-describedby={describedBy}
+        {...naming}
       >
         {visibleOptions.map((opt, index) => {
           const checked = multi ? selectedList.includes(opt.value) : selectedSingle === opt.value;
@@ -493,7 +531,7 @@ function ChoicePickerRenderer({ node, surface, disabled, errors, resolve, getVal
                 id={optId}
                 checked={checked}
                 disabled={optDisabled}
-                aria-invalid={hasError ? 'true' : undefined}
+                aria-invalid={invalid}
                 onCheckedChange={(next) => toggleMulti(opt.value, next === true)}
               />
               {renderOptionBody(opt)}
@@ -507,8 +545,7 @@ function ChoicePickerRenderer({ node, surface, disabled, errors, resolve, getVal
       <div
         className="dude-a2ui-chips"
         role="group"
-        aria-labelledby={labelId}
-        aria-describedby={describedBy}
+        {...naming}
       >
         {visibleOptions.map((opt) => {
           const pressed = multi ? selectedList.includes(opt.value) : selectedSingle === opt.value;
@@ -523,7 +560,8 @@ function ChoicePickerRenderer({ node, surface, disabled, errors, resolve, getVal
               disabled={optDisabled}
               onClick={() => toggleMulti(opt.value, !pressed)}
             >
-              <span className="dude-a2ui-chip-mark" aria-hidden="true">
+              {/* Round like a radio button for one choice, square like a checkbox for several. */}
+              <span className={cn('dude-a2ui-chip-mark', !multi && 'rounded-full')} aria-hidden="true">
                 {pressed && <Check className="size-3.5" />}
               </span>
               <span className="min-w-0 break-words">{opt.label}</span>
@@ -535,175 +573,109 @@ function ChoicePickerRenderer({ node, surface, disabled, errors, resolve, getVal
   }
 
   return (
-    <FieldSet
-      className="dude-a2ui-ansf"
-      data-a2ui-component-id={node.id}
-      data-a2ui-invalid={hasError ? 'true' : undefined}
-      data-invalid={hasError ? '' : undefined}
-      data-disabled={disabled ? '' : undefined}
-      disabled={disabled}
-    >
-      {label && <FieldLegend variant="label" id={labelId}>{label}</FieldLegend>}
-      {hint && <p id={hintId} data-slot="field-description" className="dude-a2ui-caption">{hint}</p>}
+    <FieldSet className="dude-a2ui-ansf" {...field.frame} {...naming}>
+      {label && <FieldLegend variant="label" id={`${id}-label`}>{label}</FieldLegend>}
+      {field.hint}
       {node.filterable && (
         <FilterBar id={id} label={label} value={filterText} onChange={setFilterText} disabled={disabled} />
       )}
       {groupContent}
-      <FieldErrors id={errorId} errors={errors} inField={false} />
+      {field.messages}
     </FieldSet>
   );
 }
 
-function CheckBoxRenderer({ node, disabled, errors, resolve, getValue, setValue }) {
-  const id = useId();
-  const label = asText(resolve(node.label), node.id);
-  const hint = node.hint !== undefined ? asText(resolve(node.hint)) : '';
-  const hasError = errors.length > 0;
-  const hintId = hint ? `${id}-hint` : undefined;
-  const errorId = hasError ? `${id}-error` : undefined;
-  const checked = Boolean(getValue(node.value));
+function CheckBoxRenderer(props) {
+  const { node, disabled, getValue, setValue } = props;
+  const { id, label, hint, naming, invalid, messages, frame } = useField(props);
   return (
-    <Field
-      data-a2ui-component-id={node.id}
-      data-a2ui-invalid={hasError ? 'true' : undefined}
-      invalid={hasError || undefined}
-      data-invalid={hasError ? '' : undefined}
-      disabled={disabled || undefined}
-      data-disabled={disabled ? '' : undefined}
-    >
-      <label htmlFor={`${id}-cb`} className="dude-a2ui-check" data-disabled={disabled ? '' : undefined}>
+    <Field {...frame}>
+      <label htmlFor={`${id}-in`} className="dude-a2ui-check" data-disabled={disabled ? '' : undefined}>
         <Checkbox
-          id={`${id}-cb`}
-          checked={checked}
+          id={`${id}-in`}
+          checked={Boolean(getValue(node.value))}
           disabled={disabled}
-          aria-invalid={hasError ? 'true' : undefined}
-          aria-describedby={describedByIds(hintId, errorId)}
+          {...naming}
+          aria-invalid={invalid}
           onCheckedChange={(next) => setValue(node.value, next === true)}
         />
         <span className="dude-a2ui-opt-body">
-          <span>{label}</span>
-          {hint && <span id={hintId} className="dude-a2ui-od">{hint}</span>}
+          <span id={`${id}-label`}>{label}</span>
+          {hint}
         </span>
       </label>
-      <FieldErrors id={errorId} errors={errors} />
+      {messages}
     </Field>
   );
 }
 
-function TextFieldRenderer({ node, disabled, errors, resolve, getValue, setValue }) {
-  const id = useId();
-  const label = node.label !== undefined ? asText(resolve(node.label)) : '';
-  const hint = node.hint !== undefined ? asText(resolve(node.hint)) : '';
-  const placeholder = node.placeholder !== undefined ? asText(resolve(node.placeholder)) : undefined;
-  const hasError = errors.length > 0;
-  const hintId = hint ? `${id}-hint` : undefined;
-  const errorId = hasError ? `${id}-error` : undefined;
-  const describedBy = describedByIds(hintId, errorId);
-  const raw = getValue(node.value);
-  const strVal = raw === undefined || raw === null ? '' : String(raw);
-  const variant = node.variant || 'shortText';
+const INPUT_TYPES = Object.freeze({ number: 'number', email: 'email', obscured: 'password' });
 
-  const handleChange = (event) => {
-    setValue(node.value, event.target.value);
+function TextFieldRenderer(props) {
+  const { node, disabled, resolve, getValue, setValue } = props;
+  const placeholder = a2uiText(resolve(node.placeholder)).trim();
+  const { id, label, hint, naming, invalid, messages, frame } = useField(props, placeholder);
+  const { variant } = node;
+  const control = {
+    id: `${id}-in`,
+    value: a2uiText(getValue(node.value)),
+    placeholder: placeholder || undefined,
+    disabled,
+    ...naming,
+    'aria-invalid': invalid,
+    className: 'dude-a2ui-control',
+    onChange: (event) => setValue(node.value, event.target.value),
   };
 
-  const inputType = variant === 'number'
-    ? 'number'
-    : variant === 'email'
-      ? 'email'
-      : variant === 'obscured'
-        ? 'password'
-        : 'text';
-
   return (
-    <Field
-      data-a2ui-component-id={node.id}
-      data-a2ui-invalid={hasError ? 'true' : undefined}
-      invalid={hasError || undefined}
-      data-invalid={hasError ? '' : undefined}
-      disabled={disabled || undefined}
-      data-disabled={disabled ? '' : undefined}
-    >
-      {label && <FieldLabel htmlFor={`${id}-input`}>{label}</FieldLabel>}
-      {variant === 'longText' ? (
-        <Textarea
-          id={`${id}-input`}
-          rows={3}
-          value={strVal}
-          placeholder={placeholder}
-          disabled={disabled}
-          aria-invalid={hasError ? 'true' : undefined}
-          aria-describedby={describedBy}
-          className="dude-a2ui-control"
-          onChange={handleChange}
-        />
-      ) : (
+    <Field {...frame} className="dude-a2ui-fill">
+      {label && <FieldLabel id={`${id}-label`} htmlFor={`${id}-in`}>{label}</FieldLabel>}
+      {variant === 'longText' ? <Textarea rows={3} {...control} /> : (
         <Input
-          id={`${id}-input`}
-          type={inputType}
+          type={INPUT_TYPES[variant] ?? 'text'}
           step={variant === 'number' ? 'any' : undefined}
           inputMode={variant === 'number' ? 'decimal' : undefined}
           autoComplete={variant === 'obscured' ? 'off' : undefined}
-          value={strVal}
-          placeholder={placeholder}
-          disabled={disabled}
-          aria-invalid={hasError ? 'true' : undefined}
-          aria-describedby={describedBy}
-          className="dude-a2ui-control"
-          onChange={handleChange}
+          {...control}
         />
       )}
-      {hint && <FieldDescription id={hintId}>{hint}</FieldDescription>}
-      <FieldErrors id={errorId} errors={errors} />
+      {hint}
+      {messages}
     </Field>
   );
 }
 
-function SliderRenderer({ node, disabled, errors, resolve, getValue, setValue }) {
-  const id = useId();
-  const label = node.label !== undefined ? asText(resolve(node.label)) : '';
-  const hint = node.hint !== undefined ? asText(resolve(node.hint)) : '';
-  const hasError = errors.length > 0;
-  const hintId = hint ? `${id}-hint` : undefined;
-  const errorId = hasError ? `${id}-error` : undefined;
-  const describedBy = describedByIds(hintId, errorId);
+function SliderRenderer(props) {
+  const { node, disabled, getValue, setValue } = props;
+  const { id, label, hint, naming, invalid, messages, frame } = useField(props);
   const raw = getValue(node.value);
   const current = typeof raw === 'number' && Number.isFinite(raw) ? raw : node.min;
-  const unitSuffix = typeof node.unit === 'string' && node.unit ? ` ${node.unit}` : '';
+  const amount = (value) => `${NUMBER_FORMAT.format(value)}${node.unit ? ` ${node.unit}` : ''}`;
   return (
-    <Field
-      data-a2ui-component-id={node.id}
-      data-a2ui-invalid={hasError ? 'true' : undefined}
-      invalid={hasError || undefined}
-      data-invalid={hasError ? '' : undefined}
-      disabled={disabled || undefined}
-      data-disabled={disabled ? '' : undefined}
-    >
+    <Field {...frame} className="dude-a2ui-fill">
       <div className="dude-a2ui-slider-head">
-        {label && <FieldLabel htmlFor={`${id}-range`}>{label}</FieldLabel>}
-        <output htmlFor={`${id}-range`} className="dude-a2ui-slider-val">
-          {`${NUMBER_FORMAT.format(current)}${unitSuffix}`}
-        </output>
+        {label && <FieldLabel id={`${id}-label`} htmlFor={`${id}-in`}>{label}</FieldLabel>}
+        <output htmlFor={`${id}-in`} className="dude-a2ui-slider-val">{amount(current)}</output>
       </div>
       <input
-        id={`${id}-range`}
+        id={`${id}-in`}
         type="range"
         className="dude-a2ui-range"
         min={node.min}
         max={node.max}
-        step={node.step ?? 1}
+        step={node.step}
         value={current}
         disabled={disabled}
-        aria-invalid={hasError ? 'true' : undefined}
-        aria-describedby={describedBy}
+        {...naming}
+        aria-invalid={invalid}
         onChange={(event) => setValue(node.value, Number(event.target.value))}
       />
       <div className="dude-a2ui-slider-scale" aria-hidden="true">
-        <span>{`${NUMBER_FORMAT.format(node.min)}${unitSuffix}`}</span>
-        <span>{`${NUMBER_FORMAT.format(node.max)}${unitSuffix}`}</span>
+        <span>{amount(node.min)}</span>
+        <span>{amount(node.max)}</span>
       </div>
-      {hint && <FieldDescription id={hintId}>{hint}</FieldDescription>}
-      <FieldErrors id={errorId} errors={errors} />
+      {hint}
+      {messages}
     </Field>
   );
 }
@@ -717,73 +689,56 @@ function normalizeDateTimeInputValue(raw, enableDate, enableTime) {
   return raw;
 }
 
-function DateTimeInputRenderer({ node, disabled, errors, resolve, getValue, setValue }) {
-  const id = useId();
-  const label = node.label !== undefined ? asText(resolve(node.label)) : '';
-  const hint = node.hint !== undefined ? asText(resolve(node.hint)) : '';
-  const hasError = errors.length > 0;
-  const hintId = hint ? `${id}-hint` : undefined;
-  const errorId = hasError ? `${id}-error` : undefined;
-  const describedBy = describedByIds(hintId, errorId);
-  const enableDate = Boolean(node.enableDate);
-  const enableTime = Boolean(node.enableTime);
-  const inputType = enableDate && enableTime ? 'datetime-local' : enableDate ? 'date' : 'time';
-  const raw = getValue(node.value);
-  const value = normalizeDateTimeInputValue(raw, enableDate, enableTime);
+function DateTimeInputRenderer(props) {
+  const { node, disabled, getValue, setValue } = props;
+  const { id, label, hint, naming, invalid, messages, frame } = useField(props);
+  const { enableDate, enableTime } = node;
+  const shorten = (value) => normalizeDateTimeInputValue(value, enableDate, enableTime);
 
   return (
-    <Field
-      data-a2ui-component-id={node.id}
-      data-a2ui-invalid={hasError ? 'true' : undefined}
-      invalid={hasError || undefined}
-      data-invalid={hasError ? '' : undefined}
-      disabled={disabled || undefined}
-      data-disabled={disabled ? '' : undefined}
-    >
-      {label && <FieldLabel htmlFor={`${id}-dt`}>{label}</FieldLabel>}
+    <Field {...frame} className="dude-a2ui-fill">
+      {label && <FieldLabel id={`${id}-label`} htmlFor={`${id}-in`}>{label}</FieldLabel>}
       <input
-        id={`${id}-dt`}
-        type={inputType}
-        value={value}
-        min={typeof node.min === 'string' ? normalizeDateTimeInputValue(node.min, enableDate, enableTime) : undefined}
-        max={typeof node.max === 'string' ? normalizeDateTimeInputValue(node.max, enableDate, enableTime) : undefined}
+        id={`${id}-in`}
+        type={enableDate && enableTime ? 'datetime-local' : enableDate ? 'date' : 'time'}
+        value={shorten(getValue(node.value))}
+        min={shorten(node.min) || undefined}
+        max={shorten(node.max) || undefined}
         disabled={disabled}
-        aria-invalid={hasError ? 'true' : undefined}
-        aria-describedby={describedBy}
-        data-invalid={hasError ? '' : undefined}
+        {...naming}
+        aria-invalid={invalid}
         className="dude-a2ui-datetime dude-a2ui-control"
         onChange={(event) => setValue(node.value, event.target.value)}
       />
-      {hint && <FieldDescription id={hintId}>{hint}</FieldDescription>}
-      <FieldErrors id={errorId} errors={errors} />
+      {hint}
+      {messages}
     </Field>
   );
 }
 
-function TabsRenderer({ node, surface, errorsByComponentId, protocolRegistry, resolve, renderChild }) {
+function TabsRenderer(props) {
+  const { node, root, spoken, resolve, renderChild } = props;
+  const { tabItems } = node;
   const [active, setActive] = useState('0');
-  const tabItems = node.tabItems || [];
-  const safeActive = Number(active) < tabItems.length ? active : '0';
 
   return (
     <Tabs
-      value={safeActive}
+      {...root}
+      value={Number(active) < tabItems.length ? active : '0'}
       onValueChange={(next) => { if (next != null) setActive(String(next)); }}
-      className="dude-a2ui-tabs"
-      data-a2ui-component-id={node.id}
+      className="dude-a2ui-tabs dude-a2ui-fill"
     >
-      <TabsList className="dude-a2ui-tabs-list">
+      <TabsList {...spoken} className="dude-a2ui-tabs-list">
         {tabItems.map((item, index) => {
-          const title = asText(resolve(item.title), `Tab ${index + 1}`);
-          const tabHasError = hasSubtreeErrors(surface, item.child, errorsByComponentId, protocolRegistry);
+          const tabHasError = hasSubtreeErrors(props, item.child);
           return (
             <TabsTrigger
-              key={`${item.child || 'tab'}-${index}`}
+              key={`${item.child}-${index}`}
               value={String(index)}
               data-a2ui-tab-has-error={tabHasError ? 'true' : undefined}
               className="dude-a2ui-tab-trigger"
             >
-              <span className="min-w-0 break-words">{title}</span>
+              <span className="min-w-0 break-words">{a2uiText(resolve(item.title)) || `Tab ${index + 1}`}</span>
               {tabHasError && (
                 <>
                   <AlertCircle aria-hidden="true" className="dude-a2ui-tab-err-icon" />
@@ -795,7 +750,7 @@ function TabsRenderer({ node, surface, errorsByComponentId, protocolRegistry, re
         })}
       </TabsList>
       {tabItems.map((item, index) => (
-        <TabsContent key={`${item.child || 'tab'}-${index}`} value={String(index)} className="dude-a2ui-tab-panel">
+        <TabsContent key={`${item.child}-${index}`} value={String(index)} className="dude-a2ui-tab-panel">
           {renderChild(item.child, index)}
         </TabsContent>
       ))}
@@ -803,138 +758,155 @@ function TabsRenderer({ node, surface, errorsByComponentId, protocolRegistry, re
   );
 }
 
+/** What a screen reader gets from a part inside a button, or nothing for a bare icon. */
+function plainText(id, props) {
+  const node = props.surface.componentsById[id];
+  if (!node) return '';
+  if (node.degraded === true) return node.detail || node.reason;
+  if (props.describe(node).root.inert) return '';
+  const own = [node.accessibility?.label, node.text, node.label].map((expr) => a2uiText(props.resolve(expr)).trim()).find(Boolean);
+  return own ?? [node.children ?? node.child].flat().map((child) => plainText(child, props)).join(' ').trim();
+}
+
 /**
  * Phrasing-safe renderer for children mounted inside `<button>` (`Button` and
  * `Modal` triggers), preventing block `<div>`/`<p>` inside interactive buttons
  * and preserving inherited button foreground contrast.
  */
-function renderButtonContent(childId, ctx, ancestors = new Set(), key) {
-  const { surface, resolve, renderChild } = ctx;
-  if (typeof childId !== 'string' || ancestors.has(childId) || !Object.hasOwn(surface.componentsById, childId)) {
-    return null;
-  }
+function renderButtonContent(childId, props, key) {
+  const { surface, describe, resolve, renderChild } = props;
   const child = surface.componentsById[childId];
-  if (!child) return null;
-  const nodeKey = key !== undefined ? key : childId;
-  if (child.degraded === true || Object.hasOwn(A2UI_EXCLUDED_COMPONENTS, child.component)) {
-    const label = typeof child.detail === 'string' && child.detail
-      ? child.detail
-      : (typeof child.reason === 'string' && child.reason ? child.reason : 'Unsupported item');
-    return <span key={nodeKey} data-a2ui-component-id={child.id}>{label}</span>;
-  }
-  if (child.component === 'Text') {
-    return <span key={nodeKey} data-a2ui-component-id={child.id}>{asText(resolve(child.text))}</span>;
-  }
-  if (child.component === 'Icon') {
-    return <IconRenderer key={nodeKey} node={child} resolve={resolve} />;
-  }
+  const { root, spoken: { 'aria-label': label } } = describe(child);
+  // As an image, a part is read by its label instead of its text.
+  const part = { ...root, ...(label && { role: 'img', 'aria-label': label }) };
+  if (child.degraded === true) return <span key={key} {...part}>{plainText(childId, props)}</span>;
+  if (child.component === 'Text') return <span key={key} {...part}>{a2uiText(resolve(child.text))}</span>;
   if (child.component === 'Row') {
-    const nextAncestors = new Set(ancestors);
-    nextAncestors.add(childId);
     return (
-      <span
-        key={nodeKey}
-        className={cn('dude-a2ui-btn-row', child.align && `dude-a2ui-align-${child.align}`)}
-        data-a2ui-component-id={child.id}
-      >
-        {(child.children || []).map((cid, index) => (
-          renderButtonContent(cid, ctx, nextAncestors, `${cid}:${index}`)
-        ))}
+      <span key={key} {...part} className={layout('dude-a2ui-row dude-a2ui-btn-row', { node: child, surface })}>
+        {child.children.map((cid, index) => renderButtonContent(cid, props, index))}
       </span>
     );
   }
   if (child.component === 'Button') {
-    const nextAncestors = new Set(ancestors);
-    nextAncestors.add(childId);
-    if (child.child) return renderButtonContent(child.child, ctx, nextAncestors, nodeKey);
-    return <span key={nodeKey}>{asText(resolve(child.label), 'Open details')}</span>;
+    return child.child
+      ? renderButtonContent(child.child, props, key)
+      : <span key={key}>{a2uiText(resolve(child.label)) || 'Open details'}</span>;
   }
   return renderChild(childId, key);
 }
 
-function ButtonRenderer({ node, surface, disabled, surfaceContext, resolve, renderChild, onAction }) {
-  const eventName = node.action?.event?.name;
-  const fnCall = node.action?.functionCall;
-  const fnCallName = typeof fnCall?.['@call'] === 'string'
-    ? fnCall['@call']
-    : (typeof fnCall?.call === 'string' ? fnCall.call : undefined);
-  if (
-    (eventName && Object.hasOwn(A2UI_EXCLUDED_FUNCTIONS, eventName))
-    || (fnCallName && Object.hasOwn(A2UI_EXCLUDED_FUNCTIONS, fnCallName))
-  ) {
-    return (
-      <DegradedInline
-        id={node.id}
-        reason={A2UI_EXCLUDED_FUNCTIONS.openUrl.reason}
-        detail={node.label !== undefined ? asText(resolve(node.label)) : undefined}
-      />
-    );
-  }
+/**
+ * A button of the form, or the one that opens a dialog. While its own rules fail, it can't be pressed. It stays
+ * in the tab order then, and the reason is visible text that also describes it, so nobody needs a mouse or a
+ * tooltip to learn what is missing. Pressing it counts as an attempt, which makes the fields show their messages.
+ */
+function FormButton({ node, root, spoken, name, disabled, errors, onBlocked, children, ...control }) {
+  const reasonId = useId();
+  const blocked = !disabled && errors.length > 0;
+  const attempt = blocked ? onBlocked : undefined;
+  const button = (
+    <Button
+      {...(node.checks ? undefined : root)}
+      type="button"
+      variant={mapButtonVariant(node.variant)}
+      disabled={disabled || blocked}
+      focusableWhenDisabled={blocked}
+      aria-label={name}
+      aria-describedby={describedBy(spoken['aria-describedby'], blocked && reasonId)}
+      className="dude-a2ui-btn"
+      {...control}
+    >
+      {children}
+    </Button>
+  );
+  if (!node.checks) return button;
+  return (
+    <div
+      {...root}
+      className="dude-a2ui-ruled"
+      onClick={attempt}
+      onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') attempt?.(); }}
+    >
+      {button}
+      {blocked && (
+        <p id={reasonId} className="dude-a2ui-reason">
+          <Info aria-hidden="true" className="dude-a2ui-err-icon" />
+          <span className="min-w-0">{errors.map((reason) => <span key={reason} className="block">{reason}</span>)}</span>
+        </p>
+      )}
+    </div>
+  );
+}
 
-  const isDisabled = Boolean(disabled || surfaceContext?.stale);
-  const label = node.label !== undefined ? asText(resolve(node.label), 'Action') : 'Action';
+function ButtonRenderer(props) {
+  const { node, root, spoken, disabled, errors, surfaceContext, resolve, onAction, onBlocked } = props;
+  const eventName = node.action.event?.name;
+  const fnCall = node.action.functionCall;
+  const text = node.child ? plainText(node.child, props) : a2uiText(resolve(node.label)).trim() || 'Action';
   const handleClick = (event) => {
-    if (isDisabled) return;
     const isTrusted = Boolean(event?.nativeEvent?.isTrusted === true || event?.isTrusted === true);
     const meta = {
       kind: eventName ? 'event' : 'functionCall',
       isTrusted,
       event,
     };
-    if (eventName) {
-      const ctx = node.action.event.context !== undefined ? resolve(node.action.event.context) : undefined;
-      onAction?.(eventName, ctx, node.id, meta);
-    } else if (fnCallName) {
-      const result = resolve(fnCall);
-      onAction?.(fnCallName, { result }, node.id, meta);
-    }
+    if (eventName) onAction?.(eventName, resolve(node.action.event.context), node.id, meta);
+    else onAction?.(fnCall.call, { result: resolve(fnCall) }, node.id, meta);
   };
 
   return (
-    <Button
-      type="button"
-      variant={mapButtonVariant(node.variant)}
-      disabled={isDisabled}
-      data-a2ui-component-id={node.id}
-      data-a2ui-action={eventName || fnCallName || undefined}
-      className="dude-a2ui-btn self-start"
+    <FormButton
+      node={node}
+      root={root}
+      spoken={spoken}
+      name={spokenName(props, text)}
+      disabled={Boolean(disabled || surfaceContext?.stale)}
+      errors={errors}
+      onBlocked={onBlocked}
+      data-a2ui-action={eventName || fnCall.call}
       onClick={handleClick}
     >
-      {node.child ? renderButtonContent(node.child, { surface, resolve, renderChild }) : label}
-    </Button>
+      {node.child ? renderButtonContent(node.child, props) : text}
+    </FormButton>
   );
 }
 
-function ColumnRenderer({ node, renderChild }) {
-  return (
-    <div className="dude-a2ui-col" data-a2ui-component-id={node.id}>
-      {(node.children || []).map((cid, index) => renderChild(cid, index))}
-    </div>
+/** The layout classes of a `Row`, `Column`, or `List`. `stretch` is the official default. */
+function layout(name, { node, surface }) {
+  const { align = 'stretch', justify, children } = node;
+  // The copies of one component are the entries of a list.
+  const [first, second] = children.map((id) => surface.componentsById[id]);
+  return cn(
+    name,
+    `dude-a2ui-align-${align}`,
+    justify && `dude-a2ui-justify-${justify}`,
+    first?.component === 'Column' && first.sourceId && first.sourceId === second?.sourceId && 'dude-a2ui-entries',
   );
 }
 
-function RowRenderer({ node, renderChild }) {
-  return (
-    <div
-      className={cn('dude-a2ui-row', node.align && `dude-a2ui-align-${node.align}`)}
-      data-a2ui-component-id={node.id}
-    >
-      {(node.children || []).map((cid, index) => renderChild(cid, index))}
-    </div>
-  );
+/** A name for a part that has none of its own, such as a group of other parts. */
+const grouped = (spoken) => ({ role: spoken['aria-label'] && 'group', ...spoken });
+
+function ColumnRenderer(props) {
+  const { node, root, spoken, renderChild } = props;
+  return <div {...root} {...grouped(spoken)} className={layout('dude-a2ui-col', props)}>{node.children.map(renderChild)}</div>;
 }
 
-function ListRenderer({ node, renderChild }) {
+function RowRenderer(props) {
+  const { node, root, spoken, renderChild } = props;
+  return <div {...root} {...grouped(spoken)} className={layout('dude-a2ui-row', props)}>{node.children.map(renderChild)}</div>;
+}
+
+function ListRenderer(props) {
+  const { node, root, spoken, renderChild } = props;
   return (
     <ul
-      className={cn(
-        'dude-a2ui-list',
-        node.direction === 'horizontal' && 'dude-a2ui-list-h',
-        node.align && `dude-a2ui-align-${node.align}`,
-      )}
-      data-a2ui-component-id={node.id}
+      {...root}
+      {...spoken}
+      className={layout(cn('dude-a2ui-list', node.direction === 'horizontal' && 'dude-a2ui-list-h'), props)}
     >
-      {(node.children || []).map((cid, index) => (
+      {node.children.map((cid, index) => (
         <li key={`${cid}-${index}`} className="dude-a2ui-list-item">
           {renderChild(cid, index)}
         </li>
@@ -943,129 +915,88 @@ function ListRenderer({ node, renderChild }) {
   );
 }
 
-function CardRenderer({ node, resolve, renderChild }) {
-  const title = node.title !== undefined ? asText(resolve(node.title)) : '';
+function CardRenderer({ node, root, spoken, resolve, renderChild }) {
+  const title = a2uiText(resolve(node.title));
   return (
-    <section className="dude-a2ui-card" aria-label={title || undefined} data-a2ui-component-id={node.id}>
+    <section {...root} aria-label={title || undefined} {...spoken} className="dude-a2ui-card">
       {title && <h3 className="dude-a2ui-card-h">{title}</h3>}
       {renderChild(node.child)}
     </section>
   );
 }
 
-function DividerRenderer({ node }) {
+function DividerRenderer({ node, root, spoken }) {
   const vertical = node.axis === 'vertical';
   return (
     <hr
+      {...root}
+      {...spoken}
       className={cn('dude-a2ui-divider', vertical && 'dude-a2ui-divider-v')}
       aria-orientation={vertical ? 'vertical' : 'horizontal'}
-      data-a2ui-component-id={node.id}
     />
   );
 }
 
-function TextRenderer({ node, resolve }) {
-  const value = asText(resolve(node.text));
-  const variant = node.variant || 'body';
-  if (variant === 'h1' || variant === 'h2' || variant === 'h3') {
-    return <h3 className="dude-a2ui-h3" data-a2ui-component-id={node.id}>{value}</h3>;
-  }
-  if (variant === 'h4') {
-    return <h4 className="dude-a2ui-h4" data-a2ui-component-id={node.id}>{value}</h4>;
-  }
-  if (variant === 'h5') {
-    return <h5 className="dude-a2ui-h5" data-a2ui-component-id={node.id}>{value}</h5>;
-  }
-  if (variant === 'caption') {
-    return <p className="dude-a2ui-caption" data-a2ui-component-id={node.id}>{value}</p>;
-  }
+const HEADINGS = Object.freeze({ h1: 'h3', h2: 'h3', h3: 'h3', h4: 'h4', h5: 'h5' });
+
+function TextRenderer({ node, root, spoken, resolve }) {
+  const value = a2uiText(resolve(node.text));
+  const Heading = HEADINGS[node.variant];
+  if (Heading) return <Heading {...root} {...spoken} className={`dude-a2ui-${Heading}`}>{value}</Heading>;
+  // Plain text can't have a name of its own. As an image, it is read by its label alone; a live text has to stay text.
+  const role = spoken['aria-label'] && (root['aria-live'] ? 'group' : 'img');
+  if (node.variant === 'caption') return <p role={role} {...root} {...spoken} className="dude-a2ui-caption">{value}</p>;
   return (
-    <div className="dude-a2ui-text" data-a2ui-component-id={node.id}>
+    <div role={role} {...root} {...spoken} className="dude-a2ui-text">
       <Markdown text={value} allowLinks={false} />
     </div>
   );
 }
 
-function IconRenderer({ node, resolve }) {
-  const rawName = asText(resolve(node.name)).trim().toLowerCase();
-  const IconComp = Object.hasOwn(A2UI_ICON_ALLOWLIST, rawName) ? A2UI_ICON_ALLOWLIST[rawName] : null;
-  if (!IconComp) {
-    return (
-      <CircleDot
-        aria-hidden="true"
-        className="dude-a2ui-icon dude-a2ui-icon-fallback"
-        data-a2ui-component-id={node.id}
-        data-a2ui-icon-fallback={rawName || 'unknown'}
-      />
-    );
-  }
+function IconRenderer({ node, root, spoken, resolve }) {
+  const rawName = a2uiText(resolve(node.name)).trim().toLowerCase();
+  const known = Object.hasOwn(A2UI_ICON_ALLOWLIST, rawName);
+  const IconComp = known ? A2UI_ICON_ALLOWLIST[rawName] : CircleDot;
   return (
     <IconComp
-      aria-hidden="true"
-      className="dude-a2ui-icon"
-      data-a2ui-component-id={node.id}
-      data-a2ui-icon={rawName}
+      {...root}
+      {...(spoken['aria-label'] ? { role: 'img', ...spoken } : { 'aria-hidden': 'true' })}
+      className={cn('dude-a2ui-icon', !known && 'dude-a2ui-icon-fallback')}
+      data-a2ui-icon={known ? rawName : undefined}
+      data-a2ui-icon-fallback={known ? undefined : rawName || 'unknown'}
     />
   );
 }
 
-function ModalRenderer({ node, surface, disabled, resolve, renderChild }) {
-  const triggerNode = Object.hasOwn(surface.componentsById, node.trigger)
-    ? surface.componentsById[node.trigger]
-    : null;
-  if (
-    !triggerNode
-    || triggerNode.degraded === true
-    || Object.hasOwn(A2UI_EXCLUDED_COMPONENTS, triggerNode.component)
-  ) {
-    return renderChild(node.trigger);
-  }
-  const triggerVariant = triggerNode.component === 'Button'
-    ? mapButtonVariant(triggerNode.variant)
-    : 'secondary';
-  const btnCtx = { surface, resolve, renderChild };
-  let triggerContent;
-  let fallbackTitle = '';
-  if (triggerNode.component === 'Text') {
-    fallbackTitle = asText(resolve(triggerNode.text), 'Open details');
-    triggerContent = renderButtonContent(node.trigger, btnCtx);
-  } else if (triggerNode.component === 'Button') {
-    const btnLabel = triggerNode.label !== undefined ? asText(resolve(triggerNode.label), 'Open details') : 'Open details';
-    if (triggerNode.child) {
-      const childNode = Object.hasOwn(surface.componentsById, triggerNode.child)
-        ? surface.componentsById[triggerNode.child]
-        : null;
-      fallbackTitle = childNode?.component === 'Text' ? asText(resolve(childNode.text), btnLabel) : btnLabel;
-      triggerContent = renderButtonContent(triggerNode.child, btnCtx);
-    } else {
-      fallbackTitle = btnLabel;
-      triggerContent = btnLabel;
-    }
-  } else {
-    triggerContent = renderButtonContent(node.trigger, btnCtx);
-  }
-
-  const title = node.title !== undefined
-    ? asText(resolve(node.title), 'Details')
-    : (fallbackTitle.trim() || 'Details');
+function ModalRenderer(props) {
+  const { node, root, spoken, surface, disabled, errorsByComponentId, describe, resolve, renderChild, onBlocked } = props;
+  const trigger = surface.componentsById[node.trigger];
+  if (trigger.degraded === true) return renderChild(node.trigger);
+  const text = plainText(node.trigger, props);
+  const own = describe(trigger);
 
   return (
-    <Dialog data-a2ui-component-id={node.id}>
+    <Dialog>
       <DialogTrigger
-        render={
-          <Button
-            variant={triggerVariant}
+        render={(
+          <FormButton
+            node={trigger}
+            root={{ ...root, ...own.root }}
+            spoken={own.spoken}
+            name={spokenName({ ...props, node: trigger, spoken: own.spoken }, text)}
             disabled={disabled}
+            errors={errorsByComponentId[trigger.id] ?? []}
+            onBlocked={onBlocked}
             data-a2ui-modal-trigger={node.id}
-            className="dude-a2ui-btn self-start"
           />
-        }
+        )}
       >
-        {triggerContent}
+        {renderButtonContent(node.trigger, props)}
       </DialogTrigger>
-      <DialogContent showCloseButton className="dude-a2ui-modal">
+      {own.note}
+      <DialogContent {...spoken} showCloseButton className="dude-a2ui-modal">
         <DialogHeader className="pe-11">
-          <DialogTitle>{title}</DialogTitle>
+          <DialogTitle>{a2uiText(resolve(node.title)) || text || 'Details'}</DialogTitle>
         </DialogHeader>
         <DialogBody>{renderChild(node.content)}</DialogBody>
         <DialogFooter>

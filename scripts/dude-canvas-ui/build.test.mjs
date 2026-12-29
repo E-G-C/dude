@@ -39,6 +39,13 @@ const EXPECTED_REVIEW_STATIC = Object.freeze([
 const PACKAGE_SECTION_START = '----- BEGIN BUNDLED PACKAGE LICENSE -----';
 const PACKAGE_SECTION_END = '----- END BUNDLED PACKAGE LICENSE -----';
 const SCOPED_DEPENDENCY_SKIP = 'requires installed scoped dependencies; run `npm ci --prefix scripts/dude-canvas-ui` (intentionally outside recursive tests)';
+// 422 KiB: raised from 413 KiB (+9 KiB) for 113-canvas-next-actions (the card with Dude's next step on every page: ten kinds
+// with their icons, track, tiles, lists, and picture, the answers, and the text field; the new page of a message in `Inbox`;
+// and the status of a mockup on an item's page, with `Ask for mockup` and the way to the approval;
+// +8,962 B combined gzip -9 -n: 421,250 B -> 430,212 B, keeping 1,916 B >= 1,024 B).
+// 413 KiB: raised from 407 KiB (+6 KiB) for 124-canvas-official-a2ui (official A2UI screens: lists from the data,
+// `justify`, `align`, and `weight`, names for screen readers, reasons on blocked buttons, and all 59 icon names;
+// +6,289 B combined gzip -9 -n: 414,961 B -> 421,250 B, keeping 1,662 B >= 1,024 B).
 // 407 KiB: raised from 406 KiB (+1 KiB) for 121-canvas-direct-fix (the two ways and the three checkboxes in the
 // `Ship` dialog; +635 B combined gzip -9 -n: 414,326 B -> 414,961 B). Of the 1,418 B that were free, 1,024 B
 // have to stay free, so 394 B were left. Now 1,807 B are free.
@@ -48,7 +55,7 @@ const SCOPED_DEPENDENCY_SKIP = 'requires installed scoped dependencies; run `npm
 // keeps it: +1,224 B for the reader -> 413,963 B. Pele and the diagram viewer load on demand, so they don't
 // count. 120-canvas-diagram-viewer keeps it too: +358 B for the Workbench map and the button on Canvas's own
 // diagrams -> 414,321 B. 116-canvas-apps-single-click-open: +5 B -> 414,326 B, keeping 1,418 B >= 1,024 B.
-const APP_GZIP_BUDGET_BYTES = 416_768;
+const APP_GZIP_BUDGET_BYTES = 432_128;
 const LEGACY_FRAMEWORK_PATTERN = /@fluentui|@griffel|\btabster\b|\bkeyborg\b/i;
 
 /** @param {string} relative */
@@ -752,10 +759,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 161_446, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 173_332, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    '07c71d86d558981a096fe19e0901762f9b6d8816b73c27d6cfd21a6db22bcd1a',
+    '82dfa8bace208d3428f36e69d2502cac29b9b62ca22964d6daf7a938b462db05',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);
@@ -775,10 +782,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_300_590, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_330_014, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    'b7fd033ba73392a878c91daa81b8f88ffcaee7abead1c04c7568b945e99d34ce',
+    'a38e48221e7e5e971e03976e9fd3c8a1da65353600a520e68197593fe061e611',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');
@@ -1130,6 +1137,9 @@ function assertT011WorkspaceContract() {
       '/api/imports/request',
       '/api/imports/request',
       '/api/needs-you',
+      // 113: the answer to Dude's next step, and the read after it.
+      '/api/needs-you',
+      '/api/needs-you/next',
       '/api/needs-you/capture',
       '/api/needs-you/capture-receipt',
       '/api/needs-you/respond',
@@ -1272,8 +1282,8 @@ function assertT011ComponentComposition() {
   );
   assert.match(
     lifecycle,
-    /gate \? 'Approval required' : 'Review requested', 'design'/,
-    'LifecycleTimeline design preview fallback uses concise single-line Review requested subtitle',
+    /MOCKUP\[mockup\]\?\.\[4\] \?\? designWord\(design\.status\), 'design'/,
+    'LifecycleTimeline says where the mockup stands in the same few words as the status card',
   );
   assert.doesNotMatch(
     featureView,
@@ -1299,7 +1309,7 @@ function assertT011ExactIdentity() {
   assert.match(workbench, /'data-work-path': row\.ideaPath/);
   assert.match(app, /setSelection\(\{ ideaPath: context\.ideaPath, specPath: context\.specPath, title: context\.title \}\)/);
   assert.match(needs, /record\.request\.scope\.ideaPath === context\.ideaPath && record\.request\.scope\.specPath === context\.specPath/);
-  assert.match(needs, /No current owner-qualified preview request is waiting for this record/);
+  assert.match(needs, /Can’t confirm whether a preview request is waiting/);
 }
 
 function assertT011StableNavigation() {
@@ -1423,7 +1433,7 @@ function assertT011ClosedForms() {
   assert.match(needs, /Mark all read/);
   assert.match(needs, /No fixed choices were supplied with this request\. Write your answer below\./);
   // 089 direct lifecycle actions: confirmation dialog and collapsed Session prompt.
-  assert.match(featureView, /const ACTIONS = \{ define: 'Define', ship: 'Ship', work: 'Start work', flag: 'Flag', reopen: 'Reopen', brainstorm: 'Keep brainstorming',\s*track: 'Track in Beads' \}/);
+  assert.match(featureView, /const ACTIONS = \{ define: 'Define', ship: 'Ship', work: 'Start work', flag: 'Flag', reopen: 'Reopen', brainstorm: 'Keep brainstorming',\s*track: 'Track in Beads', mockup: 'Ask for mockup' \}/);
   assert.match(featureView, /<details className="dude-disclosure"><summary>Session prompt<\/summary>/);
   assert.match(teamCatalog, /Save memory update/);
   assert.match(review, /sending\.current \?\?= send\(\)/);
@@ -1712,7 +1722,7 @@ test('Inbox request detail heading uses 16px regular tokens with bounded display
   );
   assert.match(
     needs,
-    /<h1 className="dude-title dude-request-title">\{display\.title\}<\/h1>/,
+    /<h1 className="dude-title dude-request-title"><Coded title=\{display\.title\} \/><\/h1>/,
     'Inbox open-request detail heading keeps h1.dude-title and scopes .dude-request-title to display.title',
   );
   assert.match(
@@ -1737,7 +1747,7 @@ test('Inbox request detail heading uses 16px regular tokens with bounded display
   );
   assert.match(
     review,
-    /<h1 className="dude-review-prompt">\{requestDisplay\.title\}<\/h1>/,
+    /<h1 className="dude-review-prompt"><Coded title=\{requestDisplay\.title\} \/><\/h1>/,
     'Review header shows concise requestDisplay.title',
   );
   assert.match(

@@ -13046,3 +13046,18 @@ test('T007 089 brainstorm owners document optional peer number advice beside the
       `.github/${relative} matches its source`);
   }
 });
+
+test('113 T004 the work intake skill says when and how Dude passes its next step on to Canvas', () => {
+  const relative = 'src/skills/dude-work-intake/SKILL.md', heading = '### Pass On The Next Step';
+  const section = normalizeMarkdownBlock(markdownSection(read(relative), heading));
+  for (const [label, pattern] of /** @type {Array<[string, RegExp]>} */ ([
+    ['before each reply whose Next: matters', /Before each reply whose `Next:`[^.]*`op: "next"`/],
+    ['not in a Side chat', /Skip the call in a Side chat/],
+    ['an unanswered question comes again', /ask again in the next `Next:`/],
+    ['the intention decides the kind', /First ask what your `Next:` intends/],
+    ['an answer says what it leads to', /`detail` says what an answer leads to/],
+    ['a next step without a fitting kind', /If no kind fits, take `note`[^.]*`decision`/],
+    ['the sign of a list', /set `effect` to `add`, `change`, or `delete`/],
+    ['a form starts empty', /Use a form if answers alone aren't enough[^.]*\. It starts empty/],
+  ])) assert.match(section, pattern, `${relative} ${heading}: ${label}`);
+});

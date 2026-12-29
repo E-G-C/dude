@@ -51,7 +51,8 @@ Follow these steps to add a declarative mini-app to a pack:
    optional `"modes"`.
 3. Add `surface.json` containing an A2UI 1.0 `createSurface` message array for
    `surfaceId: "<pack>:<app-id>"`. Compose layout and form controls from the
-   Basic Catalog together with domain widgets from `"@catalogId": "dude:mini-app"`.
+   Basic Catalog together with domain widgets from `"@catalogId": "dude:mini-app"`,
+   and use the official field names (see [Official A2UI 1.0](#official-a2ui-10)).
 4. List `dude-pack-<pack>-<app-id>` under `provides.apps` in
    `packs/<pack>/pack.md`.
 5. Project the pack for its current install state (`refresh`, `add-app`, or
@@ -172,16 +173,57 @@ Two pure client-side helpers are also registered in `dude:mini-app`:
   setting `resetUserEdits: true` releases prior client edit locks on the next
   run.
 
+### Official A2UI 1.0
+
+Use the names from the official
+[A2UI 1.0 spec](https://a2ui.org/specification/v1.0-a2ui.md) and its
+[Basic Catalog](https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json).
+Apart from the offline exclusions above, the whole Basic Catalog works in
+Canvas: rules in `@checks` on inputs and buttons, tabs, lists that repeat a
+component for each entry in the data, alignment and weights, chips, labels for
+screen readers, functions inside texts, and the official date patterns and
+icons.
+
+Canvas differs from the spec in a few places on purpose. Two of them affect most
+apps:
+
+- A failing rule on an input blocks every button that starts a run, not only
+  that input. A failing rule on a button disables only that button and shows its
+  `message`.
+- Without `steps`, a slider with whole numbers moves in steps of 1. Set `steps`
+  for anything finer, such as `"steps": 10` for 0 to 5 in halves.
+
+The complete list is in
+[`dude-pack-authoring-app-conventions`](../packs/authoring/skills/dude-pack-authoring-app-conventions/SKILL.md).
+Apps that use Canvas's older names, such as `checks` or `tabItems`, keep
+working. Use the official names in new apps, and never both names of a field in
+one component, because Canvas refuses that.
+
+### Lists with inputs and buttons
+
+Canvas keeps a user's edit in a list by its position. If the agent sends a
+shorter list or changes the order, the edit can land on another entry. When a
+list has inputs, the agent should keep the entries in order and only add new
+ones at the end, or write the new list to another path. Put this rule into the
+skill or agent that the app routes to, because that is what the agent reads
+during a run.
+
+Every copy of a button in a list reports the same component ID, so put something
+that identifies the entry, such as its name, into the button's `context`. A list
+can have up to 50 entries, and the whole data up to 128 keys. With three fields
+per entry, that is about 42 entries.
+
 ## Bidirectional AG-UI runs and session recovery
 
 Declarative mini-apps communicate strictly through Canvas's host-agnostic
 AG-UI 1.0 HTTP/SSE endpoints and A2UI 1.0 operations, with zero host SDK imports
 in pack definitions or UI components.
 
-When the user clicks a `Button` declaring `action.event`, Canvas validates
-client-side A2UI checks, disables submit controls while busy, collects files
-from any bound `FileDropZone`, and starts a same-origin write-gated run at
-`POST /api/ag-ui/runs`. The server streams four SSE event types:
+When the user clicks a `Button` declaring `action.event`, Canvas checks the
+rules of all inputs and of that button, disables submit controls while busy,
+collects files from any bound `FileDropZone`, and starts a same-origin
+write-gated run at `POST /api/ag-ui/runs`. The server streams four SSE event
+types:
 
 - `RUN_STARTED`: transitions the workspace header to running state.
 - `ACTIVITY_SNAPSHOT`: delivers cumulative `a2ui-surface` operations
@@ -253,7 +295,9 @@ Inspect [`packs/writing/apps/dude-pack-writing-prose-polisher/`](../packs/writin
 declarative reference mini-app covering plain UTF-8 file drop, local sample
 drafts, pass-mode selection, bidirectional AG-UI rewrites, Before/After diffs,
 change notes, multi-pass promotion via `setPaths`, and non-destructive `copy`
-and derived-filename `download` actions.
+and derived-filename `download` actions. Its `surface.json` still uses some of
+Canvas's older names, such as `checks`, so take field names from the starter
+skeleton in `dude-pack-authoring-app-conventions`.
 
 By default, `compose.mjs add <pack>` installs a pack's mini-apps with its other
 artifacts. Users can opt out at install time with `--no-apps`, add or remove

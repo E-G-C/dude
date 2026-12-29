@@ -1810,7 +1810,8 @@ function buildWorkItem({
  * Assemble the 067 read-only progress report for Canvas. For authoritative
  * tracked work, `workProgress` runs with `tracked: true` (preventing Markdown
  * backfill and reporting `phases.state: 'not-exposed'`) while Canvas supplies
- * the tracked board's stage derived through `workStage`.
+ * the tracked board's stage derived through `workStage`. A design also says whether its mockup exists.
+ * @param {string} root
  * @param {{
  *   item: ReturnType<typeof buildWorkItem>,
  *   ideaBytes: Buffer | null,
@@ -1820,7 +1821,7 @@ function buildWorkItem({
  *   trackedStage?: { value: string | null, reason: string | null, source: string | null } | null,
  * }} input
  */
-function assembleProgress({ item, ideaBytes, specBytes, tasksBytes, tracked = false, trackedStage = null }) {
+function assembleProgress(root, { item, ideaBytes, specBytes, tasksBytes, tracked = false, trackedStage = null }) {
   const report = workProgress({
     item,
     ideaBytes,
@@ -1838,8 +1839,33 @@ function assembleProgress({ item, ideaBytes, specBytes, tasksBytes, tracked = fa
     ...report,
     stage,
     phases,
+    design: report.design && { ...report.design, mockup: hasMockup(root, specBytes) },
     requests: { ...report.requests, items: [] },
   };
+}
+
+/** Whether the file at the spec's `preview_path` exists. @param {string} root @param {Buffer | null} specBytes */
+function hasMockup(root, specBytes) {
+  try {
+    const { scalars } = parseFrontmatterScalars(String(specBytes));
+    return fs.lstatSync(resolveMutationPath(root, scalars.get('preview_path')?.value ?? '')).isFile();
+  } catch { return false; }
+}
+
+/**
+ * The same for a row of the work index, or null without a design.
+ * @param {string} root
+ * @param {{ ideaPath: string, specPath: string | null, slug: string, status: string }} context
+ */
+function indexDesign(root, { ideaPath, specPath, slug, status }) {
+  if (!specPath) return null;
+  try {
+    const { design } = assembleProgress(root, {
+      item: buildWorkItem({ ideaPath, specPath, ownerSpecPath: specPath, slug, status }),
+      ideaBytes: null, specBytes: readSafeFile(root, specPath, 8 * 1024 * 1024), tasksBytes: null, tracked: true,
+    });
+    return design && { status: design.status, mockup: design.mockup };
+  } catch { return null; }
 }
 
 /**
@@ -2709,7 +2735,7 @@ export async function readNowProjection(input, options = {}) {
  *
  * contexts/coverage.inventory are the captured base inventory, including resolved
  * ideas. items has one row per exact ideaPath + specPath, with lane, basis, group,
- * nullable taskCounts, counted sources and scoped availability. It is not a
+ * nullable taskCounts and design, counted sources and scoped availability. It is not a
  * backlog graph, a readiness authority, or a source of selected instructions.
  * A failed enrichment leaves the healthy base inventory discoverable.
  *
@@ -2786,6 +2812,7 @@ export async function readWorkIndex({ root }, options = {}) {
         classificationWords: meta.classificationWords,
         dependsOn: meta.dependsOn,
         epic: null,
+        design: indexDesign(root, context),
         availability: { state: 'unavailable', reason: 'Work status has not been established.' },
       };
     });
@@ -3168,7 +3195,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
         slug: idea.slug,
         status: 'resolved',
       });
-      const progress = assembleProgress({
+      const progress = assembleProgress(root, {
         item: workItem,
         ideaBytes,
         specBytes: null,
@@ -3222,7 +3249,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
           tasksAvailable: false,
           unavailableDetail: 'The linked feature specification is unavailable.',
         });
-        const progress = assembleProgress({
+        const progress = assembleProgress(root, {
           item: failedWorkItem,
           ideaBytes,
           specBytes: null,
@@ -3286,7 +3313,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
         tasksAvailable: false,
         unavailableDetail: 'Tracked authority could not be read.',
       });
-      const progress = assembleProgress({
+      const progress = assembleProgress(root, {
         item: failedWorkItem,
         ideaBytes,
         specBytes,
@@ -3330,7 +3357,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
           tasksAvailable: false,
           unavailableDetail: isDraft ? null : TRACKED_STAGE_ABSENT_REASON,
         });
-        const progress = assembleProgress({
+        const progress = assembleProgress(root, {
           item: workItem,
           ideaBytes,
           specBytes,
@@ -3388,7 +3415,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
           tasksAvailable: false,
           unavailableDetail: failedReason,
         });
-        const progress = assembleProgress({
+        const progress = assembleProgress(root, {
           item: failedWorkItem,
           ideaBytes,
           specBytes,
@@ -3438,7 +3465,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
             tasksAvailable: false,
             unavailableDetail: failedReason,
           });
-          const progress = assembleProgress({
+          const progress = assembleProgress(root, {
             item: failedWorkItem,
             ideaBytes,
             specBytes,
@@ -3497,7 +3524,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
           tasksAvailable: false,
           unavailableDetail: failedReason,
         });
-        const progress = assembleProgress({
+        const progress = assembleProgress(root, {
           item: failedWorkItem,
           ideaBytes,
           specBytes,
@@ -3533,7 +3560,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
         unavailableDetail: hasExecutable ? null : TRACKED_STAGE_ABSENT_REASON,
       });
       const stage = hasExecutable ? workStage(trackedWorkItem, { tracked: false }) : null;
-      const progress = assembleProgress({
+      const progress = assembleProgress(root, {
         item: trackedWorkItem,
         ideaBytes,
         specBytes,
@@ -3590,7 +3617,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
         slug: idea.slug,
         status: idea.status,
       });
-      const progress = assembleProgress({
+      const progress = assembleProgress(root, {
         item: workItem,
         ideaBytes,
         specBytes: null,
@@ -3642,7 +3669,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
         tasksAvailable: false,
         unavailableDetail: 'The task file is unavailable.',
       });
-      const progress = assembleProgress({
+      const progress = assembleProgress(root, {
         item: failedWorkItem,
         ideaBytes,
         specBytes,
@@ -3680,7 +3707,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
         tasksAvailable: false,
         unavailableDetail: 'Task state is unavailable because the tasks file is incomplete or ambiguous.',
       });
-      const progress = assembleProgress({
+      const progress = assembleProgress(root, {
         item: failedWorkItem,
         ideaBytes,
         specBytes,
@@ -3714,7 +3741,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
       counts: taskData.counts,
       ownBlocked,
     });
-    const progress = assembleProgress({
+    const progress = assembleProgress(root, {
       item: workItem,
       ideaBytes,
       specBytes,

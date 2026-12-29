@@ -17,6 +17,17 @@ It is maintained by `dude-compose`. Do not hand-edit the `installed` map.
         "location": "/Users/eg/work/AI/ghc-app/dude/packs"
       }
     },
+    "agent-ui": {
+      "files": [
+        ".github/agents/dude-pack-agent-ui-specialist.agent.md",
+        ".github/skills/dude-pack-agent-ui-a2ui",
+        ".github/skills/dude-pack-agent-ui-ag-ui"
+      ],
+      "source": {
+        "type": "local",
+        "location": "/Users/eg/work/AI/ghc-app/copilot-worktrees/dude/e-g-c-fuzzy-funicular/packs"
+      }
+    },
     "authoring": {
       "files": [
         ".github/agents/dude-pack-authoring-agent-smith.agent.md",
@@ -31,7 +42,7 @@ It is maintained by `dude-compose`. Do not hand-edit the `installed` map.
       ],
       "source": {
         "type": "local",
-        "location": "/Users/eg/work/AI/ghc-app/dude/packs"
+        "location": "/Users/eg/work/AI/ghc-app/copilot-worktrees/dude/e-g-c-fuzzy-funicular/packs"
       }
     },
     "clearline": {

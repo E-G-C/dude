@@ -23,6 +23,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './comp
 import { plural } from './diagrams.jsx';
 import { cn } from './lib/utils.js';
 import { Notice, ResponseStatus, ScopeIdentity, scopeLabel } from './needs-you.jsx';
+import { Coded } from './next-card.jsx';
 import { requestKey } from './use-canvas-data.js';
 
 export function loadReviewEngine() {
@@ -775,7 +776,7 @@ export function ReviewWorkspace({ entry, active, theme, data, onReturn, onReview
         </Button>
         <div className="dude-review-identity" tabIndex={0} role="group" aria-label="Review request identity, scrollable">
           <span className="dude-eyebrow">Reviewing · {scopeTitle || scopeLabel(entry.record.request.scope)}</span>
-          <h1 className="dude-review-prompt">{requestDisplay.title}</h1>
+          <h1 className="dude-review-prompt"><Coded title={requestDisplay.title} /></h1>
         </div>
         <span className="dude-review-mode" data-review-mode-tag="">
           {doing ? <Spinner size="xs" label={doing} /> : shown ? <><Lock aria-hidden="true" />Paused on {shown.name}</> : <><Play aria-hidden="true" />Playing</>}

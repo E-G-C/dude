@@ -15,6 +15,7 @@ import {
   A2UI_LIMITS,
   A2uiError,
   DEFAULT_A2UI_CATALOG_ID,
+  expandA2uiSurface,
   parseA2uiMessages,
   parseA2uiSurface,
   resolveDynamic,
@@ -719,4 +720,40 @@ test('validateMiniAppSurfaceCapabilities accepts valid surfaces (including > 4 K
       `expected invalid_component for static setPaths.when=${JSON.stringify(badStaticWhen)}`,
     );
   }
+});
+
+test('124: mini-app widgets work in a list and accept weight and accessibility', () => {
+  const registry = createMiniAppA2uiRegistry();
+  const surface = parseA2uiSurface({
+    version: '1.0',
+    surfaceId: 's-suggestions',
+    dataModel: { draft: '', suggestions: [{ text: 'Shorter' }, { text: 'Friendlier' }] },
+    components: [
+      { id: 'root', component: 'List', children: { path: '/suggestions', componentId: 'suggestion' } },
+      { id: 'suggestion', component: 'Row', children: ['copy', 'use'] },
+      {
+        id: 'copy',
+        component: 'CopyAction',
+        '@catalogId': DUDE_MINI_APP_CATALOG_ID,
+        label: 'Copy',
+        content: { '@path': 'text' },
+        weight: 1,
+        '@accessibility': { description: { '@path': 'text' } },
+      },
+      {
+        id: 'use',
+        component: 'Button',
+        label: 'Use',
+        action: { functionCall: { '@call': 'setPaths', args: { updates: { '/draft': { '@path': 'text' } } } } },
+      },
+    ],
+  }, { registry, allowPartialDegradation: false });
+  assert.equal(validateMiniAppSurfaceCapabilities(surface, makeFullCapabilities()).ok, true);
+
+  const model = surface.initialDataModel;
+  const shown = Object.values(expandA2uiSurface(surface, model, registry).componentsById);
+  const [copy, use] = ['copy', 'use'].map((id) => /** @type {any} */ (shown.filter((node) => node.sourceId === id)[1]));
+  assert.equal(resolveDynamic(copy.content, model, registry), 'Friendlier');
+  assert.deepEqual([copy.weight, resolveDynamic(copy.accessibility, model, registry)], [1, { description: 'Friendlier' }]);
+  assert.deepEqual(resolveDynamic(use.action.functionCall.args, model, registry), { updates: { '/draft': 'Friendlier' } });
 });

@@ -1,9 +1,10 @@
-import React, { Component, useCallback, useMemo } from 'react';
-import { AlertCircle, Info } from 'lucide-react';
+import React, { Component, Fragment, useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { AlertCircle } from 'lucide-react';
 import {
-  A2UI_EXCLUDED_COMPONENTS,
   A2UI_LIMITS,
+  a2uiText,
   evaluateA2uiChecks,
+  expandA2uiSurface,
   getA2uiPath,
   getPointer,
   parseA2uiSurface,
@@ -11,114 +12,18 @@ import {
   setPointer,
 } from '../../lib/a2ui.mjs';
 import { cn } from '../lib/utils.js';
-import { DEFAULT_A2UI_RENDERER_REGISTRY } from './catalog.jsx';
+import { DEFAULT_A2UI_RENDERER_REGISTRY, DegradedNote } from './catalog.jsx';
 
-const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-const MAX_EXPANDED_NODES = A2UI_LIMITS.maxComponents * 4;
+/** @param {Record<string, any> | undefined} map @param {string | undefined} key */
+const own = (map, key) => (map && key && Object.hasOwn(map, key) ? map[key] : undefined);
 
-function lookupProtocolDescriptor(node, protocolRegistry, surfaceCatalogId) {
-  const comp = typeof node?.component === 'string' ? node.component : '';
-  if (!comp || !protocolRegistry) return null;
-  const explicitCid = typeof node['@catalogId'] === 'string' ? node['@catalogId'] : undefined;
-  if (explicitCid !== undefined && explicitCid !== protocolRegistry.catalogId) {
-    const cat = protocolRegistry.catalogs && Object.hasOwn(protocolRegistry.catalogs, explicitCid)
-      ? protocolRegistry.catalogs[explicitCid]
-      : null;
-    return cat?.components && Object.hasOwn(cat.components, comp) ? cat.components[comp] : null;
-  }
-  if (surfaceCatalogId && protocolRegistry.catalogs && Object.hasOwn(protocolRegistry.catalogs, surfaceCatalogId)) {
-    const cat = protocolRegistry.catalogs[surfaceCatalogId];
-    if (cat?.components && Object.hasOwn(cat.components, comp)) return cat.components[comp];
-  }
-  return protocolRegistry.components && Object.hasOwn(protocolRegistry.components, comp)
-    ? protocolRegistry.components[comp]
-    : null;
-}
-
-function getChildIds(node, protocolRegistry, surfaceCatalogId) {
-  if (!node || node.degraded === true) return [];
-  const desc = lookupProtocolDescriptor(node, protocolRegistry, surfaceCatalogId);
-  if (desc && typeof desc.getChildren === 'function') {
-    return desc.getChildren(node).filter((cid) => typeof cid === 'string');
-  }
-  /** @type {string[]} */
-  const out = [];
-  if (Array.isArray(node.children)) {
-    for (const cid of node.children) {
-      if (typeof cid === 'string') out.push(cid);
-    }
-  }
-  if (typeof node.child === 'string') out.push(node.child);
-  if (Array.isArray(node.tabItems)) {
-    for (const tab of node.tabItems) {
-      if (tab && typeof tab.child === 'string') out.push(tab.child);
-    }
-  }
-  const explicitCid = typeof node['@catalogId'] === 'string' ? node['@catalogId'] : undefined;
-  const isBasicModal = node.component === 'Modal' && (!explicitCid || explicitCid === protocolRegistry?.catalogId);
-  if (isBasicModal) {
-    if (typeof node.trigger === 'string') out.push(node.trigger);
-    if (typeof node.content === 'string') out.push(node.content);
-  }
-  return out;
-}
-
-function resolveRenderer(node, activeRegistry, surfaceCatalogId) {
-  const compName = typeof node?.component === 'string' ? node.component : '';
-  if (!compName || Object.hasOwn(A2UI_EXCLUDED_COMPONENTS, compName)) return null;
-  const explicitCid = typeof node['@catalogId'] === 'string' ? node['@catalogId'] : undefined;
-  if (explicitCid !== undefined) {
-    const cat = activeRegistry.catalogs && Object.hasOwn(activeRegistry.catalogs, explicitCid)
-      ? activeRegistry.catalogs[explicitCid]
-      : null;
-    if (cat?.components && Object.hasOwn(cat.components, compName)) {
-      return cat.components[compName];
-    }
-    if (explicitCid === activeRegistry.protocolRegistry?.catalogId) {
-      return Object.hasOwn(activeRegistry.components, compName) ? activeRegistry.components[compName] : null;
-    }
-    return null;
-  }
-  if (surfaceCatalogId && activeRegistry.catalogs && Object.hasOwn(activeRegistry.catalogs, surfaceCatalogId)) {
-    const cat = activeRegistry.catalogs[surfaceCatalogId];
-    if (cat?.components && Object.hasOwn(cat.components, compName)) {
-      return cat.components[compName];
-    }
-  }
-  return Object.hasOwn(activeRegistry.components, compName) ? activeRegistry.components[compName] : null;
-}
-
-/**
- * Pure bounded DAG expansion guard capping total visited render edges at
- * `MAX_EXPANDED_NODES` (`A2UI_LIMITS.maxComponents * 4` = 256).
- */
-export function exceedsA2uiExpandedLimit(
-  parsed,
-  protocolRegistry = DEFAULT_A2UI_RENDERER_REGISTRY.protocolRegistry,
-  limit = MAX_EXPANDED_NODES,
-) {
-  if (!parsed || !parsed.componentsById || typeof parsed.rootId !== 'string') return false;
-  let expanded = 0;
-  const walk = (id, ancestors) => {
-    if (typeof id !== 'string' || !Object.hasOwn(parsed.componentsById, id)) return false;
-    if (ancestors.has(id)) return false;
-    expanded += 1;
-    if (expanded > limit) return true;
-    const node = parsed.componentsById[id];
-    if (!node || node.degraded === true) return false;
-    const children = getChildIds(node, protocolRegistry, parsed.catalogId);
-    if (children.length === 0) return false;
-    ancestors.add(id);
-    for (const cid of children) {
-      if (walk(cid, ancestors)) {
-        ancestors.delete(id);
-        return true;
-      }
-    }
-    ancestors.delete(id);
-    return false;
-  };
-  return walk(parsed.rootId, new Set());
+/** The renderer of `node`, or nothing for a part that Canvas leaves out or doesn't know. */
+function resolveRenderer(node, registry, surfaceCatalogId) {
+  if (node.degraded === true) return undefined;
+  const explicit = node['@catalogId'];
+  const special = own(own(registry.catalogs, explicit ?? surfaceCatalogId)?.components, node.component);
+  if (special || (explicit !== undefined && explicit !== registry.protocolRegistry.catalogId)) return special;
+  return own(registry.components, node.component);
 }
 
 class A2uiErrorBoundary extends Component {
@@ -144,49 +49,6 @@ class A2uiErrorBoundary extends Component {
   }
 }
 
-function mergeErrorMaps(primary, secondary) {
-  /** @type {Record<string, string[]>} */
-  const merged = Object.create(null);
-  const addFrom = (source) => {
-    if (!source || typeof source !== 'object') return;
-    for (const key of Object.keys(source)) {
-      if (UNSAFE_KEYS.has(key)) continue;
-      const list = source[key];
-      if (!Array.isArray(list) || list.length === 0) continue;
-      if (!Object.hasOwn(merged, key)) merged[key] = [];
-      for (const message of list) {
-        if (typeof message === 'string' && message && !merged[key].includes(message)) {
-          merged[key].push(message);
-        }
-      }
-    }
-  };
-  addFrom(primary);
-  addFrom(secondary);
-  return merged;
-}
-
-function DegradedNode({ node }) {
-  const reason = typeof node.reason === 'string' && node.reason
-    ? node.reason
-    : `Unsupported component "${node.component}" omitted.`;
-  const detail = typeof node.detail === 'string' && node.detail ? node.detail : '';
-  return (
-    <div
-      className="dude-a2ui-degraded"
-      data-a2ui-degraded="true"
-      data-a2ui-component-id={node.id}
-      role="note"
-    >
-      <Info aria-hidden="true" className="dude-a2ui-degraded-icon" />
-      <span className="min-w-0 flex-1 break-words">
-        {reason}
-        {detail ? ` (${detail})` : ''}
-      </span>
-    </div>
-  );
-}
-
 /**
  * Surface-agnostic reusable A2UI v1.0 host for internal Dude Canvas views.
  * Zero Inbox transport or receipt dependencies (`SC-004`).
@@ -206,9 +68,14 @@ export function A2uiSurface({
   fallback = null,
   className,
 }) {
+  const uid = useId();
+  // Someone pressed a button that its own rules block, so the fields say what is missing. That ends once the form is sent.
+  const [attempted, setAttempted] = useState(false);
+  useEffect(() => { if (disabled) setAttempted(false); }, [disabled]);
   const activeRegistry = registry && registry.components && registry.protocolRegistry
     ? registry
     : DEFAULT_A2UI_RENDERER_REGISTRY;
+  const { protocolRegistry } = activeRegistry;
 
   const effectiveMaxPayloadBytes = maxPayloadBytes !== undefined
     ? maxPayloadBytes
@@ -216,66 +83,62 @@ export function A2uiSurface({
       ? Math.max(A2UI_LIMITS.maxPayloadBytes, maxStringBytes + A2UI_LIMITS.maxPayloadBytes)
       : A2UI_LIMITS.maxPayloadBytes);
 
-  const parsedState = useMemo(() => {
-    if (!surface) return { ok: false, surface: null, error: 'missing_surface' };
+  const parsed = useMemo(() => {
     try {
-      const parsed = parseA2uiSurface(surface, {
-        registry: activeRegistry.protocolRegistry,
+      return parseA2uiSurface(surface, {
+        registry: protocolRegistry,
         allowPartialDegradation: true,
         maxPayloadBytes: effectiveMaxPayloadBytes,
         maxStringBytes,
       });
-      if (exceedsA2uiExpandedLimit(parsed, activeRegistry.protocolRegistry)) {
-        return { ok: false, surface: null, error: 'expanded_limit_exceeded' };
-      }
-      return { ok: true, surface: parsed, error: null };
     } catch {
-      return { ok: false, surface: null, error: 'invalid_surface' };
+      return null;
     }
-  }, [surface, activeRegistry.protocolRegistry, effectiveMaxPayloadBytes, maxStringBytes]);
+  }, [surface, protocolRegistry, effectiveMaxPayloadBytes, maxStringBytes]);
 
-  const normalized = parsedState.surface;
   const model = useMemo(() => {
     if (dataModel && typeof dataModel === 'object' && !Array.isArray(dataModel)) {
       return dataModel;
     }
-    return normalized ? normalized.initialDataModel : {};
-  }, [dataModel, normalized]);
+    return parsed ? parsed.initialDataModel : {};
+  }, [dataModel, parsed]);
 
-  const checkErrors = useMemo(() => {
-    if (!normalized || !showValidation) return null;
+  // Lists follow the data, so this runs again after every change. It fails when the data makes the surface too large.
+  const shown = useMemo(() => {
     try {
-      return evaluateA2uiChecks(
-        normalized,
-        model,
-        activeRegistry.protocolRegistry,
-        { maxStringBytes },
-      ).errorsByComponentId;
+      return expandA2uiSurface(parsed, model, protocolRegistry);
     } catch {
       return null;
     }
-  }, [normalized, showValidation, model, activeRegistry.protocolRegistry, maxStringBytes]);
+  }, [parsed, model, protocolRegistry]);
 
-  const mergedErrors = useMemo(
-    () => mergeErrorMaps(checkErrors, errorsByComponentId),
-    [checkErrors, errorsByComponentId],
-  );
+  // The rules of a button block it from the start. Messages on fields wait for an attempt to send.
+  const messages = useMemo(() => {
+    const merged = Object.create(null);
+    try {
+      const failed = Object.entries(evaluateA2uiChecks(shown, model, protocolRegistry, { maxStringBytes }).errorsByComponentId)
+        .filter(([id]) => showValidation || attempted || shown.componentsById[id].component === 'Button');
+      // A message about the whole form is on `root`. If that is a button, only its own rules block it, and `failed` has them.
+      const given = Object.entries(errorsByComponentId ?? {})
+        .filter(([id]) => shown.componentsById[id]?.component !== 'Button');
+      for (const [id, list] of [...failed, ...given]) {
+        merged[id] = [...new Set([...(merged[id] ?? []), ...list])];
+      }
+    } catch {
+      // Without a surface, there is nothing to check.
+    }
+    return merged;
+  }, [shown, model, protocolRegistry, maxStringBytes, showValidation, attempted, errorsByComponentId]);
 
   const resolve = useCallback(
     (expr, catalogId) => {
       try {
-        return resolveDynamic(
-          expr,
-          model,
-          activeRegistry.protocolRegistry,
-          0,
-          catalogId ?? normalized?.catalogId,
-        );
+        return resolveDynamic(expr, model, protocolRegistry, 0, catalogId ?? shown?.catalogId);
       } catch {
         return undefined;
       }
     },
-    [model, activeRegistry.protocolRegistry, normalized?.catalogId],
+    [model, protocolRegistry, shown?.catalogId],
   );
 
   const getValue = useCallback(
@@ -308,64 +171,87 @@ export function A2uiSurface({
     [disabled, onChange, model, maxStringBytes],
   );
 
-  if (!parsedState.ok || !normalized) {
-    return fallback ?? null;
-  }
+  if (!shown) return fallback;
 
-  const renderNode = (id, ancestors, keySuffix) => {
-    if (typeof id !== 'string' || !Object.hasOwn(normalized.componentsById, id)) return null;
-    if (ancestors.has(id)) return null;
-    const node = normalized.componentsById[id];
-    if (!node) return null;
+  // A button speaks for the part inside it, because a screen reader stops at the button.
+  const spokenText = (node, key) => a2uiText(resolve(node.accessibility?.[key], node['@catalogId'])).trim()
+    || (node.component === 'Button' && node.child ? spokenText(shown.componentsById[node.child], key) : '');
 
-    const nodeKey = keySuffix !== undefined ? `${id}:${keySuffix}` : id;
-    const Renderer = node.degraded === true ? null : resolveRenderer(node, activeRegistry, normalized.catalogId);
-    if (!Renderer) {
-      return <DegradedNode key={nodeKey} node={node} />;
-    }
+  /**
+   * What a renderer spreads for `node`, with only the keys that are set: `root` on its outer element, and
+   * `spoken` on the element that a screen reader names. `note` is the text of the description.
+   */
+  const describe = (node) => {
+    const { live, hidden } = node.accessibility ?? {};
+    const label = spokenText(node, 'label');
+    const description = spokenText(node, 'description');
+    const descriptionId = `${uid}${node.id}`;
+    return {
+      root: {
+        'data-a2ui-component-id': node.id,
+        ...(node.weight > 0 && { 'data-a2ui-weight': node.weight, style: { flexGrow: node.weight } }),
+        ...(live && { 'aria-live': live }),
+        ...(resolve(hidden, node['@catalogId']) === true && { 'aria-hidden': true, inert: true }),
+      },
+      spoken: {
+        ...(label && { 'aria-label': label, 'aria-labelledby': undefined }),
+        ...(description && { 'aria-describedby': descriptionId }),
+      },
+      note: description && <span id={descriptionId} hidden>{description}</span>,
+    };
+  };
 
-    const nextAncestors = new Set(ancestors);
-    nextAncestors.add(id);
-    const nodeErrors = Object.hasOwn(mergedErrors, id) ? mergedErrors[id] : [];
-    const explicitCid = typeof node['@catalogId'] === 'string' ? node['@catalogId'] : undefined;
-    const nodeResolve = explicitCid && explicitCid !== normalized.catalogId
-      ? (expr) => resolve(expr, explicitCid)
-      : resolve;
+  const renderNode = (id, keySuffix) => {
+    const node = shown.componentsById[id];
+    const { root, spoken, note } = describe(node);
+    const Renderer = resolveRenderer(node, activeRegistry, shown.catalogId);
 
     return (
-      <Renderer
-        key={nodeKey}
-        node={node}
-        surface={normalized}
-        dataModel={model}
-        disabled={disabled}
-        errors={nodeErrors}
-        errorsByComponentId={mergedErrors}
-        protocolRegistry={activeRegistry.protocolRegistry}
-        surfaceContext={surfaceContext}
-        maxStringBytes={maxStringBytes}
-        resolve={nodeResolve}
-        getValue={getValue}
-        setValue={setValue}
-        renderChild={(childId, childKeySuffix) => renderNode(childId, nextAncestors, childKeySuffix)}
-        onAction={onAction}
-      />
+      <Fragment key={`${id}:${keySuffix}`}>
+        {Renderer ? (
+          <Renderer
+            node={node}
+            root={root}
+            spoken={spoken}
+            surface={shown}
+            dataModel={model}
+            disabled={disabled}
+            errors={messages[id] ?? []}
+            errorsByComponentId={messages}
+            protocolRegistry={protocolRegistry}
+            surfaceContext={surfaceContext}
+            maxStringBytes={maxStringBytes}
+            resolve={(expr) => resolve(expr, node['@catalogId'])}
+            getValue={getValue}
+            setValue={setValue}
+            describe={describe}
+            renderChild={renderNode}
+            onAction={onAction}
+            onBlocked={() => setAttempted(true)}
+          />
+        ) : (
+          <DegradedNote
+            root={{ ...root, ...spoken }}
+            reason={node.reason || `Unsupported component "${node.component}" omitted.`}
+            detail={node.detail}
+          />
+        )}
+        {note}
+      </Fragment>
     );
   };
 
-  const rootErrors = Object.hasOwn(mergedErrors, 'root') ? mergedErrors.root : [];
-
   return (
-    <A2uiErrorBoundary surfaceKey={normalized.surfaceId} fallback={fallback}>
+    <A2uiErrorBoundary surfaceKey={shown.surfaceId} fallback={fallback}>
       <div
         className={cn('dude-a2ui-surface', className)}
-        data-a2ui-surface={normalized.surfaceId}
+        data-a2ui-surface={shown.surfaceId}
       >
-        {renderNode(normalized.rootId, new Set())}
-        {rootErrors.length > 0 && (
+        {renderNode(shown.rootId)}
+        {messages.root && shown.componentsById.root.component !== 'Button' && (
           <div className="dude-a2ui-err" role="alert" data-a2ui-root-error="true">
-            {rootErrors.map((message, index) => (
-              <span key={index} className="dude-a2ui-err-row">
+            {messages.root.map((message) => (
+              <span key={message} className="dude-a2ui-err-row">
                 <AlertCircle aria-hidden="true" className="dude-a2ui-err-icon" />
                 <span className="min-w-0 flex-1 break-words">{message}</span>
               </span>

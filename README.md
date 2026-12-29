@@ -194,7 +194,7 @@ node .github/skills/dude-compose/compose.mjs list --use-case ui --json
 
 `--use-case <id>` returns exact matches. JSON pack objects include `use_cases`;
 a pack without a declaration returns `[]`. The source catalog currently holds
-19 direct pack entries. The `a2a` entry now contains its complete planned source
+21 direct pack entries. The `a2a` entry now contains its complete planned source
 provider set: one read-only JavaScript advisor plus protocol and JavaScript
 knowledge skills. Catalog source availability remains separate from installed
 host availability. Compose verification covered all 19 catalog packs with 56

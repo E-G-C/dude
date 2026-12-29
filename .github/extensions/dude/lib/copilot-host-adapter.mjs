@@ -31,7 +31,8 @@
  * @typedef {object} HostSessionAdapter
  * @property {string} hostKind
  * @property {string} sessionId
- * @property {(prompt: string) => Promise<string>} sendImmediate
+ * @property {(prompt: string, displayPrompt?: string) => Promise<string>} sendImmediate Chat shows
+ *   `displayPrompt` instead of the prompt, and the `user_message` event has it as its content.
  * @property {() => Promise<HostPendingQueue>} readPendingQueue
  * @property {HostIdleMetadataProbe} [probeIdleMetadata]
  * @property {(message: string) => Promise<void>} [log]
@@ -40,13 +41,19 @@
 /**
  * Narrow host-agnostic lifecycle event union consumed by core runtime modules.
  *
+ * `assistant_idle` is the end of a reply, and `idle` comes only once background work has ended, too. A
+ * `notification` usually says that a background agent or command has finished. With
+ * `isAutopilotContinuation`, the runtime sent the message itself, not the user.
+ *
  * @typedef {(
  *   { readonly type: 'context_changed', readonly cwd: string } |
  *   { readonly type: 'shutdown' } |
  *   { readonly type: 'abort' } |
  *   { readonly type: 'error' } |
  *   { readonly type: 'turn_start' } |
- *   { readonly type: 'user_message', readonly content: string, readonly messageId: string | null, readonly delivery: string } |
+ *   { readonly type: 'assistant_idle' } |
+ *   { readonly type: 'notification' } |
+ *   { readonly type: 'user_message', readonly content: string, readonly messageId: string | null, readonly delivery: string, readonly isAutopilotContinuation?: boolean } |
  *   { readonly type: 'pending_modified' } |
  *   { readonly type: 'idle', readonly id: string | null, readonly aborted: boolean }
  * )} HostSessionEvent
@@ -57,6 +64,8 @@ const SIMPLE_HOST_EVENT_TYPES = new Set([
   'abort',
   'error',
   'turn_start',
+  'assistant_idle',
+  'notification',
   'pending_modified',
 ]);
 
@@ -108,7 +117,7 @@ export function isHostSessionEvent(value) {
       && typeof candidate.cwd === 'string';
   }
   if (type === 'user_message') {
-    return keys.length === 4
+    return keys.length === (candidate.isAutopilotContinuation === true ? 5 : 4)
       && Object.hasOwn(candidate, 'content')
       && Object.hasOwn(candidate, 'messageId')
       && Object.hasOwn(candidate, 'delivery')
@@ -160,14 +169,14 @@ export function createCopilotHostAdapter(copilotSession) {
     get sessionId() {
       return typeof session.sessionId === 'string' ? session.sessionId : '';
     },
-    /** @param {string} prompt */
-    async sendImmediate(prompt) {
+    /** @param {string} prompt @param {string} [displayPrompt] */
+    async sendImmediate(prompt, displayPrompt) {
       const send = session.send;
       if (typeof send !== 'function') {
         throw new TypeError('Copilot session.send is not a function.');
       }
-      return /** @type {(input: { prompt: string, mode: 'immediate' }) => Promise<string>} */ (send)
-        .call(session, { prompt, mode: 'immediate' });
+      return /** @type {(input: { prompt: string, mode: 'immediate', displayPrompt?: string }) => Promise<string>} */ (send)
+        .call(session, { prompt, mode: 'immediate', ...(displayPrompt === undefined ? {} : { displayPrompt }) });
     },
     async readPendingQueue() {
       const queue = session.rpc?.queue;
@@ -242,13 +251,18 @@ export function normalizeCopilotEvent(event) {
       return Object.freeze({ type: 'error' });
     case 'assistant.turn_start':
       return Object.freeze({ type: 'turn_start' });
+    case 'assistant.idle':
+      return Object.freeze({ type: 'assistant_idle' });
+    case 'system.notification':
+      return Object.freeze({ type: 'notification' });
     case 'user.message': {
       const content = typeof raw.data?.content === 'string' ? raw.data.content : '';
       const messageId = typeof raw.data?.messageId === 'string' && raw.data.messageId.length > 0
         ? raw.data.messageId
         : null;
       const delivery = typeof raw.data?.delivery === 'string' ? raw.data.delivery : 'unknown';
-      return Object.freeze({ type: 'user_message', content, messageId, delivery });
+      return Object.freeze({ type: 'user_message', content, messageId, delivery,
+        ...(raw.data?.isAutopilotContinuation === true ? { isAutopilotContinuation: true } : {}) });
     }
     case 'pending_messages.modified':
       return Object.freeze({ type: 'pending_modified' });

@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "submissionId": "97c38090-cd0a-4bff-93d7-c24460b773d6",
+  "scope": {
+    "kind": "feature",
+    "ideaPath": ".dude/ideas/113-canvas-next-actions.md",
+    "specPath": ".dude/specs/113-canvas-next-actions/spec.md"
+  },
+  "preview": {
+    "artifact": {
+      "path": ".dude/specs/113-canvas-next-actions/design/canvas-next-actions.html",
+      "revision": "sha256:4224db0a71173215959054b7461ea5d4da22af944ec2670998ce65167f96f725"
+    },
+    "assets": []
+  },
+  "requestRef": "idea-113:mockup-round-2",
+  "requestRevision": "r2",
+  "state": {
+    "snapshots": [],
+    "notes": "",
+    "palette": null,
+    "tool": "select",
+    "selectedId": null,
+    "caret": null
+  }
+}

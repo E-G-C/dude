@@ -15,7 +15,6 @@ import {
   A2UI_LIMITS,
   A2uiError,
   createA2uiRegistry,
-  getA2uiPath,
   isA2uiFunctionCall,
   isA2uiPathBinding,
   parsePointer,
@@ -72,10 +71,10 @@ const MAX_SAMPLES = 8;
 const MAX_FILENAME_LENGTH = 128;
 const MAX_SET_PATHS_ENTRIES = 32;
 
+// Every A2UI component can have these.
+const COMMON_KEYS = ['id', 'component', '@catalogId', 'weight', 'accessibility'];
 const FILE_DROP_ZONE_ALLOWED_KEYS = new Set([
-  'id',
-  'component',
-  '@catalogId',
+  ...COMMON_KEYS,
   'value',
   'label',
   'hint',
@@ -87,9 +86,7 @@ const FILE_DROP_ZONE_ALLOWED_KEYS = new Set([
 ]);
 const FILE_DROP_SAMPLE_ALLOWED_KEYS = new Set(['id', 'label', 'name', 'mimeType', 'content']);
 const DIFF_VIEWER_ALLOWED_KEYS = new Set([
-  'id',
-  'component',
-  '@catalogId',
+  ...COMMON_KEYS,
   'before',
   'after',
   'beforeLabel',
@@ -97,17 +94,13 @@ const DIFF_VIEWER_ALLOWED_KEYS = new Set([
   'emptyText',
 ]);
 const COPY_ACTION_ALLOWED_KEYS = new Set([
-  'id',
-  'component',
-  '@catalogId',
+  ...COMMON_KEYS,
   'label',
   'content',
   'variant',
 ]);
 const DOWNLOAD_ACTION_ALLOWED_KEYS = new Set([
-  'id',
-  'component',
-  '@catalogId',
+  ...COMMON_KEYS,
   'label',
   'content',
   'filename',
@@ -115,9 +108,7 @@ const DOWNLOAD_ACTION_ALLOWED_KEYS = new Set([
   'variant',
 ]);
 const MARKDOWN_PREVIEW_ALLOWED_KEYS = new Set([
-  'id',
-  'component',
-  '@catalogId',
+  ...COMMON_KEYS,
   'content',
   'label',
   'emptyText',
@@ -534,12 +525,8 @@ function assertDynamicStringProp(value, fieldLabel, required) {
     }
     return;
   }
-  const ptr = getA2uiPath(value);
-  if (ptr !== null) {
-    parsePointer(ptr);
-    return;
-  }
-  if (isA2uiFunctionCall(value)) {
+  // The parser has checked the path, which is relative inside a list.
+  if (isA2uiPathBinding(value) || isA2uiFunctionCall(value)) {
     return;
   }
   throw new A2uiError('invalid_component', `${fieldLabel} must be a string or dynamic expression.`);
@@ -640,10 +627,6 @@ function validateStaticSetPathsCall(fnCall, buttonId) {
         `Button "${buttonId}" setPaths.when must be a boolean or dynamic expression.`,
       );
     }
-    const whenPtr = getA2uiPath(rawWhen);
-    if (whenPtr !== null) {
-      parsePointer(whenPtr);
-    }
   }
 }
 
@@ -663,11 +646,9 @@ function validateFileDropZoneNode(node, fileDropCap) {
   }
   assertAllowedNodeKeys(node, FILE_DROP_ZONE_ALLOWED_KEYS, `FileDropZone "${id}"`);
 
-  const boundPtr = getA2uiPath(node.value);
-  if (boundPtr === null) {
+  if (!isA2uiPathBinding(node.value)) {
     throw new A2uiError('invalid_component', `FileDropZone "${id}" requires a path-bound "value".`);
   }
-  parsePointer(boundPtr);
 
   assertDynamicStringProp(node.label, `FileDropZone "${id}".label`, false);
   assertDynamicStringProp(node.hint, `FileDropZone "${id}".hint`, false);

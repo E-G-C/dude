@@ -166,7 +166,12 @@ const MESSAGES = {
   provider_unavailable: 'The joined provider is unavailable. Your input stays in this tab.',
   identity_mismatch: 'The workspace or request identity changed. Nothing will be retried automatically.',
   invalid_input: 'The provider did not accept this response. Check the highlighted fields and try again; your draft stays here.',
+  next_outdated: 'This question is outdated or already answered. Nothing was sent.',
+  next_send_failed: "Canvas couldn't confirm that Dude got your answer. Check the chat before you send it again.",
 };
+
+/** 113: why the answer to a next step that is no longer the current one wasn't sent. */
+export const OUTDATED = MESSAGES.next_outdated;
 
 async function json(path, { body, signal } = {}) {
   const mkErr = (msg, extra) => Object.assign(new Error(msg), extra);
@@ -667,6 +672,26 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     }
   };
 
+  /**
+   * 113: answer Dude's next step, or close a note. Unlike all other sends, it doesn't wait until Dude is idle.
+   * Returns why nothing was sent, or null. A second click while the first one is on its way returns undefined.
+   */
+  const answerNext = async body => {
+    if (locks.current.has('next')) return undefined;
+    locks.current.add('next');
+    const { signal } = lifetime.current;
+    let problem = null;
+    try { await json('/api/needs-you/next', { body, signal }); }
+    catch (error) { problem = error.code === 'next_outdated' ? error.message : MESSAGES.next_send_failed; }
+    // The event rereads the whole workspace. The card shouldn't wait for that.
+    try {
+      const { next } = await json('/api/needs-you', { signal });
+      update(previous => ({ ...previous, needs: { ...previous.needs, next } }));
+    } catch { /* The next read gets it. */ }
+    locks.current.delete('next');
+    return problem;
+  };
+
   const capture = async (intent, continuation, record = null) => {
     const cur = current.current, feed = cur.needs;
     const key = `${authorityKey(feed)}|capture|${record?.requestHandle || 'new'}`;
@@ -1117,7 +1142,8 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     }
   }, [queue]);
 
-  return { ...data, packsLoading: data.packsLoading || data.discovering,
+  // A newly selected item is read right after this render, so what is known about it by now is already old.
+  return { ...data, packsLoading: data.packsLoading || data.discovering, selecting: data.selecting || Boolean(selection && target.current !== selection.ideaPath),
     refresh: () => {
       queue(true);
       // A catalog already read (or tried) is read again with the work; an unread one waits for its view.
@@ -1128,7 +1154,7 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     reconcile: () => queue(),
     // Reload packs is the existing full workspace refresh plus the one explicit catalog discovery.
     reloadPacks: () => { if (!packsWanted.current) return Promise.resolve(null); queue(true, false); return discover(); }, addSource, removeSource,
-    rereadUpdates, updateAction, githubAction, respond, capture, packAction, requestImport, openReview, readHistory, readAbout,
+    rereadUpdates, updateAction, githubAction, answerNext, respond, capture, packAction, requestImport, openReview, readHistory, readAbout,
     readCatalog, lifecycleAction, invokePackApp, readAguiSurface, startAguiRun, readNewWorkIssues, readNewWorkFiles, attachmentContentUrl,
     uploadNewWorkAttachment, replaceNewWorkAttachment, removeNewWorkAttachment, submitNewWork };
 }

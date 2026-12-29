@@ -1210,7 +1210,7 @@ test('T018 release ships the lazy A2A runtime and notice byte-for-byte, and its 
       'dude_needs_you', 'dude_mini_app_run', 'dude_a2a_propose', 'dude_a2a_ask', 'dude_a2a_receive', 'dude_a2a_reply', 'dude_a2a_verify', 'dude_a2a_conversation',
     ]);
     assert.deepEqual(report.canvasIds, ['dude'], 'the Dude canvas is still registered');
-    assert.deepEqual(report.needsYouOps, ['request', 'acknowledge']);
+    assert.deepEqual(report.needsYouOps, ['request', 'acknowledge', 'next']);
     assert.equal(report.hasOnEvent, true);
     assert.equal(report.importsAtStart, 0, 'the released runtime is not loaded at startup');
     for (const [phase, outcomes] of [

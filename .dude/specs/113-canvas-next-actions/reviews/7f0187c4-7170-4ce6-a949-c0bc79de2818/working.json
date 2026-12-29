@@ -1,0 +1,365 @@
+{
+  "version": 2,
+  "submissionId": "7f0187c4-7170-4ce6-a949-c0bc79de2818",
+  "scope": {
+    "kind": "feature",
+    "ideaPath": ".dude/ideas/113-canvas-next-actions.md",
+    "specPath": ".dude/specs/113-canvas-next-actions/spec.md"
+  },
+  "preview": {
+    "artifact": {
+      "path": ".dude/specs/113-canvas-next-actions/design/canvas-next-actions.html",
+      "revision": "sha256:91ef1614d15a0f305271a21fa4c6e06ea2ea4ecb725f50a8b1139e602057d045"
+    },
+    "assets": []
+  },
+  "requestRef": "idea-113:mockup-round-1",
+  "requestRevision": "r1",
+  "state": {
+    "snapshots": [
+      {
+        "id": "7192d37a-df79-4a63-9207-317b548a97cd",
+        "label": "Screen A",
+        "trace": [
+          {
+            "kind": "click",
+            "target": {
+              "selector": "#_nr_0_-0",
+              "tag": "button",
+              "type": "button",
+              "name": ""
+            },
+            "x": 0.15841086245914004,
+            "y": 0.4337158203125
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "div.mockslot:nth-of-type(2) > button.mockback",
+              "tag": "button",
+              "type": "button",
+              "name": ""
+            },
+            "x": 0.5104404281452887,
+            "y": 0.34765625
+          }
+        ],
+        "view": {
+          "viewport": {
+            "width": 1200,
+            "height": 713,
+            "scrollX": 0,
+            "scrollY": 0,
+            "deviceScale": 2,
+            "theme": "light",
+            "documentWidth": 1200,
+            "documentHeight": 713
+          },
+          "scrolls": [
+            {
+              "selector": "div.dude-page.mockpage",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            }
+          ],
+          "signature": "sha256:5e488a4ccfd7cf1f0374a8416cb17d2b688ee825a2eb5e849fb41be2dab225b5"
+        },
+        "stateRevision": "sha256:081071e5fe9198b964cd8ad648cb4784613357c060e9c8a116bf8a0a174ddfe8",
+        "annotations": [
+          {
+            "id": "e9c779d0-8efe-4bdb-a913-4b1751efbc11",
+            "tool": "comment",
+            "x1": 1101.0234375,
+            "y1": 155.26171875,
+            "x2": 1101.0234375,
+            "y2": 155.26171875,
+            "comment": "This should be a button at the bottom of the message as in the other scenarios",
+            "replacement": "",
+            "styleNote": "",
+            "element": {
+              "selector": "#_nr_b_-0",
+              "selectorMatches": 1,
+              "tag": "button",
+              "text": "Got it",
+              "rect": {
+                "x": 1054.86,
+                "y": 130.72,
+                "width": 62.14,
+                "height": 32
+              },
+              "styles": {
+                "color": "rgb(32, 31, 30)",
+                "background-color": "rgb(255, 255, 255)",
+                "background-image": "none",
+                "font-family": "system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif",
+                "font-size": "14px",
+                "font-weight": "500",
+                "line-height": "20px",
+                "letter-spacing": "normal",
+                "text-align": "center",
+                "display": "flex",
+                "position": "static",
+                "width": "62.140625px",
+                "height": "32px",
+                "margin": "0px",
+                "padding": "4px 12px",
+                "gap": "6px",
+                "border": "1px solid rgb(118, 118, 118)",
+                "border-radius": "4px",
+                "opacity": "1",
+                "transform": "none",
+                "visibility": "visible",
+                "overflow": "visible",
+                "clip-path": "none",
+                "filter": "none",
+                "box-shadow": "none"
+              }
+            },
+            "scrollBasis": [
+              {
+                "selector": "div.dude-page.mockpage",
+                "scrollLeft": 0,
+                "scrollTop": 0
+              }
+            ]
+          },
+          {
+            "id": "f20047ca-5b9e-4ea4-9f17-45431fe15a89",
+            "tool": "arrow",
+            "x1": 1040.68359375,
+            "y1": 175.03515625,
+            "x2": 603.765625,
+            "y2": 238.58984375,
+            "comment": "",
+            "replacement": "",
+            "styleNote": "",
+            "element": {
+              "selector": "li:nth-of-type(1) > div.mockslot:nth-of-type(2) > section.dude-status-card.dude-next",
+              "selectorMatches": 1,
+              "tag": "section",
+              "text": "Note100 Canvas Interactive ReviewNothing needed from you: testing is still runningWhen it finishes, I record both results, and the Coder fixes everything in one pass. Then it's tested and reviewed again.Got it",
+              "rect": {
+                "x": 514.39,
+                "y": 115.72,
+                "width": 621.61,
+                "height": 134
+              },
+              "styles": {
+                "color": "rgb(32, 31, 30)",
+                "background-color": "rgb(255, 255, 255)",
+                "background-image": "none",
+                "font-family": "system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif",
+                "font-size": "14px",
+                "font-weight": "400",
+                "line-height": "20px",
+                "letter-spacing": "normal",
+                "text-align": "left",
+                "display": "grid",
+                "position": "static",
+                "width": "621.609375px",
+                "height": "134px",
+                "margin": "0px",
+                "padding": "14px 18px 18px",
+                "gap": "0px 18px",
+                "border": "",
+                "border-radius": "4px",
+                "opacity": "1",
+                "transform": "none",
+                "visibility": "visible",
+                "overflow": "visible",
+                "clip-path": "none",
+                "filter": "none",
+                "box-shadow": "none"
+              }
+            },
+            "scrollBasis": [
+              {
+                "selector": "div.dude-page.mockpage",
+                "scrollLeft": 0,
+                "scrollTop": 0
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "dcafe410-6842-410a-a76c-fc25c42f788f",
+        "label": "Screen B",
+        "trace": [
+          {
+            "kind": "click",
+            "target": {
+              "selector": "#_nr_0_-0",
+              "tag": "button",
+              "type": "button",
+              "name": ""
+            },
+            "x": 0.15841086245914004,
+            "y": 0.4337158203125
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "div.mockslot:nth-of-type(2) > button.mockback",
+              "tag": "button",
+              "type": "button",
+              "name": ""
+            },
+            "x": 0.5104404281452887,
+            "y": 0.34765625
+          }
+        ],
+        "view": {
+          "viewport": {
+            "width": 1200,
+            "height": 713,
+            "scrollX": 0,
+            "scrollY": 0,
+            "deviceScale": 2,
+            "theme": "light",
+            "documentWidth": 1200,
+            "documentHeight": 713
+          },
+          "scrolls": [
+            {
+              "selector": "div.dude-page.mockpage",
+              "scrollLeft": 0,
+              "scrollTop": 869
+            }
+          ],
+          "signature": "sha256:b0c4edbe90da518f7f7d6b0dd2da66b8fdcf60f835b7a526683152ff9c7bfd76"
+        },
+        "stateRevision": "sha256:081071e5fe9198b964cd8ad648cb4784613357c060e9c8a116bf8a0a174ddfe8",
+        "annotations": [
+          {
+            "id": "9f3c2358-0924-4476-abeb-b126ebd5826e",
+            "tool": "box",
+            "x1": 135.52734375,
+            "y1": 204.87109375,
+            "x2": 365.1171875,
+            "y2": 223.72265625,
+            "comment": "This has not a clear representation, but also a feature that it wants to be worked on, it might probably reuse a link to the new work intake rather than offering an option to create an idea ad hoc. ",
+            "replacement": "",
+            "styleNote": "",
+            "element": {
+              "selector": "li:nth-of-type(5) > div.mockchat:nth-of-type(1) > blockquote",
+              "selectorMatches": 1,
+              "tag": "blockquote",
+              "text": "“Next: Share the feature you want to start, or tell me if you want to refresh the writing and release packs first.”",
+              "rect": {
+                "x": 90,
+                "y": 203.72,
+                "width": 388.39,
+                "height": 40.36
+              },
+              "styles": {
+                "color": "rgb(32, 31, 30)",
+                "background-color": "rgba(0, 0, 0, 0)",
+                "background-image": "none",
+                "font-family": "system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif",
+                "font-size": "14px",
+                "font-weight": "400",
+                "line-height": "20px",
+                "letter-spacing": "normal",
+                "text-align": "left",
+                "display": "block",
+                "position": "static",
+                "width": "388.390625px",
+                "height": "40.359375px",
+                "margin": "0px",
+                "padding": "0px",
+                "gap": "normal",
+                "border": "0px solid rgb(32, 31, 30)",
+                "border-radius": "0px",
+                "opacity": "1",
+                "transform": "none",
+                "visibility": "visible",
+                "overflow": "visible",
+                "clip-path": "none",
+                "filter": "none",
+                "box-shadow": "none"
+              }
+            },
+            "scrollBasis": [
+              {
+                "selector": "div.dude-page.mockpage",
+                "scrollLeft": 0,
+                "scrollTop": 869
+              }
+            ]
+          },
+          {
+            "id": "1f7a2d4b-abed-4772-9f83-269753914fee",
+            "tool": "arrow",
+            "x1": 392.16015625,
+            "y1": 232.5078125,
+            "x2": 528.0546875,
+            "y2": 256.953125,
+            "comment": "",
+            "replacement": "",
+            "styleNote": "",
+            "element": {
+              "selector": "li:nth-of-type(5) > div.mockslot:nth-of-type(2) > section.dude-status-card.dude-next",
+              "selectorMatches": 1,
+              "tag": "section",
+              "text": "QuestionWhat do you want to build?Your code is up to date. Only the writing and release packs are older than their sources.SendRefresh the packs first",
+              "rect": {
+                "x": 514.39,
+                "y": 188.72,
+                "width": 621.61,
+                "height": 280.36
+              },
+              "styles": {
+                "color": "rgb(32, 31, 30)",
+                "background-color": "rgb(255, 255, 255)",
+                "background-image": "none",
+                "font-family": "system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif",
+                "font-size": "14px",
+                "font-weight": "400",
+                "line-height": "20px",
+                "letter-spacing": "normal",
+                "text-align": "left",
+                "display": "flex",
+                "position": "static",
+                "width": "621.609375px",
+                "height": "280.359375px",
+                "margin": "0px",
+                "padding": "14px 18px 18px",
+                "gap": "0px",
+                "border": "",
+                "border-radius": "4px",
+                "opacity": "1",
+                "transform": "none",
+                "visibility": "visible",
+                "overflow": "visible",
+                "clip-path": "none",
+                "filter": "none",
+                "box-shadow": "none"
+              }
+            },
+            "scrollBasis": [
+              {
+                "selector": "div.dude-page.mockpage",
+                "scrollLeft": 0,
+                "scrollTop": 869
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "notes": "My only comment is to be explicit and that represent accurately the intention. So work harder on the visual representation of the intention itself. That's all. Overall, good job. ",
+    "palette": {
+      "stroke": "rgb(209, 52, 56)",
+      "background": "rgb(251, 250, 255)",
+      "foreground": "rgb(55, 48, 107)",
+      "highlightFill": "rgb(255, 244, 206)",
+      "highlightStroke": "rgb(122, 88, 0)",
+      "selection": "rgb(74, 47, 161)",
+      "fontFamily": "-apple-system, BlinkMacSystemFont, Segoe UI, Noto Sans, Helvetica, Arial, sans-serif, Apple Color Emoji, Segoe UI Emoji"
+    },
+    "tool": "arrow",
+    "selectedId": null,
+    "caret": null
+  }
+}

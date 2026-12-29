@@ -3835,12 +3835,12 @@ test('extension lifecycle contains rejected session logs without touching stdout
       evaluations: 1,
       optionKeys: ['canvases', 'onEvent', 'tools'],
       toolNames: ['dude_needs_you', 'dude_mini_app_run', 'dude_a2a_propose', 'dude_a2a_ask', 'dude_a2a_receive', 'dude_a2a_reply', 'dude_a2a_verify', 'dude_a2a_conversation'],
-      operationNames: ['request', 'acknowledge'],
+      operationNames: ['request', 'acknowledge', 'next'],
       acknowledgmentKinds: ['canvas_response', 'outside_answer', 'capture', 'import_result'],
       hasOnEvent: true,
       canvasCount: 1,
     }, 'the fixed loader imports the one package-resolved SDK module and joins once, with no permission handler, hook, or tool filter; '
-      + 'the existing Canvas, one closed two-operation handoff, and the opt-in A2A ask, receive, reply, verify, and conversation tools share the joined session, '
+      + 'the existing Canvas, one closed three-operation handoff, and the opt-in A2A ask, receive, reply, verify, and conversation tools share the joined session, '
       + 'which requests no environment variable such as the app\'s GitHub token');
   } finally {
     fs.rmSync(harness.root, { recursive: true, force: true });
@@ -12261,7 +12261,7 @@ test('072 Canvas update: notice to new session, with one OK after a pack re-prev
       assert.equal((await call(canvas.instance.url, { path: asset })).status, 404, `${asset} is not served after the write gate`);
     }
     const origin = new URL(canvas.instance.url).origin;
-    for (const route of ['/api/packs/action', '/api/packs/sources', '/api/imports/request', '/api/needs-you/respond', '/api/needs-you/capture']) {
+    for (const route of ['/api/packs/action', '/api/packs/sources', '/api/imports/request', '/api/needs-you/respond', '/api/needs-you/next', '/api/needs-you/capture']) {
       const refused = await call(canvas.instance.url, { path: route, method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: '{}' });
       assert.deepEqual([refused.status, await refused.json()], [409, { error: 'new_session_required' }], route);
     }
@@ -15403,7 +15403,7 @@ test('089 T003 read-only catalog endpoints serve specialists, skills, and memory
 /*
  * 089 T004: Direct lifecycle session-action HTTP endpoint (POST /api/actions/lifecycle).
  */
-test('089 T004 POST /api/actions/lifecycle enforces closed 8-action allowlist, preconditions, uncertain non-replay, and HTTP/write-gate guards', async () => {
+test('089 T004 POST /api/actions/lifecycle enforces closed 9-action allowlist, preconditions, uncertain non-replay, and HTTP/write-gate guards', async () => {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'dude-canvas-089-t004-'));
   const outside = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'dude-canvas-089-t004-out-'));
   const writeFile = (/** @type {string} */ rel, /** @type {string} */ content) => {

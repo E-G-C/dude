@@ -4,6 +4,10 @@
  * Nothing here writes workflow files, executes a consented operation, restores
  * authority from history, or sends a turn behind a waiting tool.
  *
+ * The card for Dude's next step is different: no tool waits for it, its answer
+ * goes out at once, like a message in chat, and next-card.mjs keeps it over a
+ * restart.
+ *
  * Limits are UTF-8 bytes, not truncation targets. Records last for this provider
  * generation only; capacity refusal never evicts an unresolved receipt.
  */
@@ -30,8 +34,12 @@ import {
   A2UI_LIMITS,
   A2uiError,
   buildA2uiSummary,
+  expandA2uiSurface,
+  getA2uiPath,
   hasInteractiveA2uiControls,
   parseA2uiSurface,
+  resolveDynamic,
+  setPointer,
   validateA2uiSubmission,
 } from './a2ui.mjs';
 import {
@@ -40,8 +48,9 @@ import {
   isHostSessionEvent,
   normalizeCopilotEvent,
 } from './copilot-host-adapter.mjs';
+import { readNext, saveNext } from './next-card.mjs';
 import { PackAppsRuntimeError, verifyPackAppInvocation } from './pack-apps.mjs';
-import { readNowProjection } from './projection.mjs';
+import { parseBrainstormLedger, readNowProjection } from './projection.mjs';
 import { REVIEW_LIMITS, ordinalName } from './review/data.mjs';
 import {
   NewWorkIntakeError,
@@ -121,19 +130,26 @@ export const NEEDS_YOU_LIMITS = Object.freeze({
 /** @typedef {Readonly<import('./a2ui.mjs').A2uiSurface>} A2uiSurface */
 /** @typedef {Readonly<{label:string,value:string}>} SummaryRow */
 /**
+ * What the owner learns about the clicked button. Canvas works all of it out from the published form.
+ * @typedef {object} ClickedButton
+ * @property {string} sourceComponentId The declared component, also for a button in a list.
+ * @property {Record<string,unknown>} actionContext The button's `context` with the submitted data.
+ * @property {string} [entryPath] In a list, the path of the button's entry in `dataModel`.
+ */
+/**
  * @typedef {RequestBase & (
  *   {class:'onboarding'|'fact',fields:{input:AnswerInput},a2ui?:A2uiSurface} |
  *   {class:'preview',fields:Preview} |
  *   {class:'manual_observation',fields:{steps:string[],automationUnavailable:string,evidenceRequired:string},a2ui?:A2uiSurface} |
- *   {class:'permission',fields:{operation:string,targets:OperationTarget[],consequences:string,eligibility:string,confirmation:string}} |
+ *   {class:'permission',fields:{operation:string,targets:OperationTarget[],consequences:string,eligibility:string,confirmation:string,effect?:Effect}} |
  *   {class:'scope_choice',fields:{options:ScopeOption[]},a2ui?:A2uiSurface}
  * )} HumanRequest
  */
 /**
  * @typedef {(
  * {class:RequestClass,action:'defer',text?:string} |
- * {class:'onboarding'|'fact'|'scope_choice',action:'a2ui_submit',surfaceId:string,actionName:string,dataModel:Record<string,unknown>,text?:string} |
- * {class:'manual_observation',action:'a2ui_submit',surfaceId:string,actionName:string,dataModel:Record<string,unknown>,text?:string,evidence?:FileRevision[]} |
+ * ({class:'onboarding'|'fact'|'scope_choice',action:'a2ui_submit',surfaceId:string,actionName:string,dataModel:Record<string,unknown>,text?:string} & Partial<ClickedButton>) |
+ * ({class:'manual_observation',action:'a2ui_submit',surfaceId:string,actionName:string,dataModel:Record<string,unknown>,text?:string,evidence?:FileRevision[]} & Partial<ClickedButton>) |
  * {class:'onboarding'|'fact',action:'answer',text:string} |
  * {class:'onboarding'|'fact',action:'choose',optionId:string} |
  * {class:'preview',action:'approve',artifactRevision:string} |
@@ -144,6 +160,32 @@ export const NEEDS_YOU_LIMITS = Object.freeze({
  * {class:'scope_choice',action:'clarify',text:string} |
  * {class:'scope_choice',action:'choose',optionId:string,text?:string}
  * )} HumanResponse
+ */
+/** @typedef {'add'|'change'|'delete'} Effect What happens to every entry of a list. */
+/** @typedef {{label:string,detail?:string,suggested?:true,ask?:string}} NextAnswer `ask` is the question for the text that goes along. */
+/** @typedef {{number:number,prompt:string,recommendation:string|null}} OpenQuestion */
+/**
+ * What Dude's `Next:` says. `questions` and the answers of `open_questions` and `try` come from Canvas.
+ * @typedef {object} NextStep
+ * @property {'note'|'decision'|'new_work'|'open_questions'|'next_stage'|'try'} kind
+ * @property {string} title
+ * @property {string} [why]
+ * @property {string} [ideaPath]
+ * @property {NextAnswer[]} answers
+ * @property {string[]} [steps]
+ * @property {{text:string,detail?:string}[]} [items]
+ * @property {Effect} [effect]
+ * @property {A2uiSurface} [a2ui]
+ * @property {OpenQuestion[]} [questions]
+ */
+/**
+ * @typedef {object} NextCard
+ * @property {string} id
+ * @property {unknown} source What Dude sent. After a restart, it's read again like a new one.
+ * @property {NextStep} step
+ * @property {boolean} sending The answer is on its way.
+ * @property {string} [messageId] The sent answer.
+ * @property {SummaryRow[]|null} sent
  */
 /**
  * T010's only injection point. This is a trusted local adapter, never HTTP data.
@@ -333,7 +375,7 @@ export const NEEDS_YOU_LIMITS = Object.freeze({
  * @property {{messageId:string,delivery:string}|null} observed
  * @property {null} receipt
  */
-/** @typedef {'define'|'ship'|'work'|'flag'|'reopen'|'brainstorm'|'track'|'memory-update'} LifecycleAction */
+/** @typedef {'define'|'ship'|'work'|'mockup'|'flag'|'reopen'|'brainstorm'|'track'|'memory-update'} LifecycleAction */
 /** @typedef {{kind:'idea',ideaPath:string}|{kind:'feature',ideaPath:string,specPath:string}|{kind:'memory',memoryPath:string}} LifecycleTarget */
 /** @typedef {'sending'|'sent'|'settled'|'uncertain'|'unavailable'} LifecyclePhase */
 /** @typedef {'sent'|'blocked_by_pending'|'busy'|'unavailable'|'uncertain'} LifecycleActionStatus */
@@ -418,14 +460,20 @@ export const NEEDS_YOU_LIMITS = Object.freeze({
  * 'import_unreconciled'|'import_send_uncertain'|'import_state_mismatch'|
  * 'lifecycle_unreconciled'|'lifecycle_send_uncertain'|
  * 'pack_app_unreconciled'|'pack_app_send_uncertain'|
- * 'new_work_unreconciled'|'new_work_send_uncertain'} ErrorCode
+ * 'new_work_unreconciled'|'new_work_send_uncertain'|
+ * 'next_outdated'|'next_send_failed'} ErrorCode
  */
 export class NeedsYouError extends Error {
-  /** @param {ErrorCode} code @param {number} [status] */
-  constructor(code, status = 409) {
+  /**
+   * @param {ErrorCode} code
+   * @param {number} [status]
+   * @param {string} [explanation] Why a form or a next step was refused, for the agent that wrote it. The page never gets it.
+   */
+  constructor(code, status = 409, explanation = undefined) {
     super(code);
     this.code = code;
     this.status = status;
+    this.explanation = explanation;
   }
 }
 /** The shared send exclusion names whichever action still needs its owner. @param {'capture'|'import'|'lifecycle'|'pack_app'|'new_work'} kind */
@@ -580,17 +628,70 @@ function operationTarget(value) {
   // An operation target is displayed data, never a filesystem/RPC destination.
   return { target: text(record.target, 2_048), revision: identifier(record.revision) };
 }
+/** @param {string} explanation */
+function refused(explanation) {
+  return new NeedsYouError('invalid_input', 400, explanation.replace(/\p{Cc}+/gu, ' ').slice(0, 512));
+}
 /** @param {unknown} value @returns {A2uiSurface} */
 function parseRequestA2ui(value) {
   let surface;
   try {
     surface = parseA2uiSurface(value);
   } catch (error) {
+    if (error instanceof A2uiError) throw refused(error.message);
+    throw error;
+  }
+  if (!hasInteractiveA2uiControls(surface)) {
+    throw refused('The form shows no input with a path in "value" and no button with an event, so it can\'t be answered.');
+  }
+  return surface;
+}
+/**
+ * Find the button that the page says was clicked. The page only names it; what it sends comes from the
+ * published form and the checked data.
+ * @param {A2uiSurface} surface
+ * @param {Record<string,unknown>} dataModel
+ * @param {unknown} componentId
+ * @param {string} actionName
+ * @returns {ClickedButton}
+ */
+function clickedButton(surface, dataModel, componentId, actionName) {
+  const { componentsById } = expandA2uiSurface(surface, dataModel);
+  requireInput(typeof componentId === 'string' && Object.hasOwn(componentsById, componentId));
+  const button = /** @type {Record<string,any>} */ (componentsById[componentId]);
+  requireInput(button.component === 'Button' && button.action?.event?.name === actionName);
+  return {
+    sourceComponentId: button.sourceId ?? componentId,
+    actionContext: /** @type {Record<string,unknown>} */ (resolveDynamic(button.action.event.context ?? {}, dataModel)),
+    ...(button.entryPath ? { entryPath: button.entryPath } : {}),
+  };
+}
+/**
+ * Check what the user filled in, and find the clicked button if the page names one.
+ * @param {A2uiSurface} surface
+ * @param {Record<string,unknown>} submission
+ * @param {string} [note]
+ * @returns {{dataModel:Record<string,unknown>,clicked?:ClickedButton}}
+ */
+function submittedForm(surface, submission, note) {
+  const componentId = /** @type {string|undefined} */ (submission.componentId);
+  try {
+    const { ok, dataModel } = validateA2uiSubmission(surface, submission.dataModel, note, { allowNoteOnly: true, componentId });
+    requireInput(ok);
+    // Without the button, the answer names only the action: several entries of a list may share it.
+    return componentId === undefined ? { dataModel }
+      : { dataModel, clicked: clickedButton(surface, dataModel, componentId, /** @type {string} */ (submission.actionName)) };
+  } catch (error) {
     if (error instanceof A2uiError) throw new NeedsYouError('invalid_input', 400);
     throw error;
   }
-  if (!hasInteractiveA2uiControls(surface)) throw new NeedsYouError('invalid_input', 400);
-  return surface;
+}
+/** @type {readonly Effect[]} */
+const EFFECTS = ['add', 'change', 'delete'];
+/** @param {unknown} value @returns {Effect} */
+function parseEffect(value) {
+  requireInput(EFFECTS.includes(/** @type {Effect} */ (value)));
+  return /** @type {Effect} */ (value);
 }
 /** @param {unknown} value @returns {HumanRequest} */
 function parseRequest(value) {
@@ -601,8 +702,8 @@ function parseRequest(value) {
   requireInput(typeof record.blocking === 'boolean');
   const hasA2ui = Object.hasOwn(record, 'a2ui');
   const hasTitle = Object.hasOwn(record, 'title');
-  if (record.class === 'permission' || record.class === 'preview') {
-    requireInput(!hasA2ui);
+  if (hasA2ui && (record.class === 'permission' || record.class === 'preview')) {
+    throw refused(`A "${record.class}" request can't have a form in "a2ui".`);
   }
   const base = {
     owner: identifier(record.owner), requestRef: identifier(record.requestRef),
@@ -643,13 +744,14 @@ function parseRequest(value) {
       }, ...(a2ui ? { a2ui } : {}) };
     }
     case 'permission': {
-      const fields = object(record.fields, ['operation', 'targets', 'consequences', 'eligibility', 'confirmation']);
+      const fields = object(record.fields, ['operation', 'targets', 'consequences', 'eligibility', 'confirmation'], ['effect']);
       const targets = list(fields.targets, operationTarget, 12, 1);
       requireInput(new Set(targets.map((entry) => entry.target)).size === targets.length);
       return { ...base, class: 'permission', fields: {
         operation: identifier(fields.operation), targets,
         consequences: text(fields.consequences, 4_096), eligibility: text(fields.eligibility, 4_096),
         confirmation: text(fields.confirmation, 4_096),
+        ...(fields.effect === undefined ? {} : { effect: parseEffect(fields.effect) }),
       } };
     }
     case 'scope_choice': {
@@ -665,6 +767,134 @@ function parseRequest(value) {
   }
 }
 
+/** What each kind of next step needs and can have. Each one also needs a `title` and can have an `ideaPath`. */
+const NEXT_KINDS = freeze({
+  note: { needs: [], can: ['why', 'steps'] },
+  decision: { needs: ['why'], can: ['answers', 'steps', 'items', 'effect', 'a2ui'] },
+  new_work: { needs: ['why'], can: ['answers'] },
+  open_questions: { needs: ['why', 'ideaPath'], can: [] },
+  next_stage: { needs: ['why', 'ideaPath'], can: ['answers'] },
+  try: { needs: ['why', 'steps'], can: [] },
+});
+/**
+ * How to check each field, and what a refusal says about it. The check of a form gives its own reason.
+ * @type {Record<string,[(value:unknown)=>unknown,string]>}
+ */
+const NEXT_FIELDS = {
+  title: [requestTitle, `one line of at most ${NEEDS_YOU_LIMITS.titleChars} characters`],
+  why: [(value) => text(value, 4_096), 'a text of at most 4,096 bytes'],
+  ideaPath: [(value) => {
+    const ideaPath = safeRelativePath(value);
+    requireInput(parseIdeaIdentity(ideaPath));
+    return ideaPath;
+  }, 'the path of an idea file, such as ".dude/ideas/001-example.md"'],
+  answers: [(value) => {
+    const answers = list(value, parseNextAnswer, 4, 1);
+    requireInput(answers.filter((answer) => answer.suggested).length <= 1);
+    return answers;
+  }, `a list of 1 to 4 answers, each with a "label" of at most ${NEEDS_YOU_LIMITS.titleChars} characters, and only one can be "suggested"`],
+  steps: [(value) => list(value, (step) => text(step, 4_096), 12, 1), 'a list of 1 to 12 texts'],
+  items: [(value) => list(value, parseNextItem, 12, 1), 'a list of 1 to 12 entries, each with a "text" and, if needed, a "detail"'],
+  effect: [parseEffect, `one of these: ${EFFECTS.join(', ')}`],
+  a2ui: [parseRequestA2ui, ''],
+};
+/** @param {unknown} value @returns {NextAnswer} */
+function parseNextAnswer(value) {
+  const record = object(value, ['label'], ['detail', 'suggested']);
+  requireInput(record.suggested === undefined || typeof record.suggested === 'boolean');
+  return { label: requestTitle(record.label),
+    ...(record.detail === undefined ? {} : { detail: text(record.detail, 2_048) }),
+    ...(record.suggested ? { suggested: true } : {}) };
+}
+/** @param {unknown} value */
+function parseNextItem(value) {
+  const record = object(value, ['text'], ['detail']);
+  return { text: text(record.text, 2_048), ...(record.detail === undefined ? {} : { detail: text(record.detail, 2_048) }) };
+}
+/** @param {unknown} value @returns {NextStep} */
+function parseNextStep(value) {
+  const record = isObject(value) ? value : {};
+  const kind = /** @type {NextStep['kind']} */ (record.kind);
+  if (!Object.hasOwn(NEXT_KINDS, kind)) throw refused(`"next" needs a "kind": ${Object.keys(NEXT_KINDS).join(', ')}.`);
+  const { needs, can } = NEXT_KINDS[kind];
+  const missing = ['title', ...needs].find((key) => !Object.hasOwn(record, key));
+  if (missing) throw refused(`A "${kind}" needs "${missing}".`);
+  const extra = Object.keys(record).find((key) => !['kind', 'title', 'ideaPath', ...needs, ...can].includes(key));
+  if (extra) throw refused(`A "${kind}" can't have "${extra}".`);
+  /** @type {Record<string,unknown>} */
+  const fields = {};
+  for (const [key, [parse, rule]] of Object.entries(NEXT_FIELDS)) {
+    if (!Object.hasOwn(record, key)) continue;
+    try { fields[key] = parse(record[key]); }
+    catch (error) {
+      throw error instanceof NeedsYouError && !error.explanation ? refused(`"${key}" must be ${rule}.`) : error;
+    }
+  }
+  /** @type {NextStep} */
+  const step = /** @type {any} */ ({ kind, answers: [], ...fields });
+  if (kind === 'decision' && !step.answers.length && !step.a2ui) throw refused('A "decision" needs "answers" or a form in "a2ui".');
+  if (step.effect && !step.items) throw refused('"effect" says what happens to the "items", so it needs them.');
+  if (step.a2ui && !step.a2ui.submitActions.length) throw refused('The form of a next step needs a button with an event, because Canvas adds none.');
+  return step;
+}
+/**
+ * What the clicked button sends, for "You sent": the user's choices, or the button's text if it sends none.
+ * @param {A2uiSurface} surface
+ * @param {Record<string,unknown>} dataModel
+ * @param {string} componentId
+ * @returns {{button:string,rows:SummaryRow[]}}
+ */
+function sentRows(surface, dataModel, componentId) {
+  const { componentsById } = expandA2uiSurface(surface, dataModel);
+  const { context } = /** @type {Record<string,any>} */ (componentsById[componentId]).action.event;
+  const sends = (/** @type {Record<string,unknown>} */ data) => JSON.stringify(resolveDynamic(context, data));
+  let sent = dataModel;
+  // If the button sends the same without the value of a field, it doesn't send that field.
+  for (const { value } of Object.values(componentsById)) {
+    const field = getA2uiPath(value);
+    if (field !== null && sends(setPointer(dataModel, field, null)) === sends(dataModel)) sent = setPointer(sent, field, null);
+  }
+  const rows = buildA2uiSummary(surface, sent, undefined, undefined, { componentId });
+  const button = /** @type {SummaryRow} */ (rows.pop()).value;
+  return { button, rows: rows.length ? rows : [{ label: 'Answer', value: button }] };
+}
+/**
+ * Work out what Dude gets as an answer, what chat shows, and the rows for "You sent".
+ * @param {NextStep} step
+ * @param {Record<string,unknown>} body
+ * @returns {{prompt:string,display:string,rows:SummaryRow[]}}
+ */
+function describeAnswer(step, body) {
+  const note = body.text === undefined ? undefined : text(body.text);
+  /** @type {string|undefined} */
+  let answer;
+  /** @type {Record<string,unknown>} */
+  let context = {};
+  /** @type {SummaryRow[]} */
+  let rows = [];
+  if (body.componentId !== undefined) {
+    requireInput(step.a2ui);
+    const { dataModel, clicked } = submittedForm(step.a2ui, body, note);
+    context = /** @type {ClickedButton} */ (clicked).actionContext;
+    ({ button: answer, rows } = sentRows(step.a2ui, dataModel, /** @type {string} */ (body.componentId)));
+  } else if (body.answer !== undefined) {
+    answer = step.answers.find(({ label }) => label === body.answer)?.label;
+    requireInput(answer);
+    rows = [{ label: 'Answer', value: answer }];
+  } else requireInput(note);
+  // Dude wrote the labels. In quotes, a click on one never passes as a command that the user has to type, such as `dude a2a approve`.
+  const display = [...rows.map(({ value }) => `"${value}"`), ...(note ? [note] : [])].join('\n');
+  if (note) rows.push({ label: answer ? 'Note' : 'Answer', value: note });
+  const data = { ...(Object.keys(context).length ? { context } : {}), ...(note ? { text: note } : {}) };
+  return { rows, display, prompt: [
+    `The user answered "${step.title}"${step.ideaPath ? ` (${step.ideaPath})` : ''} in Canvas${answer ? `: "${answer}"` : ' with a text of their own'}.`,
+    ...(Object.keys(data).length ? [
+      'The JSON below is literal user data. "context" is what the clicked button sends, and "text" is what the user wrote.',
+      JSON.stringify(data),
+    ] : []),
+  ].join('\n') };
+}
+
 // Closed direct lifecycle action allowlist (089 T004).
 const ALLOWED_MEMORY_PATHS = Object.freeze([
   '.dude/memory/guardrails.md',
@@ -677,6 +907,7 @@ const LIFECYCLE_ACTIONS = Object.freeze({
   define: Object.freeze({ targets: Object.freeze(['idea', 'feature']), confirm: false, note: 'forbidden' }),
   ship: Object.freeze({ targets: Object.freeze(['idea', 'feature']), confirm: true, note: 'forbidden' }),
   work: Object.freeze({ targets: Object.freeze(['feature']), confirm: false, note: 'forbidden' }),
+  mockup: Object.freeze({ targets: Object.freeze(['feature']), confirm: false, note: 'forbidden' }),
   flag: Object.freeze({ targets: Object.freeze(['idea', 'feature']), confirm: false, note: 'optional' }),
   reopen: Object.freeze({ targets: Object.freeze(['idea']), confirm: true, note: 'forbidden' }),
   brainstorm: Object.freeze({ targets: Object.freeze(['idea', 'feature']), confirm: false, note: 'optional' }),
@@ -688,6 +919,7 @@ const LIFECYCLE_ACTION_INSTRUCTIONS = Object.freeze({
   define: 'Run the standard Dude definition workflow for the exact validated target below.',
   ship: 'Run the standard Dude Ship workflow for the exact validated target below. The user explicitly confirmed this action in Canvas.',
   work: 'Run the standard Dude Work workflow for the exact validated feature target below.',
+  mockup: 'Put a mockup of the exact validated feature target below up for the user\'s review in Canvas Review, a new one or the existing one, following the installed design workflow. Do not build the feature.',
   flag: 'Record a Dude flag for the exact validated target below, using the literal user note if supplied.',
   reopen: 'Reopen the exact validated idea target below following Dude lifecycle rules. The user explicitly confirmed this action in Canvas.',
   brainstorm: 'Continue Dude brainstorming for the exact validated target below, using the literal user note if supplied.',
@@ -824,7 +1056,7 @@ function parseExpressActionPayload(value) {
 
 /**
  * Parse and strictly validate a direct lifecycle action request body against
- * the closed 8-action allowlist without performing filesystem reads.
+ * the closed 9-action allowlist without performing filesystem reads.
  * @param {unknown} value
  * @returns {{ bytes: number, action: LifecycleAction, target: LifecycleTarget, confirmed: boolean, note: string | null, brainstorm: BrainstormActionPayload | null, express: ExpressActionPayload | null, promptSummary: string }}
  */
@@ -928,6 +1160,7 @@ function lifecyclePromptSummary(action, target, brainstorm = null, express = nul
     case 'define': return `Define ${label}`;
     case 'ship': return `Ship ${label}`;
     case 'work': return `Work on ${label}`;
+    case 'mockup': return `Ask for a mockup of ${label}`;
     case 'flag': return `Flag ${label}`;
     case 'reopen': return `Reopen ${label}`;
     case 'brainstorm': return `Brainstorm ${label}`;
@@ -1455,6 +1688,7 @@ const sourceSchema = schemaObject({
 }, ['kind', 'revision']);
 const previewSchema = schemaObject({ artifact: fileSchema, assets: arraySchema(fileSchema, NEEDS_YOU_LIMITS.references) });
 const optionSchema = schemaObject({ id: shortSchema, label: textSchema });
+const effectSchema = { type: 'string', enum: EFFECTS, description: 'What happens to every entry of the list. Canvas shows it as a sign on each one. Leave it out if it is something else.' };
 const fieldsSchema = schemaObject({
   input: schemaObject({
     kind: { type: 'string', enum: ['text', 'choice'] },
@@ -1468,6 +1702,7 @@ const fieldsSchema = schemaObject({
   evidenceRequired: textSchema,
   operation: shortSchema,
   targets: arraySchema(schemaObject({ target: textSchema, revision: shortSchema }), 12, 1),
+  effect: effectSchema,
   consequences: textSchema,
   eligibility: textSchema,
   confirmation: textSchema,
@@ -1477,12 +1712,15 @@ const a2uiComponentSchema = {
   additionalProperties: true,
   description: 'A2UI v1.0 component object (id, component, and component-specific properties; validated at runtime).',
 };
+const a2uiDataModelSchema = { type: 'object', additionalProperties: true };
 const a2uiMessageSchema = schemaObject({
   version: { type: 'string', enum: ['1.0'] },
   createSurface: schemaObject({
     surfaceId: shortSchema,
     catalogId: pathSchema,
     sendDataModel: { type: 'boolean' },
+    components: arraySchema(a2uiComponentSchema, A2UI_LIMITS.maxComponents, 1),
+    dataModel: a2uiDataModelSchema,
   }, ['surfaceId']),
   updateComponents: schemaObject({
     surfaceId: shortSchema,
@@ -1503,7 +1741,7 @@ const a2uiSchema = schemaObject({
   catalogId: pathSchema,
   messages: arraySchema(a2uiMessageSchema, A2UI_LIMITS.maxComponents * 2, 1),
   components: arraySchema(a2uiComponentSchema, A2UI_LIMITS.maxComponents, 1),
-  dataModel: { type: 'object', additionalProperties: true },
+  dataModel: a2uiDataModelSchema,
 }, ['version']);
 const requestSchema = schemaObject({
   owner: shortSchema,
@@ -1540,14 +1778,40 @@ const acknowledgmentSchema = schemaObject({
   written: importPathsSchema,
   uncertain: importPathsSchema,
 }, ['receiptId', 'owner', 'recognizes', 'outcome', 'note']);
+const nextSchema = {
+  ...schemaObject({
+    kind: { type: 'string', enum: Object.keys(NEXT_KINDS), description: 'What you want from the user. note: nothing, it only informs. decision: decide something. '
+      + 'new_work: start new work. open_questions: answer the open questions of an idea. next_stage: move an item to its next stage. try: try something out.' },
+    title: { ...titleSchema, description: 'The question or the news, in one line.' },
+    why: { ...textSchema, description: 'Why you ask or what it means, in Markdown. Only a note can leave it out.' },
+    ideaPath: { ...pathSchema, description: 'The idea file of the item that it belongs to. open_questions and next_stage need it.' },
+    answers: { ...arraySchema(schemaObject({
+      label: { ...titleSchema, description: 'The text on the button.' },
+      detail: { ...textSchema, description: 'What the answer leads to, unless that is obvious.' },
+      suggested: { type: 'boolean', description: 'True for the one answer that you suggest.' },
+    }, ['label']), 4, 1), description: 'Buttons for decision, new_work, and next_stage. Canvas adds all others itself, such as "Ship", "It works", and a field for the user\'s own answer.' },
+    steps: { ...arraySchema(textSchema, 12, 1), description: 'For try: what to do, in order. For note and decision: the stages of something, starting with the current one.' },
+    items: { ...arraySchema(schemaObject({
+      text: { ...textSchema, description: 'What it is.' },
+      detail: { ...textSchema, description: 'What to know about it.' },
+    }, ['text']), 12, 1), description: 'Only for decision: a list of what it is about.' },
+    effect: effectSchema,
+    a2ui: { ...schemaObject({
+      version: { type: 'string', enum: ['1.0'] },
+      messages: arraySchema({ type: 'object', additionalProperties: true }, A2UI_LIMITS.maxComponents * 2, 1),
+    }), description: 'Only for decision: a form for several answers at once, in the same shape as request.a2ui. It needs a button with an event.' },
+  }, ['kind', 'title']),
+  description: 'For op "next": what your "Next:" says. Leave it out to remove the card.',
+};
 export const NEEDS_YOU_PARAMETERS = freeze({
   type: 'object',
   additionalProperties: false,
   required: ['op'],
   properties: {
-    op: { type: 'string', enum: ['request', 'acknowledge'] },
+    op: { type: 'string', enum: ['request', 'acknowledge', 'next'] },
     request: requestSchema,
     acknowledgment: acknowledgmentSchema,
+    next: nextSchema,
   },
 });
 
@@ -1671,6 +1935,8 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
   let preparing = null;
   /** @type {{ token: symbol, sessionId: string, released: boolean } | null} */
   let externalSendSlot = null;
+  /** @type {NextCard|null} */
+  let card = null;
   /** @type {Map<string,RequestState|CaptureState|ImportState|LifecycleActionState|PackAppActionState|NewWorkState>} */
   const records = new Map();
   /** @type {Set<(hint:'needs-you'|'workspace')=>void>} */
@@ -2041,6 +2307,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
       record.bindings = await currentRequest(record);
       if (isWaiting(record)) {
         record.phase = 'pending';
+        if (card) setCard(null);
         publish('workspace');
         // Also close the admission/event race: input may predate publication.
         void yieldForOutsideInput([record]);
@@ -2051,11 +2318,74 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     return result;
   }
 
+  /** Every change of the card goes through here, so that only an unanswered one is saved. @param {NextCard|null} value */
+  function setCard(value) {
+    saveNext(/** @type {HostSessionAdapter} */ (session).sessionId, value && !value.sent ? value.source : null);
+    card = value;
+    publish('workspace');
+  }
+  /** @param {unknown} source What Dude sent. Without it, the card goes away. */
+  function showNext(source) {
+    if (source === undefined || source === null) {
+      if (card) setCard(null);
+      return { status: 'removed' };
+    }
+    const step = parseNextStep(source);
+    const { kind, ideaPath } = step;
+    if (ideaPath) {
+      let idea;
+      try { idea = readFile(ideaPath, { bytes: 0 }); }
+      catch { throw refused(`Canvas can't read the idea file ${ideaPath}.`); }
+      if (kind === 'open_questions') {
+        const questions = parseBrainstormLedger(idea, ideaPath).questions.items.filter(({ answer }) => answer === null)
+          .map(({ number, prompt, recommendation }) => ({ number, prompt, recommendation: recommendation?.text ?? null }));
+        if (!questions.length) throw refused(`${ideaPath} has no open questions.`);
+        step.questions = questions;
+        if (questions.every(({ recommendation }) => recommendation)) step.answers = [{ label: 'Use the recommendations' }];
+      }
+    }
+    if (kind === 'try') step.answers = [{ label: 'It works' }, { label: 'Something is wrong', ask: 'What is wrong?' }];
+    if (kind === 'note' && card && card.step.kind !== 'note' && !card.sent) {
+      return { status: 'kept', message: `Canvas still shows "${card.step.title}", because the user hasn't answered it yet.` };
+    }
+    if (!card || card.sent || !same(step, card.step)) {
+      setCard({ id: randomUUID(), source, step: freeze(step), sending: false, sent: null });
+    }
+    return { status: 'shown' };
+  }
+  /**
+   * Take `Got it`, or send an answer to Dude. It goes out even while Dude or background work is running.
+   * @param {unknown} value
+   */
+  async function answerNext(value) {
+    const current = available();
+    const body = object(value, ['id'], ['answer', 'text', 'actionName', 'componentId', 'dataModel']);
+    const answered = card;
+    if (!answered || body.id !== answered.id || answered.sending || answered.sent) throw new NeedsYouError('next_outdated');
+    if (answered.step.kind === 'note') {
+      setCard(null);
+      return { status: 'closed' };
+    }
+    const { prompt, display, rows } = describeAnswer(answered.step, body);
+    let messageId;
+    answered.sending = true;
+    try {
+      messageId = await bounded(current.sendImmediate(prompt, display), AbortSignal.timeout(NEEDS_YOU_LIMITS.operationMs));
+    } catch {
+      throw new NeedsYouError('next_send_failed', 502);
+    } finally {
+      answered.sending = false;
+    }
+    // By now, Dude may already have sent a newer next step.
+    if (card === answered) setCard(Object.assign(answered, { messageId, sent: freeze(rows) }));
+    return { status: 'sent' };
+  }
+
   /** @param {HumanRequest} request @param {unknown} value @returns {HumanResponse} */
   function responseFor(request, value) {
     const response = object(value, ['class', 'action'], ['text', 'optionId', 'artifactRevision',
       'submissionId', 'evidence', 'operation', 'targets', 'confirmation',
-      'surfaceId', 'actionName', 'dataModel']);
+      'surfaceId', 'actionName', 'componentId', 'dataModel']);
     requireInput(response.class === request.class);
     if (response.action === 'defer') {
       object(response, ['class', 'action'], ['text']);
@@ -2063,7 +2393,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     }
     if (response.action === 'a2ui_submit') {
       requireInput(request.class !== 'permission' && request.class !== 'preview' && 'a2ui' in request && Boolean(request.a2ui));
-      const allowedOptional = request.class === 'manual_observation' ? ['text', 'evidence'] : ['text'];
+      const allowedOptional = request.class === 'manual_observation' ? ['componentId', 'text', 'evidence'] : ['componentId', 'text'];
       object(response, ['class', 'action', 'surfaceId', 'actionName', 'dataModel'], allowedOptional);
       const surface = /** @type {A2uiSurface} */ (request.a2ui);
       requireInput(response.surfaceId === surface.surfaceId);
@@ -2081,22 +2411,14 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
           if (digest(readFile(entry.path, budget)) !== entry.revision) throw new NeedsYouError('source_changed');
         }
       }
-      let validated;
-      try {
-        validated = validateA2uiSubmission(surface, response.dataModel, validatedText, {
-          allowNoteOnly: request.class === 'fact',
-        });
-      } catch (error) {
-        if (error instanceof A2uiError) throw new NeedsYouError('invalid_input', 400);
-        throw error;
-      }
-      requireInput(validated.ok);
+      const { dataModel, clicked } = submittedForm(surface, response, validatedText);
       return /** @type {HumanResponse} */ ({
         class: request.class,
         action: 'a2ui_submit',
         surfaceId: surface.surfaceId,
         actionName,
-        dataModel: validated.dataModel,
+        ...clicked,
+        dataModel,
         ...(validatedText !== undefined ? { text: validatedText } : {}),
         ...(evidence !== undefined ? { evidence } : {}),
       });
@@ -2259,9 +2581,11 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
       if (!isWaiting(record)) throw new NeedsYouError('already_consumed');
       if (epoch !== lifecycleRevision) throw new NeedsYouError('operation_unavailable', 503);
       // Manual evidence can drift independently of the request during queue/source reads.
-      if (response.class === 'manual_observation') responseFor(record.request, response);
+      if (response.class === 'manual_observation') responseFor(record.request, body.response);
       const summary = response.action === 'a2ui_submit' && 'a2ui' in record.request && record.request.a2ui
-        ? freeze(buildA2uiSummary(record.request.a2ui, response.dataModel, response.text))
+        ? freeze(buildA2uiSummary(record.request.a2ui, response.dataModel, response.text, undefined, {
+          componentId: /** @type {{componentId?: string}} */ (body.response).componentId,
+        }))
         : null;
       reserve(bytes + (summary ? Buffer.byteLength(JSON.stringify(summary)) : 0));
       record.receipt = newReceipt(record, 'canvas_response', summary);
@@ -2336,6 +2660,23 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
       if (operation === 'open') record.reviewReadId = submissionId;
       return result;
     } finally { record.reviewing = false; publish(); }
+  }
+
+  /**
+   * Read the picture of a mockup that is up for review: the PNG among its assets that has its name.
+   * @param {unknown} requestHandle @param {{signal?:AbortSignal}} [options]
+   */
+  async function readPicture(requestHandle, { signal } = {}) {
+    const record = records.get(uuid(requestHandle));
+    if (record?.kind !== 'request' || record.request.class !== 'preview' || record.phase !== 'pending') {
+      throw new NeedsYouError('unknown_request', 404);
+    }
+    const { artifact, assets } = record.request.fields;
+    const name = `${path.posix.parse(artifact.path).name}.png`;
+    const picture = assets.find((asset) => path.posix.basename(asset.path) === name);
+    if (!picture) throw new NeedsYouError('unknown_request', 404);
+    await currentRequest(record, signal);
+    return readFile(picture.path, { bytes: 0 });
   }
 
   /** Read-only sandbox resource route. Its UUID is NOT a mutation credential. */
@@ -2673,7 +3014,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     };
   }
   /**
-   * Invoke one of the eight closed routine lifecycle actions over the joined
+   * Invoke one of the nine closed routine lifecycle actions over the joined
    * session, reusing idle, waiter, queue, send-exclusion, timeout, and
    * uncertain-delivery guards. Never reports `applied: true` and never replays
    * an uncertain send.
@@ -3459,10 +3800,15 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
   async function invoke(args, invocation) {
     try {
       const bytes = inputBytes(args);
-      const operation = object(args, ['op'], ['request', 'acknowledgment']);
+      const operation = object(args, ['op'], ['request', 'acknowledgment', 'next']);
       if (operation.op === 'request') {
         object(args, ['op', 'request']);
         return await requestHuman(parseRequest(operation.request), invocation, bytes);
+      }
+      if (operation.op === 'next') {
+        object(args, ['op'], ['next']);
+        checkInvocation(invocation);
+        return toolResult(showNext(operation.next));
       }
       requireInput(operation.op === 'acknowledge');
       object(args, ['op', 'acknowledgment']);
@@ -3471,8 +3817,10 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
       }
       return await acknowledge(parseAcknowledgment(operation.acknowledgment), invocation, bytes);
     } catch (error) {
+      const refusal = error instanceof NeedsYouError ? error : null;
       return toolResult({ status: 'refused', acceptedAnswer: false, response: null,
-        reason: error instanceof NeedsYouError ? error.code : 'provider_unavailable' }, 'failure');
+        reason: refusal?.code ?? 'provider_unavailable',
+        ...(refusal?.explanation ? { message: refusal.explanation } : {}) }, 'failure');
     }
   }
   /** @param {HostSessionEvent | null | undefined} hostEvent */
@@ -3525,12 +3873,14 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
       const pending = waiters();
       if (pending.length) void yieldForOutsideInput(pending);
     } else if (hostEvent.type === 'user_message') {
+      let fromMiniApp = Boolean(externalSendSlot);
       for (const record of records.values()) {
         if (((record.kind === 'capture' && record.phase === 'sending')
           || ((record.kind === 'lifecycle' || record.kind === 'pack_app' || record.kind === 'new_work')
             && record.phase === 'sending' && record.sendStarted)
           || (isSendAction(record) && record.phase === 'admitted' && record.sendStarted))
           && record.promptRevision === digest(hostEvent.content)) {
+          if (record.kind === 'pack_app') fromMiniApp = true;
           if (!hostEvent.messageId) {
             record.phase = 'uncertain';
             record.reason = record.kind === 'capture' && record.origin === 'new_work'
@@ -3545,6 +3895,14 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
       }
       // Already-delivered outside input also invalidates, without interpreting it.
       for (const record of waiters()) invalidate(record, 'outside_input_available');
+      // The answer's own message can come before `send` returns its ID. In autopilot, the runtime sends messages
+      // itself to go on, before the user has even seen the card.
+      if (card && !card.sending && hostEvent.messageId !== card.messageId
+        && !fromMiniApp && !hostEvent.isAutopilotContinuation) setCard(null);
+    } else if (hostEvent.type === 'notification') {
+      if (card?.step.kind === 'note') setCard(null);
+    } else if (hostEvent.type === 'assistant_idle') {
+      if (card?.sent) setCard(null);
     } else if (hostEvent.type === 'idle') {
       const aborted = hostEvent.aborted;
       idleBlockedByAbort = aborted;
@@ -3689,6 +4047,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
         applied: false,
         saved: false,
       })),
+      next: card && { id: card.id, ...card.step, sent: card.sent },
     };
   }
   function hasSentLifecycleAction() {
@@ -3851,6 +4210,8 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     }
     session = adapter;
     unavailable = '';
+    try { showNext(readNext(session.sessionId)); }
+    catch { /* Its idea has changed, or an earlier version saved it. */ }
     publish();
     void probeIdle();
   }
@@ -3905,7 +4266,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     /** @type {HostToolDefinition} */
     tool: {
       name: 'dude_needs_you',
-      description: 'Publish one current owner-qualified human request and wait for its Canvas response, or acknowledge a prior receipt after owner recognition/application and a fresh canonical reread. Only request/acknowledge; six closed human classes. An import_result acknowledgment uses the exact Canvas import receipt binding, the owner\'s actual outcome and mutation, and complete canonical project-local file paths; Applied needs each one verified now, and it cannot acknowledge a capture. Scope selectors are exact paths in this joined workspace; session/generation/tool-call/cancellation identity is provider-bound. Defer never captures. Annotation feedback requires sealed report plus actual PNG, not approval. No workflow writes or operation execution.',
+      description: 'Publish one current owner-qualified human request and wait for its Canvas response, acknowledge a prior receipt after owner recognition/application and a fresh canonical reread, or show what your "Next:" says as a card in Canvas. That last one (op "next") returns at once, and the answer arrives as a message from the user. Six closed human classes for a request. An import_result acknowledgment uses the exact Canvas import receipt binding, the owner\'s actual outcome and mutation, and complete canonical project-local file paths; Applied needs each one verified now, and it cannot acknowledge a capture. Scope selectors are exact paths in this joined workspace; session/generation/tool-call/cancellation identity is provider-bound. Defer never captures. Annotation feedback requires sealed report plus actual PNG, not approval. No workflow writes or operation execution.',
       parameters: NEEDS_YOU_PARAMETERS,
       handler: invoke,
     },
@@ -3918,11 +4279,12 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     onHostEvent,
     onEvent,
     acquireHostSendSlot,
-    read, refresh, respond, issueCaptureReceipt, captureIdea, requestImport, requestLifecycleAction, requestPackAppAction, submitNewWork, dispose,
+    read, refresh, respond, answerNext, issueCaptureReceipt, captureIdea, requestImport, requestLifecycleAction, requestPackAppAction, submitNewWork, dispose,
     openReview: (value, options) => reviewOperation('open', value, options),
     saveReview: (value, options) => reviewOperation('save', value, options),
     sealReview: (value, options) => reviewOperation('seal', value, options),
     readReviewResource,
+    readPicture,
     /** The list, one record, or with `snapshotId` that record's one PNG. */
     readReviewHistory(value, { signal } = {}) {
       checkRoot();

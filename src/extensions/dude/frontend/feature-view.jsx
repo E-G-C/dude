@@ -1,14 +1,15 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown, Inbox, MessageSquare, X } from 'lucide-react';
+import { ChevronDown, Inbox, MessageSquare, PanelsTopLeft, X } from 'lucide-react';
 import { Button } from './components/ui/button.jsx';
 import { Checkbox } from './components/ui/checkbox.jsx';
 import { Field, FieldLabel, FieldLegend, FieldSet } from './components/ui/field.jsx';
-import { Menu, MenuContent, MenuGroup, MenuItem, MenuTrigger } from './components/ui/menu.jsx';
+import { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuTrigger } from './components/ui/menu.jsx';
 import { RadioGroup, RadioGroupItem } from './components/ui/radio-group.jsx';
 import { Spinner } from './components/ui/spinner.jsx';
 import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs.jsx';
 import { Textarea } from './components/ui/textarea.jsx';
-import { currentRequests, Notice, previewEligibility } from './needs-you.jsx';
+import { currentRequests, matchesRequestScope, messagesOf, Notice, previewEligibility } from './needs-you.jsx';
+import { kindWord, requestCard } from './next-card.jsx';
 import { lifecycleBlocker } from './use-canvas-data.js';
 import { Markdown } from './markdown.jsx';
 import { BrainstormQuestions, EMPTY_BQ } from './brainstorm-questions.jsx';
@@ -23,15 +24,17 @@ import {
  * and the assembled read-only 067 progress report (FR-013, FR-014).
  */
 export const DEFAULT_ITEM_VIEW = { tab: 'overview', tv: 'board', tf: 'all', task: null };
-const REQUEST_CLASS = { onboarding: 'Getting started', fact: 'Clarification', preview: 'Design review',
-  manual_observation: 'Host observation', permission: 'Permission', scope_choice: 'Scope choice' };
 const designWord = status => `${status[0].toUpperCase()}${status.slice(1)}`;
 const oxford = words => (words.length < 3 ? words.join(' or ') : `${words.slice(0, -1).join(', ')}, or ${words.at(-1)}`);
 
-// The seven item-level actions. Ship, Reopen, and Track in Beads need explicit confirmation; Flag and Keep brainstorming take an optional note.
+// The eight item-level actions. Ship, Reopen, and Track in Beads need explicit confirmation; Flag and Keep brainstorming take an optional note.
 const ACTIONS = { define: 'Define', ship: 'Ship', work: 'Start work', flag: 'Flag', reopen: 'Reopen', brainstorm: 'Keep brainstorming',
-  track: 'Track in Beads' };
-const ICON = { define: 'defined', ship: 'play', work: 'play', flag: 'flag', reopen: 'restore', track: 'epic' };
+  track: 'Track in Beads', mockup: 'Ask for mockup' };
+const ICON = { define: 'defined', ship: 'play', work: 'play', flag: 'flag', reopen: 'restore', track: 'epic', brainstorm: MessageSquare, mockup: PanelsTopLeft };
+const actionIcon = (action, at) => {
+  const Icon = ICON[action];
+  return typeof Icon === 'string' ? <Ico n={Icon} data-icon={at} /> : <Icon data-icon={at} aria-hidden="true" />;
+};
 const CONFIRM = {
   ship: true,
   reopen: 'It returns to Captured so it can be defined or shipped again.',
@@ -59,7 +62,25 @@ function actionsFor(stage, row) {
   if (!stage) return ['brainstorm', 'flag'];
   return [...work, 'ship', 'flag', 'brainstorm', ...track];
 }
-const hasDesignGate = p => Boolean(p?.progress?.gates?.some(g => g.kind === 'design-approval'));
+/** 113: the card of a next stage offers `Ship` only if the item's own page does. */
+export const canShip = row => actionsFor(row.stage, row).includes('ship');
+// 113: where a mockup stands, for the status card, the timeline, and the Design tab: the sign, a headline, who acts, a sentence, and the timeline's words.
+// `unknown` means that Canvas can't read the requests now, and `previewEligibility` gives the reason for the sentence.
+const MOCKUP = {
+  none: ['cur', 'No mockup yet', 'You', 'The pages wait for a mockup that you approve.', 'No mockup yet'],
+  away: ['cur', "The mockup isn't up for review", 'You', 'Dude can send it to you again.', 'Not up for review'],
+  unknown: ['cur', "The mockup isn't approved yet", 'You', '', 'Not approved yet'],
+  review: ['gate', 'Waiting on you: approve the design', 'You', "The mockup isn't approved yet.", 'Up for review'],
+  sent: ['cur', 'Dude got your answer', 'Dude', 'Next, Dude records it or sends you a new version.', 'Dude got your answer'],
+};
+/** Null means that no approval is open: the design is approved, or the item has none. */
+function mockupState(row, design, preview, data) {
+  if (preview.records.length) return 'review';
+  if (!design || design.status === 'approved') return null;
+  const newest = data.needs?.requests.findLast(({ request }) => request.class === 'preview' && matchesRequestScope(row.context, request.scope));
+  if (newest?.receipt?.recognizes === 'canvas_response') return 'sent';
+  return !design.mockup ? 'none' : preview.reason ? 'unknown' : 'away';
+}
 const indexItemFor = (data, row) => data.index?.items?.find(item => item.ideaPath === row.ideaPath && item.specPath === row.specPath) ?? null;
 const isHealthyRead = (data, row, p) => Boolean(p && p.complete !== false && !data.selecting
   && !data.issues.index && !data.issues.orientation && data.freshness?.state === 'current'
@@ -124,7 +145,45 @@ function ShipChoice({ id, ship, onShip }) {
   </>;
 }
 
-function StatusCard({ data, row, p, design, requests, preview, view, onView, onInbox, onRequest, onReview }) {
+/** Sends the item's actions, for the status card and the Design tab: why Canvas can't send one now, and whether the last one was read back. */
+function actingOn({ data, row, p, mockup, view: { act }, onView }) {
+  const blocker = lifecycleBlocker(data), now = fingerprint(data, row, p);
+  const applied = Boolean(act?.phase === 'sent' && act.before && now && now !== act.before);
+  return {
+    why: act?.phase === 'sending' ? 'Sending…' : blocker?.text, inbox: blocker?.inbox, applied,
+    // What already says that Dude is busy with something from the user: the notice about the last action, or the headline.
+    told: blocker?.step === 4 && (act?.phase === 'sent' && !applied ? 'told' : mockup === 'sent' && 'h'),
+    send: async (action, note, express) => {
+      const sent = { action, note: NOTE.has(action) && note?.trim() ? note : '', express };
+      onView({ act: { ...sent, phase: 'sending' }, compose: null, confirm: null, note: '' });
+      const result = await data.lifecycleAction(bodyFor(action, row, sent.note, express));
+      onView({ act: { ...sent, phase: result.status, reason: result.reason, before: now } });
+    },
+  };
+}
+
+/** What became of an action. In the Design tab, it's `brief`. */
+function Outcome({ id, act, applied, brief }) {
+  const name = ACTIONS[act?.action];
+  return <div id={id} role="status" aria-live="polite">{act && (act.phase === 'sending' ? <Spinner size="xs" label={`Sending ${name} to your Dude session…`} />
+    : act.phase !== 'sent' ? <Notice intent="warning" title={act.phase === 'uncertain' ? 'Delivery uncertain' : `${name} was not sent`}>{act.reason}</Notice>
+      : brief ? <span className="dude-quiet">Sent to Dude.</span>
+        : <Notice intent={applied ? 'success' : 'info'} title={applied ? `${name}: recorded update read back` : `${name}: sent to Dude`}>{applied
+          ? 'Canvas reread this work item and found a recorded change.' : 'Sent to Dude. Waiting for recorded workspace update...'}</Notice>)}</div>;
+}
+
+/** The same buttons for a mockup as on its card (FR-026). */
+function ReviewButtons({ records, isReviewed, onReview, onSelectRequest }) {
+  const record = records.find(isReviewed) ?? records[0];
+  return requestCard(record, true, isReviewed(record)).answers.map(({ label, icon: Icon, go, main }) => <Button key={go} variant={main ? 'default' : 'secondary'}
+    data-review-entry={go === 'review' ? records.length === 1 ? record.requestHandle : 'choices' : undefined}
+    onClick={() => (go === 'review' ? onReview(records) : onSelectRequest(record))}>
+    <Icon data-icon="inline-start" aria-hidden="true" />
+    {label}
+  </Button>);
+}
+
+function StatusCard({ data, row, p, mockup, requests, preview, reviewButtons, acting: { why, inbox, told, applied, send }, view, onView, onInbox, onRequest }) {
   const id = useId(), dialog = useRef(null), [ship, setShip] = useState(SHIP);
   const stage = p?.stage ?? row.stage, c = p?.tasks || row.counts, act = view.act;
   // The confirmation is a native modal dialog: the page behind is inert, Escape cancels, and focus returns to the action.
@@ -134,59 +193,42 @@ function StatusCard({ data, row, p, design, requests, preview, view, onView, onI
     if (view.confirm && !box.open) queueMicrotask(() => box.showModal());
     if (!view.confirm && box.open) box.close();
   }, [view.confirm]);
-  const gate = hasDesignGate(p);
-  const blocker = lifecycleBlocker(data), sending = act?.phase === 'sending';
-  const why = sending ? 'Sending…' : blocker?.text;
   const label = action => (action === 'work' && (c?.done || c?.inProgress) ? 'Continue work' : ACTIONS[action]);
   const express = view.confirm === 'ship' && ship.way === 'express' ? { allow: Object.keys(ALLOW).filter(change => ship[change]) } : undefined;
-  const send = async (action, note) => {
-    const before = fingerprint(data, row, p);
-    const sentNote = NOTE.has(action) && note?.trim() ? note : '';
-    onView({ act: { action, phase: 'sending', note: sentNote, express }, compose: null, confirm: null, note: '' });
-    const result = await data.lifecycleAction(bodyFor(action, row, sentNote, express));
-    onView({ act: { action, phase: result.status, reason: result.reason, before, note: sentNote, express } });
-  };
   const start = action => {
     if (why) return;
     if (NOTE.has(action)) onView({ compose: action, confirm: null, note: view.compose === action ? view.note : '' });
     else if (CONFIRM[action]) onView({ confirm: action, compose: null, note: '' });
     else void send(action);
   };
-  // While design approval is open, execution is paused, so Work is not offered.
-  const list = actionsFor(stage, row).filter(action => !gate || action !== 'work');
-  const shown = list.slice(0, gate || requests.length ? 1 : 3), more = list.slice(shown.length);
-  const icon = (action, inline) => (action === 'brainstorm'
-    ? <MessageSquare data-icon={inline ? 'inline-start' : undefined} aria-hidden="true" />
-    : <Ico n={ICON[action]} data-icon={inline ? 'inline-start' : undefined} />);
-  const [glyph, headline, who, note] = gate ? ['gate', 'Waiting on you: approve the design', 'You',
-    design?.status ? `Design status is ${design.status}; execution waits for design approval, the only required gate.`
-      : 'Execution waits for design approval, the only required gate.']
-    : STATUS[stage] || ['up', 'Stage unavailable', 'Unknown', p?.progress?.stage.reason || row.reason || ''];
-  const questionContext = statusQuestionSummary(stage, p);
-  const context = `${c?.total ? `${c.done} of ${plural(c.total, 'task')} done. ` : ''}${questionContext ? `${questionContext} ` : ''}${stage === 'Blocked' ? p?.blockers?.[0]?.reason || '' : note}`.trim();
-  const currentFp = fingerprint(data, row, p);
-  const applied = Boolean(act?.phase === 'sent' && act.before !== null && act.before !== undefined && currentFp !== null && currentFp !== act.before);
+  // While the design approval is open, execution is paused, so Work is not offered. While a mockup is up for review, all actions wait in the menu.
+  const review = mockup === 'review';
+  const list = [...(mockup && !review ? ['mockup'] : []), ...actionsFor(stage, row).filter(action => !mockup || action !== 'work')];
+  const shown = list.slice(0, review ? 0 : mockup || requests.length ? 1 : 3), more = list.slice(shown.length);
+  const [glyph, headline, who, note] = MOCKUP[mockup] || STATUS[stage] || ['up', 'Stage unavailable', 'Unknown', p?.progress?.stage.reason || row.reason || ''];
+  const tasksDone = c?.total ? `${c.done} of ${plural(c.total, 'task')} done. ` : '', questionContext = statusQuestionSummary(stage, p);
+  const context = review ? tasksDone + note : mockup ? note || preview.reason
+    : `${tasksDone}${questionContext ? `${questionContext} ` : ''}${stage === 'Blocked' ? p?.blockers?.[0]?.reason || '' : note}`.trim();
+  const open = p?.progress && openRequests(p.progress, data), acts = who ? `Who acts: ${who}` : open?.state === 'current' && !open.items.length && NO_REQUESTS;
+  // While a mockup is up for review, only the menu says why its actions wait.
+  const line = why && !told && (!review || view.compose), reason = why ? `${id}-${told || 'why'}` : undefined;
   const previewAction = view.compose || view.confirm || act?.action || list[0];
   const last = !view.confirm && act?.action === previewAction ? act : null;
   const payload = bodyFor(previewAction, row, view.compose ? view.note : last?.note, express ?? last?.express);
-  return <section className="dude-status-card" aria-labelledby={`${id}-h`}>
-    <div className="flex flex-wrap items-center gap-2 min-w-0"><Glyph k={glyph} /><h2 id={`${id}-h`}>{headline}</h2><span className="dude-quiet">Who acts: {who}</span></div>
+  return <section className="dude-status-card" data-waits={review ? '' : undefined} aria-labelledby={`${id}-h`}>
+    <div className="flex flex-wrap items-center gap-2 min-w-0"><Glyph k={glyph} /><h2 id={`${id}-h`}>{headline}</h2>{acts && <span className="dude-quiet">{acts}</span>}</div>
     <p>{context}</p>
     {requests.length > 0 && <p className="dude-quiet">{plural(requests.length, 'open Inbox request')} for this work item.</p>}
     <div className="flex flex-wrap items-center gap-2 pt-2">
-      {gate && preview.records.length > 0 && <Button variant="default" data-review-entry={preview.records.length === 1
-        ? preview.records[0].requestHandle : 'choices'} onClick={() => onReview(preview.records)}>
-        <MessageSquare data-icon="inline-start" aria-hidden="true" />
-        Open in Review
-      </Button>}
+      {reviewButtons}
       {requests.length > 0 && <Button data-request-entry={requests.length === 1 ? requests[0].requestHandle : 'choices'}
         onClick={onRequest}>
         <Inbox data-icon="inline-start" aria-hidden="true" />
         Open Inbox ({requests.length})
       </Button>}
-      {shown.map((action, i) => <Button key={action} variant={i || gate || requests.length ? 'secondary' : 'default'}
-        disabled={Boolean(why)} focusableWhenDisabled aria-describedby={why ? `${id}-why` : undefined} onClick={() => start(action)}>
-        {icon(action, true)}{label(action)}
+      {shown.map((action, i) => <Button key={action} variant={i || requests.length || mockup === 'sent' ? 'secondary' : 'default'}
+        disabled={Boolean(why)} focusableWhenDisabled aria-describedby={reason} onClick={() => start(action)}>
+        {actionIcon(action, 'inline-start')}{label(action)}
       </Button>)}
       {more.length > 0 && <Menu>
         <MenuTrigger render={<Button />}>
@@ -195,15 +237,16 @@ function StatusCard({ data, row, p, design, requests, preview, view, onView, onI
         </MenuTrigger>
         <MenuContent>
           <MenuGroup>
+            {review && why && <MenuLabel className="max-w-[34ch] pb-1.5 font-normal">{why}</MenuLabel>}
             {more.map(action => <MenuItem key={action} disabled={Boolean(why)} onClick={() => start(action)}>
-              {icon(action, false)}
+              {actionIcon(action)}
               <span>{label(action)}</span>
             </MenuItem>)}
           </MenuGroup>
         </MenuContent>
       </Menu>}
     </div>
-    {why && <p id={`${id}-why`} className="dude-why"><Ico n="warn" />{why}{blocker?.inbox
+    {line && <p id={`${id}-why`} className="dude-why"><Ico n="warn" />{why}{inbox && !review
       && <Button size="sm" variant="ghost" onClick={onInbox}>Open Inbox</Button>}</p>}
     {view.compose && <div className="dude-measure">
       <Field>
@@ -211,17 +254,13 @@ function StatusCard({ data, row, p, design, requests, preview, view, onView, onI
         <Textarea id={`${id}-note`} value={view.note || ''} rows={3} onChange={event => onView({ note: event.target.value })} />
       </Field>
       <div className="flex flex-wrap items-center gap-2 pt-2">
-        <Button variant="default" disabled={Boolean(why)} focusableWhenDisabled aria-describedby={why ? `${id}-why` : undefined}
+        <Button variant="default" disabled={Boolean(why)} focusableWhenDisabled aria-describedby={reason}
           onClick={() => !why && void send(view.compose, view.note)}>Send {ACTIONS[view.compose]}</Button>
         <Button onClick={() => onView({ compose: null, note: '' })}>Cancel</Button>
         <span className="dude-quiet">Sent once, as data, to your active Copilot session.</span>
       </div>
     </div>}
-    <div role="status" aria-live="polite">{act && (act.phase === 'sending' ? <Spinner size="xs" label={`Sending ${ACTIONS[act.action]} to your Dude session…`} />
-      : act.phase === 'sent' ? <Notice intent={applied ? 'success' : 'info'} title={applied ? `${ACTIONS[act.action]}: recorded update read back`
-        : `${ACTIONS[act.action]}: sent to Dude`}>{applied ? 'Canvas reread this work item and found a recorded change.'
-          : 'Sent to Dude. Waiting for recorded workspace update...'}</Notice>
-        : <Notice intent="warning" title={act.phase === 'uncertain' ? 'Delivery uncertain' : `${ACTIONS[act.action]} was not sent`}>{act.reason}</Notice>)}</div>
+    <Outcome id={`${id}-told`} act={act} applied={applied} />
     <details className="dude-disclosure"><summary>Session prompt</summary>
       <pre className="dude-markdown-code">{JSON.stringify(payload, null, 1)}</pre></details>
     <dialog ref={dialog} aria-labelledby={`${id}-c`} aria-describedby={`${id}-d`} className="dude-confirm"
@@ -236,7 +275,7 @@ function StatusCard({ data, row, p, design, requests, preview, view, onView, onI
         {why && <p id={`${id}-stop`} className="dude-why"><Ico n="warn" />{why}</p>}
         <div className="flex flex-wrap items-center justify-end gap-2 pt-2"><Button onClick={() => onView({ confirm: null })}>Cancel</Button>
           <Button variant="default" disabled={Boolean(why)} focusableWhenDisabled aria-describedby={why ? `${id}-stop` : undefined}
-            onClick={() => !why && void send(view.confirm)}>{ACTIONS[view.confirm]}</Button></div>
+            onClick={() => !why && void send(view.confirm, '', express)}>{ACTIONS[view.confirm]}</Button></div>
       </>}
     </dialog>
   </section>;
@@ -246,19 +285,19 @@ const STATUS = {
   Defined: ['cur', 'Defined · ready to start work', 'You', ''],
   'In progress': ['cur', 'In progress', 'You, to continue work', 'In progress is recorded state, not proof that an agent is working now.'],
   Blocked: ['blk', 'Blocked', 'The blocked task’s owner'],
-  Completed: ['done', 'Completed', 'No one', 'Completed claims no verification or release.'],
-  Closed: ['res', 'Closed', 'No one', 'Closed without a definition package. Activity shows how it ended. Reopen returns it to Captured.'],
+  Completed: ['done', 'Completed', '', 'Completed claims no verification or release.'],
+  Closed: ['res', 'Closed', '', 'Closed without a definition package. Activity shows how it ended. Reopen returns it to Captured.'],
 };
 
 const UNKNOWN = { phases: 'current phase', design: 'design status', gates: 'required gate' };
-/** The assembled read-only progress report: every part names its source; what is unrecorded is one plain sentence. */
-function ProgressReport({ progress: pr, data }) {
-  if (!pr) return <section className="dude-section"><h2>Progress report</h2><p>Not available in this read.</p></section>;
+const NO_REQUESTS = 'No open requests';
+/** What Canvas knows about the item's open requests. */
+function openRequests(pr, data) {
   const feed = data?.needs;
   const needsUnavailable = Boolean(data?.issues?.needs || data?.issues?.projection
     || feed?.coverage?.state === 'unavailable'
     || (data?.index && feed && data.index.workspaceId !== feed.workspaceId));
-  const rq = pr.requests.state === 'unavailable' ? pr.requests : needsUnavailable
+  return pr.requests.state === 'unavailable' ? pr.requests : needsUnavailable
     ? {
       state: 'unavailable',
       reason: data?.issues?.needs || data?.issues?.projection || feed?.coverage?.reason
@@ -266,6 +305,11 @@ function ProgressReport({ progress: pr, data }) {
       source: pr.requests.source,
       items: [],
     } : pr.requests;
+}
+/** The assembled read-only progress report: every part names its source; what is unrecorded is one plain sentence. */
+function ProgressReport({ progress: pr, data }) {
+  if (!pr) return <section className="dude-section"><h2>Progress report</h2><p>Not available in this read.</p></section>;
+  const rq = openRequests(pr, data);
   const rows = [['Stage', pr.stage.value || `Unavailable: ${pr.stage.reason}`, pr.stage.source]];
   if (pr.phases.state === 'current') rows.push(['Current phases', pr.phases.items.join('; '), pr.phases.source]);
   if (pr.phases.state === 'not-exposed') rows.push(['Current phases', 'Not exposed: tracked work is authoritative (no Markdown backfill)', 'Tracked board']);
@@ -276,9 +320,9 @@ function ProgressReport({ progress: pr, data }) {
   }
   if (pr.gates.length) rows.push(['Required gate', 'Design approval, the only required gate', pr.gates[0].source]);
   rows.push(['Waiting for you', rq.state === 'unavailable' ? `Unavailable: ${rq.reason}` : `${rq.items.length
-    ? `${rq.items.map(item => `${REQUEST_CLASS[item.class] || item.class} (${item.owner}, ${item.blocking ? 'blocking' : 'advisory'})`).join('; ')}. `
+    ? `${rq.items.map(item => `${kindWord(item.class)} (${item.owner}${item.blocking ? ', blocking' : ''})`).join('; ')}. `
       + 'Supporting detail only; it adds no gate and leaves the stage unchanged.'
-    : rq.state === 'partial' ? 'Can’t confirm whether anything is waiting.' : 'Nothing is waiting for you on this work item.'}${rq.state === 'partial'
+    : rq.state === 'partial' ? 'Can’t confirm whether anything is waiting.' : NO_REQUESTS}${rq.state === 'partial'
       ? ` Partial coverage: ${rq.reason}` : ''}`,
   rq.source === 'needs-you' ? 'Live Inbox feed' : rq.source]);
   const unknown = pr.unknown.map(part => UNKNOWN[part]).filter(Boolean);
@@ -372,8 +416,9 @@ function Doc({ title, excerpt }) {
       || 'Not in this read.'}{excerpt?.path && <> <code>{excerpt.path}</code></>}</p></section>;
 }
 
-function Design({ data, row, design, preview, onReview, onHistory, onHistoryReady }) {
-  const context = row.context;
+function Design({ data, row, design, mockup, preview, reviewButtons, acting: { why, inbox, told, send }, act, onInbox, onHistory, onHistoryReady }) {
+  const id = useId(), context = row.context, asked = act?.action === 'mockup' && act, said = told === 'told' ? asked && told : told;
+  const [glyph, headline, , note] = MOCKUP[mockup] || ['done', 'The design is approved'];
   const [result, setResult] = useState(null);
   const canRead = Boolean(context.specPath && context.coverage.state !== 'unavailable');
   const history = canRead && result?.scope.ideaPath === context.ideaPath && result.scope.specPath === context.specPath ? result : null;
@@ -389,13 +434,18 @@ function Design({ data, row, design, preview, onReview, onHistory, onHistoryRead
     <h2>Design</h2>
     <dl className="dude-font-report"><dt>Status</dt><dd>{design ? <code>design_status: {design.status}</code> : 'No design status is recorded.'}</dd>
       {design?.source && <><dt>Source</dt><dd><code>{design.source}</code></dd></>}</dl>
-    <div className="flex flex-wrap items-center gap-2 pt-2">{preview.records.length ? <Button variant="default" data-review-entry={preview.records.length === 1
-      ? preview.records[0].requestHandle : 'choices'} onClick={() => onReview(preview.records)}>
-      <MessageSquare data-icon="inline-start" aria-hidden="true" />
-      Open in Review
-    </Button>
-      : <span className="dude-quiet">{preview.reason}</span>}</div>
-    {design && <ProcessLoopDiagram status={design.status} />}
+    <p id={`${id}-h`} className="flex items-center gap-2 pt-2 text-[length:var(--dude-text-400,16px)] leading-[var(--dude-leading-400,22px)]"><Glyph k={glyph} /><b>{headline}</b></p>
+    {mockup && !reviewButtons && <p className="-mt-1">{note || preview.reason}</p>}
+    {mockup && <div className="flex flex-wrap items-center gap-2 py-1">
+      {reviewButtons || <Button variant={mockup === 'sent' ? 'secondary' : 'default'} disabled={Boolean(why)} focusableWhenDisabled
+        aria-describedby={why ? `${id}-${said || 'why'}` : undefined} onClick={() => !why && void send('mockup')}>
+        {actionIcon('mockup', 'inline-start')}{ACTIONS.mockup}
+      </Button>}
+      {!reviewButtons && <Outcome id={`${id}-told`} act={asked} brief />}
+    </div>}
+    {why && !said && mockup && !reviewButtons && <p id={`${id}-why`} className="dude-why"><Ico n="warn" />{why}{inbox
+      && <Button size="sm" variant="ghost" onClick={onInbox}>Open Inbox</Button>}</p>}
+    {design && <ProcessLoopDiagram status={design.status} mockup={mockup} />}
     <h3>Sealed feedback history</h3>
     {history?.error ? <Notice intent="warning" title="Review history unavailable">{history.error}</Notice>
       : !history ? <span className="dude-quiet">{canRead ? 'Reading…' : 'None.'}</span>
@@ -453,27 +503,36 @@ function Activity({ p, row }) {
 }
 
 /** The Lifecycle Timeline steps for one record: recorded states only, at most one active step. */
-function lifecycleSteps(row, p, design, preview, has) {
+function lifecycleSteps(row, p, design, mockup, has) {
   const stage = p?.stage ?? row.stage, c = p?.tasks || row.counts, captured = stage === 'Captured';
-  const gate = hasDesignGate(p), current = p?.taskDetails?.items?.find(task => task.state === 'in-progress');
+  const current = p?.taskDetails?.items?.find(task => task.state === 'in-progress');
   const step = (id, label, k, sub, tab) => ({ id, label, k, sub, tab: has[tab] ? tab : 'overview', tabLabel: has[tab] || 'Overview' });
   if (stage === 'Closed') return [step('cap', 'Captured', 'done', '', 'overview'), step('closed', 'Closed', 'res', 'Closed without a definition package', 'overview')];
   // Design approval pauses execution, so only one step is ever active.
   const [k, sub] = stage === 'Completed' ? ['done', 'All tasks done'] : !stage || captured ? ['up', captured ? 'No tasks yet' : '']
-    : gate ? ['paused', 'Paused · design gate'] : stage === 'Blocked' ? ['blk', `${plural(c?.blocked ?? 0, 'task')} blocked`]
+    : mockup ? ['paused', 'Paused · design gate'] : stage === 'Blocked' ? ['blk', `${plural(c?.blocked ?? 0, 'task')} blocked`]
       : stage === 'In progress' ? ['cur', current ? `${shortKey(current.taskKey)} in progress` : 'In progress'] : ['up', 'Ready to start'];
   return [
     step('cap', 'Captured', captured ? 'cur' : 'done', captured ? capturedStepSub(p) : '', 'overview'),
     step('def', 'Defined', stage && !captured ? 'done' : 'up', captured ? 'Not started' : stage ? '' : 'Stage unavailable', 'spec'),
-    ...(design || gate || preview ? [step('design', 'Design approval', design?.status === 'approved' ? 'done' : gate ? 'gate' : 'up',
-      design ? designWord(design.status) : gate ? 'Approval required' : 'Review requested', 'design')] : []),
+    ...(design || mockup ? [step('design', 'Design approval', MOCKUP[mockup]?.[0] ?? (design.status === 'approved' ? 'done' : 'up'),
+      MOCKUP[mockup]?.[4] ?? designWord(design.status), 'design')] : []),
     step('exec', c?.total ? `Execution ${c.done}/${c.total}` : 'Execution', k, sub, 'tasks'),
     step('done', 'Completed', stage === 'Completed' ? 'done' : 'up', '', 'activity'),
   ];
 }
+/**
+ * 113: the same steps on the card of a next stage, from the item's row alone. The recorded stage counts as done, and the one after it is next.
+ * Work with open tasks is still going on: it is now, and nothing is next.
+ */
+export function nextStages(row) {
+  const steps = lifecycleSteps(row, null, row.design, null, {}), next = steps.findIndex(({ k }) => k === 'up');
+  const now = steps[next - 1]?.k === 'cur' && row.counts?.done < row.counts?.total, at = now ? next - 1 : next;
+  return steps.map(({ label }, i) => ({ label, ...(i !== at ? { k: at < 0 || i < at ? 'done' : 'up' } : now ? { k: 'cur', word: 'Now' } : { k: 'gate', word: 'Next' }) }));
+}
 
 /** The selected work item: header, Lifecycle Timeline, and five views. */
-export function FeatureView({ data, row, links, p, view, onView, onOpen, onInbox, onRequest, onReview, onHistory, onHistoryReady }) {
+export function FeatureView({ data, row, links, p, view, isReviewed, onView, onOpen, onInbox, onSelectRequest, onReview, onHistory, onHistoryReady }) {
   const id = useId();
   const itemKey = `${row.ideaPath}\0${row.specPath ?? ''}`;
   const bqByItemRef = useRef(new Map());
@@ -486,10 +545,15 @@ export function FeatureView({ data, row, links, p, view, onView, onOpen, onInbox
     targetOnView({ bq: next });
   };
   const stage = p?.stage ?? row.stage, c = p?.tasks || row.counts;
-  const design = p?.design && p.design.status !== 'unavailable' ? p.design : null;
-  const preview = previewEligibility(row.context, data), requests = currentRequests(row.context, data);
+  const recorded = p ? p.design : row.design, design = recorded && recorded.status !== 'unavailable' ? recorded : null;
+  const preview = previewEligibility(row.context, data), mockup = mockupState(row, design, preview, data), acting = actingOn({ data, row, p, mockup, view, onView });
+  // `Open Inbox` is for the item's other requests, because a mockup has its own buttons.
+  const requests = currentRequests(row.context, data).filter(record => !preview.records.includes(record));
+  const reviewButtons = mockup === 'review' && <ReviewButtons records={preview.records} isReviewed={isReviewed} onReview={onReview} onSelectRequest={onSelectRequest} />;
+  // The mockup that the user asked for is here.
+  useEffect(() => { if (mockup === 'review' && view.act?.action === 'mockup') onView({ act: null }); }, [mockup, view.act]);
   const has = { overview: 'Overview', ...((p?.taskDetails?.items?.length || c?.total) && { tasks: 'Tasks' }),
-    ...(row.specPath && { spec: 'Spec & Plan' }), ...((design || preview.records.length) && { design: 'Design' }), activity: 'Activity' };
+    ...(row.specPath && { spec: 'Spec & Plan' }), ...((design || mockup) && { design: 'Design' }), activity: 'Activity' };
   const tab = has[view.tab] ? view.tab : 'overview', events = p?.activity?.total;
   const badge = { tasks: c?.total ? `${c.done}/${c.total}` : '', design: design ? designWord(design.status) : 'Requested', activity: events || '' };
   const onTab = next => onView({ tab: next });
@@ -498,7 +562,7 @@ export function FeatureView({ data, row, links, p, view, onView, onOpen, onInbox
       <h1 className="dude-title" tabIndex={-1}><span className="dude-num">{row.number}</span> {row.title}</h1>
       <p className="dude-meta"><Words row={row} /><StagePill stage={stage} />{row.lane && <span className="dude-pill">{LANE[row.lane]}</span>}</p>
     </header>
-    <LifecycleTimeline title={`${row.number} ${row.title}`} steps={lifecycleSteps(row, p, design, preview.records.length > 0, has)} onPick={onTab}
+    <LifecycleTimeline title={`${row.number} ${row.title}`} steps={lifecycleSteps(row, p, design, mockup, has)} onPick={onTab}
       caption={p?.latestEvent ? <>Latest recorded event <When at={p.latestEvent.date} /></> : 'Dates appear only where the record shows them'} />
     <Tabs value={tab} onValueChange={next => next && onTab(next)} className="gap-0">
       <TabsList aria-label="Work item views">
@@ -511,8 +575,9 @@ export function FeatureView({ data, row, links, p, view, onView, onOpen, onInbox
       {!p && !data.selecting && <Notice intent="warning" title="Current details unavailable">{data.issues.orientation
         || 'The selected read and the work index do not agree yet. Refresh to read again.'}</Notice>}
       {tab === 'overview' ? <>
-        <StatusCard data={data} row={row} p={p} design={design} requests={requests} preview={preview} view={view} onView={onView}
-          onInbox={onInbox} onRequest={() => onRequest(row.context)} onReview={onReview} />
+        <StatusCard data={data} row={row} p={p} mockup={mockup} requests={requests} preview={preview} reviewButtons={reviewButtons} acting={acting}
+          view={view} onView={onView} onInbox={onInbox}
+          onRequest={() => onSelectRequest(requests.length === 1 ? requests[0] : null)} />
         <BrainstormQuestions key={itemKey} data={data} row={row} p={p} view={view} onView={onView}
           itemKey={itemKey} onPatchBq={patchBqFor} onInbox={onInbox}
           readFingerprint={fingerprint(data, row, p)}
@@ -526,8 +591,8 @@ export function FeatureView({ data, row, links, p, view, onView, onOpen, onInbox
           : <p className="dude-quiet">No <code>depends-on:</code> prerequisites are declared for this work item.</p>}</section>
       </> : tab === 'tasks' ? <Tasks p={p} row={row} view={view} onView={onView} />
         : tab === 'spec' ? <><Doc title="Spec" excerpt={p?.specExcerpt} /><Doc title="Plan" excerpt={p?.planExcerpt} /></>
-          : tab === 'design' ? <Design data={data} row={row} design={design} preview={preview} onReview={onReview} onHistory={onHistory}
-            onHistoryReady={onHistoryReady} />
+          : tab === 'design' ? <Design data={data} row={row} design={design} mockup={mockup} preview={preview} reviewButtons={reviewButtons}
+            acting={acting} act={view.act} onInbox={onInbox} onHistory={onHistory} onHistoryReady={onHistoryReady} />
             : <Activity p={p} row={row} />}
     </div>
   </article>;
@@ -536,7 +601,7 @@ export function FeatureView({ data, row, links, p, view, onView, onOpen, onInbox
 /** The context pane beside a selected work item: sources, its exact Inbox items, declared prerequisites, and the selected task. */
 export function FeatureDetails({ data, row, p, links, view, onOpen, onSelectRequest }) {
   const feed = data.needs;
-  const requests = currentRequests(row.context, data), task = view.tab === 'tasks' && p?.taskDetails?.items?.find(item => item.taskKey === view.task);
+  const requests = currentRequests(row.context, data, messagesOf), task = view.tab === 'tasks' && p?.taskDetails?.items?.find(item => item.taskKey === view.task);
   const before = links.prereqs(row), next = links.dependents(row);
   const inboxUnavailable = !feed || data.issues.needs || feed.coverage.state === 'unavailable'
     || ['stale', 'unavailable'].includes(row.context.coverage?.state)
@@ -551,10 +616,10 @@ export function FeatureDetails({ data, row, p, links, view, onOpen, onSelectRequ
         ? 'reading selected work' : data.freshness?.state || 'unavailable'}</p></section>
     <section className="dude-pane-section"><h3>Inbox</h3>
       {inboxUnavailable ? <p className="dude-quiet">Can’t confirm Inbox requests right now.</p> : <>
-        {requests.map(record => <Button key={record.requestHandle} variant="ghost"
+        {requests.map(record => <Button key={record.requestHandle ?? record.step.id} variant="ghost"
           className="justify-start text-start max-w-full whitespace-normal h-auto" onClick={() => onSelectRequest(record)}>
           <Inbox data-icon="inline-start" aria-hidden="true" />
-          {REQUEST_CLASS[record.request.class] || record.request.class} · {record.request.blocking ? 'blocking' : 'advisory'}
+          {kindWord(record.request.class)}{record.request.blocking && ' · blocking'}
         </Button>)}
         {!requests.length && feed.coverage.state === 'partial'
           ? <p className="dude-quiet">No matching request was read; part of the request feed could not be read, so others may be waiting.</p>

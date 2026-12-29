@@ -122,6 +122,9 @@ const ASSET_MIME_TYPES = Object.freeze({
 const REVIEW_HISTORY_ROUTE = '/api/needs-you/review/history';
 const REVIEW_HISTORY_IMAGE_ROUTE = `${REVIEW_HISTORY_ROUTE}/image`;
 
+/** The picture of a mockup that is up for review: `?requestHandle=` names only the request, never a file. */
+const PICTURE_ROUTE = '/api/needs-you/picture';
+
 /** The viewport report is a few numbers; anything larger is not ours. */
 const MAX_BODY_BYTES = 4 * 1024;
 
@@ -791,7 +794,7 @@ const MAX_SAVE_AS_BYTES = 32 * 1024 * 1024;
  * submission, imports, saved sources and pack actions.
  */
 const GATED_ROUTES = Object.freeze([
-  '/api/needs-you/respond', '/api/needs-you/capture-receipt', '/api/needs-you/capture',
+  '/api/needs-you/respond', '/api/needs-you/next', '/api/needs-you/capture-receipt', '/api/needs-you/capture',
   '/api/needs-you/review/open', '/api/needs-you/review/save', '/api/needs-you/review/seal',
   LIFECYCLE_ACTION_ROUTE,
   PACK_APPS_INVOKE_ROUTE,
@@ -2383,6 +2386,13 @@ async function handleRequest(instance, req, res) {
       res.end(result);
       return;
     }
+    if (req.method === 'GET' && pathname === PICTURE_ROUTE) {
+      const requestHandle = new URL(rawUrl, instance.url).searchParams.get('requestHandle');
+      const picture = await instance.needsYou.readPicture(requestHandle, { signal: instance.signal });
+      res.writeHead(200, { 'Cache-Control': 'no-store', 'Content-Type': 'image/png', 'X-Content-Type-Options': 'nosniff' });
+      res.end(picture);
+      return;
+    }
     // No URL normalization, query parameters, arbitrary actions, or absent-Origin
     // mutation allowance on the handoff surface.
     if (req.url !== pathname) {
@@ -2396,6 +2406,7 @@ async function handleRequest(instance, req, res) {
     }
     if (req.method === 'POST' && [
       '/api/needs-you/respond',
+      '/api/needs-you/next',
       '/api/needs-you/capture-receipt',
       '/api/needs-you/capture',
       '/api/needs-you/review/open',
@@ -2421,6 +2432,7 @@ async function handleRequest(instance, req, res) {
         if (pathname === '/api/needs-you/review/open') result = await provider.openReview(body, reviewOptions);
         else if (pathname === '/api/needs-you/review/save') result = await provider.saveReview(body, reviewOptions);
         else if (pathname === '/api/needs-you/review/seal') result = await provider.sealReview(body, reviewOptions);
+        else if (pathname === '/api/needs-you/next') result = await provider.answerNext(body);
         else {
           result = pathname === '/api/needs-you/respond'
             ? await provider.respond(body, { signal: instance.signal })

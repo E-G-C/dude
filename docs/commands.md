@@ -1211,8 +1211,11 @@ Selecting a work item opens its five-tab workspace:
   Canvas withholds task rows and detail rather than mixing snapshots.
 - `Spec & Plan` renders bounded read-only excerpts of `spec.md` and `plan.md`.
 - `Design` appears for design work or preview requests and shows recorded
-  `design_status`, the design process loop diagram, `Open in Review`, and
-  `Sealed feedback history`.
+  `design_status`, the design process loop diagram, and `Sealed feedback
+  history`. Like the `Status` card, it says whether there is a mockup and whether
+  it's up for review. If it is, there's `Open in Review` and, once you've opened
+  it there, `Approve in Inbox`. If it isn't and the design isn't approved yet,
+  there's `Ask for mockup`.
 - `Activity` lists dated entries from `## Coordinator Log` in the work item's
   idea file.
 
@@ -1237,11 +1240,14 @@ a mirror.
 #### Direct lifecycle actions
 
 Canvas stays read-only on workspace files. To advance work or request a memory
-edit, it sends one of eight bounded actions through `POST /api/actions/lifecycle`
-to the joined Copilot session: seven item actions (`Define`, `Ship`, `Start
-work`/`Continue work`, `Flag`, `Reopen`, `Keep brainstorming`, `Track in Beads`)
-and `Save memory update` for `.dude/memory/guardrails.md`, `decisions.md`,
-`lessons.md`, and `context.md`.
+edit, it sends one of nine bounded actions through `POST /api/actions/lifecycle`
+to the joined Copilot session: eight item actions (`Define`, `Ship`, `Start
+work`/`Continue work`, `Ask for mockup`, `Flag`, `Reopen`, `Keep brainstorming`,
+`Track in Beads`) and `Save memory update` for `.dude/memory/guardrails.md`,
+`decisions.md`, `lessons.md`, and `context.md`.
+
+With `Ask for mockup`, Dude puts a new or existing mockup up for review and
+doesn't build the feature.
 
 `Ship`, `Reopen`, `Track in Beads`, and `Save memory update` open a native
 confirmation dialog first; Cancel sends nothing. `Flag` and `Keep
@@ -1339,52 +1345,92 @@ reads back the canonical `.dude/ideas/<NNN>-<slug>.md` file. Send blockers
 follow the five-step order above; if delivery is uncertain, Canvas keeps your
 draft and sends nothing again.
 
+#### Dude's next step
+
+When the `Next:` of a reply needs or tells you something, Canvas also shows it
+as a card at the top of every page except `Inbox` and `Review`. The card says
+why, names the work item that it belongs to, and starts with one of these:
+
+| Word | What it means for you |
+| --- | --- |
+| Nothing to do now | Dude is working. The card shows what happens now and next. |
+| Good to know | Dude only tells you something. |
+| Decide | Choose an answer. |
+| Start new work | Open `New work` to describe it, choose a GitHub issue, or report a problem. |
+| Answer questions | Answer an idea's open questions on its page, or use the recommendations. |
+| Next stage | Move a work item on, for example with `Define` or `Ship`. |
+| Try it out | Follow the steps, then say whether it works. |
+| Review a mockup | Open it in `Review`. After that, the card also has `Approve in Inbox`. |
+| Allow | Read in `Inbox` what Dude wants to do, and allow or decline it. |
+| Answer a question | Answer it in `Inbox`. |
+
+A card has up to four answers, and Dude can suggest one of them. Most cards
+also have a field for an answer of your own. If Dude needs several answers at
+once, `Choose in a form` opens a form in `Inbox`. `Got it` puts away a card that
+needs no answer, and sends nothing.
+
+Your answer reaches Dude at once, even while Dude is still working. The card
+then says what was sent until Dude's reply ends. There is only one card at a
+time: a newer one replaces it, and a message from you in chat removes it. After
+a restart of the app, an unanswered card is back, unless it says `Dude is
+waiting for this`.
+
 #### Inbox
 
-`Inbox` replaces the older request list with an email-client layout. Open
-requests start unread (bold row, indicator dot, and spoken `Unread.` cue) and
-become read when opened. Filter by `All`, `Unread`, `Blocking`, or `History`,
-search by owner, prompt, class, scope, or outcome, return a message to unread
-with `Mark as unread`, or clear open badges with `Mark all read`.
+`Inbox` lists Dude's requests, and its next step if that needs an answer. As in
+an email client, open messages start unread (bold row, indicator dot, and spoken
+`Unread.` cue) and become read when opened. Filter by `All`, `Unread`,
+`Blocking`, or `History`, search by owner, text, word, scope, or outcome, return
+a message to unread with `Mark as unread`, or clear open badges with `Mark all
+read`. `History` has only requests, because your answer to a next step is in
+chat.
 
 `Open Inbox (n)` on a work item opens a single matching request directly or
 lists all requests when several match. Session requests and requests for other
 work stay reachable through `Inbox`, and opening a preview request does not
-enter `Review` automatically. Each request names its class, blocking state,
-owner, scope, revision, and source. Missing or partial coverage is shown
-explicitly rather than as an empty inbox.
+enter `Review` automatically. In a Side chat of the Copilot app, Dude asks in
+the chat itself, because `Inbox` shows only requests from the main chat.
+Missing or partial coverage is shown explicitly rather than as an empty inbox.
 
-On `fact`, `scope_choice`, `onboarding`, and `manual_observation` requests, an
-owner can supply structured A2UI v1.0 controls inside `Options from <owner>`.
+The page of a message starts with what Dude needs and why. Paths, IDs, and
+checksums are folded under `Technical details`.
+
+Decisions, questions, and things to try can have a form in official A2UI v1.0.
 Canvas renders 15 Basic Catalog controls: radio rows, multi-column checkboxes,
 searchable select dropdowns, chips, standalone checkboxes, text fields,
-sliders, date/time inputs, tabs, modals, cards, lists, column and row layouts,
-dividers, safe link-free text, bundled icons, and submit buttons. Live inline
-validation and formatting run across 13 client-side functions (`required`,
-`regex`, `length`, `numeric`, `email`, `formatString`, `formatNumber`,
-`formatCurrency`, `formatDate`, `pluralize`, `and`, `or`, and `not`). When an
-owner supplies no structured controls or fixed choices for a text question,
-Canvas renders a reserved `Response` region noting that no fixed choices were
-supplied, with the answer field below.
+sliders, date/time inputs, tabs, modals, cards, lists that repeat their parts
+for each entry, column and row layouts, dividers, safe link-free text, bundled
+icons, and buttons. Live inline validation and formatting run across 13
+client-side functions (`required`, `regex`, `length`, `numeric`, `email`,
+`formatString`, `formatNumber`, `formatCurrency`, `formatDate`, `pluralize`,
+`and`, `or`, and `not`). When an owner supplies no structured controls or fixed
+choices for a text question, Canvas renders a reserved `Response` region noting
+that no fixed choices were supplied, with the answer field below.
 
-An optional note disclosure (`Add a note or custom answer (optional)`) stays
-collapsed directly below `Options from <owner>` and opens automatically when a
-draft note exists or fallback requires free text. Entered notes preserve exact
-wording and intentional whitespace verbatim, and a non-empty note alone can
-answer a `fact` request. Both structured selections and note drafts stay in tab
-state per request across view switches and `source_changed` refusals.
+A button can have rules of its own. Until they are met, it stays disabled and
+says what is missing, for example `Choose which files.` A rule on a field, such
+as a required reason, blocks every button and `Send response` until it is met.
+Clicking one of the form's own buttons counts as your answer even if you leave
+every field empty. When the button belongs to an entry in a list, Dude also
+learns which entry it is. `Send response` is there only if the form has no
+button of its own, and needs at least one filled-in field or a note.
+
+Below the form, `Add a note or write your own answer` stays folded until you
+open it. The form's buttons send your text along, word for word, and `Send only
+this text` sends it alone. A text alone answers every form, even if a rule on a
+field isn't met. What you choose and type stays in this tab until you send it.
 
 Structured surfaces stay offline. External media (`Image`, `Video`,
 `AudioPlayer`) and `openUrl` actions degrade in place to a muted notice with
 zero external network requests or link launches, while valid sibling controls
-remain usable. If an entire A2UI payload is invalid or unrenderable, Canvas
-falls back to the request's plain-text options or an auto-opened note box.
-`permission` and `preview` requests reject A2UI payloads and stay strictly
-native. In chat-only sessions without Canvas open, Dude formats admitted
-surfaces into deterministic numbered plain-text options with zero raw A2UI
-JSON.
+remain usable. Canvas refuses a form with mistakes before it reaches your
+`Inbox` and tells Dude the reason, so Dude can correct it and ask again. If a
+form still can't be shown, the request's plain-text options or an auto-opened
+note box take its place. Permissions and mockups never have a form. In Side
+chats and chat-only sessions without Canvas open, Dude formats admitted surfaces
+into deterministic numbered plain-text options with zero raw A2UI JSON.
 
-Sending a response leaves it awaiting acknowledgment. `Accepted` means the
+Your response to a request then awaits acknowledgment. `Accepted` means the
 owner accepted the response; `Applied` requires owner confirmation and a fresh
 source read. Settled structured requests freeze a server-derived `You sent`
 label-value summary onto the receipt, displayed in settled views and
@@ -2305,7 +2351,8 @@ saves one at a time, while separate processes replace the whole document with
 the last save winning. No repository file changes. Canvas reads the saved
 choices when serving its page so the first frame matches, and another open
 Canvas rereads them on window focus or when opening `Appearance` without
-polling.
+polling. In the same folder, `next-<session ID>.json` keeps a session's
+unanswered card with [Dude's next step](#dudes-next-step).
 
 Every control saves first and updates the rendered theme only after the save
 succeeds. While saving, `Saving...` appears, focus stays on the control, and
@@ -3123,7 +3170,7 @@ all nine adopted Review static files, including the MIT `NOTICE.txt`. The Canvas
 frontend builds owned shadcn/ui components on `@base-ui/react`, `lucide-react`,
 and Tailwind CSS v4 (compiled to `/assets/app.css`) with zero Fluent UI,
 Griffel, Tabster, or Keyborg dependencies. The enforced combined `app.js` +
-`app.css` deterministic `gzip -9 -n` ceiling is 416,768 bytes (407 KiB); byte
+`app.css` deterministic `gzip -9 -n` ceiling is 432,128 bytes (422 KiB); byte
 comparison and complete license accounting matter more than a frozen raw size
 or package count.
 

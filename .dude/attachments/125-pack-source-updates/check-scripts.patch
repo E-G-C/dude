@@ -1,0 +1,2284 @@
+diff --git a/check-a2ui-example.mjs b/check-a2ui-example.mjs
+new file mode 100644
+index 0000000..fe5ecad
+--- /dev/null
++++ b/check-a2ui-example.mjs
+@@ -0,0 +1,148 @@
++// Checks every piece of A2UI JSON in a skill, and the complete example in depth.
++// Run: node check-a2ui-example.mjs [SKILL.md]
++import fs from 'node:fs';
++import path from 'node:path';
++import { WORKSPACE, assertRevisions } from './lib/official.mjs';
++import { BASIC_CATALOG_ID, createA2uiValidator, validateA2uiDocument } from './lib/a2ui-validator.mjs';
++import { checkAction, checkStructure } from './lib/a2ui-structure.mjs';
++import { jsonBlocks } from './lib/examples.mjs';
++
++assertRevisions();
++const file = path.resolve(process.argv[2] ?? path.join(WORKSPACE, 'packs/agent-ui/skills/dude-pack-agent-ui-a2ui/SKILL.md'));
++const text = fs.readFileSync(file, 'utf8');
++const validator = createA2uiValidator({ allErrors: false });
++const bare = createA2uiValidator({ withCatalog: false });
++let bad = 0;
++const fail = (line) => { bad += 1; console.log(`BAD  ${line}`); };
++const ok = (line) => console.log(`ok   ${line}`);
++const look = (line) => console.log(`look ${line}`);
++const { components: catalogComponents, functions: catalogFunctions } = validator.schemas.catalog;
++/** Names of functions and components that the basic catalog doesn't have. */
++function ownNames(value) {
++  const names = new Set();
++  const visit = (node) => {
++    if (Array.isArray(node)) return node.forEach(visit);
++    if (!node || typeof node !== 'object') return;
++    if (typeof node['@call'] === 'string' && !node['@call'].startsWith('@') && !catalogFunctions[node['@call']]) names.add(`the function ${node['@call']}`);
++    if (typeof node.component === 'string' && 'id' in node && !catalogComponents[node.component]) names.add(`the component ${node.component}`);
++    Object.values(node).forEach(visit);
++  };
++  visit(value);
++  return [...names];
++}
++
++const blocks = jsonBlocks(text);
++const messages = [];
++const replies = [];
++for (const block of blocks) {
++  const at = `line ${block.line}`;
++  if (block.kind === 'broken') {
++    fail(`${at}: not valid JSON: ${block.error}`);
++    continue;
++  }
++  if (block.comments) look(`${at}: the JSON holds comments or trailing commas, so it can't be used as it stands`);
++  const value = block.kind === 'wrapped-messages' ? block.value.messages : block.value;
++  if (['event', 'event-list', 'run', 'run-input'].includes(block.kind)) {
++    look(`${at}: AG-UI JSON, see check-ag-ui-example.mjs`);
++    continue;
++  }
++  if (block.kind === 'other' || block.kind === 'unknown-event') {
++    look(`${at}: a fragment that is no message and no component, to compare by hand: ${JSON.stringify(value).slice(0, 110)}`);
++    continue;
++  }
++  const list = block.kind === 'mixed-messages' ? value.flatMap((entry) => validateA2uiDocument(validator, entry, at)) : validateA2uiDocument(validator, value, at);
++  const refused = list.filter((result) => !result.valid);
++  // A snippet may show a function or component of an app's own catalog. The
++  // message schemas alone still have to accept it, and it gets a look by hand.
++  // The complete example gets no such excuse: acceptance 3 names the basic catalog.
++  const own = JSON.stringify(value).includes('"createSurface"') ? [] : ownNames(value);
++  const alone = own.length > 0 && (Array.isArray(value) ? value : [value]).flatMap((entry) => validateA2uiDocument(bare, entry, at)).every((result) => result.valid);
++  if (refused.length && alone) look(`${at}: accepted by the message schemas alone, but not with the basic catalog, which doesn't have ${own.join(', ')}. Fine only where the skill says that an own catalog is needed`);
++  else if (refused.length) for (const result of refused) fail(`${result.label} (${result.kind}): ${result.errors.slice(0, 4).join(' | ')}`);
++  else ok(`${at}: ${block.kind}, ${list.length} document(s) accepted by the official schemas with the basic catalog`);
++  for (const entry of Array.isArray(value) ? value : [value]) {
++    if (['createSurface', 'updateComponents', 'updateDataModel', 'deleteSurface', 'callRendererFunction', 'agentFunctionResponse'].some((key) => key in (entry ?? {}))) messages.push({ entry, line: block.line });
++    else if (entry && typeof entry === 'object' && 'action' in entry && 'version' in entry) replies.push({ entry, line: block.line });
++  }
++}
++
++// The complete example: everything that the messages say together.
++if (!messages.length) fail('no A2UI message in the skill, so there is no complete example');
++else {
++  const all = messages.map(({ entry }) => entry);
++  const structure = checkStructure(all);
++  for (const error of structure.errors) fail(`structure: ${error}`);
++  for (const warning of structure.warnings) look(`structure: ${warning}`);
++  if (!structure.errors.length) ok(`structure: ${all.length} message(s) on ${structure.surfaces.size} surface(s) fit together`);
++
++  const components = [...structure.surfaces.values()].flatMap((surface) => [...surface.components.values()].map((component) => ({ component, surface })));
++  const inTemplate = ({ component, surface }) => (surface.scopes?.get(component.id) ?? []).some((scope) => scope !== null);
++  const calls = (component) => JSON.stringify(component['@checks'] ?? []);
++  const requiredField = components.filter(({ component }) => calls(component).includes('"@call":"required"'));
++  if (requiredField.length) ok(`a rule with required sits on: ${requiredField.map(({ component }) => `${component.id} (${component.component})`).join(', ')}`);
++  else fail('no @checks with required, but plan.md wants a form with a required field');
++  const lists = components.filter(({ component }) => component.children && !Array.isArray(component.children));
++  if (lists.length) ok(`a list from the data: ${lists.map(({ component }) => `${component.id} repeats ${component.children.componentId} over ${component.children.path}`).join(', ')}`);
++  else fail('no list from the data (children with path and componentId)');
++  const buttons = components.filter((entry) => entry.component.component === 'Button' && inTemplate(entry));
++  if (buttons.length) ok(`a button in each entry: ${buttons.map(({ component }) => component.id).join(', ')}`);
++  else fail('no button inside the list entries');
++  const submit = components.filter((entry) => entry.component.component === 'Button' && !inTemplate(entry));
++  if (submit.length && !submit.some(({ component }) => component['@checks'])) {
++    look('no button outside the list has @checks. By the spec, only a button\'s own failing check disables it (a2ui_protocol.md:1192), so the required field alone doesn\'t stop the form');
++  }
++  for (const surface of structure.surfaces.values()) if (surface.catalogId !== BASIC_CATALOG_ID) look(`surface '${surface.id}': catalogId is ${surface.catalogId}, not the basic catalog's ${BASIC_CATALOG_ID}`);
++
++  if (!replies.length) fail('no action message, but plan.md wants the action that comes back');
++  for (const { entry, line } of replies) {
++    const result = checkAction(entry, structure.surfaces);
++    for (const error of result.errors) fail(`line ${line}: ${error}`);
++    for (const note of result.notes) ok(`line ${line}: ${note}`);
++    const source = components.find(({ component }) => component.id === entry.action.sourceComponentId);
++    if (source && !inTemplate(source)) look(`line ${line}: the action comes from '${source.component.id}', which isn't in the list`);
++  }
++
++  // SC-003 and acceptance 3: the same example with names from 0.9.
++  const verdict = (copy, check = validator) => copy.every((message) => check.message(message).valid);
++  const renameKeys = (value, map, only) => {
++    let done = 0;
++    const visit = (node, where) => {
++      if (Array.isArray(node)) return node.map((entry, i) => visit(entry, `${where}[${i}]`));
++      if (!node || typeof node !== 'object') return node;
++      return Object.fromEntries(Object.entries(node).map(([key, entry]) => {
++        const place = `${where}.${key}`;
++        if (map[key] !== undefined && (only === undefined || only === place)) {
++          done += 1;
++          return [map[key], visit(entry, place)];
++        }
++        return [key, visit(entry, place)];
++      }));
++    };
++    return { copy: visit(value, ''), done };
++  };
++  const checks = renameKeys(all, { '@checks': 'checks' });
++  if (!checks.done) fail('the example has no @checks to rename');
++  else if (verdict(checks.copy)) fail('the example with checks instead of @checks is accepted');
++  else ok(`with checks instead of @checks (${checks.done} place(s)) the official schemas refuse it; the message schema alone ${verdict(checks.copy, bare) ? 'accepts' : 'refuses'} it`);
++
++  // One single field at a time, for SC-003 ("when one of its fields gets its name from version 0.9").
++  const places = [];
++  const collect = (node, where) => {
++    if (Array.isArray(node)) node.forEach((entry, i) => collect(entry, `${where}[${i}]`));
++    else if (node && typeof node === 'object') for (const [key, entry] of Object.entries(node)) {
++      if (['@checks', '@path', '@call', '@accessibility'].includes(key)) places.push({ key, where: `${where}.${key}` });
++      collect(entry, `${where}.${key}`);
++    }
++  };
++  collect(all, '');
++  const slipped = [];
++  for (const { key, where } of places) {
++    const { copy } = renameKeys(all, { [key]: key.slice(1) }, where);
++    if (verdict(copy)) slipped.push(where);
++  }
++  ok(`names from 0.9, one at a time: ${places.length - slipped.length} of ${places.length} refused`);
++  for (const where of slipped) look(`accepted although it is a 0.9 name, because that place takes any object: ${where}`);
++}
++
++console.log(`\n${bad} failed`);
++process.exit(bad ? 1 : 0);
+diff --git a/check-ag-ui-example.mjs b/check-ag-ui-example.mjs
+new file mode 100644
+index 0000000..2f77b9b
+--- /dev/null
++++ b/check-ag-ui-example.mjs
+@@ -0,0 +1,98 @@
++// Checks every piece of AG-UI JSON in a skill, the order of the example run,
++// and the A2UI inside it.
++// Run: node check-ag-ui-example.mjs [SKILL.md]
++import fs from 'node:fs';
++import path from 'node:path';
++import { WORKSPACE, assertRevisions } from './lib/official.mjs';
++import { validateEvent, validateRunInput, checkOrder } from './lib/ag-ui-validator.mjs';
++import { createA2uiValidator, validateA2uiDocument } from './lib/a2ui-validator.mjs';
++import { checkStructure } from './lib/a2ui-structure.mjs';
++import { a2uiInside, jsonBlocks } from './lib/examples.mjs';
++
++assertRevisions();
++const file = path.resolve(process.argv[2] ?? path.join(WORKSPACE, 'packs/agent-ui/skills/dude-pack-agent-ui-ag-ui/SKILL.md'));
++const text = fs.readFileSync(file, 'utf8');
++let bad = 0;
++const fail = (line) => { bad += 1; console.log(`BAD  ${line}`); };
++const ok = (line) => console.log(`ok   ${line}`);
++const look = (line) => console.log(`look ${line}`);
++const reason = (errors) => errors.slice(0, 4).map((error) => `${error.instanceLocation || '/'} ${error.keyword} (${error.detail})`).join(' | ');
++
++const stream = [];
++const inputs = [];
++for (const block of jsonBlocks(text)) {
++  const at = `line ${block.line}`;
++  if (block.kind === 'broken') {
++    fail(`${at}: not valid JSON: ${block.error}`);
++    continue;
++  }
++  if (block.comments) look(`${at}: the JSON holds comments or trailing commas, so it can't be used as it stands`);
++  if (block.kind === 'unknown-event') {
++    fail(`${at}: ${block.value.type} is no AG-UI 1.0 event`);
++    continue;
++  }
++  if (!['event', 'event-list', 'run', 'run-input'].includes(block.kind)) {
++    look(`${at}: ${block.kind}, to compare by hand: ${JSON.stringify(block.value).slice(0, 110)}`);
++    continue;
++  }
++  let refused = 0;
++  const entries = Array.isArray(block.value) ? block.value : [block.value];
++  entries.forEach((entry, i) => {
++    const isEvent = typeof entry.type === 'string';
++    const result = isEvent ? validateEvent(entry) : validateRunInput(entry);
++    const label = `${at}${entries.length > 1 ? `[${i}]` : ''} ${isEvent ? entry.type : 'RunAgentInput'}`;
++    if (!result.valid) {
++      refused += 1;
++      fail(`${label}: ${reason(result.errors)}`);
++    }
++    if (isEvent) stream.push({ entry, line: block.line });
++    else inputs.push({ entry, line: block.line, before: stream.length });
++  });
++  if (!refused) ok(`${at}: ${entries.map((entry) => entry.type ?? 'RunAgentInput').join(', ')} accepted by spec/1.0/schema.json`);
++}
++
++if (!inputs.length) fail('no run input in the example');
++if (!stream.length) fail('no events in the example');
++
++// One run per input: the events up to the next input belong to it.
++inputs.forEach(({ entry: input, line, before }, i) => {
++  const until = inputs[i + 1]?.before ?? stream.length;
++  const events = stream.slice(i === 0 ? 0 : before, until).map(({ entry }) => entry);
++  if (!events.length) {
++    look(`line ${line}: a run input without events after it`);
++    return;
++  }
++  const errors = checkOrder(events, { input });
++  for (const error of errors) fail(`order: ${error}`);
++  if (!errors.length) ok(`order: ${events.map((event) => event.type).join(' → ')} fits the run input at line ${line}`);
++});
++
++// The A2UI inside the events.
++const validator = createA2uiValidator();
++const operations = [];
++for (const { entry, line } of stream) {
++  for (const inside of a2uiInside(entry, entry.type)) {
++    const results = validateA2uiDocument(validator, inside.messages, `line ${line} ${inside.at}`);
++    const refused = results.filter((result) => !result.valid);
++    for (const result of refused) fail(`${result.label}: ${result.errors.slice(0, 4).join(' | ')}`);
++    if (!refused.length) ok(`line ${line}: ${inside.messages.length} A2UI document(s) in ${inside.at} accepted with the basic catalog`);
++    if (entry.type === 'ACTIVITY_SNAPSHOT' && entry.activityType === 'a2ui-surface' && !inside.at.startsWith('ACTIVITY_SNAPSHOT.content.a2ui_operations')) {
++      fail(`line ${line}: with activityType a2ui-surface, the middleware reads content.a2ui_operations (middlewares/a2ui-middleware/src/schema.ts:827), not ${inside.at}`);
++    }
++    operations.push({ messages: inside.messages, line, replaces: entry.type === 'ACTIVITY_SNAPSHOT' && entry.replace !== false, id: entry.messageId });
++  }
++}
++if (!operations.length) fail('no A2UI in the events, but plan.md wants a run that shows a small A2UI surface');
++// A replacing snapshot stands on its own; anything else builds on what came before.
++for (const { messages, line } of operations) {
++  const { errors, warnings } = checkStructure(messages);
++  for (const error of errors) fail(`line ${line}: A2UI structure: ${error}`);
++  for (const warning of warnings) look(`line ${line}: A2UI structure: ${warning}`);
++  if (!errors.length) ok(`line ${line}: the A2UI surface is complete on its own`);
++}
++
++const last = stream.at(-1)?.entry;
++if (last && last.type !== 'RUN_FINISHED') look(`the last event is ${last.type}; plan.md wants a run up to RUN_FINISHED`);
++
++console.log(`\n${bad} failed`);
++process.exit(bad ? 1 : 0);
+diff --git a/check-sources.mjs b/check-sources.mjs
+new file mode 100644
+index 0000000..bc0e80c
+--- /dev/null
++++ b/check-sources.mjs
+@@ -0,0 +1,170 @@
++// Checks the source tables of the two skills.
++// Run: node check-sources.mjs <pack folder> [--offline] [--idea <file>]
++// The pack folder holds skills/dude-pack-agent-ui-{a2ui,ag-ui}/SKILL.md.
++import fs from 'node:fs';
++import path from 'node:path';
++import { REPOS, WORKSPACE, assertRevisions, parseGithub, repoOfUrl, treeOf } from './lib/official.mjs';
++import { tables, urlsIn } from './lib/markdown.mjs';
++import { EXPECTED, NAMED_IN_TEXT } from './lib/expected-sources.mjs';
++import { loadPage, pageProblem } from './lib/pages.mjs';
++
++const args = process.argv.slice(2);
++const offline = args.includes('--offline');
++const ideaAt = args.indexOf('--idea');
++const IDEA = ideaAt === -1 ? path.join(WORKSPACE, '.dude/ideas/123-agent-ui-pack.md') : args[ideaAt + 1];
++const PACK = path.resolve(args.find((arg, i) => !arg.startsWith('--') && args[i - 1] !== '--idea') ?? path.join(WORKSPACE, 'packs/agent-ui'));
++const COLUMNS = ['Source', 'What it is for', 'Revision', 'Checked (UTC)'];
++const PLAN_DATE = '2026-12-28';
++
++assertRevisions();
++let bad = 0;
++let warned = 0;
++const fail = (text) => { bad += 1; console.log(`BAD  ${text}`); };
++const warn = (text) => { warned += 1; console.log(`look ${text}`); };
++const ok = (text) => console.log(`ok   ${text}`);
++
++// 0. This list against the idea, so that no address of the idea is missing here.
++{
++  const idea = fs.readFileSync(IDEA, 'utf8').split('\n');
++  const from = idea.findIndex((line) => line === '#### Sources');
++  const to = idea.findIndex((line, i) => i > from && line.startsWith('#### '));
++  const userFrom = idea.findIndex((line) => line.startsWith('The list from this message'));
++  const userLinks = idea.slice(userFrom).filter((line) => /^- https:/.test(line)).slice(0, 7).map((line) => line.slice(2).trim());
++  const known = new Set(EXPECTED.flatMap(({ url, alternatives = [] }) => [url, ...alternatives]));
++  const missing = [...userLinks, ...idea.slice(from, to).flatMap(urlsIn)]
++    .filter((url) => !known.has(url) && !url.startsWith('https://raw.githubusercontent.com/'));
++  const paths = idea.slice(from, to).flatMap((line) => [...line.matchAll(/^\| (.*?) in the repository \|/g)].flatMap((match) => [...match[1].matchAll(/`([^`]+)`/g)].map((hit) => hit[1].replace(/\/$/, ''))));
++  const missingPaths = paths.filter((relative) => !EXPECTED.some(({ url }) => url.endsWith(`/main/${relative}`)));
++  if (userLinks.length !== 7) fail(`the idea lists ${userLinks.length} links from the user, not 7`);
++  if (JSON.stringify(userLinks.slice().sort()) !== JSON.stringify(EXPECTED.filter((entry) => entry.user).map((entry) => entry.url).sort())) fail('the user\'s links in this list differ from the idea');
++  if (missing.length || missingPaths.length) fail(`this list lacks addresses from the idea: ${[...missing, ...missingPaths]}`);
++  else ok(`the expected list covers the idea: ${EXPECTED.length} addresses, ${userLinks.length} of them from the user, ${paths.length} repository paths`);
++}
++
++// 1. The tables.
++const rows = [];
++const bodies = new Map();
++for (const name of ['dude-pack-agent-ui-a2ui', 'dude-pack-agent-ui-ag-ui']) {
++  const file = path.join(PACK, 'skills', name, 'SKILL.md');
++  if (!fs.existsSync(file)) {
++    fail(`${file} is missing`);
++    continue;
++  }
++  const text = fs.readFileSync(file, 'utf8');
++  bodies.set(name, text);
++  const found = tables(text).filter((table) => table.header[0] === 'Source');
++  if (!found.length) fail(`${name}: no table that starts with the column Source`);
++  for (const table of found) {
++    if (JSON.stringify(table.header) !== JSON.stringify(COLUMNS)) fail(`${name}:${table.line}: columns are ${JSON.stringify(table.header)}`);
++    for (const row of table.rows) rows.push({ skill: name, ...row, urls: urlsIn(row.cells[0] ?? '') });
++  }
++  ok(`${name}: ${found.length} source table(s) with ${found.reduce((sum, table) => sum + table.rows.length, 0)} rows`);
++}
++
++const now = new Date();
++for (const row of rows) {
++  const at = `${row.skill}:${row.line}`;
++  const [source, purpose = '', revision = '', checked = ''] = row.cells;
++  if (row.cells.length !== 4) fail(`${at}: ${row.cells.length} cells instead of 4`);
++  if (row.urls.length !== 1) fail(`${at}: ${row.urls.length} addresses in the Source cell, the plan wants one per row: ${source}`);
++  if (purpose.replace(/[`*_\s.–-]/g, '').length < 8) fail(`${at}: no purpose: "${purpose}"`);
++  const hashes = [...revision.matchAll(/\b[0-9a-f]{7,64}\b/g)].map((match) => match[0]);
++  const url = row.urls[0];
++  const repo = url ? repoOfUrl(url) : null;
++  if (!repo) fail(`${at}: can't tell the repository of ${url ?? source}`);
++  else if (hashes.length !== 1 || hashes[0] !== REPOS[repo].revision) fail(`${at}: revision "${revision}" isn't ${REPOS[repo].revision} (${REPOS[repo].slug})`);
++  const date = /\b(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}(?::\d{2})?)Z?)?/.exec(checked);
++  if (!date || Number.isNaN(Date.parse(date[1]))) fail(`${at}: no date in "${checked}"`);
++  else {
++    if (new Date(date[1]) > now) fail(`${at}: the date ${date[1]} is in the future`);
++    if (date[1] < PLAN_DATE) fail(`${at}: the date ${date[1]} is before ${PLAN_DATE}, when the sources were checked`);
++    if (date[1] > PLAN_DATE) warn(`${at}: the date ${date[1]} differs from ${PLAN_DATE} in plan.md`);
++  }
++  row.repo = repo;
++}
++
++// 2. Every expected address is in a table; the user's links letter for letter.
++const trim = (url) => url.replace(/\/$/, '').replace(/<[a-z]+>$/i, '').replace(/%3Cwords%3E$/i, '');
++const inTables = new Map();
++for (const row of rows) for (const url of row.urls) {
++  if (inTables.has(trim(url))) warn(`${row.skill}:${row.line}: ${url} is in the tables twice (also ${inTables.get(trim(url)).skill}:${inTables.get(trim(url)).line})`);
++  else inTables.set(trim(url), row);
++}
++let present = 0;
++for (const entry of EXPECTED) {
++  const spellings = [entry.url, ...(entry.alternatives ?? [])];
++  const hit = spellings.map((url) => inTables.get(trim(url))).find(Boolean);
++  if (!hit) {
++    fail(`missing${entry.user ? ' (one of the user\'s seven links)' : ''}: ${entry.url} (idea, line ${entry.idea})${entry.note ? `; ${entry.note}` : ''}`);
++    continue;
++  }
++  present += 1;
++  if (entry.user && !hit.urls.includes(entry.url)) fail(`${hit.skill}:${hit.line}: the user's link is written as ${hit.urls[0]}, not as ${entry.url}`);
++  for (const name of entry.named ?? []) if (![...bodies.values()].some((text) => text.includes(name))) warn(`${name} (idea, line ${entry.idea}) is named nowhere in the pack`);
++}
++if (present === EXPECTED.length) ok(`all ${EXPECTED.length} expected addresses are in the tables`);
++for (const entry of NAMED_IN_TEXT) {
++  if (![...bodies.values()].some((text) => text.includes(entry.path))) warn(`${entry.path} in ${REPOS[entry.repo].slug} (${entry.why}; idea, line ${entry.idea}) is named nowhere in the pack`);
++}
++if ([...bodies.values()].some((text) => tables(text).some((table) => table.header[0] === 'Source' && table.rows.some((row) => /v1\.0-basic-catalog-implementation-guide/.test(row.cells[0]))))) {
++  fail('a row links to the empty page of the basic catalog guide on a2ui.org');
++}
++
++// 3. Repository paths exist at the revision, and the link has the right form.
++let paths = 0;
++const inBody = [...bodies].flatMap(([skill, text]) => text.split('\n').flatMap((line, i) => urlsIn(line).map((url) => ({ skill, line: i + 1, url }))));
++for (const { skill, line, url } of inBody) {
++  let parts;
++  try {
++    parts = parseGithub(url);
++  } catch {
++    fail(`${skill}:${line}: not an address: ${url}`);
++    continue;
++  }
++  const repo = repoOfUrl(url);
++  if (!repo) {
++    warn(`${skill}:${line}: address outside the three projects: ${url}`);
++    continue;
++  }
++  if (!parts || !parts.kind) continue;
++  const type = treeOf(repo).get(parts.path);
++  paths += 1;
++  if (parts.slug !== REPOS[repo].slug) warn(`${skill}:${line}: ${parts.slug} is spelled differently from ${REPOS[repo].slug}`);
++  if (!type) fail(`${skill}:${line}: ${parts.path} doesn't exist in ${REPOS[repo].slug} at ${REPOS[repo].revision}`);
++  else if ((type === 'tree') !== (parts.kind === 'tree')) fail(`${skill}:${line}: ${parts.path} is a ${type === 'tree' ? 'folder' : 'file'}, but the link says ${parts.kind}`);
++  if (parts.ref !== 'main' && parts.ref !== REPOS[repo].revision) fail(`${skill}:${line}: the link points to "${parts.ref}"`);
++  else if (parts.ref !== 'main') warn(`${skill}:${line}: the link points to the revision, but plan.md wants main`);
++}
++ok(`${paths} repository links looked up at the pinned revisions`);
++
++// 4. Addresses in the text that no table lists (FR-007).
++for (const { skill, line, url } of inBody) {
++  if (inTables.has(trim(url)) || url.startsWith('https://raw.githubusercontent.com/')) continue;
++  if (/^https:\/\/a2ui\.org\/specification\/v1_0\/catalogs\/basic\/catalog\.json$/.test(url)) continue;
++  if (/example\.(com|org)/.test(url)) continue;
++  warn(`${skill}:${line}: ${url} is used in the text, but no table lists it (FR-007)`);
++}
++
++// 5. The pages load and show text.
++if (offline) console.log('look pages were not loaded (--offline)');
++else {
++  const wanted = new Map();
++  for (const row of rows) for (const url of row.urls) {
++    const entry = EXPECTED.find((item) => [item.url, ...(item.alternatives ?? [])].some((spelling) => trim(spelling) === trim(url)));
++    wanted.set(url, { url, phrase: entry?.phrase, load: entry?.load ?? url.replace(/<[a-z]+>$/i, 'interrupts') });
++  }
++  const results = await Promise.all([...wanted.values()].map(async (entry) => ({ entry, page: await loadPage(entry.load) })));
++  let loaded = 0;
++  for (const { entry, page } of results) {
++    const problem = pageProblem(page, entry.phrase);
++    if (problem) fail(`${entry.url}: ${problem}`);
++    else {
++      loaded += 1;
++      if (page.finalUrl !== entry.load && page.finalUrl.replace(/\/$/, '') !== entry.load.replace(/\/$/, '')) warn(`${entry.url} leads to ${page.finalUrl}`);
++    }
++  }
++  if (loaded === wanted.size && wanted.size) ok(`${loaded} addresses loaded and show their text`);
++}
++
++console.log(`\n${bad} failed, ${warned} to look at`);
++process.exit(bad ? 1 : 0);
+diff --git a/check-tables.mjs b/check-tables.mjs
+new file mode 100644
+index 0000000..28c4077
+--- /dev/null
++++ b/check-tables.mjs
+@@ -0,0 +1,205 @@
++// Compares every table of names in the two skills with the official schemas and
++// the catalog, cell by cell: names, required, optional, values, defaults.
++// Run: node check-tables.mjs
++import fs from 'node:fs';
++import path from 'node:path';
++import { REPOS, WORKSPACE, assertRevisions } from './lib/official.mjs';
++import { tables, splitRow } from './lib/markdown.mjs';
++
++assertRevisions();
++const load = (key, name) => JSON.parse(fs.readFileSync(path.join(REPOS[key].dir, name), 'utf8'));
++const skill = (name) => fs.readFileSync(process.env[`SKILL_${name.toUpperCase().replace('-', '')}`] ?? path.join(WORKSPACE, `packs/agent-ui/skills/dude-pack-agent-ui-${name}/SKILL.md`), 'utf8');
++let bad = 0;
++let cells = 0;
++const same = (label, got, wanted) => {
++  cells += 1;
++  const a = JSON.stringify([...got].sort());
++  const b = JSON.stringify([...wanted].sort());
++  if (a === b) return;
++  bad += 1;
++  console.log(`BAD  ${label}\n       skill:    ${a}\n       official: ${b}`);
++};
++const is = (label, got, wanted) => same(label, [String(got)], [String(wanted)]);
++const names = (cell) => [...(cell ?? '').matchAll(/`([^`]+)`/g)].map((match) => match[1]);
++const rows = (text, first) => {
++  const lines = text.split('\n');
++  const table = tables(text).find((entry) => entry.header[0] === first[0] && entry.header[1] === first[1]);
++  if (!table) throw new Error(`no table with the columns ${first}`);
++  return table.rows.map((row) => ({ line: row.line, cells: splitRow(lines[row.line - 1]) }));
++};
++
++// ---- A2UI: messages ----
++const a2ui = skill('a2ui');
++const toRenderer = load('a2ui', 'specification/v1_0/json/agent_to_renderer.json');
++const toAgent = load('a2ui', 'specification/v1_0/json/renderer_to_agent.json');
++const common = load('a2ui', 'specification/v1_0/json/common_types.json');
++const catalog = load('a2ui', 'catalogs/basic/v1/catalog.json');
++const deref = (schema) => {
++  const ref = schema?.$ref;
++  if (!ref) return schema;
++  const [file, pointer] = ref.split('#');
++  const root = file.includes('common_types') || (!file && ref.startsWith('#/$defs/') && common.$defs[ref.split('/').pop()]) ? common : catalog;
++  return pointer.split('/').slice(1).reduce((node, key) => node[key], root);
++};
++const seenMessages = new Set();
++for (const { line, cells: [from, key, required, optional] } of rows(a2ui, ['From', 'Key'])) {
++  const [name] = names(key);
++  seenMessages.add(name);
++  const body = from === 'Agent'
++    ? Object.values(toRenderer.$defs).find((entry) => entry.properties?.[name])?.properties[name]
++    : toAgent.properties[name];
++  if (!body) {
++    bad += 1;
++    console.log(`BAD  line ${line}: no message ${name} from ${from}`);
++    continue;
++  }
++  if (name === 'error') {
++    // Three kinds of error, so the row is checked against each branch.
++    const branches = body.oneOf;
++    const everywhere = branches[0].required.filter((key) => branches.every((branch) => branch.required.includes(key)));
++    same(`line ${line} error: required in every kind`, ['code', 'message'].filter((key) => names(required).includes(key)), everywhere.filter((key) => key !== 'surfaceId' || branches.every((branch) => branch.required.includes('surfaceId'))));
++    for (const branch of branches) console.log(`     error, ${branch.title}: required [${branch.required}], all [${Object.keys(branch.properties)}], anyOf ${JSON.stringify(branch.anyOf ?? branch.oneOf ?? '')}, additional ${branch.additionalProperties}`);
++    continue;
++  }
++  const shape = body.$ref ? deref(body) : body;
++  const properties = Object.keys(shape.properties ?? {});
++  const wantedRequired = shape.required ?? [];
++  // "`value` or `error`" and "`callFunction` with `catalogId`" are conditions, shown below.
++  const said = names(required).filter((entry) => !(entry === 'catalogId' && /with `catalogId`/.test(required)));
++  console.log(`     ${name}: official required [${wantedRequired}], all [${properties}], extra rules ${JSON.stringify(shape.oneOf ?? shape.anyOf ?? shape.allOf ?? '').slice(0, 300)}`);
++  const either = said.filter((entry) => !wantedRequired.includes(entry));
++  same(`line ${line} ${name}: required`, said.filter((entry) => !either.includes(entry)), wantedRequired);
++  same(`line ${line} ${name}: all fields`, [...said, ...names(optional)], properties);
++  if (either.length) console.log(`     ${name}: the skill says "${required}"`);
++}
++same('A2UI messages: all of them', seenMessages, [...Object.values(toRenderer.$defs).flatMap((entry) => Object.keys(entry.properties ?? {}).filter((key) => /Surface|update|call|Response/.test(key) && key !== 'surfaceId')).filter((key, i, all) => all.indexOf(key) === i && !['components', 'surfaceId', 'functionCallId', 'callFunction'].includes(key)), ...Object.keys(toAgent.properties).filter((key) => key !== 'version')]);
++
++// ---- A2UI: components ----
++const shared = new Set(['id', 'component', '@accessibility', '@catalogId', '@metadata', 'weight', '@checks', 'accessibility', 'catalogId', 'metadata']);
++const own = (definition) => {
++  const parts = [definition, ...(definition.allOf ?? [])];
++  const properties = {};
++  const required = new Set();
++  for (const part of parts) {
++    const target = part.$ref ? deref(part) : part;
++    Object.assign(properties, target.properties ?? {});
++    for (const entry of target.required ?? []) required.add(entry);
++  }
++  return { properties, required };
++};
++const seenComponents = new Set();
++const enumOf = (schema) => deref(schema)?.enum ?? deref(schema)?.oneOf?.map(deref).find((entry) => entry.enum)?.enum;
++for (const { line, cells: [componentCell, required, optional, values] } of rows(a2ui, ['Component', 'Required'])) {
++  for (const name of names(componentCell)) {
++    seenComponents.add(name);
++    const definition = catalog.components[name];
++    if (!definition) {
++      bad += 1;
++      console.log(`BAD  line ${line}: no component ${name}`);
++      continue;
++    }
++    const { properties, required: needed } = own(definition);
++    const fields = Object.keys(properties).filter((key) => !shared.has(key));
++    same(`line ${line} ${name}: required`, names(required), [...needed].filter((key) => !shared.has(key)));
++    same(`line ${line} ${name}: optional`, names(optional), fields.filter((key) => !needed.has(key)));
++    for (const field of fields) {
++      const list = enumOf(properties[field]);
++      const byDefault = properties[field].default;
++      const explicit = new RegExp(`\`${field}\`: ((?:\`[^\`]+\`(?:, )?)+)`).exec(values ?? '');
++      const said = explicit ? names(explicit[1]) : (list && names(required + optional).includes(field) && !/`\w+`: /.test(values ?? '') ? names(values.split('. ')[0]) : null);
++      if (list && list.length < 20) {
++        if (!said?.length) {
++          const above = /`align` as above/.test(values ?? '') && field === 'align';
++          console.log(`${above ? '     ' : 'look '} line ${line} ${name}.${field}: official values [${list}], default ${byDefault}${above ? ' (the skill: as above)' : ', not listed in the row'}`);
++          if (above) {
++            same(`line ${line} ${name}.align: values as in Row`, list, enumOf(own(catalog.components.Row).properties.align));
++            is(`line ${line} ${name}.align: default as in Row`, byDefault, own(catalog.components.Row).properties.align.default);
++          }
++          continue;
++        }
++        same(`line ${line} ${name}.${field}: values`, said, list);
++        is(`line ${line} ${name}.${field}: the first is the default`, said[0], byDefault);
++      } else if (byDefault !== undefined) console.log(`     line ${line} ${name}.${field}: official default ${JSON.stringify(byDefault)}`);
++    }
++  }
++}
++same('A2UI components: all of them', seenComponents, Object.keys(catalog.components));
++const icon = enumOf(own(catalog.components.Icon).properties.name);
++console.log(`     icons: ${icon.length}; check ${icon.includes('check')}, mail ${icon.includes('mail')}, warning ${icon.includes('warning')}`);
++is('A2UI icons: number', /One of (\d+) names/.exec(a2ui)[1], icon.length);
++const withChecks = Object.keys(catalog.components).filter((name) => JSON.stringify(catalog.components[name]).includes('Checkable'));
++console.log(`     components with @checks: ${withChecks}`);
++
++// ---- A2UI: functions ----
++const seenFunctions = new Set();
++for (const { line, cells: [functionCell, args] } of rows(a2ui, ['Function', 'Arguments'])) {
++  for (const name of names(functionCell)) {
++    if (name === '@index') continue;
++    seenFunctions.add(name);
++    const definition = catalog.functions[name];
++    if (!definition) {
++      bad += 1;
++      console.log(`BAD  line ${line}: no function ${name}`);
++      continue;
++    }
++    const schema = definition.args ?? definition.parameters ?? definition.properties?.args;
++    const fields = Object.keys(schema.properties ?? {});
++    const [before, after = ''] = args.split(/; optional: /);
++    const said = names(before).filter((entry) => /^[a-z]\w*$/.test(entry) && fields.includes(entry));
++    const extra = schema.anyOf ? ` anyOf ${JSON.stringify(schema.anyOf)}` : '';
++    console.log(`     ${name}: official required [${schema.required}], all [${fields}]${extra}, returns ${definition.returnType ?? definition.properties?.returnType?.const}, values.minItems ${schema.properties?.values?.minItems}`);
++    same(`line ${line} ${name}: all arguments`, [...said, ...names(after)], fields);
++    if (!schema.anyOf) same(`line ${line} ${name}: required`, said, schema.required);
++  }
++}
++same('A2UI functions: all of them', seenFunctions, Object.keys(catalog.functions));
++
++// ---- AG-UI: events ----
++const agui = skill('ag-ui');
++const schema = load('ag-ui', 'spec/1.0/schema.json');
++const byType = new Map();
++for (const [definition, body] of Object.entries(schema.$defs)) if (body.properties?.type?.const && /Event$/.test(definition)) byType.set(body.properties.type.const, { definition, body });
++const base = new Set(['type', 'metadata', 'rawEvent', 'timestamp', 'subagentRunId']);
++const resolve = (body) => {
++  const properties = { ...body.properties };
++  const required = new Set(body.required ?? []);
++  for (const part of body.allOf ?? []) {
++    const target = part.$ref ? schema.$defs[part.$ref.split('/').pop()] : part;
++    const inner = resolve(target);
++    Object.assign(properties, inner.properties);
++    for (const entry of inner.required) required.add(entry);
++  }
++  return { properties, required };
++};
++const seenEvents = new Set();
++for (const { line, cells: [, eventCell, required, optional] } of rows(agui, ['Family', 'Event'])) {
++  for (const type of names(eventCell)) {
++    seenEvents.add(type);
++    const entry = byType.get(type);
++    if (!entry) {
++      bad += 1;
++      console.log(`BAD  line ${line}: no event ${type}`);
++      continue;
++    }
++    const { properties, required: needed } = resolve(entry.body);
++    // In SUBAGENT_* events, subagentRunId is a field of the event itself, not an attribution.
++    const outer = new Set(/^SUBAGENT_/.test(type) ? [...base].filter((key) => key !== 'subagentRunId') : base);
++    const fields = Object.keys(properties).filter((key) => !outer.has(key));
++    const plain = (cell) => names((cell ?? '').replace(/\([^)]*\)/g, ''));
++    same(`line ${line} ${type}: required`, plain(required), [...needed].filter((key) => !outer.has(key)));
++    same(`line ${line} ${type}: optional`, plain(optional), fields.filter((key) => !needed.has(key)));
++    const missing = ['metadata', 'rawEvent', 'timestamp'].filter((key) => !properties[key]);
++    if (missing.length) console.log(`look line ${line} ${type}: the schema has no ${missing} here`);
++    const sub = Boolean(properties.subagentRunId);
++    const shouldNot = /^RUN_|^MESSAGES_SNAPSHOT$/.test(type);
++    if (sub === shouldNot) {
++      bad += 1;
++      console.log(`BAD  line ${line} ${type}: subagentRunId ${sub ? 'exists' : 'is missing'} in the schema`);
++    }
++  }
++}
++same('AG-UI events: all of them', seenEvents, byType.keys());
++is('AG-UI events: number', /accept all (\d+) types/.exec(agui)[1], byType.size);
++
++console.log(`\n${cells} comparisons, ${bad} differ`);
++process.exit(bad ? 1 : 0);
+diff --git a/check-verdicts.mjs b/check-verdicts.mjs
+new file mode 100644
+index 0000000..eaec27b
+--- /dev/null
++++ b/check-verdicts.mjs
+@@ -0,0 +1,56 @@
++// Checks my verdicts on the statements of a skill: every statement has one, and
++// every cited line holds the quoted words.
++// Run: node check-verdicts.mjs <SKILL.md> <verdicts.json>
++// verdicts.json: [{ "id": "S001", "starts": "first words", "verdict": "right",
++//                   "at": [["a2ui", "path/file", 12, "quote"]], "note": "" }]
++// Verdicts: right; wrong (contradicts the source); misleading (true words, but a
++// reader who follows them makes a mistake); imprecise (something is left out, but
++// it misleads nobody); advice (Dude's own, marked as such); unsourced (a claim
++// about the protocol without a source); text (no claim).
++import fs from 'node:fs';
++import path from 'node:path';
++import { REPOS, assertRevisions } from './lib/official.mjs';
++import { statements } from './make-worksheet.mjs';
++import { loadPage } from './lib/pages.mjs';
++
++assertRevisions();
++const list = statements(fs.readFileSync(path.resolve(process.argv[2]), 'utf8'));
++const verdicts = JSON.parse(fs.readFileSync(path.resolve(process.argv[3]), 'utf8'));
++const byId = new Map(verdicts.map((entry) => [entry.id, entry]));
++if (byId.size !== verdicts.length) throw new Error('two verdicts have the same ID');
++// Live pages are loaded once; their quotes have no line in a repository.
++const pages = new Map();
++for (const url of new Set(verdicts.flatMap((entry) => (entry.at ?? []).filter(([key]) => key === 'page').map(([, url]) => url)))) pages.set(url, await loadPage(url));
++let quotes = 0;
++const allowed = new Set(['right', 'wrong', 'misleading', 'imprecise', 'advice', 'unsourced', 'text']);
++let bad = 0;
++const fail = (line) => { bad += 1; console.log(`BAD  ${line}`); };
++const counts = {};
++for (const statement of list) {
++  const verdict = byId.get(statement.id);
++  if (!verdict) {
++    fail(`${statement.id} (line ${statement.line}) has no verdict: ${statement.text.slice(0, 120)}`);
++    continue;
++  }
++  byId.delete(statement.id);
++  if (!allowed.has(verdict.verdict)) fail(`${statement.id}: unknown verdict ${verdict.verdict}`);
++  counts[verdict.verdict] = (counts[verdict.verdict] ?? 0) + 1;
++  // The text ties the verdict to the statement, so a changed skill can't keep old
++  // verdicts: the whole text since round 3, only the first words before that.
++  if (verdict.text === undefined ? !verdict.starts || !statement.text.startsWith(verdict.starts) : verdict.text !== statement.text) fail(`${statement.id}: the text changed; it starts with "${statement.text.slice(0, 60)}"`);
++  if (['right', 'wrong', 'misleading', 'imprecise'].includes(verdict.verdict) && !verdict.at?.length) fail(`${statement.id}: no source for "${verdict.verdict}"`);
++  for (const [key, file, line, quote] of verdict.at ?? []) {
++    quotes += 1;
++    if (key === 'page') {
++      const page = pages.get(file);
++      if (page?.status !== 200 || !quote || !page.text.includes(quote)) fail(`${statement.id}: the page ${file} (${page?.status}) doesn't show "${quote}"`);
++      continue;
++    }
++    const text = fs.readFileSync(path.join(REPOS[key].dir, file), 'utf8').split('\n')[line - 1] ?? '';
++    if (!quote || !text.includes(quote)) fail(`${statement.id}: ${file}:${line} doesn't hold "${quote}"`);
++  }
++}
++for (const id of byId.keys()) fail(`${id}: a verdict without a statement`);
++console.log(`${quotes} quotes compared with the official files`);
++console.log(`${list.length} statements; ${Object.entries(counts).map(([name, count]) => `${count} ${name}`).join(', ')}; ${bad} problems`);
++process.exit(bad ? 1 : 0);
+diff --git a/compare-pages.mjs b/compare-pages.mjs
+new file mode 100644
+index 0000000..489d56c
+--- /dev/null
++++ b/compare-pages.mjs
+@@ -0,0 +1,65 @@
++// Compares the web pages with the repository files that they are made from, at
++// the revisions that the pack names. Reports lines of text that only one side has.
++// Run: node compare-pages.mjs [--live]   (default: the pages saved on 2026-12-28)
++import fs from 'node:fs';
++import path from 'node:path';
++import { PAGES_ROOT, REPOS, assertRevisions, treeOf } from './lib/official.mjs';
++import { EXPECTED } from './lib/expected-sources.mjs';
++import { loadPage } from './lib/pages.mjs';
++
++assertRevisions();
++const live = process.argv.includes('--live');
++const saved = (url) => path.join(PAGES_ROOT, url.replace(/^https:\/\//, '').replace(/[^a-z0-9.]+/gi, '_'));
++
++/** Text without the marks that a site generator changes: links, tags, bullets, tables. */
++function normal(text) {
++  return text
++    .replace(/^---\n[\s\S]*?\n---\n/, '')
++    .replace(/^import .*$/gm, '')
++    .replace(/<!--[\s\S]*?-->/g, '')
++    .replace(/<\/?[A-Za-z][^>]*>/g, ' ')
++    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
++    .replace(/\\([_*[\]&<>~|])/g, '$1')
++    .replace(/[*_`#>|]/g, ' ')
++    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
++    .replace(/[’‘]/g, "'").replace(/[“”]/g, '"')
++    .replace(/[ \t]+/g, ' ');
++}
++const squeeze = (text) => normal(text).replace(/\s+/g, ' ');
++const pieces = (text) => normal(text).split(/\n+|(?<=[.!?])\s+/).map((line) => line.replace(/^\s*(?:[-*+]|\d+\.)\s*/, '').replace(/\s+/g, ' ').trim()).filter((line) => line.length > 45 && !/^[-: ]+$/.test(line));
++
++let differing = 0;
++for (const entry of EXPECTED.filter((item) => item.source)) {
++  const { dir } = REPOS[entry.repo];
++  const file = path.join(dir, entry.source);
++  if (!treeOf(entry.repo).has(entry.source)) {
++    console.log(`BAD  ${entry.url}: ${entry.source} isn't at the revision`);
++    differing += 1;
++    continue;
++  }
++  if (!fs.existsSync(file)) {
++    console.log(`look ${entry.url}: ${entry.source} exists at the revision, but not in the sparse checkout`);
++    continue;
++  }
++  const page = live ? (await loadPage(entry.load ?? entry.url)).text : fs.readFileSync(fs.existsSync(saved(entry.url)) ? saved(entry.url) : saved(`${entry.url}.md`), 'utf8');
++  const source = fs.readFileSync(file, 'utf8');
++  if (page === source) {
++    console.log(`same ${entry.url} = ${entry.source}, byte for byte`);
++    continue;
++  }
++  const html = /<!doctype html/i.test(page.slice(0, 200));
++  if (html) {
++    console.log(`look ${entry.url}: an HTML page; the .md version is compared instead`);
++    continue;
++  }
++  const wholePage = squeeze(page);
++  const wholeSource = squeeze(source);
++  const onlyPage = pieces(page).filter((line) => !wholeSource.includes(line));
++  const onlySource = pieces(source).filter((line) => !wholePage.includes(line));
++  const all = pieces(source).length;
++  if (onlyPage.length + onlySource.length) differing += 1;
++  console.log(`${onlySource.length + onlyPage.length ? 'diff' : 'same'} ${entry.url} ↔ ${entry.source}: ${all - onlySource.length} of ${all} pieces of text on the page, ${onlyPage.length} only on the page`);
++  for (const line of onlySource.slice(0, 6)) console.log(`       repository: ${line.slice(0, 200)}`);
++  for (const line of onlyPage.slice(0, 6)) console.log(`       page:       ${line.slice(0, 200)}`);
++}
++console.log(`\n${differing} pages differ in their text`);
+diff --git a/lib/a2ui-structure.mjs b/lib/a2ui-structure.mjs
+new file mode 100644
+index 0000000..2a3de1d
+--- /dev/null
++++ b/lib/a2ui-structure.mjs
+@@ -0,0 +1,342 @@
++// What the official schemas can't see: references between components, the order
++// of messages, scopes, and whether the action that comes back fits the button.
++// Rules and where they come from (A2UI repository at the pinned revision):
++//   a2ui_protocol.md:180-182   surface first, one active surface per ID
++//   a2ui_protocol.md:792       exactly one root
++//   a2ui_protocol.md:935       relative paths inside a template
++//   a2ui_protocol.md:1393      @index only inside a template
++//   catalog.json:1219-1222     weight only directly inside a Row or Column
++//   conformance/core/validator_v1_0.yaml  dangling, circular, self, orphan,
++//                              missing root, duplicate ID, bad pointer escape
++import fs from 'node:fs';
++import { BASIC_CATALOG, AGENT_MESSAGES } from './a2ui-validator.mjs';
++
++const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
++
++/** Finds where a catalog component holds IDs of other components. */
++export function childFields(catalog) {
++  const map = new Map();
++  const refKind = (schema) => {
++    const target = schema?.$ref?.split('/').pop();
++    if (target === 'Child' || target === 'ComponentId') return 'one';
++    if (target === 'ChildList') return 'list';
++    return null;
++  };
++  for (const [name, definition] of Object.entries(catalog.components ?? {})) {
++    const fields = [];
++    const parts = [definition, ...(definition.allOf ?? [])];
++    for (const part of parts) {
++      for (const [property, schema] of Object.entries(part.properties ?? {})) {
++        const kind = refKind(schema);
++        if (kind) fields.push({ property, kind });
++        else if (schema.type === 'array' && refKind(schema.items) === 'one') fields.push({ property, kind: 'ids' });
++        else if (schema.type === 'array' && isObject(schema.items?.properties)) {
++          for (const [inner, innerSchema] of Object.entries(schema.items.properties)) {
++            if (refKind(innerSchema) === 'one') fields.push({ property, inner, kind: 'items' });
++          }
++        }
++      }
++    }
++    map.set(name, fields);
++  }
++  return map;
++}
++
++export function basicCatalog() {
++  return JSON.parse(fs.readFileSync(BASIC_CATALOG, 'utf8'));
++}
++
++function referencesOf(component, fields) {
++  const found = [];
++  for (const field of fields.get(component.component) ?? []) {
++    const value = component[field.property];
++    if (value === undefined) continue;
++    if (field.kind === 'one') found.push({ id: value, at: field.property });
++    else if (field.kind === 'list' && isObject(value)) found.push({ id: value.componentId, at: `${field.property}.componentId`, template: value.path });
++    else if ((field.kind === 'list' || field.kind === 'ids') && Array.isArray(value)) value.forEach((id, i) => found.push({ id, at: `${field.property}[${i}]` }));
++    else if (field.kind === 'items' && Array.isArray(value)) value.forEach((item, i) => found.push({ id: item?.[field.inner], at: `${field.property}[${i}].${field.inner}` }));
++  }
++  return found;
++}
++
++const badEscape = (pointer) => /~(?![01])/.test(pointer);
++
++/** Reads a JSON Pointer; relative ones start at `scope`. */
++export function resolvePointer(data, pointer, scope = '') {
++  let full = pointer;
++  if (pointer === '' || pointer === '.') full = scope || '/';
++  else if (!pointer.startsWith('/')) full = `${scope}/${pointer}`;
++  full = full.replace(/\/{2,}/g, '/').replace(/(.)\/$/, '$1');
++  if (full === '/' || full === '') return { found: true, value: data, full: '/' };
++  let current = data;
++  for (const raw of full.slice(1).split('/')) {
++    const token = raw.replace(/~1/g, '/').replace(/~0/g, '~');
++    if (current === null || typeof current !== 'object' || !Object.hasOwn(current, token)) return { found: false, full };
++    current = current[token];
++  }
++  return { found: true, value: current, full };
++}
++
++function setPointer(data, pointer, value) {
++  const tokens = (pointer ?? '/').split('/').filter((token, i) => !(i === 0 && token === ''));
++  const clean = tokens.filter((token) => token !== '').map((token) => token.replace(/~1/g, '/').replace(/~0/g, '~'));
++  if (!clean.length) return value === null ? {} : structuredClone(value);
++  const root = isObject(data) || Array.isArray(data) ? data : {};
++  let current = root;
++  for (const token of clean.slice(0, -1)) {
++    if (current[token] === undefined || current[token] === null) current[token] = {};
++    current = current[token];
++  }
++  const last = clean.at(-1);
++  if (value === null) {
++    if (Array.isArray(current)) current[last] = null;
++    else delete current[last];
++  } else current[last] = structuredClone(value);
++  return root;
++}
++
++const INPUTS = new Set(['TextField', 'CheckBox', 'ChoicePicker', 'Slider', 'DateTimeInput']);
++
++/** Walks dynamic values inside a component and reports bindings and calls. */
++function walkDynamic(value, at, visit) {
++  if (Array.isArray(value)) value.forEach((entry, i) => walkDynamic(entry, `${at}[${i}]`, visit));
++  else if (isObject(value)) {
++    visit(value, at);
++    for (const [key, entry] of Object.entries(value)) walkDynamic(entry, at ? `${at}.${key}` : key, visit);
++  }
++}
++
++/**
++ * @param {unknown[]} messages agent messages in order
++ * @returns {{ errors: string[], warnings: string[], surfaces: Map<string, any> }}
++ */
++export function checkStructure(messages, { catalog = basicCatalog(), knownSurfaces = [] } = {}) {
++  const fields = childFields(catalog);
++  const errors = [];
++  const warnings = [];
++  const surfaces = new Map(knownSurfaces.map((id) => [id, { id, components: new Map(), reached: new Set(), current: new Set(), data: {}, preexisting: true }]));
++  const ever = new Map(surfaces);
++
++  const addComponents = (surface, list, label) => {
++    const seen = new Set();
++    for (const component of list ?? []) {
++      if (!isObject(component)) continue;
++      if (seen.has(component.id)) errors.push(`${label}: Duplicate component ID '${component.id}' in one message`);
++      seen.add(component.id);
++      surface.components.set(component.id, component);
++    }
++    // A later update may drop a placeholder that was visible before, so only a
++    // component that never hung below root counts as unreachable.
++    const queue = surface.components.has('root') ? ['root'] : [];
++    while (queue.length) {
++      const id = queue.pop();
++      if (surface.reached.has(id) && surface.current.has(id)) continue;
++      surface.reached.add(id);
++      surface.current.add(id);
++      const component = surface.components.get(id);
++      if (component) queue.push(...referencesOf(component, fields).map((reference) => reference.id));
++    }
++    surface.current.clear();
++  };
++
++  messages.forEach((message, index) => {
++    const kind = AGENT_MESSAGES.find((key) => isObject(message) && key in message);
++    const label = `message ${index} (${kind ?? 'unknown'})`;
++    if (!kind) return;
++    const body = message[kind];
++    if (kind === 'createSurface') {
++      if (surfaces.has(body.surfaceId)) errors.push(`${label}: surface '${body.surfaceId}' is already active (INTEGRITY_ERROR)`);
++      const surface = { id: body.surfaceId, components: new Map(), reached: new Set(), current: new Set(), data: structuredClone(body.dataModel ?? {}), catalogId: body.catalogId };
++      surfaces.set(body.surfaceId, surface);
++      ever.set(body.surfaceId, surface);
++      addComponents(surface, body.components, label);
++      if (!body.catalogId && (body.components ?? []).some((component) => !component['@catalogId'])) {
++        errors.push(`${label}: no catalogId, so components without @catalogId can't be resolved`);
++      }
++    } else if (kind === 'updateComponents' || kind === 'updateDataModel') {
++      const surface = surfaces.get(body.surfaceId);
++      if (!surface) {
++        errors.push(`${label}: surface '${body.surfaceId}' doesn't exist yet`);
++        return;
++      }
++      if (kind === 'updateComponents') addComponents(surface, body.components, label);
++      else {
++        if (body.path !== undefined && badEscape(body.path)) errors.push(`${label}: Invalid path syntax '${body.path}'`);
++        surface.data = setPointer(surface.data, body.path, body.value);
++      }
++    } else if (kind === 'deleteSurface') surfaces.delete(body.surfaceId);
++  });
++
++  for (const surface of ever.values()) {
++    const { components, id: surfaceId } = surface;
++    if (!components.size) continue;
++    const say = (text) => errors.push(`surface '${surfaceId}': ${text}`);
++    if (!components.has('root') && !surface.preexisting) say('Missing root component');
++
++    const parents = new Map();
++    for (const component of components.values()) {
++      for (const reference of referencesOf(component, fields)) {
++        if (reference.id === component.id) say(`Self-reference detected in '${component.id}.${reference.at}'`);
++        if (!components.has(reference.id)) {
++          say(`'${component.id}' references non-existent component '${reference.id}' in field '${reference.at}'`);
++        } else {
++          if (!parents.has(reference.id)) parents.set(reference.id, []);
++          parents.get(reference.id).push({ parent: component, ...reference });
++        }
++      }
++    }
++
++    // Reachable from root, the scope of each component, and cycles.
++    const scopes = new Map();
++    const stack = new Set();
++    const visit = (id, scope) => {
++      if (stack.has(id)) {
++        say(`Circular reference detected at '${id}'`);
++        return;
++      }
++      const known = scopes.get(id) ?? [];
++      if (known.includes(scope)) return;
++      scopes.set(id, [...known, scope]);
++      const component = components.get(id);
++      if (!component) return;
++      stack.add(id);
++      for (const reference of referencesOf(component, fields)) {
++        if (reference.id === id || !components.has(reference.id)) continue;
++        let next = scope;
++        if (reference.template !== undefined) {
++          if (badEscape(reference.template)) say(`Invalid path syntax '${reference.template}' in '${id}.${reference.at}'`);
++          const list = resolvePointer(surface.data, reference.template, scope === null ? '' : scope);
++          if (list.found && !Array.isArray(list.value)) say(`template path '${reference.template}' in '${id}' is not a list`);
++          if (!list.found) warnings.push(`surface '${surfaceId}': template path '${reference.template}' in '${id}' has no data`);
++          const base = list.full === '/' ? '' : list.full;
++          next = `${base}/0`;
++        }
++        visit(reference.id, next);
++      }
++      stack.delete(id);
++    };
++    if (components.has('root')) visit('root', null);
++    for (const component of components.values()) {
++      if (components.has('root') && !scopes.has(component.id) && !surface.reached.has(component.id)) say(`Component '${component.id}' is not reachable from 'root'`);
++      for (const scope of scopes.get(component.id) ?? [null]) checkValues(surface, component, scope, say, warnings);
++      if ('weight' in component) {
++        const direct = (parents.get(component.id) ?? []).some(({ parent }) => parent.component === 'Row' || parent.component === 'Column');
++        if (!direct) warnings.push(`surface '${surfaceId}': '${component.id}' has weight but isn't directly in a Row or Column`);
++      }
++    }
++    surface.scopes = scopes;
++    surface.parents = parents;
++  }
++  return { errors: [...new Set(errors)], warnings: [...new Set(warnings)], surfaces: ever };
++}
++
++function checkValues(surface, component, scope, say, warnings) {
++  for (const [property, value] of Object.entries(component)) {
++    if (property === 'children') continue; // a template keeps a plain `path`
++    walkDynamic(value, property, (object, at) => {
++      if (typeof object['@path'] === 'string') {
++        const pointer = object['@path'];
++        if (badEscape(pointer)) say(`Invalid path syntax '${pointer}' in '${component.id}.${at}'`);
++        if (!pointer.startsWith('/') && scope === null) {
++          warnings.push(`surface '${surface.id}': relative path '${pointer}' in '${component.id}.${at}' outside a template`);
++        }
++        const target = resolvePointer(surface.data, pointer, scope ?? '');
++        if (!target.found && !(INPUTS.has(component.component) && at === 'value')) {
++          warnings.push(`surface '${surface.id}': '${pointer}' in '${component.id}.${at}' has no data`);
++        }
++      }
++      if (object['@call'] === '@index' && scope === null) say(`@index outside a template in '${component.id}.${at}'`);
++      if (object['@call'] === 'formatString' && typeof object.args?.value === 'string' && /\$\{\s*@index/.test(object.args.value) && scope === null) {
++        say(`@index outside a template in '${component.id}.${at}'`);
++      }
++      // 0.9 spellings that the schemas let through as literal objects.
++      const keys = Object.keys(object);
++      if (keys.length === 1 && keys[0] === 'path') say(`0.9 binding {"path": …} in '${component.id}.${at}' is only a literal object in 1.0`);
++      if (typeof object.call === 'string' && keys.every((key) => ['call', 'args', 'returnType'].includes(key)) && 'args' in object) {
++        say(`0.9 call {"call": …} in '${component.id}.${at}' is only a literal object in 1.0`);
++      }
++    });
++  }
++}
++
++/** Resolves a context value the way a renderer would; `unknown` when it needs more. */
++export function resolveDynamic(value, data, scope, index) {
++  if (Array.isArray(value)) return value;
++  if (!isObject(value)) return value;
++  if (typeof value['@path'] === 'string') {
++    const target = resolvePointer(data, value['@path'], scope ?? '');
++    return target.found ? target.value : undefined;
++  }
++  if (value['@call'] === '@index') return index + (value.args?.offset ?? 0);
++  if (value['@call'] === 'formatString' && typeof value.args?.value === 'string') {
++    let unknown = false;
++    const text = value.args.value.replace(/\\\$\{|\$\{([^}]*)\}/g, (all, inner) => {
++      if (all === '\\${') return '${';
++      if (/[()]/.test(inner)) {
++        unknown = true;
++        return all;
++      }
++      const target = resolvePointer(data, inner.trim(), scope ?? '');
++      if (!target.found || target.value === null) return '';
++      return typeof target.value === 'object' ? JSON.stringify(target.value) : String(target.value);
++    });
++    return unknown ? Symbol.for('unknown') : text;
++  }
++  if (typeof value['@call'] === 'string') return Symbol.for('unknown');
++  const out = {};
++  for (const [key, entry] of Object.entries(value)) out[key.startsWith('@@') ? key.slice(1) : key] = resolveDynamic(entry, data, scope, index);
++  return out;
++}
++
++const same = (a, b) => JSON.stringify(sortKeys(a)) === JSON.stringify(sortKeys(b));
++function sortKeys(value) {
++  if (Array.isArray(value)) return value.map(sortKeys);
++  if (!isObject(value)) return value;
++  return Object.fromEntries(Object.keys(value).sort().map((key) => [key, sortKeys(value[key])]));
++}
++
++/**
++ * Compares an `action` message with the button that it claims to come from.
++ * The entries of the list are tried one by one, because the message itself
++ * carries only the ID of the template.
++ */
++export function checkAction(message, surfaces) {
++  const errors = [];
++  const notes = [];
++  const action = message.action;
++  const surface = surfaces.get(action.surfaceId);
++  if (!surface) return { errors: [`action: no surface '${action.surfaceId}' in the example`], notes };
++  const component = surface.components.get(action.sourceComponentId);
++  if (!component) return { errors: [`action: no component '${action.sourceComponentId}' on the surface`], notes };
++  const event = component.action?.event;
++  if (!event) return { errors: [`action: '${component.id}' has no action.event`], notes };
++  if (event.name !== action.name) errors.push(`action: name '${action.name}' differs from the button's '${event.name}'`);
++  const wanted = Object.keys(event.context ?? {}).sort();
++  const sent = Object.keys(action.context ?? {}).sort();
++  if (!same(wanted, sent)) errors.push(`action: context keys [${sent}] differ from the button's [${wanted}]`);
++  if (JSON.stringify(action.context ?? {}).includes('"@path"') || JSON.stringify(action.context ?? {}).includes('"@call"')) {
++    errors.push('action: context still holds an unresolved binding');
++  }
++  const scopes = surface.scopes?.get(component.id) ?? [null];
++  const matches = [];
++  for (const scope of scopes) {
++    const list = scope === null ? null : resolvePointer(surface.data, scope.replace(/\/0$/, ''));
++    const count = scope === null ? 1 : Array.isArray(list?.value) ? list.value.length : 0;
++    for (let i = 0; i < count; i += 1) {
++      const at = scope === null ? null : scope.replace(/\/0$/, `/${i}`);
++      const resolved = Object.fromEntries(Object.entries(event.context ?? {}).map(([key, value]) => [key, resolveDynamic(value, surface.data, at, i)]));
++      const open = Object.entries(resolved).filter(([, value]) => value === Symbol.for('unknown')).map(([key]) => key);
++      const comparable = (object) => Object.fromEntries(Object.entries(object).filter(([key]) => !open.includes(key)));
++      if (same(comparable(resolved), comparable(action.context ?? {}))) matches.push({ entry: scope === null ? null : i, open });
++    }
++    if (scope !== null) {
++      const dynamic = JSON.stringify(event.context ?? {});
++      const identifies = /"@path":"(?!\/)/.test(dynamic) || /@index/.test(dynamic) || /\$\{(?!\/)/.test(dynamic);
++      if (!identifies) errors.push(`action: the context of '${component.id}' doesn't say which entry it was`);
++      if (count > 1 && matches.length > 1) errors.push(`action: the context fits ${matches.length} entries, so it doesn't identify one`);
++    }
++  }
++  if (!matches.length) errors.push('action: the resolved context fits no entry of the data (inputs that the user changed have to be checked by hand)');
++  else notes.push(`action: fits ${matches[0].entry === null ? 'the button' : `entry ${matches[0].entry}`}${matches[0].open.length ? `; by hand: ${matches[0].open}` : ''}`);
++  return { errors, notes };
++}
+diff --git a/lib/a2ui-validator.mjs b/lib/a2ui-validator.mjs
+new file mode 100644
+index 0000000..104e694
+--- /dev/null
++++ b/lib/a2ui-validator.mjs
+@@ -0,0 +1,143 @@
++// The official A2UI 1.0 schemas composed with the basic catalog, the way the
++// official test runner does it (specification/v1_0/test/run_tests.py,
++// setup_catalog_alias, lines 73-150, and validate_ajv, lines 163-195).
++import fs from 'node:fs';
++import path from 'node:path';
++import Ajv2020 from 'ajv/dist/2020.js';
++import addFormats from 'ajv-formats';
++import { REPOS } from './official.mjs';
++
++const ROOT = REPOS.a2ui.dir;
++const JSON_DIR = path.join(ROOT, 'specification/v1_0/json');
++export const BASIC_CATALOG = path.join(ROOT, 'catalogs/basic/v1/catalog.json');
++export const BASIC_CATALOG_ID = 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json';
++const BASE = 'https://a2ui.org/specification/v1_0/';
++
++const load = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
++
++/** Same three edits as setup_catalog_alias: catalog $id, Component, FunctionCall. */
++export function composeSchemas(catalogFile = BASIC_CATALOG) {
++  const catalog = load(catalogFile);
++  if (catalog.$id) {
++    const match = /^(https:\/\/a2ui\.org\/specification\/v\d+_\d+\/)/.exec(catalog.$id);
++    if (match) catalog.$id = `${match[1]}catalog.json`;
++  }
++  const agentToRenderer = load(path.join(JSON_DIR, 'agent_to_renderer.json'));
++  agentToRenderer.$defs.Component = {
++    allOf: [agentToRenderer.$defs.Component, { $ref: 'catalog.json#/$defs/anyComponent' }],
++    unevaluatedProperties: false,
++  };
++  const commonTypes = load(path.join(JSON_DIR, 'common_types.json'));
++  commonTypes.$defs.FunctionCall = {
++    allOf: [
++      commonTypes.$defs.FunctionCall,
++      { oneOf: [{ $ref: '#/$defs/IndexSystemFunction' }, { $ref: 'catalog.json#/$defs/anyFunction' }] },
++    ],
++  };
++  return { catalog, agentToRenderer, commonTypes };
++}
++
++/**
++ * @param {{ catalogFile?: string, withCatalog?: boolean, allErrors?: boolean }} [options]
++ * withCatalog: false gives the bare message schemas, to show what they miss.
++ */
++export function createA2uiValidator({ catalogFile, withCatalog = true, allErrors = false } = {}) {
++  // Same options as the official call: --spec=draft2020 --strict=false -c ajv-formats.
++  const ajv = new Ajv2020({ strict: false, allErrors, logger: false });
++  addFormats(ajv);
++  const composed = composeSchemas(catalogFile);
++  const agentToRenderer = withCatalog ? composed.agentToRenderer : load(path.join(JSON_DIR, 'agent_to_renderer.json'));
++  const commonTypes = withCatalog ? composed.commonTypes : load(path.join(JSON_DIR, 'common_types.json'));
++  ajv.addSchema(commonTypes);
++  ajv.addSchema(composed.catalog);
++  ajv.addSchema(agentToRenderer);
++  for (const name of [
++    'renderer_to_agent.json',
++    'catalog_definition.json',
++    'agent_capabilities.json',
++    'renderer_capabilities.json',
++    'renderer_data_model.json',
++    'agent_to_renderer_list.json',
++    'renderer_to_agent_list.json',
++    'agent_to_renderer_list_wrapper.json',
++    'renderer_to_agent_list_wrapper.json',
++  ]) ajv.addSchema(load(path.join(JSON_DIR, name)));
++
++  const get = (ref) => {
++    const validate = ajv.getSchema(`${BASE}${ref}`);
++    if (!validate) throw new Error(`no official schema at ${ref}`);
++    return validate;
++  };
++  const run = (ref) => (data) => {
++    const validate = get(ref);
++    const valid = validate(data) === true;
++    return { valid, errors: valid ? [] : (validate.errors ?? []).map(shortError) };
++  };
++  return {
++    ajv,
++    schemas: composed,
++    byRef: (ref, data) => run(ref)(data),
++    message: run('agent_to_renderer.json'),
++    reply: run('renderer_to_agent.json'),
++    component: run('agent_to_renderer.json#/$defs/Component'),
++    functionCall: run('common_types.json#/$defs/FunctionCall'),
++    checkRule: run('common_types.json#/$defs/CheckRule'),
++    action: run('common_types.json#/$defs/Action'),
++  };
++}
++
++export function shortError(error) {
++  const extra = error.params?.additionalProperty ?? error.params?.unevaluatedProperty ?? error.params?.missingProperty;
++  return `${error.instancePath || '/'} ${error.keyword}${extra ? ` (${extra})` : ''}: ${error.message}`;
++}
++
++/** The kind of an A2UI document, by the one key that names it. */
++export const AGENT_MESSAGES = ['createSurface', 'updateComponents', 'updateDataModel', 'deleteSurface', 'callRendererFunction', 'agentFunctionResponse'];
++export const RENDERER_MESSAGES = ['action', 'callAgentFunction', 'rendererFunctionResponse', 'error'];
++
++export function classifyA2ui(value) {
++  if (Array.isArray(value)) {
++    const kinds = value.map(classifyA2ui);
++    if (kinds.length && kinds.every((kind) => kind === 'agent-message')) return 'agent-message-list';
++    if (kinds.length && kinds.every((kind) => kind === 'renderer-message')) return 'renderer-message-list';
++    if (kinds.length && kinds.every((kind) => kind === 'component')) return 'component-list';
++    return 'other';
++  }
++  if (!value || typeof value !== 'object') return 'other';
++  if (AGENT_MESSAGES.some((key) => key in value)) return 'agent-message';
++  if (RENDERER_MESSAGES.some((key) => key in value) && ('version' in value || Object.keys(value).length === 1)) return 'renderer-message';
++  if (typeof value.component === 'string' && 'id' in value) return 'component';
++  return 'other';
++}
++
++/**
++ * A refused component reports one error per type of the catalog. This asks the
++ * definition of its own type instead, so that the reason is readable.
++ */
++function explain(validator, value, errors) {
++  const list = (value.createSurface ?? value.updateComponents)?.components ?? (typeof value.component === 'string' ? [value] : []);
++  const clear = [];
++  for (const [index, component] of list.entries()) {
++    if (validator.component(component).valid) continue;
++    const at = `component '${component?.id}' (${index}, ${component?.component})`;
++    if (!validator.schemas.catalog.components[component?.component]) {
++      clear.push(`${at}: the basic catalog has no component of this type`);
++      continue;
++    }
++    const own = validator.byRef(`catalog.json#/components/${component.component}`, component);
++    clear.push(...own.errors.map((error) => `${at}: ${error}`));
++    if (own.valid) clear.push(...validator.component(component).errors.filter((error) => /unevaluatedProperties|additionalProperties/.test(error) || error.startsWith('/id')).map((error) => `${at}: ${error}`));
++  }
++  return clear.length ? [...new Set(clear)] : errors;
++}
++
++/** Validates one classified document and returns a flat list of results. */
++export function validateA2uiDocument(validator, value, label = '') {
++  const kind = classifyA2ui(value);
++  const one = (name, result) => ({ label: name, kind, ...result, errors: result.valid ? [] : explain(validator, value, result.errors) });
++  if (kind === 'agent-message') return [one(label, validator.message(value))];
++  if (kind === 'renderer-message') return [one(label, validator.reply(value))];
++  if (kind === 'component') return [one(label, validator.component(value))];
++  if (kind.endsWith('-list')) return value.flatMap((entry, index) => validateA2uiDocument(validator, entry, `${label}[${index}]`));
++  return [{ label, kind, valid: null, errors: ['not an A2UI message or component'] }];
++}
+diff --git a/lib/ag-ui-validator.mjs b/lib/ag-ui-validator.mjs
+new file mode 100644
+index 0000000..9cbf18d
+--- /dev/null
++++ b/lib/ag-ui-validator.mjs
+@@ -0,0 +1,252 @@
++// The official AG-UI 1.0 schema, set up like the official harness
++// (spec/harness/validator.ts, createAjv), plus the order rules that no schema
++// can express. Each rule names its place in docs/spec/1.0/.
++import Ajv2020 from 'ajv/dist/2020.js';
++import { readOfficialJson } from './official.mjs';
++
++export const schema = readOfficialJson('ag-ui', 'spec/1.0/schema.json');
++export const SCHEMA_ID = 'https://ag-ui.com/spec/1.0/schema.json';
++
++const ajv = new Ajv2020({ strict: true, strictRequired: false, allErrors: true, validateSchema: true });
++ajv.addKeyword('$anchor');
++ajv.addSchema(schema);
++
++export function validatorFor(anchor) {
++  const validate = ajv.getSchema(anchor ? `${SCHEMA_ID}#${anchor}` : SCHEMA_ID);
++  if (!validate) throw new Error(`no official definition named ${anchor}`);
++  return validate;
++}
++
++export function normaliseErrors(errors) {
++  return (errors ?? []).map((error) => ({
++    keyword: error.keyword,
++    instanceLocation: error.instancePath,
++    keywordLocation: error.schemaPath,
++    detail: error.params?.unevaluatedProperty ?? error.params?.missingProperty ?? error.message,
++  }));
++}
++
++/** type value -> definition name, e.g. RUN_STARTED -> RunStartedEvent. */
++export const EVENTS = new Map(Object.entries(schema.$defs)
++  .filter(([, definition]) => schema.$defs.EventType.enum.includes(definition.properties?.type?.const))
++  .map(([name, definition]) => [definition.properties.type.const, name]));
++
++export function validateEvent(event) {
++  const name = EVENTS.get(event?.type);
++  if (!name) return { valid: false, errors: [{ keyword: 'enum', instanceLocation: '/type', detail: `unknown event type ${event?.type}` }] };
++  // The event's own definition names the real problem; the root is the union.
++  const own = validatorFor(name);
++  const valid = own(event) === true;
++  const errors = valid ? [] : normaliseErrors(own.errors);
++  const root = validatorFor('');
++  if (valid && root(event) !== true) return { valid: false, errors: normaliseErrors(root.errors) };
++  return { valid, errors };
++}
++
++export function validateRunInput(input) {
++  const validate = validatorFor('RunAgentInput');
++  const valid = validate(input) === true;
++  return { valid, errors: valid ? [] : normaliseErrors(validate.errors) };
++}
++
++const LANE_ASIDE = new Set(['RAW', 'ACTIVITY_SNAPSHOT', 'ACTIVITY_DELTA', 'REASONING_ENCRYPTED_VALUE', 'SUBAGENT_STARTED']);
++
++/**
++ * Checks one stream of events as a producer would have to send it.
++ * @param {any[]} events
++ * @param {{ input?: any }} [options]
++ */
++export function checkOrder(events, { input } = {}) {
++  const errors = [];
++  const say = (index, rule, text) => errors.push(`event ${index} (${events[index]?.type}): ${text} [${rule}]`);
++  let run = null; // the open run
++  let closedBy = null;
++  const text = new Map();
++  const tools = new Map();
++  const spans = new Map();
++  const thoughts = new Map();
++  const steps = new Map();
++  const agents = new Map();
++  const finishedAgents = new Set();
++  const activities = new Set();
++  const chunks = new Map(); // `${owner}` -> { kind, id, first }
++  const calls = new Map(); // this run's tool calls -> answered
++  const runIds = new Set();
++
++  const closeChunk = (owner) => {
++    const open = chunks.get(owner);
++    if (!open) return;
++    ({ text, tools, thoughts })[open.kind].delete(open.id);
++    chunks.delete(owner);
++  };
++  const reset = () => {
++    for (const map of [text, tools, spans, thoughts, steps, agents, chunks, calls]) map.clear();
++    finishedAgents.clear();
++  };
++  const owner = (event) => event.subagentRunId ?? '';
++  const open = (index, map, id, event, what, rule) => {
++    if (map.has(id)) say(index, rule, `${what} '${id}' is already open`);
++    map.set(id, { owner: owner(event), event });
++  };
++  const goOn = (index, map, id, event, what, rule) => {
++    const item = map.get(id);
++    if (!item) say(index, rule, `${what} '${id}' isn't open`);
++    else if (event.subagentRunId !== undefined && event.subagentRunId !== item.owner) say(index, 'events/subagents.mdx:65-82', `${what} '${id}' belongs to another owner`);
++    return item;
++  };
++
++  events.forEach((event, index) => {
++    const { type } = event;
++    if (!run && closedBy === null && type !== 'RUN_STARTED' && type !== 'RUN_ERROR') {
++      say(index, 'events/lifecycle.mdx:14-18', 'the stream has to begin with RUN_STARTED or RUN_ERROR');
++    }
++    if (closedBy === 'RUN_FINISHED' && !['RUN_STARTED', 'RUN_ERROR'].includes(type)) say(index, 'events/lifecycle.mdx:177-188', 'only RUN_STARTED or a late RUN_ERROR may follow RUN_FINISHED');
++    if (closedBy === 'RUN_ERROR' && type !== 'RUN_STARTED') say(index, 'events/lifecycle.mdx:186', 'only RUN_STARTED may follow RUN_ERROR');
++
++    // Chunk streams end when anything but the four bystanders arrives (streaming.mdx:126-150).
++    const chunkKind = { TEXT_MESSAGE_CHUNK: 'text', TOOL_CALL_CHUNK: 'tools', REASONING_MESSAGE_CHUNK: 'thoughts' }[type];
++    if (['RUN_STARTED', 'RUN_FINISHED', 'RUN_ERROR', 'MESSAGES_SNAPSHOT'].includes(type)) for (const lane of [...chunks.keys()]) closeChunk(lane);
++    else if (['SUBAGENT_FINISHED', 'SUBAGENT_ERROR'].includes(type)) closeChunk(event.subagentRunId ?? '');
++    else if (!chunkKind && !LANE_ASIDE.has(type)) closeChunk(owner(event));
++
++    switch (type) {
++      case 'RUN_STARTED':
++        if (run) say(index, 'events/lifecycle.mdx:192-194', 'RUN_STARTED while a run is still active');
++        if (runIds.has(event.runId)) say(index, 'basic/index.mdx:88-89', `runId '${event.runId}' was used before`);
++        runIds.add(event.runId);
++        reset();
++        run = event;
++        closedBy = null;
++        break;
++      case 'RUN_FINISHED': {
++        if (run) {
++          if (run.runId !== event.runId || run.threadId !== event.threadId) say(index, 'basic/run-input.mdx:19-25', 'threadId or runId differs from RUN_STARTED');
++          const left = [
++            ['text message', text, 'patterns/streaming.mdx:24'],
++            ['tool call', tools, 'events/tool-calls.mdx:254-256'],
++            ['reasoning span', spans, 'events/reasoning.mdx:25-27'],
++            ['reasoning message', thoughts, 'events/reasoning.mdx:54-55'],
++            ['step', steps, 'events/lifecycle.mdx:217'],
++            ['subagent', agents, 'events/subagents.mdx:38-39,114-117'],
++          ];
++          for (const [what, map, rule] of left) for (const id of map.keys()) say(index, rule, `${what} '${id}' is still open`);
++          const pending = [...calls].filter(([, answered]) => !answered).map(([id]) => id);
++          const named = event.outcome?.pendingToolCallIds;
++          if (named?.length && JSON.stringify(named) !== JSON.stringify(pending)) say(index, 'events/tool-calls.mdx:170-173', `pendingToolCallIds [${named}] isn't the list of unanswered calls [${pending}]`);
++          if (event.outcome?.type === 'cancelled' && event.result !== undefined) say(index, 'events/lifecycle.mdx:101', 'a cancelled run SHOULD have no result');
++        }
++        run = null;
++        closedBy = 'RUN_FINISHED';
++        break;
++      }
++      case 'RUN_ERROR':
++        reset();
++        run = null;
++        closedBy = 'RUN_ERROR';
++        break;
++      case 'STEP_STARTED': {
++        const key = `${owner(event)}\u0000${event.stepName}`;
++        if (steps.has(key)) say(index, 'events/lifecycle.mdx:215', `step '${event.stepName}' is already open`);
++        steps.set(key, event);
++        break;
++      }
++      case 'STEP_FINISHED': {
++        const key = `${owner(event)}\u0000${event.stepName}`;
++        if (!steps.delete(key)) say(index, 'events/lifecycle.mdx:215-216', `step '${event.stepName}' was not started`);
++        break;
++      }
++      case 'TEXT_MESSAGE_START': open(index, text, event.messageId, event, 'text message', 'patterns/streaming.mdx:21'); break;
++      case 'TEXT_MESSAGE_CONTENT': goOn(index, text, event.messageId, event, 'text message', 'patterns/streaming.mdx:22-23'); break;
++      case 'TEXT_MESSAGE_END': goOn(index, text, event.messageId, event, 'text message', 'patterns/streaming.mdx:22-23'); text.delete(event.messageId); break;
++      case 'TOOL_CALL_START':
++        open(index, tools, event.toolCallId, event, 'tool call', 'patterns/streaming.mdx:21');
++        if (!calls.has(event.toolCallId)) calls.set(event.toolCallId, false);
++        break;
++      case 'TOOL_CALL_ARGS': goOn(index, tools, event.toolCallId, event, 'tool call', 'patterns/streaming.mdx:22-23'); break;
++      case 'TOOL_CALL_END': goOn(index, tools, event.toolCallId, event, 'tool call', 'patterns/streaming.mdx:22-23'); tools.delete(event.toolCallId); break;
++      case 'TOOL_CALL_RESULT':
++        if (tools.has(event.toolCallId)) say(index, 'events/tool-calls.mdx:50-59 (by hand)', `result for '${event.toolCallId}' before TOOL_CALL_END`);
++        if (calls.has(event.toolCallId)) calls.set(event.toolCallId, true);
++        break;
++      case 'REASONING_START': open(index, spans, event.messageId, event, 'reasoning span', 'events/reasoning.mdx:25-27'); break;
++      case 'REASONING_END':
++        if (!spans.delete(event.messageId)) say(index, 'events/reasoning.mdx:48-49', `reasoning span '${event.messageId}' isn't open`);
++        break;
++      case 'REASONING_MESSAGE_START': open(index, thoughts, event.messageId, event, 'reasoning message', 'events/reasoning.mdx:50-53'); break;
++      case 'REASONING_MESSAGE_CONTENT': goOn(index, thoughts, event.messageId, event, 'reasoning message', 'events/reasoning.mdx:44-47'); break;
++      case 'REASONING_MESSAGE_END': goOn(index, thoughts, event.messageId, event, 'reasoning message', 'events/reasoning.mdx:44-47'); thoughts.delete(event.messageId); break;
++      case 'TEXT_MESSAGE_CHUNK':
++      case 'TOOL_CALL_CHUNK':
++      case 'REASONING_MESSAGE_CHUNK': {
++        const id = chunkKind === 'tools' ? event.toolCallId : event.messageId;
++        let lane = owner(event);
++        if (id === undefined && event.subagentRunId === undefined && !chunks.has('')) {
++          const candidates = [...chunks].filter(([, item]) => item.kind === chunkKind);
++          if (candidates.length > 1) say(index, 'patterns/streaming.mdx:141-150', 'the continuation is ambiguous');
++          else if (candidates.length === 1) lane = candidates[0][0];
++        }
++        const current = chunks.get(lane);
++        const continues = current && current.kind === chunkKind && (id === undefined || id === current.id);
++        if (continues) {
++          for (const field of ['role', 'name', 'toolCallName', 'parentMessageId']) {
++            const established = current.first[field] ?? (field === 'role' && chunkKind === 'text' ? 'assistant' : undefined);
++            if (event[field] !== undefined && event[field] !== established) say(index, 'patterns/streaming.mdx:111-116', `${field} conflicts with the first chunk`);
++          }
++          break;
++        }
++        closeChunk(lane);
++        if (id === undefined) {
++          say(index, 'patterns/streaming.mdx:93-104', 'the first chunk needs its ID');
++          break;
++        }
++        if (chunkKind === 'tools') {
++          if (event.toolCallName === undefined) say(index, 'patterns/streaming.mdx:100-101', 'the first TOOL_CALL_CHUNK needs toolCallName');
++          if (!calls.has(id)) calls.set(id, false);
++        }
++        const map = { text, tools, thoughts }[chunkKind];
++        open(index, map, id, event, 'item', 'patterns/streaming.mdx:21');
++        chunks.set(lane, { kind: chunkKind, id, first: event });
++        break;
++      }
++      case 'ACTIVITY_SNAPSHOT': activities.add(event.messageId); break;
++      case 'ACTIVITY_DELTA':
++        if (!activities.has(event.messageId)) say(index, 'events/activity.mdx:59-61', `no ACTIVITY_SNAPSHOT for '${event.messageId}' before this delta`);
++        break;
++      case 'SUBAGENT_STARTED':
++        if (agents.has(event.subagentRunId)) say(index, 'events/subagents.mdx:35', `subagent '${event.subagentRunId}' is already active`);
++        if (finishedAgents.has(event.subagentRunId)) say(index, 'events/subagents.mdx:36-37', `subagent '${event.subagentRunId}' has already finished in this run`);
++        if (event.parentSubagentRunId !== undefined && !agents.has(event.parentSubagentRunId) && !finishedAgents.has(event.parentSubagentRunId)) say(index, 'events/subagents.mdx:92-93', 'the parent subagent was not announced');
++        agents.set(event.subagentRunId, event);
++        break;
++      case 'SUBAGENT_FINISHED':
++      case 'SUBAGENT_ERROR':
++        if (!agents.delete(event.subagentRunId)) say(index, 'events/subagents.mdx:33-39', `subagent '${event.subagentRunId}' was not started`);
++        finishedAgents.add(event.subagentRunId);
++        break;
++      default:
++    }
++  });
++
++  if (events.length && closedBy === null) errors.push('the stream ends without RUN_FINISHED or RUN_ERROR, so the run is truncated [transports/index.mdx:49-58]');
++
++  if (input) {
++    const last = events.findLast((event) => event.type === 'RUN_STARTED');
++    if (last) {
++      if (last.threadId !== input.threadId) errors.push('RUN_STARTED.threadId differs from the run input [basic/run-input.mdx:19-25]');
++      if (last.runId !== input.runId) errors.push('RUN_STARTED.runId differs from the run input [basic/run-input.mdx:19-25]');
++      if (last.protocolVersion === undefined) errors.push('RUN_STARTED has no protocolVersion, which a 1.0 producer MUST send [basic/versioning.mdx:79-87,122]');
++    }
++    if (input.protocolVersion === undefined) errors.push('the run input has no protocolVersion, which a 1.0 consumer MUST send [basic/run-input.mdx:29-34; basic/versioning.mdx:129-130]');
++    if ((input.messages ?? []).some((message) => message.role === 'activity')) errors.push('the run input holds an activity message, which the consumer MUST strip [basic/run-input.mdx:54-56]');
++    const advertised = new Set((input.tools ?? []).map((tool) => tool.name));
++    const names = new Map(events.filter((event) => event.type === 'TOOL_CALL_START').map((event) => [event.toolCallId, event.toolCallName]));
++    events.forEach((event, index) => {
++      if (event.type === 'TOOL_CALL_RESULT' && advertised.has(names.get(event.toolCallId))) say(index, 'events/tool-calls.mdx:162-164', 'the agent answers a frontend tool itself');
++    });
++    const held = new Set((input.messages ?? []).map((message) => message.id));
++    events.forEach((event, index) => {
++      if (['TEXT_MESSAGE_START', 'TOOL_CALL_RESULT', 'REASONING_MESSAGE_START'].includes(event.type) && held.has(event.messageId)) say(index, 'basic/index.mdx:90-92', `messageId '${event.messageId}' is already in the run input`);
++    });
++  }
++  return errors;
++}
+diff --git a/lib/examples.mjs b/lib/examples.mjs
+new file mode 100644
+index 0000000..612651d
+--- /dev/null
++++ b/lib/examples.mjs
+@@ -0,0 +1,122 @@
++// Takes the JSON out of a skill and sorts it into A2UI and AG-UI documents.
++import { fencedBlocks } from './markdown.mjs';
++import { classifyA2ui } from './a2ui-validator.mjs';
++import { EVENTS } from './ag-ui-validator.mjs';
++
++/** Removes // and /* *​/ comments and trailing commas, but never inside strings. */
++export function stripJsonc(text) {
++  let out = '';
++  let inString = false;
++  let changed = false;
++  for (let i = 0; i < text.length; i += 1) {
++    const char = text[i];
++    if (inString) {
++      out += char;
++      if (char === '\\') out += text[(i += 1)] ?? '';
++      else if (char === '"') inString = false;
++    } else if (char === '"') {
++      inString = true;
++      out += char;
++    } else if (char === '/' && text[i + 1] === '/') {
++      changed = true;
++      while (i < text.length && text[i] !== '\n') i += 1;
++      out += '\n';
++    } else if (char === '/' && text[i + 1] === '*') {
++      changed = true;
++      const end = text.indexOf('*/', i + 2);
++      i = end === -1 ? text.length : end + 1;
++    } else out += char;
++  }
++  const clean = out.replace(/,(\s*[}\]])/g, '$1');
++  return { text: clean, changed: changed || clean !== out };
++}
++
++function parseLines(content) {
++  // JSON Lines, or Server-Sent Events with `data: {…}`.
++  const lines = content.split('\n').map((line) => line.trim()).filter((line) => line && !line.startsWith(':'));
++  const payloads = lines.map((line) => line.replace(/^data:\s*/, ''));
++  if (payloads.length < 2 && !lines[0]?.startsWith('data:')) return null;
++  const values = [];
++  for (const line of payloads) {
++    try {
++      values.push(JSON.parse(line));
++    } catch {
++      return null;
++    }
++  }
++  return values;
++}
++
++/** Every fenced block that holds JSON, with its line and what it is. */
++export function jsonBlocks(text) {
++  const out = [];
++  for (const block of fencedBlocks(text)) {
++    const language = block.info.split(/\s+/)[0].toLowerCase();
++    if (!['', 'json', 'jsonc', 'json5', 'jsonl', 'ndjson', 'text', 'http', 'sse'].includes(language)) continue;
++    const entry = { line: block.line, language, comments: false };
++    let value;
++    try {
++      value = JSON.parse(block.content);
++    } catch (error) {
++      const lines = parseLines(block.content);
++      if (lines) value = lines;
++      else {
++        const { text: clean, changed } = stripJsonc(block.content);
++        try {
++          value = JSON.parse(clean);
++          entry.comments = changed;
++        } catch {
++          if (language.startsWith('json')) out.push({ ...entry, kind: 'broken', error: String(error.message) });
++          continue;
++        }
++      }
++    }
++    out.push({ ...entry, value, kind: classify(value), content: block.content });
++  }
++  return out;
++}
++
++export function classify(value) {
++  if (Array.isArray(value)) {
++    const kinds = new Set(value.map(classify));
++    if (kinds.size === 1 && kinds.has('event')) return 'event-list';
++    if (value.length && [...kinds].every((kind) => ['event', 'run-input'].includes(kind))) return 'run';
++    const a2ui = classifyA2ui(value);
++    if (a2ui !== 'other') return a2ui;
++    if (value.length && [...kinds].every((kind) => ['agent-message', 'renderer-message'].includes(kind))) return 'mixed-messages';
++    return 'other';
++  }
++  if (!value || typeof value !== 'object') return 'other';
++  if (typeof value.type === 'string' && EVENTS.has(value.type)) return 'event';
++  if ('threadId' in value && 'runId' in value && !('type' in value)) return 'run-input';
++  // An object that wraps a list, such as {"messages": […]}.
++  const a2ui = classifyA2ui(value);
++  if (a2ui !== 'other') return a2ui;
++  if (Array.isArray(value.messages) && classifyA2ui(value.messages).endsWith('-list')) return 'wrapped-messages';
++  if (typeof value.type === 'string' && /^[A-Z][A-Z_]+$/.test(value.type)) return 'unknown-event';
++  return 'other';
++}
++
++/** All A2UI documents inside an AG-UI event, wherever the example puts them. */
++export function a2uiInside(value, at = '') {
++  const found = [];
++  const visit = (node, where) => {
++    if (typeof node === 'string' && /^\s*[[{]/.test(node)) {
++      try {
++        visit(JSON.parse(node), `${where} (as text)`);
++      } catch {
++        /* plain text */
++      }
++      return;
++    }
++    if (!node || typeof node !== 'object') return;
++    const kind = classifyA2ui(node);
++    if (kind === 'agent-message' || kind === 'agent-message-list' || kind === 'renderer-message' || kind === 'renderer-message-list') {
++      found.push({ at: where, kind, messages: Array.isArray(node) ? node : [node] });
++      return;
++    }
++    for (const [key, entry] of Object.entries(node)) visit(entry, Array.isArray(node) ? `${where}[${key}]` : `${where}.${key}`);
++  };
++  visit(value, at);
++  return found;
++}
+diff --git a/lib/expected-sources.mjs b/lib/expected-sources.mjs
+new file mode 100644
+index 0000000..8dea309
+--- /dev/null
++++ b/lib/expected-sources.mjs
+@@ -0,0 +1,72 @@
++// Every address from the idea (.dude/ideas/123-agent-ui-pack.md) that the pack
++// has to keep. `idea` is the line there. `user` marks the user's seven links,
++// which have to be there letter for letter. `phrase` is text that the loaded
++// page has to show, so an empty page or a login page can't pass.
++const A = 'https://github.com/a2ui-project/a2ui';
++const G = 'https://github.com/ag-ui-protocol/ag-ui';
++const C = 'https://github.com/CopilotKit/CopilotKit';
++
++export const EXPECTED = [
++  // A2UI
++  { url: A, repo: 'a2ui', idea: 42, user: true, phrase: 'a2ui' },
++  { url: `${A}/tree/main/docs/site`, repo: 'a2ui', idea: 43, user: true, phrase: 'docs/site' },
++  { url: 'https://a2ui.org/llms.txt', repo: 'a2ui', idea: 116, phrase: 'A2UI (Agent-to-User Interface) is an open-source' },
++  { url: 'https://a2ui.org/specification/versions.json', repo: 'a2ui', idea: 117, phrase: '"status": "current"', source: 'specification/versions.json' },
++  { url: 'https://a2ui.org/specification/v1.0-a2ui.md', repo: 'a2ui', idea: 118, phrase: 'defines six message types', source: 'specification/v1_0/docs/a2ui_protocol.md' },
++  { url: 'https://a2ui.org/specification/v1.0-evolution-guide.md', repo: 'a2ui', idea: 119, phrase: 'Component envelope mixin keys', source: 'specification/v1_0/docs/evolution_guide.md' },
++  { url: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json', repo: 'a2ui', idea: 120, phrase: '"title": "A2UI Basic Catalog"', source: 'catalogs/basic/v1/catalog.json' },
++  { url: `${A}/blob/main/catalogs/basic/v1/basic_catalog_implementation_guide.md`, repo: 'a2ui', idea: 121, phrase: 'A2UI Basic Catalog Implementation Guide', note: 'has to be the file; the page on a2ui.org is empty' },
++  { url: 'https://a2ui.org/specification/v1.0-a2ui-extension-specification.md', repo: 'a2ui', idea: 122, phrase: 'a2uiRendererCapabilities', source: 'specification/v1_0/extensions/a2a/docs/a2ui_extension_specification.md' },
++  { url: 'https://a2ui.org/specification/v1.0-mcp-extension-specification.md', repo: 'a2ui', idea: 123, phrase: 'Layout templates', source: 'specification/v1_0/extensions/mcp/docs/a2ui_extension_specification.md' },
++  { url: 'https://a2ui.org/guides/client-integration.md', repo: 'a2ui', idea: 124, phrase: 'Flutter', source: 'docs/site/src/content/docs/guides/client-integration.mdx' },
++  { url: 'https://a2ui.org/guides/agent-integration.md', repo: 'a2ui', idea: 125, phrase: 'Python', source: 'docs/site/src/content/docs/guides/agent-integration.mdx' },
++  { url: 'https://a2ui.org/concepts/sdks.md', repo: 'a2ui', idea: 126, phrase: '@a2ui/web_core', source: 'docs/site/src/content/docs/concepts/sdks.mdx' },
++  { url: `${A}/tree/main/specification/v1_0/json`, repo: 'a2ui', idea: 127, phrase: 'common_types.json', named: ['common_types.json'] },
++  { url: `${A}/tree/main/specification/v1_0/test`, repo: 'a2ui', idea: 128, phrase: 'run_tests.py' },
++  { url: `${A}/tree/main/conformance`, repo: 'a2ui', idea: 128, phrase: 'conformance', named: ['conformance/core', 'functions.yaml', 'expressions.yaml', 'index_function.yaml', 'data_context.yaml', 'validation_result.yaml', 'accessibility.yaml'] },
++  { url: `${A}/tree/main/catalogs/basic/v1/examples`, repo: 'a2ui', idea: 129, phrase: 'login-form.json' },
++  { url: `${A}/blob/main/skills/a2ui/SKILL.md`, repo: 'a2ui', idea: 131, phrase: 'SKILL.md' },
++
++  // AG-UI
++  { url: G, repo: 'ag-ui', idea: 44, user: true, phrase: 'ag-ui' },
++  { url: `${G}/tree/main/docs`, repo: 'ag-ui', idea: 45, user: true, phrase: 'docs' },
++  { url: 'https://docs.ag-ui.com/introduction', repo: 'ag-ui', idea: 48, user: true, phrase: 'general-purpose, bi-directional connection', source: 'docs/introduction.mdx' },
++  { url: 'https://docs.ag-ui.com/spec/1.0/index.md', repo: 'ag-ui', idea: 137, phrase: 'is authoritative for structure', source: 'docs/spec/1.0/index.mdx' },
++  { url: 'https://docs.ag-ui.com/llms.txt', repo: 'ag-ui', idea: 139, phrase: 'Agent User Interaction Protocol' },
++  { url: 'https://docs.ag-ui.com/.well-known/search?q=<words>', repo: 'ag-ui', idea: 140, phrase: 'interrupt', load: 'https://docs.ag-ui.com/.well-known/search?q=interrupts' },
++  { url: 'https://docs.ag-ui.com/concepts/events.md', repo: 'ag-ui', idea: 141, phrase: 'RunStarted', source: 'docs/concepts/events.mdx' },
++  { url: 'https://docs.ag-ui.com/concepts/state.md', repo: 'ag-ui', idea: 141, phrase: 'STATE_DELTA', source: 'docs/concepts/state.mdx' },
++  { url: 'https://docs.ag-ui.com/concepts/interrupts.md', repo: 'ag-ui', idea: 141, phrase: 'interrupt', source: 'docs/concepts/interrupts.mdx' },
++  { url: 'https://docs.ag-ui.com/concepts/capabilities.md', repo: 'ag-ui', idea: 141, phrase: 'apabilit', source: 'docs/concepts/capabilities.mdx' },
++  { url: 'https://docs.ag-ui.com/concepts/generative-ui-specs.md', repo: 'ag-ui', idea: 141, phrase: 'A2UI', source: 'docs/concepts/generative-ui-specs.mdx' },
++  { url: 'https://docs.ag-ui.com/migrating-to-1-0.md', repo: 'ag-ui', idea: 142, phrase: '1.0', source: 'docs/migrating-to-1-0.mdx' },
++  { url: 'https://docs.ag-ui.com/quickstart/clients.md', repo: 'ag-ui', idea: 143, phrase: 'client', source: 'docs/quickstart/clients.mdx' },
++  { url: 'https://docs.ag-ui.com/quickstart/server.md', repo: 'ag-ui', idea: 143, phrase: 'server', source: 'docs/quickstart/server.mdx' },
++  { url: `${G}/tree/main/docs/spec/draft`, repo: 'ag-ui', idea: 144, phrase: 'draft', note: 'spec.md, Assumptions: "For the draft of AG-UI 1.1, it only has the link."', alternatives: ['https://docs.ag-ui.com/spec/draft', 'https://docs.ag-ui.com/spec/draft/index.md'] },
++  { url: `${G}/blob/main/spec/1.0/schema.json`, repo: 'ag-ui', idea: 145, phrase: 'schema.json' },
++  { url: `${G}/tree/main/spec/1.0/fixtures`, repo: 'ag-ui', idea: 146, phrase: 'fixtures' },
++  { url: `${G}/tree/main/spec/1.0/conformance`, repo: 'ag-ui', idea: 147, phrase: 'conformance' },
++  { url: `${G}/blob/main/skills/ag-ui-a2ui-integration/SKILL.md`, repo: 'ag-ui', idea: 148, phrase: 'SKILL.md' },
++  { url: `${G}/tree/main/middlewares/a2ui-middleware`, repo: 'ag-ui', idea: 231, phrase: 'a2ui-middleware', note: 'new in plan.md, Phase 1, step 3' },
++
++  // CopilotKit
++  { url: C, repo: 'copilotkit', idea: 46, user: true, phrase: 'CopilotKit' },
++  { url: 'https://docs.copilotkit.ai', repo: 'copilotkit', idea: 47, user: true, phrase: 'CopilotKit' },
++  { url: 'https://docs.copilotkit.ai/llms.txt', repo: 'copilotkit', idea: 156, phrase: 'CopilotKit is the frontend stack' },
++  { url: 'https://docs.copilotkit.ai/generative-ui/a2ui.md', repo: 'copilotkit', idea: 157, phrase: 'A2UI', source: 'showcase/shell-docs/src/content/docs/generative-ui/a2ui/index.mdx' },
++  { url: 'https://docs.copilotkit.ai/generative-ui/components.md', repo: 'copilotkit', idea: 158, phrase: 'A2UI', source: 'showcase/shell-docs/src/content/docs/generative-ui/components/index.mdx' },
++  { url: 'https://docs.copilotkit.ai/generative-ui/components/from-a2ui.md', repo: 'copilotkit', idea: 159, phrase: 'A2UI', source: 'showcase/shell-docs/src/content/docs/generative-ui/components/from-a2ui.mdx' },
++  { url: `${C}/tree/main/packages/a2ui-renderer`, repo: 'copilotkit', idea: 160, phrase: 'a2ui-renderer' },
++  { url: `${C}/tree/main/showcase/shell-docs/src/content/docs/generative-ui`, repo: 'copilotkit', idea: 161, phrase: 'generative-ui' },
++  { url: `${C}/tree/main/examples/showcases/a2ui-playground`, repo: 'copilotkit', idea: 162, phrase: 'a2ui-playground' },
++];
++
++/**
++ * Addresses that the idea only names inside a purpose ("Its source is …").
++ * They have to stay findable: as a row of their own or in the text.
++ */
++export const NAMED_IN_TEXT = [
++  { path: 'docs/spec/1.0', repo: 'ag-ui', idea: 137, why: 'source of the written AG-UI spec' },
++  { path: 'docs/site/src/content/docs', repo: 'a2ui', idea: 130, why: 'originals of the guides and concept pages' },
++  { path: 'specification/v1_0/docs', repo: 'a2ui', idea: 130, why: 'source of the A2UI spec pages' },
++];
+diff --git a/lib/json-lines.mjs b/lib/json-lines.mjs
+new file mode 100644
+index 0000000..32d77eb
+--- /dev/null
++++ b/lib/json-lines.mjs
+@@ -0,0 +1,29 @@
++// Line numbers for places in a JSON file, so that each name can be cited.
++import fs from 'node:fs';
++import { LineCounter, isMap, isPair, isSeq, parseDocument } from 'yaml';
++
++export function jsonWithLines(file) {
++  const text = fs.readFileSync(file, 'utf8');
++  const lineCounter = new LineCounter();
++  const document = parseDocument(text, { lineCounter, keepSourceTokens: false, uniqueKeys: false });
++  const lineOf = (offset) => lineCounter.linePos(offset).line;
++  /** Line of the key at the end of a path such as ['components', 'Row', 'properties', 'align']. */
++  const line = (path) => {
++    let node = document.contents;
++    let at = 1;
++    for (const step of path) {
++      if (isMap(node)) {
++        const pair = node.items.find((item) => isPair(item) && String(item.key?.value ?? item.key) === String(step));
++        if (!pair) return null;
++        at = lineOf(pair.key.range[0]);
++        node = pair.value;
++      } else if (isSeq(node)) {
++        node = node.items[step];
++        if (!node) return null;
++        at = lineOf(node.range[0]);
++      } else return null;
++    }
++    return at;
++  };
++  return { value: JSON.parse(text), line };
++}
+diff --git a/lib/markdown.mjs b/lib/markdown.mjs
+new file mode 100644
+index 0000000..9b05768
+--- /dev/null
++++ b/lib/markdown.mjs
+@@ -0,0 +1,136 @@
++// Small Markdown helpers: fenced blocks, tables, frontmatter, line numbers.
++
++/** All fenced code blocks with language, start line (1-based) of the fence and content. */
++export function fencedBlocks(text) {
++  const lines = text.split(/\r?\n/);
++  const blocks = [];
++  let open = null;
++  lines.forEach((line, index) => {
++    const match = /^(\s*)(`{3,}|~{3,})\s*([^`]*)$/.exec(line);
++    if (!open && match) {
++      open = { fence: match[2], indent: match[1].length, info: match[3].trim(), line: index + 1, body: [] };
++      return;
++    }
++    if (open) {
++      const close = /^(\s*)(`{3,}|~{3,})\s*$/.exec(line);
++      if (close && close[2][0] === open.fence[0] && close[2].length >= open.fence.length) {
++        blocks.push({ info: open.info, line: open.line, endLine: index + 1, content: open.body.join('\n') });
++        open = null;
++      } else {
++        open.body.push(line.slice(Math.min(open.indent, /^\s*/.exec(line)[0].length)));
++      }
++    }
++  });
++  if (open) blocks.push({ info: open.info, line: open.line, endLine: lines.length, content: open.body.join('\n'), unclosed: true });
++  return blocks;
++}
++
++/** Splits one table row at unescaped pipes that are outside backticks. */
++export function splitRow(line) {
++  const cells = [];
++  let current = '';
++  let ticks = 0;
++  const body = line.trim().replace(/^\|/, '').replace(/\|$/, '');
++  for (let i = 0; i < body.length; i += 1) {
++    const char = body[i];
++    if (char === '\\' && body[i + 1] === '|') {
++      current += '|';
++      i += 1;
++    } else if (char === '`') {
++      let run = 1;
++      while (body[i + run] === '`') run += 1;
++      if (ticks === 0) ticks = run;
++      else if (ticks === run) ticks = 0;
++      current += '`'.repeat(run);
++      i += run - 1;
++    } else if (char === '|' && ticks === 0) {
++      cells.push(current.trim());
++      current = '';
++    } else {
++      current += char;
++    }
++  }
++  cells.push(current.trim());
++  return cells;
++}
++
++/** Every pipe table outside fences: header cells, rows with their line numbers. */
++export function tables(text) {
++  const lines = text.split(/\r?\n/);
++  const inFence = new Set();
++  for (const block of fencedBlocks(text)) for (let i = block.line; i <= block.endLine; i += 1) inFence.add(i);
++  const found = [];
++  for (let i = 0; i + 1 < lines.length; i += 1) {
++    if (inFence.has(i + 1)) continue;
++    if (!/^\s*\|/.test(lines[i])) continue;
++    if (!/^\s*\|(\s*:?-+:?\s*\|)+\s*$/.test(lines[i + 1])) continue;
++    const header = splitRow(lines[i]);
++    const rows = [];
++    let j = i + 2;
++    while (j < lines.length && /^\s*\|/.test(lines[j])) {
++      rows.push({ line: j + 1, cells: splitRow(lines[j]) });
++      j += 1;
++    }
++    let heading = null;
++    for (let k = i; k >= 0; k -= 1) {
++      const match = /^(#{1,6})\s+(.*)$/.exec(lines[k]);
++      if (match && !inFence.has(k + 1)) {
++        heading = match[2].trim();
++        break;
++      }
++    }
++    found.push({ line: i + 1, header, rows, heading });
++    i = j - 1;
++  }
++  return found;
++}
++
++/** Every http(s) address in a piece of Markdown: bare, <...>, [..](..) or in backticks. */
++export function urlsIn(markdown) {
++  const urls = [];
++  const pattern = /https?:\/\/[^\s<>"'`|]+(?:<[a-z]+>)?/gi;
++  for (const match of markdown.matchAll(pattern)) {
++    let url = match[0];
++    // Drop closing characters that belong to the surrounding Markdown.
++    while (/[.,;:!?\]]$/.test(url) || (url.endsWith(')') && (url.match(/\(/g) || []).length < (url.match(/\)/g) || []).length)) {
++      url = url.slice(0, -1);
++    }
++    // A link text can end with `](`; keep only the part before it.
++    const cut = url.indexOf('](');
++    urls.push(cut === -1 ? url : url.slice(0, cut));
++    if (cut !== -1) urls.push(...urlsIn(url.slice(cut + 2)));
++  }
++  return urls;
++}
++
++/** Frontmatter as raw text plus the scalar fields that a skill uses. */
++export function frontmatter(text) {
++  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text);
++  if (!match) return { raw: null, fields: {}, body: text, bodyLine: 1 };
++  const fields = {};
++  const lines = match[1].split(/\r?\n/);
++  for (let i = 0; i < lines.length; i += 1) {
++    const field = /^([A-Za-z][\w-]*):\s*(.*)$/.exec(lines[i]);
++    if (!field) continue;
++    let value = field[2];
++    if (/^[>|][+-]?$/.test(value)) {
++      const parts = [];
++      while (i + 1 < lines.length && (/^\s+/.test(lines[i + 1]) || lines[i + 1] === '')) {
++        i += 1;
++        parts.push(lines[i].trim());
++      }
++      value = parts.join(' ');
++    }
++    if (/^".*"$/.test(value)) {
++      try {
++        value = JSON.parse(value);
++      } catch {
++        value = value.slice(1, -1);
++      }
++    } else if (/^'.*'$/.test(value)) {
++      value = value.slice(1, -1).replace(/''/g, "'");
++    }
++    fields[field[1]] = value;
++  }
++  return { raw: match[1], fields, body: text.slice(match[0].length), bodyLine: match[0].split('\n').length };
++}
+diff --git a/lib/official.mjs b/lib/official.mjs
+new file mode 100644
+index 0000000..0dadc15
+--- /dev/null
++++ b/lib/official.mjs
+@@ -0,0 +1,101 @@
++// Shared facts about the official checkouts. Reads only; writes nothing there.
++import fs from 'node:fs';
++import path from 'node:path';
++import { execFileSync } from 'node:child_process';
++
++export const OFFICIAL_ROOT = process.env.DUDE123_OFFICIAL || '/tmp/dude-123/official';
++export const PAGES_ROOT = process.env.DUDE123_PAGES || '/tmp/dude-123/pages';
++export const WORKSPACE = process.env.DUDE123_WORKSPACE
++  || process.cwd();
++
++/** The three repositories with the revisions that plan.md names. */
++export const REPOS = Object.freeze({
++  a2ui: {
++    slug: 'a2ui-project/a2ui',
++    dir: path.join(OFFICIAL_ROOT, 'a2ui'),
++    revision: 'dcc9f1820f6daacb2b8cd78ef2aa630c7f517651',
++    hosts: ['a2ui.org', 'www.a2ui.org'],
++  },
++  'ag-ui': {
++    slug: 'ag-ui-protocol/ag-ui',
++    dir: path.join(OFFICIAL_ROOT, 'ag-ui'),
++    revision: '803a026ad70a12842df5f0d99d8b6084c66301ba',
++    hosts: ['docs.ag-ui.com', 'ag-ui.com'],
++  },
++  copilotkit: {
++    slug: 'CopilotKit/CopilotKit',
++    dir: path.join(OFFICIAL_ROOT, 'copilotkit'),
++    revision: '922acb9a4d4d6708f43b92ede3b5a38c340d8671',
++    hosts: ['docs.copilotkit.ai'],
++  },
++});
++
++/** Fails loudly when a checkout is not at the revision that the pack names. */
++export function assertRevisions() {
++  for (const [key, repo] of Object.entries(REPOS)) {
++    const head = execFileSync('git', ['-C', repo.dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
++    if (head !== repo.revision) throw new Error(`${key}: checkout is at ${head}, not at ${repo.revision}`);
++    // Compare the bytes, so an edited checkout can't pass as official.
++    const dirty = execFileSync('git', ['-C', repo.dir, 'status', '--porcelain'], { encoding: 'utf8' }).trim();
++    if (dirty) throw new Error(`${key}: the official checkout was changed:\n${dirty}`);
++  }
++}
++
++const trees = new Map();
++/** Map path -> 'tree' | 'blob' for the pinned revision (from the local clone). */
++export function treeOf(key) {
++  if (!trees.has(key)) {
++    const repo = REPOS[key];
++    const out = execFileSync('git', ['-C', repo.dir, 'ls-tree', '-r', '-t', '-z', repo.revision], {
++      encoding: 'utf8',
++      maxBuffer: 1 << 28,
++    });
++    const map = new Map([['', 'tree']]);
++    for (const line of out.split('\0')) {
++      if (!line) continue;
++      const tab = line.indexOf('\t');
++      const [, type] = line.slice(0, tab).split(' ');
++      map.set(line.slice(tab + 1), type);
++    }
++    trees.set(key, map);
++  }
++  return trees.get(key);
++}
++
++export function readOfficial(key, relative) {
++  return fs.readFileSync(path.join(REPOS[key].dir, relative), 'utf8');
++}
++
++export function readOfficialJson(key, relative) {
++  return JSON.parse(readOfficial(key, relative));
++}
++
++/** Which repository a URL belongs to: by GitHub slug or by website host. */
++export function repoOfUrl(raw) {
++  let url;
++  try {
++    url = new URL(raw);
++  } catch {
++    return null;
++  }
++  if (url.hostname === 'github.com' || url.hostname === 'raw.githubusercontent.com') {
++    const [owner = '', name = ''] = url.pathname.split('/').filter(Boolean);
++    const slug = `${owner}/${name}`.toLowerCase();
++    return Object.entries(REPOS).find(([, repo]) => repo.slug.toLowerCase() === slug)?.[0] ?? null;
++  }
++  return Object.entries(REPOS).find(([, repo]) => repo.hosts.includes(url.hostname))?.[0] ?? null;
++}
++
++/** Splits a GitHub address into kind, ref and path; null for another site. */
++export function parseGithub(raw) {
++  const url = new URL(raw);
++  if (url.hostname !== 'github.com') return null;
++  const [owner, name, kind, ref, ...rest] = url.pathname.split('/').filter(Boolean);
++  return {
++    slug: `${owner}/${name}`,
++    kind: kind ?? null,
++    ref: ref ?? null,
++    path: decodeURIComponent(rest.join('/')),
++    trailingSlash: url.pathname.endsWith('/'),
++  };
++}
+diff --git a/lib/pages.mjs b/lib/pages.mjs
+new file mode 100644
+index 0000000..21b1924
+--- /dev/null
++++ b/lib/pages.mjs
+@@ -0,0 +1,64 @@
++// Loads official pages and decides whether they show real text.
++import { setTimeout as sleep } from 'node:timers/promises';
++
++/** Loads a page; tries again after a short network failure. */
++export async function loadPage(url, { tries = 4 } = {}) {
++  let last;
++  for (let attempt = 0; attempt < tries; attempt += 1) {
++    if (attempt) await sleep(2000 * 2 ** (attempt - 1));
++    try {
++      const response = await fetch(url, {
++        redirect: 'follow',
++        signal: AbortSignal.timeout(30_000),
++        headers: { 'user-agent': 'dude-123-source-check', accept: '*/*' },
++      });
++      const text = await response.text();
++      last = { url, status: response.status, finalUrl: response.url, type: response.headers.get('content-type') ?? '', text };
++      if (response.status < 500 && response.status !== 429) return last;
++    } catch (error) {
++      last = { url, status: 0, finalUrl: url, type: '', text: '', error: String(error?.cause?.code ?? error?.message ?? error) };
++    }
++  }
++  return last;
++}
++
++/** Text that a person would see: no scripts, styles or tags. */
++export function visibleText(html) {
++  return html
++    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
++    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
++    .replace(/<template[\s\S]*?<\/template>/gi, ' ')
++    .replace(/<[^>]+>/g, ' ')
++    .replace(/&nbsp;/g, ' ')
++    .replace(/&lt;/g, '<')
++    .replace(/&gt;/g, '>')
++    .replace(/&quot;/g, '"')
++    .replace(/&#(?:39|x27);/g, "'")
++    .replace(/&amp;/g, '&')
++    .replace(/\s+/g, ' ')
++    .trim();
++}
++
++/** null when the page is fine, otherwise the reason. */
++export function pageProblem(page, phrase) {
++  if (!page || page.status === 0) return `didn't load: ${page?.error}`;
++  if (page.status !== 200) return `HTTP ${page.status}`;
++  const pathname = new URL(page.finalUrl).pathname;
++  const html = /<!doctype html|<html[\s>]/i.test(page.text.slice(0, 500));
++  if (/\.(md|txt|json)$/.test(pathname) && html && !page.finalUrl.startsWith('https://github.com/')) return 'answers with an HTML page instead of the file';
++  if (/\.json$/.test(pathname) && !html) {
++    try {
++      JSON.parse(page.text);
++    } catch {
++      return 'is not valid JSON';
++    }
++  }
++  const text = html ? visibleText(page.text) : page.text;
++  // An include that the site didn't resolve, as on the page of the basic catalog guide.
++  // GitHub's page of docs/site explains that notation in its README, so it's fine there.
++  const include = /--8(?:<|&lt;)--\s*"([^"]+)"/.exec(page.text);
++  if (include && new URL(page.finalUrl).hostname !== 'github.com') return `shows only the unresolved include of ${include[1]}`;
++  if (text.length < 400) return `shows only ${text.length} characters`;
++  if (phrase && !text.toLowerCase().includes(phrase.toLowerCase())) return `doesn't show "${phrase}"`;
++  return null;
++}
+diff --git a/make-worksheet.mjs b/make-worksheet.mjs
+new file mode 100644
+index 0000000..43fa755
+--- /dev/null
++++ b/make-worksheet.mjs
+@@ -0,0 +1,108 @@
++// Splits a skill into single statements and suggests official lines for each.
++// Run: node make-worksheet.mjs <SKILL.md> [--json out.json]
++// The verdicts go into a file of their own; check-verdicts.mjs makes sure that
++// no statement is left out and that every cited line says what it should.
++import fs from 'node:fs';
++import path from 'node:path';
++import { REPOS, treeOf } from './lib/official.mjs';
++import { fencedBlocks, frontmatter, splitRow, tables } from './lib/markdown.mjs';
++
++/** Every statement with a stable number: sentences, bullet items, table rows. */
++export function statements(text) {
++  const lines = text.split(/\r?\n/);
++  const { bodyLine } = frontmatter(text);
++  const skip = new Set();
++  for (const block of fencedBlocks(text)) for (let i = block.line; i <= block.endLine; i += 1) skip.add(i);
++  const rows = new Map();
++  for (const table of tables(text)) {
++    skip.add(table.line);
++    skip.add(table.line + 1);
++    for (const row of table.rows) {
++      skip.add(row.line);
++      // Of a source row, only the address and the purpose are a statement; check-sources.mjs checks the rest.
++      const cells = splitRow(lines[row.line - 1]);
++      rows.set(row.line, table.header[0] === 'Source' ? { heading: table.heading, header: table.header.slice(0, 2), cells: cells.slice(0, 2) } : { heading: table.heading, header: table.header, cells });
++    }
++  }
++  const out = [];
++  // The description decides when an agent loads the skill, so it is a statement, too.
++  lines.slice(0, bodyLine - 1).forEach((line, i) => { if (line.startsWith('description:')) out.push({ line: i + 1, heading: 'description', text: line.replace(/^description:\s*/, '') }); });
++  let heading = '';
++  let paragraph = null;
++  const flush = () => {
++    if (!paragraph) return;
++    // Code spans are taken out first, so that no sentence ends inside one.
++    const spans = [];
++    const joined = paragraph.parts.join(' ').replace(/\s+/g, ' ').trim().replace(/`[^`]*`/g, (span) => `\u0001${spans.push(span) - 1}\u0002`);
++    for (const sentence of joined.split(/(?<=[.!?:](?:["')\]]|\*\*)?)\s+(?=[A-Z\u0001"'*{[@$])/)) {
++      const text = sentence.trim().replace(/\u0001(\d+)\u0002/g, (_, i) => spans[Number(i)]);
++      if (text) out.push({ line: paragraph.line, heading, text });
++    }
++    paragraph = null;
++  };
++  lines.forEach((line, i) => {
++    const number = i + 1;
++    if (number < bodyLine) return;
++    if (rows.has(number)) {
++      flush();
++      const row = rows.get(number);
++      out.push({ line: number, heading: row.heading, text: row.cells.map((cell, j) => `${row.header[j] ?? ''}: ${cell}`).join(' | '), row: true });
++      return;
++    }
++    if (skip.has(number) || !line.trim()) return flush();
++    const title = /^(#{1,6})\s+(.*)$/.exec(line);
++    if (title) {
++      flush();
++      heading = title[2];
++      return;
++    }
++    const item = /^\s*(?:[-*+]|\d+\.)\s+(.*)$/.exec(line);
++    if (item) {
++      flush();
++      paragraph = { line: number, parts: [item[1]] };
++    } else if (paragraph) paragraph.parts.push(line.trim());
++    else paragraph = { line: number, parts: [line.trim()] };
++  });
++  flush();
++  return out.map((entry, i) => ({ id: `S${String(i + 1).padStart(3, '0')}`, ...entry }));
++}
++
++const AUTHORITY = [
++  ['a2ui', /^(specification\/v1_0\/(json|docs)\/|catalogs\/basic\/v1\/(catalog\.json|basic_catalog_implementation_guide\.md)|conformance\/core\/(actions|adapter_conformance|data_\w+|functions|expressions|index_function|reserved_keys|validation_result|error_responses|accessibility)\.yaml)/],
++  ['ag-ui', /^(docs\/spec\/1\.0\/.*\.mdx|spec\/1\.0\/schema\.json|middlewares\/a2ui-middleware\/(README\.md|src\/(index|schema|types|protocol)\.ts))/],
++];
++let index = null;
++function officialLines() {
++  if (index) return index;
++  index = [];
++  for (const [key, pattern] of AUTHORITY) for (const [name, type] of treeOf(key)) {
++    if (type !== 'blob' || !pattern.test(name) || name === 'docs/spec/1.0/schema.mdx') continue;
++    fs.readFileSync(path.join(REPOS[key].dir, name), 'utf8').split('\n').forEach((line, i) => { if (line.trim()) index.push({ key, name, line: i + 1, text: line, low: line.toLowerCase() }); });
++  }
++  return index;
++}
++
++const STOP = new Set('the and for with that this from have has not are was were will when where which what only each every into its their there then than also must can may one two all any use used uses first other same own out how who does doesn very more most such like after before without about them they you your it is in on of to a an or as by be if at so no'.split(' '));
++/** The official lines that share the rarest words with the statement. */
++export function suggest(statement, count = 5) {
++  const words = new Set([
++    ...[...statement.matchAll(/`([^`]+)`/g)].flatMap((match) => [match[1], ...match[1].split(/[^A-Za-z0-9_@]+/)]),
++    ...statement.replace(/`[^`]*`/g, ' ').split(/[^A-Za-z0-9_@-]+/),
++  ].map((word) => word.toLowerCase().replace(/^["'{]+|["'}]+$/g, '')).filter((word) => word.length > 2 && !STOP.has(word)));
++  const lines = officialLines();
++  const weight = new Map([...words].map((word) => {
++    const hits = lines.reduce((sum, line) => sum + (line.low.includes(word) ? 1 : 0), 0);
++    return [word, hits ? Math.log(lines.length / hits) : 0];
++  }));
++  return lines.map((line) => ({ line, score: [...weight].reduce((sum, [word, value]) => sum + (line.low.includes(word) ? value : 0), 0) / Math.sqrt(1 + line.text.length / 400) }))
++    .filter((entry) => entry.score > 0).sort((a, b) => b.score - a.score).slice(0, count).map(({ line }) => `${line.name}:${line.line}  ${line.text.trim().slice(0, 190)}`);
++}
++
++if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(import.meta.filename)) {
++  const file = path.resolve(process.argv[2]);
++  const list = statements(fs.readFileSync(file, 'utf8'));
++  const jsonAt = process.argv.indexOf('--json');
++  if (jsonAt !== -1) fs.writeFileSync(process.argv[jsonAt + 1], `${JSON.stringify(list, null, 1)}\n`);
++  for (const entry of list) console.log(`${entry.id}  line ${entry.line}  [${entry.heading}]\n   ${entry.text}\n${suggest(entry.text).map((line) => `      · ${line}`).join('\n')}\n`);
++  console.log(`${list.length} statements in ${path.basename(path.dirname(file))}`);
++}
+diff --git a/package.json b/package.json
+new file mode 100644
+index 0000000..72f6b3e
+--- /dev/null
++++ b/package.json
+@@ -0,0 +1,10 @@
++{
++  "private": true,
++  "type": "module",
++  "dependencies": {
++    "@a2ui/web_core": "^0.19.1",
++    "ajv": "^8.21.0",
++    "ajv-formats": "^3.0.1",
++    "yaml": "^2.9.1"
++  }
++}
+diff --git a/scan-official-examples.mjs b/scan-official-examples.mjs
+new file mode 100644
+index 0000000..cf1cb91
+--- /dev/null
++++ b/scan-official-examples.mjs
+@@ -0,0 +1,55 @@
++// Runs the official documents' own JSON examples through the official schemas,
++// to find official snippets that nobody should copy.
++// Run: node scan-official-examples.mjs
++import fs from 'node:fs';
++import path from 'node:path';
++import { REPOS, assertRevisions, treeOf } from './lib/official.mjs';
++import { createA2uiValidator, validateA2uiDocument } from './lib/a2ui-validator.mjs';
++import { checkStructure } from './lib/a2ui-structure.mjs';
++import { validateEvent, validateRunInput } from './lib/ag-ui-validator.mjs';
++import { jsonBlocks } from './lib/examples.mjs';
++
++assertRevisions();
++const validator = createA2uiValidator();
++const files = (key, roots) => [...treeOf(key)].filter(([name, type]) => type === 'blob' && /\.mdx?$/.test(name) && roots.some((root) => name.startsWith(root))).map(([name]) => name).filter((name) => fs.existsSync(path.join(REPOS[key].dir, name)));
++
++let seen = 0;
++let wrong = 0;
++const say = (where, text) => { wrong += 1; console.log(`${where}\n      ${text}`); };
++
++for (const name of files('a2ui', ['specification/v1_0/', 'docs/site/src/content/docs/', 'catalogs/basic/v1/', 'skills/a2ui/'])) {
++  for (const block of jsonBlocks(fs.readFileSync(path.join(REPOS.a2ui.dir, name), 'utf8'))) {
++    if (block.kind === 'broken' || block.kind === 'other' || !block.value) continue;
++    const value = block.kind === 'wrapped-messages' ? block.value.messages : block.value;
++    const old = JSON.stringify(value);
++    // Snippets for 0.8 and 0.9 are meant to differ.
++    if (/"version":"v?0\.[89]/.test(old) || (/"path":|"call":|"checks":/.test(old) && !/"@path"|"@call"/.test(old) && !/"version":"1\.0"/.test(old))) continue;
++    seen += 1;
++    const results = (Array.isArray(value) ? value : [value]).flatMap((entry) => validateA2uiDocument(validator, entry, `${name}:${block.line}`));
++    for (const result of results) if (result.valid === false) say(`A2UI ${result.label} (${result.kind})`, result.errors.slice(0, 2).join(' | ').slice(0, 260));
++    if (['agent-message', 'agent-message-list', 'wrapped-messages'].includes(block.kind)) {
++      const list = Array.isArray(value) ? value : [value];
++      if (list.some((message) => message.createSurface?.components)) {
++        const { errors } = checkStructure(list);
++        if (errors.length) say(`A2UI ${name}:${block.line} (structure)`, errors.slice(0, 3).join(' | '));
++      }
++    }
++  }
++}
++
++for (const name of files('ag-ui', ['docs/', 'spec/', 'skills/', 'middlewares/a2ui-middleware/'])) {
++  if (name.startsWith('docs/spec/draft')) continue;
++  for (const block of jsonBlocks(fs.readFileSync(path.join(REPOS['ag-ui'].dir, name), 'utf8'))) {
++    const list = Array.isArray(block.value) ? block.value : [block.value];
++    for (const entry of list) {
++      if (!entry || typeof entry !== 'object') continue;
++      const event = typeof entry.type === 'string' && /^[A-Z][A-Z_]+$/.test(entry.type);
++      const input = 'threadId' in entry && 'runId' in entry && !('type' in entry);
++      if (!event && !input) continue;
++      seen += 1;
++      const result = event ? validateEvent(entry) : validateRunInput(entry);
++      if (!result.valid) say(`AG-UI ${name}:${block.line} (${event ? entry.type : 'RunAgentInput'})`, result.errors.slice(0, 2).map((error) => `${error.instanceLocation || '/'} ${error.keyword} ${error.detail}`).join(' | '));
++    }
++  }
++}
++console.log(`\n${seen} official JSON examples checked, ${wrong} findings`);

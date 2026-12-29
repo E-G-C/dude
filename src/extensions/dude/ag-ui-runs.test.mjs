@@ -21,7 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { serializeProfileDocument } from '../../skills/dude-engine/lib/profile.mjs';
-import { DEFAULT_A2UI_CATALOG_ID, createA2uiAction } from './lib/a2ui.mjs';
+import { DEFAULT_A2UI_CATALOG_ID, createA2uiAction, expandA2uiSurface } from './lib/a2ui.mjs';
 import { DUDE_MINI_APP_CATALOG_ID, createMiniAppA2uiRegistry } from './lib/mini-app-catalog.mjs';
 import {
   AGUI_A2UI_ACTIVITY_TYPE,
@@ -540,6 +540,8 @@ test('copilot-host-adapter wraps Copilot sessions, reflects live sessionId/metad
   const messageId = await adapter.sendImmediate('hello pointer');
   assert.equal(messageId, 'msg-1');
   assert.deepEqual(mock.calls.sends, [{ prompt: 'hello pointer', mode: 'immediate' }]);
+  await adapter.sendImmediate('The user answered "Add it?" in Canvas: "Add it".', 'Add it');
+  assert.deepEqual(mock.calls.sends[1], { prompt: 'The user answered "Add it?" in Canvas: "Add it".', mode: 'immediate', displayPrompt: 'Add it' });
 
   // readPendingQueue delegates to rpc.queue.pendingItems().
   const queue = await adapter.readPendingQueue();
@@ -566,7 +568,7 @@ test('copilot-host-adapter wraps Copilot sessions, reflects live sessionId/metad
   await adapter.log('evidence line');
   assert.deepEqual(mock.calls.logs, ['evidence line']);
 
-  // Event normalization across all 8 root events.
+  // Event normalization across all 10 root events.
   assert.deepEqual(normalizeCopilotEvent({ type: 'session.context_changed', data: { cwd: '/tmp/ws' } }), {
     type: 'context_changed',
     cwd: '/tmp/ws',
@@ -575,6 +577,8 @@ test('copilot-host-adapter wraps Copilot sessions, reflects live sessionId/metad
   assert.deepEqual(normalizeCopilotEvent({ type: 'abort', data: {} }), { type: 'abort' });
   assert.deepEqual(normalizeCopilotEvent({ type: 'session.error', data: {} }), { type: 'error' });
   assert.deepEqual(normalizeCopilotEvent({ type: 'assistant.turn_start', data: {} }), { type: 'turn_start' });
+  assert.deepEqual(normalizeCopilotEvent({ type: 'assistant.idle', data: {} }), { type: 'assistant_idle' });
+  assert.deepEqual(normalizeCopilotEvent({ type: 'system.notification', data: { kind: { type: 'agent_idle' } } }), { type: 'notification' });
   assert.deepEqual(normalizeCopilotEvent({ type: 'pending_messages.modified', data: {} }), { type: 'pending_modified' });
   assert.deepEqual(
     normalizeCopilotEvent({ type: 'user.message', data: { content: 'hi', messageId: 'u-1', delivery: 'idle' } }),
@@ -584,6 +588,11 @@ test('copilot-host-adapter wraps Copilot sessions, reflects live sessionId/metad
     normalizeCopilotEvent({ type: 'user.message', data: { content: 'hi' } }),
     { type: 'user_message', content: 'hi', messageId: null, delivery: 'unknown' },
   );
+  const continuation = normalizeCopilotEvent({
+    type: 'user.message', data: { content: 'go on', messageId: 'u-2', delivery: 'idle', source: 'autopilot', isAutopilotContinuation: true },
+  });
+  assert.deepEqual(continuation, { type: 'user_message', content: 'go on', messageId: 'u-2', delivery: 'idle', isAutopilotContinuation: true });
+  assert.equal(isHostSessionEvent(continuation), true);
   assert.deepEqual(
     normalizeCopilotEvent({ id: 'idle-1', type: 'session.idle', data: { aborted: false } }),
     { type: 'idle', id: 'idle-1', aborted: false },
@@ -607,6 +616,8 @@ test('copilot-host-adapter wraps Copilot sessions, reflects live sessionId/metad
 
   // isHostSessionEvent rejects raw Copilot abort events carrying agentId or data.
   assert.equal(isHostSessionEvent({ type: 'abort' }), true);
+  assert.equal(isHostSessionEvent({ type: 'assistant_idle' }), true);
+  assert.equal(isHostSessionEvent({ type: 'notification' }), true);
   assert.equal(isHostSessionEvent({ type: 'abort', agentId: 'sub-1', data: {} }), false);
   assert.equal(isHostSessionEvent({ type: 'abort', data: {} }), false);
   assert.equal(isHostSessionEvent({ type: 'idle', id: 'i-1', aborted: false }), true);
@@ -1036,6 +1047,56 @@ test('user-edited pointers survive direct, ancestor, and descendant agent update
   assert.equal(entryAfter2.dataModel.meta.round, 2);
   // Turn-boundary compaction materializes Run 1 into 1 createSurface baseline + Run 2's 2 updates = 3 ops.
   assert.equal(entryAfter2.appliedOperationCount, 3);
+});
+
+test('124: a later run continues a surface whose loading placeholder was replaced', async (t) => {
+  const { root, app } = setupMiniAppWorkspace(t);
+  const aguiRuns = createAguiRuns({ root });
+  t.after(() => aguiRuns.dispose());
+  aguiRuns.bindHost({
+    hostKind: 'custom',
+    sessionId: 'loading-session',
+    sendImmediate: async () => 'msg-loading',
+    readPendingQueue: async () => ({ items: [], steeringMessages: [] }),
+  });
+
+  const surfaceId = 'notes:draft-helper';
+  /** @param {string} runId @param {object[]} operations */
+  const finishRun = async (runId, operations) => {
+    const run = await aguiRuns.startRun(makeMiniAppRunInput({ app, threadId: 't-loading', runId, surfaceId }));
+    const finished = parseToolResult(await aguiRuns.tool.handler(
+      { op: 'finish', runId, operations: operations.map((operation) => ({ version: '1.0', ...operation })) },
+      makeToolInvocation('loading-session'),
+    ));
+    assert.equal(finished.resultType, 'success', JSON.stringify(finished.body));
+    await run.done;
+    return aguiRuns.getSurface('t-loading', surfaceId);
+  };
+
+  await finishRun('run-loading-1', [
+    {
+      createSurface: {
+        surfaceId,
+        catalogId: DEFAULT_A2UI_CATALOG_ID,
+        components: [
+          { id: 'root', component: 'Column', children: ['loading'] },
+          { id: 'loading', component: 'Text', text: 'Loading' },
+        ],
+      },
+    },
+    {
+      updateComponents: {
+        surfaceId,
+        components: [
+          { id: 'root', component: 'Column', children: ['result'] },
+          { id: 'result', component: 'Text', text: { '@path': '/result' } },
+        ],
+      },
+    },
+  ]);
+  const entry = await finishRun('run-loading-2', [{ updateDataModel: { surfaceId, path: '/result', value: 'Ready' } }]);
+  assert.deepEqual(Object.keys(entry?.surface?.componentsById ?? {}), ['root', 'result']);
+  assert.equal(entry?.dataModel.result, 'Ready');
 });
 
 // ---------------------------------------------------------------------------
@@ -4094,8 +4155,9 @@ test('117 T001 polish: custom dude:mini-app SSE streaming over HTTP, > 4 KiB BOM
  * Provision a disposable workspace with one installed declarative fixture mini-app
  * (`notes/decl-helper`) and its declared `surface.json`.
  * @param {import('node:test').TestContext} t
+ * @param {object[]} [surface] Replaces the default surface.
  */
-function setupDeclarativeMiniAppWorkspace(t) {
+function setupDeclarativeMiniAppWorkspace(t, surface) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-agui-decl-test-'));
   t.after(() => {
     fs.rmSync(root, { recursive: true, force: true });
@@ -4176,7 +4238,7 @@ function setupDeclarativeMiniAppWorkspace(t) {
   const appDir = path.join(root, '.github', 'apps', 'dude-pack-notes-decl-helper');
   fs.mkdirSync(appDir, { recursive: true });
   fs.writeFileSync(path.join(appDir, 'app.json'), JSON.stringify(manifest, null, 2), 'utf8');
-  fs.writeFileSync(path.join(appDir, 'surface.json'), JSON.stringify(declSurface, null, 2), 'utf8');
+  fs.writeFileSync(path.join(appDir, 'surface.json'), JSON.stringify(surface ?? declSurface, null, 2), 'utf8');
 
   const skillAbs = path.join(root, '.github', 'skills', 'dude-pack-notes-format', 'SKILL.md');
   fs.mkdirSync(path.dirname(skillAbs), { recursive: true });
@@ -4942,4 +5004,52 @@ test('declarative Pass 1 array-parent preparation handles out-of-length indices 
   ));
   assert.equal(overflowFinish.resultType, 'success');
   await overflowHandle.done;
+});
+
+test('124: a free slider stays free when the first run takes over a whole number from the user', async (t) => {
+  const surfaceId = 'notes:decl-helper';
+  const { root, app } = setupDeclarativeMiniAppWorkspace(t, [{
+    version: '1.0',
+    createSurface: {
+      surfaceId,
+      catalogId: DEFAULT_A2UI_CATALOG_ID,
+      components: [
+        { id: 'root', component: 'Column', children: ['score', 'count', 'tasks'] },
+        { id: 'score', component: 'Slider', max: 10, value: { '@path': '/score' } },
+        { id: 'count', component: 'Slider', max: 10, value: { '@path': '/count' } },
+        { id: 'tasks', component: 'List', children: { path: '/tasks', componentId: 'hours' } },
+        { id: 'hours', component: 'Slider', max: 10, value: { '@path': 'hours' } },
+      ],
+      dataModel: { score: 2.5, count: 3, tasks: [{ hours: 1.5 }] },
+    },
+  }]);
+  const aguiRuns = createAguiRuns({ root });
+  t.after(() => aguiRuns.dispose());
+  aguiRuns.bindHost({
+    hostKind: 'custom',
+    sessionId: 'slider-session',
+    sendImmediate: async () => 'msg-slider',
+    readPendingQueue: async () => ({ items: [], steeringMessages: [] }),
+  });
+
+  const run = await aguiRuns.startRun(makeMiniAppRunInput({
+    app,
+    threadId: 't-slider',
+    runId: 'run-slider',
+    surfaceId,
+    state: { score: 10, count: 7, tasks: [{ hours: 2 }] },
+    dudeAppOverrides: { userEditedPaths: ['/score', '/count', '/tasks/0/hours'] },
+  }));
+  const finished = parseToolResult(await aguiRuns.tool.handler(
+    { op: 'finish', runId: 'run-slider', operations: [{ version: '1.0', updateDataModel: { surfaceId, path: '/note', value: 'Done' } }] },
+    makeToolInvocation('slider-session'),
+  ));
+  assert.equal(finished.resultType, 'success', JSON.stringify(finished.body));
+  await run.done;
+
+  const entry = aguiRuns.getSurface('t-slider', surfaceId);
+  assert.ok(entry?.surface);
+  const sliders = Object.values(expandA2uiSurface(entry.surface, entry.dataModel).componentsById)
+    .filter(({ component }) => component === 'Slider');
+  assert.deepEqual(sliders.map(({ id, sourceId, step }) => [sourceId ?? id, step]), [['score', 'any'], ['count', 1], ['hours', 'any']]);
 });

@@ -54,7 +54,7 @@ const BROWSER = process.env.DUDE_CANVAS_BROWSER
   ?? '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 const REQUIRED = process.env.DUDE_CANVAS_BROWSER_REQUIRED === '1';
 const DEADLINE = 20_000;
-const PUBLISHED_APP_SHA256 = 'b7fd033ba73392a878c91daa81b8f88ffcaee7abead1c04c7568b945e99d34ce';
+const PUBLISHED_APP_SHA256 = 'a38e48221e7e5e971e03976e9fd3c8a1da65353600a520e68197593fe061e611';
 /*
  * 085 App theme: every Canvas server here serves `/` with the one Canvas
  * preference, read from this owned, project-relative home, never the real
@@ -1691,7 +1691,7 @@ async function saveRegressionProof(page, output, name, proof) {
 async function triggerReviewRefusal(page, prompt) {
   await click(page, `[...document.querySelectorAll('button')].find((node) =>
     node.innerText.includes(${JSON.stringify(prompt)}) && node.getClientRects().length)`);
-  await click(page, button('Open Review'));
+  await click(page, button('Open in Review'));
   await pauseReview(page);
   await click(page, `document.querySelector('[aria-label="Box (B)"]')`);
   await openReviewDetails(page);
@@ -4430,13 +4430,13 @@ test('T004 contextual requests: exact scope, independent drafts, truthful Browsi
     const previewPublication = await publish(fixture, previewRequest);
     publications.push(previewPublication);
     await openWorkItem(featureA.ideaPath);
-    await visible(page, 'Open Inbox (3)');
+    await visible(page, 'Open Inbox (2)');
     assert.equal(await evaluate(page, `document.querySelector('[data-request-entry]')
       ?.getAttribute('data-request-entry')`), 'choices');
     assert.equal(await evaluate(page, `document.querySelector('[data-review-entry]')
       ?.getAttribute('data-review-entry')`), previewPublication.record.requestHandle);
     assert.equal(await evaluate(page, `document.querySelectorAll('[data-review-workspace]').length`), 0);
-    await click(page, button('Open Inbox (3)'));
+    await click(page, button('Open Inbox (2)'));
     await visible(page, exactRequest.prompt);
     await visible(page, ideaRequest.prompt);
     await visible(page, previewRequest.prompt);
@@ -4447,9 +4447,10 @@ test('T004 contextual requests: exact scope, independent drafts, truthful Browsi
     // Select B while A remains the committed work context.
     await click(page, `[...document.querySelectorAll('button')].find(node =>
       node.innerText.includes(${JSON.stringify(foreignRequest.prompt)}) && node.getClientRects().length)`);
-    await visible(page, 'You are browsing 801 · context feature a');
+    // The scope is in the technical details, which start collapsed.
+    await until(() => evaluate(page, `document.querySelector('[aria-label="Request scope"]')?.textContent.includes('You are browsing 801 · context feature a')`), 'the browsing note');
     assert.equal(await evaluate(page, `document.querySelector('[aria-label="Request scope"]')
-      ?.innerText.includes(${JSON.stringify(featureB.specPath)})`), true);
+      ?.textContent.includes(${JSON.stringify(featureB.specPath)})`), true);
     await choose(page, 'Alternative', 'Keep request B exact');
     await click(page, `[...document.querySelectorAll('#dude-panel-needs details summary')].find(s => s.textContent.includes('Add a note'))`);
     const foreignDraft = '  B response\n\nretains *literal* context.  ';
@@ -4768,7 +4769,7 @@ test('T004 Review opening: late success and error cannot override newer navigati
     const beginOpen = async (request, label) => {
       await showRequest(request);
       const occurrence = paused.length;
-      await click(page, button('Open Review'));
+      await click(page, button('Open in Review'));
       return until(() => paused[occurrence], `${label} deferred Review-open response`);
     };
     const continueOpen = async event => {
@@ -4922,10 +4923,7 @@ test('T004 Review opening: late success and error cannot override newer navigati
       const notice = title?.closest('[role="alert"],[role="status"]') || title?.parentElement?.parentElement;
       return {
         prompt: document.querySelector('#dude-panel-needs h1')?.innerText.trim() || null,
-        requestIdentity: [...document.querySelectorAll('main *')].find(node =>
-          node.childElementCount === 0
-          && node.textContent.includes(${JSON.stringify(`Request: ${rootRequest.request.requestRef}`)})
-        )?.textContent.trim() || null,
+        requestIdentity: [...document.querySelectorAll('main dt')].find(node => node.textContent === 'Request')?.nextElementSibling.textContent.trim() || null,
         actionUnavailable: Boolean(title),
         notice: notice?.innerText.replace(/\\s+/g, ' ').trim() || null,
         reviewForeground: Boolean(document.querySelector('[data-review-workspace]')?.getClientRects().length),
@@ -5293,7 +5291,7 @@ test('T004 US4: Save as idea and Defer preserve literal unfiled and source-backe
     // the durable owner disposition stays visible and discoverable.
     await openRequest(sourceRequest.prompt);
     await click(page, button('Defer'));
-    await visible(page, 'Request a source-backed deferral');
+    await visible(page, 'Dude waits, and notes in the work item that you decide this later.');
     const sourceNote = '  Preserve this existing\u00a0idea and its context.\n\nNo duplicate.  ';
     await fill(page, field('Deferral note (optional)'), sourceNote);
     assert.equal(await evaluate(page, `${field('Deferral note (optional)')}.value`), sourceNote);
@@ -5584,18 +5582,17 @@ test('T011 browser: complete finder, six owner forms, keyboard context, late rea
       await click(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find((node) =>
         node.innerText.includes(${JSON.stringify(request.prompt)}) && node.getClientRects().length)`);
       await visible(page, request.prompt);
-      await visible(page, `From ${request.owner}`);
+      await visible(page, 'Dude is waiting for this');
+      assert.equal(await evaluate(page, `document.querySelector('#dude-panel-needs details.dude-perm-details').open`), false,
+        'Technical details starts collapsed');
+      await click(page, `document.querySelector('#dude-panel-needs details.dude-perm-details > summary')`);
+      await visible(page, request.requestRef);
       if (request.class === 'permission') {
+        await visible(page, `From ${request.owner}`);
         await visible(page, 'Action summary');
-        assert.equal(await evaluate(page, `Boolean(document.querySelector('#dude-panel-needs details.dude-perm-details')?.open)`), false,
-          'permission Technical details starts collapsed');
-        await click(page, `document.querySelector('#dude-panel-needs details.dude-perm-details > summary')`);
-        await visible(page, request.requestRef);
         await visible(page, request.fields.operation);
-        await click(page, `document.querySelector('#dude-panel-needs details.dude-perm-details > summary')`);
-      } else {
-        await visible(page, `Request: ${request.requestRef}`);
       }
+      await click(page, `document.querySelector('#dude-panel-needs details.dude-perm-details > summary')`);
       assert.equal(await evaluate(page, `document.querySelector('nav[aria-label="Canvas"] [role=tab][aria-selected=true]')?.innerText.trim().split(/\\s+/)[0]`), 'Inbox');
 
       for (const theme of ['light', 'dark']) {
@@ -5783,7 +5780,7 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
       'multiple current matches route to explicit request choice instead of auto-selecting');
     await click(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find((node) =>
       node.innerText.includes('Annotate the exact current revision') && node.getClientRects().length)`);
-    await click(page, button('Open Review'));
+    await click(page, button('Open in Review'));
     await reviewPlays(page, 'mounted production Review engine');
 
     // 100: in Play a tool pauses first, so it says that instead of its shortcut.
@@ -5930,16 +5927,16 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
         reviewVisible:Boolean(document.querySelector('[data-review-workspace]')?.getClientRects().length)};
     })()`);
     const immediateReturnFocus = await returnFocus();
-    await until(() => evaluate(page, `['Open Review', 'Inbox'].includes(
+    await until(() => evaluate(page, `['Open in Review', 'Inbox'].includes(
       document.activeElement?.innerText.trim()
     )`), 'scheduled Back focus restoration');
     await settleFocusPaint(page);
     const framedReturnFocus = await returnFocus();
     writeEvidenceJson(output, 'back-return-focus', { immediate: immediateReturnFocus, postFrame: framedReturnFocus });
     assert.equal(framedReturnFocus.hasFocus, true, 'the returned document receives native focus');
-    assert.ok(['Open Review', 'Inbox'].includes(framedReturnFocus.text),
+    assert.ok(['Open in Review', 'Inbox'].includes(framedReturnFocus.text),
       'Back restores the exact entry control or its stable Inbox fallback');
-    await click(page, button('Open Review'));
+    await click(page, button('Open in Review'));
     await visible(page, 'Comments (1)');
     // Review comes back as it was left, on its locked screen.
     await click(page, button('Comments (1)'));
@@ -5987,7 +5984,7 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
 
     // Return keeps the locked screen and its markup.
     await click(page, button('Back'));
-    await click(page, button('Open Review'));
+    await click(page, button('Open in Review'));
     await visible(page, 'Comments (6)');
     await audit(page, output, 'locked-screen-retains-markup');
 
@@ -6000,7 +5997,7 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
     await until(() => evaluate(page, `document.querySelector('#dude-panel-context h1')?.textContent.includes('003')`), 'browsing feature loaded');
     await clickRailTab(page, 'needs');
     await visible(page, feedbackRequest.prompt);
-    await click(page, button('Open Review'));
+    await click(page, button('Open in Review'));
     await visible(page, 'Comments (6)');
 
     // Seal through the real capture process, and verify one typed text+PNG
@@ -6519,7 +6516,7 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
     await click(page, `document.querySelector('[data-work-path="${feature.ideaPath}"]')`);
     await click(page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].find(node => node.innerText.trim().startsWith('Design'))`);
     await visible(page, 'Sealed feedback history');
-    await visible(page, 'No current owner-qualified preview request is waiting for this record');
+    await visible(page, "The mockup isn't up for review");
     await click(page, `[...document.querySelectorAll('button')].find((node) =>
       node.innerText.includes('Open sealed feedback') && node.getClientRects().length)`);
     await visible(page, 'Sealed review history');
@@ -6545,14 +6542,14 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
     await click(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find((node) =>
       node.innerText.includes('Approval that will become stale') && node.getClientRects().length)`);
     assert.equal(await evaluate(page, `${button('Approve this revision')}.disabled`), true);
-    await click(page, button('Open Review'));
+    await click(page, button('Open in Review'));
     await reviewPlays(page, 'fresh approval view');
     await click(page, button('Back'));
     await click(page, field('I approve the exact revision I reviewed.'));
     fs.appendFileSync(path.join(root, ...preview.artifact.path.split('/')), '\n<!-- drift before approval -->\n');
     restarted.provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
     await visible(page, 'Stale context');
-    assert.equal(await evaluate(page, `${button('Approve this revision')}.disabled`), true);
+    assert.equal(await evaluate(page, `Boolean(${button('Approve this revision')})`), false, 'nothing is left to approve');
     const stale = JSON.parse((await drift.result).textResultForLlm);
     assert.equal(stale.status, 'source_changed');
 
@@ -6579,7 +6576,7 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
       && node.getClientRects().length)`);
     assert.equal(await evaluate(page, `document.querySelectorAll('[data-review-workspace]')
       .length`), 1, 'the stale prior Review remains retained only until the explicit successor entry');
-    await click(page, button('Open Review'));
+    await click(page, button('Open in Review'));
     await pauseReview(page);
     await click(page, `document.querySelector('[aria-label="Box (B)"]')`);
     await openReviewDetails(page);
@@ -6682,7 +6679,7 @@ test('T011 browser: mounted Review seals a real PNG once, acknowledges, preserve
     await click(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find((node) =>
       node.innerText.includes('Approve the newly viewed exact revision') && node.getClientRects().length)`);
     assert.equal(await evaluate(page, `${field('I approve the exact revision I reviewed.')}.getAttribute('aria-checked') === 'true'`), false);
-    await click(page, button('Open Review'));
+    await click(page, button('Open in Review'));
     await reviewPlays(page, 'successor Review entry');
     await click(page, button('Back'));
     assert.equal(await evaluate(page, `${field('I approve the exact revision I reviewed.')}.getAttribute('aria-checked') === 'true'`), false);
@@ -9318,8 +9315,8 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
     const runPostReviewScenario = async (theme, view, expectedName) => {
       const id = `${theme}-post-review-${view}`;
       const targetExpression = view === 'context'
-        ? `document.querySelector('#dude-panel-context [data-request-entry]')`
-        : `document.querySelector('#dude-panel-${view} button:not(:disabled):not([aria-disabled="true"])')`;
+        ? `document.querySelector('#dude-panel-context [data-review-entry]')`
+        : `document.querySelector('#dude-panel-${view} button:not(:disabled):not([aria-disabled="true"], .dude-next *)')`;
       if (view === 'context') {
         await clickRailTab(page, 'overview');
         await click(page, `document.querySelector('[data-work-path="${feature.ideaPath}"]')`);
@@ -9584,7 +9581,7 @@ test('T012 review regression: real keyboard focus visibly paints floating tools 
     for (const theme of /** @type {const} */ (['light', 'dark'])) {
       await viewport(page, 1120, theme, 900, 2);
       for (const [view, expectedName] of [
-        ['context', 'Open Inbox (1)'],
+        ['context', 'Open in Review'],
         ['overview', 'Open'],
         ['needs', 'Inbox'],
         ['new', 'Describe work'],
@@ -9938,7 +9935,7 @@ async function withTwoReviews(context, slug, run) {
           // The Inbox still shows the first message.
           await click(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(node => node.innerText.trim() === 'Inbox')`);
           await click(page, `[...document.querySelectorAll('button')].find(node => node.innerText.includes('Review the other mock') && node.getClientRects().length)`);
-          await click(page, button('Open Review'));
+          await click(page, button('Open in Review'));
           await reviewPlays(page, 'the other Review');
           await settleFocusPaint(page);
         },
@@ -10511,7 +10508,7 @@ test('T012 browser: published capture warnings are closed, accessible, and retai
       await clickRailTab(page, 'needs');
       await click(page, `[...document.querySelectorAll('button')].find((node) =>
         node.innerText.includes(${JSON.stringify(request.prompt)}) && node.getClientRects().length)`);
-      await click(page, button('Open Review'));
+      await click(page, button('Open in Review'));
       await visible(page, 'Image capture unavailable');
       await pauseReview(page);
       const baseCapture = baseCaptures.find((entry) => entry.requestRef === request.requestRef)?.capture;
@@ -13151,7 +13148,7 @@ test('085 App theme: Review saves, restores, seals, and captures under both appe
       const item = `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find((node) =>
         node.innerText.includes(${JSON.stringify(prompt)}) && node.getClientRects().length)`;
       if (await evaluate(page, `Boolean(${item})`)) await click(page, item);
-      await click(page, button('Open Review'));
+      await click(page, button('Open in Review'));
     };
     /** @param {boolean} value */
     const follow = async (value) => {
@@ -13378,8 +13375,8 @@ test('T013 review regression: startup readiness timeout shows Review not ready w
 
     // Act 1: open the unresponsive mock without ever clicking Send.
     await click(page, `[...document.querySelectorAll('button')].find(node => node.innerText.includes(${JSON.stringify(silentRequest.prompt)}))`);
-    await visible(page, 'Open Review');
-    await click(page, button('Open Review'));
+    await visible(page, 'Open in Review');
+    await click(page, button('Open in Review'));
     await visible(page, 'Comments (0)');
 
     const startupFeedback = await until(async () => {
@@ -13403,8 +13400,8 @@ test('T013 review regression: startup readiness timeout shows Review not ready w
       await click(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(node => node.innerText.trim() === 'Inbox')`);
     }
     await click(page, `[...document.querySelectorAll('button')].find(node => node.innerText.includes(${JSON.stringify(sendRequest.prompt)}) && node.getClientRects().length)`);
-    await visible(page, 'Open Review');
-    await click(page, button('Open Review'));
+    await visible(page, 'Open in Review');
+    await click(page, button('Open in Review'));
     await pauseReview(page);
     await click(page, `document.querySelector('[aria-label="Box (B)"]')`);
     await openReviewDetails(page);
@@ -14089,5 +14086,486 @@ test('121 Ship dialog: with the keyboard alone, express shipping sends what is s
     const { kind, ideaPath, specPath } = fixture.work, body = { action: 'ship', target: { kind, ideaPath, specPath }, confirmed: true, express: { allow: ['look', 'architecture'] } };
     assert.deepEqual(network.filter(request => request.path === '/api/actions/lifecycle').map(request => request.body), [body], 'only the second one was sent');
     assert.deepEqual(await evaluate(page, `JSON.parse(document.querySelector('.dude-status-card pre').textContent)`), body, 'and Session prompt shows it');
+  });
+});
+
+/*
+ * 113: Dude's `Next:` as a card. These are the real next steps from T001's tests in src/extensions/dude/needs-you.test.mjs.
+ */
+const REVIEW_IDEA = '.dude/ideas/100-canvas-interactive-review.md', MAP_IDEA = '.dude/ideas/120-canvas-diagram-viewer.md', EXPRESS_IDEA = '.dude/ideas/121-canvas-direct-fix.md';
+const NEXT_STEPS = {
+  testing: { kind: 'note', title: 'Testing is running', ideaPath: REVIEW_IDEA, steps: ['Testing', 'Fixes, all in one pass', 'Testing and review again'] },
+  restart: { kind: 'note', title: 'Restart the Copilot app to see the new map', ideaPath: MAP_IDEA, why: 'Canvas loads new code only when the app starts.' },
+  councils: { kind: 'decision', title: 'Split off the councils as an idea of their own?', ideaPath: EXPRESS_IDEA, why: 'They have become a feature of their own.', answers: [
+    { label: 'Split them off', detail: '121 starts with one agent, and you get express shipping sooner.', suggested: true },
+    { label: 'Keep them in 121', detail: 'Express shipping starts with councils, but you get it later.' }] },
+  rule: { kind: 'decision', title: 'Add a missing rule to the design pack?', answers: [{ label: 'Add it', suggested: true }, { label: 'Leave it out' }],
+    why: 'This project tells Dude to offer every mockup in Review. Projects that install the pack don\'t get that rule.' },
+  writing: { kind: 'decision', title: 'Change three writing rules?', why: 'My replies broke rules that Dude already has. These three could be clearer.', effect: 'change', items: [
+    { text: 'Progress notes', detail: 'only when you need one, and written as carefully as a reply' },
+    { text: '`Action:`, `Updated:`, and the closing block', detail: 'only in Work and Ship runs' },
+    { text: 'Length of a reply', detail: 'about 150 words instead of “concise”' }], answers: [{ label: 'Change all three', suggested: true }],
+    a2ui: { version: '1.0', surfaceId: 'writing_rules', dataModel: { rules: [], length: [] }, components: [
+      { id: 'root', component: 'Column', children: ['rules', 'length', 'buttons'] },
+      { id: 'rules', component: 'ChoicePicker', variant: 'multipleSelection', label: 'Change these rules', value: { path: '/rules' }, options: [
+        { value: 'notes', label: 'Progress notes: only when you need one' }, { value: 'lines', label: 'The closing block: only in Work and Ship runs' }] },
+      { id: 'length', component: 'ChoicePicker', variant: 'mutuallyExclusive', label: 'How long may a reply be?', value: { path: '/length' }, options: [
+        { value: '150', label: 'About 150 words' }, { value: '250', label: 'About 250 words' }] },
+      { id: 'buttons', component: 'Row', children: ['own', 'keep'] },
+      { id: 'own', component: 'Button', child: 'own_label', action: { event: { name: 'use_my_choices', context: { rules: { path: '/rules' }, length: { path: '/length' } } } } },
+      { id: 'own_label', component: 'Text', text: 'Send my choices' },
+      { id: 'keep', component: 'Button', child: 'keep_label', action: { event: { name: 'change_nothing' } } },
+      { id: 'keep_label', component: 'Text', text: 'Change nothing' }] } },
+  merge: { kind: 'decision', title: 'Put the change to the design pack into `main`?', why: 'Four changed files are only on this computer.', steps: ['This computer', 'GitHub', '`main`'],
+    answers: [{ label: 'Yes, up to the merge', suggested: true }, { label: 'Only commit it' }] },
+  build: { kind: 'new_work', title: 'What should we build next?', answers: [{ label: 'Refresh the packs first' }],
+    why: 'Your code is up to date. Only the `writing` and `release` packs are older than their sources.' },
+  questions: { kind: 'open_questions', title: 'Three open questions about express shipping', ideaPath: EXPRESS_IDEA,
+    why: 'They decide who answers in your place, and what happens if the work needs more than you allowed.' },
+  define: { kind: 'next_stage', title: '121 is ready to be defined', ideaPath: EXPRESS_IDEA, why: 'All its questions are answered.', answers: [{ label: 'Define' }] },
+  map: { kind: 'try', title: 'Try the new map in the app', ideaPath: MAP_IDEA, why: 'I tested it in the app\'s browser engine, but not in the app itself.',
+    steps: ['Restart the Copilot app.', 'Open Canvas in this session, and select **Map** on the Workbench page.', 'Drag the map, zoom it, and select a feature.'] },
+};
+const EXPRESS_QUESTIONS = [
+  [4, 'What should Dude do when the work needs more than the user selected?', 'At the start, Dude says so and asks. After that, it does only what the boxes allow.'],
+  [5, 'Who decides in express shipping when Dude would normally ask the user?', 'The Reviewer, an agent that didn\'t write what it judges.'],
+  [6, 'Does express shipping leave out the spec and the mockup?', 'Dude decides for each item.'],
+];
+/** The three ideas that these next steps belong to. 120 has a definition, and 121 has open questions. @param {string} root */
+function writeNextIdeas(root) {
+  createIdea(root, 100, 'canvas-interactive-review');
+  const map = /** @type {{kind:'feature',ideaPath:string,specPath:string}} */ (createIdea(root, 120, 'canvas-diagram-viewer', 'defined'));
+  createIdea(root, 121, 'canvas-direct-fix');
+  fs.appendFileSync(path.join(root, EXPRESS_IDEA), ['', '## Open Questions', '', '3. What if the fix changes how something looks?', '   Answer: The user chooses.',
+    ...EXPRESS_QUESTIONS.flatMap(([number, prompt, recommendation]) => [`${number}. ${prompt}`, `   Recommendation: ${recommendation}`, '   Answer:']), ''].join('\n'));
+  return map;
+}
+/** Dude passes on its next step at the end of a reply. @param {any} fixture @param {object|null} next */
+async function passNext(fixture, next) {
+  const result = await fixture.provider.tool.handler({ op: 'next', next },
+    { sessionId: fixture.session.sessionId, toolName: 'dude_needs_you', toolCallId: randomUUID(), signal: new AbortController().signal });
+  assert.match(result.textResultForLlm, /"status":"(?:shown|removed)"/);
+}
+/** What the card on the page says, from top to bottom. Its lists are what a screen reader gets, too. @param {Cdp} page */
+const readCard = page => evaluate(page, `(() => {
+  const card = document.querySelector('[role="tabpanel"]:not([hidden]) > .dude-next');
+  if (!card) return null;
+  const words = node => node.innerText.replace(/\\s+/g, ' ').replaceAll(' ,', ',').trim(), all = selector => [...card.querySelectorAll(selector)].filter(node => node.getClientRects().length).map(words);
+  const list = card.querySelector('.dude-next-list[aria-label]');
+  return { kind: all('.dude-next-kind')[0], title: all('.dude-next-title')[0], why: all(':scope > .dude-markdown')[0], track: all('.dude-track > li'), list: all('.dude-next-list > li'), sign: list ? list.ariaLabel + ', ' + list.querySelector('svg').classList[1] : undefined,
+    steps: all('.dude-next-steps > li'), picture: all('.dude-next-picture').length, warning: all('.dude-notice')[0], tiles: all('.dude-next-tile'), buttons: all('.dude-next-answers button'),
+    primary: all('[data-variant="default"]'), sent: all('.dude-next-sent')[0] };
+})()`);
+/** Wait until the card says all of this. What's left out here is empty there. @param {Cdp} page @param {Record<string, any>|null} expected */
+async function showsCard(page, expected) {
+  const whole = expected && { track: [], list: [], steps: [], picture: 0, tiles: [], buttons: [], primary: [], ...expected };
+  /** @type {any} */
+  let seen;
+  await until(async () => { seen = await readCard(page); return isDeepStrictEqual(seen, whole); }, `the card "${expected?.title ?? expected?.sent}"`).catch(() => assert.deepEqual(seen, whole));
+}
+const OWN = 'Write my own answer', OUTDATED = 'This question is outdated or already answered. Nothing was sent.';
+const COUNCILS = { kind: 'Decide 121 canvas direct fix', title: NEXT_STEPS.councils.title, why: NEXT_STEPS.councils.why, tiles: [
+  'Split them off Suggested 121 starts with one agent, and you get express shipping sooner.',
+  'Keep them in 121 Express shipping starts with councils, but you get it later.'], buttons: [OWN], primary: ['Split them off Suggested 121 starts with one agent, and you get express shipping sooner.'] };
+const RULE = { kind: 'Decide', title: NEXT_STEPS.rule.title, why: NEXT_STEPS.rule.why, buttons: ['Add it', 'Leave it out', OWN], primary: ['Add it'] };
+
+test('113 card: with the keyboard alone, a decision appears while the user types and is answered, and an answer to a card that was just replaced sends nothing and keeps the text', {
+  timeout: 120_000,
+  concurrency: false,
+}, async context => {
+  if (!browserReady(context)) return;
+  await withPackJourney(context, 'install', { name: '113-card' }, async ({ fixture, page }) => {
+    /** Tab until this is true for the focused element. @param {string} expected @param {boolean} [back] */
+    const tabTo = async (expected, back) => {
+      const reached = () => evaluate(page, `(node => ${expected})(document.activeElement)`);
+      for (let stop = 0; stop < 60 && !await reached(); stop += 1) await press(page, 'Tab', 'Tab', back ? 8 : 0);
+      assert.equal(await reached(), true, `Tab reaches ${expected}`);
+    };
+    const onButton = (/** @type {string} */ words) => `node.closest('.dude-next') && node.innerText.trim().startsWith('${words}')`;
+    const focused = () => evaluate(page, `document.activeElement.innerText.replace(/\\s+/g, ' ').trim()`);
+    const typed = () => evaluate(page, `document.activeElement.value`);
+    const type = (/** @type {string} */ text) => page.send('Input.insertText', { text });
+    /** Dude replaces the card while the answer is on its way. @param {object} newer */
+    const replaceMeanwhile = async newer => {
+      /** @type {any} */
+      let paused = null;
+      page.on('Fetch.requestPaused', event => { paused = event; });
+      await page.send('Fetch.enable', { patterns: [{ urlPattern: '*/api/needs-you/next', requestStage: 'Request' }] });
+      await press(page, 'Enter');
+      await until(() => paused, 'the answer on its way');
+      await passNext(fixture, newer);
+      await page.send('Fetch.continueRequest', { requestId: paused.requestId });
+      await page.send('Fetch.disable');
+    };
+
+    writeNextIdeas(fixture.root);
+    await tabTo(`node.matches('.dude-workbench input')`);
+    await type('Ship');
+    await passNext(fixture, NEXT_STEPS.councils);
+    await showsCard(page, COUNCILS);
+    assert.equal(await typed(), 'Ship', 'the focus stays where the user types');
+    assert.equal(await evaluate(page, `document.querySelector('[data-next-status][role="status"]').innerText`), `Decide: ${NEXT_STEPS.councils.title}`, 'a screen reader says it');
+
+    const text = 'Keep them, but show one agent first.';
+    await tabTo(onButton(OWN), true);
+    await press(page, 'Enter');
+    await until(() => evaluate(page, `document.activeElement.labels?.[0].innerText === 'Your answer'`), 'the open text field');
+    await type(text);
+    await passNext(fixture, NEXT_STEPS.councils);
+    await tabTo(onButton('Send'));
+    await replaceMeanwhile(NEXT_STEPS.rule);
+    const writing = { kind: COUNCILS.kind, title: COUNCILS.title, why: COUNCILS.why, buttons: ['Send', 'Cancel'], primary: ['Send'] };
+    await showsCard(page, { ...writing, warning: OUTDATED });
+    assert.deepEqual(await evaluate(page, `(() => { const card = document.querySelector('.dude-next'), [warning, send] = ['.dude-notice', '.dude-next-answers button'].map(part => card.querySelector(part));
+      return [card.querySelector('textarea').value, warning.getBoundingClientRect().bottom <= send.getBoundingClientRect().top, send.ariaDisabled]; })()`), [text, true, 'true']);
+
+    await tabTo(onButton('Cancel'));
+    await press(page, 'Enter');
+    await showsCard(page, RULE);
+    assert.equal(await focused(), RULE.title);
+    await tabTo(onButton('Add it'));
+    await replaceMeanwhile(NEXT_STEPS.councils);
+    await showsCard(page, { ...COUNCILS, warning: `${RULE.title} ${OUTDATED}` });
+    assert.equal(await focused(), `${RULE.title} ${OUTDATED}`, 'the reason takes the place of the button');
+    assert.deepEqual(fixture.sends, []);
+
+    await tabTo(onButton('Split them off'));
+    await press(page, 'Enter');
+    await showsCard(page, { sent: 'Sent to Dude: Split them off Dude is working on it.' });
+    assert.equal(await focused(), 'Sent to Dude: Split them off Dude is working on it.');
+    assert.deepEqual(fixture.sends, [{ mode: 'immediate', displayPrompt: '"Split them off"',
+      prompt: `The user answered "${COUNCILS.title}" (${EXPRESS_IDEA}) in Canvas: "Split them off".` }]);
+    fixture.provider.onEvent({ id: randomUUID(), type: 'assistant.idle', data: {} });
+    await showsCard(page, null);
+  });
+});
+
+test('113 card: every other kind has its word, its visual part, and a main button that answers or opens the right place', {
+  timeout: 180_000,
+  concurrency: false,
+}, async context => {
+  if (!browserReady(context)) return;
+  await withPackJourney(context, 'install', { name: '113-kinds' }, async ({ fixture, page }) => {
+    const { root, sends } = fixture, map = writeNextIdeas(root);
+    const answer = () => sends.at(-1)?.displayPrompt, inCard = (/** @type {string} */ words) => `[...document.querySelectorAll('.dude-next button')].find(node => node.innerText.trim() === ${JSON.stringify(words)} && node.getClientRects().length)`;
+    const heading = () => evaluate(page, `document.querySelector('[role="tabpanel"]:not([hidden]) h1')?.innerText ?? document.querySelector('.dude-topbar h1').innerText`);
+    const answers = async (/** @type {string} */ words, value = words) => {
+      await click(page, inCard(words));
+      await showsCard(page, { sent: `Sent to Dude: ${value} Dude is working on it.` });
+    };
+    const toWorkbench = () => clickRailTab(page, 'overview');
+
+    await passNext(fixture, NEXT_STEPS.testing);
+    await showsCard(page, { kind: 'Nothing to do now 100 canvas interactive review', title: 'Testing is running',
+      track: ['Testing Now', 'Fixes, all in one pass, Upcoming', 'Testing and review again, Upcoming'], buttons: ['Got it'] });
+    await click(page, inCard('Got it'));
+    await showsCard(page, null);
+    await passNext(fixture, NEXT_STEPS.restart);
+    await showsCard(page, { kind: 'Good to know 120 canvas diagram viewer', title: NEXT_STEPS.restart.title, why: NEXT_STEPS.restart.why, buttons: ['Got it'] });
+    assert.deepEqual(await evaluate(page, `document.querySelector('.dude-inbox-chip').ariaLabel`), 'Inbox, 0 open requests, 0 blocking', 'a note is no message');
+
+    await passNext(fixture, NEXT_STEPS.merge);
+    await showsCard(page, { kind: 'Decide', title: 'Put the change to the design pack into main?', why: NEXT_STEPS.merge.why, track: ['This computer Now', 'GitHub, Upcoming', 'main, Upcoming'],
+      buttons: ['Yes, up to the merge', 'Only commit it', OWN], primary: ['Yes, up to the merge'] });
+    // The list in Inbox shows the code in a title, too, and a screen reader doesn't hear the backticks.
+    await clickRailTab(page, 'needs');
+    assert.deepEqual(await until(() => evaluate(page, `(row => row && [...row.querySelectorAll('code')].map(node => node.innerText).concat(row.nextElementSibling.ariaLabel, document.querySelector('[data-next-status]').innerText))(document.querySelector('[data-request-key]'))`), 'the message in Inbox'),
+      ['main', 'Mark as read: Put the change to the design pack into main?', 'Decide: Put the change to the design pack into main?']);
+    await toWorkbench();
+    await answers('Only commit it');
+
+    // New work: what the user has typed in one way stays when the card opens another.
+    await click(page, `document.querySelector('[aria-label="New work"]')`);
+    await fill(page, field('Describe the work'), 'Show the weather in Canvas.');
+    await toWorkbench();
+    await passNext(fixture, NEXT_STEPS.build);
+    await showsCard(page, { kind: 'Start new work', title: NEXT_STEPS.build.title, why: 'Your code is up to date. Only the writing and release packs are older than their sources.',
+      tiles: ['Describe work', 'GitHub issue', 'Report a problem'], buttons: ['Refresh the packs first'] });
+    const way = () => evaluate(page, `document.querySelector('[data-new-work]')?.dataset.newWorkMode`);
+    for (const [words, mode] of [['Report a problem', 'problem'], ['GitHub issue', 'github'], ['Describe work', 'describe']]) {
+      await click(page, inCard(words));
+      await until(async () => await way() === mode, `New work with ${words}`);
+    }
+    assert.equal(await evaluate(page, `(${field('Describe the work')}).value`), 'Show the weather in Canvas.');
+
+    await toWorkbench();
+    await passNext(fixture, NEXT_STEPS.questions);
+    const questions = { kind: 'Answer questions 121 canvas direct fix', title: NEXT_STEPS.questions.title, why: NEXT_STEPS.questions.why,
+      list: EXPRESS_QUESTIONS.map(([number, prompt, recommendation]) => `Q${number} ${prompt} Recommended: ${recommendation}`), buttons: ['Answer the questions', 'Use the recommendations', OWN], primary: ['Answer the questions'] };
+    await showsCard(page, questions);
+    await click(page, inCard('Answer the questions'));
+    await until(() => evaluate(page, `document.activeElement.dataset.bqQuestion === '4'`), 'the first open question on the page of 121');
+    assert.equal(await heading(), '121 canvas direct fix');
+    // After a restart, Canvas knows 121 already and reads it again. The focus waits for that, or it would be lost.
+    await navigate(page, fixture);
+    await showsCard(page, questions);
+    await evaluate(page, `window.stops = []; document.addEventListener('focusin', ({ target }) => stops.push(target.dataset.bqQuestion ?? target.localName))`);
+    await click(page, inCard('Answer the questions'));
+    await until(() => evaluate(page, `stops.at(-1) === '4'`), 'the first open question again');
+    assert.deepEqual(await evaluate(page, `stops.slice(-2)`), ['h1', '4']);
+    await answers('Use the recommendations');
+
+    await passNext(fixture, NEXT_STEPS.define);
+    await showsCard(page, { kind: 'Next stage 121 canvas direct fix', title: NEXT_STEPS.define.title, why: NEXT_STEPS.define.why,
+      track: ['Captured, Done', 'Defined Next', 'Execution, Upcoming', 'Completed, Upcoming'], buttons: ['Define', 'Ship', OWN], primary: ['Define'] });
+    await click(page, inCard('Ship'));
+    await until(() => evaluate(page, `document.querySelector('dialog[open] h2')?.innerText === 'Ship'`), 'the Ship dialog on the page of 121');
+    await press(page, 'Escape');
+    await answers('Define');
+
+    // An answer that needs a text, and one that didn't arrive.
+    await toWorkbench();
+    await passNext(fixture, NEXT_STEPS.map);
+    const tryIt = { kind: 'Try it out 120 canvas diagram viewer', title: NEXT_STEPS.map.title, why: NEXT_STEPS.map.why,
+      steps: ['Restart the Copilot app.', 'Open Canvas in this session, and select Map on the Workbench page.', 'Drag the map, zoom it, and select a feature.'] };
+    await showsCard(page, { ...tryIt, buttons: ['It works', 'Something is wrong', OWN] });
+    await click(page, inCard('Something is wrong'));
+    assert.equal(await evaluate(page, `(${inCard('Send')}).ariaDisabled`), 'true', 'nothing to send yet');
+    // The user answers in chat instead. The field is empty, so it doesn't keep Dude's next card away.
+    await passNext(fixture, NEXT_STEPS.rule);
+    await showsCard(page, RULE);
+    await passNext(fixture, NEXT_STEPS.map);
+    await click(page, inCard('Something is wrong'));
+    await fill(page, field('What is wrong?'), 'The map stays empty.');
+    const { send } = fixture.session;
+    fixture.session.send = async () => { throw new Error('offline'); };
+    await click(page, inCard('Send'));
+    await showsCard(page, { ...tryIt, buttons: ['Send', 'Cancel'], primary: ['Send'],
+      warning: 'Canvas couldn\'t confirm that Dude got your answer. Check the chat before you send it again.' });
+    fixture.session.send = send;
+    await answers('Send', 'Something is wrong: The map stays empty.');
+    assert.equal(answer(), '"Something is wrong"\nThe map stays empty.');
+
+    // A form is on the page of its message in Inbox. Its buttons send it, and the text alone is an answer, too.
+    await passNext(fixture, NEXT_STEPS.writing);
+    await showsCard(page, { kind: 'Decide', title: NEXT_STEPS.writing.title, why: NEXT_STEPS.writing.why, sign: 'To change, lucide-pencil',
+      list: ['Progress notes: only when you need one, and written as carefully as a reply', 'Action:, Updated:, and the closing block: only in Work and Ship runs', 'Length of a reply: about 150 words instead of “concise”'],
+      buttons: ['Change all three', 'Choose in a form', OWN], primary: ['Change all three'] });
+    await click(page, inCard('Choose in a form'));
+    await until(async () => await heading() === NEXT_STEPS.writing.title, 'the form in Inbox');
+    const inForm = () => evaluate(page, `({ kind: document.querySelector('.dude-next-kind').innerText, buttons: [...document.querySelectorAll('#dude-panel-needs .dude-next-message button')].filter(node => node.getClientRects().length)
+      .map(node => node.innerText.trim()).filter(Boolean), folded: [...document.querySelectorAll('.dude-next-more > details:not([open]) > summary')].map(node => node.innerText.trim()) })`);
+    assert.deepEqual(await inForm(), { kind: 'Decide', buttons: ['Send my choices', 'Change nothing'], folded: ['Add a note or write your own answer', 'Technical details'] });
+    await click(page, `[...document.querySelectorAll('.dude-a2ui-opt')].find(node => node.textContent.includes('About 250 words'))`);
+    await click(page, `document.querySelector('.dude-sinote > summary')`);
+    await until(() => evaluate(page, `(${button('Send only this text')})?.ariaDisabled === 'true'`), 'nothing to send without a text');
+    await fill(page, `document.querySelector('.dude-sinote textarea')`, 'Start with the first one.');
+    // The reason why nothing was sent is above the form, and in view even if the window is smaller than the form.
+    const reason = () => until(() => evaluate(page, `(() => { const [notice, page] = ['#dude-panel-needs .dude-notice', '#dude-panel-needs'].map(part => document.querySelector(part)), [at, all] = [notice, page].map(node => node?.getBoundingClientRect());
+      return notice && [notice.innerText.trim(), at.top >= all.top && at.bottom <= all.bottom && at.bottom <= (${button('Send my choices')}).getBoundingClientRect().top]; })()`), 'the reason');
+    await viewport(page, 420, 'light', 360);
+    fixture.session.send = async () => { throw new Error('offline'); };
+    await click(page, button('Send my choices'));
+    assert.deepEqual(await reason(), ['Canvas couldn\'t confirm that Dude got your answer. Check the chat before you send it again.', true]);
+    fixture.session.send = send;
+    await click(page, button('Send my choices'));
+    const youSent = () => until(() => evaluate(page, `[...document.querySelectorAll('.dude-rq-sent > :not(h2), .dude-rq-sent dl > *')].map(node => node.localName === 'dl' ? '' : node.innerText).filter(Boolean)`)
+      .then(rows => rows.length && rows), 'You sent');
+    assert.deepEqual(await youSent(), ['How long may a reply be?', 'About 250 words', 'Note', 'Start with the first one.']);
+    await passNext(fixture, null);
+    await until(() => evaluate(page, `Boolean(document.querySelector('[aria-label="Inbox filters"]'))`), 'the list of Inbox');
+
+    await passNext(fixture, NEXT_STEPS.writing);
+    await click(page, `document.querySelector('[data-request-key]')`);
+    await click(page, `[...document.querySelectorAll('.dude-a2ui-opt')].find(node => node.textContent.includes('About 250 words'))`);
+    await evaluate(page, `document.querySelector('#dude-panel-needs').scrollTop = 10000`);
+    await passNext(fixture, NEXT_STEPS.rule);
+    assert.deepEqual(await reason(), [OUTDATED, true]);
+    await passNext(fixture, NEXT_STEPS.writing);
+    await viewport(page, 1440, 'light');
+    await click(page, button('Inbox'));
+    await click(page, `document.querySelector('[data-request-key]')`);
+    await click(page, `document.querySelector('.dude-sinote > summary')`);
+    await fill(page, `document.querySelector('.dude-sinote textarea')`, 'Only the first one, please.');
+    await click(page, button('Send only this text'));
+    assert.deepEqual(await youSent(), ['Only the first one, please.']);
+    assert.equal(answer(), 'Only the first one, please.');
+
+    // Requests: Dude waits for these.
+    await toWorkbench();
+    const preview = createPreview(root, map), picture = `${path.posix.dirname(preview.artifact.path)}/screenshots/mock.png`;
+    write(root, picture, historyPng(320, 200));
+    const mockup = { kind: 'Review a mockup 120 canvas diagram viewer Dude is waiting for this', title: 'Round 2 of the map is ready for your review', why: 'Current preview question',
+      picture: 1, buttons: ['Open in Review'], primary: ['Open in Review'] }, titled = { title: 'Round 2 of the `map` is ready for your review' };
+    // Without a picture, there is no frame for one, not even for a moment.
+    const bare = await publish(fixture, { ...requestFor(fixture, 'preview', preview, map), ...titled });
+    await showsCard(page, { ...mockup, picture: 0 });
+    assert.equal(await evaluate(page, `Boolean(document.querySelector('.dude-next-picture'))`), false, 'no frame without a picture');
+    bare.controller.abort();
+    preview.assets = /** @type {any} */ ([{ path: picture, revision: hash(historyPng(320, 200)) }]);
+    const review = await publish(fixture, { ...requestFor(fixture, 'preview', preview, map), ...titled });
+    await showsCard(page, mockup);
+    await click(page, `document.querySelector('.dude-next-item')`);
+    await until(async () => await heading() === '120 canvas diagram viewer', 'the page of 120');
+    await showsCard(page, null);
+    await click(page, choice('Work item views', 'Activity'));
+    await showsCard(page, mockup);
+    // Dude's next step replaces the card while Review covers the page. Afterwards, what is below the card is where it was.
+    await toWorkbench();
+    await showsCard(page, mockup);
+    await viewport(page, 420, 'light', 480);
+    const place = () => evaluate(page, `Math.round(document.querySelector('#dude-panel-overview [data-work-path]').getBoundingClientRect().top)`);
+    assert.ok(await evaluate(page, `(${inCard('Open in Review')}).scrollIntoView({ block: 'nearest' }), document.querySelector('#dude-panel-overview').scrollTop`) > 0, 'the page is scrolled');
+    const before = await place();
+    await click(page, inCard('Open in Review'));
+    await reviewPlays(page, 'the mockup in Review');
+    assert.equal(await evaluate(page, `document.querySelector('.dude-review-prompt').innerText`), mockup.title);
+    await passNext(fixture, NEXT_STEPS.questions);
+    await until(() => evaluate(page, `document.querySelector('[data-next-status]').innerText === ${JSON.stringify(`Answer questions: ${questions.title}`)}`), 'the new card, behind Review');
+    await click(page, `document.querySelector('[data-review-return]')`);
+    await showsCard(page, questions);
+    await until(async () => await place() === before, 'the same place in the page');
+    await viewport(page, 1440, 'light');
+    // The user has looked at the mockup by now, so its card leads to the approval.
+    await passNext(fixture, null);
+    await showsCard(page, { ...mockup, buttons: ['Approve in Inbox', 'Open in Review'], primary: ['Approve in Inbox'] });
+    await click(page, inCard('Approve in Inbox'));
+    await visible(page, 'Look at the mockup in Review. If something should change, mark it there. If not, approve it here.');
+    await click(page, field('I approve the exact revision I reviewed.'));
+    assert.equal(await heading(), mockup.title);
+    review.controller.abort();
+    await toWorkbench();
+
+    const branches = ['e-g-c-refactored-guide', 'fix/canvas-artifact-import-073'];
+    await publish(fixture, { ...requestFor(fixture, 'permission', { operation: 'git:delete-branches', effect: 'delete', targets: branches.map(target => ({ target, revision: 'merged' })),
+      consequences: 'This deletes two branches on GitHub. Their content is in `main`.', eligibility: 'Both are merged.', confirmation: 'DELETE' }), title: 'Delete two branches that are in `main`?' });
+    await showsCard(page, { kind: 'Allow Dude is waiting for this', title: 'Delete two branches that are in main?', why: 'This deletes two branches on GitHub. Their content is in main.',
+      sign: 'To delete, lucide-trash', list: branches, buttons: ['Open the permission'], primary: ['Open the permission'] });
+    await click(page, inCard('Open the permission'));
+    await until(async () => await heading() === 'Delete two branches that are in main?', 'the permission in Inbox');
+    assert.equal(await readCard(page), null, 'Inbox has no card');
+  });
+});
+
+/*
+ * 113: the status of a mockup on an item's page. The timeline, the status card, and the Design tab say the same, and only an open review
+ * asks for an approval.
+ */
+const MOCKUP_STATUS = `(() => {
+  const words = node => node?.innerText.replace(/\\s+/g, ' ').trim(), card = document.querySelector('.dude-status-card'), design = document.querySelector('section[aria-label="Design"]');
+  const step = [...document.querySelectorAll('.dude-timeline button')].map(node => node.ariaLabel).find(label => label.startsWith('Design approval'));
+  const buttons = [...(card ?? design).querySelectorAll('button:not([data-history-entry], figure *)')].filter(node => node.getClientRects().length && words(node));
+  return [step.split('. ')[0], ...(card ? [card.querySelector('h2'), card.querySelector('h2 + span'), card.querySelector('p')] : [...design.querySelectorAll('dl ~ p')]).map(words),
+    ...buttons.map(node => words(node) + (node.dataset.variant === 'default' ? ' (main)' : '')), ...(card ? [] : ['Diagram: ' + [...design.querySelectorAll('.dude-dag-node')].map(node => node.dataset.k).join(' ')])];
+})()`;
+
+test('113 mockup status: only an open review asks for the approval, otherwise the page offers to ask for a mockup, and it says when Dude got the answer', {
+  timeout: 180_000,
+  concurrency: false,
+}, async context => {
+  if (!browserReady(context)) return;
+  await withPackJourney(context, 'install', { name: '113-mockup' }, async ({ fixture, page, network }) => {
+    const { root } = fixture, idea = (/** @type {number} */ number, /** @type {string} */ slug, tasks = null) =>
+      /** @type {{kind:'feature',ideaPath:string,specPath:string}} */ (createIdea(root, number, slug, 'defined', tasks));
+    const missing = idea(131, 'without-a-mockup', '# Tasks\n\n- [!] T001@a1111111 Build the page.\n'), waiting = idea(132, 'not-up-for-review'), review = idea(133, 'up-for-review');
+    const done = idea(134, 'finished-work', '# Tasks\n\n- [x] T001@a1111111 Build the page.\n');
+    fs.rmSync(path.join(root, createPreview(root, missing).artifact.path));
+    createPreview(root, waiting);
+    // Canvas reads the files again after each of Dude's turns.
+    const idle = () => fixture.provider.onEvent({ id: randomUUID(), type: 'session.idle', data: { aborted: false } });
+    idle();
+    const open = async (/** @type {{ideaPath:string}} */ item) => {
+      await clickRailTab(page, 'overview');
+      await click(page, `document.querySelector('[data-work-path="${item.ideaPath}"]')`);
+    };
+    /** The page says this about the mockup, in both tabs. It ends in the Design tab. */
+    const shows = async (/** @type {string} */ step, /** @type {string[]} */ card, /** @type {string[]} */ design) => {
+      for (const [tab, whole] of /** @type {const} */ ([['Overview', card], ['Design', design]])) {
+        await click(page, choice('Work item views', tab));
+        /** @type {any} */
+        let seen;
+        const expected = [`Design approval, ${step}`, ...whole];
+        await until(async () => { seen = await evaluate(page, MOCKUP_STATUS); return isDeepStrictEqual(seen, expected); }, tab).catch(() => assert.deepEqual(seen, expected));
+      }
+    };
+    const inReview = (/** @type {string[]} */ ...buttons) => shows('Waiting on you, Up for review',
+      ['Waiting on you: approve the design', 'Who acts: You', '0 of 1 task done. The mockup isn\'t approved yet.', ...buttons, 'More work actions'],
+      ['Waiting on you: approve the design', ...buttons, 'Diagram: done done gate up']);
+    const answered = () => shows('Current, Dude got your answer',
+      ['Dude got your answer', 'Who acts: Dude', 'Next, Dude records it or sends you a new version.', 'Ask for mockup', 'More work actions'],
+      ['Dude got your answer', 'Next, Dude records it or sends you a new version.', 'Ask for mockup', 'Diagram: done done cur up']);
+    const asked = () => network.filter(request => request.path === '/api/actions/lifecycle').map(request => request.body);
+
+    // No mockup yet, although a task is blocked, too.
+    await open(missing);
+    await shows('Current, No mockup yet', ['No mockup yet', 'Who acts: You', 'The pages wait for a mockup that you approve.', 'Ask for mockup (main)', 'More work actions'],
+      ['No mockup yet', 'The pages wait for a mockup that you approve.', 'Ask for mockup (main)', 'Diagram: done cur up up']);
+    await click(page, choice('Work item views', 'Overview'));
+    await click(page, button('Ask for mockup'));
+    await visible(page, 'Ask for mockup: sent to Dude');
+    assert.deepEqual(asked(), [{ action: 'mockup', target: missing }]);
+    // Dude is busy with it now. That's no contradiction to the notice.
+    await until(() => evaluate(page, `(${button('Ask for mockup')}).ariaDisabled === 'true'`), 'nothing more to send for now');
+    assert.equal(await evaluate(page, `document.querySelector('.dude-status-card').innerText.includes('nothing is sent')`), false);
+    assert.match(await evaluate(page, describedText(button('Ask for mockup'))), /^Ask for mockup: sent to Dude/);
+    idle();
+
+    // A mockup that isn't up for review.
+    await open(waiting);
+    await shows('Current, Not up for review', ['The mockup isn\'t up for review', 'Who acts: You', 'Dude can send it to you again.', 'Ask for mockup (main)', 'More work actions'],
+      ['The mockup isn\'t up for review', 'Dude can send it to you again.', 'Ask for mockup (main)', 'Diagram: done cur up up']);
+    await click(page, button('Ask for mockup'));
+    await visible(page, 'Sent to Dude.');
+    assert.deepEqual(asked().at(-1), { action: 'mockup', target: waiting });
+    idle();
+    // The card of a next stage knows that the approval comes first.
+    await passNext(fixture, { kind: 'next_stage', title: '132 is defined', why: 'Its pages need a mockup first.', ideaPath: waiting.ideaPath, answers: [{ label: 'Ask for the mockup' }] });
+    await showsCard(page, { kind: 'Next stage 132 not up for review', title: '132 is defined', why: 'Its pages need a mockup first.',
+      track: ['Captured, Done', 'Defined, Done', 'Design approval Next', 'Execution 0/1, Upcoming', 'Completed, Upcoming'], buttons: ['Ask for the mockup', 'Ship', OWN], primary: ['Ask for the mockup'] });
+    await passNext(fixture, null);
+
+    // A mockup that is up for review. All other actions wait in the menu, which says why.
+    const upload = async () => publish(fixture, requestFor(fixture, 'preview', createPreview(root, review), review));
+    await upload();
+    await open(review);
+    await inReview('Open in Review (main)');
+    await click(page, choice('Work item views', 'Overview'));
+    await click(page, button('More work actions'));
+    const menu = () => evaluate(page, `[...document.querySelectorAll('[role="menu"] :is([data-slot="menu-label"], [role="menuitem"])')].map(node => node.innerText.trim() + (node.ariaDisabled === 'true' ? ' (waits)' : ''))`);
+    await until(async () => (await menu()).length, 'the menu');
+    assert.deepEqual(await menu(), ['A request is waiting for you in Inbox. Finish it first; nothing is sent.', 'Ship (waits)', 'Flag (waits)', 'Keep brainstorming (waits)', 'Track in Beads (waits)']);
+    await press(page, 'Escape');
+    await until(async () => !(await menu()).length, 'the page again');
+    await click(page, button('Open in Review'));
+    await reviewPlays(page, 'the mockup in Review');
+    await click(page, `document.querySelector('[data-review-return]')`);
+    await inReview('Approve in Inbox (main)', 'Open in Review');
+    await click(page, button('Approve in Inbox'));
+    await click(page, field('I approve the exact revision I reviewed.'));
+    await click(page, button('Approve this revision'));
+    const inbox = () => evaluate(page, `document.querySelector('#dude-panel-needs').innerText`);
+    await until(async () => /Awaiting acknowledgment(?![^]*(?:Look at the mockup|Review unavailable|I approve|Approve this))/.test(await inbox()), 'the answer, and nothing left to approve');
+    await open(review);
+    await answered();
+    assert.match(await evaluate(page, describedText(button('Ask for mockup'))), /^Dude got your answer$/, 'while Dude is busy with it');
+    // The same after marks on a new version.
+    idle();
+    await upload();
+    await inReview('Open in Review (main)');
+    await click(page, button('Open in Review'));
+    await pauseReview(page);
+    await click(page, `document.querySelector('[aria-label="Box (B)"]')`);
+    await openReviewDetails(page);
+    await click(page, button('Add at center'));
+    await sendAnnotations(page);
+    await visible(page, 'The original owner received this sealed submission.');
+    await click(page, `document.querySelector('[data-review-return]')`);
+    await answered();
+    // Until Dude has recorded an approval.
+    const spec = path.join(root, review.specPath);
+    fs.writeFileSync(spec, fs.readFileSync(spec, 'utf8').replace('design_status: proposed', 'design_status: approved'));
+    idle();
+    await until(async () => isDeepStrictEqual(await evaluate(page, MOCKUP_STATUS), ['Design approval, Done, Approved', 'The design is approved', 'Diagram: done done done done']), 'the approved design');
+    // Its task is still open, so on the card of a next stage, the work is now, and nothing is next.
+    await passNext(fixture, { kind: 'next_stage', title: 'One task is left', why: 'It is almost done.', ideaPath: review.ideaPath, answers: [{ label: 'Go on' }] });
+    await until(async () => isDeepStrictEqual((await readCard(page))?.track, ['Captured, Done', 'Defined, Done', 'Design approval, Done', 'Execution 0/1 Now', 'Completed, Upcoming']), 'the work that goes on');
+    await passNext(fixture, null);
+
+    // Finished work says what Canvas knows, not that nobody has anything to do.
+    await clickRailTab(page, 'overview');
+    await click(page, choice('Scope', 'All'));
+    await open(done);
+    await until(() => evaluate(page, `document.querySelector('.dude-status-card h2 + span')?.innerText === 'No open requests'`), 'finished work');
+    assert.match(await evaluate(page, `document.querySelector('[data-progress-report]').innerText`), /Waiting for you\s+No open requests/);
   });
 });

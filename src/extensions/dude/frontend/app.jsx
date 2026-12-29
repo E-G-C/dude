@@ -12,7 +12,8 @@ import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs.jsx';
 import { Toolbar, ToolbarButton } from './components/ui/toolbar.jsx';
 import { cn } from './lib/utils.js';
 import { useCanvasTheme } from './theme.js';
-import { currentRequests, matchesRequestScope, NeedsYou, Notice } from './needs-you.jsx';
+import { matchesRequestScope, messageKey, messagesOf, NeedsYou, Notice, openStep, previewEligibility, stepKey } from './needs-you.jsx';
+import { kindWord, NextCard, plain, requestCard, stepCard } from './next-card.jsx';
 import { DEFAULT_NEW_WORK_DRAFT, NewWork, NewWorkContext, newWorkContextTitle } from './new-work.jsx';
 import { AttachmentEditor } from './attachment-editor.jsx';
 import { loadReviewEngine, ReviewHistory, ReviewWorkspace } from './review.jsx';
@@ -23,7 +24,7 @@ import { githubSessionSaid } from './accounts.jsx';
 import { aboutFooter } from './about.jsx';
 import { Handoff, NeedsUpdates, UpdateDialog } from './bundle-upgrade.jsx';
 import { DEFAULT_WORKBENCH, rowsFor, Workbench } from './workbench.jsx';
-import { DEFAULT_ITEM_VIEW, FeatureDetails, FeatureView } from './feature-view.jsx';
+import { canShip, DEFAULT_ITEM_VIEW, FeatureDetails, FeatureView, nextStages } from './feature-view.jsx';
 import { AUTHORITY, DiagramDefs, LANE, linkIndex, plural, When } from './diagrams.jsx';
 import { CatalogPane, catalogName, readText, TeamCatalog } from './team-catalog.jsx';
 import { AppIcon, AppsInspector, AppsLauncher, matchesAppQuery, normalizePackApps, PackAppHost } from './apps.jsx';
@@ -84,9 +85,9 @@ function currentOrientation(data, context) {
 function inboxStats(data, read) {
   const feed = data.needs;
   const known = Boolean(feed && !data.issues.needs && feed.coverage.state !== 'unavailable');
-  const open = known ? feed.requests.filter(record => record.phase === 'pending') : [];
-  const blocking = open.filter(record => record.request.blocking).length;
-  const unread = open.filter(record => !read.has(requestKey(feed, record))).length;
+  const open = known ? messagesOf(feed).filter(message => message.phase === 'pending') : [];
+  const blocking = open.filter(message => message.request.blocking).length;
+  const unread = open.filter(message => !read.has(messageKey(feed, message))).length;
   const partial = known && feed.coverage.state !== 'current';
   const name = !known ? "Inbox, can't confirm open requests"
     : `Inbox, ${unread ? `${unread} unread of ` : ''}${plural(open.length, 'open request')}, ${blocking} blocking${partial ? ', others may be waiting' : ''}`;
@@ -358,6 +359,8 @@ function App() {
   const [findOpen, setFindOpen] = useState(false), [reveal, setReveal] = useState(null);
   // Docked pane widths for this session: the rail's (224px default) and the context pane's (null keeps the CSS width).
   const [navWidth, setNavWidth] = useState(224), [rightWidth, setRightWidth] = useState(null);
+  // 113: the text field that is open on Dude's next step: `{ step, from, label, answer, text }`.
+  const [openField, setWriting] = useState(null);
   // 089: which Inbox requests this tab has read (by exact request key), and Save memory update's note and last send per memory file.
   const [readKeys, setReadKeys] = useState(() => new Set()), [memo, setMemo] = useState({});
   // Where "Back" from an open Inbox permission returns to: the exact import
@@ -383,14 +386,17 @@ function App() {
   const needsPanel = useRef(null), updateRequests = useRef(0), titleRef = useRef(null), drawerReturn = useRef(null);
   const paneBodyRef = useRef(null), focusPreview = useRef(false), requestRow = useRef(null), beforeNew = useRef('needs');
   const editing = Boolean(editingAttachment);
-  const focusedWorkspace = reviewActive || editing;
-  const settingsActive = tab === 'settings' && !focusedWorkspace && !history;
+  const focusedWorkspace = reviewActive || editing, covered = focusedWorkspace || Boolean(history);
+  const settingsActive = tab === 'settings' && !covered;
   const aboutActive = settingsActive && settingsSection === 'about';
   const appearanceActive = settingsActive && settingsSection === 'appearance';
   const accountsActive = settingsActive && settingsSection === 'accounts';
   const importActive = settingsActive && settingsSection === 'packs' && packsSub === 'import';
   const data = useCanvasData(selection, { packsActive: settingsActive || Boolean(settingsReturn) });
+  // An empty field gives way to a newer next step. One with a text stays, and says that it's outdated.
+  const writing = openField && (openField.text.trim() || openField.step.id === data.needs?.next?.id) ? openField : null;
   const root = useRef(null), authority = useRef(''), needsCoverage = useRef(''), scroll = useRef(0), main = useRef(null), focusNext = useRef(null), opening = useRef(null);
+  const cardSpace = useRef({});
   const reviewReturn = useRef(null), historyRead = useRef(null), latestData = useRef(data);
   const search = useRef(null), position = useRef(null), resultsId = useId();
   latestData.current = data;
@@ -426,10 +432,12 @@ function App() {
   const browsing = Boolean(selection && displayedScope && !matchesRequestScope(selection, displayedScope));
   const browsingLabel = browsing ? `${captureNumber(selection)} · ${selectedRow?.context.title
     || selection.title || selection.specPath || selection.ideaPath}` : null;
-  const itemScope = selection ? JSON.stringify([data.rootKey, selection.ideaPath, selection.specPath]) : null;
+  const scopeKey = ({ ideaPath, specPath }) => JSON.stringify([data.rootKey, ideaPath, specPath]);
+  const itemScope = selection ? scopeKey(selection) : null;
   const orientation = rootChanged ? null : currentOrientation(data, selectedRow?.context);
   const itemView = { ...DEFAULT_ITEM_VIEW, ...itemViews[itemScope] };
-  const onItemView = patch => setItemViews(previous => ({ ...previous, [itemScope]: { ...previous[itemScope], ...patch } }));
+  const viewItem = (scope, patch) => setItemViews(previous => ({ ...previous, [scope]: { ...previous[scope], ...patch } }));
+  const onItemView = patch => viewItem(itemScope, patch);
   const cancelHistory = useCallback(() => {
     historyRead.current?.abort();
     historyRead.current = null;
@@ -440,7 +448,7 @@ function App() {
       opening.current = null;
       setTab('overview'); setSelection(null); setSelectedRequest(null); setWb(DEFAULT_WORKBENCH); setItemViews({});
       setNewWork(DEFAULT_NEW_WORK_DRAFT); setEditingAttachment(null); setDrafts({}); setReview(null); setReviewActive(false); setReviewed(null); setHistory(null);
-      setMessage(''); setReadKeys(new Set()); setMemo({});
+      setMessage(''); setReadKeys(new Set()); setMemo({}); setWriting(null);
       setSettingsReturn(null);
       setSettingsSection('appearance'); setPacksSub('installed');
       setAppsView(DEFAULT_APPS_VIEW); setDeclarativeDrafts({}); setPendingAppReload(null); setAppAction(null); setPackTarget(null); openedAppSnapshot.current = null;
@@ -466,8 +474,7 @@ function App() {
   }, [currentAuthority, currentCoverage]);
   useEffect(() => {
     if (!promotedContext || !selection || selection.specPath !== null) return;
-    const oldScope = JSON.stringify([data.rootKey, selection.ideaPath, null]);
-    const nextScope = JSON.stringify([data.rootKey, promotedContext.ideaPath, promotedContext.specPath]);
+    const oldScope = scopeKey(selection), nextScope = scopeKey(promotedContext);
     if (position.current && sameContext(position.current, selection)) position.current = promotedContext;
     setSelection({ ideaPath: promotedContext.ideaPath, specPath: promotedContext.specPath, title: promotedContext.title });
     setItemViews(previous => {
@@ -495,11 +502,18 @@ function App() {
   }, [catalogTab, data.rootKey]);
   // The page heading: the view's own h1 where its content carries one, else the top bar's.
   const pageHeading = panel => panel?.querySelector('h1') || titleRef.current;
+  const shownPanel = () => main.current?.querySelector('[role="tabpanel"]:not([hidden])');
+  const heading = () => pageHeading(shownPanel());
+  // 113: the space that the card takes at the top of a page.
+  const cardSpaceIn = panel => {
+    const card = panel?.querySelector(':scope > .dude-next'), style = card && getComputedStyle(card);
+    return card ? card.offsetHeight + parseFloat(style.marginTop) + parseFloat(style.marginBottom) : 0;
+  };
   const rememberReturn = () => {
     const element = document.activeElement;
     return { tab, element, selector: element?.getAttribute('data-review-entry'),
       history: element?.getAttribute('data-history-entry'),
-      scroll: main.current?.querySelector('[role="tabpanel"]:not([hidden])')?.scrollTop || 0 };
+      scroll: shownPanel()?.scrollTop || 0, space: cardSpaceIn(shownPanel()) };
   };
   const restoreReturnFocus = useCallback(() => {
     const destination = focusNext.current;
@@ -525,7 +539,8 @@ function App() {
       return;
     }
     focusNext.current = null;
-    if (panel && !returning?.fromReview) panel.scrollTop = returning?.scroll || 0;
+    // The card above may have changed meanwhile.
+    if (panel && !returning?.fromReview) panel.scrollTop = returning?.scroll ? returning.scroll + cardSpace.current.space - returning.space : 0;
     if (node) node.focus({ preventScroll: true });
     else if (heading) { heading.tabIndex = -1; heading.focus(); }
     else document.getElementById(`dude-tab-${returning?.tab || 'needs'}`)?.focus();
@@ -541,10 +556,14 @@ function App() {
     }
     if (reviewActive || editing) return;
     focusNext.current = null;
-    const panel = main.current?.querySelector('[role="tabpanel"]:not([hidden])');
+    // The open questions come with the read of their item. Until then, its heading has the focus, and the user may move on from there.
+    const { waiting } = destination, questions = waiting || destination === 'questions';
+    if (waiting && document.activeElement !== waiting) return;
+    const panel = shownPanel();
     const returnRow = selection || position.current;
     const node = destination === 'search' ? search.current || pageHeading(panel)
-      : destination === 'idea' ? panel?.querySelector('textarea, input:not([type="file"])') || pageHeading(panel)
+      : destination === 'idea' ? panel?.querySelector(':is(textarea, input:not([type="file"])):not(.dude-next *)') || pageHeading(panel)
+      : questions ? panel?.querySelector('[data-bq-question]:not([data-bq-state="answered"])') || pageHeading(panel)
       : destination === 'app-heading' ? panel?.querySelector('[data-app-heading]') || pageHeading(panel)
       : destination === 'app-tile' && appsView.sel ? panel?.querySelector(`[data-app-tile="${CSS.escape(appsView.sel)}"]`) || pageHeading(panel)
       : destination === 'app-search' ? panel?.querySelector('[data-apps-search]') || pageHeading(panel)
@@ -554,12 +573,15 @@ function App() {
         : destination === 'import-status' ? panel?.querySelector('[data-import-status]') || pageHeading(panel)
           : pageHeading(panel);
     if (node) {
-      if (node.tagName === 'H1') node.tabIndex = -1;
+      const heading = node.tagName === 'H1';
+      if (heading || questions) node.tabIndex = -1;
       node.focus({ preventScroll: true });
       // The status can sit below the first screenful of a short panel.
       if (destination === 'import-status') node.scrollIntoView({ block: 'nearest' });
+      if (questions && !heading) node.scrollIntoView();
+      if (questions && heading && !orientation) focusNext.current = { waiting: node };
     }
-  }, [tab, selection, selectedRequest, reviewActive, editing, history, restoreReturnFocus, reveal, appsView]);
+  }, [tab, selection, selectedRequest, reviewActive, editing, history, restoreReturnFocus, reveal, appsView, orientation]);
   // A drawer dismissed in place returns focus to the control that opened it.
   useLayoutEffect(() => {
     const trigger = drawerReturn.current;
@@ -656,10 +678,10 @@ function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [tab, reviewActive, history, drawer, findOpen, appAction, updateRequest, appsView.open, appsView.q]);
-  const openWork = context => {
+  const openWork = (context, focus) => {
     setSelection({ ideaPath: context.ideaPath, specPath: context.specPath, title: context.title });
     position.current = context;
-    navigate('context');
+    navigate('context', focus);
   };
   const backToWorkbench = () => navigate('overview', 'row');
   const clearWork = () => {
@@ -787,10 +809,6 @@ function App() {
     navigate('settings', 'import-status');
     if (returning) { setSettingsSection(returning.section); setPacksSub(returning.sub); }
   };
-  const requestEntry = context => {
-    const records = currentRequests(context, latestData.current);
-    if (records.length) selectRequest(records.length === 1 ? requestKey(latestData.current.needs, records[0]) : null);
-  };
   const openReview = async (record, restore = false) => {
     cancelHistory();
     if (opening.current) {
@@ -839,6 +857,44 @@ function App() {
     cancelHistory();
     if (records.length === 1) void openReview(records[0]);
     else selectRequest(null);
+  };
+  // 113: what a card needs to show Dude's next step, here and on the page of its message in Inbox.
+  const stepProps = step => {
+    const row = rows.find(row => row.ideaPath === step.ideaPath);
+    const openItem = (patch, focus) => {
+      const context = row?.context ?? { ideaPath: step.ideaPath, specPath: null }, scope = scopeKey(context);
+      viewItem(scope, { tab: 'overview', ...patch(itemViews[scope]) });
+      openWork(context, focus);
+    };
+    return {
+      card: stepCard(step, row && nextStages(row), row && canShip(row)), row, onItem: openWork, heading, outdated: step.id !== data.needs?.next?.id,
+      writing: writing?.step.id === step.id ? writing : null, onWriting: field => setWriting(field && { ...field, step }),
+      onAnswer: async body => {
+        const problem = await data.answerNext({ id: step.id, ...body });
+        if (problem === null) { setWriting(null); setDrafts(previous => ({ ...previous, [stepKey(step)]: undefined })); }
+        return problem;
+      },
+      onGo: place => {
+        if (place === 'form') selectRequest(stepKey(step));
+        else if (place === 'questions') openItem(view => ({ bq: { ...view?.bq, disclosureOpen: true } }), 'questions');
+        else if (place === 'ship') openItem(() => ({ confirm: 'ship' }));
+        else { setNewWork(previous => ({ ...previous, mode: place })); newIdea(); }
+      },
+    };
+  };
+  const reviewable = (context, record) => previewEligibility(context, data).records.includes(record);
+  const requestProps = record => {
+    const { scope, requestRef } = record.request, key = requestKey(data.needs, record);
+    return {
+      card: requestCard(record, reviewable({ kind: 'feature', status: 'defined', ...scope }, record), reviewed === key),
+      row: rows.find(row => matchesRequestScope(row.context, scope)), onItem: openWork,
+      onGo: place => {
+        if (place === 'review') void openReview(record);
+        // From Add/import, there is a way back.
+        else if (importActive && requestRef.startsWith('import:')) openPermission(requestRef.slice(7));
+        else selectRequest(key);
+      },
+    };
   };
   // A finished Send takes the button that opened Review away, so Back during a Send goes to the heading, which stays.
   const returnReview = sending => {
@@ -901,7 +957,7 @@ function App() {
   // the old-session page remains, with the words a reload gets from the server.
   const handoff = Boolean(data.updates && data.updates.gate !== 'open' && !updateRequest);
   // Inbox's list shows the notice while the server has one, and the temporary folders this session kept, after Later too.
-  const updatesListed = tab === 'needs' && !reviewActive && !history && !displayedRequest;
+  const updatesListed = tab === 'needs' && !reviewActive && !history && !displayedRequest && !openStep(data.needs, writing, drafts, selectedRequest);
   const notice = updatesListed ? data.updates?.notice ?? null : null;
   const kept = updatesListed ? data.updates?.kept ?? [] : [];
   const unavailable = data.issues.needs || data.needs?.coverage.state === 'unavailable';
@@ -979,7 +1035,7 @@ function App() {
   // The context pane belongs to the view: provenance and links beside work, mode-specific
   // guidance/preview beside New work, AppsInspector beside Apps, the Appearance live preview
   // beside Settings > Appearance, and nothing beside Settings > Accounts or other Settings sections.
-  const rightKind = focusedWorkspace || history ? null : tab === 'settings' ? (settingsSection === 'appearance' ? 'preview' : null)
+  const rightKind = covered ? null : tab === 'settings' ? (settingsSection === 'appearance' ? 'preview' : null)
     : tab;
   const rightTitle = rightKind === 'new' ? newWorkContextTitle(newWork.mode)
     : rightKind === 'apps' ? (inspectorApp?.name ?? 'Apps')
@@ -1015,6 +1071,21 @@ function App() {
     if (!next.delete(key)) next.add(key);
     return next;
   });
+  // 113: Dude's current next step, or else the newest request that Dude waits for. While the user writes an answer, its card stays, even if Dude has a
+  // newer one by now. An item's own page already has `Open in Review`, so it needs no card for its mockup (FR-005).
+  const current = data.needs?.next, nextStep = writing && writing.step.id !== current?.id ? writing.step : current;
+  const waiting = !nextStep && data.needs?.requests.findLast(record => record.phase === 'pending');
+  const ownMockup = waiting && tab === 'context' && ['overview', 'design'].includes(itemView.tab)
+    && reviewable(selectedRow?.context, waiting);
+  const next = nextStep ? stepProps(nextStep) : waiting && !ownMockup ? requestProps(waiting) : null;
+  // WebKit lets a page jump when something above the user's place appears or goes. So the page moves along with the card.
+  // Review, its history, and the image editor cover all pages, and the page loses its place. So it gets that back afterwards.
+  useLayoutEffect(() => {
+    const panel = shownPanel(), before = cardSpace.current, space = cardSpaceIn(panel);
+    if (!panel) { before.covered = true; return; }
+    if (before.tab === tab && before.scrolled && (before.covered || space !== before.space)) panel.scrollTop = before.scrolled + space - before.space;
+    cardSpace.current = { tab, space, scrolled: panel.scrollTop };
+  }, [next?.card.id, next?.card.sent, tab, covered]);
   const lanes = Object.keys(LANE).map(lane => [lane, rows.filter(row => row.lane === lane).length]).filter(([, count]) => count);
   const appsCtl = {
     data, view: appsView, setView: setAppsView, installed: installedApps, available: availableApps,
@@ -1041,15 +1112,15 @@ function App() {
     <section className="dude-pane-section"><h3>Coverage</h3><p>{inbox.coverage}</p></section>
     <section className="dude-pane-section"><h3>Unread and read</h3><p className="dude-eyebrow">Unread items are bold with a dot.
       Opening a message marks it read; use its envelope button or Mark as unread to revisit it. Read state stays in this tab.</p></section>
-    <section className="dude-pane-section"><h3>What arrives here</h3><p className="dude-eyebrow">Only owner-issued requests: Getting
-      started, Clarification, Scope choice, Design review, Permission, and Host observation.</p></section>
+    <section className="dude-pane-section"><h3>What arrives here</h3><p className="dude-eyebrow">What you have to do for Dude's current <code>Next:</code>,
+      and everything that Dude is waiting for.</p></section>
     <section className="dude-pane-section"><h3>Receipts</h3><p className="dude-eyebrow">Sent means delivered. Accepted means the owner
       recognized it. Applied appears only when the owner reports the change.</p></section>
   </> : rightKind === 'new' ? <NewWorkContext draft={newWork} rows={rows} data={data} onAccounts={openAccounts} />
     : rightKind === 'preview' ? <AppearanceLivePreview onBack={drawer === 'right' ? closeDrawer : null} />
     : rightKind === 'apps' ? <AppsInspector ctl={appsCtl} />
     : rightKind === 'context' ? (selectedRow ? <FeatureDetails data={data} row={selectedRow} p={orientation} links={links} view={itemView}
-      onOpen={openWork} onSelectRequest={record => selectRequest(requestKey(data.needs, record))} />
+      onOpen={openWork} onSelectRequest={record => selectRequest(messageKey(data.needs, record))} />
       : <p className="dude-eyebrow">Details of the selected work item appear here.</p>)
       : rightKind ? <CatalogPane kind={rightKind} data={data} reveal={reveal} /> : null;
   // Below 1080px the context pane lives in its drawer; the selected record's details move with it.
@@ -1123,17 +1194,19 @@ function App() {
             Earlier session receipts no longer establish current authority. Nothing was resent. Saved work items and sealed feedback remain in their canonical sources.
           </Notice>}
           {VIEWS.map(value => <div key={value} id={`dude-panel-${value}`} role="tabpanel"
-            aria-label={TITLES[value]} hidden={focusedWorkspace || Boolean(history) || value !== tab}
+            aria-label={TITLES[value]} hidden={covered || value !== tab}
             ref={value === 'needs' ? needsPanel : undefined}
+            onScroll={event => { if (value === tab && !covered) cardSpace.current.scrolled = event.currentTarget.scrollTop; }}
             className={cn('dude-detail', value === 'settings' && 'dude-settings-panel',
               value === 'needs' && 'dude-needs-panel', value === 'apps' && 'dude-apps-panel')}>
+            {value === tab && value !== 'needs' && !covered && <NextCard heading={heading} {...next} />}
             {value === 'settings' ? (settingsActive || settingsReturn) && <Settings key={data.rootKey} data={data}
               active={settingsActive} section={settingsSection} onSection={setSettingsSection}
               sub={packsSub} onSub={setPacksSub} onPermission={openPermission} onAboutRead={setAboutRead}
               updates={{ updates: data.updates, updatesError: data.updatesError, onAction: data.updateAction, onUpdate: openUpdate }}
               onPreview={openPreview} previewShown={rightDocked} previewAsDialog={!docked} heading={titleRef}
               onOpenApp={openPackApp} targetPack={packTarget} />
-              : focusedWorkspace || history || value !== tab ? null : value === 'overview' ? <Workbench data={data} rows={rows} links={links}
+              : covered || value !== tab ? null : value === 'overview' ? <Workbench data={data} rows={rows} links={links}
                 selection={selection} wb={wb} onWb={next => {
                   // A new scope, filter, grouping, or view starts the list from its top; folding a group keeps the place.
                   if (['query', 'scope', 'group', 'view'].some(key => next[key] !== wb[key])) { scroll.current = 0; position.current = null; }
@@ -1154,7 +1227,8 @@ function App() {
                   data={data} onClose={closeAppAction} onApplied={handleAppActionApplied} />
               </>
               : value === 'context' ? (selectedRow ? <FeatureView key={data.rootKey} data={data} row={selectedRow} links={links} p={orientation}
-                view={itemView} onView={onItemView} onOpen={openWork} onInbox={() => navigate('needs')} onRequest={requestEntry}
+                view={itemView} onView={onItemView} onOpen={openWork} onInbox={() => navigate('needs')}
+                isReviewed={record => requestKey(data.needs, record) === reviewed} onSelectRequest={record => selectRequest(record && requestKey(data.needs, record))}
                 onReview={reviewEntry} onHistory={openHistory} onHistoryReady={restoreReturnFocus} />
                 : <div className="flex flex-col gap-3 min-w-0"><h1 className="dude-title" tabIndex={-1}>{selection ? `${captureNumber(selection)} ${contextTitle(selection)}`
                   : 'No work item is selected'}</h1>{selection ? <Notice intent="warning" title="The selected source is unavailable">
@@ -1169,7 +1243,7 @@ function App() {
                   onSelect={selectRequest} scopeTitle={scopeTitle(displayedRequest?.request.scope, rows)} browsingLabel={browsingLabel}
                   scopeName={scope => scopeTitle(scope, rows)} read={readKeys} onRead={markRead}
                   onReview={openReview} reviewedKey={reviewed}
-                  onReturn={settingsReturn ? returnToSettings : null}
+                  onReturn={settingsReturn ? returnToSettings : null} rows={rows} onItem={openWork} writing={writing} stepProps={stepProps}
                   returnLabel="Back to Add/import" />
                 {(notice || kept.length > 0) && <NeedsUpdates panel={needsPanel} notice={notice} kept={kept} onReview={openUpdate}
                   onLater={() => void later()} />}</>
@@ -1188,6 +1262,8 @@ function App() {
             onRestore={record => openReview(record, true)} />}
           {history && <ReviewHistory record={history.record} scopeTitle={scopeTitle(history.record.scope, rows)}
             browsingLabel={browsingLabel} onReturn={returnHistory} />}
+          {/* A new card says what it is, and the focus stays where it is. */}
+          <p className="dude-visually-hidden" role="status" data-next-status="">{next && <span key={next.card.id}>{kindWord(next.card.kind)}: {plain(next.card.title)}</span>}</p>
           <p className="dude-visually-hidden" role="status" aria-live="polite" aria-atomic="true" data-github-session-status="">{githubSaid.status}</p>
           <p className="dude-visually-hidden" role="alert" aria-atomic="true" data-github-session-alert="">{githubSaid.alert}</p>
         </main>

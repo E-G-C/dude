@@ -8267,6 +8267,8 @@ test('T002 Settings reads real local and configured-remote pack authorities only
       };
       const viewport = async (width, theme, height = 900, scale = 1) => {
         await aboutViewport(page, { width, height, scale }, theme, true);
+        // The open request has its card above Settings (113). In a short window, the page scrolls past it.
+        await evaluate(page, `document.querySelector('#dude-panel-settings').scrollTop = 10000`);
       };
       await navigate(page, null, 1440, 'light', new URL(instance.url).origin);
       await until(() => evaluate(page, `document.body.innerText.includes('Connected')
@@ -9377,7 +9379,7 @@ test('T002 production shell retains the mounted Review frame, markup, and caret 
             await click(`[...document.querySelectorAll('[aria-label="Message actions"] button')].find(node => node.innerText.trim() === 'Inbox')`);
           }
           await click(`[...document.querySelectorAll('#dude-panel-needs button')].find(node => node.textContent.includes(${JSON.stringify(request.prompt)}))`);
-          await click(button('Open Review'));
+          await click(button('Open in Review'));
           await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay'))
             && !document.querySelector('[aria-label="Box (B)"]').matches(':disabled,[aria-disabled="true"]')`),
           'retained Review active after Clear', 60_000);
@@ -10458,6 +10460,8 @@ test('074 About: local sections keep the Packs view, dialogs, focus, and unsent 
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 450, deviceScaleFactor: 1, mobile: false });
     await click('[data-pack-context="installed"]');
     await settleAboutAnimations(page);
+    // The open request has its card above Settings (113). In this short window, the page scrolls past it.
+    await evaluate(page, `document.querySelector('#dude-panel-settings').scrollTop = 10000`);
     const box = await evaluate(page, `(() => {
       const node = document.querySelector('[data-pack-scroll]'), r = node.getBoundingClientRect();
       return { x: r.x + r.width / 2, y: r.y + r.height / 2, overflow: node.scrollHeight - node.clientHeight };
@@ -17937,6 +17941,9 @@ test('073 Add/import: every phase from preparing to waiting for the owner, with 
     status = await phase('waiting_permission', 'Review the exact files and respond to this request in Inbox.');
     assert.equal(status.permission, permission.record.requestHandle, 'Open Inbox binds the permission handle');
     assert.equal(status.request.note, 'This import request is waiting for your permission response in Inbox.');
+    // The card above leads to the permission and back, too (113).
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-settings .dude-next button')].find(node => node.innerText.trim() === 'Open the permission')`);
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button')].find(node => node.innerText.trim() === 'Back to Add/import')`);
     await d.click('[data-import-permission]');
     const needs = await d.needs();
     t005AssertCard(needs, sample);
@@ -25258,8 +25265,8 @@ test('089 Redesign: email-client Inbox (unread/read, filters, Mark as unread, Ma
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes('Clarify API pagination default'))`);
     await until(() => evaluate(page, `document.querySelector('#dude-panel-needs')?.innerText.includes('No fixed choices were supplied with this request. Write your answer below.')`), 'reserved Response space shown');
     const detailHeadingStyle = await evaluate(page, `(() => {
-      const h1 = document.querySelector('#dude-panel-needs h1.dude-title.dude-request-title');
-      const body = document.querySelector('#dude-panel-needs p.dude-request-body');
+      const h1 = document.querySelector('#dude-panel-needs h1.dude-title.dude-next-title');
+      const body = document.querySelector('#dude-panel-needs .dude-next-message > header > .dude-prose');
       if (!h1 || !body) return null;
       const hs = getComputedStyle(h1);
       const bs = getComputedStyle(body);
@@ -25291,16 +25298,16 @@ test('089 Redesign: email-client Inbox (unread/read, filters, Mark as unread, Ma
       },
       {
         titleEndsWithEllipsis: true,
-        fontSize: '16px',
-        lineHeight: '22px',
-        fontWeight: '400',
+        fontSize: '20px',
+        lineHeight: '28px',
+        fontWeight: '600',
         noHorizontalOverflow: true,
         bodyText: factPrompt,
         bodyFontSize: '14px',
         bodyWrapsMultipleLines: true,
         bodyNoHorizontalOverflow: true,
       },
-      'Inbox open-request detail renders bounded 16px/22px/400 heading and full 14px wrapping body without horizontal overflow',
+      'Inbox open-request detail renders bounded 20px/28px/600 heading and full 14px wrapping body without horizontal overflow',
     );
     const factDetail = await evaluate(page, `document.querySelector('#dude-panel-needs').innerText`);
     assert.match(factDetail, /Save as work item keeps this text for later\. It does not answer the request or grant permission\./);
@@ -25317,7 +25324,7 @@ test('089 Redesign: email-client Inbox (unread/read, filters, Mark as unread, Ma
 
     // Verify remaining classes render cleanly, ending on preview to open preserved ReviewWorkspace!
     for (const [promptText, expectedText] of [
-      ['Choose starter workflow', 'Options from dude'],
+      ['Choose starter workflow', 'Options'],
       ['Select checkout retry policy', 'Ask for clarification instead'],
       ['Verify host notification sound', 'Headless cannot hear audio.'],
       ['Approve fixture cleanup', 'Deletes temp file.'],
@@ -25329,7 +25336,7 @@ test('089 Redesign: email-client Inbox (unread/read, filters, Mark as unread, Ma
 
     // Open ReviewWorkspace from preview request -> verify 7-tool floating toolbar, OverlayDrawer, hidden topbar/rail, clean exit.
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes('Review checkout canonical mock'))`);
-    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button')].find(b => b.textContent.trim() === 'Open Review')`);
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button')].find(b => b.textContent.trim() === 'Open in Review')`);
     await pauseReview(page);
     const reviewCheck = await evaluate(page, `({
       tools: ['Select (V)', 'Comment (C)', 'Box (B)', 'Circle (O)', 'Arrow (A)', 'Line (L)', 'Highlight (H)'].every(label => Boolean(document.querySelector(\`[data-review-tools] [aria-label="\${label}"]\`))),
@@ -25488,7 +25495,7 @@ test('111 hardening: Review boolean finalFocus, Captured->Defined promotion, lis
     await navigate(page, null, 1440, 'light', origin, 900);
     await until(() => evaluate(page, `document.body.innerText.includes('Connected')`), 'connected');
 
-    // 1. Ordered list markers in Inbox: decimal on .dude-needs-scope ol and .dude-needs-steps.
+    // 1. Ordered list markers in Inbox: decimal on .dude-needs-scope ol, and the numbers that .dude-next-steps draws itself.
     await clickRailTab(page, 'needs');
     await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 3`), '3 Inbox requests listed');
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes('Approve fixture cleanup'))`);
@@ -25500,11 +25507,11 @@ test('111 hardening: Review boolean finalFocus, Captured->Defined promotion, lis
     );
     await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(b => b.textContent.trim() === 'Inbox')`);
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes('Verify ordered steps marker'))`);
-    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-needs-steps'))`), 'manual observation steps list rendered');
+    await until(() => evaluate(page, `Boolean(document.querySelector('.dude-next-steps'))`), 'manual observation steps list rendered');
     assert.equal(
-      await evaluate(page, `getComputedStyle(document.querySelector('.dude-needs-steps')).listStyleType`),
-      'decimal',
-      '.dude-needs-steps keeps decimal list markers',
+      await evaluate(page, `[...document.querySelectorAll('.dude-next-steps[role="list"] > li')].every(node => getComputedStyle(node, '::before').content === 'counter(step)')`),
+      true,
+      '.dude-next-steps numbers every step and stays a list for a screen reader',
     );
     await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(b => b.textContent.trim() === 'Inbox')`);
 
@@ -25513,7 +25520,7 @@ test('111 hardening: Review boolean finalFocus, Captured->Defined promotion, lis
     //    - Opening Source then clicking Comments keeps focus inside Comments drawer / outside control (not stolen back to Source).
     //    - Opening Notes and more then clicking Source keeps focus on Source (not stolen back to Notes and more).
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes('Review checkout canonical mock'))`);
-    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button')].find(b => b.textContent.trim() === 'Open Review')`);
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button')].find(b => b.textContent.trim() === 'Open in Review')`);
     await pauseReview(page);
 
     const sourceButtonExpr = `[...document.querySelectorAll('[data-review-workspace] button')].find(b => b.textContent.trim() === 'Source')`;
@@ -26113,11 +26120,10 @@ test('098 T002: A2UI Inbox SDK (15 controls, live validation, per-node degradati
     // A. Fact #1: structured checkboxes + select + frozen You sent summary in settled view & History.
     await openInboxItem('Pick release targets and default theme');
     const fact1Intro = await evaluate(page, `({
-      header: document.querySelector('.dude-sinput-h h2')?.textContent?.trim(),
+      word: document.querySelector('.dude-next-word')?.textContent,
       noteCollapsed: !document.querySelector('.dude-sinote')?.open,
-      hasProtoTag: document.querySelector('.dude-sinput-h')?.textContent?.includes('separate future feature') ?? false,
     })`);
-    assert.deepEqual(fact1Intro, { header: 'Options from dude-spec-lead', noteCollapsed: true, hasProtoTag: false });
+    assert.deepEqual(fact1Intro, { word: 'Answer a question', noteCollapsed: true });
     await clickSettingsControl(page, `[...document.querySelectorAll('.dude-a2ui-opt')].find(el => el.textContent.includes('Stable channel'))`);
     await clickSettingsControl(page, `document.querySelector('.dude-a2ui-select-trigger')`);
     await until(() => evaluate(page, `Boolean(document.querySelector('[data-option-value="clearline"]'))`), 'select popup open');
@@ -26303,13 +26309,13 @@ test('098 T002: A2UI Inbox SDK (15 controls, live validation, per-node degradati
     // D. Manual observation: ordered Steps above .dude-sinput + file evidence attachment.
     await openInboxItem('Verify host theme contrast on embedded iframe');
     const manualLayout = await evaluate(page, `(() => {
-      const steps = document.querySelector('.dude-needs-steps');
+      const steps = document.querySelector('.dude-next-steps');
       const sinput = document.querySelector('.dude-sinput');
       return Boolean(steps && sinput && (steps.compareDocumentPosition(sinput) & Node.DOCUMENT_POSITION_FOLLOWING));
     })()`);
     assert.equal(manualLayout, true, 'manual_observation renders ordered Steps above .dude-sinput');
     await clickSettingsControl(page, `[...document.querySelectorAll('.dude-a2ui-opt')].find(el => el.textContent.includes('Contrast passed'))`);
-    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs label')].find(el => el.textContent.includes('Include the supplied source revision'))`);
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs label')].find(el => el.textContent.includes('Tell Dude which version of the file I checked'))`);
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response')`);
     const manualResult = JSON.parse((await toolPromises.get('t098-manual-a2ui')).textResultForLlm);
     assert.equal(manualResult.response.action, 'a2ui_submit');
@@ -26374,7 +26380,7 @@ test('098 T002: A2UI Inbox SDK (15 controls, live validation, per-node degradati
     const prevCheck = await evaluate(page, `({
       hasSinput: Boolean(document.querySelector('.dude-sinput')),
       hasA2ui: Boolean(document.querySelector('[data-a2ui-surface]')),
-      hasReviewBtn: document.querySelector('#dude-panel-needs')?.innerText?.includes('Open Review'),
+      hasReviewBtn: document.querySelector('#dude-panel-needs')?.innerText?.includes('Open in Review'),
     })`);
     assert.deepEqual(prevCheck, { hasSinput: false, hasA2ui: false, hasReviewBtn: true });
     await backToInbox();
@@ -26584,7 +26590,7 @@ test('098 T003: A2UI Inbox acceptance (4 eligible classes, 13 functions, 8 theme
     },
   });
 
-  // 3. manual_observation: ordered Steps above Options from <owner> + file revision evidence.
+  // 3. manual_observation: ordered Steps above the form + file revision evidence.
   publish({
     owner: 'dude-qa', requestRef: 't098-t003-manual',
     scope: { kind: 'feature', ideaPath: '.dude/ideas/011-beta-checkout.md', specPath: '.dude/specs/011-beta-checkout/spec.md' },
@@ -26829,29 +26835,27 @@ test('098 T003: A2UI Inbox acceptance (4 eligible classes, 13 functions, 8 theme
     await until(() => evaluate(page, `document.querySelector('.dude-rq-sent')?.innerText?.includes('30 days') && document.querySelector('#dude-panel-needs')?.innerText?.includes('Retention policy applied.')`), 'fact settled receipt visible');
     await backToInbox();
 
-    // 1c. manual_observation: ordered Steps rendered above Options from <owner> -> submit -> acknowledged applied.
+    // 1c. manual_observation: ordered Steps rendered above the form -> submit -> acknowledged applied.
     await openInboxItem('Inspect embedded host contrast and reflow');
     const manualStepsCheck = await evaluate(page, `(() => {
-      const steps = document.querySelector('.dude-needs-steps');
+      const steps = document.querySelector('.dude-next-steps');
       const sinput = document.querySelector('.dude-sinput');
       const items = [...(steps?.querySelectorAll('li') ?? [])].map(li => li.textContent.trim());
       return {
         above: Boolean(steps && sinput && (steps.compareDocumentPosition(sinput) & Node.DOCUMENT_POSITION_FOLLOWING)),
-        header: document.querySelector('.dude-sinput-h h2')?.textContent?.trim(),
         items,
       };
     })()`);
     assert.deepEqual(manualStepsCheck, {
       above: true,
-      header: 'Options from dude-qa',
       items: [
         'Switch the host palette to dark mode',
         'Inspect active chip and inline error contrast',
         'Confirm zero horizontal overflow at narrow width',
       ],
-    }, 'manual_observation renders ordered Steps above Options from <owner>');
+    }, 'manual_observation renders ordered Steps above the form');
     await clickSettingsControl(page, `[...document.querySelectorAll('.dude-a2ui-opt')].find(el => el.textContent.includes('Contrast and reflow verified'))`);
-    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs label')].find(el => el.textContent.includes('Include the supplied source revision'))`);
+    await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs label')].find(el => el.textContent.includes('Tell Dude which version of the file I checked'))`);
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response')`);
     const manualResult = JSON.parse((await toolPromises.get('t098-t003-manual')).textResultForLlm);
     assert.equal(manualResult.response.action, 'a2ui_submit');
@@ -27077,7 +27081,8 @@ test('098 T003: A2UI Inbox acceptance (4 eligible classes, 13 functions, 8 theme
               if (hidesOverflow && el.scrollWidth > el.clientWidth + 1) {
                 clipped.push({ reason: 'scrollWidth', text: el.textContent.trim().slice(0, 40), sw: el.scrollWidth, cw: el.clientWidth });
               }
-              if (r.right > cRect.right + 1.5 || r.right > window.innerWidth + 1.5) {
+              // A form has no frame of its own (113), so its options reach 8px into the space around the page.
+              if (r.right > cRect.right + (el.matches('.dude-a2ui-opt') ? 9.5 : 1.5) || r.right > window.innerWidth + 1.5) {
                 clipped.push({ reason: 'rightEdge', text: el.textContent.trim().slice(0, 40), right: Math.round(r.right), limit: Math.round(Math.min(cRect.right, window.innerWidth)) });
               }
             }
@@ -27459,7 +27464,7 @@ test('098 A2UI fallback regression: display-only and empty-children surfaces on 
     await clickRailTab(page, 'needs');
     await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 2`), 'both fallback regression requests listed');
 
-    // 1. Display-only Column -> [Text] surface must fall back instead of rendering an empty Options from <owner> A2UI surface.
+    // 1. Display-only Column -> [Text] surface must fall back instead of rendering an empty form.
     await openInboxItem('Choose rollout scope (display-only A2UI)');
     const displayOnlyState = await evaluate(page, `({
       hasA2uiSurface: Boolean(document.querySelector('[data-a2ui-surface]')),
@@ -27517,6 +27522,296 @@ test('098 A2UI fallback regression: display-only and empty-children surfaces on 
     await closeBd();
     fixture.cleanup();
   }
+});
+
+/*
+ * 124: forms and mini-apps that follow the official A2UI 1.0 spec. The library's own tests cover the data;
+ * these cases cover what a person sees, reaches, and hears, and what the page sends.
+ */
+const T124 = Object.freeze({ timeout: 120_000, concurrency: false });
+
+/** @param {string} prompt @param {unknown} a2ui */
+function request124(prompt, a2ui) {
+  return {
+    owner: 'dude', requestRef: `t124-${randomUUID()}`, revision: 'r1', class: 'fact',
+    scope: { kind: 'session' }, source: { kind: 'session', revision: 'r1' },
+    prompt, whyHuman: 'Only the user knows this.', unblocks: 'The next step', blocking: true,
+    fields: { input: { kind: 'text' } }, a2ui,
+  };
+}
+
+/** Open a published form in the Inbox. @param {any} canvas @param {string} prompt @param {number} [width] */
+async function open124Form({ page, origin }, prompt, width = 420) {
+  await navigate(page, null, width, 'light', origin);
+  await clickRailTab(page, 'needs');
+  await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(row => row.textContent.includes(${JSON.stringify(prompt)}))`);
+  await until(() => evaluate(page, `Boolean(document.querySelector('.dude-sinput [data-a2ui-surface]'))`), `the form "${prompt}" is shown`);
+}
+
+/** Whether the open request has Canvas's own button. A form with a button of its own needs none (113). @param {Cdp} page */
+const hasSendResponse = page => evaluate(page, `[...document.querySelectorAll('#dude-panel-needs button')].some(node => node.textContent.trim() === 'Send response')`);
+
+/** What a screen reader gets for one element, or null when it is hidden from it. @param {Cdp} page @param {string} selector */
+async function spoken124(page, selector) {
+  const { result } = await page.send('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(selector)})` });
+  const { nodes: [node] } = await page.send('Accessibility.getPartialAXTree', { objectId: result.objectId, fetchRelatives: false });
+  return node.ignored ? null : { name: node.name?.value ?? '', description: node.description?.value ?? '' };
+}
+
+test('124 Inbox list: each input belongs to its entry, a blocked button says why, and the agent learns which entry was clicked', T124, async context => {
+  if (!t010BrowserReady(context)) return;
+  const reason = 'Enter the number of guests first.';
+  const form = {
+    version: '1.0',
+    messages: [{
+      version: '1.0',
+      createSurface: {
+        surfaceId: 't124-book',
+        dataModel: { restaurants: [{ name: 'The Golden Fork', guests: '' }, { name: 'Pizzeria Roma', guests: '' }] },
+        components: [
+          { id: 'root', component: 'Tabs', tabs: [{ title: 'Restaurants', child: 'list' }, { title: 'Help', child: 'help' }] },
+          { id: 'help', component: 'Text', text: 'Pick one restaurant.' },
+          { id: 'list', component: 'List', children: { path: '/restaurants', componentId: 'entry' } },
+          { id: 'entry', component: 'Column', children: ['name', 'guests', 'book'] },
+          { id: 'name', component: 'Text', text: { '@path': 'name' } },
+          { id: 'guests', component: 'TextField', label: 'Guests', value: { '@path': 'guests' } },
+          {
+            id: 'book', component: 'Button', label: 'Book now',
+            '@checks': [{ condition: { '@call': 'required', args: { value: { '@path': 'guests' } } }, message: reason }],
+            action: { event: { name: 'book_now', context: { restaurant: { '@path': 'name' }, guests: { '@path': 'guests' } } } },
+          },
+        ],
+      },
+    }],
+  };
+  await runAboutCase(context, 't124-list', { packs: { library: false }, upstream: null }, async canvas => {
+    const { page, provider, session } = canvas;
+    const controller = new AbortController();
+    const answer = provider.tool.handler({ op: 'request', request: request124('Where do you want to eat?', form) }, {
+      sessionId: session.sessionId, toolName: 'dude_needs_you', toolCallId: randomUUID(), signal: controller.signal,
+    });
+    try {
+      await until(() => provider.read().requests.length === 1, 'the form is published');
+      await open124Form(canvas, 'Where do you want to eat?');
+      const look = () => evaluate(page, `({
+        blocked: [...document.querySelectorAll('[data-a2ui-action="book_now"]')].map(button => button.getAttribute('aria-disabled') === 'true'),
+        reasons: [...document.querySelectorAll('.dude-a2ui-reason')].map(note => note.innerText.trim()),
+        guests: [...document.querySelectorAll('.dude-sinput input')].map(input => input.value),
+        tabMarks: document.querySelectorAll('[data-a2ui-tab-has-error]').length,
+      })`);
+      const button = index => `document.querySelectorAll('[data-a2ui-action="book_now"]')[${index}]`;
+      assert.deepEqual(await look(), { blocked: [true, true], reasons: [reason, reason], guests: ['', ''], tabMarks: 0 },
+        'both buttons are blocked, the reason is visible text, and a blocked button is no error on its tab');
+
+      // The keyboard reaches the blocked button, a screen reader reads the reason with it, and pressing it sends nothing.
+      await focus(page, '.dude-sinput input');
+      await key(page, 'Tab');
+      assert.equal(await evaluate(page, `document.activeElement === ${button(0)}`), true, 'Tab reaches the blocked button');
+      assert.deepEqual(await spoken124(page, '[data-a2ui-action="book_now"]'), { name: 'Book now', description: reason });
+      await key(page, 'Enter');
+
+      await evaluate(page, `document.querySelectorAll('.dude-sinput input')[1].focus()`);
+      await page.send('Input.insertText', { text: '4' });
+      await until(async () => !(await look()).blocked[1], 'the second entry unblocks its own button');
+      assert.deepEqual(await look(), { blocked: [true, false], reasons: [reason], guests: ['', '4'], tabMarks: 0 },
+        'the input wrote to its own entry, and only the rule of that entry is met');
+
+      assert.equal(await hasSendResponse(page), false, 'the form has buttons of its own, so Canvas adds none');
+      assert.equal(provider.read().requests[0].phase, 'pending', 'nothing was sent so far');
+
+      // The rule of the first entry doesn't block the second one.
+      await clickSettingsControl(page, button(1));
+      await until(() => provider.read().requests[0].phase === 'awaiting_acknowledgment', 'the click on the second entry is accepted');
+      const { response } = JSON.parse((await answer).textResultForLlm);
+      assert.deepEqual(
+        [response.actionName, response.sourceComponentId, response.entryPath, response.actionContext],
+        ['book_now', 'book', '/restaurants/1', { restaurant: 'Pizzeria Roma', guests: '4' }],
+      );
+      assert.deepEqual(response.dataModel.restaurants.map(entry => entry.guests), ['', '4']);
+      await until(() => evaluate(page, `document.querySelector('.dude-rq-sent')?.innerText.replace(/\\s+/g, ' ').includes('Guests (2) 4')`), '"You sent" names the entry');
+    } finally {
+      controller.abort();
+      await answer;
+    }
+  });
+});
+
+test('124 Inbox button: a form that is just one button is answered with it, and Canvas adds no "Send response"', T124, async context => {
+  if (!t010BrowserReady(context)) return;
+  const prompt = 'Publish the release?';
+  const form = {
+    version: '1.0',
+    surfaceId: 't124-button',
+    components: [{ id: 'root', component: 'Button', label: 'Approve', action: { event: { name: 'approve' } } }],
+  };
+  await runAboutCase(context, 't124-button', { packs: { library: false }, upstream: null }, async canvas => {
+    const { page, provider, session } = canvas;
+    const controller = new AbortController();
+    const answer = provider.tool.handler({ op: 'request', request: request124(prompt, form) }, {
+      sessionId: session.sessionId, toolName: 'dude_needs_you', toolCallId: randomUUID(), signal: controller.signal,
+    });
+    try {
+      await until(() => provider.read().requests.length === 1, 'the form is published');
+      await open124Form(canvas, prompt);
+      assert.equal(await hasSendResponse(page), false, 'its button is the only one that sends the form');
+      await clickSettingsControl(page, `document.querySelector('[data-a2ui-action="approve"]')`);
+      await until(() => provider.read().requests[0].phase === 'awaiting_acknowledgment', 'the click is accepted');
+      const { response } = JSON.parse((await answer).textResultForLlm);
+      assert.deepEqual([response.actionName, response.sourceComponentId], ['approve', 'root']);
+    } finally {
+      controller.abort();
+      await answer;
+    }
+  });
+});
+
+test('124 official screens: layout, icons, and names for screen readers in the Inbox', T124, async context => {
+  if (!t010BrowserReady(context)) return;
+  const fixture = name => JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts', 'fixtures', '124-canvas-official-a2ui', name), 'utf8'));
+  const screens = fixture('screens.json');
+  // The Inbox takes only forms that a user can answer.
+  const cases = fixture('behavior.json').surfaces.filter(({ accessibility, messages }) => accessibility && JSON.stringify(messages).includes('"Button"'));
+  await runAboutCase(context, 't124-screens', { packs: { library: false }, upstream: null }, async canvas => {
+    const { page } = canvas;
+    await canvas.ask(request124('Play music', { version: '1.0', messages: screens['music-player'] }));
+    await canvas.ask(request124('Enter your name', { version: '1.0', messages: screens['scaffold-complex-layout'] }));
+    for (const { name, messages } of cases) await canvas.ask(request124(name, { version: '1.0', messages }));
+    await canvas.ask(request124('Read it aloud', {
+      version: '1.0',
+      messages: [{
+        version: '1.0',
+        createSurface: {
+          surfaceId: 't124-names',
+          components: [
+            { id: 'root', component: 'Column', children: ['sides', 'city', 'size', 'pay', 'extras'] },
+            { id: 'sides', component: 'Row', children: ['steps', 'order', 'middle', 'bottom'] },
+            { id: 'steps', component: 'Text', text: 'Ordered\n\nPacked\n\nSent\n\nDelivered' },
+            { id: 'middle', component: 'Row', align: 'center', children: ['remove'] },
+            { id: 'bottom', component: 'List', direction: 'horizontal', align: 'end', children: ['dialog'] },
+            { id: 'order', component: 'Card', title: 'Order 7', child: 'total' },
+            { id: 'total', component: 'Text', text: '3 items' },
+            { id: 'remove', component: 'Button', child: 'cross', action: { event: { name: 'remove' } } },
+            { id: 'cross', component: 'Text', text: '✕', '@accessibility': { label: 'Remove the order', description: 'You can undo this.' } },
+            { id: 'dialog', component: 'Modal', trigger: 'more', content: 'details' },
+            { id: 'more', component: 'Button', label: '…', '@accessibility': { label: 'More about the order' }, action: { event: { name: 'more' } } },
+            { id: 'details', component: 'Text', text: 'Arrives on Friday.' },
+            { id: 'city', component: 'TextField', placeholder: 'Search for a city', value: { '@path': '/city' } },
+            { id: 'size', component: 'ChoicePicker', variant: 'select', placeholder: 'Choose a size', options: [{ label: 'Small', value: 's' }], value: { '@path': '/size' } },
+            { id: 'pay', component: 'ChoicePicker', displayStyle: 'chips', options: [{ label: 'By card', value: 'c' }], value: { '@path': '/pay' } },
+            { id: 'extras', component: 'ChoicePicker', displayStyle: 'chips', variant: 'multipleSelection', options: [{ label: 'Gift wrap', value: 'g' }], value: { '@path': '/extras' } },
+          ],
+        },
+      }],
+    }));
+    /** @param {string[]} ids */
+    const boxes = ids => evaluate(page, `Object.fromEntries(${JSON.stringify(ids)}.map(id => {
+      const { left, right, top, bottom, width } = document.querySelector('[data-a2ui-component-id="' + id + '"]').getBoundingClientRect();
+      return [id, { left: Math.round(left), right: Math.round(right), top: Math.round(top), bottom: Math.round(bottom), width: Math.round(width), center: Math.round((left + right) / 2) }];
+    }))`);
+
+    await open124Form(canvas, 'Play music');
+    assert.deepEqual(await evaluate(page, `({
+      icons: [...document.querySelectorAll('.dude-sinput [data-a2ui-icon]')].map(icon => icon.dataset.a2uiIcon),
+      dots: document.querySelectorAll('.dude-sinput [data-a2ui-icon-fallback]').length,
+      position: document.querySelector('.dude-sinput input[type="range"]').value,
+      overflow: document.documentElement.scrollWidth - innerWidth,
+    })`), { icons: ['skipprevious', 'pause', 'skipnext'], dots: 0, position: '0.45', overflow: 0 }, 'the name of the second icon comes from the data');
+    const player = await boxes(['main_column', 'current_time', 'total_time', 'song_title', 'play_btn']);
+    assert.deepEqual([player.current_time.left, player.total_time.right], [player.main_column.left, player.main_column.right],
+      '`spaceBetween` spreads a row over the whole width, also in a centered column');
+    for (const id of ['song_title', 'play_btn']) assert.ok(Math.abs(player[id].center - player.main_column.center) <= 1, `${id} is centered: ${JSON.stringify(player)}`);
+    for (const [selector, name] of [['input[type="range"]', 'progress'], ['[data-a2ui-action="previous"]', 'prev_btn'], ['[data-a2ui-action="playPause"]', 'play_btn']]) {
+      assert.equal((await spoken124(page, `.dude-sinput ${selector}`))?.name, name, 'a control without a label is named by its ID');
+    }
+
+    await open124Form(canvas, 'Enter your name', 900);
+    const profile = await boxes(['form_row', 'first_name', 'last_name']);
+    assert.deepEqual([profile.first_name.top, profile.first_name.width, profile.first_name.left, profile.last_name.right],
+      [profile.last_name.top, profile.last_name.width, profile.form_row.left, profile.form_row.right], '`weight` shares out the whole row');
+
+    assert.equal(cases.length, 2);
+    for (const { name, accessibility } of cases) {
+      await open124Form(canvas, name);
+      for (const [id, expected] of Object.entries(accessibility)) {
+        const selector = `[data-a2ui-component-id="${id}"]`;
+        const spoken = await spoken124(page, selector);
+        if (expected.hidden) {
+          assert.equal(spoken, null, `${id} is hidden from screen readers`);
+          assert.equal(await evaluate(page, `(() => { const node = document.querySelector(${JSON.stringify(selector)}); node.focus(); return document.activeElement === node; })()`), false, `${id} can't be focused`);
+          continue;
+        }
+        if (expected.label) assert.deepEqual(spoken, { name: expected.label, description: expected.description }, 'an explicit label wins over the visible text');
+        assert.equal(await evaluate(page, `document.querySelector(${JSON.stringify(selector)}).getAttribute('aria-live')`), expected.live ?? null);
+      }
+    }
+
+    await open124Form(canvas, 'Read it aloud');
+    for (const [id, name, description = '', control = ''] of [
+      ['order', 'Order 7'], ['remove', 'Remove the order', 'You can undo this.'], ['more', 'More about the order'],
+      ['city', 'Search for a city', '', ' input'], ['size', 'Choose a size', '', ' [role="combobox"]'],
+    ]) {
+      assert.deepEqual(await spoken124(page, `[data-a2ui-component-id="${id}"]${control}`), { name, description },
+        'a visible title names a card, a button speaks for the text inside it, the button of a dialog keeps its own label, and a placeholder names a control without a label');
+    }
+    const beside = await boxes(['steps', 'order', 'total', 'remove', 'more']);
+    /** The free space above and below a part, measured on the taller part beside it. @param {string} id */
+    const free = id => [beside[id].top - beside.steps.top, beside.steps.bottom - beside[id].bottom];
+    const [above, below] = free('remove');
+    assert.ok(above > 20 && Math.abs(above - below) <= 1, `\`align: center\` centers a row beside a taller part: ${JSON.stringify(beside)}`);
+    assert.ok(free('more')[0] > 20 && free('more')[1] === 0, `\`align: end\` puts a list at the bottom: ${JSON.stringify(beside)}`);
+    assert.ok(free('order').join() === '0,0' && free('total')[1] > 30, `a card grows with it and keeps its text at the top: ${JSON.stringify(beside)}`);
+    assert.deepEqual(await evaluate(page, `['pay', 'extras'].map(id => {
+      const mark = document.querySelector('[data-a2ui-component-id="' + id + '"] .dude-a2ui-chip-mark');
+      return parseFloat(getComputedStyle(mark).borderTopLeftRadius) >= mark.offsetWidth / 2;
+    })`), [true, false], 'the empty mark of a chip is round when only one can be picked, and square when several can');
+    assert.deepEqual(canvas.foreign(), [], 'no official screen loads anything');
+  });
+});
+
+test('124 mini-app list: a button sends the context of its own entry, and the rule of another button does not block it', T124, async context => {
+  if (!t010BrowserReady(context)) return;
+  const surface = [{
+    version: '1.0',
+    createSurface: {
+      surfaceId: 'writing:prose-polisher',
+      catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+      dataModel: { ideas: [{ text: 'Shorter' }, { text: 'Friendlier' }] },
+      components: [
+        { id: 'root', component: 'Column', children: ['ideas', 'all'] },
+        { id: 'ideas', component: 'List', children: { path: '/ideas', componentId: 'use' } },
+        { id: 'use', component: 'Button', label: { '@path': 'text' }, action: { event: { name: 'use_idea', context: { idea: { '@path': 'text' } } } } },
+        { id: 'all', component: 'Button', label: 'Use all', '@checks': [{ condition: { '@path': '/sure' } }], action: { event: { name: 'use_all' } } },
+      ],
+    },
+  }];
+  await runAboutCase(context, 't124-mini-app', {
+    packs: { library: false },
+    upstream: null,
+    agui: true,
+    prepare: workspace => {
+      t083Engine(workspace);
+      fs.rmSync(path.join(workspace.root, 'packs'), { recursive: true, force: true });
+      fs.cpSync(path.join(ROOT, 'packs', 'writing'), path.join(workspace.root, 'packs', 'writing'), { recursive: true });
+      workspace.write('.dude/metadata/profile.md', '# Install Profile\n\n```json\n{"installed":{}}\n```\n');
+      const added = spawnSync(process.execPath, [
+        path.join(ROOT, '.github', 'skills', 'dude-compose', 'compose.mjs'),
+        'add', 'writing', '--root', workspace.root, '--library', path.join(workspace.root, 'packs'), '--no-fetch',
+      ], { encoding: 'utf8', windowsHide: true });
+      assert.equal(added.status, 0, added.stderr || added.stdout);
+      workspace.write('.github/apps/dude-pack-writing-prose-polisher/surface.json', JSON.stringify(surface));
+    },
+  }, async canvas => {
+    const { page, session } = canvas;
+    session.send = async () => 't124-message';
+    await navigate(page, null, 420, 'light', canvas.origin);
+    await clickRailTab(page, 'apps');
+    await clickSettingsControl(page, `document.querySelector('[data-app-tile="writing/prose-polisher"]')`);
+    await until(() => evaluate(page, `document.querySelectorAll('[data-a2ui-action="use_idea"]').length === 2`), 'the app shows a button for each idea');
+    await clickSettingsControl(page, `document.querySelectorAll('[data-a2ui-action="use_idea"]')[1]`);
+    await until(() => evaluate(page, `document.querySelector('[data-app-status-badge]')?.dataset.appStatusBadge === 'running'`), 'the run started');
+    const { action } = JSON.parse(canvas.requests.find(({ url }) => url.endsWith('/api/ag-ui/runs')).body).forwardedProps.a2uiAction;
+    assert.deepEqual([action.name, action.sourceComponentId, action.context], ['use_idea', 'use', { idea: 'Friendlier' }]);
+  });
 });
 
 test('113 T001: Click-first native Inbox permission form (Action summary, collapsed/expanded Technical details, zero typing consent & decline, unified action row, exclusive panels, isolated capture validation, settled read-only state, 9 themes WCAG AA, 5 viewports, forced-colors)', {
@@ -27670,7 +27965,7 @@ test('113 T001: Click-first native Inbox permission form (Action summary, collap
     },
   });
 
-  // 5. Non-permission request to verify .dude-needs-meta[aria-label="Request scope"] stays intact on non-permission classes.
+  // 5. Non-permission request: its exact scope is in the collapsed Technical details.
   publish({
     owner: 'dude',
     requestRef: 't113-non-perm-fact',
@@ -27724,19 +28019,20 @@ test('113 T001: Click-first native Inbox permission form (Action summary, collap
     await clickRailTab(page, 'needs');
     await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 5`), 'all 5 Feature 113 requests listed');
 
-    // 0. Non-permission request retains .dude-needs-meta[aria-label="Request scope"].
+    // 0. A non-permission request has its exact scope in the collapsed Technical details.
     await openInboxItem('Non-permission request retains Request scope metadata');
     const nonPermScope = await evaluate(page, `(() => {
-      const scope = document.querySelector('#dude-panel-needs section.dude-needs-meta[aria-label="Request scope"]');
+      const details = document.querySelector('#dude-panel-needs .dude-next-message > details.dude-perm-details');
+      const scope = details?.querySelector('[aria-label="Request scope"]');
       return {
-        present: Boolean(scope),
-        hasIdea: scope?.innerText?.includes('.dude/ideas/011-beta-checkout.md') ?? false,
-        hasSpec: scope?.innerText?.includes('.dude/specs/011-beta-checkout/spec.md') ?? false,
-        hasRef: scope?.innerText?.includes('Request: t113-non-perm-fact') ?? false,
+        open: details?.open,
+        hasIdea: scope?.textContent.includes('.dude/ideas/011-beta-checkout.md') ?? false,
+        hasSpec: scope?.textContent.includes('.dude/specs/011-beta-checkout/spec.md') ?? false,
+        hasRef: details?.textContent.includes('t113-non-perm-fact') ?? false,
       };
     })()`);
-    assert.deepEqual(nonPermScope, { present: true, hasIdea: true, hasSpec: true, hasRef: true },
-      'non-permission requests retain .dude-needs-meta[aria-label="Request scope"]');
+    assert.deepEqual(nonPermScope, { open: false, hasIdea: true, hasSpec: true, hasRef: true },
+      'non-permission requests keep their exact scope in Technical details');
     await backToInbox();
 
     // 1. Session-scoped permission default view: quiet header scope, flat hairline Action summary, decimal Items affected without inline hashes, collapsed Technical details, zero typing confirmation, unified wrapping row.
@@ -27798,7 +28094,7 @@ test('113 T001: Click-first native Inbox permission form (Action summary, collap
     })()`);
 
     assert.equal(sessionView.hasScopeSlab, false, 'FR-001/D2: permission omits stacked Request scope slab');
-    assert.deepEqual(sessionView.headerMetaSpans, ['Permission', 'Blocking', 'From dude-ops', 'This session · no canonical work item'],
+    assert.deepEqual(sessionView.headerMetaSpans, ['Allow', 'Dude is waiting for this', 'From dude-ops', 'This session · no canonical work item'],
       'D2: permission shows quiet scope in header meta');
     assert.equal(sessionView.surfaceIsHairline, true, 'FR-001: Action summary uses flat hairline .dude-sinput.dude-needs-scope.dude-perm-surface');
     assert.equal(sessionView.surfaceIsLegacySlab, false, 'FR-001: Action summary does not use legacy .dude-scope');
@@ -28336,7 +28632,7 @@ test('113 T001: Click-first native Inbox permission form (Action summary, collap
   }
 });
 
-test('114 T002: Canvas Inbox request titles and bodies (explicit title/body, identical dedup, legacy >60 fallback, body-only search, History, aria labels, Why disclosure, and Review header/Source body)', {
+test('114 T002: Canvas Inbox request titles and bodies (explicit title/body, identical dedup, legacy >60 fallback, body-only search, History, aria labels, visible reason, and Review header/Source body)', {
   timeout: 300_000,
   concurrency: false,
 }, async context => {
@@ -28399,7 +28695,7 @@ test('114 T002: Canvas Inbox request titles and bodies (explicit title/body, ide
     },
   });
 
-  // 2. Identical title and prompt (dedup omits .dude-request-body).
+  // 2. Identical title and prompt (dedup omits the text).
   publish({
     owner: 'dude-release',
     requestRef: 't114-dedup',
@@ -28522,13 +28818,13 @@ test('114 T002: Canvas Inbox request titles and bodies (explicit title/body, ide
     })()`);
     await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 4`), 'clearing search restores all 4 pending rows');
 
-    // C. Open explicit title/body request: verify 16px/22px/400 heading, 14px body verbatim, and collapsed Why disclosure.
+    // C. Open explicit title/body request: verify 20px/28px/600 heading, 14px body verbatim, the reason, and collapsed Technical details.
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes(${JSON.stringify(explicitTitle)}))`);
-    await until(() => evaluate(page, `document.querySelector('#dude-panel-needs h1.dude-request-title')?.textContent?.trim() === ${JSON.stringify(explicitTitle)}`), 'explicit detail heading shown');
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-needs h1.dude-next-title')?.textContent?.trim() === ${JSON.stringify(explicitTitle)}`), 'explicit detail heading shown');
     const explicitDetail = await evaluate(page, `(() => {
-      const h1 = document.querySelector('#dude-panel-needs h1.dude-title.dude-request-title');
-      const body = document.querySelector('#dude-panel-needs p.dude-request-body');
-      const why = document.querySelector('#dude-panel-needs details.dude-request-why');
+      const h1 = document.querySelector('#dude-panel-needs h1.dude-title.dude-next-title');
+      const [body, why] = document.querySelectorAll('#dude-panel-needs .dude-next-message > header > .dude-prose');
+      const details = document.querySelector('#dude-panel-needs .dude-next-message > details.dude-perm-details');
       const hs = getComputedStyle(h1);
       const bs = getComputedStyle(body);
       return {
@@ -28537,55 +28833,49 @@ test('114 T002: Canvas Inbox request titles and bodies (explicit title/body, ide
         body: body?.textContent,
         bSize: bs.fontSize,
         bLineRatio: parseFloat(bs.lineHeight) / parseFloat(bs.fontSize),
-        whyPresent: Boolean(why),
-        whyOpenInitially: Boolean(why?.open),
-        whySummary: why?.querySelector('summary')?.textContent?.trim(),
+        why: why?.innerText,
+        detailsOpenInitially: details?.open,
+        detailsSummary: details?.querySelector('summary')?.textContent?.trim(),
       };
     })()`);
     assert.equal(explicitDetail.title, explicitTitle);
-    assert.equal(explicitDetail.hSize, '16px');
-    assert.equal(explicitDetail.hLine, '22px');
-    assert.equal(explicitDetail.hWeight, '400');
-    assert.equal(explicitDetail.body, explicitBody, 'explicit body rendered verbatim in .dude-request-body');
+    assert.equal(explicitDetail.hSize, '20px');
+    assert.equal(explicitDetail.hLine, '28px');
+    assert.equal(explicitDetail.hWeight, '600');
+    assert.equal(explicitDetail.body, explicitBody, 'explicit body rendered verbatim');
     assert.equal(explicitDetail.bSize, '14px');
     assert.ok(explicitDetail.bLineRatio >= 1.4, `expected readable body line-height ratio >= 1.4, got ${explicitDetail.bLineRatio}`);
-    assert.equal(explicitDetail.whyPresent, true);
-    assert.equal(explicitDetail.whyOpenInitially, false, 'Why this needs you starts collapsed');
-    assert.equal(explicitDetail.whySummary, 'Why this needs you');
+    assert.equal(explicitDetail.why, 'Retry behavior affects duplicate-charge risk.', 'the reason needs no click');
+    assert.equal(explicitDetail.detailsOpenInitially, false, 'Technical details start collapsed');
+    assert.equal(explicitDetail.detailsSummary, 'Technical details');
 
-    // Expand Why this needs you and confirm whyHuman & unblocks.
-    await clickSettingsControl(page, `document.querySelector('#dude-panel-needs details.dude-request-why > summary')`);
-    const whyText = await evaluate(page, `document.querySelector('#dude-panel-needs details.dude-request-why')?.innerText`);
-    assert.match(whyText, /Retry behavior affects duplicate-charge risk\./);
-    assert.match(whyText, /Finalize checkout retry implementation/);
+    // Expand Technical details and confirm unblocks.
+    await clickSettingsControl(page, `document.querySelector('#dude-panel-needs details.dude-perm-details > summary')`);
+    const detailsText = await evaluate(page, `document.querySelector('#dude-panel-needs details.dude-perm-details')?.innerText`);
+    assert.match(detailsText, /Finalize checkout retry implementation/);
 
-    // D. Identical title/prompt deduplication omits .dude-request-body.
+    // D. Identical title/prompt deduplication omits the text and leaves the reason.
     await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(b => b.textContent.trim() === 'Inbox')`);
     await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 4`), 'returned to Inbox list');
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes(${JSON.stringify(dedupTitle)}))`);
-    await until(() => evaluate(page, `document.querySelector('#dude-panel-needs h1.dude-request-title')?.textContent?.trim() === ${JSON.stringify(dedupTitle)}`), 'dedup detail opened');
-    assert.equal(
-      await evaluate(page, `document.querySelector('#dude-panel-needs p.dude-request-body') === null`),
-      true,
-      'identical title and trimmed prompt omits redundant .dude-request-body',
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-needs h1.dude-next-title')?.textContent?.trim() === ${JSON.stringify(dedupTitle)}`), 'dedup detail opened');
+    assert.deepEqual(
+      await evaluate(page, `[...document.querySelectorAll('#dude-panel-needs .dude-next-message > header > .dude-prose')].map(node => node.innerText)`),
+      ['Release channel choice is human-owned.'],
+      'identical title and trimmed prompt omits the redundant text',
     );
-    assert.equal(
-      await evaluate(page, `document.querySelectorAll('#dude-panel-needs details.dude-request-why').length`),
-      1,
-      'exactly one Why disclosure renders in detail view',
-    );
-    assert.equal(
-      await evaluate(page, `document.querySelector('#dude-panel-needs details.dude-request-why')?.open`),
-      false,
-      'Why disclosure resets to collapsed on newly opened request',
+    assert.deepEqual(
+      await evaluate(page, `[...document.querySelectorAll('#dude-panel-needs details.dude-perm-details')].map(node => node.open)`),
+      [false],
+      'the one Technical details resets to collapsed on a newly opened request',
     );
 
     // E. Legacy >60-char prompt-only detail shows bounded <= 60-char title and complete untruncated body.
     await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(b => b.textContent.trim() === 'Inbox')`);
     await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 4`), 'returned to Inbox list');
     await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes('dude-legacy'))`);
-    await until(() => evaluate(page, `document.querySelector('#dude-panel-needs p.dude-request-body')?.textContent === ${JSON.stringify(legacyLongPrompt)}`), 'legacy detail shows full untruncated prompt in body');
-    const legacyHeading = await evaluate(page, `document.querySelector('#dude-panel-needs h1.dude-request-title')?.textContent?.trim()`);
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-needs .dude-next-message > header > .dude-prose')?.textContent === ${JSON.stringify(legacyLongPrompt)}`), 'legacy detail shows full untruncated prompt in body');
+    const legacyHeading = await evaluate(page, `document.querySelector('#dude-panel-needs h1.dude-next-title')?.textContent?.trim()`);
     assert.ok([...legacyHeading].length <= 60 && legacyHeading.endsWith('…'), 'legacy detail heading is <= 60 chars ending in ellipsis');
 
     // F. History tab list & detail preserve concise title and full body.
@@ -28596,11 +28886,11 @@ test('114 T002: Canvas Inbox request titles and bodies (explicit title/body, ide
     assert.equal(historyRowText?.includes(historyTitle), true, 'History row displays concise title');
     assert.equal(historyRowText?.includes('HISTORY_BODY_SENTINEL'), false, 'History row does not dump full body');
     await clickSettingsControl(page, `document.querySelector('#dude-panel-needs [data-request-key]')`);
-    await until(() => evaluate(page, `document.querySelector('#dude-panel-needs h1.dude-request-title')?.textContent?.trim() === ${JSON.stringify(historyTitle)}`), 'History detail opens with concise title');
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-needs h1.dude-next-title')?.textContent?.trim() === ${JSON.stringify(historyTitle)}`), 'History detail opens with concise title');
     assert.equal(
-      await evaluate(page, `document.querySelector('#dude-panel-needs p.dude-request-body')?.textContent`),
+      await evaluate(page, `document.querySelector('#dude-panel-needs .dude-next-message > header > .dude-prose')?.textContent`),
       historyBody,
-      'History detail renders full body verbatim in .dude-request-body',
+      'History detail renders full body verbatim',
     );
 
     // G. Review header parity & Source popover body access.
@@ -28659,30 +28949,30 @@ test('114 T002: Canvas Inbox request titles and bodies (explicit title/body, ide
     };
     const returnFromReviewToInboxList = async () => {
       await clickSettingsControl(page, `document.querySelector('[data-review-workspace]:not(.hidden) header.dude-review-bar button')`);
-      await until(() => evaluate(page, `Boolean(document.querySelector('#dude-panel-needs h1.dude-request-title'))`), 'returned from Review to Inbox detail');
+      await until(() => evaluate(page, `Boolean(document.querySelector('#dude-panel-needs h1.dude-next-title'))`), 'returned from Review to Inbox detail');
       await clickSettingsControl(page, `[...document.querySelectorAll('[aria-label="Message actions"] button')].find(b => b.textContent.trim() === 'Inbox')`);
       await until(() => evaluate(page, `document.querySelectorAll('#dude-panel-needs [data-request-key]').length === 4`), 'returned to Inbox list');
     };
-    const openExplicitDetailWithWhy = async () => {
+    const openExplicitDetailWithDetails = async () => {
       await clickSettingsControl(page, `[...document.querySelectorAll('#dude-panel-needs [data-request-key]')].find(b => b.textContent.includes(${JSON.stringify(explicitTitle)}))`);
-      await until(() => evaluate(page, `document.querySelector('#dude-panel-needs h1.dude-request-title')?.textContent?.trim() === ${JSON.stringify(explicitTitle)}`), 'opened explicit detail');
-      const isOpen = await evaluate(page, `Boolean(document.querySelector('#dude-panel-needs details.dude-request-why')?.open)`);
+      await until(() => evaluate(page, `document.querySelector('#dude-panel-needs h1.dude-next-title')?.textContent?.trim() === ${JSON.stringify(explicitTitle)}`), 'opened explicit detail');
+      const isOpen = await evaluate(page, `Boolean(document.querySelector('#dude-panel-needs details.dude-perm-details')?.open)`);
       if (!isOpen) {
-        await clickSettingsControl(page, `document.querySelector('#dude-panel-needs details.dude-request-why > summary')`);
-        await until(() => evaluate(page, `Boolean(document.querySelector('#dude-panel-needs details.dude-request-why')?.open)`), 'expanded Why this needs you');
+        await clickSettingsControl(page, `document.querySelector('#dude-panel-needs details.dude-perm-details > summary')`);
+        await until(() => evaluate(page, `Boolean(document.querySelector('#dude-panel-needs details.dude-perm-details')?.open)`), 'expanded Technical details');
       }
       await settleBrowserWork(page);
     };
     const auditDetailGeometry = label => evaluate(page, `(() => {
       const panel = document.querySelector('#dude-panel-needs');
-      const h1 = panel.querySelector('h1.dude-title.dude-request-title');
-      const body = panel.querySelector('p.dude-request-body');
-      const whyBody = panel.querySelector('.dude-request-why-body');
+      const h1 = panel.querySelector('h1.dude-title.dude-next-title');
+      const body = panel.querySelector('.dude-next-message > header > .dude-prose');
+      const details = panel.querySelector('.dude-perm-details-body');
       const hs = getComputedStyle(h1);
       const bs = getComputedStyle(body);
       const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
       const clipped = [];
-      for (const el of [h1, body, whyBody].filter(Boolean)) {
+      for (const el of [h1, body, details]) {
         const cs = getComputedStyle(el);
         const r = el.getBoundingClientRect();
         if ((cs.overflowX === 'hidden' || cs.overflowX === 'clip') && el.scrollWidth > el.clientWidth + 1) {
@@ -28710,7 +29000,7 @@ test('114 T002: Canvas Inbox request titles and bodies (explicit title/body, ide
       };
     })()`);
 
-    // H. 9-theme visual matrix at 1440x900: Review Source, Inbox list, and Inbox detail (with Why expanded).
+    // H. 9-theme visual matrix at 1440x900: Review Source, Inbox list, and Inbox detail (with Technical details expanded).
     for (const entry of themeMatrix) {
       await applyTheme(entry);
       await ensureReviewSourceOpen();
@@ -28729,9 +29019,9 @@ test('114 T002: Canvas Inbox request titles and bodies (explicit title/body, ide
     }
 
     await applyTheme(themeMatrix[0]);
-    await openExplicitDetailWithWhy();
-    // Verify keyboard focus outline visibility on Why summary control.
-    await evaluate(page, `document.querySelector('#dude-panel-needs details.dude-request-why > summary')?.focus()`);
+    await openExplicitDetailWithDetails();
+    // Verify keyboard focus outline visibility on the Technical details summary control.
+    await evaluate(page, `document.querySelector('#dude-panel-needs details.dude-perm-details > summary')?.focus()`);
     await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
     await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
     await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', modifiers: 8, windowsVirtualKeyCode: 9 });
@@ -28750,11 +29040,11 @@ test('114 T002: Canvas Inbox request titles and bodies (explicit title/body, ide
       const textAudit = await t085TextSweep(page);
       assert.deepEqual(textAudit.failures, [], `${entry.label} Inbox detail: WCAG AA text contrast (${textAudit.count} runs, min ${textAudit.min})`);
       const geom = await auditDetailGeometry(`${entry.label}-1440x900`);
-      assert.equal(geom.hSize, '16px', `${entry.label}: title 16px`);
-      assert.equal(geom.hLine, '22px', `${entry.label}: title 22px line-height`);
-      assert.equal(geom.hWeight, '400', `${entry.label}: title 400 weight`);
+      assert.equal(geom.hSize, '20px', `${entry.label}: title 20px`);
+      assert.equal(geom.hLine, '28px', `${entry.label}: title 28px line-height`);
+      assert.equal(geom.hWeight, '600', `${entry.label}: title 600 weight`);
       assert.equal(geom.bSize, '14px', `${entry.label}: body 14px`);
-      assert.ok(geom.bLineRatio >= 1.5 && geom.bLineRatio <= 1.6, `${entry.label}: body line-height ~1.55 (got ${geom.bLineRatio})`);
+      assert.equal(geom.bLineRatio, 1.43, `${entry.label}: body line-height 20px`);
       assert.equal(geom.bWhiteSpace, 'pre-wrap', `${entry.label}: body white-space pre-wrap`);
       assert.equal(geom.bOverflowWrap, 'anywhere', `${entry.label}: body overflow-wrap anywhere`);
       assert.ok(geom.overflow <= 0, `${entry.label}: zero horizontal overflow (${geom.overflow})`);
@@ -28763,25 +29053,25 @@ test('114 T002: Canvas Inbox request titles and bodies (explicit title/body, ide
 
       const detailContrast = await evaluate(page, `(() => {${T085_KIT}
         const panel = document.querySelector('#dude-panel-needs');
-        const body = panel.querySelector('p.dude-request-body');
-        const whyBody = panel.querySelector('.dude-request-why-body');
-        const whyBorder = kit.over(kit.rgba(getComputedStyle(whyBody).borderLeftColor), kit.surface(whyBody));
+        const body = panel.querySelector('.dude-next-message > header > .dude-prose');
+        const details = panel.querySelector('.dude-perm-details-body');
+        const icon = panel.querySelector('.dude-next-icon'), iconBg = kit.over(kit.rgba(getComputedStyle(icon).backgroundColor), kit.surface(icon));
         const focusRing = kit.over(kit.token('dude-focus-ring'), kit.surface(body));
         const gradients = [], blurs = [], shadows = [];
-        for (const el of [body, whyBody]) {
+        for (const el of [body, icon, details]) {
           const cs = getComputedStyle(el);
           if (/gradient\\(/i.test(cs.backgroundImage || '')) gradients.push(el.className);
           if (cs.backdropFilter && cs.backdropFilter !== 'none') blurs.push(el.className);
           if (cs.boxShadow && cs.boxShadow !== 'none') shadows.push(el.className);
         }
         const ratios = {
-          whyBorder: Math.round(kit.ratio(whyBorder, kit.surface(whyBody)) * 100) / 100,
+          icon: Math.round(kit.ratio(kit.over(kit.rgba(getComputedStyle(icon).color), iconBg), iconBg) * 100) / 100,
           focusRing: Math.round(kit.ratio(focusRing, kit.surface(body)) * 100) / 100,
         };
         kit.done();
         return { ratios, gradients, blurs, shadows };
       })()`);
-      assert.ok(detailContrast.ratios.whyBorder >= 3.0, `${entry.label}: Why body left border >= 3.0 (${detailContrast.ratios.whyBorder})`);
+      assert.ok(detailContrast.ratios.icon >= 3.0, `${entry.label}: icon of the kind >= 3.0 (${detailContrast.ratios.icon})`);
       assert.ok(detailContrast.ratios.focusRing >= 3.0, `${entry.label}: focus ring >= 3.0 (${detailContrast.ratios.focusRing})`);
       assert.deepEqual(detailContrast.gradients, [], `${entry.label}: zero gradients`);
       assert.deepEqual(detailContrast.blurs, [], `${entry.label}: zero backdrop-filter`);
@@ -28802,11 +29092,11 @@ test('114 T002: Canvas Inbox request titles and bodies (explicit title/body, ide
         await settleBrowserWork(page);
         await captureShot(`t114-${vpLabel}-detail-${entry.label}`);
         const geom = await auditDetailGeometry(`${entry.label}-${vpLabel}`);
-        assert.equal(geom.hSize, '16px', `${entry.label} ${vpLabel}: title 16px`);
-        assert.equal(geom.hLine, '22px', `${entry.label} ${vpLabel}: title 22px line-height`);
-        assert.equal(geom.hWeight, '400', `${entry.label} ${vpLabel}: title 400 weight`);
+        assert.equal(geom.hSize, '20px', `${entry.label} ${vpLabel}: title 20px`);
+        assert.equal(geom.hLine, '28px', `${entry.label} ${vpLabel}: title 28px line-height`);
+        assert.equal(geom.hWeight, '600', `${entry.label} ${vpLabel}: title 600 weight`);
         assert.equal(geom.bSize, '14px', `${entry.label} ${vpLabel}: body 14px`);
-        assert.ok(geom.bLineRatio >= 1.5 && geom.bLineRatio <= 1.6, `${entry.label} ${vpLabel}: body line-height ~1.55 (${geom.bLineRatio})`);
+        assert.equal(geom.bLineRatio, 1.43, `${entry.label} ${vpLabel}: body line-height 20px`);
         assert.ok(geom.overflow <= 0, `${entry.label} ${vpLabel} detail: zero horizontal overflow (${geom.overflow})`);
         assert.deepEqual(geom.clipped, [], `${entry.label} ${vpLabel} detail: zero clipped elements`);
         assert.deepEqual(geom.smallTargets, [], `${entry.label} ${vpLabel} detail: all interactive targets >= 24x24px`);
@@ -28819,12 +29109,12 @@ test('114 T002: Canvas Inbox request titles and bodies (explicit title/body, ide
         const listOverflow = await evaluate(page, `document.documentElement.scrollWidth - document.documentElement.clientWidth`);
         assert.ok(listOverflow <= 0, `${entry.label} ${vpLabel} list: zero horizontal overflow (${listOverflow})`);
 
-        // Re-open explicit detail with Why expanded for next viewport / forced-colors.
-        await openExplicitDetailWithWhy();
+        // Re-open explicit detail with Technical details expanded for next viewport / forced-colors.
+        await openExplicitDetailWithDetails();
       }
     }
 
-    // J. @media (forced-colors: active) at 1440x900 on Inbox detail (Why expanded).
+    // J. @media (forced-colors: active) at 1440x900 on Inbox detail (Technical details expanded).
     await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await applyTheme(themeMatrix[0]);
     await page.send('Emulation.setEmulatedMedia', {
@@ -28842,22 +29132,18 @@ test('114 T002: Canvas Inbox request titles and bodies (explicit title/body, ide
       probe.style.cssText = 'color: CanvasText';
       const canvasText = getComputedStyle(probe).color;
       probe.remove();
-      const bodyCs = getComputedStyle(panel.querySelector('p.dude-request-body'));
-      const whyCs = getComputedStyle(panel.querySelector('.dude-request-why-body'));
-      const metaCs = getComputedStyle(panel.querySelector('.dude-needs-meta'));
+      const detailsCs = getComputedStyle(panel.querySelector('details.dude-perm-details'));
       return {
         matches: window.matchMedia('(forced-colors: active)').matches,
-        bodyBorder: { width: bodyCs.borderBottomWidth, style: bodyCs.borderBottomStyle, matchesCanvasText: bodyCs.borderBottomColor === canvasText },
-        whyBorder: { width: whyCs.borderLeftWidth, style: whyCs.borderLeftStyle, matchesCanvasText: whyCs.borderLeftColor === canvasText },
-        metaBorder: { width: metaCs.borderTopWidth, style: metaCs.borderTopStyle, matchesCanvasText: metaCs.borderTopColor === canvasText },
+        icon: getComputedStyle(panel.querySelector('.dude-next-icon')).color === canvasText,
+        detailsBorder: { width: detailsCs.borderTopWidth, style: detailsCs.borderTopStyle, matchesCanvasText: detailsCs.borderTopColor === canvasText },
       };
     })()`);
     assert.deepEqual(forced114, {
       matches: true,
-      bodyBorder: { width: '1px', style: 'solid', matchesCanvasText: true },
-      whyBorder: { width: '2px', style: 'solid', matchesCanvasText: true },
-      metaBorder: { width: '1px', style: 'solid', matchesCanvasText: true },
-    }, 'forced-colors renders crisp CanvasText borders on .dude-request-body, .dude-request-why-body, and .dude-needs-meta');
+      icon: true,
+      detailsBorder: { width: '1px', style: 'solid', matchesCanvasText: true },
+    }, 'forced-colors draws the icon of the kind and the line above Technical details in CanvasText');
     await page.send('Emulation.setEmulatedMedia', {
       media: '',
       features: [
@@ -31477,13 +31763,19 @@ test('114 T004: New work image row affordances, 8-tool annotation & opaque Redac
     await until(() => evaluate(page, `!document.querySelector('[data-att-editor]')`), 'clean Cancel closed AttachmentEditor immediately');
     await until(() => evaluate(page, `document.activeElement?.getAttribute('data-nw-annotate') === ${JSON.stringify(secretId)}`), 'focus restored to Annotate after clean Cancel');
 
-    // Keyboard Enter on Annotate opens AttachmentEditor; clean Escape closes and restores focus.
+    // Keyboard Enter on Annotate opens AttachmentEditor; clean Escape closes and restores focus and the place in the page.
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 500, deviceScaleFactor: 1, mobile: false });
     await focus(page, `[data-nw-annotate="${secretId}"]`);
+    const placeInNewWork = (to = '') => evaluate(page, `(panel => { ${to}; return panel.scrollTop; })(document.querySelector('#dude-panel-new'))`), place = await placeInNewWork('panel.scrollTop = 10000');
+    assert.ok(place > 0, 'New work is scrolled');
+    await settleBrowserWork(page);
     await key(page, 'Enter', 'Enter');
     await until(() => evaluate(page, `Boolean(document.querySelector('[data-att-editor] .dude-review-overlay[viewBox="0 0 320 200"]'))`), 'AttachmentEditor opened via keyboard Enter');
     await key(page, 'Escape', 'Escape');
     await until(() => evaluate(page, `!document.querySelector('[data-att-editor]')`), 'clean Escape closed AttachmentEditor');
     await until(() => evaluate(page, `document.activeElement?.getAttribute('data-nw-annotate') === ${JSON.stringify(secretId)}`), 'focus restored to Annotate after Escape');
+    assert.equal(await placeInNewWork(), place, 'New work is where it was');
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 
     // Keyboard Space on Annotate opens AttachmentEditor.
     await focus(page, `[data-nw-annotate="${secretId}"]`);
@@ -36019,7 +36311,7 @@ test('119 T002: Canvas Brainstorming Questions UI end-to-end flows (Captured exp
 
     // Strict Inbox separation: zero requests created from ledger questions.
     await clickRailTab(page, 'needs');
-    await until(() => evaluate(page, `document.querySelector('#dude-panel-needs')?.innerText.includes('Nothing is waiting on you.')`), 'Inbox confirms zero requests from ledger questions');
+    await until(() => evaluate(page, `document.querySelector('#dude-panel-needs')?.innerText.includes('No open requests')`), 'Inbox confirms zero requests from ledger questions');
 
     // 2. Open Captured item 019: verify expanded section, StatusCard & timeline counts, progressive disclosure,
     //    Q1 inline recommendation-on-option without duplicate advisory, hidden textarea until Custom/Customize!

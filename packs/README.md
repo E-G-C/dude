@@ -32,6 +32,7 @@ namespace, which the engine treats as a distinct ownership tier:
 | `shadcn` | shadcn/ui component specialist agent + setup skill that installs the pinned upstream shadcn skill after asking | you choose shadcn/ui for an app or surface |
 | `copilot-sdk` | GitHub Copilot SDK specialist agent | you build apps on the Copilot SDK |
 | `a2a` | one read-only A2A JavaScript advisor + protocol and JavaScript knowledge skills in catalog source | after disposable Compose and actual-advice validation, you need source-backed A2A protocol or JavaScript SDK advice |
+| `agent-ui` | specialist agent + 2 skills for A2UI 1.0 (forms and screens that an agent sends) and AG-UI 1.0 (messages between an agent and an app), each skill with a dated table of its sources | you build or review an agent or app that uses A2UI or AG-UI |
 | `newsroom` | newsroom writer + event deep-fetcher agents + article / calendar-event / static-safe-time skills | you publish news & events to a Hugo/Docsy site's News section |
 | `writing` | avoid-AI-writing-tropes and professional-style prose-quality skills | you want a canonical guard against AI writing tells and consistent prose voice |
 | `design` | design-proposal workflow + frontend-aesthetics judgment guidance | you want a visual design workflow overlaid on the task lifecycle |
