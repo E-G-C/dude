@@ -171,6 +171,17 @@ export function LifecycleTimeline({ title, steps, onPick, caption }) {
   </figure>;
 }
 
+/**
+ * 113: where something stands, on the card of Dude's next step: the timeline's list without its buttons.
+ * The active step has a `word`, such as "Now". A screen reader hears the state of the others.
+ */
+export function Track({ label, steps }) {
+  return <ol className="dude-track" aria-label={label}>{steps.map(({ k, label: text, word }, i) => <li key={i} data-k={k} data-next={steps[i + 1]?.k}
+    aria-current={word ? 'step' : undefined}>
+    <Glyph k={k} /><div>{text}{word ? <span>{word}</span> : <span className="dude-visually-hidden">, {GLYPH_WORD[k]}</span>}</div>
+  </li>)}</ol>;
+}
+
 /** A diagram node: HTML, so text reflows and keeps contrast; arrows are drawn between nodes. */
 export function DagNode({ id, k, label, sub, name, onClick, selected, icon }) {
   const Tag = onClick ? 'button' : 'div';
@@ -315,15 +326,15 @@ export function PrerequisiteGraph({ links, focus, onOpen, label }) {
   </figure>;
 }
 
-const DESIGN_STEPS = [['ex', 'Exploring', 'Mock loop, no gate'], ['pr', 'Proposed', 'Direction settled; approval needed'],
+const DESIGN_STEPS = [['ex', 'Exploring', 'Mock loop, no gate'], ['pr', 'Proposed', 'Direction settled'],
   ['rv', 'Review & revision', 'Annotate in Review, then revise'], ['ap', 'Approved', 'Exact revision approved']];
-/** The design process loop, with its one recorded status marked. */
-export function ProcessLoopDiagram({ status }) {
-  const at = ['exploring', 'proposed'].indexOf(status), ok = status === 'approved';
-  const k = i => (ok || i < at ? 'done' : i === at ? (at ? 'gate' : 'cur') : 'up');
+/** The design process loop, with its one recorded status marked. A mockup that is or was up for review is at the review, which asks for the approval. */
+export function ProcessLoopDiagram({ status, mockup }) {
+  const review = mockup === 'review', at = review || mockup === 'sent' ? 2 : ['exploring', 'proposed'].indexOf(status), ok = !review && status === 'approved';
+  const k = i => (ok || i < at ? 'done' : i === at ? (review ? 'gate' : 'cur') : 'up');
   return <figure className="dude-figure" aria-label="Design loop">
     <Dag label={`Design loop; recorded status: ${status}`} className="dude-dag-flow" edges={[['ex', 'pr', at > 0 || ok ? 'done' : ''],
-      ['pr', 'rv', ok ? 'done' : ''], ['rv', 'ap', ok ? 'done' : ''], ['rv', 'pr', 'loop', 'revise'], ['ap', 'pr', 'loop warn', 'design-gap reopens']]}>
+      ['pr', 'rv', at > 1 || ok ? 'done' : ''], ['rv', 'ap', ok ? 'done' : ''], ['rv', 'pr', 'loop', 'revise'], ['ap', 'pr', 'loop warn', 'design-gap reopens']]}>
       {DESIGN_STEPS.map(([id, word, sub], i) => <DagNode key={id} id={id} k={k(i)} label={word} sub={sub} />)}
     </Dag>
     <figcaption className="dude-eyebrow">A later <code>design-gap</code> blocker returns the design to Proposed until the revision is approved.</figcaption>

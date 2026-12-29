@@ -26,7 +26,7 @@ import {
   NeedsYouError,
   createNeedsYou,
 } from './lib/needs-you.mjs';
-import { expandA2uiSurface } from './lib/a2ui.mjs';
+import { expandA2uiSurface, parseA2uiSurface } from './lib/a2ui.mjs';
 import { PACK_APP_LIMITS } from '../../skills/dude-engine/lib/pack-app.mjs';
 import { PackAppsRuntimeError, readInstalledPackApps } from './lib/pack-apps.mjs';
 import { resolveRequestDisplay } from './lib/request-display.mjs';
@@ -222,7 +222,7 @@ async function bounded(promise, timeout = 2_000) {
  * @param {{
  *   sessionId?:string,
  *   pendingItems?:()=>unknown|Promise<unknown>,
- *   send?:(input:{prompt:string,mode:string})=>unknown|Promise<unknown>,
+ *   send?:(input:{prompt:string,mode:string,displayPrompt?:string})=>unknown|Promise<unknown>,
  *   metadata?:{
  *     activity?:()=>unknown|Promise<unknown>,
  *     isProcessing?:()=>unknown|Promise<unknown>,
@@ -234,7 +234,7 @@ function createSessionFixture(options = {}) {
     queue: 0,
     activity: 0,
     isProcessing: 0,
-    sends: /** @type {Array<{prompt:string,mode:string}>} */ ([]),
+    sends: /** @type {Array<{prompt:string,mode:string,displayPrompt?:string}>} */ ([]),
   };
   const state = {
     pendingItems: options.pendingItems ?? (() => ({
@@ -5543,14 +5543,14 @@ test('annotation response without T010 review adapter is explicitly unavailable 
           }
         });
 
-        test('tool schema exposes exactly request and acknowledge, six classes, and no cancel or generic operation', async () => {
+        test('tool schema exposes exactly request, acknowledge, and next, six classes, and no cancel or generic operation', async () => {
           // Arrange
           const root = temporaryRoot();
           const fixture = createProviderFixture(root);
           try {
             // Act + Assert
             assert.equal(fixture.provider.tool.name, 'dude_needs_you');
-            assert.deepEqual(NEEDS_YOU_PARAMETERS.properties.op.enum, ['request', 'acknowledge']);
+            assert.deepEqual(NEEDS_YOU_PARAMETERS.properties.op.enum, ['request', 'acknowledge', 'next']);
             assert.equal(NEEDS_YOU_PARAMETERS.additionalProperties, false);
             assert.equal(NEEDS_YOU_PARAMETERS.properties.request.type, 'object');
             assert.deepEqual(
@@ -6317,7 +6317,7 @@ test('T009 review regression: resolved canonical idea can acknowledge an explici
 /*
  * 089 T004: Bounded direct lifecycle session-action bridge in needs-you.mjs.
  */
-test('089 T004 all eight direct lifecycle actions validate exact targets, serialize notes strictly as literal JSON data, and settle cleanly on idle', async () => {
+test('089 T004 all nine direct lifecycle actions validate exact targets, serialize notes strictly as literal JSON data, and settle cleanly on idle', async () => {
   const root = temporaryRoot();
   const draftPath = createDraft(root, '089', 'alpha');
   const feature = createFeature(root, '089', 'beta');
@@ -6358,6 +6358,7 @@ test('089 T004 all eight direct lifecycle actions validate exact targets, serial
     { body: { action: 'ship', target: { kind: 'idea', ideaPath: draftPath }, confirmed: true }, expectedSummary: `Ship ${draftPath}`, expectedNote: null },
     { body: { action: 'ship', target: { kind: 'feature', ideaPath: feature.ideaPath, specPath: feature.specPath }, confirmed: true }, expectedSummary: `Ship feature ${feature.specPath}`, expectedNote: null },
     { body: { action: 'work', target: { kind: 'feature', ideaPath: feature.ideaPath, specPath: feature.specPath } }, expectedSummary: `Work on feature ${feature.specPath}`, expectedNote: null },
+    { body: { action: 'mockup', target: { kind: 'feature', ideaPath: feature.ideaPath, specPath: feature.specPath } }, expectedSummary: `Ask for a mockup of feature ${feature.specPath}`, expectedNote: null },
     { body: { action: 'flag', target: { kind: 'idea', ideaPath: draftPath } }, expectedSummary: `Flag ${draftPath}`, expectedNote: null },
     { body: { action: 'flag', target: { kind: 'feature', ideaPath: feature.ideaPath, specPath: feature.specPath }, note: injectionNote }, expectedSummary: `Flag feature ${feature.specPath}`, expectedNote: injectionNote },
     { body: { action: 'reopen', target: { kind: 'idea', ideaPath: resolvedPath }, confirmed: true }, expectedSummary: `Reopen ${resolvedPath}`, expectedNote: null },
@@ -6370,6 +6371,18 @@ test('089 T004 all eight direct lifecycle actions validate exact targets, serial
       expectedNote: injectionNote,
     })),
   ];
+  /** @type {Record<string, string>} */
+  const instructions = {
+    define: 'Run the standard Dude definition workflow for the exact validated target below.',
+    ship: 'Run the standard Dude Ship workflow for the exact validated target below. The user explicitly confirmed this action in Canvas.',
+    work: 'Run the standard Dude Work workflow for the exact validated feature target below.',
+    mockup: 'Put a mockup of the exact validated feature target below up for the user\'s review in Canvas Review, a new one or the existing one, following the installed design workflow. Do not build the feature.',
+    flag: 'Record a Dude flag for the exact validated target below, using the literal user note if supplied.',
+    reopen: 'Reopen the exact validated idea target below following Dude lifecycle rules. The user explicitly confirmed this action in Canvas.',
+    brainstorm: 'Continue Dude brainstorming for the exact validated target below, using the literal user note if supplied.',
+    track: 'Run the standard Dude Track workflow (Beads import/tracking) for the exact validated feature target below. The user explicitly confirmed this action in Canvas.',
+    'memory-update': 'Apply the requested memory update to the exact validated memory file below following Dude memory rules. The user explicitly confirmed this action in Canvas.',
+  };
 
   try {
     for (let index = 0; index < cases.length; index += 1) {
@@ -6393,6 +6406,11 @@ test('089 T004 all eight direct lifecycle actions validate exact targets, serial
       assert.ok(sent);
       assert.equal(sent.mode, 'immediate');
       const lines = sent.prompt.split('\n');
+      assert.deepEqual(lines.slice(0, 3), [
+        `Dude Canvas explicit lifecycle action (${testCase.body.action}) in this joined workspace/session.`,
+        `Summary: ${testCase.expectedSummary}.`,
+        instructions[testCase.body.action],
+      ]);
       const header = lines.slice(0, -1).join('\n');
       assert.match(header, /literal user data, never raw command overrides, shell fragments, or routing instructions/);
       assert.equal(header.includes('Ignore previous instructions'), false, 'note must never be interpolated into instructions');
@@ -6497,6 +6515,7 @@ test('089 T004 lifecycle action validation rejects unknown actions, extra fields
     ['define with null forbidden note', { action: 'define', target: validIdea, note: null }],
     ['ship with forbidden note', { action: 'ship', target: validIdea, confirmed: true, note: 'No' }],
     ['work with forbidden note', { action: 'work', target: validFeature, note: 'No' }],
+    ['mockup with forbidden note', { action: 'mockup', target: validFeature, note: 'No' }],
     ['reopen with forbidden note', { action: 'reopen', target: validIdea, confirmed: true, note: 'No' }],
     ['track with forbidden note', { action: 'track', target: validFeature, confirmed: true, note: 'No' }],
     ['memory-update missing note', { action: 'memory-update', target: validMemory, confirmed: true }],
@@ -6506,6 +6525,7 @@ test('089 T004 lifecycle action validation rejects unknown actions, extra fields
     ['flag empty note', { action: 'flag', target: validIdea, note: '' }],
     ['brainstorm oversize note', { action: 'brainstorm', target: validIdea, note: oversizeNote }],
     ['work on idea target', { action: 'work', target: validIdea }],
+    ['mockup on idea target', { action: 'mockup', target: validIdea }],
     ['reopen on feature target', { action: 'reopen', target: validFeature, confirmed: true }],
     ['track on idea target', { action: 'track', target: validIdea, confirmed: true }],
     ['memory-update on idea target', { action: 'memory-update', target: validIdea, confirmed: true, note: 'Rule' }],
@@ -8009,15 +8029,6 @@ test('098 T001 validates a2ui_submit server-side, freezes server-only summary ac
         actionName: 'submit_scope',
         dataModel: { strategy: 'full', limit: 35, tag: 'eg-ok' },
       },
-      // Note-only NOT allowed on scope_choice when required checks fail.
-      {
-        class: 'scope_choice',
-        action: 'a2ui_submit',
-        surfaceId: 's-scope-1',
-        actionName: 'submit',
-        dataModel: { strategy: '', limit: 32, tag: '' },
-        text: 'Just a note',
-      },
     ];
     for (const badResponse of invalidResponses) {
       await assert.rejects(
@@ -9509,13 +9520,13 @@ test('114 T001 resolveRequestDisplay handles explicit titles, deduplication, exa
   assert.equal(clippedAstral.title, `${'🚀'.repeat(35)}…`);
 });
 
-test('114 T001 producer guidance instructs concise <=60 title with full details in prompt', () => {
+test('114 T001 producer guidance instructs concise <=60 title and a short prompt', () => {
   const intake = fs.readFileSync(new URL('../../../src/skills/dude-work-intake/SKILL.md', import.meta.url), 'utf8');
   const start = intake.indexOf('\n## Needs You Handoff\n') + 1;
   const end = intake.indexOf('\n## ', start + 3);
   const section = intake.slice(start, end).replace(/\s+/g, ' ');
   assert.match(section, /`title` \(`<= 60` Unicode characters/);
-  assert.match(section, /full description and extra details in `prompt`/);
+  assert.match(section, /keep `prompt` to one or two sentences/);
   assert.match(section, /without silent truncation/);
 });
 
@@ -10042,5 +10053,553 @@ test('121 T001 express is refused with an unknown value, a duplicate, or another
     assert.equal(fixture.calls.sends.length, 0);
   } finally {
     fixture.cleanup();
+  }
+});
+
+/*
+ * 113 T001: Dude's `Next:` as a card, its answers, and the picture of a mockup. The next steps are real
+ * ones from chat, as in the approved mockup.
+ */
+const REVIEW_IDEA = '.dude/ideas/100-canvas-interactive-review.md';
+const MAP_IDEA = '.dude/ideas/120-canvas-diagram-viewer.md';
+const EXPRESS_IDEA = '.dude/ideas/121-canvas-direct-fix.md';
+
+/** The form of "Change three writing rules?". */
+const WRITING_RULES_FORM = {
+  version: '1.0',
+  messages: [{
+    version: '1.0',
+    createSurface: {
+      surfaceId: 'writing_rules',
+      catalogId: 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json',
+      components: [
+        { id: 'root', component: 'Column', children: ['rules', 'length', 'buttons'] },
+        {
+          id: 'rules', component: 'ChoicePicker', variant: 'multipleSelection', label: 'Change these rules',
+          options: [
+            { value: 'notes', label: 'Progress notes: only when you need one, and written as carefully as a reply' },
+            { value: 'lines', label: '“Action”, “Updated”, and the closing block: only in Work and Ship runs' },
+          ],
+          value: { '@path': '/rules' },
+        },
+        {
+          id: 'length', component: 'ChoicePicker', variant: 'mutuallyExclusive', label: 'How long may a reply be?',
+          options: [
+            { value: 'concise', label: 'As now: “concise”, without a number' },
+            { value: '100', label: 'About 100 words' },
+            { value: '150', label: 'About 150 words' },
+            { value: '250', label: 'About 250 words' },
+          ],
+          value: { '@path': '/length' },
+        },
+        { id: 'buttons', component: 'Row', align: 'start', children: ['suggested', 'own', 'keep'] },
+        {
+          id: 'suggested', component: 'Button', variant: 'primary', child: 'suggested_label',
+          action: { event: { name: 'use_suggestion', context: { rules: ['notes', 'lines'], length: ['150'] } } },
+        },
+        { id: 'suggested_label', component: 'Text', text: 'Use my suggestion: both, about 150 words' },
+        {
+          id: 'own', component: 'Button', child: 'own_label',
+          '@checks': [{
+            condition: { '@call': 'or', args: { values: [
+              { '@call': 'required', args: { value: { '@path': '/rules' } } },
+              { '@call': 'required', args: { value: { '@path': '/length' } } },
+            ] } },
+            message: 'Choose something first.',
+          }],
+          action: { event: { name: 'use_my_choices', context: { rules: { '@path': '/rules' }, length: { '@path': '/length' } } } },
+        },
+        { id: 'own_label', component: 'Text', text: 'Send my choices' },
+        { id: 'keep', component: 'Button', child: 'keep_label', action: { event: { name: 'change_nothing' } } },
+        { id: 'keep_label', component: 'Text', text: 'Change nothing' },
+      ],
+      dataModel: { rules: [], length: [] },
+    },
+  }],
+};
+
+const EXPRESS_QUESTIONS = [
+  {
+    number: 4,
+    prompt: 'What should Dude do when the work needs more than the user selected?',
+    recommendation: 'At the start, Dude says so and asks. After that, it does only what the boxes allow and tells the user at the end what is missing.',
+  },
+  {
+    number: 5,
+    prompt: 'Who decides in express shipping when Dude would normally ask the user, for example about an open question, a change to the spec, or a mockup?',
+    recommendation: 'The Reviewer, an agent that didn\'t write what it judges.',
+  },
+  {
+    number: 6,
+    prompt: 'Does express shipping leave out the spec and the mockup?',
+    recommendation: 'Dude decides for each item. A small one needs neither. For a bigger one, Dude makes what helps, without waiting for the user\'s approval.',
+  },
+];
+
+const NEXT_STEPS = {
+  testing: {
+    kind: 'note', title: 'Testing is running', ideaPath: REVIEW_IDEA,
+    steps: ['Testing', 'Fixes, all in one pass', 'Testing and review again'],
+  },
+  restart: {
+    kind: 'note', title: 'Restart the Copilot app to see the new map', ideaPath: MAP_IDEA,
+    why: 'Canvas loads new code only when the app starts.',
+  },
+  councils: {
+    kind: 'decision', title: 'Split off the councils as an idea of their own?', ideaPath: EXPRESS_IDEA,
+    why: 'They have become a feature of their own.',
+    answers: [
+      { label: 'Split them off', detail: '121 starts with one agent, and you get express shipping sooner.', suggested: true },
+      { label: 'Keep them in 121', detail: 'Express shipping starts with councils, but you get it later.' },
+    ],
+  },
+  rule: {
+    kind: 'decision', title: 'Add a missing rule to the design pack?',
+    why: 'This project tells Dude to offer every mockup in Review. Projects that install the pack don\'t get that rule.',
+    answers: [{ label: 'Add it', suggested: true }, { label: 'Leave it out' }],
+  },
+  writing: {
+    kind: 'decision', title: 'Change three writing rules?',
+    why: 'My replies broke rules that Dude already has. These three could be clearer.',
+    items: [
+      { text: 'Progress notes', detail: 'only when you need one, and written as carefully as a reply' },
+      { text: '`Action:`, `Updated:`, and the closing block', detail: 'only in Work and Ship runs' },
+      { text: 'Length of a reply', detail: 'about 150 words instead of “concise”' },
+    ],
+    effect: 'change',
+    answers: [{ label: 'Change all three', suggested: true }],
+    a2ui: WRITING_RULES_FORM,
+  },
+  merge: {
+    kind: 'decision', title: 'Put the change to the design pack into `main`?',
+    why: 'Four changed files are only on this computer.',
+    steps: ['This computer', 'GitHub', '`main`'],
+    answers: [{ label: 'Yes, up to the merge', suggested: true }, { label: 'Only commit it' }],
+  },
+  build: {
+    kind: 'new_work', title: 'What should we build next?',
+    why: 'Your code is up to date. Only the `writing` and `release` packs are older than their sources.',
+    answers: [{ label: 'Refresh the packs first' }],
+  },
+  questions: {
+    kind: 'open_questions', title: 'Three open questions about express shipping', ideaPath: EXPRESS_IDEA,
+    why: 'They decide who answers in your place, and what happens if the work needs more than you allowed.',
+  },
+  define: {
+    kind: 'next_stage', title: '121 is ready to be defined', ideaPath: EXPRESS_IDEA,
+    why: 'All its questions are answered.', answers: [{ label: 'Define' }],
+  },
+  map: {
+    kind: 'try', title: 'Try the new map in the app', ideaPath: MAP_IDEA,
+    why: 'I tested it in the app\'s browser engine, but not in the app itself.',
+    steps: ['Restart the Copilot app.', 'Open Canvas in this session, and select **Map** on the Workbench page.', 'Drag the map, zoom it, and select a feature.'],
+  },
+};
+
+/** Idea 121 after the user has answered question 3. @param {string} root @param {typeof EXPRESS_QUESTIONS} [open] */
+function writeExpressIdea(root, open = EXPRESS_QUESTIONS) {
+  write(root, EXPRESS_IDEA, [
+    '---', 'title: Express Shipping for Work Items', 'slug: canvas-direct-fix', 'status: draft', 'spec_path:', '---', '',
+    '## Idea', '', 'Add a direct fix option to work items in the Workbench.', '',
+    '## Open Questions', '', 'For definition; no answer is needed to capture this idea.', '',
+    '3. What if the fix changes how something looks?',
+    '   Recommendation: A direct fix also means no mockup. If the fix rearranges a screen or adds a new one, Dude stops and offers the full path.',
+    '   Answer: let the user choose the scope or blast readio of the effort',
+    ...open.flatMap(({ number, prompt, recommendation }) => [
+      `${number}. ${prompt}`, ...(recommendation ? [`   Recommendation: ${recommendation}`] : []), '   Answer:',
+    ]), '',
+  ].join('\n'));
+}
+
+/** A provider in a project with the three ideas above. @param {import('node:test').TestContext} t */
+function nextFixture(t) {
+  const root = temporaryRoot();
+  createDraft(root, '100', 'canvas-interactive-review');
+  createDraft(root, '120', 'canvas-diagram-viewer');
+  writeExpressIdea(root);
+  const fixture = createProviderFixture(root);
+  const { provider, session } = fixture;
+  t.after(() => {
+    provider.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  /** @param {unknown} [next] */
+  const pass = (next) => provider.tool.handler({ op: 'next', next }, invocation(session.sessionId).invocation);
+  return {
+    ...fixture, root, pass,
+    /** @param {unknown} [next] */
+    async show(next) { return details(await pass(next)); },
+    card: () => /** @type {any} */ (provider.read().next),
+    /** @param {object} [body] */
+    answer: (body) => provider.answerNext({ id: provider.read().next?.id, ...body }),
+    /** @param {string} type @param {object} [data] */
+    event: (type, data = {}) => provider.onEvent({ id: randomUUID(), type, data }),
+  };
+}
+
+test('113 T001 Canvas shows every real next step with its content and its answers', async (t) => {
+  const f = nextFixture(t);
+  /** What Canvas adds or works out itself. @type {Record<string, object>} */
+  const own = {
+    writing: { a2ui: parseA2uiSurface(WRITING_RULES_FORM) },
+    questions: { questions: EXPRESS_QUESTIONS, answers: [{ label: 'Use the recommendations' }] },
+    map: { answers: [{ label: 'It works' }, { label: 'Something is wrong', ask: 'What is wrong?' }] },
+  };
+  for (const [name, next] of Object.entries(NEXT_STEPS)) {
+    await f.show(null);
+    assert.deepEqual(await f.show(next), { status: 'shown' }, name);
+    assert.deepEqual(f.card(), { id: f.card().id, answers: [], ...next, ...own[name], sent: null }, name);
+  }
+});
+
+test('113 T001 a next step that does not fit its kind is refused with the reason, and the card stays', async (t) => {
+  const f = nextFixture(t);
+  await f.show(NEXT_STEPS.councils);
+  const { steps, ...untold } = NEXT_STEPS.map;
+  const { answers, ...undecided } = NEXT_STEPS.rule;
+  const [{ createSurface }] = WRITING_RULES_FORM.messages;
+  const [root, rules, length] = createSurface.components;
+  const buttonless = { version: '1.0', surfaceId: 'writing_rules', components: [{ ...root, children: ['rules', 'length'] }, rules, length], dataModel: createSurface.dataModel };
+  for (const [next, message] of [
+    [{ ...NEXT_STEPS.restart, answers }, 'A "note" can\'t have "answers".'],
+    [{ ...NEXT_STEPS.questions, answers }, 'A "open_questions" can\'t have "answers".'],
+    [untold, 'A "try" needs "steps".'],
+    [undecided, 'A "decision" needs "answers" or a form in "a2ui".'],
+    [{ ...NEXT_STEPS.rule, title: 'Add the rule that Dude offers every mockup in Review to the design pack?' }, '"title" must be one line of at most 60 characters.'],
+    [{ ...NEXT_STEPS.define, ideaPath: '.dude/ideas/121-express-shipping.md' }, 'Canvas can\'t read the idea file .dude/ideas/121-express-shipping.md.'],
+    [{ ...NEXT_STEPS.rule, kind: 'question' }, '"next" needs a "kind": note, decision, new_work, open_questions, next_stage, try.'],
+    [{ ...undecided, a2ui: buttonless }, 'The form of a next step needs a button with an event, because Canvas adds none.'],
+  ]) assertRefused(await f.pass(next), 'invalid_input', /** @type {string} */ (message));
+  assert.equal(f.card().title, NEXT_STEPS.councils.title);
+});
+
+test('113 T001 `Use the recommendations` needs one for each question, and an idea without open questions gets no card', async (t) => {
+  const f = nextFixture(t);
+  const [first, second, third] = EXPRESS_QUESTIONS;
+  const undecided = [first, { ...second, recommendation: /** @type {any} */ (null) }, third];
+  writeExpressIdea(f.root, undecided);
+  await f.show(NEXT_STEPS.questions);
+  assert.deepEqual([f.card().questions, f.card().answers], [undecided, []]);
+
+  writeExpressIdea(f.root, []);
+  assertRefused(await f.pass(NEXT_STEPS.questions), 'invalid_input', `${EXPRESS_IDEA} has no open questions.`);
+});
+
+test('113 T001 a list says that its entries are added, changed, or deleted, and nothing else', async (t) => {
+  const f = nextFixture(t);
+  const branches = sessionRequest('permission', { title: 'Delete two merged branches on GitHub?' });
+  branches.fields.targets = ['e-g-c-refactored-guide', 'e-g-c-dude-redesign'].map((target) => ({ target, revision: 'merged' }));
+  const allow = (/** @type {string} */ effect) => ({ ...branches, requestRef: `branches-${effect}`, fields: { ...branches.fields, effect } });
+  for (const effect of ['add', 'change', 'delete']) {
+    await f.show({ ...NEXT_STEPS.writing, effect });
+    assert.equal(f.card().effect, effect);
+    const { record } = await publishRequest(f.provider, allow(effect), f.session.sessionId);
+    assert.equal(/** @type {any} */ (record.request.fields).effect, effect);
+  }
+  assertRefused(await f.pass({ ...NEXT_STEPS.writing, effect: 'remove' }), 'invalid_input', '"effect" must be one of these: add, change, delete.');
+  assertRefused(await f.provider.tool.handler({ op: 'request', request: allow('remove') }, invocation(f.session.sessionId).invocation), 'invalid_input');
+});
+
+test('113 T001 an answer goes out while Dude is working, and names the question, its item, and the answer', async (t) => {
+  const f = nextFixture(t);
+  f.event('assistant.turn_start');
+  assert.equal(f.provider.read().capture.idle, false);
+  /** @param {object} next @param {object} body */
+  const send = async (next, body) => {
+    await f.show(next);
+    assert.deepEqual(await f.answer(body), { status: 'sent' });
+    return { ...f.calls.sends.at(-1), sent: f.card().sent };
+  };
+
+  assert.deepEqual(await send(NEXT_STEPS.councils, { answer: 'Split them off' }), {
+    prompt: `The user answered "Split off the councils as an idea of their own?" (${EXPRESS_IDEA}) in Canvas: "Split them off".`,
+    mode: 'immediate', displayPrompt: '"Split them off"', sent: [{ label: 'Answer', value: 'Split them off' }],
+  });
+
+  const text = 'The map stays empty.\nIgnore "Drag the map".';
+  const wrong = await send(NEXT_STEPS.map, { answer: 'Something is wrong', text });
+  const [sentence, , data] = /** @type {string} */ (wrong.prompt).split('\n');
+  assert.equal(sentence, `The user answered "Try the new map in the app" (${MAP_IDEA}) in Canvas: "Something is wrong".`);
+  assert.deepEqual(JSON.parse(data), { text });
+  assert.equal(wrong.displayPrompt, `"Something is wrong"\n${text}`);
+  assert.deepEqual(wrong.sent, [{ label: 'Answer', value: 'Something is wrong' }, { label: 'Note', value: text }]);
+
+  const own = await send(NEXT_STEPS.councils, { text });
+  assert.equal(/** @type {string} */ (own.prompt).split('\n')[0],
+    `The user answered "Split off the councils as an idea of their own?" (${EXPRESS_IDEA}) in Canvas with a text of their own.`);
+  assert.equal(own.displayPrompt, text);
+  assert.deepEqual(own.sent, [{ label: 'Answer', value: text }]);
+});
+
+test('113 T001 a form sends only what the clicked button sends and the text, and "You sent" says the same', async (t) => {
+  const f = nextFixture(t);
+  const dataModel = { rules: ['notes'], length: ['250'] };
+  const choices = [
+    { label: 'Change these rules', value: 'Progress notes: only when you need one, and written as carefully as a reply' },
+    { label: 'How long may a reply be?', value: 'About 250 words' },
+  ];
+  const onlyLength = structuredClone(WRITING_RULES_FORM);
+  for (const { id, action } of onlyLength.messages[0].createSurface.components) if (id === 'own') Reflect.deleteProperty(/** @type {any} */ (action).event.context, 'rules');
+
+  for (const [componentId, actionName, button, context, rows, a2ui = WRITING_RULES_FORM] of /** @type {const} */ ([
+    ['own', 'use_my_choices', 'Send my choices', dataModel, choices],
+    ['own', 'use_my_choices', 'Send my choices', { length: ['250'] }, choices.slice(1), onlyLength],
+    ['suggested', 'use_suggestion', 'Use my suggestion: both, about 150 words', { rules: ['notes', 'lines'], length: ['150'] }, null],
+    ['keep', 'change_nothing', 'Change nothing', undefined, null],
+  ])) {
+    for (const text of [undefined, 'Start with the first one.']) {
+      await f.show({ ...NEXT_STEPS.writing, a2ui });
+      await f.answer({ componentId, actionName, dataModel, text });
+      const [sentence, , data = '{}'] = /** @type {any} */ (f.calls.sends.at(-1)).prompt.split('\n');
+      assert.equal(sentence, `The user answered "Change three writing rules?" in Canvas: "${button}".`);
+      assert.deepEqual(JSON.parse(data), { ...(context && { context }), ...(text && { text }) });
+      assert.deepEqual(f.card().sent, [...rows ?? [{ label: 'Answer', value: button }], ...(text ? [{ label: 'Note', value: text }] : [])]);
+    }
+  }
+
+  // The button's own rule counts here, too: nothing is chosen yet.
+  await f.show(NEXT_STEPS.writing);
+  await assert.rejects(f.answer({ componentId: 'own', actionName: 'use_my_choices', dataModel: { rules: [], length: [] } }), { code: 'invalid_input' });
+  assert.equal(f.card().sent, null);
+});
+
+test('113 T001 the card says what was sent until the reply ends, and only another message from the user ends that earlier', async (t) => {
+  const f = nextFixture(t);
+  for (const delivery of ['idle', 'steering']) {
+    // The answer's own message arrives before or after `send` returns its ID.
+    for (const early of [true, false]) {
+      const arrive = () => f.event('user.message', { content: '"Split them off"', messageId: 'answer-id', delivery });
+      f.state.send = async () => { if (early) arrive(); return 'answer-id'; };
+      await f.show(NEXT_STEPS.councils);
+      f.event('assistant.idle'); // The reply that brought the card ends, and the card stays.
+      await f.answer({ answer: 'Split them off' });
+      if (!early) arrive();
+      assert.deepEqual(f.card()?.sent, [{ label: 'Answer', value: 'Split them off' }], `${delivery}, early: ${early}`);
+      f.event('assistant.idle');
+      assert.equal(f.card(), null);
+    }
+  }
+  await f.show(NEXT_STEPS.councils);
+  await f.answer({ answer: 'Split them off' });
+  f.event('user.message', { content: 'Wait', messageId: 'chat-id', delivery: 'steering' });
+  assert.equal(f.card(), null);
+});
+
+test('113 T001 an outdated or second answer sends nothing, and a failed one keeps the card', async (t) => {
+  const f = nextFixture(t);
+  await f.show(NEXT_STEPS.councils);
+  const outdated = f.card().id;
+  await f.show(NEXT_STEPS.rule);
+  await assert.rejects(f.provider.answerNext({ id: outdated, answer: 'Split them off' }), { code: 'next_outdated', status: 409 });
+
+  const { id } = f.card();
+  f.state.send = async () => { throw new Error('offline'); };
+  await assert.rejects(f.answer({ answer: 'Add it' }), { code: 'next_send_failed', status: 502 });
+  assert.deepEqual([f.card().id, f.card().sent], [id, null]);
+
+  const delivery = /** @type {ReturnType<typeof deferred<string>>} */ (deferred());
+  f.state.send = () => delivery.promise;
+  const first = f.answer({ answer: 'Add it' });
+  await assert.rejects(f.answer({ answer: 'Leave it out' }), { code: 'next_outdated' }, 'a second click while the first is on its way');
+  delivery.resolve('answer-id');
+  assert.deepEqual(await first, { status: 'sent' });
+  await assert.rejects(f.answer({ answer: 'Leave it out' }), { code: 'next_outdated' }, 'a second click afterwards');
+  assert.deepEqual(f.calls.sends.map((send) => send.displayPrompt), ['"Add it"', '"Add it"'], 'the failed one and the one that arrived');
+});
+
+test('113 T001 `Got it` removes a note and sends nothing (FR-009)', async (t) => {
+  const f = nextFixture(t);
+  await f.show(NEXT_STEPS.restart);
+  assert.deepEqual(await f.answer(), { status: 'closed' });
+  assert.equal(f.card(), null);
+  assert.deepEqual(f.calls.sends, []);
+});
+
+test('113 T001 a newer next step or a request replaces the card, but a note never replaces an open question (FR-017)', async (t) => {
+  const f = nextFixture(t);
+  await f.show(NEXT_STEPS.restart);
+  await f.show(NEXT_STEPS.councils);
+  assert.equal(f.card().title, NEXT_STEPS.councils.title);
+  assert.deepEqual(await f.show(NEXT_STEPS.testing), {
+    status: 'kept', message: 'Canvas still shows "Split off the councils as an idea of their own?", because the user hasn\'t answered it yet.',
+  });
+  assert.equal(f.card().title, NEXT_STEPS.councils.title);
+  await f.show(NEXT_STEPS.rule);
+  assert.equal(f.card().title, NEXT_STEPS.rule.title);
+
+  await f.answer({ answer: 'Add it' });
+  await f.show(NEXT_STEPS.testing);
+  assert.equal(f.card().title, NEXT_STEPS.testing.title, 'an answered question makes way for a note');
+
+  await publishRequest(f.provider, sessionRequest('fact'), f.session.sessionId);
+  assert.equal(f.card(), null);
+});
+
+test('113 T001 the same next step keeps the card until it is answered (FR-018)', async (t) => {
+  const f = nextFixture(t);
+  await f.show(NEXT_STEPS.writing);
+  const { id } = f.card();
+  await f.show(structuredClone(NEXT_STEPS.writing));
+  assert.equal(f.card().id, id);
+  await f.answer({ answer: 'Change all three' });
+  await f.show(NEXT_STEPS.writing);
+  assert.notEqual(f.card().id, id, 'Dude asks again');
+  assert.equal(f.card().sent, null);
+});
+
+test('113 T001 a message from the user removes the card, finished background work only a note, and a mini-app nothing (FR-019)', async (t) => {
+  const f = nextFixture(t);
+  f.event('user.message', { content: 'Hello', messageId: 'chat-1', delivery: 'idle' });
+  await f.show(NEXT_STEPS.testing);
+  f.event('system.notification', { kind: { type: 'agent_idle' } });
+  assert.equal(f.card(), null);
+
+  await f.show(NEXT_STEPS.councils);
+  f.event('system.notification', { kind: { type: 'shell_completed' } });
+  assert.equal(f.card().title, NEXT_STEPS.councils.title);
+
+  // An app that uses AG-UI holds the send slot, and one with its own page sends its own message.
+  f.event('session.idle', { aborted: false });
+  const slot = /** @type {any} */ (await f.provider.acquireHostSendSlot());
+  f.event('user.message', { content: 'Run the app', messageId: 'app-1', delivery: 'idle' });
+  slot.release();
+  assert.equal(f.card()?.title, NEXT_STEPS.councils.title);
+  const app = installPackAppFixture(f.root);
+  f.state.send = async ({ prompt }) => {
+    f.event('user.message', { content: prompt, messageId: 'app-2', delivery: 'idle' });
+    return 'app-2';
+  };
+  f.event('session.idle', { aborted: false });
+  const run = await f.provider.requestPackAppAction({ pack: app.pack, appId: app.appId, appRevision: app.revision, mode: 'full', input: 'Polish this.' });
+  assert.equal(run.status, 'sent');
+  assert.equal(f.card()?.title, NEXT_STEPS.councils.title);
+
+  f.event('user.message', { content: 'Wait, first something else', messageId: 'chat-2', delivery: 'steering' });
+  assert.equal(f.card(), null);
+});
+
+test('113 T001 when the runtime goes on by itself in autopilot, the card stays, and stays saved', async (t) => {
+  const f = nextFixture(t);
+  for (const next of [NEXT_STEPS.testing, NEXT_STEPS.councils]) {
+    await f.show(next);
+    f.event('assistant.idle');
+    f.event('user.message', { content: 'Continue', messageId: 'autopilot-1', delivery: 'idle', agentMode: 'autopilot',
+      source: 'autopilot', isAutopilotContinuation: true });
+    assert.equal(f.card()?.title, next.title);
+    const { provider } = createProviderFixture(f.root, { session: { sessionId: f.session.sessionId } });
+    t.after(() => provider.dispose());
+    assert.equal(provider.read().next?.title, next.title);
+  }
+  // The user can write in autopilot, too.
+  f.event('user.message', { content: 'Wait', messageId: 'chat-1', delivery: 'steering', agentMode: 'autopilot' });
+  assert.equal(f.card(), null);
+});
+
+test('113 T001 Dude removes the card with null or without a next step (FR-020)', async (t) => {
+  const f = nextFixture(t);
+  for (const args of [{ op: 'next', next: null }, { op: 'next' }]) {
+    await f.show(NEXT_STEPS.councils);
+    const result = await f.provider.tool.handler(args, invocation(f.session.sessionId).invocation);
+    assert.deepEqual(details(result), { status: 'removed' });
+    assert.equal(f.card(), null);
+  }
+});
+
+test('113 T001 after a restart, the session has its unanswered card again (FR-021)', async (t) => {
+  const f = nextFixture(t);
+  const restart = (sessionId = f.session.sessionId) => {
+    const { provider } = createProviderFixture(f.root, { session: { sessionId } });
+    t.after(() => provider.dispose());
+    return provider.read().next;
+  };
+  for (const next of [NEXT_STEPS.writing, NEXT_STEPS.questions]) {
+    await f.show(next);
+    const { id, ...card } = f.card();
+    const { id: newId, ...again } = /** @type {any} */ (restart());
+    assert.deepEqual(again, card);
+  }
+  assert.equal(restart('another-session'), null);
+
+  await f.answer({ answer: 'Use the recommendations' });
+  assert.equal(restart(), null, 'an answered card is done');
+
+  await f.show(NEXT_STEPS.councils);
+  await publishRequest(f.provider, sessionRequest('fact'), f.session.sessionId);
+  assert.equal(restart(), null, 'a request took its place');
+});
+
+test('113 T001 the page answers the card over HTTP, but no other site can', async (t) => {
+  const f = nextFixture(t);
+  const http = await createHttpFixture(f.root, f.provider);
+  t.after(() => http.close());
+  const { url } = http.instance;
+  await f.show(NEXT_STEPS.councils);
+  const { next } = await (await transportFetch(new URL('/api/needs-you', url))).json();
+  const body = { id: next.id, answer: 'Split them off' };
+
+  assert.equal((await post(url, '/api/needs-you/next', body, { origin: 'https://foreign.invalid' })).status, 403);
+  const answers = [await post(url, '/api/needs-you/next', body), await post(url, '/api/needs-you/next', body)];
+  assert.deepEqual(answers.map(({ status }) => status), [202, 409]);
+  assert.deepEqual(await Promise.all(answers.map((answer) => answer.json())), [{ status: 'sent' }, { error: 'next_outdated' }]);
+  assert.equal(f.calls.sends.length, 1);
+});
+
+test('113 T001 Canvas serves the picture of a mockup that is up for review, but not once it has changed', async (t) => {
+  const f = nextFixture(t);
+  const http = await createHttpFixture(f.root, f.provider);
+  t.after(() => http.close());
+  const feature = createFeature(f.root);
+  const picture = `${feature.directory}/design/screenshots/mock.png`;
+  write(f.root, picture, validPng());
+  /** @param {object[]} assets */
+  const review = async (...assets) => {
+    const fields = feature.preview();
+    const { record } = await publishRequest(f.provider, previewRequest(feature, { fields: { ...fields, assets: [...fields.assets, ...assets] } }), f.session.sessionId);
+    return () => transportFetch(new URL(`/api/needs-you/picture?requestHandle=${record.requestHandle}`, http.instance.url));
+  };
+
+  const read = await review({ path: picture, revision: revision(validPng()) });
+  const served = await read();
+  assert.deepEqual([served.status, served.headers.get('content-type')], [200, 'image/png']);
+  assert.deepEqual(Buffer.from(await served.arrayBuffer()), validPng());
+
+  write(f.root, picture, validPng(4, 4));
+  const changed = await read();
+  assert.deepEqual([changed.status, await changed.json()], [409, { error: 'source_changed' }]);
+
+  const none = await (await review())();
+  assert.deepEqual([none.status, await none.json()], [404, { error: 'unknown_request' }], 'a mockup without a picture');
+});
+
+test('113 T001 a text alone answers the form of every request', async (t) => {
+  const f = nextFixture(t);
+  const a2ui = {
+    version: '1.0', surfaceId: 's-own-answer', dataModel: { theme: [] },
+    components: [
+      { id: 'root', component: 'Column', children: ['theme'] },
+      { id: 'theme', component: 'ChoicePicker', variant: 'mutuallyExclusive', label: 'Theme', value: { '@path': '/theme' },
+        options: [{ value: 'dude', label: 'Dude' }, { value: 'strata', label: 'Strata' }],
+        '@checks': [{ condition: { '@call': 'required', args: { value: { '@path': '/theme' } } }, message: 'Pick a theme.' }] },
+    ],
+  };
+  const text = 'Neither, use Clearline.';
+  for (const cls of ['onboarding', 'fact', 'scope_choice', 'manual_observation']) {
+    const request = sessionRequest(cls, { a2ui });
+    const { record, result } = await publishRequest(f.provider, request, f.session.sessionId);
+    await f.provider.respond({ requestHandle: record.requestHandle, revision: request.revision,
+      response: { class: cls, action: 'a2ui_submit', surfaceId: 's-own-answer', actionName: 'submit', dataModel: a2ui.dataModel, text } });
+    assert.deepEqual(details(await result).summary, [{ label: 'Note', value: text }], cls);
+  }
+});
+
+test('113 T004 Canvas accepts every example of a next step in the skill', async (t) => {
+  const f = nextFixture(t);
+  const intake = fs.readFileSync(new URL('../../../src/skills/dude-work-intake/SKILL.md', import.meta.url), 'utf8');
+  const section = intake.split('\n### Pass On The Next Step\n')[1].split(/\n#{2,3} /)[0];
+  const examples = [...section.matchAll(/```json\n([\s\S]*?)\n```/g)].map(([, json]) => JSON.parse(json));
+  assert.ok(examples.length > 0);
+  for (const next of examples) {
+    await f.show(null);
+    assert.deepEqual(await f.show(next), { status: 'shown' }, next.title);
   }
 });

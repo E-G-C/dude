@@ -116,6 +116,8 @@ export class AguiRunError extends Error {
  *   { readonly type: 'abort' } |
  *   { readonly type: 'error' } |
  *   { readonly type: 'turn_start' } |
+ *   { readonly type: 'assistant_idle' } |
+ *   { readonly type: 'notification' } |
  *   { readonly type: 'user_message', readonly content: string, readonly messageId: string | null, readonly delivery: string } |
  *   { readonly type: 'pending_modified' } |
  *   { readonly type: 'idle', readonly id: string | null, readonly aborted: boolean }

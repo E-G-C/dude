@@ -278,8 +278,8 @@ const DEVELOPMENT_ABOUT = Object.freeze({
   rows: installedAboutRows('Development (main), based on v1.3.0', 'Development (main)'),
   footer: 'About · Development (main), based on v1.3.0',
 });
-const SOURCE_CSS_SHA256 = '30ede8d385404df199727d83e72369b5c3b09dc387f9a2a9a779c20ca436e579';
-const SOURCE_APP_SHA256 = '00365af99c35a3f0d1a61e3ff36378781014ff3aa6b7dad5fdfea6fc4e6b4fba';
+const SOURCE_CSS_SHA256 = '82dfa8bace208d3428f36e69d2502cac29b9b62ca22964d6daf7a938b462db05';
+const SOURCE_APP_SHA256 = 'a38e48221e7e5e971e03976e9fd3c8a1da65353600a520e68197593fe061e611';
 const TASKS_PATH = path.posix.join(path.posix.dirname(SPEC_PATH), 'tasks.md');
 const DONE_IDEA_PATH = '.dude/ideas/052-dude-canvas-ui.md';
 const DONE_SPEC_PATH = '.dude/specs/052-dude-canvas-ui/spec.md';
@@ -4299,7 +4299,7 @@ async function driveTaskWalkthrough(page, host, fixture, evidence) {
   assert.equal(await evaluate(page, `${field('Describe the work')}.value`), evidence.newIdeaDraft);
   await click(page, button('Cancel'));
   await click(page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].find(node => node.innerText.trim().startsWith('Overview'))`);
-  await visible(page, 'Open Inbox (1)');
+  await visible(page, 'Open in Review');
   evidence.visual.push(await auditWorkspace(page, 'installed-062-now-before-response'));
   evidence.taskInspectionCompleted = true;
 }
@@ -4336,9 +4336,9 @@ async function driveReviewContinuity(page, fixture, draft, selectedTaskKey) {
   await clickRailTab(page, 'needs');
   await visible(page, 'Annotate exact installed revision A');
   assert.ok(await evaluate(page, `document.querySelector('header [aria-label^="Find work"]')?.getAttribute('aria-label')?.includes('052')`));
-  assert.ok(await evaluate(page, `document.querySelector('[aria-label="Request scope"]')?.innerText
+  assert.ok(await evaluate(page, `document.querySelector('[aria-label="Request scope"]')?.textContent
     .includes(${JSON.stringify(SPEC_PATH)})`));
-  await click(page, button('Open Review'));
+  await click(page, button('Open in Review'));
   await until(() => evaluate(page, `Boolean(document.querySelector('.dude-review-overlay')?.getClientRects().length)`),
     'installed same Review returns while browsing 052');
   assert.equal(await evaluate(page, `window.__t005InstalledFrame === document.querySelector('.dude-review-frame')`), true);
@@ -4360,7 +4360,7 @@ async function driveReviewContinuity(page, fixture, draft, selectedTaskKey) {
   assert.equal(await evaluate(page, `${field('Describe the work')}.value`), draft);
   await click(page, button('Cancel'));
   await clickRailTab(page, 'needs');
-  await click(page, button('Open Review'));
+  await click(page, button('Open in Review'));
   await visible(page, 'Comments (2)');
   assert.equal(await evaluate(page, `window.__t005InstalledFrame === document.querySelector('.dude-review-frame')`), true);
   assert.deepEqual(await frame(), pinned);
@@ -7669,12 +7669,12 @@ async function driveReviewRound(
       ?.getAttribute('aria-label')?.includes(${JSON.stringify(expectedBrowsingNumber)})`), true,
     `installed Review ${version} keeps the independent browsing selection`);
     assert.equal(await evaluate(page, `document.querySelector('[aria-label="Request scope"]')
-      ?.innerText.includes(${JSON.stringify(SPEC_PATH)})`), true,
+      ?.textContent.includes(${JSON.stringify(SPEC_PATH)})`), true,
     `installed Review ${version} names its actual request scope`);
   }
   assert.equal(await evaluate(page, `Boolean(document.querySelector('.dude-review-overlay')?.getClientRects().length)`), false,
     'opening a response never enters Review automatically');
-  await click(page, button('Open Review'));
+  await click(page, button('Open in Review'));
   await pauseReview(page, `installed Review ${version} mounted`);
   await openReviewDetails(page);
   await choose(page, 'Choose an element', `Revision ${version} review target.`);
@@ -7776,10 +7776,10 @@ async function driveReviewRound(
   const returnFocus = await until(() => evaluate(page, `(() => {
     const text = document.activeElement?.innerText.trim()
       || document.activeElement?.getAttribute('aria-label') || null;
-    return ['Open Review', 'Inbox'].includes(text) ? text : null;
+    return ['Open in Review', 'Inbox'].includes(text) ? text : null;
   })()`), `installed Review ${version} return focus`);
-  assert.ok(['Open Review', 'Inbox'].includes(returnFocus));
-  await click(page, button('Open Review'));
+  assert.ok(['Open in Review', 'Inbox'].includes(returnFocus));
+  await click(page, button('Open in Review'));
   await visible(page, 'Comments (2)');
   const afterReturn = {
     frame: await evaluate(page, `({
@@ -7832,12 +7832,12 @@ async function driveApproval(page, expectedBrowsingNumber = null) {
       ?.getAttribute('aria-label')?.includes(${JSON.stringify(expectedBrowsingNumber)})`), true,
     'installed approval keeps the independent browsing selection');
     assert.equal(await evaluate(page, `document.querySelector('[aria-label="Request scope"]')
-      ?.innerText.includes(${JSON.stringify(SPEC_PATH)})`), true,
+      ?.textContent.includes(${JSON.stringify(SPEC_PATH)})`), true,
     'installed approval names its actual request scope');
   }
   assert.equal(await evaluate(page, `${field('I approve the exact revision I reviewed.')}.getAttribute('aria-checked') === 'true'`), false);
   assert.equal(await evaluate(page, `${button('Approve this revision')}.disabled`), true);
-  await click(page, button('Open Review'));
+  await click(page, button('Open in Review'));
   await reviewPlays(page, 'installed revision C viewed');
   await click(page, button('Back'));
   assert.equal(await evaluate(page, `${field('I approve the exact revision I reviewed.')}.getAttribute('aria-checked') === 'true'`), false);
@@ -10034,7 +10034,7 @@ try {
     taskEvidence.newIdeaDraft,
   );
   await click(browserState.page, `[...document.querySelectorAll('[aria-label="Work item views"] [role="tab"]')].find(node => node.innerText.trim().startsWith('Overview'))`);
-  await click(browserState.page, button('Open Inbox (1)'));
+  await click(browserState.page, button('Review a mockup · blocking'));
   await clearWork(browserState.page);
   await selectWork(browserState.page, MIXED_IDEA_PATH);
   await awaitSelectedProjection(host.canvas.url, MIXED_IDEA_PATH, 'Review A independent browsing read');

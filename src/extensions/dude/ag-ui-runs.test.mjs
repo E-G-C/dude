@@ -540,6 +540,8 @@ test('copilot-host-adapter wraps Copilot sessions, reflects live sessionId/metad
   const messageId = await adapter.sendImmediate('hello pointer');
   assert.equal(messageId, 'msg-1');
   assert.deepEqual(mock.calls.sends, [{ prompt: 'hello pointer', mode: 'immediate' }]);
+  await adapter.sendImmediate('The user answered "Add it?" in Canvas: "Add it".', 'Add it');
+  assert.deepEqual(mock.calls.sends[1], { prompt: 'The user answered "Add it?" in Canvas: "Add it".', mode: 'immediate', displayPrompt: 'Add it' });
 
   // readPendingQueue delegates to rpc.queue.pendingItems().
   const queue = await adapter.readPendingQueue();
@@ -566,7 +568,7 @@ test('copilot-host-adapter wraps Copilot sessions, reflects live sessionId/metad
   await adapter.log('evidence line');
   assert.deepEqual(mock.calls.logs, ['evidence line']);
 
-  // Event normalization across all 8 root events.
+  // Event normalization across all 10 root events.
   assert.deepEqual(normalizeCopilotEvent({ type: 'session.context_changed', data: { cwd: '/tmp/ws' } }), {
     type: 'context_changed',
     cwd: '/tmp/ws',
@@ -575,6 +577,8 @@ test('copilot-host-adapter wraps Copilot sessions, reflects live sessionId/metad
   assert.deepEqual(normalizeCopilotEvent({ type: 'abort', data: {} }), { type: 'abort' });
   assert.deepEqual(normalizeCopilotEvent({ type: 'session.error', data: {} }), { type: 'error' });
   assert.deepEqual(normalizeCopilotEvent({ type: 'assistant.turn_start', data: {} }), { type: 'turn_start' });
+  assert.deepEqual(normalizeCopilotEvent({ type: 'assistant.idle', data: {} }), { type: 'assistant_idle' });
+  assert.deepEqual(normalizeCopilotEvent({ type: 'system.notification', data: { kind: { type: 'agent_idle' } } }), { type: 'notification' });
   assert.deepEqual(normalizeCopilotEvent({ type: 'pending_messages.modified', data: {} }), { type: 'pending_modified' });
   assert.deepEqual(
     normalizeCopilotEvent({ type: 'user.message', data: { content: 'hi', messageId: 'u-1', delivery: 'idle' } }),
@@ -584,6 +588,11 @@ test('copilot-host-adapter wraps Copilot sessions, reflects live sessionId/metad
     normalizeCopilotEvent({ type: 'user.message', data: { content: 'hi' } }),
     { type: 'user_message', content: 'hi', messageId: null, delivery: 'unknown' },
   );
+  const continuation = normalizeCopilotEvent({
+    type: 'user.message', data: { content: 'go on', messageId: 'u-2', delivery: 'idle', source: 'autopilot', isAutopilotContinuation: true },
+  });
+  assert.deepEqual(continuation, { type: 'user_message', content: 'go on', messageId: 'u-2', delivery: 'idle', isAutopilotContinuation: true });
+  assert.equal(isHostSessionEvent(continuation), true);
   assert.deepEqual(
     normalizeCopilotEvent({ id: 'idle-1', type: 'session.idle', data: { aborted: false } }),
     { type: 'idle', id: 'idle-1', aborted: false },
@@ -607,6 +616,8 @@ test('copilot-host-adapter wraps Copilot sessions, reflects live sessionId/metad
 
   // isHostSessionEvent rejects raw Copilot abort events carrying agentId or data.
   assert.equal(isHostSessionEvent({ type: 'abort' }), true);
+  assert.equal(isHostSessionEvent({ type: 'assistant_idle' }), true);
+  assert.equal(isHostSessionEvent({ type: 'notification' }), true);
   assert.equal(isHostSessionEvent({ type: 'abort', agentId: 'sub-1', data: {} }), false);
   assert.equal(isHostSessionEvent({ type: 'abort', data: {} }), false);
   assert.equal(isHostSessionEvent({ type: 'idle', id: 'i-1', aborted: false }), true);

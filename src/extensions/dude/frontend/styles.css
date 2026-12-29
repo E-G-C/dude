@@ -1150,6 +1150,7 @@ body,
     color: var(--dude-attention-fg);
   }
 
+  .dude-next,
   .dude-status-card {
     display: flex;
     flex-direction: column;
@@ -1160,6 +1161,11 @@ body,
     border-left: 3px solid var(--dude-accent-emphasis);
     border-radius: var(--dude-radius-md, 4px);
     background-color: var(--dude-bg-raised);
+  }
+
+  /* Amber, like the card of Dude's next step: a mockup waits for the user's approval. */
+  .dude-status-card[data-waits] {
+    border-left-color: var(--dude-attention-fg);
   }
 
   .dude-status-card h2 {
@@ -2019,13 +2025,17 @@ body,
     display: grid;
     gap: calc(var(--d-gap, 12px) + 2px);
     min-width: 0;
+  }
+
+  /* 113: only a part with a heading has a frame. The form on the page of a message has neither. */
+  .dude-sinput:has(> .dude-sinput-h) {
     padding: var(--d-gap, 12px) calc(var(--d-gap, 12px) + 2px) calc(var(--d-gap, 12px) + 2px);
     border: 1px solid var(--dude-border-default);
     border-radius: var(--dude-radius-lg, 8px);
     background-color: var(--dude-bg-surface);
   }
 
-  .dude-sinput-fallback {
+  .dude-sinput.dude-sinput-fallback {
     border-style: dashed;
     border-color: var(--dude-border-control);
     background-color: var(--dude-bg-sunken);
@@ -2050,19 +2060,10 @@ body,
     overflow-wrap: anywhere;
   }
 
-  .dude-sinote > summary {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 24px;
-    max-width: 100%;
-    overflow-wrap: anywhere;
-  }
-
   .dude-sinote-body {
     display: grid;
-    gap: 6px;
-    margin-top: 8px;
+    justify-items: start;
+    gap: 8px;
     min-width: 0;
   }
 
@@ -2763,7 +2764,7 @@ body,
   }
 
   @container (max-width: 340px) {
-    .dude-sinput {
+    .dude-sinput:has(> .dude-sinput-h) {
       padding: 8px 10px 10px;
       gap: 10px;
     }
@@ -2796,19 +2797,7 @@ body,
     overflow-wrap: anywhere;
   }
 
-  .dude-needs-meta {
-    border: 1px solid var(--dude-border-muted);
-    background-color: var(--dude-bg-sunken);
-    border-radius: var(--dude-radius-md, 6px);
-    padding: 8px 12px;
-    overflow-wrap: anywhere;
-  }
-
-  .dude-needs-meta .dude-code {
-    color: var(--dude-fg-muted);
-  }
-
-  .dude-perm-surface {
+  .dude-sinput.dude-perm-surface {
     border-color: var(--dude-border-control);
   }
 
@@ -2974,7 +2963,6 @@ body,
     background-color: var(--dude-bg-sunken);
   }
 
-  .dude-needs-steps,
   .dude-needs-scope ol {
     list-style: decimal;
     margin: 0;
@@ -2992,8 +2980,7 @@ body,
       overflow-wrap: anywhere;
     }
 
-    .dude-needs-meta,
-    .dude-needs-scope,
+    .dude-sinput.dude-needs-scope,
     .dude-perm-panel {
       padding: 8px;
     }
@@ -6407,6 +6394,652 @@ body,
 }
 
 /* =====================================================================
+   8c. Dude's next step (113): the card, and the page of its message in Inbox (next-card.jsx)
+   ===================================================================== */
+/* The bar, the icon, and the word say how much it needs from the user: amber means that something waits for the user, red that a
+   step is risky, and gray that there is nothing to do. Blue stays for the status of a work item. */
+.dude-next,
+.dude-next-message {
+  --next-fg: var(--dude-attention-fg);
+  --next-bg: var(--dude-attention-subtle);
+}
+
+.dude-next[data-tone="care"] {
+  --next-fg: var(--dude-danger-fg);
+  --next-bg: var(--dude-danger-subtle);
+}
+
+:is(.dude-next, .dude-next-message)[data-tone="quiet"] {
+  --next-fg: var(--dude-fg-muted);
+  --next-bg: var(--dude-bg-sunken);
+}
+
+.dude-next {
+  position: relative;
+  gap: 0;
+  padding: 16px 18px 18px;
+  border-left-color: var(--next-fg);
+}
+
+.dude-next:is([data-tone="quiet"], [data-sent]) {
+  border-left-color: var(--dude-border-control);
+}
+
+.dude-next > * {
+  max-width: 76ch;
+}
+
+/* The first thing on a page. Workbench and Apps bring their own space below it, and Workbench has none above it. */
+.dude-detail > :is(.dude-next, .dude-notice):first-child {
+  margin-bottom: 16px;
+}
+
+.dude-apps-panel > :is(.dude-next, .dude-notice):first-child,
+.dude-detail > :is(.dude-next, .dude-notice):has(+ [data-workbench]) {
+  margin-bottom: 0;
+}
+
+.dude-detail > :is(.dude-next, .dude-notice):has(+ [data-workbench]) {
+  margin-top: 14px;
+}
+
+/* Settings scrolls in itself and has no space around it. Below a card, it gets the rest of the page, which scrolls only if that's too little. */
+.dude-settings-panel:has(> .dude-settings:not(:first-child)) {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.dude-settings:not(:first-child) {
+  flex: 1 0 min(100%, 440px);
+}
+
+.dude-settings-panel > :is(.dude-next, .dude-notice):first-child {
+  margin: 14px 16px 8px;
+}
+
+.dude-next-sign {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.dude-next-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--dude-radius-lg, 8px);
+  background-color: var(--next-bg);
+  color: var(--next-fg);
+}
+
+.dude-next-icon > svg {
+  width: 22px;
+  height: 22px;
+}
+
+.dude-next-kind {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 14px;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--dude-text-200, 12px);
+  line-height: var(--dude-leading-200, 16px);
+}
+
+.dude-next-word {
+  color: var(--next-fg);
+  font-size: var(--dude-text-300, 14px);
+  line-height: var(--dude-leading-300, 20px);
+  font-weight: var(--dude-font-weight-semibold, 600);
+}
+
+/* A work item can have a long title, so this link wraps, unlike Canvas's other buttons. It is as high as they are, but takes only the space of its line. */
+.dude-next-item {
+  flex-shrink: 1;
+  min-width: 0;
+  margin-block: -2px;
+  font-weight: 400;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dude-next > .dude-next-title {
+  margin-top: 10px;
+}
+
+.dude-next[data-tone="quiet"] > .dude-next-title {
+  font-size: var(--dude-text-400, 16px);
+  line-height: var(--dude-leading-400, 22px);
+}
+
+.dude-next > .dude-markdown {
+  margin-top: 4px;
+}
+
+:is(.dude-next, .dude-next-message > header) :is(.dude-markdown-codespan, .dude-next-title > code) {
+  padding: 0;
+  background: none;
+  font-size: 0.93em;
+}
+
+/* Here, Markdown is a part of a line. */
+:is(.dude-track, .dude-next-question, .dude-next-recommended) .dude-markdown {
+  display: contents;
+  color: inherit;
+}
+
+:is(.dude-track, .dude-next-question, .dude-next-recommended) .dude-markdown > p {
+  display: inline;
+}
+
+/* Where something stands: a small lifecycle timeline, from top to bottom on narrow cards. */
+.dude-track {
+  display: grid;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dude-track > li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 9px;
+  min-width: 0;
+  padding-bottom: 14px;
+  overflow-wrap: anywhere;
+}
+
+.dude-track > li:last-child {
+  padding-bottom: 0;
+}
+
+.dude-track .dude-glyph {
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+}
+
+/* These lines are so short that dashes would look solid. */
+.dude-track > li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 21px;
+  bottom: 1px;
+  left: 8px;
+  border: 0 solid var(--dude-border-control);
+  border-left-width: 2px;
+}
+
+.dude-track > li[data-next="up"]::after {
+  border-style: dotted;
+}
+
+.dude-track > :is([data-k="up"], [data-k="done"]) {
+  color: var(--dude-fg-muted);
+}
+
+.dude-track > [aria-current] {
+  font-weight: var(--dude-font-weight-semibold, 600);
+}
+
+.dude-track > [aria-current] > div > span {
+  margin-inline-start: 8px;
+  color: var(--dude-attention-fg);
+  font-size: var(--dude-text-200, 12px);
+  line-height: var(--dude-leading-200, 16px);
+}
+
+.dude-track > [data-k="cur"] > div > span {
+  color: var(--dude-accent-fg);
+}
+
+/* Each of these tiles is a button: an answer with what it leads to, or one of several ways. */
+.dude-next-tiles {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.dude-next-tile {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 11px 14px 12px;
+  font-weight: 400;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dude-next-tile .dude-markdown {
+  color: inherit;
+}
+
+.dude-next-tile b {
+  font-weight: var(--dude-font-weight-semibold, 600);
+}
+
+.dude-next-tile[data-way] {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding-block: 9px;
+}
+
+.dude-next-tile[data-way] > svg {
+  width: 20px;
+  height: 20px;
+}
+
+.dude-next-tile-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+
+.dude-next-tile-head > span {
+  padding: 0 7px;
+  border: 1px solid currentColor;
+  border-radius: 9999px;
+  font-size: var(--dude-text-200, 12px);
+  line-height: 18px;
+}
+
+.dude-next-then {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 7px;
+}
+
+.dude-next-then > svg {
+  margin-top: 1px;
+}
+
+/* What it is about, entry by entry. */
+.dude-next-list {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dude-next-list > li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dude-next-list > li > :is(svg, i) {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  color: var(--next-fg);
+}
+
+/* A dot, for entries that nothing special happens to. */
+.dude-next-list > li > i::before {
+  content: "";
+  display: block;
+  margin: 5px;
+  border: 3px solid;
+  border-radius: 9999px;
+}
+
+/* Names, in the font of a permission's page. As many columns as the longest one allows. */
+.dude-next-list[data-list="names"] {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--longest) * 1ch + 26px)), max-content));
+  gap: 5px 16px;
+  font-family: var(--dude-font-mono, ui-monospace, monospace);
+  font-size: var(--dude-text-200, 12px);
+}
+
+.dude-next-list[data-list="questions"] > li {
+  grid-template-columns: minmax(20px, max-content) minmax(0, 1fr);
+}
+
+.dude-next-list .dude-rqa-qnum {
+  line-height: var(--dude-leading-300, 20px);
+}
+
+.dude-next-question {
+  font-weight: 500;
+}
+
+.dude-next-recommended {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px;
+  margin-top: 1px;
+  color: var(--dude-fg-muted);
+}
+
+.dude-next-recommended > svg {
+  width: 14px;
+  height: 14px;
+  margin-top: 3px;
+  color: var(--dude-info-fg);
+}
+
+.dude-next-recommended strong:first-child {
+  color: var(--dude-info-fg);
+  font-weight: 400;
+}
+
+/* These texts come from the idea and can be long. The card shows two lines of each, and the idea's page shows all of it. */
+.dude-next-question,
+.dude-next-recommended > div {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: clip;
+}
+
+/* The top of the mockup, small. */
+.dude-next-picture {
+  align-self: start;
+  width: min(100%, 304px);
+  min-height: 190px;
+  margin: 14px 0 0;
+  padding: 0;
+  border: 1px solid var(--dude-border-control);
+  border-radius: var(--dude-radius-md, 4px);
+  background: none;
+  cursor: pointer;
+  overflow: clip;
+}
+
+.dude-next-picture:hover {
+  border-color: var(--dude-accent-emphasis);
+}
+
+.dude-next-picture:focus-visible {
+  outline: 2px solid var(--dude-focus-ring);
+  outline-offset: 2px;
+}
+
+/* A picture can be eight times as wide as here. In a layer of its own, Chromium shrinks it smoothly. */
+.dude-next-picture > img {
+  display: block;
+  width: 100%;
+  max-height: 188px;
+  object-fit: cover;
+  object-position: top;
+  will-change: transform;
+}
+
+/* What to do, in this order. */
+.dude-next-steps {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.dude-next-steps > li {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 10px;
+  counter-increment: step;
+}
+
+.dude-next-steps > li::before {
+  content: counter(step);
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  border: 1.5px solid var(--next-fg);
+  border-radius: 9999px;
+  color: var(--next-fg);
+  font-size: var(--dude-text-200, 12px);
+  line-height: 1;
+  font-weight: var(--dude-font-weight-semibold, 600);
+}
+
+.dude-next-steps > li > .dude-markdown {
+  padding-top: 1px;
+}
+
+/* The buttons are always at the bottom. */
+.dude-next-answers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+/* An answer can have 60 characters. */
+.dude-next-answers > * {
+  max-width: 100%;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dude-next > .dude-notice {
+  margin-top: 14px;
+}
+
+.dude-next-own {
+  min-height: 24px;
+  padding-block: 1px;
+  color: var(--dude-fg-muted);
+}
+
+/* Without a border, only its text counts: it starts at the left edge when it wraps, and ends at the right edge when it just fits. */
+.dude-next-answers > .dude-next-own {
+  margin-inline: -13px;
+}
+
+.dude-next-answers > :has(+ .dude-next-own) {
+  margin-inline-end: 6px;
+}
+
+.dude-next-tiles + .dude-next-answers {
+  margin: 10px 0 -2px;
+}
+
+.dude-next-tiles:has(> [data-way]) + .dude-next-answers {
+  margin: 12px 0 0;
+}
+
+.dude-next-answers:empty {
+  display: none;
+}
+
+.dude-next-field {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.dude-next-field > .dude-next-answers {
+  margin-top: 0;
+}
+
+/* After an answer, one line is left. A long answer is cut there, because all of it is in chat. */
+.dude-next[data-sent] {
+  padding: 9px 18px;
+}
+
+.dude-next-sent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+}
+
+:is(.dude-next-sent, .dude-next-status):focus {
+  outline: none;
+}
+
+.dude-next-sent > .dude-quiet {
+  flex: none;
+}
+
+.dude-next-said {
+  min-width: 0;
+  overflow: clip;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The page of a message: no frame around the form, and no heading of its own. */
+.dude-next-message {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.dude-next-message .dude-next-title {
+  margin: 10px 0 4px;
+}
+
+.dude-next-message > header > .dude-prose + .dude-prose {
+  margin-top: 8px;
+}
+
+.dude-next-message .dude-a2ui-col {
+  gap: 18px;
+}
+
+.dude-next-message .dude-next-steps {
+  margin: 0;
+}
+
+/* One below the other, the options read like a list. */
+.dude-next-message .dude-a2ui-opts {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.dude-next-status {
+  display: grid;
+  gap: 14px;
+}
+
+.dude-next-more {
+  display: grid;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+/* On wide cards, the icon has a column of its own, and what belongs together stands side by side. */
+@container (min-width: 520px) {
+  .dude-next:not([data-sent]) {
+    padding-inline-start: 72px;
+  }
+
+  .dude-next > .dude-next-sign {
+    display: contents;
+  }
+
+  .dude-next > .dude-next-sign > .dude-next-icon {
+    position: absolute;
+    top: 16px;
+    left: 18px;
+  }
+
+  .dude-next > .dude-next-title {
+    margin-top: 3px;
+  }
+
+  .dude-track {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+
+  .dude-track > li {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 5px;
+    padding: 0 12px 0 0;
+  }
+
+  .dude-track > li:not(:last-child)::after {
+    top: 8px;
+    bottom: auto;
+    left: 23px;
+    right: 5px;
+    border-width: 2px 0 0;
+  }
+
+  .dude-track > li[data-next="up"]::after {
+    border-style: dashed;
+  }
+
+  .dude-track > [aria-current] > div > span {
+    display: block;
+    margin: 0;
+  }
+
+  .dude-next-tiles {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+
+  /* Equally wide, unless a label needs more. */
+  .dude-next-tiles:has(> [data-way]) {
+    grid-auto-columns: minmax(max-content, 1fr);
+  }
+
+  .dude-next-tile[data-way] {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 12px 14px;
+  }
+}
+
+@container (max-width: 519px) {
+  /* The own answer gets a line of its own, and starts at the same edge as the rest. */
+  .dude-next-answers:has(> .dude-next-own:not(:only-child))::after {
+    content: "";
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .dude-next-answers > .dude-next-own:not(:only-child) {
+    order: 2;
+    margin-block: -5px -3px;
+  }
+
+  .dude-next-answers > :has(+ .dude-next-own) {
+    margin-inline-end: 0;
+  }
+
+  .dude-next-sent {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 8px;
+  }
+
+  .dude-next-sent > .dude-quiet {
+    grid-column: 2;
+  }
+}
+
+/* =====================================================================
    9. Reduced motion & native Windows/macOS forced-colors accessibility
    ===================================================================== */
 @media (prefers-reduced-motion: reduce) {
@@ -6465,7 +7098,6 @@ body,
 
   /* Feature 098 A2UI structured input, Feature 113 permission, & Feature 104 Pack Apps forced-colors boundaries */
   .dude-sinput,
-  .dude-needs-meta,
   .dude-request-body,
   .dude-request-why-body,
   .dude-perm-details,

@@ -207,6 +207,8 @@ Ask only questions that change outcome, hard constraints, approval, or routing. 
 
 When the user needs to open a file or URL (such as a mockup, spec, or report), put clickable Markdown links at the end right beside `Next:` so they can click directly without scrolling up through a long reply. When the user needs to copy text, place it there in a plain fenced `text` block.
 
+Before each reply whose `Next:` needs or tells the user something, pass that next step on to Canvas with `dude_needs_you` and `op: "next"`, except in a Side chat or when that tool is missing; the reply keeps its `Next:` line. Follow `.github/skills/dude-work-intake/SKILL.md` `### Pass On The Next Step`, and load the skill first if that section's text is not in context (a context summary removes it).
+
 For a genuine human-only stop admitted by its current owner, follow `.github/skills/dude-work-intake/SKILL.md` `## Needs You Handoff`. Only the coordinator publishes and acknowledges through an available live provider and response surface.
 
 Apply the coordinator-owned `## Completion Closeout` contract to successful-close responses; it owns the trigger, evidence, rendering, and omission rules within this existing response shape.

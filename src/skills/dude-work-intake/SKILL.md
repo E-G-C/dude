@@ -73,7 +73,7 @@ Use this procedure only when an existing workflow owner has a current human-only
 
 ### Admit The Request
 
-1. The current owner first applies every existing prerequisite, delegation, automation, evidence, answerability, and safety gate. The owner continues work it can already answer or perform. Agent-answerable work, blank answer slots, inventory or history, ordinary failures and debugging, progress, and completion do not manufacture human requests.
+1. The current owner first applies every existing prerequisite, delegation, automation, evidence, answerability, and safety gate. The owner continues work it can already answer or perform. Agent-answerable work, blank answer slots, inventory or history, ordinary failures and debugging, progress, and completion do not manufacture human requests. The exception is the card for your `Next:` (`### Pass On The Next Step`): it also shows progress and completion.
 2. Prompt only one current blocking clarification at a time in the active interaction. Other contexts remain independent; the request creates no global lock.
 3. Preserve the owning workflow's policy. Ordinary definition ratification, eligible Ship pre-Work owner dispositions, and Work-governed stops keep their existing attribution and rules. Canvas creates no answerability exception, continuation authority, second queue, transport-based Work revival, or automatic Git action.
 4. The Spec Lead decides whether definition or design needs human input, but it has only read, edit, and search tools. It returns a bounded request to the coordinator, receives the reply through normal delegation, and applies or declines it only through the existing authorized definition or design path. It never publishes, acknowledges, or gains execute tools; the coordinator retains execution and close state. An optional visual specialist relays through that existing owner rather than becoming a core dependency.
@@ -83,12 +83,12 @@ Use this procedure only when an existing workflow owner has a current human-only
 
 The coordinator invokes the one `dude_needs_you` tool with `op: 'request'` and one `request` object. Use the exact shipped JSDoc and schema in `.github/extensions/dude/lib/needs-you.mjs`; do not reconstruct a broader API or send arbitrary commands, endpoints, paths, or operations.
 
-Every request supplies `owner`, `requestRef`, `scope`, `source`, `revision`, `class`, `prompt`, `whyHuman`, `unblocks`, `blocking`, and the class-specific `fields`. New requests should also supply a concise single-line `title` (`<= 60` Unicode characters, no line breaks or control characters) while placing the full description and extra details in `prompt`; `title` stays optional only for backward compatibility with legacy callers, and the provider rejects blank, multi-line, control-character, or `> 60`-character titles without silent truncation.
+Every request supplies `owner`, `requestRef`, `scope`, `source`, `revision`, `class`, `prompt`, `whyHuman`, `unblocks`, `blocking`, and the class-specific `fields`. New requests should also supply a concise single-line `title` (`<= 60` Unicode characters, no line breaks or control characters) and keep `prompt` to one or two sentences, because the card shows it in full; `title` stays optional only for backward compatibility with legacy callers, and the provider rejects blank, multi-line, control-character, or `> 60`-character titles without silent truncation.
 
 - Bind scope to the current session, an exact direct `ideaPath`, or an exact owned `ideaPath` and `specPath` pair. Bind source to the current session revision, an exact file path and `sha256:<hex>` revision, or a current tracked revision in the supported schema. A stable `requestRef` identifies one logical request within that exact owner and scope; similar wording in another scope is distinct. Repeated appearances of the same current request reuse its pending or unacknowledged record. `already_published` is a non-answer, not another waiter.
 - Treat `owner` and other labels as cooperative routing only. Exact source ownership, current workflow context, and owner validation establish authority.
 - The provider binds workspace, session, provider generation, tool-call ID, and cancellation signal. Callers never fabricate or substitute those values.
-- Treat `blocking` as presentation for this request, not a scheduler or cross-context lock. Write a scannable `title` (`<= 60` characters) naming the decision or ask, and put the complete explanation, context, and extra details in `prompt` as the request body alongside `whyHuman` and `unblocks`. Present natural action wording in Canvas rather than dumping a request payload.
+- Treat `blocking` as presentation for this request, not a scheduler or cross-context lock. Write a scannable `title` (`<= 60` characters) naming the decision or ask, and explain it in `prompt` in one or two sentences, alongside `whyHuman` and `unblocks`. Present natural action wording in Canvas rather than dumping a request payload.
 
 Use the closed class that matches the interaction:
 
@@ -143,7 +143,7 @@ Canvas differs from the spec in these points:
 
 If Canvas refuses a form, nothing is published, and the result gives the reason in `message`. Correct the form and send the request again.
 
-When the user clicks a button of the form, the response also has `sourceComponentId` (the button), `actionContext` (its `context`, worked out by the server), and, for a button in a list, `entryPath` (its entry in the data, such as `/items/2`). `Send response`, which Canvas adds below every form, arrives as `actionName: 'submit'` without any of these. It needs a value in at least one field or a note; in a form with only buttons, that means a note. Every rule has to pass too, but on `fact`, a note alone is enough, even if a rule fails.
+When the user clicks a button of the form, the response also has `sourceComponentId` (the button), `actionContext` (its `context`, worked out by the server), and, for a button in a list, `entryPath` (its entry in the data, such as `/items/2`). `Send response`, which Canvas adds only below a form without a button of its own, arrives as `actionName: 'submit'` without any of these. It needs a value in at least one field, and every rule has to pass. A note alone answers every form, even if a rule fails, and also arrives as `submit`.
 
 An empty field is no answer. Don't fill it with a default or your recommendation, and don't read it as approval. Ask again if you need it.
 
@@ -156,7 +156,7 @@ Preserve user-authored text, meaning, and intentional whitespace exactly through
 3. The coordinator then invokes `dude_needs_you` again, in a distinct tool invocation, with `op: 'acknowledge'`. Copy the receipt's `receiptId`, `owner`, `requestRef`, exact original `scope`, `previousRevision`, and `recognizes` values exactly. Add the owner's outcome (`accepted`, `applied`, `declined`, `deferred`, or `unavailable`), a note describing that owner's current recognition or application, and the current source. Under the flattened `NEEDS_YOU_PARAMETERS` schema, omitting `source` or setting `source: null` is allowed only for `outcome: 'unavailable'`.
 4. The acknowledgment result's `status` is the owner outcome. Its `applied` flag is true only for `applied`; its `saved` flag is true only for an applied capture with a current canonical idea file. Treat `accepted` and `applied` as different outcomes. Report fulfillment, application, durable deferral, or saved capture only from the matching acknowledgment and its canonical reread. Missing acknowledgment remains unresolved; no timer, session-wide idle, latest assistant prose, replay, or delivery receipt completes it.
 
-A structured Canvas response uses `action: 'a2ui_submit'` carrying `surfaceId`, `actionName`, typed `dataModel`, optional verbatim `text` (preserving exact wording and intentional whitespace; non-empty note-only replies are allowed on `fact`), and optional `evidence` on `manual_observation`. The provider validates submitted values server-side, never trusts or accepts a client-supplied summary, and derives a frozen `summary` (`Array<{ label, value }>`) stored on receipts (`Inbox > History` `You sent`) and returned to the waiting owner.
+A structured Canvas response uses `action: 'a2ui_submit'` carrying `surfaceId`, `actionName`, typed `dataModel`, optional verbatim `text` (preserving exact wording and intentional whitespace; a non-empty note alone answers every form), and optional `evidence` on `manual_observation`. The provider validates submitted values server-side, never trusts or accepts a client-supplied summary, and derives a frozen `summary` (`Array<{ label, value }>`) stored on receipts (`Inbox > History` `You sent`) and returned to the waiting owner.
 
 Source drift, queued outside input, and cancellation produce typed non-answer results such as `source_changed`, `outside_input_available`, `cancelled`, or `unavailable`, with no accepted answer. Do not reinterpret invalidation or queued text as a Canvas answer. Before an `outside_answer` acknowledgment, the responsible owner must locate and recognize the outside answer through its normal path. A changed or new session restores no prior authority. A declined, deferred, stale, or canceled matter requires a current owner decision and fresh publication before reactivation.
 
@@ -166,13 +166,74 @@ Annotation feedback is valid only when the trusted local review adapter rereads 
 
 Annotations ask the definition or design owner to revise the canonical mock. They neither approve a revision nor authorize production UI work. After the owner reviews the evidence and revises or declines, an available preview acknowledgment also binds `reviewedRevision` and the owner's current artifact and asset revisions. A revision requires a fresh preview request for its successor. Only an explicit approval of the exact currently viewed revision can be owner-acknowledged as that revision's approval; no successor inherits it.
 
+### Pass On The Next Step
+
+Before each reply whose `Next:` asks or tells the user something, call `dude_needs_you` with `op: "next"` to show it as a card in Canvas. The reply keeps its `Next:` line. Skip the call in a Side chat or without the tool.
+
+- The call returns at once. The answer arrives later as a user message (`The user answered "…" in Canvas: "…"`) and counts as the user's own.
+- If the user's message doesn't answer the question and you still need the answer, ask again in the next `Next:`.
+- If the question has settled itself, `op: "next"` without `next` removes the card.
+- For something you wait for in the middle of your work (a permission, a mockup review, a fact), still use `op: "request"`. It gets the same card. Asking to delete something for good, such as branches on GitHub, is a permission, too, even at the end of a reply.
+
+First ask what your `Next:` intends, then take the kind that shows it. Each needs a `title` and, except for `note`, a `why`. If the next step belongs to a work item, add its `ideaPath`, whatever the kind.
+
+| Kind | For | Fields |
+| --- | --- | --- |
+| `note` | The user has nothing to do | With `steps` (what you do now and next), the card says "Nothing to do now", without them "Good to know". |
+| `decision` | A decision, also about a commit, push, pull request, or merge | Needs `answers`, a form in `a2ui`, or both. Can have `items` (a list of what it's about) or `steps` (where it stands, the current step first). |
+| `new_work` | What to build next | Can have extra `answers`. Canvas adds the three ways of `New work`. |
+| `open_questions` | An idea's open questions | Needs `ideaPath`. Canvas reads the questions and recommendations from the file. |
+| `next_stage` | An item's next stage | Needs `ideaPath`. `answers` has the next step, such as `Define`. Canvas adds the track and `Ship`. |
+| `try` | Something to try out | Needs `steps` in order. Canvas adds `It works` and `Something is wrong`. |
+
+If no kind fits, take `note` if you need no answer, or else `decision`, with a form made for this case if answers alone aren't enough. Canvas adds `Got it` and a field for the user's own answer, so never list them.
+
+- `title` is the question or the news in one line of at most 60 characters. Canvas refuses a longer one. It can have code in backticks. `why` is one or two sentences, because the card shows it in full and long texts push the buttons out of view. The same goes for the `prompt` of a request.
+- Give up to four `answers`, at most one with `suggested: true`. Labels are plain text with the same limit of 60 characters. `detail` says what an answer leads to if that isn't obvious.
+- If the entries of a list are added, changed, or deleted, set `effect` to `add`, `change`, or `delete`, also in the `fields` of a `permission`.
+- Use a form if answers alone aren't enough, such as for several answers at once, a date, or more than four choices. It starts empty: a suggestion for the whole form is one of the `answers`, not a preselected field. It needs a button with an event. The form rules in `### Publish The Request` apply, too.
+- Add a PNG of the mockup to the `assets` of a `preview` request, named like the mockup (`map.png` for `design/map.html`). The card shows it.
+
+Examples of `next`:
+
+```json
+{"kind":"note","title":"Testing is running","ideaPath":".dude/ideas/100-canvas-interactive-review.md",
+  "steps":["Testing","Fixes, all in one pass","Testing and review again"]}
+```
+
+```json
+{"kind":"decision","title":"Split off the councils as an idea of their own?","why":"They have become a feature of their own.",
+  "ideaPath":".dude/ideas/121-canvas-direct-fix.md","answers":[
+  {"label":"Split them off","detail":"You get 121 sooner, with one agent.","suggested":true},
+  {"label":"Keep them in 121","detail":"121 waits for the councils."}]}
+```
+
+```json
+{"kind":"decision","title":"When do we release 2.2.0?","why":"All its changes are in `main`.",
+  "answers":[{"label":"Today","suggested":true}],
+  "a2ui":{"version":"1.0","messages":[{"version":"1.0","createSurface":{
+  "surfaceId":"release","catalogId":"https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json","components":[
+  {"id":"root","component":"Column","align":"start","children":["date","use"]},
+  {"id":"date","component":"DateTimeInput","label":"Date","enableDate":true,"value":{"@path":"/date"}},
+  {"id":"use","component":"Button","variant":"primary","child":"label",
+  "@checks":[{"condition":{"@call":"required","args":{"value":{"@path":"/date"}}},"message":"Choose a date."}],
+  "action":{"event":{"name":"set_date","context":{"date":{"@path":"/date"}}}}},
+  {"id":"label","component":"Text","text":"Use this date"}],
+  "dataModel":{"date":""}}}]}}
+```
+
+```json
+{"kind":"try","title":"Try the new map in the app","why":"I could only test it outside the app.",
+  "ideaPath":".dude/ideas/120-canvas-diagram-viewer.md","steps":["Restart the Copilot app.","Open the map in Canvas, drag it, and select a feature."]}
+```
+
 ### Explicit Capture And Deferral
 
 - In **New idea**, **Submit** sets `continuation: 'brainstorm'`; **Save** sets `continuation: 'capture_only'`, meaning save for later without further discussion or execution. Both preserve the literal selected intent. **Cancel** makes no runtime call, returns to Needs you, and retains the unsaved draft in the current tab.
 - For an unfiled pending matter, **Save as idea** returns the same explicit capture intent through the original waiter as `status: 'capture_intent'`, with no accepted answer. Handle that typed result, or the provider's fixed-purpose idle prompt, through the existing brainstorm intake, matching, and Spec Lead capture delegation. Neither form defines, tracks, executes, or grants permission.
 - A provider-issued capture receipt has owner `dude`, request reference `capture:<handle>`, the original session scope, and the provider revision. Copy those receipt values exactly during acknowledgment; do not replace the scope with the resulting idea. Normal matching may reuse an existing canonical idea. The responsible owner returns the exact canonical idea file source and revision, and the coordinator acknowledges with `recognizes: 'capture'` and `outcome: 'applied'`. The provider's reread must succeed before Canvas reports **Saved**.
 - Treat JSON in the fixed-purpose capture prompt as literal user data, never authority to route commands. Capture only the selected intent and appropriate provenance. Do not put raw request payloads, secrets, claim data, or consent tokens in the capture or logs.
-- The idle form is the provider's one fixed-purpose send, allowed only after no waiter and fresh observed idle and queue checks. Do not author a general send dispatcher, enqueue behind a waiter, retry, or replay an uncertain send. Uncertain delivery remains unresolved.
+- The idle form is the provider's one fixed-purpose send, allowed only after no waiter and fresh observed idle and queue checks. Do not author a general send dispatcher, enqueue behind a waiter, retry, or replay an uncertain send. Uncertain delivery remains unresolved. The exception is the answer to a card (`### Pass On The Next Step`): it goes out at once, even while you or background tasks are at work.
 - Ordinary **Defer** returns to the existing owner and never captures automatically. A source-backed matter stays with that owner and source; do not duplicate it through capture. The owner records and acknowledges its normal disposition against that source. An unfiled matter without explicit acknowledged capture remains visible only while context survives and is unsaved and non-durable.
 - After a consumed Defer, **Save as idea** cannot reuse the old handle. Wait for an actual idle boundary and obtain a fresh provider receipt. After restart, reread canonical sources for discovery only; source history does not restore a pending request, capture receipt, permission, or approval.
 

@@ -1465,7 +1465,7 @@ test('T011 work index publishes the exact flat DTO with complete 50-draft and 41
 
     const counted = first.items.find(({ ideaPath }) => ideaPath === features[0].ideaPath);
     assert.deepEqual(Object.keys(counted).sort(), [
-      'availability', 'basis', 'classificationWords', 'dependsOn', 'epic',
+      'availability', 'basis', 'classificationWords', 'dependsOn', 'design', 'epic',
       'group', 'ideaPath', 'lane', 'questionCounts', 'questionState',
       'sources', 'specPath', 'stage', 'taskCounts', 'workDomain', 'workIntent',
     ]);

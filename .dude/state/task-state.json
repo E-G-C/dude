@@ -924,6 +924,15 @@
     },
     "updated_at": "2026-12-15T23:16:52.767Z"
   },
+  ".dude/specs/113-canvas-next-actions/tasks.md": {
+    "glyphs": {
+      "T001@c4e91b07": "x",
+      "T002@7d2fa6b3": "x",
+      "T003@b85c0e1d": "x",
+      "T004@e6a3974f": "x"
+    },
+    "updated_at": "2026-12-29T04:15:09.327Z"
+  },
   ".dude/specs/114-canvas-attachment-image-annotation/tasks.md": {
     "glyphs": {
       "T001@1141a7c2": "x",

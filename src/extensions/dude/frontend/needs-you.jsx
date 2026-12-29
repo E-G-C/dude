@@ -15,6 +15,8 @@ import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs.jsx';
 import { Textarea } from './components/ui/textarea.jsx';
 import { Toolbar, ToolbarButton } from './components/ui/toolbar.jsx';
 import { cn } from './lib/utils.js';
+import { Coded, kindWord, NextCard, plain, Sign, Steps, useAnswer } from './next-card.jsx';
+import { Markdown } from './markdown.jsx';
 import { authorityKey, lifecycleBlocker, requestKey } from './use-canvas-data.js';
 
 export function Notice({ title, children, intent = 'info', focusRef, ...props }) {
@@ -43,10 +45,6 @@ export function SelectField({ label, value, options, onChange, disabled = false 
   </Field>;
 }
 
-const CLASSES = {
-  onboarding: 'Getting started', fact: 'Clarification', preview: 'Design review',
-  manual_observation: 'Host observation', permission: 'Permission', scope_choice: 'Scope choice',
-};
 const PHASES = {
   publishing: 'Checking the source', pending: 'Current request', responding: 'Responding',
   awaiting_acknowledgment: 'Awaiting acknowledgment', accepted: 'Accepted', applied: 'Applied',
@@ -65,12 +63,12 @@ export function matchesRequestScope(context, scope) {
 
 // A contextual shortcut uses the admitted request, not task state or a preview
 // path. Partial coverage elsewhere does not hide this owner's current request.
-export function currentRequests(context, data) {
+export function currentRequests(context, data, list = feed => feed.requests) {
   const feed = data.needs;
   if (!context || ['stale', 'unavailable'].includes(context.coverage?.state)
     || !feed || data.issues.needs || feed.coverage.state === 'unavailable'
     || (data.index && data.index.workspaceId !== feed.workspaceId)) return [];
-  return feed.requests.filter(record => record.phase === 'pending'
+  return list(feed).filter(record => record.phase === 'pending'
     && matchesRequestScope(context, record.request.scope));
 }
 
@@ -99,8 +97,7 @@ export function previewEligibility(context, data) {
     && record.request.scope.ideaPath === context.ideaPath && record.request.scope.specPath === context.specPath);
   return {
     records,
-    reason: records.length ? null : feed.coverage.state === 'current'
-      ? 'No current owner-qualified preview request is waiting for this record.'
+    reason: records.length || feed.coverage.state === 'current' ? null
       : 'Can’t confirm whether a preview request is waiting because part of the request feed could not be read.',
   };
 }
@@ -109,6 +106,19 @@ export function scopeLabel(scope) {
   return scope.kind === 'session' ? 'This session · no canonical work item'
     : scope.kind === 'feature' ? scope.specPath : scope.ideaPath;
 }
+
+// 113: Dude's next step is a message in Inbox, too. Its key has a prefix, because it isn't a request.
+export const stepKey = step => `next|${step.id}`;
+const stepScope = ({ ideaPath }) => (ideaPath ? { kind: 'idea', ideaPath } : { kind: 'session' });
+/** What Inbox lists: the requests, and Dude's next step while it needs an answer. That one is newer, because a new request removes it. */
+export function messagesOf({ requests, next }) {
+  return !next || next.kind === 'note' || next.sent ? requests : [...requests, { step: next, phase: 'pending',
+    request: { owner: 'dude', class: next.kind, title: next.title, prompt: next.why, scope: stepScope(next), a2ui: next.a2ui } }];
+}
+export const messageKey = (feed, message) => (message.step ? stepKey(message.step) : requestKey(feed, message));
+/** The next step whose page is open. It stays while the user works on it, even if Dude has a newer one by now, and after its answer, to say what was sent. */
+export const openStep = (feed, writing, drafts, selected) => [feed?.next, writing?.step, drafts[selected]?.step]
+  .find(step => step && stepKey(step) === selected);
 
 export function ScopeIdentity({ scope, title, browsingLabel }) {
   return <div className="flex flex-col gap-1 min-w-0">
@@ -311,20 +321,115 @@ function YouSentSummary({ summary }) {
   if (!Array.isArray(summary) || summary.length === 0) return null;
   return <section className="dude-rq-sent" aria-label="You sent">
     <h2 className="dude-eyebrow dude-rq-sent-h">You sent</h2>
-    <dl className="dude-kv">
+    {summary.length === 1 && summary[0].label === 'Answer' ? <p className="dude-prose">{summary[0].value}</p> : <dl className="dude-kv">
       {summary.map((row, index) => <React.Fragment key={`${row.label}-${index}`}>
         <dt>{row.label}</dt>
         <dd>{row.value}</dd>
       </React.Fragment>)}
-    </dl>
+    </dl>}
   </section>;
+}
+
+/** A part that stays folded until someone wants it. */
+const More = ({ title, className, children, ...props }) => <details className={cn('dude-disclosure dude-perm-details', className)} {...props}>
+  <summary><ChevronRight aria-hidden="true" className="dude-perm-chev" />{title}</summary>
+  {children}
+</details>;
+const Revision = ({ of, at }) => <span className="dude-code">{of}{'\n'}<span className="dude-quiet">Revision: {at}</span></span>;
+/** Paths, IDs, and checksums. `rows` are the ones that not every message has. */
+function Details({ scope, scopeTitle, browsingLabel, rows, request, children }) {
+  const all = [...rows, ...(request ? [['Request', <Revision of={request.requestRef} at={request.revision} />],
+    ['Source', <Revision of={request.source.kind === 'file' ? request.source.path : request.source.kind} at={request.source.revision} />]] : [])];
+  return <More title="Technical details">
+    <div className="dude-perm-details-body">
+      <dl className="dude-kv">
+        <dt>Scope</dt>
+        <dd><div role="group" aria-label="Request scope"><ScopeIdentity scope={scope} title={scopeTitle} browsingLabel={browsingLabel} /></div></dd>
+        {all.map(([term, value]) => <React.Fragment key={term}><dt>{term}</dt><dd>{value}</dd></React.Fragment>)}
+      </dl>
+      {children}
+    </div>
+  </More>;
+}
+
+function focusFirstInvalid(container, errors) {
+  requestAnimationFrame(() => {
+    if (!container) return;
+    for (const entry of errors) {
+      if (!entry?.componentId || entry.componentId === 'root') continue;
+      const host = [...container.querySelectorAll('[data-a2ui-component-id]')]
+        .find(el => el.getAttribute('data-a2ui-component-id') === entry.componentId);
+      const target = host?.querySelector(
+        'input:not(:disabled), textarea:not(:disabled), select:not(:disabled), button:not(:disabled), [role="radio"]:not([aria-disabled="true"]), [role="checkbox"]:not([aria-disabled="true"]), [role="combobox"]:not([aria-disabled="true"]), [tabindex="0"]:not(:disabled)',
+      );
+      if (target instanceof HTMLElement) { target.focus(); return; }
+    }
+    const errTab = container.querySelector('[data-a2ui-tab-has-error="true"]');
+    if (errTab instanceof HTMLElement) errTab.focus();
+  });
+}
+
+const OWN_ANSWER = 'Add a note or write your own answer';
+/**
+ * A form, and the one field below it for a note or the user's own answer (FR-011). Requests and Dude's next step share it. `onSend` gets the
+ * clicked button, its action, the data, and the text. For the text alone, that's the form as it came, without a button.
+ */
+function useForm(a2ui, { value, set, disabled, setError, onSend, fallback }) {
+  const id = useId(), box = useRef(null);
+  // The last attempt to send that failed: `{ componentId }` names the clicked button of the form, if it was one.
+  const [attempt, setAttempt] = useState(null);
+  const surface = useMemo(() => {
+    try {
+      const parsed = parseA2uiSurface(a2ui, { allowPartialDegradation: true });
+      return hasInteractiveA2uiControls(parsed) ? parsed : null;
+    } catch { return null; }
+  }, [a2ui]);
+  const model = value.a2uiModel ?? surface?.initialDataModel, text = value.text?.trim() ? value.text : undefined;
+  const check = options => validateA2uiSubmission(surface, model, value.text, { allowNoteOnly: true, ...options });
+  const missing = useMemo(() => surface && attempt && check(attempt), [surface, attempt, model, value.text]);
+  if (!surface) return {};
+  const send = answer => {
+    setAttempt(null);
+    onSend(text === undefined ? answer : { ...answer, text });
+  };
+  const submit = (actionName = 'submit', componentId = undefined) => {
+    if (disabled) return;
+    const checked = check({ componentId });
+    if (!checked.ok) {
+      setAttempt({ componentId });
+      setError(checked.errors[0]?.message || 'Check the highlighted fields before sending.');
+      focusFirstInvalid(box.current, checked.errors);
+      return;
+    }
+    send({ actionName: surface.submitActions.includes(actionName) ? actionName : 'submit', ...(componentId === undefined ? {} : { componentId }),
+      dataModel: checked.dataModel });
+  };
+  // A form with a button of its own needs no other one.
+  const own = surface.submitActions.length > 0, open = value.noteOpen ?? Boolean(value.text);
+  return {
+    surface, own, submit,
+    view: <div ref={box} className="dude-sinput">
+      <A2uiSurface surface={surface} dataModel={model} onChange={a2uiModel => set({ a2uiModel })} disabled={disabled}
+        onAction={(actionName, _context, componentId, { kind }) => submit(actionName, kind === 'event' ? componentId : undefined)}
+        showValidation={missing?.ok === false} errorsByComponentId={missing?.errorsByComponentId} fallback={fallback} />
+    </div>,
+    note: <More title={OWN_ANSWER} className="dude-sinote" open={open}
+      onToggle={event => event.currentTarget.open !== open && set({ noteOpen: event.currentTarget.open })}>
+      {open && <div className="dude-sinote-body">
+        <Textarea aria-label={OWN_ANSWER} aria-describedby={`${id}-hint`} className="min-w-0 w-full" value={value.text || ''} rows={3} readOnly={disabled}
+          onChange={event => set({ text: event.target.value })} />
+        <span id={`${id}-hint`} className="dude-eyebrow">{own ? "The form's buttons send this text, too." : '“Send response” sends this text, too.'}</span>
+        <Button disabled={disabled || !text} focusableWhenDisabled
+          onClick={() => !disabled && text && send({ actionName: 'submit', dataModel: surface.initialDataModel })}>Send only this text</Button>
+      </div>}
+    </More>,
+  };
 }
 
 function RequestForm({ record, data, value, onChange, onReview, reviewed, scopeTitle, browsingLabel }) {
   const id = useId();
   const request = record.request, fields = request.fields, cls = request.class;
   const statusFocus = useRef(null);
-  const surfaceRef = useRef(null);
   const consentRef = useRef(null);
   const captureRef = useRef(null);
   // A bound import permission moves focus to its live outcome once consumed.
@@ -332,35 +437,12 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed, scopeT
   const importBound = boundImport(record, data);
   const [error, setError] = useState('');
   const [captureError, setCaptureError] = useState('');
-  // The last attempt to send that failed: `{ componentId }` names the clicked button of the form, if it was one.
-  const [a2uiAttempt, setA2uiAttempt] = useState(null);
   const attempt = data.attempts[requestKey(data.needs, record)];
   const busy = Boolean(attempt && !attempt.retryable) || record.responding || record.reviewing;
   const current = record.phase === 'pending' && data.needs?.coverage.state !== 'unavailable' && !data.issues.needs;
   const disabled = !current || busy;
   const set = change => { setError(''); setCaptureError(''); onChange({ ...value, ...change }); };
   const tooLong = "The response exceeds the provider's UTF-8 byte limit. Edit it before sending; your text has not been truncated.";
-  const parsedA2ui = useMemo(() => {
-    if (!A2UI_CLASSES.has(cls) || request.a2ui === undefined || request.a2ui === null) {
-      return { present: false, ok: false, surface: null };
-    }
-    try {
-      const surface = parseA2uiSurface(request.a2ui, { allowPartialDegradation: true });
-      if (!hasInteractiveA2uiControls(surface)) {
-        return { present: true, ok: false, surface: null };
-      }
-      return { present: true, ok: true, surface };
-    } catch {
-      return { present: true, ok: false, surface: null };
-    }
-  }, [cls, request.a2ui]);
-  const a2uiModel = parsedA2ui.ok ? (value.a2uiModel ?? parsedA2ui.surface.initialDataModel) : null;
-  const liveA2uiValidation = useMemo(() => {
-    if (!parsedA2ui.ok || !a2uiAttempt) return null;
-    return validateA2uiSubmission(parsedA2ui.surface, a2uiModel, value.text, {
-      allowNoteOnly: cls === 'fact', ...a2uiAttempt,
-    });
-  }, [parsedA2ui, a2uiAttempt, a2uiModel, value.text, cls]);
   const send = response => {
     if (response.text && exceedsTextLimit(response.text, data)) { setError(tooLong); return; }
     setError('');
@@ -377,59 +459,20 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed, scopeT
     setError('Enter the requested response. Your wording will be sent unchanged.');
     return false;
   };
-  const focusFirstInvalid = errors => {
-    if (!Array.isArray(errors) || errors.length === 0) return;
-    requestAnimationFrame(() => {
-      const container = surfaceRef.current;
-      if (!container) return;
-      for (const entry of errors) {
-        if (!entry?.componentId || entry.componentId === 'root') continue;
-        const host = [...container.querySelectorAll('[data-a2ui-component-id]')]
-          .find(el => el.getAttribute('data-a2ui-component-id') === entry.componentId);
-        const target = host?.querySelector(
-          'input:not(:disabled), textarea:not(:disabled), select:not(:disabled), button:not(:disabled), [role="radio"]:not([aria-disabled="true"]), [role="checkbox"]:not([aria-disabled="true"]), [role="combobox"]:not([aria-disabled="true"]), [tabindex="0"]:not(:disabled)',
-        );
-        if (target instanceof HTMLElement) { target.focus(); return; }
-      }
-      const errTab = container.querySelector('[data-a2ui-tab-has-error="true"]');
-      if (errTab instanceof HTMLElement) errTab.focus();
-    });
-  };
-  const submitA2ui = (requestedActionName = 'submit', componentId = undefined) => {
-    if (disabled || !parsedA2ui.ok) return;
-    const noteText = typeof value.text === 'string' ? value.text : undefined;
-    if (noteText && exceedsTextLimit(noteText, data)) { setError(tooLong); return; }
-    const validated = validateA2uiSubmission(parsedA2ui.surface, a2uiModel, noteText, {
-      allowNoteOnly: cls === 'fact', componentId,
-    });
-    if (!validated.ok) {
-      setA2uiAttempt({ componentId });
-      setError(validated.errors[0]?.message || 'Check the highlighted fields before sending.');
-      focusFirstInvalid(validated.errors);
-      return;
-    }
-    const actionName = requestedActionName === 'submit'
-      || parsedA2ui.surface.submitActions.includes(requestedActionName)
-      ? requestedActionName : 'submit';
-    setA2uiAttempt(null);
-    send({
-      class: cls,
-      action: 'a2ui_submit',
-      surfaceId: parsedA2ui.surface.surfaceId,
-      actionName,
-      ...(componentId === undefined ? {} : { componentId }),
-      dataModel: validated.dataModel,
-      ...(noteText && noteText.trim().length > 0 ? { text: noteText } : {}),
-      ...(cls === 'manual_observation' ? {
-        evidence: value.includeSource && request.source.kind === 'file'
-          ? [{ path: request.source.path, revision: request.source.revision }] : [],
-      } : {}),
-    });
-  };
+  const evidence = () => ({ evidence: value.includeSource && request.source.kind === 'file'
+    ? [{ path: request.source.path, revision: request.source.revision }] : [] });
+  const a2ui = A2UI_CLASSES.has(cls) ? request.a2ui : null;
+  const unshown = <div className="dude-a2ui-fb-notice">
+    <Info aria-hidden="true" className="dude-a2ui-degraded-icon" />
+    <span>Structured options from {request.owner} could not be displayed. Use the standard options or note below to answer.</span>
+  </div>;
+  const form = useForm(a2ui, { value, set, disabled, setError, fallback: unshown, onSend: answer => send({ class: cls, action: 'a2ui_submit',
+    surfaceId: form.surface.surfaceId, ...answer, ...(cls === 'manual_observation' ? evidence() : {}) }) });
   const submit = event => {
     event.preventDefault();
     if (disabled) return;
-    if (parsedA2ui.ok) { submitA2ui('submit'); return; }
+    // With a button of its own, a form isn't sent by Enter in a field.
+    if (form.surface) { if (!form.own) form.submit(); return; }
     if (cls === 'fact' || cls === 'onboarding') {
       if (fields.input.kind === 'text') {
         if (requireText(value.text)) send({ class: cls, action: 'answer', text: value.text });
@@ -437,9 +480,7 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed, scopeT
         send({ class: cls, action: 'choose', optionId: value.option });
       } else setError('Choose one of the options first.');
     } else if (cls === 'manual_observation') {
-      if (requireText(value.text)) send({ class: cls, action: value.result || 'observation', text: value.text,
-        evidence: value.includeSource && request.source.kind === 'file'
-          ? [{ path: request.source.path, revision: request.source.revision }] : [] });
+      if (requireText(value.text)) send({ class: cls, action: value.result || 'observation', text: value.text, ...evidence() });
     } else if (cls === 'permission') {
       if (!value.assent) {
         setError(CONSENT_ERROR);
@@ -478,7 +519,7 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed, scopeT
     <Checkbox id={`${id}-${suffix}`} checked={checked} disabled={isDisabled}
       onCheckedChange={next => onChecked(next === true)} />
     <label htmlFor={`${id}-${suffix}`}
-      className={cn('min-w-0 break-words pt-0.5', isDisabled ? 'cursor-default text-disabled-foreground' : 'cursor-pointer text-foreground')}>
+      className={cn('min-w-0 break-words py-0.5', isDisabled ? 'cursor-default text-disabled-foreground' : 'cursor-pointer text-foreground')}>
       {labelText}
     </label>
   </div>;
@@ -500,56 +541,15 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed, scopeT
   const preview = cls === 'preview' ? previewEligibility({
     kind: 'feature', status: 'defined', ...request.scope,
   }, data) : null;
-  const owned = `Options from ${request.owner}`;
   const sentSummary = record?.receipt?.summary?.length ? record.receipt.summary
     : attempt?.receipt?.summary?.length ? attempt.receipt.summary : null;
-  const a2uiFallbackNotice = <div className="dude-a2ui-fb-notice">
-    <Info aria-hidden="true" className="dude-a2ui-degraded-icon" />
-    <span>Structured options from {request.owner} could not be displayed. Use the standard options or note below to answer.</span>
-  </div>;
-  const a2uiFallbackBanner = parsedA2ui.present && !parsedA2ui.ok && <div className="dude-sinput dude-sinput-fallback"
-    data-a2ui-fallback="true" role="note">
-    <div className="dude-sinput-h"><h2>{owned}</h2></div>
-    {a2uiFallbackNotice}
-  </div>;
-  const a2uiNoteOpen = value.noteOpen ?? Boolean(value.text);
-  const a2uiBody = parsedA2ui.ok && <>
-    {cls === 'manual_observation' && <>
-      <p className="dude-prose">{fields.automationUnavailable}</p>
-      <ol className="dude-needs-steps">{fields.steps.map((step, index) => <li key={index}><p className="dude-prose">{step}</p></li>)}</ol>
-      <p className="dude-prose">{fields.evidenceRequired}</p>
-    </>}
-    <section ref={surfaceRef} className="dude-sinput" aria-labelledby={`${id}-o`}>
-      <div className="dude-sinput-h"><h2 id={`${id}-o`}>{owned}</h2></div>
-      <A2uiSurface
-        surface={parsedA2ui.surface}
-        dataModel={a2uiModel}
-        onChange={nextModel => set({ a2uiModel: nextModel })}
-        onAction={(actionName, _context, componentId, { kind }) => submitA2ui(actionName, kind === 'event' ? componentId : undefined)}
-        disabled={disabled}
-        showValidation={liveA2uiValidation?.ok === false}
-        errorsByComponentId={liveA2uiValidation?.errorsByComponentId}
-        fallback={a2uiFallbackNotice}
-      />
-    </section>
-    {cls === 'manual_observation' && (request.source.kind === 'file' ? checkbox('source', Boolean(value.includeSource), disabled,
-      includeSource => set({ includeSource }),
-      `Include the supplied source revision: ${request.source.path} (${request.source.revision})`)
-      : <span className="dude-eyebrow">No file revision was supplied. Report your observation; the owner verifies the result.</span>)}
-    <details className="dude-disclosure dude-sinote" open={a2uiNoteOpen}
-      onToggle={event => event.currentTarget.open !== a2uiNoteOpen && set({ noteOpen: event.currentTarget.open })}>
-      <summary>Add a note or custom answer (optional)</summary>
-      <div className="dude-sinote-body">
-        <Textarea aria-label="Add a note or custom answer (optional)" className="min-w-0 w-full" value={value.text || ''} rows={3}
-          disabled={disabled}
-          placeholder={cls === 'fact' ? 'Write a custom answer or extra context…' : 'Add extra context alongside your selections…'}
-          onChange={event => set({ text: event.target.value })} />
-        <span className="dude-eyebrow">{cls === 'fact'
-          ? 'A note alone answers this clarification. Kept in this tab until you send it.'
-          : 'Sent alongside your selections. Kept in this tab until you send it.'}</span>
-      </div>
-    </details>
+  const observed = cls === 'manual_observation' && <>
+    <p className="dude-prose">{fields.automationUnavailable}</p>
+    <Steps steps={fields.steps} />
+    <p className="dude-prose">{fields.evidenceRequired}</p>
   </>;
+  const evidenceChoice = cls === 'manual_observation' && request.source.kind === 'file'
+    && checkbox('source', Boolean(value.includeSource), disabled, includeSource => set({ includeSource }), 'Tell Dude which version of the file I checked');
   const canSecondary = current && !importBound;
   const consentInvalid = cls === 'permission' && error === CONSENT_ERROR;
   const closePanels = () => set({ declining: false, deferring: false, capturing: false });
@@ -559,34 +559,35 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed, scopeT
     {!sourceBacked && <Button variant="ghost" disabled={disabled} aria-expanded={Boolean(value.capturing)}
       onClick={togglePanel('capturing')}>Save as work item</Button>}
   </>;
-  const showActions = (cls === 'permission' && current) || (cls !== 'permission' && (cls !== 'preview' || Boolean(secondaryActions)));
+  const showActions = cls === 'permission' ? current : (cls !== 'preview' && !form.own) || Boolean(secondaryActions);
   return <div className="flex flex-col gap-3 min-w-0">
     {(attempt || !current || action) && <ResponseStatus record={record} attempt={attempt} focusRef={action ? statusFocus : undefined} />}
     <YouSentSummary summary={sentSummary} />
     <form className="flex flex-col gap-3 min-w-0" noValidate onSubmit={submit}>
-      {a2uiBody}
-      {a2uiFallbackBanner}
-      {!parsedA2ui.ok && (cls === 'fact' || cls === 'onboarding') && (fields.input.kind === 'text' ? <>
+      {observed}
+      {form.surface ? <>
+        {form.view}
+        {evidenceChoice}
+        {form.note}
+      </> : a2ui && <div className="dude-sinput dude-sinput-fallback" data-a2ui-fallback="true" role="note">
+        <div className="dude-sinput-h"><h2>Options</h2></div>
+        {unshown}
+      </div>}
+      {!form.surface && (cls === 'fact' || cls === 'onboarding') && (fields.input.kind === 'text' ? <>
         {region('Response', <p className="dude-quiet">No fixed choices were supplied with this request. Write your answer below.</p>, true)}
         {note('Write your answer', true)}
-      </> : region(owned, radios(fields.input.options.map(option => [option.id, option.label]), value.option, option => set({ option }))))}
-      {!parsedA2ui.ok && cls === 'scope_choice' && <>
-        {region(owned, radios([...fields.options.map(option => [option.id, <><b>{option.label}</b><br />
+      </> : region('Options', radios(fields.input.options.map(option => [option.id, option.label]), value.option, option => set({ option }))))}
+      {!form.surface && cls === 'scope_choice' && <>
+        {region('Options', radios([...fields.options.map(option => [option.id, <><b>{option.label}</b><br />
           <span className="dude-quiet">{option.consequence}</span></>]), [CLARIFY, 'Ask for clarification instead']],
         value.clarify ? CLARIFY : value.option, choice => set(choice === CLARIFY ? { clarify: true, noteOpen: true }
           : { clarify: false, option: choice })))}
         {note(value.clarify ? 'What needs clarification?' : 'Add a note (optional)', value.clarify)}
       </>}
-      {!parsedA2ui.ok && cls === 'manual_observation' && <>
-        <p className="dude-prose">{fields.automationUnavailable}</p>
-        <ol className="dude-needs-steps">{fields.steps.map((step, index) => <li key={index}><p className="dude-prose">{step}</p></li>)}</ol>
-        <p className="dude-prose">{fields.evidenceRequired}</p>
+      {!form.surface && observed && <>
         {region('Result', <>{radios([['completed', 'Completed the steps'], ['problem', 'Problem'], ['observation', 'Observation']],
           value.result || 'observation', result => set({ result }))}
-        {request.source.kind === 'file' ? checkbox('source', Boolean(value.includeSource), disabled,
-          includeSource => set({ includeSource }),
-          `Include the supplied source revision: ${request.source.path} (${request.source.revision})`)
-          : <span className="dude-eyebrow">No file revision was supplied. Report your observation; the owner verifies the result.</span>}</>)}
+        {evidenceChoice}</>)}
         {note('What you observed', true)}
       </>}
       {cls === 'permission' && <>
@@ -610,33 +611,18 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed, scopeT
             <h3 className="dude-perm-sec-h">Why this is ready</h3>
             <p className="dude-prose">{fields.eligibility}</p>
           </div>
-          <details className="dude-disclosure dude-perm-details">
-            <summary>
-              <ChevronRight aria-hidden="true" className="dude-perm-chev" />
-              Technical details
-            </summary>
-            <div className="dude-perm-details-body">
-              <dl className="dude-kv">
-                <dt>Scope</dt>
-                <dd><ScopeIdentity scope={request.scope} title={scopeTitle} browsingLabel={browsingLabel} /></dd>
-                <dt>Operation</dt>
-                <dd><code className="dude-code dude-perm-op">{fields.operation}</code></dd>
-                <dt>Request</dt>
-                <dd><span className="dude-code">{request.requestRef}{'\n'}<span className="dude-quiet">Revision: {request.revision}</span></span></dd>
-                <dt>Source</dt>
-                <dd><span className="dude-code">{request.source.kind === 'file' ? request.source.path : request.source.kind}{'\n'}<span className="dude-quiet">Revision: {request.source.revision}</span></span></dd>
-              </dl>
-              <div className="dude-perm-sec">
-                <h4 className="dude-perm-sec-h">Target revisions ({fields.targets.length})</h4>
-                <ol className="dude-perm-revs">
-                  {fields.targets.map((target, index) => <li key={index}>
-                    <div className="dude-code font-semibold">{target.target}</div>
-                    <div className="dude-code dude-quiet">Revision: {target.revision}</div>
-                  </li>)}
-                </ol>
-              </div>
+          <Details scope={request.scope} scopeTitle={scopeTitle} browsingLabel={browsingLabel} request={request}
+            rows={[['Operation', <code className="dude-code dude-perm-op">{fields.operation}</code>]]}>
+            <div className="dude-perm-sec">
+              <h4 className="dude-perm-sec-h">Target revisions ({fields.targets.length})</h4>
+              <ol className="dude-perm-revs">
+                {fields.targets.map((target, index) => <li key={index}>
+                  <div className="dude-code font-semibold">{target.target}</div>
+                  <div className="dude-code dude-quiet">Revision: {target.revision}</div>
+                </li>)}
+              </ol>
             </div>
-          </details>
+          </Details>
         </section>
         <div className="flex flex-col gap-1.5 min-w-0">
           {current && <div className="dude-perm-check" data-invalid={consentInvalid ? 'true' : undefined}>
@@ -654,17 +640,14 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed, scopeT
           </p>
         </div>
       </>}
-      {cls === 'preview' && <>
-        <span className="dude-code">{fields.artifact.path}{'\n'}Revision: {fields.artifact.revision}</span>
-        <p className="dude-prose">Open the exact canonical mock in Review. Annotations ask the design owner for a revision.
-          Approving this revision is a separate response.</p>
+      {cls === 'preview' && current && <>
+        <p className="dude-prose">Look at the mockup in Review. If something should change, mark it there. If not, approve it here.</p>
         {preview.records.some(item => item.requestHandle === record.requestHandle)
           ? <Button className="self-start shrink-0" data-review-entry={record.requestHandle} disabled={disabled} onClick={onReview}>
             <MessageSquare data-icon="inline-start" aria-hidden="true" />
-            Open Review
+            Open in Review
           </Button>
           : <Notice title="Review unavailable">{preview.reason}</Notice>}
-        {!reviewed && <span className="dude-eyebrow">View this exact revision before approving it. A changed source clears that confirmation.</span>}
         {checkbox('approve', Boolean(value.approval && reviewed), disabled || !reviewed,
           approval => set({ approval }), 'I approve the exact revision I reviewed.')}
         <Button className="self-start shrink-0" variant="default" disabled={disabled || !reviewed || !value.approval}
@@ -682,7 +665,7 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed, scopeT
             </Button>
             <Button disabled={disabled} aria-expanded={Boolean(value.declining && current)}
               onClick={togglePanel('declining')}>Decline</Button>
-          </> : cls !== 'preview' && <Button type="submit" variant="default" disabled={disabled}>Send response</Button>}
+          </> : cls !== 'preview' && !form.own && <Button type="submit" variant="default" disabled={disabled}>Send response</Button>}
           {secondaryActions}
         </div>
         {canSecondary && !sourceBacked && <span className="dude-eyebrow">Save as work item keeps this text for later. It does not answer the request or grant permission.</span>}
@@ -699,8 +682,8 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed, scopeT
       </div>
     </section>}
     {canSecondary && value.deferring && <section className="dude-perm-panel" aria-label="Deferral">
-      <Notice title={sourceBacked ? 'Request a source-backed deferral' : 'This request is not saved'}>
-        {sourceBacked ? 'The owner must record and acknowledge the disposition in its existing source. Defer does not duplicate this work item.'
+      <Notice title={sourceBacked ? 'Decide later' : 'This request is not saved'}>
+        {sourceBacked ? 'Dude waits, and notes in the work item that you decide this later.'
           : 'Defer asks Dude to wait. It does not save anything as a work item or restore this request after a restart.'}
       </Notice>
       {field('Deferral note (optional)', 'deferText', { placeholder: 'Optional context on why to wait.' })}
@@ -739,20 +722,43 @@ function RequestForm({ record, data, value, onChange, onReview, reviewed, scopeT
   </div>;
 }
 
+/** The page of a next step with a form: what Dude needs and why, the form, and below it what not everyone needs. */
+function StepForm({ step, value, onChange, ...props }) {
+  const { card, row, outdated, onItem } = props, { place, send, problem } = useAnswer({ ...props, form: true }), [error, setError] = useState('');
+  const set = change => { setError(''); onChange({ ...value, ...change, step }); };
+  const form = useForm(step.a2ui, { value, set, setError, disabled: outdated, onSend: ({ text, ...answer }) => {
+    setError('');
+    void send(answer.componentId ? { ...answer, text } : { text });
+  } });
+  return <div className="dude-next-message" data-tone={step.sent ? 'quiet' : undefined}>
+    <header><Sign card={card} row={row} onItem={onItem} /><Markdown text={step.why} /></header>
+    {problem}
+    {error && <Notice intent="error" title="Response not sent">{error}</Notice>}
+    {step.sent ? <div ref={problem ? undefined : place} tabIndex={-1} role="status" className="dude-next-status">
+      <p className="dude-next-sent"><Check aria-hidden="true" className="size-4 shrink-0" /><b>Sent to Dude.</b><span className="dude-quiet">Dude is working on it.</span></p>
+      <YouSentSummary summary={step.sent} />
+    </div> : form.view}
+    <div className="dude-next-more">
+      {!step.sent && form.note}
+      <Details scope={stepScope(step)} scopeTitle={row && `${row.number} · ${row.title}`} rows={[['From', 'dude'], ['ID', <span className="dude-code">{step.id}</span>]]} />
+    </div>
+  </div>;
+}
+
 /**
- * Inbox (FR-023, FR-024): an email-client list of owner-issued requests.
+ * Inbox (FR-023, FR-024): an email-client list of owner-issued requests, and of Dude's next step (113).
  * Unread rows are bold with a dot and a spoken "Unread." cue; read rows are
  * regular. Opening a message marks it read. All, Unread, Blocking, and
  * History filter the list; partial or unavailable coverage is said, never
  * shown as an empty inbox.
  */
 export function NeedsYou({ data, selected, onSelect, drafts, onDraft, onReview, reviewedKey, scopeTitle, scopeName, browsingLabel,
-  onReturn, returnLabel, read, onRead }) {
+  onReturn, returnLabel, read, onRead, rows, onItem, writing, stepProps }) {
   const id = useId();
   const [tab, setTab] = useState('all'), [query, setQuery] = useState('');
   const feed = data.needs;
-  const records = feed?.requests || [];
-  const key = item => requestKey(feed, item);
+  const records = feed ? messagesOf(feed) : [];
+  const key = item => messageKey(feed, item);
   const record = records.find(item => key(item) === selected);
   const pending = records.filter(item => item.phase === 'pending');
   const unavailable = !feed || data.issues.needs || feed.coverage.state === 'unavailable';
@@ -764,12 +770,19 @@ export function NeedsYou({ data, selected, onSelect, drafts, onDraft, onReview, 
     <ArrowLeft data-icon="inline-start" aria-hidden="true" />
     {returnLabel}
   </Button>;
-  const scopeOf = scope => scopeName?.(scope) || scopeLabel(scope);
+  const scopeOf = scope => scopeName?.(scope) || scopeLabel(scope), itemOf = ({ scope }) => (scope.kind === 'session' ? '' : scopeOf(scope));
   const titleMaxChars = data.needs?.limits?.titleChars ?? 60;
   const displayOf = request => resolveRequestDisplay(request, titleMaxChars);
-  if (record) {
-    const request = record.request, display = displayOf(request), at = pending.indexOf(record);
+  const step = openStep(feed, writing, drafts, selected);
+  if (record || step) {
+    const request = record?.request, display = step ? null : displayOf(request), at = pending.indexOf(record);
     const previous = pending[at - 1], next = at < 0 ? pending[0] : pending[at + 1];
+    const down = unavailable && <Notice intent="warning" title="Current request coverage unavailable">
+      {data.issues.needs || 'Canvas cannot reach your Dude session right now.'} Your input stays here.
+    </Notice>;
+    const form = record && !step && <RequestForm key={selected} record={record} data={data} value={drafts[selected] || {}}
+      onChange={value => onDraft(selected, value)} onReview={() => onReview(record)} reviewed={reviewedKey === selected}
+      scopeTitle={scopeTitle} browsingLabel={browsingLabel} />;
     return <div className="dude-measure">
       {back}
       <Toolbar aria-label="Message actions" className="flex flex-wrap items-center gap-2 min-w-0">
@@ -792,36 +805,44 @@ export function NeedsYou({ data, selected, onSelect, drafts, onDraft, onReview, 
           <ChevronRight data-icon="inline-end" aria-hidden="true" />
         </ToolbarButton>
       </Toolbar>
-      <header className="flex flex-col gap-2 min-w-0">
-        <p className="dude-meta"><span>{CLASSES[request.class]}</span><span>{request.blocking ? 'Blocking' : 'Advisory'}</span>
-          <span>From {request.owner}</span>{request.class === 'permission' && <span>{scopeOf(request.scope)}</span>}
-          {at < 0 && <b>{outcome(record)}</b>}</p>
-        <h1 className="dude-title dude-request-title">{display.title}</h1>
-      </header>
-      {display.body !== null && <p className="dude-prose dude-request-body">{display.body}</p>}
-      {(request.whyHuman || request.unblocks) && <details key={`why-${selected}`} className="dude-disclosure dude-request-why">
-        <summary>
-          <ChevronRight aria-hidden="true" className="dude-perm-chev" />
-          Why this needs you
-        </summary>
-        <div className="dude-intent-quote dude-request-why-body">
-          <dl className="dude-kv">
-            {request.whyHuman && <><dt>Why human input</dt><dd>{request.whyHuman}</dd></>}
-            {request.unblocks && <><dt>Unblocks</dt><dd>{request.unblocks}</dd></>}
-          </dl>
-        </div>
-      </details>}
-      {request.class !== 'permission' && <section className="dude-needs-meta flex flex-col gap-1 min-w-0" aria-label="Request scope">
-        <ScopeIdentity scope={request.scope} title={scopeTitle} browsingLabel={browsingLabel} />
-        <span className="dude-code">Request: {request.requestRef} · Revision: {request.revision}{'\n'}Source: {request.source.kind === 'file'
-          ? request.source.path : request.source.kind} · {request.source.revision}</span>
-      </section>}
-      {unavailable && <Notice intent="warning" title="Current request coverage unavailable">
-        {data.issues.needs || 'Canvas cannot reach your Dude session right now.'} Your input stays here.
-      </Notice>}
-      <RequestForm key={selected} record={record} data={data} value={drafts[selected] || {}} onChange={value => onDraft(selected, value)}
-        onReview={() => onReview(record)} reviewed={reviewedKey === selected}
-        scopeTitle={scopeTitle} browsingLabel={browsingLabel} />
+      {step ? step.a2ui
+        ? <StepForm key={selected} step={step} value={drafts[selected] || {}} onChange={value => onDraft(selected, value)} {...stepProps(step)} />
+        : <NextCard page {...stepProps(step)} />
+        : request.class === 'permission' ? <>
+          <header className="flex flex-col gap-2 min-w-0">
+            <p className="dude-meta"><span>{kindWord(request.class)}</span>{at >= 0 && <span>Dude is waiting for this</span>}
+              <span>From {request.owner}</span><span>{scopeOf(request.scope)}</span>
+              {at < 0 && <b>{outcome(record)}</b>}</p>
+            <h1 className="dude-title dude-request-title"><Coded title={display.title} /></h1>
+          </header>
+          {display.body !== null && <p className="dude-prose dude-request-body">{display.body}</p>}
+          {(request.whyHuman || request.unblocks) && <details key={`why-${selected}`} className="dude-disclosure dude-request-why">
+            <summary>
+              <ChevronRight aria-hidden="true" className="dude-perm-chev" />
+              Why this needs you
+            </summary>
+            <div className="dude-intent-quote dude-request-why-body">
+              <dl className="dude-kv">
+                {request.whyHuman && <><dt>Why human input</dt><dd>{request.whyHuman}</dd></>}
+                {request.unblocks && <><dt>Unblocks</dt><dd>{request.unblocks}</dd></>}
+              </dl>
+            </div>
+          </details>}
+          {down}
+          {form}
+        </> : <div className="dude-next-message" data-tone={at < 0 ? 'quiet' : undefined}>
+          <header>
+            <Sign card={{ kind: request.class, title: display.title, waiting: at >= 0 }} onItem={onItem}
+              row={rows.find(row => matchesRequestScope(row.context, request.scope))} />
+            {display.body !== null && <p className="dude-prose">{display.body}</p>}
+            <p className="dude-prose">{request.whyHuman}</p>
+          </header>
+          {down}
+          {form}
+          <Details scope={request.scope} scopeTitle={scopeTitle} browsingLabel={browsingLabel} request={request} rows={[['From', request.owner],
+            ['Unblocks', request.unblocks],
+            ...(request.class === 'preview' ? [['Mockup', <Revision of={request.fields.artifact.path} at={request.fields.artifact.revision} />]] : [])]} />
+        </div>}
     </div>;
   }
   const q = query.trim().toLocaleLowerCase();
@@ -830,12 +851,12 @@ export function NeedsYou({ data, selected, onSelect, drafts, onDraft, onReview, 
   const shown = lists[tab].filter(item => {
     if (!q) return true;
     const display = displayOf(item.request);
-    return [item.request.owner, display.title, item.request.prompt, CLASSES[item.request.class],
-      scopeOf(item.request.scope), item.phase === 'pending' ? '' : outcome(item)].some(text => text?.toLocaleLowerCase().includes(q));
+    return [item.request.owner, display.title, item.request.prompt, kindWord(item.request.class),
+      itemOf(item.request), item.phase === 'pending' ? '' : outcome(item)].some(text => text?.toLocaleLowerCase().includes(q));
   });
   const empty = tab === 'history' ? q ? 'No receipts match this filter.' : 'No receipts yet. Answers you send appear here with what happened to them.'
     : unavailable ? null : q ? 'No Inbox items match this filter.' : !pending.length ? feed.coverage.state === 'current'
-      ? 'Nothing is waiting on you.' : 'No requests could be confirmed. Others may be waiting.'
+      ? 'No open requests' : 'No requests could be confirmed. Others may be waiting.'
       : tab === 'unread' ? 'All open items are read.' : 'No blocking items are waiting.';
   const row = item => {
     const k = key(item), r = item.request, display = displayOf(r), unread = isUnread(item), open = item.phase === 'pending';
@@ -845,15 +866,15 @@ export function NeedsYou({ data, selected, onSelect, drafts, onDraft, onReview, 
         <span className={unread ? 'dude-mail-dot' : undefined} aria-hidden="true" />
         <span className="flex flex-col gap-1 min-w-0">
           <span className={cn('dude-mail-line', unread && 'dude-mail-bold')}>{unread && <span className="dude-visually-hidden">Unread. </span>}
-            <span className="dude-mail-from">{r.owner}</span> <span>{display.title}</span></span>
-          <span className="dude-meta"><span>{CLASSES[r.class]}</span><span>{scopeOf(r.scope)}</span>
-            {open ? r.blocking ? <span className="dude-wait-flag">Blocking</span> : <span>Advisory</span> : <b>{outcome(item)}</b>}
+            <span className="dude-mail-from">{r.owner}</span> <span><Coded title={display.title} /></span></span>
+          <span className="dude-meta"><span>{kindWord(r.class)}</span>{itemOf(r) && <span>{itemOf(r)}</span>}
+            {!open ? <b>{outcome(item)}</b> : r.blocking && <span className="dude-wait-flag">Blocking</span>}
             {(open || item.phase === 'source_changed') && drafted(drafts[k], item) && <span>Draft kept</span>}
             {note && <span>{note}</span>}</span>
         </span>
       </button>
       {open && <Button variant="ghost" size="icon" title={unread ? 'Mark as read' : 'Mark as unread'}
-        aria-label={`${unread ? 'Mark as read' : 'Mark as unread'}: ${display.title}`} onClick={() => onRead([k], unread)}>
+        aria-label={`${unread ? 'Mark as read' : 'Mark as unread'}: ${plain(display.title)}`} onClick={() => onRead([k], unread)}>
         {unread ? <MailOpen aria-hidden="true" /> : <Mail aria-hidden="true" />}
       </Button>}
     </li>;
@@ -882,7 +903,8 @@ export function NeedsYou({ data, selected, onSelect, drafts, onDraft, onReview, 
         Mark all read
       </Button>
     </div>
-    {selected && <Notice title="The previous request is no longer current" intent="warning">
+    {/* An answered next step just goes: chat has the answer. */}
+    {selected && !selected.startsWith('next|') && <Notice title="The previous request is no longer current" intent="warning">
       The session changed, so that request cannot be restored. Nothing was resent.
     </Notice>}
     {tab !== 'history' && (unavailable ? <Notice intent="warning" title="Current request coverage unavailable">

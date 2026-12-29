@@ -38,7 +38,7 @@ export function rowsFor(data) {
       questionCounts: item?.availability.state === 'current' ? (item.questionCounts ?? null) : null,
       questionState: item?.availability.state === 'current' ? (item.questionState ?? 'unavailable') : 'unavailable',
       lane: item?.lane ?? null, words: item?.classificationWords || [], intent: item?.workIntent, domain: item?.workDomain,
-      dependsOn: item?.dependsOn || [], epic: item?.epic || null, reason: candidate?.availability.reason };
+      dependsOn: item?.dependsOn || [], epic: item?.epic || null, design: item?.design ?? null, reason: candidate?.availability.reason };
   }).sort((a, b) => (a.number ? Number(a.number) : Infinity) - (b.number ? Number(b.number) : Infinity)
     || a.ideaPath.localeCompare(b.ideaPath));
 }

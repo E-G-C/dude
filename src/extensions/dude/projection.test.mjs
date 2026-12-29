@@ -4544,7 +4544,7 @@ test('089 T003 projection exposes 067 classification, shared stage, design statu
     assert.equal(pDefined.workIntent, 'create');
     assert.equal(pDefined.workDomain, 'code');
     assert.deepEqual(pDefined.classificationWords, ['New', 'Code']);
-    assert.deepEqual(pDefined.design, { status: 'exploring', reason: null, source: definedOpen.specPath });
+    assert.deepEqual(pDefined.design, { status: 'exploring', reason: null, source: definedOpen.specPath, mockup: false });
     assert.deepEqual(pDefined.progress.checkpoints, []);
     assert.deepEqual(pDefined.progress.gates, [{ kind: 'design-approval', source: definedOpen.specPath }]);
 
@@ -4556,7 +4556,7 @@ test('089 T003 projection exposes 067 classification, shared stage, design statu
       source: activeMultiPhase.tasksPath,
       items: ['Phase 1: Core', 'Phase 2: Polish'],
     });
-    assert.deepEqual(pActive.design, { status: 'proposed', reason: null, source: activeMultiPhase.specPath });
+    assert.deepEqual(pActive.design, { status: 'proposed', reason: null, source: activeMultiPhase.specPath, mockup: false });
     assert.deepEqual(pActive.progress.checkpoints, [{ kind: 'design-proposed', source: activeMultiPhase.specPath }]);
     assert.deepEqual(pActive.progress.gates, [{ kind: 'design-approval', source: activeMultiPhase.specPath }]);
     assert.equal(pActive.taskDetails.items[1].parallel, true);
@@ -4569,7 +4569,7 @@ test('089 T003 projection exposes 067 classification, shared stage, design statu
 
     assert.equal(pBlocked.stage, 'Blocked');
     assert.deepEqual(pBlocked.classificationWords, ['Maintenance', 'Writing']);
-    assert.deepEqual(pBlocked.design, { status: 'approved', reason: null, source: blockedExplicit.specPath });
+    assert.deepEqual(pBlocked.design, { status: 'approved', reason: null, source: blockedExplicit.specPath, mockup: false });
     assert.deepEqual(pBlocked.progress.checkpoints, [{ kind: 'design-approved', source: blockedExplicit.specPath }]);
     assert.deepEqual(pBlocked.progress.gates, []);
     assert.ok(pBlocked.progress.unknown.includes('gates'));
@@ -4578,7 +4578,7 @@ test('089 T003 projection exposes 067 classification, shared stage, design statu
     assert.equal(pCompleted.workIntent, null);
     assert.equal(pCompleted.workDomain, 'video');
     assert.deepEqual(pCompleted.classificationWords, ['Video']);
-    assert.deepEqual(pCompleted.design, { status: 'unrecognized', reason: null, source: completedFeature.specPath });
+    assert.deepEqual(pCompleted.design, { status: 'unrecognized', reason: null, source: completedFeature.specPath, mockup: false });
     assert.deepEqual(pCompleted.progress.gates, [{ kind: 'design-approval', source: completedFeature.specPath }]);
     assert.deepEqual(pCompleted.taskDetails.items[0].evidenceNotes, ['12/12 tests passing']);
 
@@ -4604,12 +4604,38 @@ test('089 T003 design proposed survives unreadable tasks while stage and phases 
     assert.equal(result.complete, false);
     assert.equal(result.stage, null);
     assert.equal(result.selected?.stage, null);
-    assert.deepEqual(result.design, { status: 'proposed', reason: null, source: broken.specPath });
+    assert.deepEqual(result.design, { status: 'proposed', reason: null, source: broken.specPath, mockup: false });
     assert.equal(result.progress.stage.value, null);
     assert.equal(result.progress.phases.state, 'unavailable');
     assert.deepEqual(result.progress.checkpoints, [{ kind: 'design-proposed', source: broken.specPath }]);
     assert.deepEqual(result.progress.gates, [{ kind: 'design-approval', source: broken.specPath }]);
     assertDeepFrozen(result);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('113 T003 a design says whether its mockup exists, for the opened item and in the work index', async () => {
+  const root = temporaryRoot();
+  try {
+    const existing = define(root, '001', 'with-mockup');
+    const missing = define(root, '002', 'without-mockup');
+    const code = define(root, '003', 'no-design');
+    for (const { specPath } of [existing, missing]) {
+      write(root, specPath, `---\nwork_type: design\ndesign_status: proposed\npreview_path: ${path.posix.dirname(specPath)}/design/mockup.html\n---\n# Design\n`);
+    }
+    write(root, `${path.posix.dirname(existing.specPath)}/design/mockup.html`, '<p>Mockup</p>\n');
+
+    const { items } = await readWorkIndex({ root }, emptyTrackedBoard);
+    for (const [{ ideaPath }, expected] of [
+      [existing, { status: 'proposed', mockup: true }],
+      [missing, { status: 'proposed', mockup: false }],
+      [code, null],
+    ]) {
+      const { design } = await readNowProjection({ root, target: ideaPath }, emptyTrackedBoard);
+      assert.deepEqual(design && { status: design.status, mockup: design.mockup }, expected);
+      assert.deepEqual(items.find((item) => item.ideaPath === ideaPath)?.design, expected);
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -4664,7 +4690,7 @@ test('089 T003 tracked projection reports phases not-exposed without Markdown ba
     assert.equal(alpha.progress.stage.source, 'bd list --all --limit 0 --json');
     assert.equal(alpha.progress.phases.state, 'not-exposed');
     assert.deepEqual(alpha.progress.phases.items, []);
-    assert.deepEqual(alpha.design, { status: 'proposed', reason: null, source: first.specPath });
+    assert.deepEqual(alpha.design, { status: 'proposed', reason: null, source: first.specPath, mockup: false });
     assert.deepEqual(alpha.progress.gates, [{ kind: 'design-approval', source: first.specPath }]);
     assert.equal(alpha.taskDetails.items[0].phase, null);
     assert.equal(alpha.taskDetails.items[0].parallel, true);
@@ -4824,7 +4850,7 @@ test('089 T003 duplicate lifecycle numbers retain independent classification, st
     assert.equal(pSecond.stage, 'In progress');
     assert.deepEqual(pSecond.classificationWords, ['New', 'Design']);
     assert.deepEqual(pSecond.dependsOn, ['peer-alpha']);
-    assert.deepEqual(pSecond.design, { status: 'proposed', reason: null, source: second.specPath });
+    assert.deepEqual(pSecond.design, { status: 'proposed', reason: null, source: second.specPath, mockup: false });
     assert.equal(pSecond.specExcerpt.path, second.specPath);
     assert.equal(pFirst.epic?.key, 'peer-beta');
     assert.equal(pSecond.epic?.key, 'peer-beta');
