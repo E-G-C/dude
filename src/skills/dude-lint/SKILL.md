@@ -76,6 +76,7 @@ node --test .github/skills/dude-engine/lib/ownership.test.mjs
      `resolved` ledger has an exactly empty unnormalized `spec_path:` and no
      definition owner; any other resolved shape fails canonical ownership validation.
    - When `status: defined`, `spec_path:` is set, structurally matches `.dude/specs/<NNN>-<slug>/spec.md` with forward slashes, resolves to an existing file (not a directory), and has the matching lifecycle number and slug. Exact `spec_path:` remains the sole owner relation.
+   - `epic:` is either absent or exactly `true`.
    - `<!-- dude:managed:start -->` / `<!-- dude:managed:end -->` fence pairs are both balanced **and** well-ordered (start, end, start, end, ...). Out-of-order or nested regions fail with the offending line number.
    - Exactly one real `## Idea` and exactly one real `## Coordinator Log` heading exist outside CommonMark backtick and tilde fenced blocks. Missing or duplicate headings fail; a noncanonical `## User Draft` heading is not valid in a canonical idea.
    - Every defined `spec_path:` has one unique idea owner. Duplicate owners fail and report every conflicting idea path.

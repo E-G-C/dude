@@ -1,6 +1,6 @@
 ---
 name: "dude-feature-definition"
-description: "Use for brainstorm idea capture, explicit feature definition, spec and plan gates, task derivation, reconciliation, and definition lint. Do NOT use to select, execute, close, or report tasks (dude-lightweight-execution or the installed tracked-execution skill)."
+description: "Use for brainstorm idea capture, item dependencies and Epics ('A needs B first', 'this is an Epic'), explicit feature definition, spec and plan gates, task derivation, reconciliation, and definition lint. Do NOT use to select, execute, close, or report tasks (dude-lightweight-execution or the installed tracked-execution skill)."
 ---
 
 # Feature Definition
@@ -24,7 +24,7 @@ Preserve required sections, exact identifiers, acceptance criteria, safety rules
 
 ## Cross-Feature Continuity
 
-When accepted intent calls for a shared outcome across declared prerequisites, represent it as an ordinary target feature, with no separate Epic record or identity. State the shared user outcome in the target's spec. Add an acceptance scenario that exercises the needed prerequisite outputs together, as the combined check. Derive a bounded verification task for the combined check, distinct from checking prerequisite completion, or include it in an existing bounded task when the same verification proves it. A feature with dependencies but no shared-outcome intent gets no Epic classification, extra stage, or mandatory combined check.
+When accepted intent calls for a shared outcome across declared prerequisites, represent it as an ordinary target feature, with no separate Epic record or identity. State the shared user outcome in the target's spec. Add an acceptance scenario that exercises the needed prerequisite outputs together, as the combined check. Derive a bounded verification task for the combined check, distinct from checking prerequisite completion, or include it in an existing bounded task when the same verification proves it. `epic: true` records this shared outcome, so the definition of an item with this mark gets the combined check. A feature with dependencies but no shared-outcome intent gets no Epic classification, extra stage, or mandatory combined check.
 
 Use only the target's explicitly declared prerequisites to select the features involved; relatedness, similar names, and lifecycle numbers supply no membership or execution order. Read the exact completed prerequisite packages supplied by the existing handoff in `dude-work-intake` `### Declared Prerequisites` as read-only context. Preserve exact ownership under `## Ownership`, and never rebuild a package path from a number, name, or directory. Do not follow a completed prerequisite's own declared prerequisites or sweep unrelated packages for more context.
 
@@ -93,6 +93,26 @@ A refresh may add missing values. Replace a recorded value only when the user sa
 Beneath a numbered item in `## Open Questions`, the Spec Lead may record two optional additive sub-fields when they help the user decide: `Options:` (indented `- ` bullets listing discrete choices; omit when a question is open-ended, and never migrate existing ledgers just to add options) and `Recommendation:` (an advisory proposed answer, optionally followed by a concise `Rationale:` line). `Recommendation:` is Spec Lead advisory content and never a user-controlled `Answer:`. On a recommendation-only refresh (for one unanswered question or for all open questions), write or refresh only `Recommendation:` and `Rationale:` beneath the requested unanswered questions, leave `Answer:` blank, preserve every existing user answer, `## Idea`, and `## Assumptions` verbatim, and append one `## Coordinator Log` brainstorm event.
 
 When a structured Canvas `brainstorm` update handoff supplies literal user answers, answer edits, or assumption additions and edits, record each user answer or edit under its matching numbered item in `## Open Questions` and each assumption addition or edit in `## Assumptions` faithfully, preserve all other user-controlled text verbatim, append one `## Coordinator Log` brainstorm event, and continue brainstorming without defining or executing.
+
+### Dependencies And Epics
+
+Two optional frontmatter lines after `spec_path:` say what an item needs and whether it is an Epic. Record what the conversation or the ideas themselves make clear, even if the user does not say it in these words:
+
+- If an item needs others first, give it `depends-on: <slug>, <slug>`.
+- If the user wants several features to reach one shared goal, the item with that goal is an Epic. Capture it if it is new, give it `epic: true`, and list exactly those features in its `depends-on:`. Any other item has no `epic:` line.
+- If neither is clear, record nothing. Similar names, numbers, or topics are not enough.
+
+In a first capture, put the lines into the staged ledger. The items they name must already exist, so capture features before their Epic. For an existing idea, never edit the lines by hand; the coordinator runs:
+
+```bash
+node .github/skills/dude-feature-definition/set-dependencies.mjs --root . --idea .dude/ideas/<NNN>-<slug>.md [--depends-on "<slug>, <slug>"] [--epic true|false]
+```
+
+Give at least one option; what you leave out stays as it is. `--depends-on` replaces the whole list, and an empty value removes the line. `--epic false` removes the mark. The script checks the change and writes its log event, so add none.
+
+A request in chat to change a dependency or an Epic counts as an explicit `brainstorm` of the idea it changes, whether that is a draft or defined. If the request is clear, make the change without another question.
+
+The reply names every Epic and every dependency that was recorded or removed, and says why if a change was refused. Definition and re-definition preserve both lines byte for byte.
 
 ## Guardrail And Spec Gates
 

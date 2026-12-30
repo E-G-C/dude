@@ -281,10 +281,11 @@ feature onto the board. Use the `Before you run @dude track` checklist in
 @dude status
 ```
 
-This follows the same tracked-execution flow described there: resume in-progress
-work, import the defined authentication feature if needed, then route the next
-ready task. Follow with `@dude status` when you want a read-only confirmation
-that Beads is now the live board and to see what is ready next.
+This follows the same tracked-execution flow described there: Dude first copies
+the ideas and their open tasks to Beads, then resumes work that is in progress,
+and then routes the next ready task. Follow with `@dude status` when you want a
+read-only confirmation that Beads is now the live board and to see what is ready
+next.
 
 ## 6. Flag definition gaps instead of patching around them
 

@@ -24,8 +24,16 @@ export const WORK_DOMAINS = Object.freeze(['code', 'design', 'writing', 'video']
  * @type {readonly string[]}
  */
 export const CANONICAL_IDEA_KEYS = Object.freeze([
-  'title', 'slug', 'status', 'spec_path', 'depends-on', ...IDEA_CLASSIFICATION_KEYS,
+  'title', 'slug', 'status', 'spec_path', 'depends-on', 'epic', ...IDEA_CLASSIFICATION_KEYS,
 ]);
+
+/**
+ * Keys whose lines a definition or its repair must keep byte for byte.
+ * @type {readonly string[]}
+ */
+export const PRESERVED_IDEA_KEYS = Object.freeze(
+  CANONICAL_IDEA_KEYS.filter((key) => key !== 'status' && key !== 'spec_path'),
+);
 
 /**
  * Closed set of OS-generated regular metadata filenames ignored during
@@ -69,6 +77,21 @@ export function readWorkClassification(scalars) {
   return {
     workIntent: WORK_INTENTS.includes(workIntent) ? workIntent : null,
     workDomain: WORK_DOMAINS.includes(workDomain) ? workDomain : null,
+  };
+}
+
+/**
+ * Read the items that an idea needs and whether it is an Epic. A malformed
+ * line reads as null, never as an empty list or a missing mark.
+ * @param {ReadonlyMap<string, import('./feature-identity.mjs').FrontmatterScalar>} scalars
+ * @returns {{ dependsOn: string[] | null, epic: boolean | null }}
+ */
+export function readDependencies(scalars) {
+  const slugs = (scalars.get('depends-on')?.value ?? '').split(/[\s,]+/).filter(Boolean);
+  const mark = scalars.get('epic')?.raw;
+  return {
+    dependsOn: slugs.every((slug) => /^[a-z0-9][a-z0-9-]*$/.test(slug)) ? [...new Set(slugs)] : null,
+    epic: mark === undefined ? false : mark === 'true' ? true : null,
   };
 }
 
@@ -366,6 +389,16 @@ function inventoryIdeas(absoluteRoot, diagnostics, options) {
         'error',
         ideaPath,
         `invalid status '${status}' (valid: draft, defined, resolved)`,
+      );
+    }
+
+    if (readDependencies(frontmatter.scalars).epic === null) {
+      diagnose(
+        diagnostics,
+        'FEATURE_EPIC_INVALID',
+        'error',
+        ideaPath,
+        `invalid epic '${frontmatter.scalars.get('epic')?.raw}' (valid: true, or no epic: line)`,
       );
     }
 

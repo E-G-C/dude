@@ -4,21 +4,14 @@
  * beads.mjs — deterministic prep for the Beads pack (installed at
  * `.github/skills/dude-pack-beads-workflow/`).
  *
- * Two mechanical transforms. `plan-import` queries the complete Beads inventory
- * before emitting any create commands; the coordinator runs those commands and
- * keeps the remaining judgment per the pack's SKILLs.
- *
- *   plan-import <tasks.md> --spec <spec_path> [--title "..."] [--json]
- *       Parse tasks.md and emit an import plan: one deferred epic + one issue
- *       per OPEN task (skips [x] history), the derived dependency edges among
- *       open tasks, and ready-to-run `bd create` / `bd dep` commands. Each issue
- *       description's first line equals `spec: <spec_path>` (the identity).
- *
  *   mirror <tasks.md> --from <bd-list.json> [--spec <spec_path>] [--write]
  *       Given a captured `bd list --all --limit 0 --json`, map each issue's task key + status back to a
  *       canonical glyph and apply the batch to tasks.md (the one-way mirror).
  *       Writes require --spec and an existing spec.md in the same canonical
  *       feature directory. A spec-less invocation is inspection-only.
+ *
+ * `copy-ideas.mjs` fills the board. It takes the text of each task from
+ * `planImport` below.
  *
  * NOTE: this pack script imports the core engine at `../dude-engine/lib/...`,
  * which resolves only once installed under `.github/skills/`. It is validated
@@ -27,12 +20,10 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import {
   parseTasks,
-  deriveDependencies,
   applyStates,
   BOARD_START,
   BOARD_END,
@@ -64,7 +55,6 @@ const BD_STATE_GLYPH = {
 const TASK_KEY_RE = /\bT\d{3,}@[a-z0-9]{8}\b/;
 const SPEC_PATH_RE = /^\.dude\/specs\/([^/\\]+)\/spec\.md$/;
 const TASKS_PATH_RE = /^\.dude\/specs\/([^/\\]+)\/tasks\.md$/;
-const COMPLETE_BD_LIST_ARGS = Object.freeze(['list', '--all', '--limit', '0', '--json']);
 const RECOVERY_SPEC_PATH_RE = /^\.dude\/specs\/\d{3,}-[a-z0-9]+(?:-[a-z0-9]+)*\/spec\.md$/;
 const RECOVERY_DETAIL_FIELDS = ['design', 'acceptance_criteria', 'notes', 'priority', 'owner',
   'created_at', 'created_by', 'updated_at', 'metadata', 'labels'];
@@ -153,30 +143,6 @@ function priorityOf(t) {
 }
 
 /**
- * POSIX single-quote a string so it is safe to embed in an emitted shell
- * command. Single quotes disable all shell interpretation; the only escape is
- * for a literal single quote (`'` -> `'\''`). Prevents command injection from
- * user-authored task text (finding: shell-safety).
- * @param {string} s
- * @returns {string}
- */
-function shq(s) {
-  return `'${String(s).replace(/'/g, "'\\''")}'`;
-}
-
-/**
- * The `bd create` status flag for a non-open glyph, so `[~]`/`[!]` import as
- * in-progress / blocked rather than silently coming in as open.
- * @param {string} glyph
- * @returns {string}
- */
-function statusFlag(glyph) {
-  if (glyph === '~') return ' --status=in_progress';
-  if (glyph === '!') return ' --status=blocked';
-  return '';
-}
-
-/**
  * Parse a complete `bd list` response without treating unknown envelopes as an
  * empty board.
  * @param {string | Buffer} content
@@ -201,8 +167,9 @@ export function parseBdIssues(content, label = 'bd list --all --limit 0 --json')
     if (!issue || typeof issue !== 'object' || Array.isArray(issue)) {
       throw new Error(`${label} returned a malformed issue at index ${index}`);
     }
-    if (typeof issue.description !== 'string') {
-      throw new Error(`${label} issue at index ${index} is missing a string description`);
+    // Beads leaves out an empty description, and anyone can create such an issue.
+    if (issue.description !== undefined && typeof issue.description !== 'string') {
+      throw new Error(`${label} issue at index ${index} has a description that isn't a string`);
     }
   }
   return issues;
@@ -485,98 +452,28 @@ function isEpicIssue(issue) {
 }
 
 /** @param {any} issue @param {string} specPath @returns {boolean} */
-function hasExactSpecIdentity(issue, specPath) {
+export function hasExactSpecIdentity(issue, specPath) {
   return String(issue.description).split(/\r?\n/, 1)[0] === `spec: ${specPath}`;
 }
 
-/**
- * Verify that a feature is safe to import against the complete Beads inventory.
- * @param {any[]} bdIssues
- * @param {{ specPath: string }} options
- * @returns {{ represented: boolean, matching_issue_ids: string[] }}
- */
-export function inspectImportInventory(bdIssues, { specPath }) {
-  const matching = bdIssues.filter((issue) => hasExactSpecIdentity(issue, specPath));
-  const epics = matching.filter((issue) => normalizeBeadsIssue(issue).isEpic);
-  if (epics.length > 1) {
-    throw new Error(`duplicate feature identity '${specPath}' is claimed by epics: ${epics.map(issueId).join(', ')}`);
-  }
-
-  const taskOwners = new Map();
-  for (const issue of matching) {
-    if (normalizeBeadsIssue(issue).isEpic) continue;
-    const text = `${issue.description}\n${String(issue.title || '')}`;
-    const keys = [...new Set(text.match(new RegExp(TASK_KEY_RE.source, 'g')) || [])];
-    if (keys.length > 1) {
-      throw new Error(`Beads issue ${issueId(issue)} has conflicting durable task keys for '${specPath}': ${keys.join(', ')}`);
-    }
-    if (keys.length === 0) continue;
-    const owners = taskOwners.get(keys[0]) || [];
-    owners.push(issueId(issue));
-    taskOwners.set(keys[0], owners);
-  }
-  for (const [taskKey, owners] of taskOwners) {
-    if (owners.length > 1) {
-      throw new Error(`duplicate durable task key ${taskKey} for '${specPath}' is claimed by issues: ${owners.join(', ')}`);
-    }
-  }
-  return { represented: matching.length > 0, matching_issue_ids: matching.map(issueId) };
+/** Beads refuses a title over 500 bytes. The description has the whole text. @param {string} title */
+function fitTitle(title) {
+  const bytes = Buffer.from(title);
+  return bytes.length <= 500 ? title : `${bytes.subarray(0, 497).toString().replace(/\uFFFD+$/, '')}…`;
 }
 
 /**
- * Read complete existing issue state from a fixture or the Beads CLI.
- * @param {{ from?: string, bd?: string, root: string }} args
- * @returns {any[]}
- */
-function loadImportIssues(args) {
-  if (args.from) {
-    return parseBdIssues(fs.readFileSync(args.from), args.from);
-  }
-  const command = args.bd || 'bd';
-  const result = spawnSync(command, COMPLETE_BD_LIST_ARGS, { cwd: args.root, encoding: 'utf8' });
-  if (result.error || result.status !== 0) {
-    throw new Error(
-      result.error?.message
-        || String(result.stderr || '').trim()
-        || `${command} ${COMPLETE_BD_LIST_ARGS.join(' ')} failed`,
-    );
-  }
-  return parseBdIssues(result.stdout, `${command} ${COMPLETE_BD_LIST_ARGS.join(' ')}`);
-}
-
-/**
- * Build an import plan from a parsed tasks.md.
+ * Describe the tasks of a tasks.md that aren't done, as Beads takes them. The
+ * mirror and Canvas read the `spec:` line and the `Task:` line.
  * @param {ReturnType<typeof parseTasks>} parsed
- * @param {{ specPath: string, ideaPath: string, title?: string, existingIssues?: any[] }} opts
- * @returns {{ spec_path: string, idea_path: string, discovery: {represented:boolean,matching_issue_ids:string[]}, epic: any, issues: any[], deps: {from:string,to:string}[], skipped_done: string[], commands: string[] }}
+ * @param {{ specPath: string }} opts
+ * @returns {{ key: string, title: string, type: 'task', status: string, priority: number, description: string }[]}
  */
-export function planImport(parsed, { specPath, ideaPath, title, existingIssues = [] }) {
-  if (!ideaPath) throw new Error('plan-import requires the exact owning idea_path');
-  const duplicateWarnings = parsed.warnings.filter((warning) => /duplicate task id/.test(warning));
-  if (duplicateWarnings.length > 0) {
-    throw new Error(`duplicate durable task keys in tasks.md:\n  ${duplicateWarnings.join('\n  ')}`);
-  }
-  const discovery = inspectImportInventory(existingIssues, { specPath });
-  if (discovery.represented) {
-    throw new Error(
-      `feature '${specPath}' is already represented in Beads by: ${discovery.matching_issue_ids.join(', ')}`,
-    );
-  }
-  const open = parsed.tasks.filter((t) => t.state !== 'done');
-  const openIds = new Set(open.map((t) => t.id));
-  const skipped_done = parsed.tasks.filter((t) => t.state === 'done').map((t) => t.id);
-
-  const epicTitle = title || `Feature ${specPath}`;
-  const epic = {
-    title: epicTitle,
-    status: 'deferred',
-    description: `spec: ${specPath}\nEpic: ${epicTitle}`,
-  };
-
-  const issues = open.map((t) => {
+export function planImport(parsed, { specPath }) {
+  return parsed.tasks.filter((t) => t.state !== 'done').map((t) => {
     const label = t.label ? ` [${t.label}]` : '';
     const titleLine = `${t.id}${label} ${t.description}`;
-    const desc = [
+    const description = [
       `spec: ${specPath}`,
       `Task: ${titleLine}`,
       `State: [${t.glyph}]`,
@@ -586,30 +483,9 @@ export function planImport(parsed, { specPath, ideaPath, title, existingIssues =
     ]
       .filter(Boolean)
       .join('\n');
-    return { key: t.id, title: titleLine, priority: priorityOf(t), state: t.glyph, description: desc };
+    const status = Object.keys(BD_STATE_GLYPH).find((name) => BD_STATE_GLYPH[name] === t.glyph);
+    return { key: t.id, title: fitTitle(titleLine), type: 'task', status, priority: priorityOf(t), description };
   });
-
-  // dependency edges among OPEN issues only (deps satisfied by done tasks are dropped)
-  const deps = deriveDependencies(parsed).filter((e) => openIds.has(e.from) && openIds.has(e.to));
-
-  /** @type {string[]} */
-  const commands = [];
-  commands.push(`bd create ${shq(epic.title)} -t epic --status=deferred --description=${shq(epic.description)} --json`);
-  for (const it of issues) {
-    commands.push(
-      `bd create ${shq(it.title)} -t task -p ${it.priority}${statusFlag(it.state)} --description=${shq(it.description)} --json`,
-    );
-  }
-  // Dependencies cannot be wired until the created issues have Beads IDs, so
-  // emit them as post-create notes (task-key edges) rather than broken
-  // `bd dep <task-key> <task-key>` commands. The structured `deps` array below
-  // carries the same edges for a follow-up tool.
-  if (deps.length) {
-    commands.push('# dependencies — after create, map each task key to its Beads id, then run bd dep:');
-    for (const e of deps) commands.push(`#   ${e.from} depends on ${e.to}`);
-  }
-
-  return { spec_path: specPath, idea_path: ideaPath, discovery, epic, issues, deps, skipped_done, commands };
 }
 
 /**
@@ -641,13 +517,17 @@ function assertMirrorTaskStructure(content, parsed) {
   }
 }
 
-/** @param {any} issue @returns {string | null} */
-function issueTaskKey(issue) {
-  const text = `${issue.description || ''}\n${issue.title || ''}`;
-  const keys = [...new Set(text.match(new RegExp(TASK_KEY_RE.source, 'g')) || [])];
-  if (keys.length === 0) return null;
-  if (keys.length > 1) throw new Error(`Beads issue ${issueId(issue)} has conflicting task keys: ${keys.join(', ')}`);
-  return keys[0];
+/**
+ * The task that an issue stands for: the key in the `Task:` line of its
+ * description or at the start of its title. A key anywhere else only mentions
+ * a task, as in "Found while working on T001@8f31c2a7".
+ * @param {any} issue @returns {string | null}
+ */
+export function issueTaskKey({ description, title }) {
+  const key = TASK_KEY_RE.source;
+  return new RegExp(`^Task: (${key})`, 'm').exec(description || '')?.[1]
+    ?? new RegExp(`^${key}`).exec(title || '')?.[0]
+    ?? null;
 }
 
 /** @param {any} issue @returns {string} */
@@ -1183,24 +1063,9 @@ function normalizeTrackedCaptures(observation, target) {
  * @param {{specPath:string,lane:'tracked',issueId:string}} target
  */
 function uniqueTrackedTaskKey(normalized, target) {
-  let taskKey;
-  try {
-    taskKey = issueTaskKey(normalized.detail);
-  } catch {
-    return refuse('mapping-ambiguous');
-  }
+  const taskKey = issueTaskKey(normalized.detail);
   if (!taskKey) refuse('mapping-missing');
-  /** @type {string[]} */
-  const owners = [];
-  for (const issue of normalized.executable) {
-    let key;
-    try {
-      key = issueTaskKey(issue);
-    } catch {
-      return refuse('mapping-ambiguous');
-    }
-    if (key === taskKey) owners.push(issueId(issue));
-  }
+  const owners = normalized.executable.filter((issue) => issueTaskKey(issue) === taskKey).map(issueId);
   if (owners.length === 0) refuse('mapping-missing');
   if (owners.length > 1) refuse('mapping-ambiguous');
   if (owners[0] !== target.issueId) refuse('mapping-mismatch');
@@ -2056,16 +1921,13 @@ export function applyTrackedWorkRequest(requestValue, ports) {
 /** @param {string[]} argv */
 export function parseArgs(argv) {
   /** @type {any} */
-  const out = { json: false, write: false, root: process.cwd() };
+  const out = { write: false, root: process.cwd() };
   const pos = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--json') out.json = true;
-    else if (a === '--write') out.write = true;
+    if (a === '--write') out.write = true;
     else if (a === '--spec') out.spec = argv[++i];
-    else if (a === '--title') out.title = argv[++i];
     else if (a === '--from') out.from = argv[++i];
-    else if (a === '--bd') out.bd = argv[++i];
     else if (a === '--root') out.root = argv[++i];
     else if (a.startsWith('--')) out.help = true;
     else pos.push(a);
@@ -2089,7 +1951,6 @@ function main() {
   const args = parseArgs(process.argv.slice(2));
   const HELP =
     'usage:\n' +
-    '  node beads.mjs plan-import <tasks.md> --spec <spec_path> [--title "..."] [--from <bd-list.json>|--bd <command>] [--json]\n' +
     '  node beads.mjs mirror <tasks.md> --from <bd-list.json> [--spec <spec_path>] [--write]\n';
   if (args.help || !args.cmd || !args.file) {
     process.stdout.write(HELP);
@@ -2098,27 +1959,6 @@ function main() {
   const relativeFile = path.relative(path.resolve(args.root), path.resolve(args.file)).split(path.sep).join('/');
 
   try {
-    if (args.cmd === 'plan-import') {
-      if (!args.spec) throw new Error('plan-import requires --spec <spec_path>');
-      const resolvedTasksPath = validateFeatureIdentity(args.root, relativeFile, args.spec);
-      const owner = requireFeatureOwner(args.root, args.spec);
-      const parsed = parseTasks(fs.readFileSync(resolvedTasksPath, 'utf8'), { path: resolvedTasksPath });
-      if (parsed.warnings.length) throw new Error(`tasks.md has structural issues; fix first:\n  ${parsed.warnings.join('\n  ')}`);
-      const existingIssues = loadImportIssues(args);
-      const plan = planImport(parsed, {
-        specPath: args.spec,
-        ideaPath: owner.ideaPath,
-        title: args.title,
-        existingIssues,
-      });
-      if (args.json) process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
-      else {
-        process.stdout.write(`# import plan for ${args.spec} — ${plan.issues.length} open issue(s), ${plan.deps.length} dep(s), ${plan.skipped_done.length} done skipped\n`);
-        process.stdout.write(`# idea_path: ${owner.ideaPath}\n`);
-        for (const c of plan.commands) process.stdout.write(`${c}\n`);
-      }
-      return;
-    }
     if (args.cmd === 'mirror') {
       if (!args.from) throw new Error('mirror requires --from <bd-list.json>');
       if (args.write && !args.spec) throw new Error('mirror --write requires --spec <spec_path>');

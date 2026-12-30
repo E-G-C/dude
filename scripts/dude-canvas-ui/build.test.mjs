@@ -42,7 +42,8 @@ const SCOPED_DEPENDENCY_SKIP = 'requires installed scoped dependencies; run `npm
 // 422 KiB: raised from 413 KiB (+9 KiB) for 113-canvas-next-actions (the card with Dude's next step on every page: ten kinds
 // with their icons, track, tiles, lists, and picture, the answers, and the text field; the new page of a message in `Inbox`;
 // and the status of a mockup on an item's page, with `Ask for mockup` and the way to the approval;
-// +8,962 B combined gzip -9 -n: 421,250 B -> 430,212 B, keeping 1,916 B >= 1,024 B).
+// +8,962 B combined gzip -9 -n: 421,250 B -> 430,212 B, keeping 1,916 B >= 1,024 B). 106-lightweight-epic-authoring
+// keeps it: -118 B for the simpler `Epics` groups -> 430,094 B, keeping 2,034 B >= 1,024 B.
 // 413 KiB: raised from 407 KiB (+6 KiB) for 124-canvas-official-a2ui (official A2UI screens: lists from the data,
 // `justify`, `align`, and `weight`, names for screen readers, reasons on blocked buttons, and all 59 icon names;
 // +6,289 B combined gzip -9 -n: 414,961 B -> 421,250 B, keeping 1,662 B >= 1,024 B).
@@ -782,10 +783,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_330_014, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_329_795, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    'a38e48221e7e5e971e03976e9fd3c8a1da65353600a520e68197593fe061e611',
+    '509caac9c88e95d5c6719c3e9af4f3203d8a8e6b379a9e0d32c554998ac4128b',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');

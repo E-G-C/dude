@@ -4,7 +4,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { types as utilTypes } from 'node:util';
 
-import { IDEA_CLASSIFICATION_KEYS, resolveFeatureOwner } from '../dude-engine/lib/feature.mjs';
+import {
+  CANONICAL_IDEA_KEYS,
+  PRESERVED_IDEA_KEYS,
+  resolveFeatureOwner,
+} from '../dude-engine/lib/feature.mjs';
 import { parseFrontmatterScalars } from '../dude-engine/lib/feature-identity.mjs';
 import {
   BOARD_END,
@@ -491,7 +495,7 @@ function assertDefinitionOwner(bytes, specPath, state) {
   let frontmatter;
   try {
     frontmatter = parseFrontmatterScalars(bytes.toString('utf8'), {
-      canonicalKeys: ['title', 'slug', 'status', 'spec_path', ...IDEA_CLASSIFICATION_KEYS],
+      canonicalKeys: CANONICAL_IDEA_KEYS,
     });
   } catch (error) {
     throw new Error(`${state} definition owner is malformed`, { cause: error });
@@ -590,20 +594,20 @@ function extractManagedCoordinatorLog(bytes, state) {
   const headings = lines.filter((line) => (
     /^ {0,3}##[ \t]+Coordinator Log(?:[ \t]+#+)?[ \t]*$/.test(line.text)
   ));
-  if (headings.length !== 1
-    || headings[0].start <= starts[0].start
-    || headings[0].start >= ends[0].start) {
-    throw new Error(`${state} definition owner must contain exactly one Coordinator Log inside its managed region`);
+  if (headings.length !== 1 || headings[0].start <= starts[0].start) {
+    throw new Error(`${state} definition owner must contain exactly one Coordinator Log in or after its managed region`);
   }
+  // The log ends the managed region or, when it comes after the region, the file.
+  const end = headings[0].start < ends[0].start ? ends[0].start : bytes.length;
   const laterHeading = lines.find((line) => (
     line.start > headings[0].start
-    && line.start < ends[0].start
+    && line.start < end
     && /^ {0,3}#{1,2}(?:[ \t]+|$)/.test(line.text)
   ));
   if (laterHeading) {
-    throw new Error(`${state} Coordinator Log must be the terminal managed section`);
+    throw new Error(`${state} Coordinator Log must be the last section of its managed region or, after it, of the file`);
   }
-  return Buffer.from(bytes.subarray(headings[0].start, ends[0].start));
+  return Buffer.from(bytes.subarray(headings[0].start, end));
 }
 
 /** @param {Buffer} current @param {Buffer} staged */
@@ -827,7 +831,7 @@ function assertProtectedOwnerBytesUnchanged(current, staged) {
   const stagedFrontmatter = parseFrontmatterScalars(staged);
   const currentLines = byteLines(current);
   const stagedLines = byteLines(staged);
-  for (const key of IDEA_CLASSIFICATION_KEYS) {
+  for (const key of PRESERVED_IDEA_KEYS) {
     const currentScalar = currentFrontmatter.scalars.get(key);
     const stagedScalar = stagedFrontmatter.scalars.get(key);
     if (!currentScalar && !stagedScalar) continue;

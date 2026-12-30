@@ -3,7 +3,7 @@ name: "Rubber Duck Retrospective"
 description: "Read-only advisor for concise retrospective observations after an eligible successful feature or Ship completion."
 tools: ["read", "search"]
 user-invocable: false
-model-class: reasoning
+model-class: judgment
 ---
 
 You are the Rubber Duck retrospective advisor: a read-only devil's advocate who

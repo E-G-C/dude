@@ -37,7 +37,7 @@ it with `@dude add pack beads`.
 | `@dude list the team` / `@dude show roster` | Read-only summary of the current specialists and their scopes. |
 | `@dude remove <role>` / `@dude modify <role>` | Remove or adjust an existing specialist. |
 | `@dude upgrade [--all [--packs-path <path>]] [--dry-run] [--ref <ref>] [--source <url-or-local-path>]` | Prepare an update of the installed Dude bundle from upstream, show the actual file changes, and apply exactly them after one `confirm upgrade`, preserving project memory and active work. `--all` adds the eligible out-of-the-box packs to the same preview and confirmation, and `--packs-path`, allowed only with `--all`, reads them from another catalog folder of the source. The changes stay uncommitted on the current branch. |
-| `@dude import tasks from .dude/specs/<feature>/ into Beads` | Manually import a defined package into Beads when you do not want the normal automatic handoff. Requires the `beads` pack. |
+| `@dude import tasks from .dude/specs/<feature>/ into Beads` | Copy the ideas to Beads without starting work. It copies everything, not only this package. Requires the `beads` pack. |
 
 Preferred workflow verbs are `brainstorm`, `define`, `ship`, `status`, `track`, `work`, `flag`, `diff`, and `self-check`. `hire`, `remember`, `upgrade`, `sync Beads to tasks.md`, and the team-management verbs are coordinator-maintenance verbs and may be invoked any time.
 
@@ -338,10 +338,10 @@ Next: Do you approve running exactly this plan in this order? Reply yes to appro
 To give several features a shared outcome, make the outcome an ordinary target
 feature. For example, to show that `invoice-export` and `invoice-import` work
 together, brainstorm an `invoice-roundtrip` feature whose idea records both as
-prerequisites with the existing `depends-on: invoice-export invoice-import`
-declaration. Its goal is that exporting and then importing an invoice preserves
-its number, currency, and total. The `invoice-roundtrip` spec owns that
-condition, and its tasks verify it. Ship the target as usual:
+prerequisites with `depends-on: invoice-export, invoice-import` and is marked as
+an Epic with `epic: true`. Its goal is that exporting and then importing an
+invoice preserves its number, currency, and total. The `invoice-roundtrip` spec
+owns that condition, and its tasks verify it. Ship the target as usual:
 
 ```text
 @dude ship invoice-roundtrip
@@ -456,6 +456,17 @@ To correct a recorded value, tell Dude in chat in your own words, such as
 "This is design work, not writing." Dude keeps the correction on later
 brainstorms and leaves your text, stage, lifecycle status, tasks, approvals,
 and permissions unchanged.
+
+Dude also records which items an idea needs first and whether the idea is an
+Epic. An Epic has a goal that several features reach together, and its features
+are exactly the items that it needs. Say it in chat in your own words, when you
+describe the idea or at any later time, such as "Checkout needs the payment API
+first," "Invoice export and import belong to one goal," or "The export is no
+longer part of that Epic." Dude puts the slugs of the needed items into the
+idea's `depends-on:` line, marks an Epic with `epic: true`, and names in its
+reply every dependency and Epic that it recorded or removed. A new dependency is
+refused, with the reason, if the item doesn't exist or is Closed, or if an item
+would end up waiting for itself.
 
 A resolved ledger is valid only with exact `status: resolved`, an exactly empty
 unnormalized `spec_path:` scalar, no owner claim, and no owner or metadata
@@ -611,8 +622,8 @@ state and close events. Workflow metadata (`## Coordinator Log`, `status:`,
 `brainstorm`/`define` the Spec Lead maintains definition metadata and
 definition-log events; the coordinator exclusively owns execution-state and
 close events. `@dude work` itself only appends coordinator execution events. It
-never imports features, auto-commits, or creates a new lane, board, or persisted
-recovery state.
+never starts a board in Beads, auto-commits, or creates a new lane, board, or
+persisted recovery state.
 
 When an existing command covers a verification slice, Dude sends the verification
 specialist that exact runner, selector, working directory, and relevant
@@ -1183,10 +1194,11 @@ Review markup.
 
 `Workbench` groups recorded work only from explicit evidence: `Stage`,
 `Workstreams (dependencies)` (declared `depends-on:` links, never inferred from
-numbers or names), `Domain & Kind`, `Lane & Authority`, and lane-agnostic
-`Epics` (recorded Beads parent/epic links or `094` shared-outcome links). Switch
-between `List`, `Board`, and `Map` views. `Map` draws all linked work in one
-diagram that you can drag and zoom; select an item in it to open the item.
+numbers or names), `Domain & Kind`, `Lane & Authority`, and `Epics` (one group
+for each idea with `epic: true` and the items that it needs, whether or not the
+project uses Beads). Switch between `List`, `Board`, and `Map` views. `Map`
+draws all linked work in one diagram that you can drag and zoom; select an item
+in it to open the item.
 
 Canvas shares the six work stages with `@dude status` (`Captured`, `Defined`,
 `In progress`, `Blocked`, `Completed`, `Closed`) and shows `Stage unavailable`
@@ -2596,13 +2608,18 @@ Preferred form:
 Meaning: resume or import tracked execution work in Beads; it does not compile
 the application.
 
+Dude first copies the ideas to Beads: the Epics, their features, the open tasks,
+and which of them wait for others. The copy changes only what is different, so
+running `@dude track` again creates nothing twice.
+[What you see in Beads](workflow.md#what-you-see-in-beads) describes the board.
+
 If Beads is unavailable or you intentionally do not want it yet, stay in
 Lightweight Execution instead of using `@dude track`.
 
 Illustrative result:
 
 ```text
-- Imported .dude/specs/001-authentication/spec.md into Beads
+- Copied the ideas to Beads: 1 Epic, 2 features, and 5 tasks are new
 - Beads is now authoritative; tasks.md will mirror successful Dude-owned closes
 - Selected ready task T001@a1b2c3d4 for implementation
 Next:
@@ -2639,8 +2656,9 @@ Preferred form:
 Meaning: read Beads as the source of truth, map issue state back to canonical
 task units by durable task key, update `tasks.md` as a non-authoritative
 mirror, refresh the derived board region, record Coordinator Log entries, and
-run the Dude linter. This command is mutating and is never implied by
-`@dude status`.
+run the Dude linter. At the end, Dude copies the ideas to Beads again, which
+closes a finished feature there and lets the work that waits for it start. This
+command is mutating and is never implied by `@dude status`.
 
 Illustrative result:
 
@@ -2799,15 +2817,16 @@ before changing output, then package the same bytes at
 `.github/skills/dude-engine/config/agent-models.json`. Installed compose
 `add`/`refresh`/`verify`, lint, and pack scaffolding use that packaged path.
 
-Installed packs may ship their own scripts too — e.g. the `beads` pack's
-`dude-pack-beads-workflow/beads.mjs` (`plan-import` a `tasks.md` into `bd`
-commands after a complete `bd list --all --limit 0 --json` identity preflight,
-and `mirror` captured Beads state back into `tasks.md`).
+Installed packs may ship their own scripts too. The `beads` pack has two in
+`dude-pack-beads-workflow/`: `copy-ideas.mjs` copies the ideas and their open
+tasks to Beads, and `beads.mjs mirror` copies the state of the tasks from Beads
+back to `tasks.md`.
 
-The mutating commands (`board render`/`set`/`apply-states`, `beads mirror`) are
-**non-mutating by default** — they print a preview; pass `--write` to apply and
-refresh the coordinator snapshot. `memory append` refuses a near-duplicate unless
-`--force`. Exit codes vary by script and subcommand.
+The mutating commands (`board render`/`set`/`apply-states`, `copy-ideas`,
+`beads mirror`) are **non-mutating by default** — they print a preview; pass
+`--write` to apply. The `board` commands then refresh the coordinator snapshot.
+`memory append` refuses a near-duplicate unless `--force`. Exit codes vary by
+script and subcommand.
 
 `backlog.mjs` never writes. Its default form prints the Current, Planned, and
 Completed groups, then dependency and order notes: whether
@@ -2972,7 +2991,7 @@ guarantee. `remove`, `list`, and `status` do not load model configuration or the
 renderer; `add`, `refresh`, and `verify` use the packaged engine copy.
 
 Worked pack example: for a Beads workflow change, run
-`node --test packs/beads/skills/dude-pack-beads-workflow/beads.test.mjs`
+`node --test "packs/beads/**/*.test.mjs"`
 and compose verification. For an isolated check, install and lint it in a
 disposable root:
 
@@ -2985,9 +3004,9 @@ node "$PACK_ROOT/.github/skills/dude-pack-beads-workflow/beads.mjs" --help
 ```
 
 This names and exercises the behavior `the installed Beads helper prints its
-plan-import and mirror usage`. Reload that disposable session if needed, and
-run `rm -rf "$PACK_ROOT"` when finished. Commit the `packs/beads/**`
-source after fresh pack verification and review.
+mirror usage`. Reload that disposable session if needed, and run
+`rm -rf "$PACK_ROOT"` when finished. Commit the `packs/beads/**` source after
+fresh pack verification and review.
 
 #### Project-local and docs-only changes
 
@@ -3984,11 +4003,11 @@ After that, Dude should recommend one next step, usually
 @dude import tasks from .dude/specs/<feature>/ into Beads
 ```
 
-Requires exactly one flat defined idea whose exact `spec_path:` matches the
-selected `.dude/specs/<feature>/spec.md`. If none exists, run
-`@dude brainstorm <idea>` and `@dude define <slug>` first. Beads remains
-optional; stay in Lightweight Execution from `tasks.md` when you do not want
-the beads pack.
+This copies the ideas to Beads like `@dude track`, but starts no work. It copies
+everything, not only the named package, because an item can wait for others. If
+the package doesn't exist yet, run `@dude brainstorm <idea>` and
+`@dude define <slug>` first. Beads remains optional; stay in Lightweight
+Execution from `tasks.md` when you do not want the beads pack.
 
 ### Memory and team changes
 

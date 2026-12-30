@@ -271,6 +271,8 @@ Dependency rules for import:
   text records a real blocker; import metadata does not authorize dispatch
 - `deps:` may add explicit blockers when phase order alone is not precise
   enough
+- all tasks of a feature also wait until each item in the idea's `depends-on:`
+  line is finished, and an Epic's own tasks wait for all its features
 
 ### Quality Gate
 
@@ -287,8 +289,10 @@ If validation fails, the spec is fixed first (max 3 iterations).
 
 This section expands the Tracked Execution lane. Once tasks are imported, Beads
 becomes the only live execution board and source of truth, and in normal use
-`@dude track` performs the handoff automatically for defined features. `tasks.md`
-may still be maintained as a one-way Beads-derived mirror for portability.
+`@dude track` performs the handoff automatically.
+[What you see in Beads](workflow.md#what-you-see-in-beads) describes the board.
+`tasks.md` may still be maintained as a one-way Beads-derived mirror for
+portability.
 
 `@dude work` is an accelerator inside the active Lightweight or Tracked lane,
 not another lane or authority. It inspects exact target history before a start
@@ -410,9 +414,9 @@ stays sequential, and guarded and non-Work behavior is unchanged.
 
 ```mermaid
 flowchart TD
-    START["@dude track"] --> RESUME["Resume in-progress work first"]
-    RESUME --> IMPORT["Auto-import defined features"]
-    IMPORT --> READY["bd ready --json"]
+    START["@dude track"] --> COPY["Copy the ideas to Beads"]
+    COPY --> RESUME["Resume in-progress work first"]
+    RESUME --> READY["bd ready --json"]
     READY --> PICK["@dude picks ready issues"]
     PICK --> ROUTE["Route to best specialist"]
     ROUTE --> CLAIM["Specialist claims task"]
@@ -424,6 +428,7 @@ flowchart TD
     REPORT --> PIPELINE["Coordinator runs delivery pipeline"]
     PIPELINE --> CLOSE["Coordinator calls bd close"]
     CLOSE --> MIRROR["Mirror close to tasks.md\nif task identity maps cleanly"]
+    MIRROR --> AGAIN["Copy the ideas again\nso that finished features close"]
     FLAG --> ESCALATE{"Blockage type?"}
     ESCALATE -->|spec-gap| SPECFIX["Route to @dude-spec-lead"]
     ESCALATE -->|plan-gap| LEADFIX["Route to a planning specialist"]
@@ -434,16 +439,21 @@ flowchart TD
     LEADFIX --> READY
     CONTRACT --> READY
     DEBUG --> READY
-    MIRROR --> READY
+    AGAIN --> READY
     NEW --> READY
 ```
 
 ### Beads Rules
 
 - `@dude track` is the normal automatic handoff into Beads.
-- Import requires the same unique defined idea and exact `spec_path:` identity
-  used by Lightweight Execution. Each imported issue carries
-  `spec: <spec_path>` as its first description line.
+- Only `copy-ideas.mjs` writes Epics, features, and their links to Beads. It runs
+  at the start of `@dude track`, after Dude has recorded or changed an Epic or a
+  dependency, and after a task or an item is closed. It changes only what is
+  different and stops before it writes anything if the ideas contain a mistake.
+- Each task carries `spec: <spec_path>` as its first description line, with the
+  exact `spec_path:` of its unique defined idea. An Epic or a feature carries
+  `idea: <idea path>` instead and the external reference `dude:<slug>`, so
+  nothing takes it for work.
 - Use `bd ready --json` to find ready work.
 - Claim before starting: `bd update <id> --claim --json`.
 - Specialists report results to the coordinator — only the coordinator calls
@@ -452,6 +462,8 @@ flowchart TD
   when the Beads issue maps to exactly one canonical task by durable task key.
   It refreshes any derived board region, records the write-back in the unique
   companion idea's append-only `## Coordinator Log`, and runs the Dude linter.
+  Then it copies the ideas again, which closes a finished feature and frees what
+  waits for it.
 - Use `@dude sync Beads to tasks.md` to refresh the full markdown mirror after
   manual Beads changes or before a planned fallback to Lightweight Execution.
 - Create discovered follow-up work in Beads.
@@ -534,15 +546,18 @@ states intent and never a concrete model. It carries `name`, `description`,
 
 ### Model Classes
 
-`model-class` is required on every agent source and takes one of five values:
+`model-class` is required on every agent source and takes one of these values:
 
 | Class | Intent |
 |---|---|
 | `inherit` | Use whatever model the session already runs. Requests no effort level. |
 | `fast` | Cheap, quick, mechanical work. Lowest effort level. |
 | `balanced` | Ordinary implementation and drafting work. Middle effort level. |
-| `reasoning` | Analysis, review, architecture, and design work. High effort level. |
+| `reasoning` | Analysis, architecture, and design work. Highest effort level. |
+| `judgment` | Feature definition, independent review, and retrospectives. Highest effort level. |
+| `delivery` | Pull requests, releases, and their pipelines. Highest effort level. |
 | `visual` | UI, visual, and presentation-layer surfaces. Highest effort level. |
+| `coding` | Writing and debugging production code. Highest effort level. |
 
 Concrete model identifiers and class effort live only in
 `src/config/agent-models.json`. Builds validate that file through an explicit

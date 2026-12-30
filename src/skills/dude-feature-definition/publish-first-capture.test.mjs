@@ -192,6 +192,35 @@ test('the ordinary command is unchanged: max-plus-one beside same-prefix peers, 
   assert.equal(fs.existsSync(path.join(root, '.dude', 'state')), false, 'an ordinary capture records nothing under .dude/state');
 });
 
+test('106: a first capture keeps its dependencies and Epic mark, and refuses what set-dependencies.mjs refuses', () => {
+  const root = workspace([{ number: '001', slug: 'alpha' }, { number: '002', slug: 'closed', status: 'resolved' }]);
+  /** @param {string} slug @param {string} lines */
+  const withLines = (slug, lines) => Buffer.from(ledger(slug).toString('utf8').replace('---\n\n## Idea', `${lines}\n---\n\n## Idea`));
+  // Someone wrote the new item into this idea by hand before its capture.
+  write(root, '.dude/ideas/003-early.md', withLines('early', 'depends-on: delta'));
+  const staged = stage(root);
+  const before = snapshot(root);
+  for (const [lines, reason] of [
+    ['depends-on: missing', "no idea has the slug 'missing'"],
+    ['depends-on: delta', "'delta' would wait for itself: delta -> delta"],
+    ['depends-on: early', "'delta' would wait for itself: delta -> early -> delta"],
+    ['depends-on: closed', "'closed' is Closed, so nothing new can depend on it unless it is reopened"],
+    ['depends-on: Not A Slug!', "the depends-on: line of 'delta' isn't a list of slugs"],
+    ['epic: yes', 'staged idea must have epic: true or no epic: line'],
+  ]) {
+    fs.writeFileSync(staged.ledgerFile, withLines('delta', lines));
+    const result = publish(root, staged);
+    assert.deepEqual([result.status, result.stdout, result.stderr], [1, '', `[FAIL] ${reason}\n`]);
+    assert.deepEqual(snapshot(root), before, reason);
+  }
+
+  const epic = withLines('delta', 'depends-on: alpha\nepic: true');
+  fs.writeFileSync(staged.ledgerFile, epic);
+  const result = publish(root, staged);
+  assert.deepEqual([result.status, result.stdout, result.stderr], [0, '.dude/ideas/004-delta.md\n', '']);
+  assert.deepEqual(fs.readFileSync(path.join(root, '.dude/ideas/004-delta.md')), epic);
+});
+
 test('the ordinary command needs no A2A module; an advised one without them refuses before any write', () => {
   // A copy of every non-test skill module, without the extension the advice reuses.
   const copy = path.join(temporaryDirectory(), 'skills');

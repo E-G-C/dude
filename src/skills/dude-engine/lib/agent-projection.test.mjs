@@ -50,7 +50,7 @@ const CODING_PROFILES = Object.freeze([
     role: 'Reviewer',
     stem: 'dude-pack-coding-reviewer',
     displayName: 'Code Reviewer',
-    modelClass: 'reasoning',
+    modelClass: 'judgment',
     tools: ['read', 'search'],
   },
 ]);
@@ -131,7 +131,7 @@ const PACK_CATALOG = Object.freeze({
         modelClass: 'coding', tools: ['read', 'edit', 'execute', 'search'],
       },
       'dude-pack-coding-reviewer': {
-        modelClass: 'reasoning', tools: ['read', 'search'],
+        modelClass: 'judgment', tools: ['read', 'search'],
       },
       'dude-pack-coding-tester': {
         modelClass: 'balanced', tools: ['read', 'edit', 'execute', 'search'],
@@ -229,7 +229,7 @@ const PACK_CATALOG = Object.freeze({
     manifestAgents: ['dude-pack-release-manager'],
     agents: {
       'dude-pack-release-manager': {
-        modelClass: 'reasoning', tools: ['read', 'edit', 'execute', 'search'],
+        modelClass: 'delivery', tools: ['read', 'edit', 'execute', 'search'],
       },
     },
   },
@@ -237,7 +237,7 @@ const PACK_CATALOG = Object.freeze({
     manifestAgents: ['dude-pack-rubber-duck-retrospective'],
     agents: {
       'dude-pack-rubber-duck-retrospective': {
-        modelClass: 'reasoning', tools: ['read', 'search'],
+        modelClass: 'judgment', tools: ['read', 'search'],
       },
     },
   },

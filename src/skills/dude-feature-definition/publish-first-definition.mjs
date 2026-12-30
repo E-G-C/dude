@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   CANONICAL_IDEA_KEYS,
-  IDEA_CLASSIFICATION_KEYS,
+  PRESERVED_IDEA_KEYS,
   inventoryLifecycleIdentities,
 } from '../dude-engine/lib/feature.mjs';
 import {
@@ -215,7 +215,7 @@ function validateOwnerTransition(current, staged, specPath) {
 
   const currentLines = scanMarkdownVisibility(current, 'current idea', 'generic').lines;
   const stagedLines = scanMarkdownVisibility(staged, 'staged idea', 'generic').lines;
-  for (const key of ['title', 'slug', 'depends-on', ...IDEA_CLASSIFICATION_KEYS]) {
+  for (const key of PRESERVED_IDEA_KEYS) {
     const currentScalar = currentFrontmatter.scalars.get(key);
     const stagedScalar = stagedFrontmatter.scalars.get(key);
     if (!REQUIRED_OWNER_KEYS.includes(key) && !currentScalar && !stagedScalar) continue;

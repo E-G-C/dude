@@ -24672,6 +24672,14 @@ test('089 Redesign: Workbench grouping (Stage, Workstreams, Domain & Kind, Lane 
   storeAppThemeChoice(null);
   const { openInstance, closeInstance } = await load089Modules();
   const fixture = create089WorkspaceFixture();
+  // 106: 012 and 013 are Epics that both need 011. 011 is an ordinary item that needs 010.
+  for (const [file, before, after] of [
+    ['012-gamma-progress.md', 'depends-on: beta-checkout\n', 'depends-on: beta-checkout\nepic: true\n'],
+    ['013-delta-defined.md', 'work_domain: code\n', 'work_domain: code\ndepends-on: beta-checkout, epsilon-captured\nepic: true\n'],
+  ]) {
+    const ideaFile = path.join(fixture.root, '.dude', 'ideas', file);
+    fs.writeFileSync(ideaFile, fs.readFileSync(ideaFile, 'utf8').replace(before, after));
+  }
   const closeBd = trackedBoardFixture(fixture.root);
   const id = `t089-wb-${randomUUID()}`;
   let instance, driver;
@@ -24693,12 +24701,28 @@ test('089 Redesign: Workbench grouping (Stage, Workstreams, Domain & Kind, Lane 
       ['Workstreams (dependencies)', 'linked by depends-on'],
       ['Domain & Kind', 'Design'],
       ['Lane & Authority', 'Lightweight · tasks.md'],
-      ['Epics', 'Lightweight shared outcome (094)'],
+      ['Epics', 'Epic · Gamma release notes'],
       ['Stage', 'Blocked'],
     ]) {
       await clickSettingsControl(page, `document.querySelector('[aria-labelledby$="-group"]')`);
       await clickSettingsControl(page, `[...document.querySelectorAll('[role="option"]')].find(o => o.textContent.trim() === ${JSON.stringify(groupLabel)})`);
       await until(() => evaluate(page, `document.querySelector('[aria-label="Recorded work"]')?.innerText.includes(${JSON.stringify(expectedHeading)})`), `grouping ${groupLabel}`);
+      if (groupLabel !== 'Epics') continue;
+      const epics = await evaluate(page, `({
+        text: document.querySelector('[data-workbench]').innerText,
+        groups: [...document.querySelectorAll('[aria-label="Recorded work"] section')].map(section => [
+          section.querySelector('h3 span').textContent,
+          section.querySelector('h3 .dude-quiet').textContent,
+          [...section.querySelectorAll('[data-work-path] .dude-num')].map(number => number.textContent),
+        ]),
+      })`);
+      assert.deepEqual(epics.groups, [
+        ['Epic · Gamma release notes', '2 items', ['011', '012']],
+        ['Epic · Delta query spike', '3 items', ['011', '013', '014']],
+        ['Not in an epic', '3', []],
+      ], 'one group for each marked item with exactly its own features, and none for an ordinary item with a dependency');
+      assert.match(epics.text, /An Epic groups the features that one shared goal needs\./);
+      assert.doesNotMatch(epics.text, /094|Lightweight|Beads/, 'the texts name no feature number and no lane');
     }
 
     // Walk Board and Map views; the Map is one drawing of all linked work (120).

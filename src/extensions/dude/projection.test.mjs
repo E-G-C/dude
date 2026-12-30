@@ -138,7 +138,7 @@ function installBdCommand(root, output = [], exitCode = 0, responses = {}) {
  * @param {string} root
  * @param {string} number
  * @param {string} slug
- * @param {{ tasks?: string, questions?: string }} [options]
+ * @param {{ tasks?: string, questions?: string, title?: string }} [options]
  */
 function define(root, number, slug, options = {}) {
   const ideaPath = `.dude/ideas/${number}-${slug}.md`;
@@ -150,7 +150,7 @@ function define(root, number, slug, options = {}) {
     ideaPath,
     [
       '---',
-      `title: ${slug}`,
+      `title: ${options.title ?? slug}`,
       `slug: ${slug}`,
       'status: defined',
       `spec_path: ${specPath}`,
@@ -314,8 +314,13 @@ test('066 optional-Beads injected populated boards retain global precedence and 
       id: 'authority-task', title: 'Authoritative instruction', issue_type: 'task', status: 'in_progress',
       description: `spec: ${owned.specPath}\nTask: T002@bbbbbbbb\n\nImported instruction.`,
     };
+    // `bd` leaves out an empty description, so this is all that it lists.
+    const titleOnly = [{ id: 'title-only', title: 'Only a title', issue_type: 'task', status: 'open' }, { ...task, status: 'open' }];
     const cases = [
       { name: 'exact active task', board: [task], counts: { total: 1, open: 0, inProgress: 1, blocked: 0, done: 0 } },
+      { name: 'issue without a description beside a task', board: titleOnly,
+        ready: { status: 0, stdout: JSON.stringify(titleOnly), stderr: '' },
+        counts: { total: 1, open: 1, inProgress: 0, blocked: 0, done: 0 } },
       { name: 'selected feature absent globally', board: [{ ...task, description: 'spec: .dude/specs/999-other/spec.md' }], counts: null },
       { name: 'all closed', board: [{ ...task, status: 'closed' }], counts: { total: 1, open: 0, inProgress: 0, blocked: 0, done: 1 } },
       { name: 'grouping only', board: [{ ...task, issue_type: 'epic' }], counts: null },
@@ -615,7 +620,6 @@ test('an explicit resolved idea exposes only supported definition facts', async 
       classificationWords: [],
       stage: 'Closed',
       dependsOn: [],
-      epic: null,
     });
     assert.equal(result.authority, 'definition');
     assert.equal(result.stage, 'Closed');
@@ -1357,9 +1361,11 @@ test('Lightweight projection reuses canonical task readiness and blocker metadat
   const root = temporaryRoot();
   try {
     // Arrange
+    const title = 'Lightweight Epics for Tracked Execution';
     const feature = define(root, '001', 'lightweight', {
+      title,
       tasks: [
-        '## Work',
+        '## Phase 1: Lightweight Epics',
         '- [x] T001@aaaaaaaa Completed prerequisite',
         '- [!] T002@bbbbbbbb Blocked task',
         '    blocked-by: external-dependency: Waiting for the service',
@@ -1374,6 +1380,7 @@ test('Lightweight projection reuses canonical task readiness and blocker metadat
     const result = await bd.run(() => readNowProjection({ root, target: 'lightweight' }));
 
     // Assert
+    assert.equal(result.selected?.title, title, 'a title stays exactly as the user wrote it');
     assert.equal(result.authority, 'lightweight');
     assert.equal(result.stage, 'Blocked');
     assert.deepEqual(result.next, {
@@ -1397,7 +1404,7 @@ test('Lightweight projection reuses canonical task readiness and blocker metadat
     }]);
     assert.deepEqual(result.tasks, { total: 3, open: 1, inProgress: 0, blocked: 1, done: 1 });
     assert.deepEqual(result.phases, [{
-      name: 'Work',
+      name: 'Lightweight Epics',
       total: 3,
       open: 1,
       inProgress: 0,
@@ -1747,7 +1754,7 @@ test('populated tracked authority never falls back to selected feature markdown,
     assert.equal(noneReady.authority, 'tracked');
     assert.equal(noneReady.stage, 'Blocked');
     assert.deepEqual(noneReady.next, {
-      description: 'tracked board work open task',
+      description: 'Tracked open task',
       source: {
         kind: 'tracked',
         issueId: 'beta-open',
@@ -2429,12 +2436,6 @@ test('T003 tracked task detail uses only visible explicit carriers and already c
       BD_LIST_CALL,
       BD_READY_CALL,
     ], 'task detail adds no bd show, history, or per-row query');
-    assert.deepEqual(result.epic, {
-      kind: 'tracked-epic',
-      key: '00-epic',
-      title: 'Feature carrier is not a task row',
-      members: ['tracked-task-detail'],
-    });
     assert.doesNotMatch(
       JSON.stringify({ next: result.next, blockers: result.blockers, taskDetails: result.taskDetails }),
       /Feature carrier is not a task row/,
@@ -4104,7 +4105,7 @@ test('tracked blocker orientation sanitizes internal notation while source discl
       );
       assert.doesNotMatch(
         blocker.reason,
-        /\bDefinition\s+Only\b|\bLightweight(?:\s+Execution)?\b|\bTracked(?:\s+Execution)?\b/,
+        /\bDefinition\s+Only\b|\bLightweight\s+Execution\b|\bTracked\s+Execution\b/,
         'primary orientation must not expose raw internal lane names',
       );
       assert.doesNotMatch(
@@ -4641,7 +4642,7 @@ test('113 T003 a design says whether its mockup exists, for the opened item and 
   }
 });
 
-test('089 T003 tracked projection reports phases not-exposed without Markdown backfill and derives stage & tracked epic strictly from Beads', async () => {
+test('089 T003 tracked projection reports phases not-exposed without Markdown backfill and derives stage strictly from Beads', async () => {
   const root = temporaryRoot();
   try {
     const first = define(root, '010', 'tracked-alpha', {
@@ -4696,13 +4697,6 @@ test('089 T003 tracked projection reports phases not-exposed without Markdown ba
     assert.equal(alpha.taskDetails.items[0].parallel, true);
     assert.equal(alpha.taskDetails.items[0].status, 'open');
     assert.deepEqual(alpha.taskDetails.items[0].evidenceNotes, ['Tracked evidence line', 'Recorded tracked note']);
-    assert.deepEqual(alpha.epic, {
-      kind: 'tracked-epic',
-      key: 'bd-epic-99',
-      title: 'Shared Tracked Initiative',
-      members: ['tracked-alpha', 'tracked-beta'],
-    });
-    assert.deepEqual(beta.epic, alpha.epic);
     assert.equal(beta.stage, 'Completed');
     assert.doesNotMatch(JSON.stringify(alpha), /Secret Markdown Phase|Markdown mirror must never backfill/);
   } finally {
@@ -4710,44 +4704,45 @@ test('089 T003 tracked projection reports phases not-exposed without Markdown ba
   }
 });
 
-test('089 T003 Lightweight dependsOn and 094 shared-outcome epic group target and prerequisites without inferring from numbers or names', async () => {
+test('106 an item is an Epic only if its idea says so, with and without a Beads board, and the selected item has no mark', async () => {
   const root = temporaryRoot();
   try {
-    const prereqA = define(root, '001', 'auth-core');
-    const prereqB = define(root, '002', 'session-store');
-    const target = define(root, '003', 'sso-checkout');
-    const standalone = define(root, '004', 'sso-standalone');
-    const malformedDeps = define(root, '005', 'malformed-deps');
-    write(root, target.ideaPath, fs.readFileSync(path.join(root, target.ideaPath), 'utf8').replace(
-      '---\n\n## Idea',
-      'depends-on: auth-core, session-store\n---\n\n## Idea',
-    ));
-    write(root, malformedDeps.ideaPath, fs.readFileSync(path.join(root, malformedDeps.ideaPath), 'utf8').replace(
-      '---\n\n## Idea',
-      'depends-on: INVALID SLUG!\n---\n\n## Idea',
-    ));
+    const first = define(root, '001', 'auth-core');
+    const goal = define(root, '002', 'sso-checkout');
+    const ordinary = define(root, '003', 'sso-session');
+    const malformed = define(root, '004', 'sso-malformed');
+    const later = draft(root, '005', 'sso-later');
+    for (const [ideaPath, lines] of [
+      [goal.ideaPath, 'depends-on: auth-core, sso-session\nepic: true'],
+      [ordinary.ideaPath, 'depends-on: auth-core'],
+      [malformed.ideaPath, 'depends-on: INVALID SLUG!'],
+      [later, 'depends-on: sso-checkout\nepic: true'],
+    ]) {
+      write(root, ideaPath, fs.readFileSync(path.join(root, ideaPath), 'utf8').replace(
+        '---\n\n## Idea',
+        `${lines}\n---\n\n## Idea`,
+      ));
+    }
+    // Beads has the ordinary item's task below an epic. That makes no Epic here.
+    const board = [
+      { id: 'bd-epic', issue_type: 'epic', status: 'open', title: 'Epic in Beads', description: `spec: ${ordinary.specPath}` },
+      { id: 'bd-task', issue_type: 'task', status: 'open', parent: 'bd-epic', title: 'Task', description: `spec: ${ordinary.specPath}\nTask: T001@aaaaaaaa` },
+    ];
+    const tracked = { runBd: (args) => ({ status: 0, stdout: JSON.stringify(args[0] === 'list' ? board : []), stderr: '' }) };
 
-    const pTarget = await readNowProjection({ root, target: target.ideaPath }, emptyTrackedBoard);
-    const pPrereqA = await readNowProjection({ root, target: prereqA.ideaPath }, emptyTrackedBoard);
-    const pPrereqB = await readNowProjection({ root, target: prereqB.ideaPath }, emptyTrackedBoard);
-    const pStandalone = await readNowProjection({ root, target: standalone.ideaPath }, emptyTrackedBoard);
-    const pMalformed = await readNowProjection({ root, target: malformedDeps.ideaPath }, emptyTrackedBoard);
-
-    const expectedEpic = {
-      kind: 'shared-outcome',
-      key: 'sso-checkout',
-      title: 'sso-checkout',
-      members: ['sso-checkout', 'auth-core', 'session-store'],
-    };
-    assert.deepEqual(pTarget.dependsOn, ['auth-core', 'session-store']);
-    assert.deepEqual(pTarget.epic, expectedEpic);
-    assert.deepEqual(pTarget.selected.epic, expectedEpic);
-    assert.deepEqual(pPrereqA.dependsOn, []);
-    assert.deepEqual(pPrereqA.epic, expectedEpic);
-    assert.deepEqual(pPrereqB.epic, expectedEpic);
-    assert.equal(pStandalone.epic, null, 'shared name prefix never infers an epic');
-    assert.deepEqual(pMalformed.dependsOn, []);
-    assert.equal(pMalformed.epic, null);
+    for (const options of [emptyTrackedBoard, tracked]) {
+      const { items } = await readWorkIndex({ root }, options);
+      assert.deepEqual(items.map(({ ideaPath, dependsOn, epic }) => [ideaPath, dependsOn, epic]), [
+        [first.ideaPath, [], false],
+        [goal.ideaPath, ['auth-core', 'sso-session'], true],
+        [ordinary.ideaPath, ['auth-core'], false],
+        [malformed.ideaPath, [], false],
+        [later, ['sso-checkout'], true],
+      ]);
+      const opened = await readNowProjection({ root, target: goal.ideaPath }, options);
+      assert.deepEqual(opened.dependsOn, ['auth-core', 'sso-session']);
+      assert.equal('epic' in opened || 'epic' in opened.selected, false);
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -4852,8 +4847,6 @@ test('089 T003 duplicate lifecycle numbers retain independent classification, st
     assert.deepEqual(pSecond.dependsOn, ['peer-alpha']);
     assert.deepEqual(pSecond.design, { status: 'proposed', reason: null, source: second.specPath, mockup: false });
     assert.equal(pSecond.specExcerpt.path, second.specPath);
-    assert.equal(pFirst.epic?.key, 'peer-beta');
-    assert.equal(pSecond.epic?.key, 'peer-beta');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

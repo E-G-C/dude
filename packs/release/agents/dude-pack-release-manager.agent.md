@@ -6,7 +6,7 @@ description: "Release specialist for PR-first change delivery, tag-driven versio
 # restrictions, use .chatmode.md files with standard Copilot tool identifiers.
 tools: ["read", "edit", "execute", "search"]
 user-invocable: false
-model-class: reasoning
+model-class: delivery
 ---
 
 You are the release manager.
