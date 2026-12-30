@@ -79,12 +79,12 @@ test('loads the shipped document with its exact schema, dated provenance, and cl
 
   // Assert
   assert.deepEqual(rootKeys, ['classes', 'provenance', 'targets']);
-  assert.deepEqual(classKeys, ['balanced', 'coding', 'fast', 'inherit', 'reasoning', 'visual']);
+  assert.deepEqual(classKeys, ['balanced', 'coding', 'delivery', 'fast', 'inherit', 'judgment', 'reasoning', 'visual']);
   assert.deepEqual(targetKeys, ['copilot']);
   assert.deepEqual(Object.keys(copilot).sort(), ['emits', 'models']);
   assert.deepEqual(copilot.emits, ['model']);
   assert.deepEqual(Object.keys(copilot.models).sort(), classKeys);
-  assert.deepEqual(efforts, ['max', 'max', 'max', 'medium', 'medium']);
+  assert.deepEqual(efforts, ['max', 'max', 'max', 'max', 'max', 'medium', 'medium']);
   assert.deepEqual(/** @type {Record<string, any>} */ (config.classes).inherit, {});
   assert.match(/** @type {string} */ (config.provenance), /\b\d{4}-\d{2}-\d{2}\b/);
 });

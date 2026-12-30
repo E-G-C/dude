@@ -534,15 +534,18 @@ states intent and never a concrete model. It carries `name`, `description`,
 
 ### Model Classes
 
-`model-class` is required on every agent source and takes one of five values:
+`model-class` is required on every agent source and takes one of these values:
 
 | Class | Intent |
 |---|---|
 | `inherit` | Use whatever model the session already runs. Requests no effort level. |
 | `fast` | Cheap, quick, mechanical work. Lowest effort level. |
 | `balanced` | Ordinary implementation and drafting work. Middle effort level. |
-| `reasoning` | Analysis, review, architecture, and design work. High effort level. |
+| `reasoning` | Analysis, architecture, and design work. Highest effort level. |
+| `judgment` | Feature definition, independent review, and retrospectives. Highest effort level. |
+| `delivery` | Pull requests, releases, and their pipelines. Highest effort level. |
 | `visual` | UI, visual, and presentation-layer surfaces. Highest effort level. |
+| `coding` | Writing and debugging production code. Highest effort level. |
 
 Concrete model identifiers and class effort live only in
 `src/config/agent-models.json`. Builds validate that file through an explicit

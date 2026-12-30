@@ -11097,7 +11097,7 @@ function assertRubberDuckManifestCapabilities(manifest, context) {
 
 /** @type {RubberDuckRequirement[]} */
 const RUBBER_DUCK_AGENT_FRONTMATTER_REQUIREMENTS = [
-  ['reasoning model class', 'model-class:', ['model-class: reasoning'], 'reasoning'],
+  ['judgment model class', 'model-class:', ['model-class: judgment'], 'judgment'],
   ['not user invocable', 'user-invocable:', ['user-invocable: false'], 'false'],
   ['read and search tools only', 'tools:', ['tools: ["read", "search"]'], '["read", "search"]'],
 ];
