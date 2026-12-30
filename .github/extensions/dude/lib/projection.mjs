@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto';
 import { normalizeBeadsIssue } from '../../../skills/dude-engine/lib/beads-issue.mjs';
 import {
   CANONICAL_IDEA_KEYS,
+  readDependencies,
   readWorkClassification,
   selectLifecycleIdeaSummary,
 } from '../../../skills/dude-engine/lib/feature.mjs';
@@ -51,7 +52,6 @@ const MAX_BRAINSTORM_OPTIONS = 12;
 const MAX_BRAINSTORM_ASSUMPTIONS = 64;
 const MAX_BRAINSTORM_FIELD_CHARS = 4_096;
 const MAX_BRAINSTORM_FALLBACK_CHARS = 8_192;
-const CANONICAL_SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
 const TRACKED_PHASES_REASON = 'Tracked work does not expose task phases.';
 const TRACKED_STAGE_ABSENT_REASON = 'Tracked work is authoritative, but it has no exact executable task for this feature.';
 const TASK_STATUS_MAP = Object.freeze({
@@ -628,8 +628,9 @@ function readSafeFile(root, relativePath, maximumBytes) {
 
 /**
  * The Beads pack's canonical query shape is an array or `{ issues: [...] }`.
- * Require string descriptions because their first line is the exact feature
- * identity. Unknown shapes are never treated as empty authority.
+ * The first line of a description is the exact feature identity. `bd` leaves
+ * out an empty description, so a missing one becomes an empty text. Unknown
+ * shapes are never treated as empty authority.
  * @param {string | Buffer} bytes
  * @param {string} command
  */
@@ -649,9 +650,10 @@ function parseBeadsIssues(bytes, command) {
   for (let index = 0; index < issues.length; index += 1) {
     const issue = issues[index];
     if (!issue || typeof issue !== 'object' || Array.isArray(issue)
-      || typeof issue.description !== 'string') {
+      || !['string', 'undefined'].includes(typeof issue.description)) {
       throw new Error(`${command} returned a malformed issue at index ${index}`);
     }
+    issue.description ??= '';
   }
   return /** @type {Record<string, unknown>[]} */ (issues);
 }
@@ -758,13 +760,17 @@ function meaningfulString(value) {
   return typeof value === 'string' && value.trim() ? value : '';
 }
 
-/** Keep internal workflow notation out of primary orientation prose. */
+/**
+ * Keep internal workflow notation out of primary orientation prose. Only the
+ * full names of the lanes count: "Lightweight" and "Tracked" are also ordinary
+ * words.
+ */
 function orientationText(value) {
   return String(value)
     .replace(/\bT\d{3,}@[a-z0-9]{8}\b/gi, 'task')
     .replace(/\bDefinition\s+Only\b/g, 'definition')
-    .replace(/\bLightweight(?:\s+Execution)?\b/g, 'canonical task work')
-    .replace(/\bTracked(?:\s+Execution)?\b/g, 'tracked board work')
+    .replace(/\bLightweight\s+Execution\b/g, 'canonical task work')
+    .replace(/\bTracked\s+Execution\b/g, 'tracked board work')
     .replace(/\[(?: |~|!|x)\]/gi, '')
     .replace(/\bsha256:[a-f0-9]{64}\b/gi, 'content identity')
     .replace(/[ \t]{2,}/g, ' ')
@@ -1570,24 +1576,27 @@ function trackedConflictDiagnostic(code) {
 }
 
 /**
- * Read advisory 067 classification and declared `depends-on:` prerequisite
- * slugs from already-captured ledger bytes. Unrecorded, unrecognized, or
- * unreadable values return `null` / `[]` without failing the read.
+ * Read advisory 067 classification, declared `depends-on:` prerequisite slugs,
+ * and the `epic:` mark from already-captured ledger bytes. Unrecorded,
+ * unrecognized, or unreadable values return `null` / `[]` / `false` without
+ * failing the read.
  * @param {Buffer | null | undefined} ideaBytes
  * @returns {{
  *   workIntent: 'create' | 'fix' | 'maintain' | 'explore' | null,
  *   workDomain: 'code' | 'design' | 'writing' | 'video' | null,
  *   classificationWords: string[],
  *   dependsOn: string[],
+ *   epic: boolean,
  * }}
  */
 function readIdeaMetadata(ideaBytes) {
   if (!ideaBytes) {
-    return { workIntent: null, workDomain: null, classificationWords: [], dependsOn: [] };
+    return { workIntent: null, workDomain: null, classificationWords: [], dependsOn: [], epic: false };
   }
   try {
     const { scalars } = parseFrontmatterScalars(ideaBytes, { canonicalKeys: CANONICAL_IDEA_KEYS });
     const { workIntent, workDomain } = readWorkClassification(scalars);
+    const { dependsOn, epic } = readDependencies(scalars);
     const classificationWords = workProgress({
       item: {
         ideaPath: '', specPath: null, ownerSpecPath: null, number: null, slug: '',
@@ -1600,154 +1609,16 @@ function readIdeaMetadata(ideaBytes) {
       specBytes: null,
       tasksBytes: null,
     }).words;
-    const rawDeps = scalars.get('depends-on')?.value ?? '';
-    const depTokens = rawDeps.split(/[\s,]+/).filter(Boolean);
-    const dependsOn = depTokens.every((token) => CANONICAL_SLUG_RE.test(token))
-      ? [...new Set(depTokens)]
-      : [];
     return {
       workIntent: /** @type {'create' | 'fix' | 'maintain' | 'explore' | null} */ (workIntent),
       workDomain: /** @type {'code' | 'design' | 'writing' | 'video' | null} */ (workDomain),
       classificationWords,
-      dependsOn,
+      dependsOn: dependsOn ?? [],
+      epic: epic === true,
     };
   } catch {
-    return { workIntent: null, workDomain: null, classificationWords: [], dependsOn: [] };
+    return { workIntent: null, workDomain: null, classificationWords: [], dependsOn: [], epic: false };
   }
-}
-
-/**
- * Derive lane-agnostic 094 shared-outcome Epic grouping metadata strictly from
- * declared `depends-on:` links. Never infers epics from lifecycle numbers or
- * names and introduces no Epic schema.
- * @param {Array<{ ideaPath: string, slug: string, title: string | null, dependsOn: string[] }>} entries
- * @returns {Map<string, { kind: 'shared-outcome', key: string, title: string | null, members: string[] }>}
- */
-function computeSharedOutcomeEpics(entries) {
-  /** @type {Map<string, { kind: 'shared-outcome', key: string, title: string | null, members: string[] }>} */
-  const epics = new Map();
-  /** @type {Map<string, number>} */
-  const slugCounts = new Map();
-  for (const entry of entries) slugCounts.set(entry.slug, (slugCounts.get(entry.slug) ?? 0) + 1);
-  /** @type {Map<string, { ideaPath: string, slug: string, title: string | null, dependsOn: string[] }>} */
-  const bySlug = new Map();
-  for (const entry of entries) {
-    if (slugCounts.get(entry.slug) === 1) bySlug.set(entry.slug, entry);
-  }
-  const targets = entries.filter((entry) => entry.dependsOn.length > 0);
-  if (targets.length === 0) return epics;
-  const depended = new Set();
-  for (const target of targets) {
-    for (const dep of target.dependsOn) depended.add(dep);
-  }
-  const orderedRoots = [
-    ...targets.filter((target) => !depended.has(target.slug)),
-    ...targets.filter((target) => depended.has(target.slug)),
-  ];
-  for (const rootTarget of orderedRoots) {
-    if (epics.has(rootTarget.ideaPath)) continue;
-    const members = [rootTarget.slug];
-    const seen = new Set([rootTarget.slug]);
-    const queue = [...rootTarget.dependsOn];
-    while (queue.length > 0) {
-      const depSlug = /** @type {string} */ (queue.shift());
-      if (seen.has(depSlug)) continue;
-      seen.add(depSlug);
-      members.push(depSlug);
-      const depEntry = bySlug.get(depSlug);
-      if (depEntry) {
-        for (const nested of depEntry.dependsOn) {
-          if (!seen.has(nested)) queue.push(nested);
-        }
-      }
-    }
-    const epic = {
-      kind: /** @type {const} */ ('shared-outcome'),
-      key: rootTarget.slug,
-      title: rootTarget.title,
-      members,
-    };
-    epics.set(rootTarget.ideaPath, epic);
-    for (const memberSlug of members.slice(1)) {
-      const memberEntry = bySlug.get(memberSlug);
-      if (memberEntry && !epics.has(memberEntry.ideaPath)) {
-        epics.set(memberEntry.ideaPath, epic);
-      }
-    }
-  }
-  return epics;
-}
-
-/** @param {Record<string, unknown>} issue */
-function issueParentEpicId(issue) {
-  for (const field of ['epic_id', 'epic', 'parent_id', 'parent']) {
-    const value = meaningfulString(issue[field]);
-    if (value) return value;
-  }
-  return '';
-}
-
-/**
- * Derive Beads tracked epic grouping metadata strictly from explicit parent/epic
- * links or a single unambiguous Beads epic issue matching `spec: <specPath>`.
- * @param {Record<string, unknown>[]} issues
- * @param {string | null} specPath
- * @param {string} slug
- * @param {Array<{ specPath: string | null, slug: string }>} contexts
- * @returns {{ kind: 'tracked-epic', key: string, title: string | null, members: string[] } | null}
- */
-function trackedEpicFor(issues, specPath, slug, contexts) {
-  if (!specPath) return null;
-  const specLine = `spec: ${specPath}`;
-  const exact = issues.filter((issue) => exactIssueSpec(issue) === specLine);
-  const epicIssues = [];
-  const execIssues = [];
-  for (const issue of exact) {
-    const normalized = normalizeBeadsIssue(issue);
-    if (normalized.isEpic) epicIssues.push(issue);
-    else execIssues.push(issue);
-  }
-  const linkedParents = [...new Set(execIssues.map(issueParentEpicId).filter(Boolean))];
-  if (linkedParents.length === 1) {
-    const parentId = linkedParents[0];
-    const parentIssue = issues.find((issue) => issueId(issue) === parentId);
-    const members = new Set([slug]);
-    for (const ctx of contexts) {
-      if (!ctx.specPath) continue;
-      const ctxLine = `spec: ${ctx.specPath}`;
-      if (issues.some((issue) => exactIssueSpec(issue) === ctxLine
-        && (issueParentEpicId(issue) === parentId || issueId(issue) === parentId))) {
-        members.add(ctx.slug);
-      }
-    }
-    return {
-      kind: 'tracked-epic',
-      key: parentId,
-      title: parentIssue ? (issueTitle(parentIssue) || null) : null,
-      members: [...members].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
-    };
-  }
-  const identifiedEpics = epicIssues.filter((issue) => Boolean(issueId(issue)));
-  if (identifiedEpics.length === 1) {
-    const epicIssue = identifiedEpics[0];
-    const key = issueId(epicIssue);
-    const members = new Set([slug]);
-    for (const ctx of contexts) {
-      if (!ctx.specPath) continue;
-      const ctxLine = `spec: ${ctx.specPath}`;
-      if (issues.some((issue) => exactIssueSpec(issue) === ctxLine
-        && (issueParentEpicId(issue) === key || issueId(issue) === key))) {
-        members.add(ctx.slug);
-      }
-    }
-    return {
-      kind: 'tracked-epic',
-      key,
-      title: issueTitle(epicIssue) || null,
-      members: [...members].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
-    };
-  }
-  return null;
 }
 
 /**
@@ -2010,7 +1881,6 @@ function projectionBase() {
     workDomain: null,
     classificationWords: [],
     dependsOn: [],
-    epic: null,
     design: null,
     progress: null,
     specExcerpt: { state: 'absent', path: null, reason: 'Select a work item to inspect its specification.' },
@@ -2125,14 +1995,17 @@ function failedProjection(base, diagnostics, facts = {}) {
   }));
 }
 
-/** @param {Buffer} ideaBytes */
+/**
+ * The title exactly as the user wrote it.
+ * @param {Buffer} ideaBytes
+ */
 function selectedTitle(ideaBytes) {
   try {
     const frontmatter = parseFrontmatterScalars(String(ideaBytes), {
       canonicalKeys: CANONICAL_IDEA_KEYS,
     });
     const title = frontmatter.scalars.get('title')?.value;
-    return meaningfulString(title) ? orientationText(title) : null;
+    return meaningfulString(title) || null;
   } catch {
     return null;
   }
@@ -2767,7 +2640,7 @@ export async function readWorkIndex({ root }, options = {}) {
     const ideaMeta = new Map(base.contexts.map((context) => [
       context.ideaPath,
       context.coverage.state === 'unavailable'
-        ? { workIntent: null, workDomain: null, classificationWords: [], dependsOn: [] }
+        ? { workIntent: null, workDomain: null, classificationWords: [], dependsOn: [], epic: false }
         : readIdeaMetadata(base.ideaBytes.get(context.ideaPath)),
     ]));
     const ideaQuestions = new Map(base.contexts.map((context) => {
@@ -2786,15 +2659,9 @@ export async function readWorkIndex({ root }, options = {}) {
         questionState: parsed.questions.state,
       }];
     }));
-    const sharedOutcomeEpics = computeSharedOutcomeEpics(base.contexts.map((context) => ({
-      ideaPath: context.ideaPath,
-      slug: context.slug,
-      title: context.title,
-      dependsOn: ideaMeta.get(context.ideaPath)?.dependsOn ?? [],
-    })));
     items = base.contexts.map(context => {
       const meta = ideaMeta.get(context.ideaPath) ?? {
-        workIntent: null, workDomain: null, classificationWords: [], dependsOn: [],
+        workIntent: null, workDomain: null, classificationWords: [], dependsOn: [], epic: false,
       };
       const questionInfo = ideaQuestions.get(context.ideaPath) ?? {
         questionCounts: null,
@@ -2811,7 +2678,7 @@ export async function readWorkIndex({ root }, options = {}) {
         workDomain: meta.workDomain,
         classificationWords: meta.classificationWords,
         dependsOn: meta.dependsOn,
-        epic: null,
+        epic: meta.epic,
         design: indexDesign(root, context),
         availability: { state: 'unavailable', reason: 'Work status has not been established.' },
       };
@@ -2827,11 +2694,10 @@ export async function readWorkIndex({ root }, options = {}) {
       items = items.map((item, index) => {
         const context = base.contexts[index];
         if (context.kind === 'idea') return item;
-        const epic = trackedEpicFor(board.issues, item.specPath, context.slug, base.contexts);
         const matched = board.issues.filter(issue => exactIssueSpec(issue) === `spec: ${item.specPath}`)
           .map(issue => ({ normalized: normalizeBeadsIssue(issue) }))
           .filter(({ normalized }) => !normalized.isEpic);
-        const tracked = { ...item, lane: 'tracked', epic, sources: [sources.at(-1)] };
+        const tracked = { ...item, lane: 'tracked', sources: [sources.at(-1)] };
         if (!item.specPath || !matched.length) return unavailable(tracked, 'No exact executable work is recorded on the populated tracked board.');
         if (matched.some(({ normalized }) => normalized.status === null)) {
           return unavailable(tracked, 'Tracked work has an unsupported status.');
@@ -2853,7 +2719,6 @@ export async function readWorkIndex({ root }, options = {}) {
           availability: { state: 'current', reason: null } };
       });
     } else if (board) {
-      items = items.map((item) => ({ ...item, epic: sharedOutcomeEpics.get(item.ideaPath) ?? null }));
       // Reuse the canonical backlog's metadata and grouping semantics, never its
       // generated report or chronology/order. Bound and capture every package
       // counted below before collection; verify the same bytes after acquisition.
@@ -3121,14 +2986,6 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
 
     const ideaBytes = discovery.ideaBytes.get(idea.ideaPath) ?? readSafeFile(root, idea.ideaPath);
     const meta = readIdeaMetadata(ideaBytes);
-    const sharedOutcomeEpics = computeSharedOutcomeEpics(discovery.contexts.map((context) => ({
-      ideaPath: context.ideaPath,
-      slug: context.slug,
-      title: context.title,
-      dependsOn: context.coverage.state === 'unavailable'
-        ? []
-        : readIdeaMetadata(discovery.ideaBytes.get(context.ideaPath)).dependsOn,
-    })));
     const coordinatorEvents = sectionEvents(ideaBytes, 'Coordinator Log');
     sources.push(fileSource('Idea', idea.ideaPath, 'identity', ideaBytes, {
       section: 'Coordinator Log',
@@ -3142,11 +2999,8 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
       section: 'Coordinator Log',
     }];
     const title = selectedTitle(ideaBytes);
-    /**
-     * @param {string | null} stageValue
-     * @param {ReturnType<typeof trackedEpicFor> | ReturnType<typeof computeSharedOutcomeEpics> extends Map<any, infer V> ? V | null : null} epicValue
-     */
-    const selectedWith = (stageValue, epicValue) => ({
+    /** @param {string | null} stageValue */
+    const selectedWith = (stageValue) => ({
       title,
       ideaPath: idea.ideaPath,
       slug: idea.slug,
@@ -3157,9 +3011,8 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
       classificationWords: meta.classificationWords,
       stage: stageValue,
       dependsOn: meta.dependsOn,
-      epic: epicValue,
     });
-    const selected = selectedWith(null, null);
+    const selected = selectedWith(null);
     const noSpecExcerpt = { state: 'absent', path: null, reason: 'No feature specification is linked to this work item.' };
     const noPlanExcerpt = { state: 'absent', path: null, reason: 'No feature plan is linked to this work item.' };
     const brainstorm = parseBrainstormLedger(ideaBytes, idea.ideaPath);
@@ -3187,7 +3040,6 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
     let latestEvent = latestSectionEvent(eventSections);
 
     if (idea.status === 'resolved') {
-      const epic = sharedOutcomeEpics.get(idea.ideaPath) ?? null;
       const workItem = buildWorkItem({
         ideaPath: idea.ideaPath,
         specPath: null,
@@ -3206,14 +3058,13 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
       return await completeProjection(root, {
         ...completeBase,
         status: 'ok',
-        selected: selectedWith(stage, epic),
+        selected: selectedWith(stage),
         authority: 'definition',
         stage,
         workIntent: meta.workIntent,
         workDomain: meta.workDomain,
         classificationWords: meta.classificationWords,
         dependsOn: meta.dependsOn,
-        epic,
         design: progress.design,
         progress,
         specExcerpt: noSpecExcerpt,
@@ -3257,7 +3108,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
           tracked: false,
         });
         return failedProjection(base, [diagnostic], {
-          selected: selectedWith(null, null),
+          selected: selectedWith(null),
           design: progress.design,
           progress,
           specExcerpt: { state: 'unavailable', path: owner.specPath, reason: diagnostic.message },
@@ -3321,7 +3172,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
         tracked: false,
       });
       return failedProjection(base, [diagnostic], {
-        selected: selectedWith(null, null),
+        selected: selectedWith(null),
         design: progress.design,
         progress,
         specExcerpt,
@@ -3336,7 +3187,6 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
     const { issues } = tracked;
 
     if (issues.length > 0) {
-      const epic = owner ? trackedEpicFor(issues, owner.specPath, idea.slug, discovery.contexts) : null;
       const exact = owner
         ? issues.filter((issue) => exactIssueSpec(issue) === `spec: ${owner.specPath}`)
         : [];
@@ -3369,14 +3219,13 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
         return await completeProjection(root, {
           ...completeBase,
           status: 'ok',
-          selected: selectedWith(stage, epic),
+          selected: selectedWith(stage),
           authority: 'tracked',
           stage,
           workIntent: meta.workIntent,
           workDomain: meta.workDomain,
           classificationWords: meta.classificationWords,
           dependsOn: meta.dependsOn,
-          epic,
           design: progress.design,
           progress,
           specExcerpt,
@@ -3424,9 +3273,8 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
           trackedStage: { value: null, reason: failedReason, source: null },
         });
         return failedProjection(base, diagnostics, {
-          selected: selectedWith(null, epic),
+          selected: selectedWith(null),
           authority: 'tracked',
-          epic,
           design: progress.design,
           progress,
           specExcerpt,
@@ -3474,9 +3322,8 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
             trackedStage: { value: null, reason: failedReason, source: null },
           });
           return failedProjection(base, [diagnostic], {
-            selected: selectedWith(null, epic),
+            selected: selectedWith(null),
             authority: 'tracked',
-            epic,
             design: progress.design,
             progress,
             specExcerpt,
@@ -3533,9 +3380,8 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
           trackedStage: { value: null, reason: failedReason, source: null },
         });
         return failedProjection(base, [diagnostic], {
-          selected: selectedWith(null, epic),
+          selected: selectedWith(null),
           authority: 'tracked',
-          epic,
           design: progress.design,
           progress,
           specExcerpt,
@@ -3573,14 +3419,13 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
       return await completeProjection(root, {
         ...completeBase,
         status: 'ok',
-        selected: selectedWith(stage, epic),
+        selected: selectedWith(stage),
         authority: 'tracked',
         stage,
         workIntent: meta.workIntent,
         workDomain: meta.workDomain,
         classificationWords: meta.classificationWords,
         dependsOn: meta.dependsOn,
-        epic,
         design: progress.design,
         progress,
         specExcerpt,
@@ -3609,7 +3454,6 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
     }
 
     if (!owner) {
-      const epic = sharedOutcomeEpics.get(idea.ideaPath) ?? null;
       const workItem = buildWorkItem({
         ideaPath: idea.ideaPath,
         specPath: null,
@@ -3628,14 +3472,13 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
       return await completeProjection(root, {
         ...completeBase,
         status: 'ok',
-        selected: selectedWith(stage, epic),
+        selected: selectedWith(stage),
         authority: 'definition',
         stage,
         workIntent: meta.workIntent,
         workDomain: meta.workDomain,
         classificationWords: meta.classificationWords,
         dependsOn: meta.dependsOn,
-        epic,
         design: progress.design,
         progress,
         specExcerpt,
@@ -3651,7 +3494,6 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
       }, sources, target, operation);
     }
 
-    const epic = sharedOutcomeEpics.get(idea.ideaPath) ?? null;
     const specIdentity = parseSpecIdentity(owner.specPath);
     if (!specIdentity) throw new Error(`invalid selected specification identity: ${owner.specPath}`);
     const tasksPath = `${specIdentity.directoryPath}/tasks.md`;
@@ -3677,8 +3519,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
         tracked: false,
       });
       return failedProjection(base, [diagnostic], {
-        selected: selectedWith(null, epic),
-        epic,
+        selected: selectedWith(null),
         design: progress.design,
         progress,
         specExcerpt,
@@ -3715,8 +3556,7 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
         tracked: false,
       });
       return failedProjection(base, diagnostics, {
-        selected: selectedWith(null, epic),
-        epic,
+        selected: selectedWith(null),
         design: progress.design,
         progress,
         specExcerpt,
@@ -3755,14 +3595,13 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
       return await completeProjection(root, {
         ...completeBase,
         status: 'ok',
-        selected: selectedWith(stage, epic),
+        selected: selectedWith(stage),
         authority: 'definition',
         stage,
         workIntent: meta.workIntent,
         workDomain: meta.workDomain,
         classificationWords: meta.classificationWords,
         dependsOn: meta.dependsOn,
-        epic,
         design: progress.design,
         progress,
         specExcerpt,
@@ -3803,14 +3642,13 @@ async function readNowProjectionWithOperation({ root, target }, operation, previ
     return await completeProjection(root, {
       ...completeBase,
       status: 'ok',
-      selected: selectedWith(stage, epic),
+      selected: selectedWith(stage),
       authority: 'lightweight',
       stage,
       workIntent: meta.workIntent,
       workDomain: meta.workDomain,
       classificationWords: meta.classificationWords,
       dependsOn: meta.dependsOn,
-      epic,
       design: progress.design,
       progress,
       specExcerpt,

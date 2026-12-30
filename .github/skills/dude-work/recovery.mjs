@@ -7191,15 +7191,23 @@ function assertDefinitionRecoveryOwnerStageConsumedV1(stageBytes, finalBytes) {
     if (headings.length !== 1) invalid(`${label}.${side}`, 'must contain exactly one Coordinator Log');
     const heading = /** @type {RegExpMatchArray} */ (headings[0]);
     const headingStart = /** @type {number} */ (heading.index);
+    const eventsStart = headingStart + heading[0].length;
     const marker = '<!-- dude:managed:end -->';
-    const markerStart = text.indexOf(marker, headingStart + heading[0].length);
-    if (markerStart === -1 || text.indexOf(marker, markerStart + marker.length) !== -1) {
-      invalid(`${label}.${side}`, 'must contain one terminal managed end after Coordinator Log');
+    const markerStart = text.indexOf(marker, eventsStart);
+    // The log ends the managed region or, when it comes after the region, the file.
+    const logEnd = markerStart === -1 ? text.length : markerStart;
+    if (!text.includes(marker)
+      || text.indexOf(marker, logEnd + marker.length) !== -1
+      || /^#{1,2}[ \t]/m.test(text.slice(eventsStart, logEnd))) {
+      invalid(
+        `${label}.${side}`,
+        'must have Coordinator Log as the last section of its managed region or, after it, of the file',
+      );
     }
     return {
       prefix: text.slice(0, headingStart),
-      log: text.slice(headingStart, markerStart),
-      suffix: text.slice(markerStart),
+      log: text.slice(headingStart, logEnd),
+      suffix: text.slice(logEnd),
     };
   };
   const staged = split(stageBytes, 'stage');

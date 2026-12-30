@@ -2484,7 +2484,7 @@ test('T008 routing, lane, Work, and completion safety stay in their owning secti
       relative: 'src/skills/dude-work/SKILL.md',
       heading: '## Boundaries',
       needles: [
-        'Work is not a lane and never imports a feature.',
+        'Work is not a lane and never imports a feature, except through the active lane\'s close protocol.',
         'Do not edit user intent or definition artifacts',
         'Never create new state',
         'No auto-commit, push, or other VCS mutation.',
@@ -2891,7 +2891,11 @@ test('optional-pack contracts retain target safety, exact ownership, complete in
   assert.match(helper, /resolveFeatureOwner\(\{ root, specPath \}\)/, 'exact canonical owner query');
   assert.match(helper, /result\.diagnostics\.length !== 0 \|\| !result\.owner/, 'fail closed on every diagnostic or missing owner');
   assert.doesNotMatch(helper, /readdirSync\(ideasDir\)|parseFrontmatterScalars|resolveSpecIdentity/, 'no local ownership scan');
-  assert.match(helper, /Object\.freeze\(\['list', '--all', '--limit', '0', '--json'\]\)/, 'complete Beads inventory');
+  assert.match(
+    read('packs/beads/skills/dude-pack-beads-workflow/copy-ideas.mjs'),
+    /\['list', '--all', '--limit', '0', '--json'\]/,
+    'complete Beads inventory',
+  );
 
   const design = read('packs/design/skills/dude-pack-design-workflow/SKILL.md');
   assert.match(design, /If zero or multiple ideas claim that exact path,[\s\S]{0,220}stop before any idea, spec, log, status, routing, or task mutation/);
@@ -6036,6 +6040,10 @@ const EPIC_CONTINUITY_RULES = [
     /distinct from checking prerequisite completion/,
     /or include it in an existing bounded task when the same verification proves it/,
   ]],
+  ['106 the Epic mark records the shared outcome and brings the combined check', 'records this shared outcome', [
+    /`epic: true`/,
+    /the definition of an item with this mark gets the combined check/,
+  ]],
   ['no extra stage for dependent features without shared-outcome intent', 'A feature with dependencies', [
     /but no shared-outcome intent/,
     /gets no Epic classification, extra stage, or mandatory combined check/,
@@ -6346,10 +6354,11 @@ test('094 Epic continuity: the command reference shows the ordinary invoice-roun
     ['the shared outcome is an ordinary target feature', 'To give several features a shared outcome', [
       /make the outcome an ordinary target feature/,
     ]],
-    ['brainstorm records the existing prerequisite declaration', 'For example, to show that', [
+    ['brainstorm records the prerequisites and the Epic mark', 'For example, to show that', [
       /`invoice-export` and `invoice-import` work together/,
       /brainstorm an `invoice-roundtrip` feature whose idea records both as prerequisites/,
-      /with the existing `depends-on: invoice-export invoice-import` declaration/,
+      /with `depends-on: invoice-export, invoice-import`/,
+      /marked as an Epic with `epic: true`/,
     ]],
     ['the target states the round-trip goal', 'Its goal is that', [
       /exporting and then importing an invoice preserves its number, currency, and total/,
@@ -12163,7 +12172,7 @@ const TERMINAL_MANUAL_CONSUMER_SECTIONS = [
         /Tracked work wins whenever Beads contains imported issues/,
         /never falls through to Lightweight/,
         /Run each iteration through the lane's close protocol/,
-        /Never import, auto-commit, edit user intent, create state, or silently retry/,
+        /Never import outside that protocol, auto-commit, edit user intent, create state, or silently retry/,
       ]],
       ['ordinary Work retains its sole runtime boundary', 'Ordinary Work drives the runtime only through the single `dude-work` host adapter boundary', [
         /never selects a low-level completion/,
@@ -13060,4 +13069,19 @@ test('113 T004 the work intake skill says when and how Dude passes its next step
     ['the sign of a list', /set `effect` to `add`, `change`, or `delete`/],
     ['a form starts empty', /Use a form if answers alone aren't enough[^.]*\. It starts empty/],
   ])) assert.match(section, pattern, `${relative} ${heading}: ${label}`);
+});
+
+test('106 the definition skill says when Dude records a dependency or an Epic, how one changes, and what the reply names', () => {
+  const relative = 'src/skills/dude-feature-definition/SKILL.md', heading = '### Dependencies And Epics';
+  const source = read(relative), section = normalizeMarkdownBlock(markdownSection(source, heading));
+  for (const [label, pattern] of /** @type {Array<[string, RegExp]>} */ ([
+    ['an item that needs others first', /needs others first[^.]*`depends-on:/],
+    ['a shared goal of several features', /one shared goal[^.]*is an Epic\.[^.]*`epic: true`[^.]*exactly those features/],
+    ['nothing unless it is clear', /neither is clear, record nothing/],
+    ['no edits by hand in an existing idea', /existing idea, never edit the lines by hand/],
+    ['a request in chat is enough', /request in chat[^.]*counts as an explicit `brainstorm`/],
+    ['the reply names every change', /reply names every Epic and every dependency that was recorded or removed/],
+    ['definition keeps both lines', /re-definition preserve both lines byte for byte/],
+  ])) assert.match(section, pattern, `${relative} ${heading}: ${label}`);
+  assert.match(rawMarkdownSectionBody(source, heading), /set-dependencies\.mjs --root \. --idea/, `${relative} ${heading}: the script`);
 });

@@ -1474,7 +1474,7 @@ test('T011 work index publishes the exact flat DTO with complete 50-draft and 41
     assert.equal(counted.workDomain, null);
     assert.deepEqual(counted.classificationWords, []);
     assert.deepEqual(counted.dependsOn, []);
-    assert.equal(counted.epic, null);
+    assert.equal(counted.epic, false);
     assert.equal(counted.questionCounts, null);
     assert.equal(counted.questionState, 'unavailable');
     assert.deepEqual(Object.keys(counted.availability).sort(), ['reason', 'state']);
@@ -2929,13 +2929,18 @@ test('089 T003 work index maps all 067 classification tokens quietly and degrade
   }
 });
 
-test('089 T003 work index exposes dependsOn, lane-agnostic epic, and duplicate-prefix isolation identically to projection', async () => {
+test('work index exposes dependsOn identically to projection, the 106 Epic mark in every lane, and duplicate-prefix isolation', async () => {
   const root = temporaryRoot();
   try {
     const peerA = feature(root, '074', 'shared-base', '- [x] T001@aaaaaaaa Done\n');
     const peerB = feature(root, '074', 'shared-target', '- [~] T001@aaaaaaaa Working\n');
     const solo = feature(root, '075', 'solo-work', '- [ ] T001@aaaaaaaa Open\n');
+    const later = idea(root, '076', 'later-goal');
     declareDependency(root, peerB, 'shared-base');
+    declareDependency(root, later, 'shared-target');
+    for (const { ideaPath } of [peerB, later]) {
+      write(root, ideaPath, fs.readFileSync(path.join(root, ideaPath), 'utf8').replace('---\n\n## Idea', 'epic: true\n---\n\n## Idea'));
+    }
     write(root, peerA.ideaPath, fs.readFileSync(path.join(root, peerA.ideaPath), 'utf8').replace(
       '---\n\n## Idea', 'work_intent: maintain\nwork_domain: code\n---\n\n## Idea',
     ));
@@ -2947,31 +2952,21 @@ test('089 T003 work index exposes dependsOn, lane-agnostic epic, and duplicate-p
     const rowA = index.items.find((item) => item.ideaPath === peerA.ideaPath);
     const rowB = index.items.find((item) => item.ideaPath === peerB.ideaPath);
     const rowSolo = index.items.find((item) => item.ideaPath === solo.ideaPath);
-    const projA = await readNowProjection({ root, target: peerA.ideaPath }, { runBd: emptyBoard });
     const projB = await readNowProjection({ root, target: peerB.ideaPath }, { runBd: emptyBoard });
 
     assert.equal(rowA.stage, 'Completed');
     assert.deepEqual(rowA.classificationWords, ['Maintenance', 'Code']);
     assert.deepEqual(rowA.dependsOn, []);
-    assert.deepEqual(rowA.epic, {
-      kind: 'shared-outcome',
-      key: 'shared-target',
-      title: 'shared target',
-      members: ['shared-target', 'shared-base'],
-    });
-    assert.deepEqual(rowA.epic, projA.epic);
 
     assert.equal(rowB.stage, 'In progress');
     assert.deepEqual(rowB.classificationWords, ['New', 'Design']);
     assert.deepEqual(rowB.dependsOn, ['shared-base']);
-    assert.deepEqual(rowB.epic, rowA.epic);
-    assert.deepEqual(rowB.epic, projB.epic);
+    assert.deepEqual(rowB.dependsOn, projB.dependsOn);
 
     assert.equal(rowSolo.stage, 'Defined');
     assert.deepEqual(rowSolo.dependsOn, []);
-    assert.equal(rowSolo.epic, null);
 
-    // Tracked epic parity.
+    // An epic in Beads that groups both peers changes nothing.
     const trackedIssues = [
       { id: 'epic-74', issue_type: 'epic', status: 'open', title: 'Beads Initiative 74', description: `spec: ${peerB.specPath}` },
       { id: 'task-a', issue_type: 'task', status: 'closed', epic_id: 'epic-74', title: 'Task A', description: `spec: ${peerA.specPath}\nTask: T001@aaaaaaaa` },
@@ -2979,21 +2974,11 @@ test('089 T003 work index exposes dependsOn, lane-agnostic epic, and duplicate-p
     ];
     const runTracked = (args) => ({ status: 0, stdout: JSON.stringify(args[0] === 'list' ? trackedIssues : []), stderr: '' });
     const tIndex = await readWorkIndex({ root }, { runBd: runTracked });
-    const tRowA = tIndex.items.find((item) => item.ideaPath === peerA.ideaPath);
-    const tRowB = tIndex.items.find((item) => item.ideaPath === peerB.ideaPath);
-    const tRowSolo = tIndex.items.find((item) => item.ideaPath === solo.ideaPath);
-    const tProjB = await readNowProjection({ root, target: peerB.ideaPath }, { runBd: runTracked });
-
-    const expectedTrackedEpic = {
-      kind: 'tracked-epic',
-      key: 'epic-74',
-      title: 'Beads Initiative 74',
-      members: ['shared-base', 'shared-target'],
-    };
-    assert.deepEqual(tRowA.epic, expectedTrackedEpic);
-    assert.deepEqual(tRowB.epic, expectedTrackedEpic);
-    assert.deepEqual(tProjB.epic, expectedTrackedEpic);
-    assert.equal(tRowSolo.epic, null);
+    for (const { items } of [index, tIndex]) {
+      assert.deepEqual(items.map(({ ideaPath, epic }) => [ideaPath, epic]), [
+        [peerA.ideaPath, false], [peerB.ideaPath, true], [solo.ideaPath, false], [later.ideaPath, true],
+      ]);
+    }
     assertDeepFrozen(index);
     assertDeepFrozen(tIndex);
   } finally {

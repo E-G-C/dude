@@ -4,6 +4,7 @@ slug: pack-mini-apps
 status: defined
 spec_path: .dude/specs/105-pack-mini-apps/spec.md
 depends-on: pack-mini-app-contract, canvas-pack-apps-launcher
+epic: true
 work_intent: create
 work_domain: code
 ---
@@ -66,3 +67,4 @@ This defined target follows `.dude/specs/094-epic-continuity/spec.md` as an ordi
 - 2026-12-17T01:26:54Z - close: Settled T001@1051e2e1 [x] on recovery attempt 2 (caffeinate -di) after independent Tester (105 T001 1/1, full sequential Chromium browser.test.mjs 140/140, build/pack-apps/compose 249/249, compose verify 20/20 [OK], dude-lint 0 failures) and Code Reviewer acceptance.
 - 2026-12-17T01:26:54Z - close: Completed feature 105-pack-mini-apps (1/1 task [x], no ready task; combined real-pack writing/Prose Polisher end-to-end check verified across 103 and 104) under explicit Ship; recorded advisory Rubber Duck retrospective in .dude/specs/105-pack-mini-apps/retrospective.md.
 - 2026-12-18T03:06:13Z - flag: Classified as spec-gap on completed target .dude/specs/105-pack-mini-apps/spec.md (no open task in tasks.md to mark blocked; committed attachment .dude/attachments/105-pack-mini-apps/image-4.png). Routed read-only to Spec Lead: 103/104/105 specified a one-way session.send handoff to chat with no receipt-correlated result-return channel into open mini-apps; Spec Lead recommended keeping 103-105 intact and capturing a dedicated follow-up feature via brainstorm and define.
+- 2026-12-30T01:39:11Z - brainstorm: Changed epic from none to `true`.

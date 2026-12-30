@@ -4,6 +4,7 @@ slug: canvas-interactive-workflows
 status: draft
 spec_path:
 depends-on: canvas-inbox-a2ui-input, canvas-rich-new-work-intake, canvas-interactive-review, canvas-pele-diagrams, canvas-workbench-pinned-items
+epic: true
 work_intent: create
 work_domain: code
 ---
@@ -65,3 +66,4 @@ This draft follows `.dude/specs/094-epic-continuity/spec.md`: it represents an E
 
 - 2026-12-11T13:50:23Z - brainstorm: Captured first draft split out from .dude/ideas/089-dude-canvas-redesign.md per user confirmation.
 - 2026-12-13T23:34:16Z - brainstorm: Added canvas-workbench-pinned-items (.dude/ideas/112-canvas-workbench-pinned-items.md) as a declared prerequisite in .dude/ideas/102-canvas-interactive-workflows.md.
+- 2026-12-30T01:39:11Z - brainstorm: Changed epic from none to `true`.

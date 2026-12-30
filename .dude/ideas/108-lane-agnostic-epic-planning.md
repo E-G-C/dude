@@ -4,6 +4,7 @@ slug: lane-agnostic-epic-planning
 status: draft
 spec_path:
 depends-on: lightweight-epic-authoring, canvas-visual-epic-builder
+epic: true
 work_intent: create
 work_domain: code
 ---
@@ -59,3 +60,4 @@ This draft follows `.dude/specs/094-epic-continuity/spec.md`: it models an Epic 
 ## Coordinator Log
 
 - 2026-12-11T13:50:23Z - brainstorm: Captured first draft split out from .dude/ideas/089-dude-canvas-redesign.md per user confirmation.
+- 2026-12-30T01:39:11Z - brainstorm: Changed epic from none to `true`.

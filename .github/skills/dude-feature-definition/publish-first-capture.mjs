@@ -16,6 +16,9 @@
  * manifest and every staged upload are verified before any write, and every
  * attachment is created under `.dude/attachments/<NNN>-<slug>/` inside the same
  * atomic file transaction as the ledger (and receipt, if advised).
+ *
+ * Dependencies in the staged ledger get the same check as a later change of
+ * them (./set-dependencies.mjs), so a refused one stops before any write.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -26,11 +29,14 @@ import { fileURLToPath } from 'node:url';
 import {
   CANONICAL_IDEA_KEYS,
   inventoryLifecycleIdentities,
+  readDependencies,
 } from '../dude-engine/lib/feature.mjs';
 import { parseFrontmatterScalars, parseIdeaIdentity } from '../dude-engine/lib/feature-identity.mjs';
 import { WORKSPACE_PATHS } from '../dude-engine/lib/workspace-paths.mjs';
+import { collectLifecycleItems } from '../dude-lightweight-execution/backlog.mjs';
 import { applyAtomicFileBatch } from './atomic-file-batch.mjs';
 import { readStagedAttachmentManifest } from './attachments.mjs';
+import { assertDependencies } from './set-dependencies.mjs';
 
 const LINT_PATH = fileURLToPath(new URL('../dude-lint/lint.mjs', import.meta.url));
 const USAGE = 'expected exactly --root, --slug, and --stage, and optionally --number-advice and --attachments';
@@ -91,7 +97,9 @@ function readStagedLedger(stagePath, slug) {
   if (frontmatter.scalars.get('spec_path')?.value !== '') {
     throw new Error('staged idea must have an empty spec_path:');
   }
-  return bytes;
+  const { dependsOn, epic } = readDependencies(frontmatter.scalars);
+  if (epic === null) throw new Error('staged idea must have epic: true or no epic: line');
+  return { bytes, dependsOn };
 }
 
 /**
@@ -99,7 +107,7 @@ function readStagedLedger(stagePath, slug) {
  * @param {typeof import('./capture-number-advice.mjs') | null} numberAdvice The advice module, for an advised capture only.
  */
 function main(options, numberAdvice) {
-  const staged = readStagedLedger(options.stage, options.slug);
+  const { bytes: staged, dependsOn } = readStagedLedger(options.stage, options.slug);
   const stagedAttachments = options.attachments !== null
     ? readStagedAttachmentManifest(options.attachments, { workspaceRoot: options.root })
     : [];
@@ -119,6 +127,7 @@ function main(options, numberAdvice) {
   if (inventory.ideas.some((idea) => idea.slug === options.slug)) {
     throw new Error(`idea slug '${options.slug}' already exists; refresh its exact path instead`);
   }
+  assertDependencies(collectLifecycleItems({ root: options.root }), options.slug, dependsOn);
   if (inventory.exhausted || inventory.nextNumber === null) {
     throw new Error('lifecycle identity range 001-999 is exhausted');
   }

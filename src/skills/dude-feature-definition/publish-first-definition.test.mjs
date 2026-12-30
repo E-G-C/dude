@@ -350,10 +350,11 @@ test("067 Work type: first definition preserves classified scalars and unclassif
   }
 });
 
-test("067 Work type: first definition refuses added, removed, or changed classification lines before writes", () => {
+test("first definition refuses added, removed, or changed classification and Epic lines before writes", () => {
   for (const [key, value, other] of [
     ["work_intent", "fix", "create"],
     ["work_domain", "code", "design"],
+    ["epic", "true", "false"],
   ]) {
     const line = `${key}: ${value}\n`;
     for (const [name, currentLine, stagedLine] of [
@@ -525,11 +526,11 @@ test("first-definition preserves optional canonical depends-on while rejecting c
     `${line}\n---\n\n## Idea`,
   );
 
-  await context.test("matching depends-on bytes publish", () => {
+  await context.test("matching depends-on and epic bytes publish", () => {
     withFixture(({ root, stage, stageBytes }) => {
       // Arrange
-      const current = addFrontmatterLine(stageBytes["current-idea.md"], "depends-on: foundation");
-      const staged = addFrontmatterLine(stageBytes["staged-idea.md"], "depends-on: foundation");
+      const current = addFrontmatterLine(stageBytes["current-idea.md"], "depends-on: foundation\nepic: true");
+      const staged = addFrontmatterLine(stageBytes["staged-idea.md"], "depends-on: foundation\nepic: true");
       stageBytes["current-idea.md"] = current;
       stageBytes["staged-idea.md"] = staged;
       write(root, IDEA_PATH, current);

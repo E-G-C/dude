@@ -419,10 +419,9 @@ type is clear.
 5. If you later want Beads-backed tracking, switch to Tracked Execution.
 
 Run `@dude track` only after Beads is ready. Checked `- [x]` tasks stay in
-`tasks.md` as completion history; `[ ]`, `[~]`, and `[!]` work should move into
-Beads with matching state and dependency data. After import, Dude should report
-how many task units moved into Beads by state and how many completed tasks were
-skipped as Lightweight Execution history.
+`tasks.md` as completion history; `[ ]`, `[~]`, and `[!]` tasks move to Beads
+with their state and their order. Dude tells you how many are new there and how
+many tasks are ready.
 
 ### Optional Continuous Work
 
@@ -582,15 +581,17 @@ prove both artifacts absent before a fresh claim. Partial cleanup, a changed
 artifact, reappearance, or failed absence validation is a hard stop that keeps
 blocking replacement work.
 
-Work never imports features, auto-commits, creates a lane or board, or bypasses
-the active lane's close protocol. Use [`@dude flag ...`](commands.md#dude-flag)
-for definition gaps and `@dude track` to enable Beads. The
+Work never starts a board in Beads, auto-commits, creates a lane or board, or
+bypasses the active lane's close protocol. Use
+[`@dude flag ...`](commands.md#dude-flag) for definition gaps and `@dude track`
+to enable Beads. The
 [command reference](commands.md#dude-work) owns public usage details; the
 [Work skill](../.github/skills/dude-work/SKILL.md) owns the protocol.
 
 ### Tracked Execution
 
-This lane imports defined features into Beads and tracks implementation there.
+This lane copies your plan from the ideas to Beads and tracks implementation
+there.
 
 This lane is optional. Definition Only and Lightweight Execution work without
 Beads or Dolt.
@@ -636,10 +637,10 @@ Quick Windows troubleshooting:
 ```
 
 `@dude track` means resume or import tracked execution work, not compile the
-app. It resumes in-progress work first, imports defined features that are not
-yet in Beads, and routes the next ready task. Follow with `@dude status` when
-you want an explicit confirmation that Beads is now the live board and to see
-what is ready next without mutating anything.
+app. It copies whatever is missing in Beads, resumes in-progress work, and then
+routes the next ready task. Follow with `@dude status` when you want an explicit
+confirmation that Beads is now the live board and to see what is ready next
+without mutating anything.
 
 ### After `@dude track`: what changes?
 
@@ -653,8 +654,6 @@ what is ready next without mutating anything.
   owning idea's `## Coordinator Log`, and runs the Dude linter.
 - `tasks.md` is a portability mirror in this lane. It is not used to choose ready
   work, override Beads, or decide completion while tracked execution is active.
-- The import should report imported open-task count and skipped completed-task
-  count so the handoff is explicit.
 - If checked Lightweight history no longer maps one-to-one to the current task
   keys after a re-define, Dude should pause import, report which checked IDs
   still survive versus which are changed or ambiguous, and ask you to confirm
@@ -665,6 +664,34 @@ what is ready next without mutating anything.
   and rerun `@dude define <slug>` before another import or reconciliation step.
 - If execution reveals a missing requirement or mismatch, use `@dude flag ...`
   so the issue routes back to the right owner.
+
+### What you see in Beads
+
+Beads shows the plan from your ideas on three levels:
+
+| In Beads | What it stands for |
+| --- | --- |
+| `epic` | An idea that is marked as an Epic. Its features are below it. |
+| `feature` | Any other idea with open tasks. An Epic's feature is there even if it is finished or still a draft, and so is an unfinished idea that another one on the board needs. |
+| `task` | An open task from `tasks.md`, below the epic or feature that it belongs to. |
+
+An epic or a feature is never work by itself. It stays `deferred` until its
+tasks are done, and then Dude closes it. A new task opens it again. `bd ready`
+offers only tasks, in the right order: the tasks of a feature wait until every
+idea that it needs is finished, and an Epic's own tasks wait for all its
+features.
+
+The ideas decide about Epics and dependencies. If you change one of them
+directly in Beads, the change doesn't come back to the idea, and the next copy
+undoes it. Tell Dude in chat instead, for example "Checkout needs the payment
+API first." Dude then changes the idea and Beads. Whether a task is done is
+decided only in Beads, and issues that you create there yourself stay as they
+are.
+
+Dude repeats the copy after it has recorded or changed an Epic or a dependency
+and after a task or an idea is closed. A copy changes only what is different. If
+the ideas contain a mistake, such as a dependency on an idea that doesn't exist,
+the copy stops before it changes anything, and Dude tells you what is wrong.
 
 ### Beads-To-Markdown Sync
 
@@ -718,8 +745,9 @@ snapshot is only as current as the last successful mirror or sync.
 ### Before you run `@dude track`
 
 - The current answers live in `.dude/ideas/<NNN>-<slug>.md`, not only in chat.
-- Exactly one flat idea shows `status: defined` and has `spec_path:` equal to
-  the selected `.dude/specs/<feature>/spec.md` path.
+- For each package that you want to work on, exactly one flat idea shows
+  `status: defined` and has `spec_path:` equal to its
+  `.dude/specs/<feature>/spec.md` path.
 - If the idea changed, rerun `@dude define <slug>` first so the
   generated package is fresh.
 - If you are switching from Lightweight Execution, `tasks.md` accurately marks
@@ -756,22 +784,20 @@ snapshot is only as current as the last successful mirror or sync.
 
 ## Advanced: Manual Import
 
-Manual import requires an existing defined idea file. If you want to
-bypass the normal automatic handoff in `@dude track`, you can import a spec
-package directly:
+`@dude track` copies the ideas to Beads and goes on with the work. If you only
+want the copy, name a defined package:
 
 ```text
 @dude import tasks from .dude/specs/<feature>/ into Beads
 ```
 
-The coordinator scans only flat numbered `.dude/ideas/<NNN>-<slug>.md` children
-and requires exactly one idea with `status: defined` whose exact `spec_path:`
-matches the selected `.dude/specs/<feature>/spec.md`. If no such defined idea
-exists, run `@dude brainstorm <idea>` and `@dude define <slug>` first. Beads
-remains optional; without the beads pack, keep using `tasks.md` in Lightweight
-Execution.
+This makes the same copy as `@dude track`, not only of the named package, because
+an item can wait for others. From then on, Dude works only on what is in Beads.
+If the package doesn't exist yet, run `@dude brainstorm <idea>` and
+`@dude define <slug>` first. Beads remains optional; without the beads pack, keep
+using `tasks.md` in Lightweight Execution.
 
-If you are switching from Lightweight Execution to Beads later, import the
-remaining `[ ]`, `[~]`, and `[!]` task units. Checked `[x]` tasks stay in
+If you are switching from Lightweight Execution to Beads later, only the
+remaining `[ ]`, `[~]`, and `[!]` tasks move there. Checked `[x]` tasks stay in
 `tasks.md` as completion history, and any generated board region stays derived
 and non-canonical.

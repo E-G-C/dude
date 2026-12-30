@@ -1,6 +1,6 @@
 ---
 name: beads
-description: "Current-only tracked execution via Beads for canonical .dude/specs features, with exact-owner import, Beads-authoritative work, and a one-way tasks.md mirror."
+description: "Current-only tracked execution via Beads: Epics, features, tasks, and dependencies copied from the ideas, Beads-authoritative work, and a one-way tasks.md mirror."
 use-cases: [work-tracking]
 provides:
   agents: []
@@ -26,27 +26,33 @@ Adds **Tracked Execution** for current-format packages at
   non-epic issue, `paused`, any future or unknown value, or a missing status —
   before any dry-run report or write, naming the issue id, task key, and
   normalized status and leaving `tasks.md` and its owner ledger unchanged.
-- `dude-pack-beads-spec-import` — the Import Algorithm that converts a defined
-  `.dude/specs/<feature>/tasks.md` into Beads issues, with canonical-identity mapping.
+- `dude-pack-beads-spec-import` — when and how the ideas get into Beads. The
+  script `copy-ideas.mjs` copies Epics, features, open tasks, and dependencies,
+  and makes only the missing changes.
 
 ## Requires
 
-- The `bd` (Beads) CLI on PATH. On Windows, prefer Dolt server mode for `bd init`
-  rather than retrying embedded-Dolt after a CGO failure.
+- The `bd` (Beads) CLI on PATH. The copy of the ideas uses `bd create --graph`
+  and `bd batch` and was tried with Beads 1.4.2. On Windows, prefer Dolt server
+  mode for `bd init` rather than retrying embedded-Dolt after a CGO failure.
 
-## Tracking a feature
+## Tracking your plan
 
-`@dude track` accepts only a package owned by exactly one defined flat
-`.dude/ideas/*.md` ledger whose exact `spec_path` points to that package. It
-does not translate retired paths or identities.
+`@dude track` copies the ideas to Beads: each Epic as an `epic`, any other item
+as a `feature` below its Epic, and each open task below its item. Beads then
+offers only the tasks whose dependencies are finished. The ideas decide about
+Epics and dependencies, so a change that someone makes to them directly in Beads
+doesn't last. If the ideas contain a mistake, the copy stops before it changes
+anything.
 
-After `@dude track` imports or resumes the feature, Tracked Execution is the
-active lane. Beads is the sole live board and authority for readiness, state,
-and completion. `tasks.md` remains reference and portability evidence and may
-receive only one-way, non-authoritative Beads-derived mirror updates.
+Every package in `.dude/specs/` needs exactly one defined flat
+`.dude/ideas/*.md` ledger whose exact `spec_path` points to it. Retired paths or
+identities are not translated.
 
-Exact-owner validation is fail-closed; resolver implementation changes may
-replace only the mechanism, never the ownership semantics.
+After `@dude track`, Tracked Execution is the active lane. Beads is the sole live
+board and authority for the readiness, state, and completion of tasks. `tasks.md`
+remains reference and portability evidence and may receive only one-way,
+non-authoritative Beads-derived mirror updates.
 
 ## Install / remove
 

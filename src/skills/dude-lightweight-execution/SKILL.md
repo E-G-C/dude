@@ -141,5 +141,3 @@ The default form ends with **Dependency and order notes**. They name `.dude/stat
 This current lifecycle and provenance contract supersedes only the affected current behavior delivered by Feature 025. Feature 025 history remains unchanged.
 
 Non-goal, not guarded: a task `deps:` key that names another feature task resolves as permanently unsatisfied because task dependency resolution is confined to one file. Keep cross-feature ordering in `depends-on:`, never in task `deps:`.
-
-Authoring caveat: first-definition publication accepts and preserves `depends-on:`, but definition recovery in `atomic-file-batch.mjs` still rejects that key on an owner ledger.

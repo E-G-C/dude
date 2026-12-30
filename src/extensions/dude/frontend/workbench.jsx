@@ -38,7 +38,7 @@ export function rowsFor(data) {
       questionCounts: item?.availability.state === 'current' ? (item.questionCounts ?? null) : null,
       questionState: item?.availability.state === 'current' ? (item.questionState ?? 'unavailable') : 'unavailable',
       lane: item?.lane ?? null, words: item?.classificationWords || [], intent: item?.workIntent, domain: item?.workDomain,
-      dependsOn: item?.dependsOn || [], epic: item?.epic || null, design: item?.design ?? null, reason: candidate?.availability.reason };
+      dependsOn: item?.dependsOn || [], epic: item?.epic === true, design: item?.design ?? null, reason: candidate?.availability.reason };
   }).sort((a, b) => (a.number ? Number(a.number) : Infinity) - (b.number ? Number(b.number) : Infinity)
     || a.ideaPath.localeCompare(b.ideaPath));
 }
@@ -72,13 +72,12 @@ function groupsFor(mode, visible, rows, links) {
   } else if (mode === 'lane') {
     out = LANES.map(([key, sub]) => group(`lane:${key}`, LANE[key] || 'Lane unavailable', sub, visible.filter(row => row.lane === key)));
   } else if (mode === 'epics') {
-    const epics = new Map(), inEpic = new Set();
-    for (const row of rows) if (row.epic && !epics.has(row.epic.key)) epics.set(row.epic.key, row.epic);
-    out = [...epics.values()].map(epic => {
-      const members = rows.filter(row => row.epic?.key === epic.key || epic.members?.includes(row.slug));
+    const inEpic = new Set();
+    out = rows.filter(row => row.epic).map(epic => {
+      const members = [epic, ...links.prereqs(epic)];
       members.forEach(row => inEpic.add(row));
-      return group(`epic:${epic.key}`, `Epic · ${epic.title || epic.key}`, `${plural(members.length, 'item')} · ${epic.kind === 'tracked-epic'
-        ? 'Tracked in Beads' : 'Lightweight shared outcome (094)'}`, visible.filter(row => members.includes(row)), false, itemCounts(members));
+      return group(`epic:${epic.ideaPath}`, `Epic · ${epic.title}`, plural(members.length, 'item'),
+        visible.filter(row => members.includes(row)), false, itemCounts(members));
     });
     out.push(group('epic:none', 'Not in an epic', null, visible.filter(row => !inEpic.has(row)), true));
   } else {
@@ -156,7 +155,7 @@ export function Workbench({ data, rows, links, selection, wb, onWb, scroll, posi
     return <Notice intent="warning" title="Workspace inventory is unavailable">This is not a confirmed blank workspace.</Notice>;
   }
   const unknown = visible.filter(row => row.open === null).length;
-  const note = `${wb.view === 'map' ? '' : wb.group === 'epics' ? 'Read-only 094 shared outcomes and Beads epics from recorded links. '
+  const note = `${wb.view === 'map' ? '' : wb.group === 'epics' ? 'An Epic groups the features that one shared goal needs. '
     : wb.group === 'workstreams' ? 'Linked only by declared depends-on, never by numbers or names. ' : ''}${unknown && wb.scope !== 'all'
     ? `${plural(unknown, 'record')} with an unavailable stage appear in every scope.` : ''}`;
   return <div ref={root} className="dude-workbench flex-1" data-workbench="" onFocusCapture={event => {

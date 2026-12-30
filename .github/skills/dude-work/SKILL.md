@@ -672,7 +672,7 @@ Never silently retry a failed task or iteration.
 
 ## Boundaries
 
-- Work is not a lane and never imports a feature.
+- Work is not a lane and never imports a feature, except through the active lane's close protocol.
 - Do not edit user intent or definition artifacts in ordinary work. Only authorized unchanged-intent derived definition recovery may use the route above; return intent changes to the idea and explicit `define`.
 - Never create new state, a lane, or a board; reuse canonical lane state and the unique owner log.
 - No auto-commit, push, or other VCS mutation.

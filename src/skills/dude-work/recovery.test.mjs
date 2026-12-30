@@ -12676,14 +12676,17 @@ function t015T002RevisionFixture(options = {}) {
   };
 }
 
-/** @param {string[]} logLines */
-function t015T004OwnerBytes(logLines) {
+/** @param {string[]} logLines @param {boolean} [epic] an Epic with dependencies, whose log comes after the managed region */
+function t015T004OwnerBytes(logLines, epic = false) {
+  const log = ['## Coordinator Log', '', ...logLines];
+  const managedEnd = '<!-- dude:managed:end -->';
   return Buffer.from([
     '---',
     'title: Pre-work Log Learning',
     'slug: pre-work-log-learning',
     'status: defined',
     `spec_path: ${SPEC_PATH}`,
+    ...(epic ? ['depends-on: alpha, beta', 'epic: true'] : []),
     '---',
     '',
     '## Idea',
@@ -12699,10 +12702,7 @@ function t015T004OwnerBytes(logLines) {
     '- Intent remains unchanged.',
     '',
     '<!-- dude:managed:start -->',
-    '## Coordinator Log',
-    '',
-    ...logLines,
-    '<!-- dude:managed:end -->',
+    ...(epic ? [managedEnd, '', ...log] : [...log, managedEnd]),
     '',
   ].join('\n'));
 }
@@ -12771,8 +12771,9 @@ function t015T004CompositionFixture(options = {}) {
     description: 'Unchanged task',
     blockedBy: 'definition defect',
   }]));
+  const epic = Boolean(options.epic);
   const current = new Map([
-    [IDEA_PATH, t015T004OwnerBytes(['- 2026-08-10 current definition'])],
+    [IDEA_PATH, t015T004OwnerBytes(['- 2026-08-10 current definition'], epic)],
     [PLAN_PATH, Buffer.from('# Plan\n\nCurrent plan.\n')],
     [SPEC_PATH, Buffer.from('# Spec\n\nCurrent outcome.\n')],
     [TASKS_PATH, currentTasks],
@@ -12781,7 +12782,7 @@ function t015T004CompositionFixture(options = {}) {
     [IDEA_PATH, t015T004OwnerBytes([
       '- 2026-08-10 current definition',
       '- 2026-08-10 Spec Lead stage',
-    ])],
+    ], epic)],
     [PLAN_PATH, Buffer.from('# Plan\n\nRepaired route.\n')],
     [SPEC_PATH, Buffer.from('# Spec\n\nCurrent outcome clarified.\n')],
     [TASKS_PATH, stageTasks],
@@ -12791,7 +12792,7 @@ function t015T004CompositionFixture(options = {}) {
       '- 2026-08-10 current definition',
       '- 2026-08-10 Spec Lead stage',
       '- 2026-08-10 coordinator reconciliation',
-    ])],
+    ], epic)],
     [PLAN_PATH, staged.get(PLAN_PATH)],
     [SPEC_PATH, staged.get(SPEC_PATH)],
     [TASKS_PATH, finalTasks],
@@ -13540,6 +13541,45 @@ test('T004 integration execution: compose, one review, exact apply, rollback gat
     assert.deepEqual(gates, ['lint', 'verification']);
     t015T004AssertFiles(root, fixture.final);
   });
+});
+
+test('106 repair: an Epic with dependencies and its log after the managed region is corrected, and only its log may grow', () => {
+  const seed = t015T004CompositionFixture({ epic: true });
+  withT015T004Workspace((root) => {
+    t015T004WriteFiles(root, seed.current);
+    const { fixture, reviewed } = t015T004ExecutableFixture(root, { epic: true });
+    const result = commitDefinitionRecoveryV1(t015T004DefinitionExecution(fixture, reviewed, root));
+    assert.equal(result.accepted, true);
+    t015T004AssertFiles(root, fixture.final);
+  });
+
+  const changeOwner = (rows, mutate) => {
+    const row = rows.find(({ path: artifactPath }) => artifactPath === IDEA_PATH);
+    row.staged = Buffer.from(mutate(Buffer.from(row.staged).toString('utf8')));
+  };
+  // The coordinator may only append to the log that the Spec Lead staged.
+  for (const [mutate, expected] of /** @type {Array<[(text: string) => string, RegExp]>} */ ([
+    [(text) => `${text}\n## Coordinator Log\n\n- second\n`, /exactly one Coordinator Log/],
+    [(text) => `${text}\n## Later\n`, /Coordinator Log as the last section/],
+    [(text) => text.replace('current definition', 'changed definition'), /only append coordinator log bytes/],
+  ])) {
+    const input = clone(seed.input);
+    changeOwner(input.coordinator.artifacts, mutate);
+    assert.throws(() => recoveryRuntime.composeDefinitionRecoveryV1(input), expected);
+  }
+  // Not even both together may change the dependencies or the mark.
+  for (const [line, key] of [['depends-on: alpha, beta\n', 'depends-on'], ['epic: true\n', 'epic']]) {
+    withT015T004Workspace((root) => {
+      t015T004WriteFiles(root, seed.current);
+      const mappingFixture = t015T002RevisionFixture({ sourceRevisionIdentity: t001CurrentSourceRevisionIdentity(root) });
+      const fixture = t015T004CompositionFixture({ epic: true, mappingFixture });
+      for (const { artifacts } of [fixture.input.stage, fixture.input.coordinator]) {
+        changeOwner(artifacts, (text) => text.replace(line, ''));
+      }
+      assert.throws(() => t015T004ReviewedComposition(fixture, {}, root), new RegExp(`must preserve ${key} bytes`));
+      t015T004AssertFiles(root, seed.current);
+    });
+  }
 });
 
 test('T004 integration prepare: frozen capability carries exact final-byte review material and clones reject', () => {

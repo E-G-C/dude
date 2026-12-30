@@ -683,59 +683,32 @@ const EXPECTED_REJECTION = {
   ideaUnchanged: true,
 };
 
-/** @param {string} root */
-function stageFakeBd(root) {
-  const script = path.join(root, 'fake-bd.mjs');
-  const argsFile = path.join(root, 'fake-bd-args.json');
-  const outputFile = path.join(root, 'fake-bd-output.txt');
-  fs.writeFileSync(
-    script,
-    `#!/usr/bin/env node\nimport fs from 'node:fs';\nconst output = '[]\\n';\nfs.writeFileSync(${JSON.stringify(argsFile)}, JSON.stringify(process.argv.slice(2)));\nfs.writeFileSync(${JSON.stringify(outputFile)}, output);\nprocess.stdout.write(output);\n`,
-  );
-  fs.chmodSync(script, 0o755);
-  return { script, argsFile, outputFile };
-}
-
-/**
- * @param {{ argsFile: string, outputFile: string }} fakeBd
- * @param {{ out: string }} result
- * @param {string} label
- */
-function assertBdNotQueried(fakeBd, result, label) {
-  assert.equal(fs.existsSync(fakeBd.argsFile), false, `${label}: fake bd recorded query arguments`);
-  assert.equal(fs.existsSync(fakeBd.outputFile), false, `${label}: fake bd produced its output sentinel`);
-  assert.doesNotMatch(result.out, /bd create/, `${label}: create command was emitted`);
-}
-
-test('beads.mjs resolves the core engine post-install and plans an import', () => {
-  const { root, script, file, emptyBd } = stage();
+test('planImport describes each task that is not done, and the mirror reads it back', async () => {
+  const fixture = stage();
   try {
-    const r = runNode(script, ['plan-import', file, '--spec', SPEC_PATH, '--root', root, '--from', emptyBd, '--json']);
-    assert.equal(r.code, 0, r.out);
-    const plan = JSON.parse(r.out);
-    assert.equal(plan.idea_path, IDEA_PATH);
-    assert.deepEqual(plan.discovery, { represented: false, matching_issue_ids: [] });
-    // T001 is done -> skipped; T002 + T003 + T004 open
-    assert.deepEqual(plan.skipped_done, ['T001@aaaaaaaa']);
-    assert.deepEqual(plan.issues.map((i) => i.key).sort(), ['T002@bbbbbbbb', 'T003@cccccccc', 'T004@dddddddd']);
-    // dep among open tasks: US1 depends on Foundational; explicit T002->T001
-    // edge dropped because T001 is done.
-    assert.ok(plan.deps.some((e) => e.from === 'T003@cccccccc' && e.to === 'T002@bbbbbbbb'));
-    assert.ok(!plan.deps.some((e) => e.to === 'T001@aaaaaaaa'));
-    assert.ok(plan.issues.every((i) => i.description.startsWith(`spec: ${SPEC_PATH}`)));
-    assert.ok(plan.epic.status === 'deferred');
-    assert.ok(plan.commands.some((c) => c.startsWith('bd create') && c.includes('-t epic')));
-    // finding 3: [~]/[!] carry status on create
-    assert.ok(plan.commands.some((c) => c.includes('T003@cccccccc') && c.includes('--status=in_progress')));
-    assert.ok(plan.commands.some((c) => c.includes('T004@dddddddd') && c.includes('--status=blocked')));
-    // finding 2: POSIX single-quoting leaves inner double quotes literal (no \\")
-    assert.ok(plan.commands.some((c) => c.includes('Build the "core"')));
-    assert.ok(!plan.commands.some((c) => c.includes('Build the \\"core')));
-    // finding 1: deps are post-create notes, never broken `bd dep <key>` commands
-    assert.ok(!plan.commands.some((c) => c.startsWith('bd dep')));
-    assert.ok(plan.commands.some((c) => c.startsWith('# dependencies')));
+    const { planImport } = await importStagedBeads(fixture);
+    const engine = path.join(fixture.root, '.github/skills/dude-engine/lib/tasks.mjs');
+    const { parseTasks } = await import(pathToFileURL(engine).href);
+    const tasks = planImport(parseTasks(FIXTURE), { specPath: SPEC_PATH });
+    /** @param {string} title @param {string} state @param {string} more */
+    const description = (title, state, more) => `spec: ${SPEC_PATH}\nTask: ${title}\nState: [${state}]\nStory: US1${more}`;
+    assert.deepEqual(tasks, [
+      ['T002@bbbbbbbb [US1] Schema', ' ', 'open', 1, '\nDeps: T001@aaaaaaaa'],
+      ['T003@cccccccc [US1] Build the "core"', '~', 'in_progress', 2, ''],
+      ['T004@dddddddd [US1] Blocked bit', '!', 'blocked', 2, '\nBlocked-by: waiting'],
+    ].map(([title, state, status, priority, more]) => ({
+      key: String(title).slice(0, 13), title, type: 'task', status, priority, description: description(title, state, more),
+    })));
+
+    // T002 also names T001 in its `Deps:` line. That isn't its own key.
+    const mirrored = runMirrorFixture({
+      inventory: JSON.stringify(tasks.map((task, index) => ({ ...task, id: `dude-${index}`, status: 'closed' }))),
+      write: true,
+    });
+    assert.equal(mirrored.code, 0, mirrored.out);
+    assert.equal(mirrored.tasksAfter.toString(), FIXTURE.replaceAll(/- \[[ ~!]\]/g, '- [x]'));
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
 
@@ -765,13 +738,9 @@ test('beads composition loads shared recovery and postimage dependencies from th
       assert.deepEqual(fs.readFileSync(deployed), fs.readFileSync(source), deployed);
     }
     assert.equal(fs.existsSync(path.join(root, '.github/skills/dude-work/recovery.test.mjs')), false);
-    const result = runNode(script, ['plan-import', file, '--spec', SPEC_PATH, '--root', root, '--from', emptyBd, '--json']);
+    const result = runNode(script, ['mirror', file, '--spec', SPEC_PATH, '--root', root, '--from', emptyBd, '--write']);
     assert.equal(result.code, 0, result.out);
-    const plan = JSON.parse(result.out);
-    assert.equal(plan.idea_path, IDEA_PATH);
-    assert.deepEqual(plan.skipped_done, ['T001@aaaaaaaa']);
-    assert.deepEqual(plan.issues.map(issue => issue.key).sort(), ['T002@bbbbbbbb', 'T003@cccccccc', 'T004@dddddddd']);
-    assert.ok(plan.deps.some(edge => edge.from === 'T003@cccccccc' && edge.to === 'T002@bbbbbbbb'));
+    assert.match(result.out, /\[INFO\] idea_path: \.dude\/ideas\/001-x\.md/);
     const recovery = await import(pathToFileURL(path.join(root, '.github/skills/dude-work/recovery.mjs')).href);
     assert.deepEqual(recovery.limits, { items: 64, bytes: 262_144 });
     const leaf = fs.readFileSync(path.join(root, '.github/skills/dude-engine/lib/lightweight-work-postimage.mjs'), 'utf8');
@@ -786,107 +755,10 @@ test('beads.mjs uses the installed feature library when the core feature CLI is 
   try {
     fs.rmSync(path.join(root, '.github/skills/dude-engine/feature.mjs'));
 
-    const result = runNode(script, [
-      'plan-import',
-      file,
-      '--spec',
-      SPEC_PATH,
-      '--root',
-      root,
-      '--from',
-      emptyBd,
-      '--json',
-    ]);
+    const result = runNode(script, ['mirror', file, '--spec', SPEC_PATH, '--root', root, '--from', emptyBd, '--write']);
 
     assert.equal(result.code, 0, result.out);
-    assert.equal(JSON.parse(result.out).idea_path, IDEA_PATH);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('plan-import queries all statuses without a cap before emitting creates', () => {
-  const { root, script, file } = stage();
-  try {
-    const specPath = SPEC_PATH;
-    const issues = Array.from({ length: 75 }, (_, index) => ({
-      id: `dude-${index}`,
-      type: 'task',
-      status: 'open',
-      description: `spec: .dude/specs/other/spec.md\nTask: T${String(index + 100).padStart(3, '0')}@aaaaaaaa`,
-    }));
-    issues[60] = {
-      id: 'dude-closed-exact',
-      type: 'task',
-      status: 'closed',
-      description: `${`spec: ${specPath}`}\nTask: T700@bbbbbbbb`,
-    };
-    issues[74] = {
-      id: 'dude-deferred-epic',
-      type: 'epic',
-      status: 'deferred',
-      description: `${`spec: ${specPath}`}\nEpic: Existing feature`,
-    };
-    const argsFile = path.join(root, 'bd-args.json');
-    const fakeBd = path.join(root, 'fake-bd.mjs');
-    fs.writeFileSync(
-      fakeBd,
-      `#!/usr/bin/env node\nimport fs from 'node:fs';\nconst args = process.argv.slice(2);\nfs.writeFileSync(${JSON.stringify(argsFile)}, JSON.stringify(args));\nlet issues = ${JSON.stringify(issues)};\nif (!args.includes('--all')) issues = issues.filter((issue) => !['closed', 'deferred'].includes(issue.status));\nconst limitAt = args.indexOf('--limit');\nif (limitAt < 0 || args[limitAt + 1] !== '0') issues = issues.slice(0, 50);\nprocess.stdout.write(JSON.stringify(issues));\n`,
-    );
-    fs.chmodSync(fakeBd, 0o755);
-
-    const result = runNode(script, [
-      'plan-import',
-      file,
-      '--spec',
-      specPath,
-      '--root',
-      root,
-      '--bd',
-      fakeBd,
-      '--json',
-    ]);
-
-    assert.equal(result.code, 2);
-    assert.deepEqual(JSON.parse(fs.readFileSync(argsFile, 'utf8')), ['list', '--all', '--limit', '0', '--json']);
-    assert.match(result.out, /already represented/);
-    assert.match(result.out, /dude-closed-exact/);
-    assert.match(result.out, /dude-deferred-epic/);
-    assert.doesNotMatch(result.out, /bd create/);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('plan-import compares the first spec line exactly and ignores prefix collisions', () => {
-  const { root, script, file } = stage();
-  try {
-    const bdFile = path.join(root, 'prefix-collision.json');
-    fs.writeFileSync(bdFile, JSON.stringify([
-      {
-        id: 'dude-prefix',
-        type: 'task',
-        status: 'closed',
-        description: `spec: ${SPEC_PATH}-collision\nTask: T002@bbbbbbbb`,
-      },
-    ]));
-
-    const result = runNode(script, [
-      'plan-import',
-      file,
-      '--spec',
-      SPEC_PATH,
-      '--root',
-      root,
-      '--from',
-      bdFile,
-      '--json',
-    ]);
-
-    assert.equal(result.code, 0, result.out);
-    const plan = JSON.parse(result.out);
-    assert.equal(plan.discovery.represented, false);
-    assert.ok(plan.commands.some((command) => command.startsWith('bd create')));
+    assert.match(result.out, /\[INFO\] idea_path: \.dude\/ideas\/001-x\.md/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -911,597 +783,10 @@ function exactTaskIssue(specPath, id, taskKey, status) {
   return { id, type: 'task', status, description: `spec: ${specPath}\nTask: ${taskKey}` };
 }
 
-/** @param {string} specPath @param {string} id */
-function exactEpicIssue(specPath, id) {
-  return { id, type: 'epic', status: 'deferred', description: `spec: ${specPath}\nEpic: ${id}` };
-}
-
 /** @param {...string} paths @returns {Buffer[]} */
 function readAll(...paths) {
   return paths.map((filePath) => fs.readFileSync(filePath));
 }
-
-test('duplicate-prefix: import discovery binds only the exact selected owner beside a same-prefix peer', async () => {
-  // Arrange
-  const fixture = stage();
-  try {
-    const peer = stageSamePrefixPeer(fixture);
-    const { inspectImportInventory } = await importStagedBeads(fixture);
-    const peerOnly = [
-      exactEpicIssue(PEER_PREFIX_SPEC_PATH, 'dude-peer-epic'),
-      exactTaskIssue(PEER_PREFIX_SPEC_PATH, 'dude-peer-2', 'T002@bbbbbbbb', 'closed'),
-      exactTaskIssue(PEER_PREFIX_SPEC_PATH, 'dude-peer-3', 'T003@cccccccc', 'open'),
-    ];
-    const peerOnlyFile = writeFixture(fixture.root, 'peer-only.json', JSON.stringify(peerOnly));
-    const before = readAll(fixture.file, peer.tasks, fixture.idea, peer.idea);
-
-    // Act
-    const selectedDiscovery = inspectImportInventory(peerOnly, { specPath: SPEC_PATH });
-    const peerDiscovery = inspectImportInventory(peerOnly, { specPath: PEER_PREFIX_SPEC_PATH });
-    const result = runNode(fixture.script, [
-      'plan-import', fixture.file, '--spec', SPEC_PATH, '--root', fixture.root, '--from', peerOnlyFile, '--json',
-    ]);
-
-    // Assert
-    assert.deepEqual(selectedDiscovery, { represented: false, matching_issue_ids: [] });
-    assert.deepEqual(peerDiscovery, {
-      represented: true,
-      matching_issue_ids: ['dude-peer-epic', 'dude-peer-2', 'dude-peer-3'],
-    });
-    assert.equal(result.code, 0, result.out);
-    const plan = JSON.parse(result.out);
-    assert.equal(plan.spec_path, SPEC_PATH);
-    assert.equal(plan.idea_path, IDEA_PATH);
-    assert.deepEqual(plan.discovery, { represented: false, matching_issue_ids: [] });
-    assert.deepEqual(plan.skipped_done, ['T001@aaaaaaaa']);
-    assert.deepEqual(plan.issues.map((issue) => issue.key), ['T002@bbbbbbbb', 'T003@cccccccc', 'T004@dddddddd']);
-    assert.ok([plan.epic, ...plan.issues].every((issue) => issue.description.startsWith(`spec: ${SPEC_PATH}\n`)));
-    assert.doesNotMatch(result.out, /001-peer/);
-    assert.deepEqual(readAll(fixture.file, peer.tasks, fixture.idea, peer.idea), before);
-  } finally {
-    fs.rmSync(fixture.root, { recursive: true, force: true });
-  }
-});
-
-test('duplicate-prefix: exact selected Beads identity still refuses import beside a same-prefix peer', async () => {
-  const scenarios = [
-    {
-      name: 'already represented',
-      issues: [
-        exactEpicIssue(PEER_PREFIX_SPEC_PATH, 'dude-peer-epic'),
-        exactTaskIssue(PEER_PREFIX_SPEC_PATH, 'dude-peer-2', 'T002@bbbbbbbb', 'open'),
-        exactTaskIssue(SPEC_PATH, 'dude-selected-2', 'T002@bbbbbbbb', 'open'),
-      ],
-      refusal: /feature '\.dude\/specs\/001-x\/spec\.md' is already represented in Beads by: dude-selected-2$/m,
-    },
-    {
-      name: 'duplicate selected epics',
-      issues: [
-        exactEpicIssue(PEER_PREFIX_SPEC_PATH, 'dude-peer-epic'),
-        exactEpicIssue(SPEC_PATH, 'dude-epic-a'),
-        exactEpicIssue(SPEC_PATH, 'dude-epic-b'),
-      ],
-      refusal: /duplicate feature identity '\.dude\/specs\/001-x\/spec\.md' is claimed by epics: dude-epic-a, dude-epic-b$/m,
-    },
-    {
-      name: 'duplicate selected durable-key mappings',
-      issues: [
-        exactTaskIssue(PEER_PREFIX_SPEC_PATH, 'dude-peer-2', 'T002@bbbbbbbb', 'open'),
-        exactTaskIssue(SPEC_PATH, 'dude-a', 'T002@bbbbbbbb', 'open'),
-        exactTaskIssue(SPEC_PATH, 'dude-b', 'T002@bbbbbbbb', 'closed'),
-      ],
-      refusal: /duplicate durable task key T002@bbbbbbbb for '\.dude\/specs\/001-x\/spec\.md' is claimed by issues: dude-a, dude-b$/m,
-    },
-  ];
-  for (const scenario of scenarios) {
-    // Arrange
-    const fixture = stage();
-    try {
-      const peer = stageSamePrefixPeer(fixture);
-      const { inspectImportInventory } = await importStagedBeads(fixture);
-      const bdFile = writeFixture(fixture.root, 'bd.json', JSON.stringify(scenario.issues));
-      const before = readAll(fixture.file, peer.tasks, fixture.idea, peer.idea);
-
-      // Act
-      const result = runNode(fixture.script, [
-        'plan-import', fixture.file, '--spec', SPEC_PATH, '--root', fixture.root, '--from', bdFile, '--json',
-      ]);
-
-      // Assert
-      assert.equal(result.code, 2, `${scenario.name}: ${result.out}`);
-      assert.match(result.out, scenario.refusal, scenario.name);
-      assert.doesNotMatch(result.out, /dude-peer|bd create|lifecycle number/, scenario.name);
-      assert.deepEqual(readAll(fixture.file, peer.tasks, fixture.idea, peer.idea), before, scenario.name);
-      if (scenario.name !== 'already represented') {
-        assert.throws(() => inspectImportInventory(scenario.issues, { specPath: SPEC_PATH }), scenario.refusal, scenario.name);
-        assert.doesNotThrow(() => inspectImportInventory(scenario.issues, { specPath: PEER_PREFIX_SPEC_PATH }), scenario.name);
-      }
-    } finally {
-      fs.rmSync(fixture.root, { recursive: true, force: true });
-    }
-  }
-});
-
-test('plan-import rejects duplicate durable task keys in existing Beads issues', () => {
-  const { root, script, file } = stage();
-  try {
-    const bdFile = path.join(root, 'duplicate-task-keys.json');
-    fs.writeFileSync(bdFile, JSON.stringify([
-      { id: 'dude-a', type: 'task', description: `spec: ${SPEC_PATH}\nTask: T002@bbbbbbbb first` },
-      { id: 'dude-b', type: 'task', description: `spec: ${SPEC_PATH}\nTask: T002@bbbbbbbb second` },
-    ]));
-
-    const result = runNode(script, [
-      'plan-import', file,
-      '--spec', SPEC_PATH,
-      '--root', root,
-      '--from', bdFile,
-    ]);
-
-    assert.equal(result.code, 2);
-    assert.match(result.out, /duplicate durable task key T002@bbbbbbbb.*dude-a, dude-b/);
-    assert.doesNotMatch(result.out, /bd create/);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('plan-import rejects duplicate feature epic identities', () => {
-  const { root, script, file } = stage();
-  try {
-    const bdFile = path.join(root, 'duplicate-feature-identities.json');
-    fs.writeFileSync(bdFile, JSON.stringify([
-      { id: 'dude-epic-a', type: 'epic', description: `spec: ${SPEC_PATH}\nEpic: A` },
-      { id: 'dude-epic-b', issue_type: 'epic', description: `spec: ${SPEC_PATH}\nEpic: B` },
-    ]));
-
-    const result = runNode(script, [
-      'plan-import', file,
-      '--spec', SPEC_PATH,
-      '--root', root,
-      '--from', bdFile,
-    ]);
-
-    assert.equal(result.code, 2);
-    assert.match(result.out, /duplicate feature identity.*dude-epic-a, dude-epic-b/);
-    assert.doesNotMatch(result.out, /bd create/);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('plan-import treats either conflicting type field as epic without precedence', () => {
-  const scenarios = [
-    { id: 'dude-type-epic', type: 'EPIC', issue_type: 'task' },
-    { id: 'dude-issue-type-epic', type: 'task', issue_type: 'ePiC' },
-  ];
-
-  for (const scenario of scenarios) {
-    // Arrange
-    const { root, script, file } = stage();
-    try {
-      const bdFile = path.join(root, 'conflicting-epic-type.json');
-      fs.writeFileSync(bdFile, JSON.stringify([{
-        ...scenario,
-        status: 'deferred',
-        description: `spec: ${SPEC_PATH}\nEpic: Existing feature`,
-      }]));
-
-      // Act
-      const result = runNode(script, [
-        'plan-import', file,
-        '--spec', SPEC_PATH,
-        '--root', root,
-        '--from', bdFile,
-      ]);
-
-      // Assert
-      assert.equal(result.code, 2, result.out);
-      assert.match(result.out, /already represented/);
-      assert.match(result.out, new RegExp(scenario.id));
-      assert.doesNotMatch(result.out, /bd create/);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
-  }
-});
-
-test('plan-import rejects duplicate defined-idea feature identities', () => {
-  const { root, script, file } = stage();
-  try {
-    const fakeBd = stageFakeBd(root);
-    fs.writeFileSync(
-      path.join(root, '.dude/ideas/002-duplicate.md'),
-      ideaLedger(SPEC_PATH, 'defined', 'Duplicate.', 'duplicate'),
-    );
-
-    const result = runNode(script, [
-      'plan-import', file,
-      '--spec', SPEC_PATH,
-      '--root', root,
-      '--bd', fakeBd.script,
-    ]);
-
-    assert.equal(result.code, 2);
-    assert.match(result.out, /duplicate defined idea owners.*\.dude\/ideas\/001-x\.md, \.dude\/ideas\/002-duplicate\.md.*FEATURE_OWNER_DUPLICATE/s);
-    assertBdNotQueried(fakeBd, result, 'duplicate owner');
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('plan-import rejects missing or invalid defined idea owners before querying Beads', () => {
-  const scenarios = [
-    {
-      name: 'missing ideas root',
-      mutate: ({ root }) => fs.rmSync(path.join(root, '.dude/ideas'), { recursive: true }),
-      expected: /FEATURE_IDEAS_ROOT_MISSING/,
-    },
-    {
-      name: 'empty ideas root with no owner',
-      mutate: ({ idea }) => fs.rmSync(idea),
-      expected: /FEATURE_OWNER_NOT_FOUND/,
-    },
-    {
-      name: 'malformed frontmatter',
-      mutate: ({ idea }) => fs.writeFileSync(idea, `---\nstatus: defined\nspec_path: ${SPEC_PATH}\n\n## Idea\n\nBroken.\n`),
-      expected: /\.dude\/ideas\/001-x\.md.*closing delimiter.*FEATURE_FRONTMATTER_MALFORMED/s,
-    },
-    {
-      name: 'defined idea without spec_path',
-      mutate: ({ idea }) => fs.writeFileSync(idea, ideaLedger(null)),
-      expected: /FEATURE_SPEC_PATH_MISSING/,
-    },
-    {
-      name: 'noncanonical spec_path',
-      mutate: ({ idea }) => fs.writeFileSync(idea, ideaLedger('specs/x/spec.md')),
-      expected: /FEATURE_SPEC_PATH_INVALID/,
-    },
-    {
-      name: 'dangling spec_path',
-      mutate: ({ root }) => {
-        writeFixture(root, '.dude/ideas/002-missing.md', ideaLedger('.dude/specs/002-missing/spec.md', 'defined', 'Missing.', 'missing'));
-      },
-      expected: /FEATURE_SPEC_PATH_DANGLING/,
-    },
-    {
-      name: 'mismatched defined owner',
-      mutate: ({ root, idea }) => {
-        fs.rmSync(idea);
-        writeFixture(root, '.dude/specs/002-other/spec.md', '# Other\n');
-        writeFixture(root, '.dude/ideas/002-other.md', ideaLedger('.dude/specs/002-other/spec.md', 'defined', 'Other.', 'other'));
-      },
-      expected: /FEATURE_OWNER_NOT_FOUND/,
-    },
-    // FR-029 (T034): strict owner-metadata violations. These stage the engine
-    // from .github, so they stay RED (the stale engine resolves an owner and
-    // Beads is queried) until the Coder regenerates .github with the strict
-    // grammar and the FEATURE_DRAFT_SPEC_PATH diagnostic.
-    {
-      name: 'quoted canonical key',
-      mutate: ({ idea }) => fs.writeFileSync(
-        idea,
-        ideaLedger().replace('---\ntitle: x', '---\n"title": Example\ntitle: x'),
-      ),
-      expected: /FEATURE_FRONTMATTER_MALFORMED/,
-    },
-    {
-      name: 'draft owner with resolvable spec_path',
-      mutate: ({ root }) => {
-        writeFixture(root, '.dude/specs/002-draftish/spec.md', '# Draftish\n');
-        writeFixture(root, '.dude/ideas/002-draftish.md', ideaLedger('.dude/specs/002-draftish/spec.md', 'draft', 'Draftish.', 'draftish'));
-      },
-      expected: /FEATURE_DRAFT_SPEC_PATH/,
-    },
-    {
-      name: 'unsupported top-level data',
-      mutate: ({ idea }) => fs.writeFileSync(
-        idea,
-        ideaLedger().replace('\n---\n\n## Idea', '\n- orphan\n---\n\n## Idea'),
-      ),
-      expected: /FEATURE_FRONTMATTER_MALFORMED/,
-    },
-  ];
-
-  for (const scenario of scenarios) {
-    const fixture = stage();
-    try {
-      const fakeBd = stageFakeBd(fixture.root);
-      const tasksBefore = fs.readFileSync(fixture.file);
-      scenario.mutate(fixture);
-
-      const result = runNode(fixture.script, [
-        'plan-import', fixture.file,
-        '--spec', SPEC_PATH,
-        '--root', fixture.root,
-        '--bd', fakeBd.script,
-        '--json',
-      ]);
-
-      assert.equal(result.code, 2, `${scenario.name}: ${result.out}`);
-      assert.match(result.out, scenario.expected, scenario.name);
-      assertBdNotQueried(fakeBd, result, scenario.name);
-      assert.deepEqual(fs.readFileSync(fixture.file), tasksBefore, scenario.name);
-    } finally {
-      fs.rmSync(fixture.root, { recursive: true, force: true });
-    }
-  }
-});
-
-test('plan-import requires canonical ideas to be direct Markdown file children', () => {
-  const scenarios = [
-    {
-      name: 'empty nested idea directory',
-      mutate: ({ root }) => fs.mkdirSync(path.join(root, '.dude/ideas/nested'), { recursive: true }),
-      expected: /\.dude\/ideas\/nested.*FEATURE_IDEA_ENTRY_UNSUPPORTED/s,
-    },
-    {
-      name: 'non-Markdown idea entry',
-      mutate: ({ root }) => writeFixture(root, '.dude/ideas/notes.txt', 'not an idea\n'),
-      expected: /\.dude\/ideas\/notes\.txt.*FEATURE_IDEA_ENTRY_UNSUPPORTED/s,
-    },
-  ];
-
-  for (const scenario of scenarios) {
-    const fixture = stage();
-    try {
-      const fakeBd = stageFakeBd(fixture.root);
-      scenario.mutate(fixture);
-      const result = runNode(fixture.script, [
-        'plan-import', fixture.file,
-        '--spec', SPEC_PATH,
-        '--root', fixture.root,
-        '--bd', fakeBd.script,
-      ]);
-
-      assert.equal(result.code, 2, `${scenario.name}: ${result.out}`);
-      assert.match(result.out, scenario.expected, scenario.name);
-      assertBdNotQueried(fakeBd, result, scenario.name);
-    } finally {
-      fs.rmSync(fixture.root, { recursive: true, force: true });
-    }
-  }
-});
-
-test('plan-import rejects symbolic-link idea entries before querying Beads', { skip: POSIX_SKIP }, () => {
-  const fixture = stage();
-  try {
-    const fakeBd = stageFakeBd(fixture.root);
-    const outside = writeFixture(fixture.root, 'outside.md', ideaLedger());
-    fs.symlinkSync(outside, path.join(fixture.root, '.dude/ideas/link.md'));
-
-    const result = runNode(fixture.script, [
-      'plan-import', fixture.file,
-      '--spec', SPEC_PATH,
-      '--root', fixture.root,
-      '--bd', fakeBd.script,
-    ]);
-
-    assert.equal(result.code, 2, result.out);
-    assert.match(result.out, /\.dude\/ideas\/link\.md.*FEATURE_IDEA_ENTRY_UNSUPPORTED/s);
-    assertBdNotQueried(fakeBd, result, 'symbolic-link idea entry');
-  } finally {
-    fs.rmSync(fixture.root, { recursive: true, force: true });
-  }
-});
-
-test('plan-import rejects FIFO idea entries before querying Beads', { skip: POSIX_SKIP }, (context) => {
-  const fixture = stage();
-  try {
-    const fakeBd = stageFakeBd(fixture.root);
-    const fifo = path.join(fixture.root, '.dude/ideas/pipe.md');
-    const created = spawnSync('mkfifo', [fifo], { encoding: 'utf8' });
-    if (created.error || created.status !== 0) {
-      return context.skip(`mkfifo unavailable: ${created.error?.message || created.stderr || created.status}`);
-    }
-
-    const result = runNode(fixture.script, [
-      'plan-import', fixture.file,
-      '--spec', SPEC_PATH,
-      '--root', fixture.root,
-      '--bd', fakeBd.script,
-    ]);
-
-    assert.equal(result.code, 2, result.out);
-  assert.match(result.out, /\.dude\/ideas\/pipe\.md.*FEATURE_IDEA_ENTRY_UNSUPPORTED/s);
-    assertBdNotQueried(fakeBd, result, 'FIFO idea entry');
-  } finally {
-    fs.rmSync(fixture.root, { recursive: true, force: true });
-  }
-});
-
-test('plan-import ignores unrelated noncanonical directories and queries the complete inventory', () => {
-  const fixture = stage();
-  try {
-    writeFixture(fixture.root, 'notes/archive/readme.md', '# Unrelated\n');
-    writeFixture(fixture.root, '.cache/tool/state.json', '{}\n');
-    const fakeBd = stageFakeBd(fixture.root);
-
-    const result = runNode(fixture.script, [
-      'plan-import', fixture.file,
-      '--spec', SPEC_PATH,
-      '--root', fixture.root,
-      '--bd', fakeBd.script,
-      '--json',
-    ]);
-
-    assert.equal(result.code, 0, result.out);
-    assert.equal(JSON.parse(result.out).idea_path, IDEA_PATH);
-    assert.deepEqual(
-      JSON.parse(fs.readFileSync(fakeBd.argsFile, 'utf8')),
-      ['list', '--all', '--limit', '0', '--json'],
-    );
-    assert.equal(fs.readFileSync(fakeBd.outputFile, 'utf8'), '[]\n');
-  } finally {
-    fs.rmSync(fixture.root, { recursive: true, force: true });
-  }
-});
-
-test('plan-import rejects unrelated resolver errors before querying Beads', () => {
-  const fixture = stage();
-  try {
-    const fakeBd = stageFakeBd(fixture.root);
-    writeFixture(fixture.root, '.dude/ideas/002-unrelated.md', 'not frontmatter\n');
-
-    const result = runNode(fixture.script, [
-      'plan-import',
-      fixture.file,
-      '--spec',
-      SPEC_PATH,
-      '--root',
-      fixture.root,
-      '--bd',
-      fakeBd.script,
-      '--json',
-    ]);
-
-    assert.equal(result.code, 2, result.out);
-    assert.match(result.out, /\.dude\/ideas\/002-unrelated\.md.*FEATURE_FRONTMATTER_MALFORMED/s);
-    assertBdNotQueried(fakeBd, result, 'unrelated resolver error');
-  } finally {
-    fs.rmSync(fixture.root, { recursive: true, force: true });
-  }
-});
-
-test('plan-import rejects symlinked workspace and canonical feature targets before querying Beads', { skip: POSIX_SKIP }, () => {
-  const scenarios = [
-    {
-      name: 'workspace root',
-      mutate: (fixture) => {
-        const linkedRoot = `${fixture.root}-link`;
-        fs.symlinkSync(fixture.root, linkedRoot, 'dir');
-        return {
-          root: linkedRoot,
-          file: path.join(linkedRoot, ...SPEC_PATH.replace(/spec\.md$/, 'tasks.md').split('/')),
-          cleanup: () => fs.unlinkSync(linkedRoot),
-        };
-      },
-      expected: /workspace root must not be a symbolic link/,
-    },
-    {
-      name: 'canonical tasks.md',
-      mutate: (fixture) => {
-        const outside = writeFixture(fixture.root, 'outside-tasks.md', FIXTURE);
-        fs.rmSync(fixture.file);
-        fs.symlinkSync(outside, fixture.file);
-        return { root: fixture.root, file: fixture.file, cleanup: () => {} };
-      },
-      expected: /unsafe mutation target.*tasks\.md.*contains symbolic link/,
-    },
-    {
-      name: 'canonical spec.md',
-      mutate: (fixture) => {
-        const spec = path.join(fixture.root, ...SPEC_PATH.split('/'));
-        const outside = writeFixture(fixture.root, 'outside-spec.md', '# Outside\n');
-        fs.rmSync(spec);
-        fs.symlinkSync(outside, spec);
-        return { root: fixture.root, file: fixture.file, cleanup: () => {} };
-      },
-      expected: /unsafe mutation target.*spec\.md.*contains symbolic link/,
-    },
-  ];
-
-  for (const scenario of scenarios) {
-    const fixture = stage();
-    let cleanup = () => {};
-    try {
-      const fakeBd = stageFakeBd(fixture.root);
-      const invocation = scenario.mutate(fixture);
-      cleanup = invocation.cleanup;
-      const result = runNode(fixture.script, [
-        'plan-import', invocation.file,
-        '--spec', SPEC_PATH,
-        '--root', invocation.root,
-        '--bd', fakeBd.script,
-      ]);
-
-      assert.equal(result.code, 2, `${scenario.name}: ${result.out}`);
-      assert.match(result.out, scenario.expected, scenario.name);
-      assertBdNotQueried(fakeBd, result, scenario.name);
-    } finally {
-      cleanup();
-      fs.rmSync(fixture.root, { recursive: true, force: true });
-    }
-  }
-});
-
-test('plan-import rejects malformed or unrecognized Beads list JSON', () => {
-  const { root, script, file } = stage();
-  try {
-    for (const [name, content, expected] of [
-      ['malformed.json', '{', /malformed JSON/],
-      ['unexpected.json', '{"items":[]}', /unrecognized JSON shape/],
-    ]) {
-      const bdFile = path.join(root, name);
-      fs.writeFileSync(bdFile, content);
-      const result = runNode(script, [
-        'plan-import', file,
-        '--spec', SPEC_PATH,
-        '--root', root,
-        '--from', bdFile,
-      ]);
-      assert.equal(result.code, 2);
-      assert.match(result.out, expected);
-      assert.doesNotMatch(result.out, /bd create/);
-    }
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('beads.mjs plan-import refuses a malformed tasks.md', () => {
-  const { root, script, file } = stage();
-  try {
-    fs.writeFileSync(file, '## Setup\n- [ ] T001@aaaaaaaa ok\n- [z] T002@bbbbbbbb bad glyph\n');
-    const r = runNode(script, ['plan-import', file, '--spec', SPEC_PATH, '--root', root]);
-    assert.equal(r.code, 2);
-    assert.match(r.out, /structural issues|malformed/);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('beads.mjs plan-import rejects a spec from a different canonical feature directory', () => {
-  const { root, script, file } = stage();
-  try {
-    const otherSpec = path.join(root, '.dude/specs/other/spec.md');
-    fs.mkdirSync(path.dirname(otherSpec), { recursive: true });
-    fs.writeFileSync(otherSpec, '# Other\n');
-
-    const result = runNode(script, [
-      'plan-import',
-      file,
-      '--spec',
-      '.dude/specs/other/spec.md',
-      '--root',
-      root,
-    ]);
-
-    assert.equal(result.code, 2);
-    assert.match(result.out, /same canonical feature directory|feature identity/i);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('beads.mjs plan-import rejects a missing canonical spec file', () => {
-  const { root, script, file } = stage();
-  try {
-    fs.rmSync(path.join(root, ...SPEC_PATH.split('/')));
-    const result = runNode(script, [
-      'plan-import',
-      file,
-      '--spec',
-      SPEC_PATH,
-      '--root',
-      root,
-    ]);
-    assert.equal(result.code, 2);
-    assert.match(result.out, /spec.*not found|missing.*spec/i);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
 
 test('beads.mjs mirror applies bd statuses back into tasks.md', () => {
   const { root, script, file, idea } = stage();
@@ -1658,6 +943,24 @@ test('beads.mjs mirror rejects duplicate conflicting mappings without writing', 
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('beads.mjs mirror ignores a bug that only mentions tasks', () => {
+  const spec = `spec: ${SPEC_PATH}`;
+  const result = runMirrorFixture({
+    inventory: JSON.stringify([
+      { id: 'dude-a', type: 'task', status: 'closed', title: 'Schema', description: `${spec}\nTask: T002@bbbbbbbb` },
+      { id: 'dude-b', type: 'task', status: 'closed', title: 'T003@cccccccc [US1] Build the "core"', description: spec },
+      { id: 'dude-c', type: 'bug', status: 'open', title: 'Crash', description: `${spec}\nFound while working on T002@bbbbbbbb.` },
+      { id: 'dude-d', type: 'bug', status: 'open', title: 'Crash after T003@cccccccc', description: `${spec}\nSee T002@bbbbbbbb and T003@cccccccc.` },
+    ]),
+    write: true,
+  });
+
+  assert.equal(result.code, 0, result.out);
+  assert.equal(result.tasksAfter.toString(), FIXTURE
+    .replace('- [ ] T002@bbbbbbbb', '- [x] T002@bbbbbbbb')
+    .replace('- [~] T003@cccccccc', '- [x] T003@cccccccc'));
 });
 
 test('duplicate-prefix: mirror applies only the exact selected first-line identity beside a same-prefix peer', async () => {
@@ -2219,9 +1522,9 @@ const INVALID_MIRROR_INVENTORIES = [
   { name: 'non-array issues property', inventory: '{"issues":{}}', expected: /unrecognized JSON shape/i },
   { name: 'non-object issue', inventory: '[null]', expected: /malformed issue at index 0/i },
   {
-    name: 'issue without string description',
-    inventory: '[{"id":"dude-no-description","type":"task","status":"closed"}]',
-    expected: /issue at index 0 is missing a string description/i,
+    name: 'issue with a description that is not a string',
+    inventory: '[{"id":"dude-bad-description","type":"task","status":"closed","description":7}]',
+    expected: /issue at index 0 has a description that isn't a string/i,
   },
 ];
 
@@ -2251,6 +1554,7 @@ test('regression: mirror accepts strict array and issues-envelope inventories', 
   const inventories = [
     ['JSON array', JSON.stringify([issue])],
     ['issues envelope', JSON.stringify({ issues: [issue] })],
+    ['an issue without a description, which Beads leaves out', JSON.stringify([issue, { id: 'dude-bare', type: 'bug', status: 'open' }])],
   ];
   const expectedTasks = Buffer.from(
     FIXTURE.replace('- [ ] T002@bbbbbbbb [US1] Schema', '- [x] T002@bbbbbbbb [US1] Schema'),
@@ -2427,16 +1731,9 @@ test('beads.mjs mirror --write succeeds despite unrelated directories', () => {
 });
 
 test('beads.mjs refuses a noncanonical feature identity without migration advice', () => {
-  const { root, script, file } = stage();
+  const { root, script, file, emptyBd } = stage();
   try {
-    const result = runNode(script, [
-      'plan-import',
-      file,
-      '--spec',
-      'specs/x/spec.md',
-      '--root',
-      root,
-    ]);
+    const result = runNode(script, ['mirror', file, '--spec', 'specs/x/spec.md', '--root', root, '--from', emptyBd]);
     assert.equal(result.code, 2);
     assert.match(result.out, /feature identity requires canonical \.dude\/specs\/<feature>\/\{spec\.md,tasks\.md\} paths/);
     assert.doesNotMatch(result.out, /migrat/i);

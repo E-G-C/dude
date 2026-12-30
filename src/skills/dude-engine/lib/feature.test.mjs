@@ -97,7 +97,10 @@ test('067 Work type: classification reads only the allowed tokens and leaves sca
   assert.deepEqual(WORK_INTENTS, ['create', 'fix', 'maintain', 'explore']);
   assert.deepEqual(WORK_DOMAINS, ['code', 'design', 'writing', 'video']);
   assert.deepEqual(featureRuntime.CANONICAL_IDEA_KEYS, [
-    'title', 'slug', 'status', 'spec_path', 'depends-on', 'work_intent', 'work_domain',
+    'title', 'slug', 'status', 'spec_path', 'depends-on', 'epic', 'work_intent', 'work_domain',
+  ]);
+  assert.deepEqual(featureRuntime.PRESERVED_IDEA_KEYS, [
+    'title', 'slug', 'depends-on', 'epic', 'work_intent', 'work_domain',
   ]);
   const read = (lines) => {
     const { scalars } = parseFrontmatterScalars(`---\n${lines}---\n`);
@@ -719,6 +722,34 @@ test('inventory leaves an idea without a depends-on field unaffected', () => {
       { ideaPath: '.dude/ideas/002-declared.md', specPath: '.dude/specs/002-declared/spec.md' },
     ]);
     assert.deepEqual(result.diagnostics, []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('106: the reader returns the dependencies and the mark, and only epic: true is a valid mark', () => {
+  const read = (lines) => (
+    featureRuntime.readDependencies(parseFrontmatterScalars(`---\n${lines}---\n`).scalars)
+  );
+  assert.deepEqual(read(''), { dependsOn: [], epic: false });
+  assert.deepEqual(read('depends-on: alpha beta,alpha\nepic: true\n'), { dependsOn: ['alpha', 'beta'], epic: true });
+  assert.deepEqual(read('depends-on: Not A Slug!\nepic: yes\n'), { dependsOn: null, epic: null });
+
+  const root = temporaryRoot();
+  const ideaPath = '.dude/ideas/001-goal.md';
+  try {
+    for (const [line, codes] of [
+      ['epic: true', []],
+      ['epic:', ['FEATURE_EPIC_INVALID']],
+      ['epic: false', ['FEATURE_EPIC_INVALID']],
+      ['epic: "true"', ['FEATURE_EPIC_INVALID']],
+      ['epic: True', ['FEATURE_EPIC_INVALID']],
+    ]) {
+      write(root, ideaPath, ledger('draft', '', 'goal').replace('---\n\n## Idea', `${line}\n---\n\n## Idea`));
+      const { diagnostics } = inventoryLifecycleIdentities({ root });
+      assert.deepEqual(diagnostics.map(({ path: file, code, severity }) => [file, code, severity]),
+        codes.map((code) => [ideaPath, code, 'error']), line);
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

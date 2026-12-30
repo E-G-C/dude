@@ -43,10 +43,12 @@ function definitionFile(relativePath, bytes) {
 
 /**
  * @param {string} logEntry
- * @param {{idea?:string,openQuestions?:string,assumptions?:string,newline?:string,terminalNewline?:boolean}} [options]
+ * @param {{idea?:string,openQuestions?:string,assumptions?:string,newline?:string,terminalNewline?:boolean,logAfterRegion?:boolean}} [options]
  */
 function definitionOwnerBytes(logEntry, options = {}) {
   const newline = options.newline ?? '\n';
+  const log = ['## Coordinator Log', '', `- ${logEntry}`];
+  const managedEnd = '<!-- dude:managed:end -->';
   const text = [
     '---',
     'title: Pre-work Log Learning',
@@ -72,10 +74,7 @@ function definitionOwnerBytes(logEntry, options = {}) {
     '',
     '- Keep the promised outcome unchanged.',
     '',
-    '## Coordinator Log',
-    '',
-    `- ${logEntry}`,
-    '<!-- dude:managed:end -->',
+    ...(options.logAfterRegion ? [managedEnd, '', ...log] : [...log, managedEnd]),
   ].join(newline);
   return Buffer.from(options.terminalNewline === false ? text : `${text}${newline}`);
 }
@@ -452,18 +451,20 @@ function createDirectoryLink(target, link) {
   fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir');
 }
 
-test('067 Work type: atomic re-definition preserves classified and unclassified owner bytes', () => {
-  for (const lines of [
-    'work_intent: fix\n',
-    'work_domain: code\n',
-    'work_intent : "fix"  \nwork_domain:\t\'code\'\t\n',
-    'work_intent:\nwork_domain: unknown\n',
-    '',
-  ]) {
+test('atomic re-definition preserves every other frontmatter line, with the log in or after the managed region', () => {
+  for (const [lines, logAfterRegion] of /** @type {Array<[string, boolean]>} */ ([
+    ['work_intent: fix\n', false],
+    ['work_domain: code\n', false],
+    ['work_intent : "fix"  \nwork_domain:\t\'code\'\t\n', false],
+    ['work_intent:\nwork_domain: unknown\n', false],
+    ['', false],
+    ['depends-on: alpha, beta\nepic: true\n', false],
+    ['depends-on: alpha, beta\nepic: true\n', true],
+  ])) {
     withTemporaryDirectory((root) => {
       const current = definitionFixtureBytes();
-      current.owner = Buffer.from(current.owner.toString('utf8')
-        .replace('---\n\n## Idea', `${lines}---\n\n## Idea`));
+      current.owner = Buffer.from(definitionOwnerBytes('2026-01-01 recovery authorized', { logAfterRegion })
+        .toString('utf8').replace('---\n\n## Idea', `${lines}---\n\n## Idea`));
       const staged = {
         owner: Buffer.from(current.owner.toString('utf8').replace(
           '- 2026-01-01 recovery authorized\n',
@@ -488,10 +489,12 @@ test('067 Work type: atomic re-definition preserves classified and unclassified 
   }
 });
 
-test('067 Work type: atomic re-definition refuses added, removed, or changed classification lines before writes', () => {
+test('atomic re-definition refuses added, removed, or changed classification, dependency, and Epic lines before writes', () => {
   for (const [key, value, other] of [
     ['work_intent', 'fix', 'create'],
     ['work_domain', 'code', 'design'],
+    ['depends-on', 'alpha, beta', 'alpha'],
+    ['epic', 'true', 'false'],
   ]) {
     const line = `${key}: ${value}\n`;
     for (const [name, currentLine, stagedLine] of [
@@ -1321,10 +1324,16 @@ test('T003 Coordinator Log must remain one terminal append-only complete section
       '<!-- dude:managed:end -->',
       '- incomplete append<!-- dude:managed:end -->',
     )],
+    ['second log after the region', (text) => `${text}\n## Coordinator Log\n\n- second\n`, true],
+    ['section after a log after the region', (text) => `${text}\n## Later\n`, true],
+    ['earlier line of a log after the region altered', (text) => text.replace('authorized', 'refused'), true],
   ];
-  for (const [name, mutate] of cases) {
+  for (const [name, mutate, logAfterRegion] of cases) {
     withTemporaryDirectory((root) => {
-      const current = definitionFixtureBytes();
+      const current = {
+        ...definitionFixtureBytes(),
+        owner: definitionOwnerBytes('2026-01-01 recovery authorized', { logAfterRegion }),
+      };
       const staged = { ...current, owner: Buffer.from(mutate(current.owner.toString('utf8'))) };
       writeDefinitionFixture(root, current);
       const before = snapshotTree(root);
