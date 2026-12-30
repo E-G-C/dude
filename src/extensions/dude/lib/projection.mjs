@@ -10,6 +10,7 @@
 
 import { isUtf8 } from 'node:buffer';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -429,7 +430,9 @@ function gitConfigAllowsLocalDiscovery() {
 /**
  * Establish absence only for default local discovery, not a replacement for
  * bd's database resolver. A footprint (including a dangling link) or uncertain
- * location requires a working authority read. Only hashes leave this check.
+ * location requires a working authority read. A `.beads` in the home folder is
+ * no footprint, because bd keeps its own files there and passes over it when it
+ * looks for a board. Only hashes leave this check.
  * @param {string} root
  * @param {ReturnType<typeof projectionOperation>} operation
  */
@@ -466,7 +469,8 @@ function trackingAbsenceIdentity(root, operation) {
         const stat = fs.lstatSync(directory);
         if (!stat.isDirectory() || stat.isSymbolicLink()
           || path.relative(directory, fs.realpathSync(directory)) !== '') throw unavailable();
-        if (statOrMissing(path.join(directory, '.beads'))) throw unavailable();
+        if (statOrMissing(path.join(directory, '.beads'))
+          && path.relative(directory, fs.realpathSync(os.homedir())) !== '') throw unavailable();
         const git = statOrMissing(path.join(directory, '.git'));
         let gitEvidence = null;
         if (git) {
