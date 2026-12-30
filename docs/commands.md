@@ -1490,15 +1490,16 @@ outputs, and context actions (`Open app`/`All apps`, `Remove app`,
 pack-action dialog from the context drawer closes the drawer first so only one
 modal stays active. Uninstalled available apps are never served or invoked.
 
-Installed mini-apps run in an isolated `sandbox="allow-scripts"` offline iframe
-bound to a per-launch typed bridge. Canvas synchronizes live theme tokens across
-Clearline, Dude, Strata, and `Follow GitHub app theme` without reloading the
-iframe or clearing drafts. Invocations route through server-validated
-pack-owned skills or agents, report truthful `sent` (`applied: false`) receipts
-and session guards (`blocked_by_pending`, `busy`, `unavailable`, and `uncertain`
-with zero automatic replay), surface stale-revision `Reload app` notices and
-distinct app-only versus full-pack removal notices, and allow only host-mediated
-`copy` and `download` outputs.
+There are [two kinds of mini-app](pack-mini-apps.md), shown as `Kind` in the
+inspector. Canvas draws a declarative app itself and shows Dude's result in it,
+where you can run another pass. An iframe app runs its own interface in an
+isolated, offline frame. It gets no result back, only a receipt that your work
+was `sent`, and Canvas doesn't resend your work if delivery is uncertain. While
+open, both kinds switch themes with Canvas without losing your draft, send work
+only to skills and agents of their own pack or core Dude, and tell you why if
+nothing can be sent. A notice offers `Reload app` for a new version or says
+whether only the app or its whole pack was removed. Output leaves an app only
+through `copy` or `download`.
 
 The `writing` pack ships **Prose Polisher**, routed exclusively to
 `dude-pack-writing-style` and `dude-pack-writing-avoid-ai-tropes`. It accepts
@@ -1506,7 +1507,8 @@ plain UTF-8 `.md`, `.markdown`, and `.txt` files up to 256 KiB (plus local
 sample drafts; `.docx`, binary, and oversized files are rejected without
 clearing the loaded draft), supports `full`, `plain`, and `tropes` pass modes
 with an optional focus note, and renders a Before/After line diff (`-`, `+`,
-`=` markers) with `Copy revised text` and `Download as new file`.
+`=` markers) with `Copy revised text` and, for `notes.md`,
+`Download notes-polished.md`.
 
 #### Team & knowledge catalogs
 
@@ -3170,12 +3172,12 @@ tiles, single-click `Available` install (`add-app`/`install`) with focus return,
 non-overwriting `Install app`/`Remove app` across `Apps` and `Settings > Packs`,
 optional mini-app opt-out on `Install <pack>` preserving `exclude_apps: true`
 across plain `Refresh`, zero checkboxes on `Refresh`/`Remove`/non-app dialogs,
-the real `writing`-pack Prose Polisher OOPIF sandbox lifecycle (`0` external
+a test app's iframe sandbox plus the declarative Prose Polisher (`0` external
 requests and `0` console errors, `.md`/`.markdown`/`.txt` drops and
 `.docx`/binary/`>256 KiB` refusals preserving drafts, live 9-theme sync without
 reload, `full`/`plain`/`tropes` passes, session guards with zero replay on
 `uncertain`, stale-revision `Reload app`, distinct app-only versus full-pack
-removal notices, Before/After line diff stacking below `680 px`, host-mediated
+removal notices, Before/After line diff stacking below `768 px`, host-mediated
 `copy` with clipboard-denied fallback, and non-destructive `download`), WCAG 2.2
 AA contrast, `forced-colors: active`, `1440`/`768`/`420`/`360`/`200%` zoom, and
 Round 7 Design Close structural and visual parity against

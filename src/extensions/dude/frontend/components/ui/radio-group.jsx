@@ -3,12 +3,14 @@ import { Radio as BaseRadio } from '@base-ui/react/radio';
 import { RadioGroup as BaseRadioGroup } from '@base-ui/react/radio-group';
 import { cn } from '../../lib/utils.js';
 
+// No grid: if a line has a `min-height`, WebKit keeps the height of its row in a grid when the window gets narrower,
+// and the text runs into the next line (see the top of styles.css).
 export function RadioGroup({ className, ref, ...props }) {
   return (
     <BaseRadioGroup
       ref={ref}
       data-slot="radio-group"
-      className={cn('grid gap-2 min-w-0', className)}
+      className={cn('flex flex-col gap-2 min-w-0', className)}
       {...props}
     />
   );
