@@ -780,6 +780,10 @@ test('066 optional-Beads local and linked absence must be safe while footprints 
       write(parent, '.beads/config.yaml', 'fixture: true\n');
       write(root, '.git/HEAD', 'ref: refs/heads/main\n');
     } },
+    { name: 'home folder .beads that Beads keeps for itself', available: true, home: true, setup(parent) {
+      write(parent, '.beads/machine-id', 'fixture\n');
+      write(parent, '.beads/config.yaml', 'fixture: true\n');
+    } },
     { name: 'main worktree .beads', setup(parent, root) {
       const { main } = optionalBeadsWorktree(parent, root);
       write(main, '.beads/config.yaml', 'fixture: true\n');
@@ -864,7 +868,7 @@ test('066 optional-Beads local and linked absence must be safe while footprints 
           }) });
           const injectedEmpty = await pair({ runBd: () => ({ status: 0, stdout: '[]', stderr: '' }) });
           console.log(JSON.stringify({ absent, injectedNoDatabase, injectedEmpty }));
-        `, { env: OPTIONAL_BEADS_APP_GIT_ENV });
+        `, { env: { ...OPTIONAL_BEADS_APP_GIT_ENV, ...(layout.home && { HOME: parent, USERPROFILE: parent }) } });
         for (const pair of [result.absent, result.injectedNoDatabase]) {
           if (layout.available) {
             assert.equal(pair.index.coverage.work.state, 'current');
