@@ -5674,7 +5674,7 @@ body,
   .dude-rqa-choices-legend { font-size: var(--dude-text-200, 12px); font-weight: 500; color: var(--dude-fg-muted); }
   .dude-rqa-choices { gap: 0; }
   .dude-rqa-choice { display: flex; align-items: flex-start; gap: 10px; min-height: 36px; padding: 8px 10px; border: 0; border-left: 2px solid transparent; border-radius: var(--dude-radius-md, 4px); background-color: transparent; color: var(--dude-fg-default); cursor: pointer; min-width: 0; }
-  .dude-rqa-choice + .dude-rqa-choice { border-top: 1px solid var(--dude-border-muted); border-top-left-radius: 0; border-top-right-radius: 0; }
+  .dude-rqa-choice:not(:first-child) { border-top: 1px solid var(--dude-border-muted); border-top-left-radius: 0; border-top-right-radius: 0; }
   .dude-rqa-choice:hover { background-color: var(--dude-bg-hover); }
   .dude-rqa-choice-rec { border-left: 2px dashed var(--dude-accent-emphasis); background-color: var(--dude-info-subtle); border-radius: 0 var(--dude-radius-md, 4px) var(--dude-radius-md, 4px) 0; }
   .dude-rqa-choice-sel { border-left: 2px solid var(--dude-accent-emphasis); background-color: var(--dude-accent-subtle); border-radius: 0 var(--dude-radius-md, 4px) var(--dude-radius-md, 4px) 0; }
@@ -6529,12 +6529,12 @@ body,
 }
 
 /* Here, Markdown is a part of a line. */
-:is(.dude-track, .dude-next-question, .dude-next-recommended) .dude-markdown {
+:is(.dude-track, .dude-next-question, .dude-next-recommended, .dude-rqa-choice-desc) .dude-markdown {
   display: contents;
   color: inherit;
 }
 
-:is(.dude-track, .dude-next-question, .dude-next-recommended) .dude-markdown > p {
+:is(.dude-track, .dude-next-question, .dude-next-recommended, .dude-rqa-choice-desc) .dude-markdown > p {
   display: inline;
 }
 
@@ -6600,7 +6600,7 @@ body,
   color: var(--dude-accent-fg);
 }
 
-/* Each of these tiles is a button: an answer with what it leads to, or one of several ways. */
+/* The three ways in New work. Each of these tiles is a button. */
 .dude-next-tiles {
   display: grid;
   gap: 8px;
@@ -6608,62 +6608,48 @@ body,
 }
 
 .dude-next-tile {
-  flex-direction: column;
-  align-items: stretch;
   justify-content: flex-start;
-  gap: 6px;
-  padding: 11px 14px 12px;
-  font-weight: 400;
+  gap: 10px;
+  min-height: 44px;
+  padding: 9px 14px;
   text-align: start;
   white-space: normal;
   overflow-wrap: anywhere;
-}
-
-.dude-next-tile .dude-markdown {
-  color: inherit;
 }
 
 .dude-next-tile b {
   font-weight: var(--dude-font-weight-semibold, 600);
 }
 
-.dude-next-tile[data-way] {
-  flex-direction: row;
-  align-items: center;
-  gap: 10px;
-  min-height: 44px;
-  padding-block: 9px;
-}
-
-.dude-next-tile[data-way] > svg {
+.dude-next-tile > svg {
   width: 20px;
   height: 20px;
 }
 
-.dude-next-tile-head {
+/* The answers as a choice, which looks like the one on the page with an idea's questions. It is no grid, because when the window gets
+   narrower, WebKit keeps the height of a grid's rows, and the text of a line runs into the next one. */
+.dude-next-choice {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 2px 12px;
+  flex-direction: column;
+  gap: 0;
+  margin-top: 10px;
 }
 
-.dude-next-tile-head > span {
-  padding: 0 7px;
-  border: 1px solid currentColor;
-  border-radius: 9999px;
-  font-size: var(--dude-text-200, 12px);
-  line-height: 18px;
+/* The field for a text belongs to the selected line above it, and starts where the words of that line do. */
+.dude-next-choice > .dude-next-field {
+  margin: 0;
+  padding: 0 12px 12px 44px;
+  border-left: 2px solid var(--dude-accent-emphasis);
 }
 
-.dude-next-then {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 7px;
+.dude-next-choice > :is(.dude-rqa-choice-sel, .dude-next-field) {
+  border-radius: 0;
+  background-color: var(--dude-accent-subtle);
 }
 
-.dude-next-then > svg {
-  margin-top: 1px;
+/* What a single answer leads to. */
+.dude-next > .dude-rqa-choice-desc {
+  margin-top: 14px;
 }
 
 /* What it is about, entry by entry. */
@@ -6853,12 +6839,12 @@ body,
   margin-inline-end: 6px;
 }
 
-.dude-next-tiles + .dude-next-answers {
-  margin: 10px 0 -2px;
+:is(.dude-next-tiles, .dude-next-choice, .dude-next-field) + .dude-next-answers {
+  margin-top: 12px;
 }
 
-.dude-next-tiles:has(> [data-way]) + .dude-next-answers {
-  margin: 12px 0 0;
+.dude-next > .dude-rqa-choice-desc + .dude-next-answers {
+  margin-top: 8px;
 }
 
 .dude-next-answers:empty {
@@ -6866,14 +6852,7 @@ body,
 }
 
 .dude-next-field {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
   margin-top: 14px;
-}
-
-.dude-next-field > .dude-next-answers {
-  margin-top: 0;
 }
 
 /* After an answer, one line is left. A long answer is cut there, because all of it is in chat. */
@@ -6993,17 +6972,13 @@ body,
     margin: 0;
   }
 
+  /* Equally wide, unless a label needs more. */
   .dude-next-tiles {
     grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
-  }
-
-  /* Equally wide, unless a label needs more. */
-  .dude-next-tiles:has(> [data-way]) {
     grid-auto-columns: minmax(max-content, 1fr);
   }
 
-  .dude-next-tile[data-way] {
+  .dude-next-tile {
     flex-direction: column;
     align-items: flex-start;
     gap: 8px;
@@ -7549,7 +7524,7 @@ body,
   .dude-rqa-assump-row,
   .dude-rqa-batch-details,
   .dude-rqa-disclosure-body,
-  .dude-rqa-choice + .dude-rqa-choice {
+  .dude-rqa-choice:not(:first-child) {
     border-color: CanvasText;
   }
 

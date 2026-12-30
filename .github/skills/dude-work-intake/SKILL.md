@@ -188,8 +188,8 @@ First ask what your `Next:` intends, then take the kind that shows it. Each need
 
 If no kind fits, take `note` if you need no answer, or else `decision`, with a form made for this case if answers alone aren't enough. Canvas adds `Got it` and a field for the user's own answer, so never list them.
 
-- `title` is the question or the news in one line of at most 60 characters. Canvas refuses a longer one. It can have code in backticks. `why` is one or two sentences, because the card shows it in full and long texts push the buttons out of view. The same goes for the `prompt` of a request.
-- Give up to four `answers`, at most one with `suggested: true`. Labels are plain text with the same limit of 60 characters. `detail` says what an answer leads to if that isn't obvious.
+- `title` is the question or the news in one line of at most 60 characters. Canvas refuses a longer one. It can have code in backticks. `why` is one or two sentences, because the card shows it in full and long texts push the answers out of view. The same goes for the `prompt` of a request.
+- Give up to four `answers`, at most one with `suggested: true`. Labels are plain text with the same limit of 60 characters. `detail` says what an answer leads to if that isn't obvious. Its limit is 120 characters, because one sentence is enough.
 - If the entries of a list are added, changed, or deleted, set `effect` to `add`, `change`, or `delete`, also in the `fields` of a `permission`.
 - Use a form if answers alone aren't enough, such as for several answers at once, a date, or more than four choices. It starts empty: a suggestion for the whole form is one of the `answers`, not a preselected field. It needs a button with an event. The form rules in `### Publish The Request` apply, too.
 - Add a PNG of the mockup to the `assets` of a `preview` request, named like the mockup (`map.png` for `design/map.html`). The card shows it.

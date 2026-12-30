@@ -359,8 +359,8 @@ function App() {
   const [findOpen, setFindOpen] = useState(false), [reveal, setReveal] = useState(null);
   // Docked pane widths for this session: the rail's (224px default) and the context pane's (null keeps the CSS width).
   const [navWidth, setNavWidth] = useState(224), [rightWidth, setRightWidth] = useState(null);
-  // 113: the text field that is open on Dude's next step: `{ step, from, label, answer, text }`.
-  const [openField, setWriting] = useState(null);
+  // 113: the user's answer to Dude's next step before it is sent: `{ step, at, text }`.
+  const [unsent, setWriting] = useState(null);
   // 089: which Inbox requests this tab has read (by exact request key), and Save memory update's note and last send per memory file.
   const [readKeys, setReadKeys] = useState(() => new Set()), [memo, setMemo] = useState({});
   // Where "Back" from an open Inbox permission returns to: the exact import
@@ -393,8 +393,8 @@ function App() {
   const accountsActive = settingsActive && settingsSection === 'accounts';
   const importActive = settingsActive && settingsSection === 'packs' && packsSub === 'import';
   const data = useCanvasData(selection, { packsActive: settingsActive || Boolean(settingsReturn) });
-  // An empty field gives way to a newer next step. One with a text stays, and says that it's outdated.
-  const writing = openField && (openField.text.trim() || openField.step.id === data.needs?.next?.id) ? openField : null;
+  // A choice alone gives way to a newer next step. With a text, its card stays, and says that it's outdated.
+  const writing = unsent && (unsent.text.trim() || unsent.step.id === data.needs?.next?.id) ? unsent : null;
   const root = useRef(null), authority = useRef(''), needsCoverage = useRef(''), scroll = useRef(0), main = useRef(null), focusNext = useRef(null), opening = useRef(null);
   const cardSpace = useRef({});
   const reviewReturn = useRef(null), historyRead = useRef(null), latestData = useRef(data);

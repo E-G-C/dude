@@ -1,7 +1,7 @@
 ---
 title: Choose and Submit an Answer in Canvas
 slug: canvas-horizontal-answer-cards
-status: draft
+status: resolved
 spec_path:
 depends-on: canvas-next-actions
 work_intent: fix
@@ -35,7 +35,20 @@ No open questions.
 No user-supplied assumptions recorded.
 
 <!-- dude:managed:start -->
+## Resolved
+
+Resolved on 2026-12-30 after the change was built directly in the express run that the user started in Canvas.
+
+- **Works now:** If a card has two or more answers that send something, they stand below each other as a choice, with the user's own answer last, and `Send answer` sends the chosen one. Dude's suggestion is marked, but not selected. If the user picks `Something is wrong` or their own answer, a text field opens below that line. A card with one answer keeps its button. An explanation has at most 120 characters, and the tool `dude_needs_you` refuses a longer one. A card saved earlier with a longer one still appears.
+- **Checked:** All of the Tester's checks passed in WebKit and Chromium, with one to four answers, the longest texts, widths from 420 to 1200 pixels, light and dark, all themes, and the keyboard alone. At first, the Tester found answers that overlapped in WebKit when Canvas got narrower, and that's corrected and checked. A Code Reviewer who made none of the decisions approved the change and the correction. With four long answers, the card is now 542 instead of 609 pixels high at a width of 1200, and 761 instead of 823 at 420. Nobody has tried it in the Copilot app or with VoiceOver yet.
+- **Out of date:** In the spec of 113 (`.dude/specs/113-canvas-next-actions/spec.md`), this idea replaces "one click" in US1 and SC-001. It also replaces the tiles for answers in FR-003 and in the approved mockup (VSC-001), and the buttons in both if a card has two or more answers. The files of 113 stay unchanged as history.
+- **Older flaws, left alone:** In WebKit, answers on the page with an idea's questions also overlap when Canvas gets narrower, and the three ways of `New work` then become up to 260 pixels high. In the dark Clearline theme, a selected radio button has a contrast of 2.84:1 instead of 3:1.
+
+Reopening requires an explicit `brainstorm canvas-horizontal-answer-cards`.
+
 ## Brainstorm Notes
+
+This was the plan before the express run. No mockup was made, and the Reviewer changed details such as the focus in point 3 (see the log).
 
 Dude first understood that each answer should become a wide, flat card. The user's second message corrects that.
 
@@ -67,3 +80,10 @@ Attachment: `.dude/attachments/127-canvas-horizontal-answer-cards/image.png` (14
 
 - 2026-12-30T12:22:00Z - brainstorm: Captured from `Report a problem` in Canvas, with one screenshot and no open questions. The user chose `Save for later`, so nothing is discussed, defined, or built now.
 - 2026-12-30T12:34:00Z - brainstorm: In chat, the user corrected Dude's first reading: the answers should be a choice that the user then submits, not wide, flat cards. The title, the idea, and the notes follow that, and the notes have Dude's proposal for the mockup, with two points from a look back at 113. The slug stays, and no question is open.
+- 2026-12-30T16:30:54Z - ship: Express run, started by the user in the Ship dialog in Canvas. Changes to the look, the screens, and the architecture are allowed. Commit, push, and merge stay with the user.
+- 2026-12-30T16:30:54Z - ship: Decisions by Dude in this express run. The item gets no spec, because it is small. It gets no mockup, because the page with an idea's questions already has this pattern. Instead, the finished card is checked at its limits: one to four answers plus the user's own, the longest explanations, and a narrow and a wide window.
+- 2026-12-30T16:30:54Z - ship: Decisions by a separate Reviewer run in the user's place. Dude's suggestion is only marked, because a merge needs a deliberate choice. The button is called `Send answer`, because that says what happens and the page with an idea's questions uses it, too. The choice is on every card with two or more answers that send something, also for "Try it out", because the user asked for it in general. An explanation has at most 120 characters, because every real one so far fits, except the one that caused the tall column.
+- 2026-12-30T16:30:54Z - ship: Changes to the proposal by the same Reviewer run. A mouse click on a choice with a text field puts the cursor into the field, and with the keyboard, the focus stays on the choice. If a card's only answer has an explanation, it stands above the button. If typed text holds an outdated card, `Cancel` stays.
+- 2026-12-30T17:56:10Z - ship: The reasons for the three changes that the Reviewer made to the proposal. With the mouse, users expect to type right after they choose their own answer, but with the keyboard, a jumping focus would interrupt the arrow keys. A single answer loses its tile, so its explanation needs another place. Without `Cancel`, typed text on an outdated card would be a dead end.
+- 2026-12-30T17:56:10Z - ship: Closed. The Tester passed all checks after one correction for WebKit, and a Code Reviewer who made none of the decisions approved the change and the correction and found nothing beyond the limits. This idea is resolved without a package. The guardrail on mockups still names "tiles for answers" as an example, and only the user can change that. Nothing is committed, because that stays with the user.
+- 2026-12-30T18:17:43Z - work: On the card in Canvas, the user chose to commit, push, and merge it.

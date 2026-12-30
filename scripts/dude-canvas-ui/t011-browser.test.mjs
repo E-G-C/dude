@@ -54,7 +54,7 @@ const BROWSER = process.env.DUDE_CANVAS_BROWSER
   ?? '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 const REQUIRED = process.env.DUDE_CANVAS_BROWSER_REQUIRED === '1';
 const DEADLINE = 20_000;
-const PUBLISHED_APP_SHA256 = '509caac9c88e95d5c6719c3e9af4f3203d8a8e6b379a9e0d32c554998ac4128b';
+const PUBLISHED_APP_SHA256 = '018a5b8e716e91c7b1c95c6db8cd24f789f1d1a0a90ef4bb97d8b784bfb544bc';
 /*
  * 085 App theme: every Canvas server here serves `/` with the one Canvas
  * preference, read from this owned, project-relative home, never the real
@@ -14122,7 +14122,8 @@ const NEXT_STEPS = {
     why: 'Your code is up to date. Only the `writing` and `release` packs are older than their sources.' },
   questions: { kind: 'open_questions', title: 'Three open questions about express shipping', ideaPath: EXPRESS_IDEA,
     why: 'They decide who answers in your place, and what happens if the work needs more than you allowed.' },
-  define: { kind: 'next_stage', title: '121 is ready to be defined', ideaPath: EXPRESS_IDEA, why: 'All its questions are answered.', answers: [{ label: 'Define' }] },
+  define: { kind: 'next_stage', title: '121 is ready to be defined', ideaPath: EXPRESS_IDEA, why: 'All its questions are answered.',
+    answers: [{ label: 'Define', detail: 'I write its spec and its tasks, and then you can read them.' }] },
   map: { kind: 'try', title: 'Try the new map in the app', ideaPath: MAP_IDEA, why: 'I tested it in the app\'s browser engine, but not in the app itself.',
     steps: ['Restart the Copilot app.', 'Open Canvas in this session, and select **Map** on the Workbench page.', 'Drag the map, zoom it, and select a feature.'] },
 };
@@ -14150,24 +14151,36 @@ async function passNext(fixture, next) {
 const readCard = page => evaluate(page, `(() => {
   const card = document.querySelector('[role="tabpanel"]:not([hidden]) > .dude-next');
   if (!card) return null;
-  const words = node => node.innerText.replace(/\\s+/g, ' ').replaceAll(' ,', ',').trim(), all = selector => [...card.querySelectorAll(selector)].filter(node => node.getClientRects().length).map(words);
+  const words = node => node.innerText.replace(/\\s+/g, ' ').replaceAll(' ,', ',').trim(), marked = node => words(node) + (node.querySelector('[aria-checked="true"]') ? ' (chosen)' : node.ariaDisabled === 'true' ? ' (waits)' : '');
+  const all = (selector, say = words) => [...card.querySelectorAll(selector)].filter(node => node.getClientRects().length).map(say);
   const list = card.querySelector('.dude-next-list[aria-label]');
   return { kind: all('.dude-next-kind')[0], title: all('.dude-next-title')[0], why: all(':scope > .dude-markdown')[0], track: all('.dude-track > li'), list: all('.dude-next-list > li'), sign: list ? list.ariaLabel + ', ' + list.querySelector('svg').classList[1] : undefined,
-    steps: all('.dude-next-steps > li'), picture: all('.dude-next-picture').length, warning: all('.dude-notice')[0], tiles: all('.dude-next-tile'), buttons: all('.dude-next-answers button'),
-    primary: all('[data-variant="default"]'), sent: all('.dude-next-sent')[0] };
+    steps: all('.dude-next-steps > li'), picture: all('.dude-next-picture').length, warning: all('.dude-notice')[0], tiles: all('.dude-next-tile'),
+    choices: all('.dude-next-choice label', marked), detail: all(':scope > .dude-rqa-choice-desc')[0], buttons: all('.dude-next-answers button', marked), primary: all('[data-variant="default"]'), sent: all('.dude-next-sent')[0] };
 })()`);
 /** Wait until the card says all of this. What's left out here is empty there. @param {Cdp} page @param {Record<string, any>|null} expected */
 async function showsCard(page, expected) {
-  const whole = expected && { track: [], list: [], steps: [], picture: 0, tiles: [], buttons: [], primary: [], ...expected };
+  const whole = expected && { track: [], list: [], steps: [], picture: 0, tiles: [], choices: [], buttons: [], primary: [], ...expected };
   /** @type {any} */
   let seen;
   await until(async () => { seen = await readCard(page); return isDeepStrictEqual(seen, whole); }, `the card "${expected?.title ?? expected?.sent}"`).catch(() => assert.deepEqual(seen, whole));
 }
 const OWN = 'Write my own answer', OUTDATED = 'This question is outdated or already answered. Nothing was sent.';
-const COUNCILS = { kind: 'Decide 121 canvas direct fix', title: NEXT_STEPS.councils.title, why: NEXT_STEPS.councils.why, tiles: [
+// 127: Two or more answers are a choice, and one button sends it. None is chosen at first, also not the suggestion.
+const WAITS = { buttons: ['Send answer (waits)'], primary: ['Send answer'] };
+const COUNCILS = { kind: 'Decide 121 canvas direct fix', title: NEXT_STEPS.councils.title, why: NEXT_STEPS.councils.why, choices: [
   'Split them off Suggested 121 starts with one agent, and you get express shipping sooner.',
-  'Keep them in 121 Express shipping starts with councils, but you get it later.'], buttons: [OWN], primary: ['Split them off Suggested 121 starts with one agent, and you get express shipping sooner.'] };
-const RULE = { kind: 'Decide', title: NEXT_STEPS.rule.title, why: NEXT_STEPS.rule.why, buttons: ['Add it', 'Leave it out', OWN], primary: ['Add it'] };
+  'Keep them in 121 Express shipping starts with councils, but you get it later.', OWN], ...WAITS };
+const RULE = { kind: 'Decide', title: NEXT_STEPS.rule.title, why: NEXT_STEPS.rule.why, choices: ['Add it Suggested', 'Leave it out', OWN], ...WAITS };
+/**
+ * The same card with this answer chosen. If it needs a text, its field is right below it, and the button waits for the text.
+ * @param {Record<string, any>} card @param {number} at @param {string} [field] @param {string} [typed]
+ */
+const chosen = ({ choices, buttons, ...card }, at, field, typed) => ({ ...card,
+  choices: choices.flatMap((/** @type {string} */ words, /** @type {number} */ i) => (i !== at ? words : field ? [`${words} (chosen)`, field] : `${words} (chosen)`)),
+  buttons: [field && !typed ? 'Send answer (waits)' : 'Send answer', ...buttons.slice(1)] });
+/** The line of an answer in the choice. @param {string} words */
+const line = words => `[...document.querySelectorAll('.dude-rqa-choice')].find(node => node.innerText.trim().startsWith(${JSON.stringify(words)}))`;
 
 test('113 card: with the keyboard alone, a decision appears while the user types and is answered, and an answer to a card that was just replaced sends nothing and keeps the text', {
   timeout: 120_000,
@@ -14182,6 +14195,7 @@ test('113 card: with the keyboard alone, a decision appears while the user types
       assert.equal(await reached(), true, `Tab reaches ${expected}`);
     };
     const onButton = (/** @type {string} */ words) => `node.closest('.dude-next') && node.innerText.trim().startsWith('${words}')`;
+    const onChoice = (/** @type {string} */ words) => `node.role === 'radio' && node.closest('label').innerText.trim().startsWith('${words}')`;
     const focused = () => evaluate(page, `document.activeElement.innerText.replace(/\\s+/g, ' ').trim()`);
     const typed = () => evaluate(page, `document.activeElement.value`);
     const type = (/** @type {string} */ text) => page.send('Input.insertText', { text });
@@ -14206,30 +14220,49 @@ test('113 card: with the keyboard alone, a decision appears while the user types
     assert.equal(await typed(), 'Ship', 'the focus stays where the user types');
     assert.equal(await evaluate(page, `document.querySelector('[data-next-status][role="status"]').innerText`), `Decide: ${NEXT_STEPS.councils.title}`, 'a screen reader says it');
 
+    const { nodes } = await page.send('Accessibility.getFullAXTree');
+    assert.deepEqual(nodes.filter((/** @type {any} */ { role }) => /^radio/.test(role?.value)).map((/** @type {any} */ { role, name, description }) => [role.value, name.value, description?.value]), [
+      ['radiogroup', COUNCILS.title, undefined], ['radio', 'Split them off Suggested', NEXT_STEPS.councils.answers[0].detail],
+      ['radio', 'Keep them in 121', NEXT_STEPS.councils.answers[1].detail], ['radio', OWN, undefined]]);
+
+    // The arrow keys change the choice, and the focus stays there. Tab leads into the text field. There, they move in the text, and coming back selects nothing.
     const text = 'Keep them, but show one agent first.';
-    await tabTo(onButton(OWN), true);
-    await press(page, 'Enter');
-    await until(() => evaluate(page, `document.activeElement.labels?.[0].innerText === 'Your answer'`), 'the open text field');
-    await type(text);
+    await tabTo(onChoice('Split them off'), true);
+    await press(page, 'ArrowUp');
+    await press(page, ' ', 'Space');
+    await showsCard(page, chosen(COUNCILS, 2, 'Your answer'));
+    assert.equal(await evaluate(page, `new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))).then(() => (node => ${onChoice(OWN)})(document.activeElement))`), true, 'the focus stays on the choice');
+    await press(page, 'Tab');
+    await type(text.slice(0, 10));
+    await press(page, 'ArrowRight');
+    await press(page, 'Tab', 'Tab', 8);
+    await press(page, 'Tab');
+    await type(text.slice(10));
     await passNext(fixture, NEXT_STEPS.councils);
-    await tabTo(onButton('Send'));
+    await showsCard(page, chosen(COUNCILS, 2, 'Your answer', text));
+    await tabTo(onButton('Send answer'));
     await replaceMeanwhile(NEXT_STEPS.rule);
-    const writing = { kind: COUNCILS.kind, title: COUNCILS.title, why: COUNCILS.why, buttons: ['Send', 'Cancel'], primary: ['Send'] };
-    await showsCard(page, { ...writing, warning: OUTDATED });
+    await showsCard(page, { ...chosen(COUNCILS, 2, 'Your answer'), buttons: ['Send answer (waits)', 'Cancel'], warning: OUTDATED });
     assert.deepEqual(await evaluate(page, `(() => { const card = document.querySelector('.dude-next'), [warning, send] = ['.dude-notice', '.dude-next-answers button'].map(part => card.querySelector(part));
-      return [card.querySelector('textarea').value, warning.getBoundingClientRect().bottom <= send.getBoundingClientRect().top, send.ariaDisabled]; })()`), [text, true, 'true']);
+      return [card.querySelector('textarea').value, warning.getBoundingClientRect().bottom <= send.getBoundingClientRect().top]; })()`), [text, true]);
 
     await tabTo(onButton('Cancel'));
     await press(page, 'Enter');
     await showsCard(page, RULE);
     assert.equal(await focused(), RULE.title);
-    await tabTo(onButton('Add it'));
+    await tabTo(onChoice('Add it'));
+    await press(page, ' ', 'Space');
+    await showsCard(page, chosen(RULE, 0));
+    await tabTo(onButton('Send answer'));
     await replaceMeanwhile(NEXT_STEPS.councils);
     await showsCard(page, { ...COUNCILS, warning: `${RULE.title} ${OUTDATED}` });
     assert.equal(await focused(), `${RULE.title} ${OUTDATED}`, 'the reason takes the place of the button');
-    assert.deepEqual(fixture.sends, []);
 
-    await tabTo(onButton('Split them off'));
+    await tabTo(onChoice('Split them off'));
+    await press(page, ' ', 'Space');
+    await showsCard(page, { ...chosen(COUNCILS, 0), warning: `${RULE.title} ${OUTDATED}` });
+    assert.deepEqual(fixture.sends, [], 'a choice alone sends nothing');
+    await tabTo(onButton('Send answer'));
     await press(page, 'Enter');
     await showsCard(page, { sent: 'Sent to Dude: Split them off Dude is working on it.' });
     assert.equal(await focused(), 'Sent to Dude: Split them off Dude is working on it.');
@@ -14265,14 +14298,24 @@ test('113 card: every other kind has its word, its visual part, and a main butto
     assert.deepEqual(await evaluate(page, `document.querySelector('.dude-inbox-chip').ariaLabel`), 'Inbox, 0 open requests, 0 blocking', 'a note is no message');
 
     await passNext(fixture, NEXT_STEPS.merge);
-    await showsCard(page, { kind: 'Decide', title: 'Put the change to the design pack into main?', why: NEXT_STEPS.merge.why, track: ['This computer Now', 'GitHub, Upcoming', 'main, Upcoming'],
-      buttons: ['Yes, up to the merge', 'Only commit it', OWN], primary: ['Yes, up to the merge'] });
+    const merge = { kind: 'Decide', title: 'Put the change to the design pack into main?', why: NEXT_STEPS.merge.why, track: ['This computer Now', 'GitHub, Upcoming', 'main, Upcoming'],
+      choices: ['Yes, up to the merge Suggested', 'Only commit it', OWN], ...WAITS };
+    await showsCard(page, merge);
     // The list in Inbox shows the code in a title, too, and a screen reader doesn't hear the backticks.
     await clickRailTab(page, 'needs');
     assert.deepEqual(await until(() => evaluate(page, `(row => row && [...row.querySelectorAll('code')].map(node => node.innerText).concat(row.nextElementSibling.ariaLabel, document.querySelector('[data-next-status]').innerText))(document.querySelector('[data-request-key]'))`), 'the message in Inbox'),
       ['main', 'Mark as read: Put the change to the design pack into main?', 'Decide: Put the change to the design pack into main?']);
     await toWorkbench();
-    await answers('Only commit it');
+    // With the mouse, the cursor goes right into the text field of a choice.
+    await click(page, line('Only commit it'));
+    await showsCard(page, chosen(merge, 1));
+    await click(page, line(OWN));
+    await showsCard(page, chosen(merge, 2, 'Your answer'));
+    await until(() => evaluate(page, `document.activeElement === ${field('Your answer')}`), 'the cursor in the text field');
+    assert.deepEqual(sends, [], 'a choice alone sends nothing');
+    await page.send('Input.insertText', { text: 'Only push it.' });
+    await answers('Send answer', 'Only push it.');
+    assert.equal(answer(), 'Only push it.');
 
     // New work: what the user has typed in one way stays when the card opens another.
     await click(page, `document.querySelector('[aria-label="New work"]')`);
@@ -14307,7 +14350,8 @@ test('113 card: every other kind has its word, its visual part, and a main butto
 
     await passNext(fixture, NEXT_STEPS.define);
     await showsCard(page, { kind: 'Next stage 121 canvas direct fix', title: NEXT_STEPS.define.title, why: NEXT_STEPS.define.why,
-      track: ['Captured, Done', 'Defined Next', 'Execution, Upcoming', 'Completed, Upcoming'], buttons: ['Define', 'Ship', OWN], primary: ['Define'] });
+      track: ['Captured, Done', 'Defined Next', 'Execution, Upcoming', 'Completed, Upcoming'], detail: NEXT_STEPS.define.answers[0].detail, buttons: ['Define', 'Ship', OWN], primary: ['Define'] });
+    assert.equal(await evaluate(page, describedText(inCard('Define'))), NEXT_STEPS.define.answers[0].detail, 'a screen reader reads it with the button');
     await click(page, inCard('Ship'));
     await until(() => evaluate(page, `document.querySelector('dialog[open] h2')?.innerText === 'Ship'`), 'the Ship dialog on the page of 121');
     await press(page, 'Escape');
@@ -14317,23 +14361,27 @@ test('113 card: every other kind has its word, its visual part, and a main butto
     await toWorkbench();
     await passNext(fixture, NEXT_STEPS.map);
     const tryIt = { kind: 'Try it out 120 canvas diagram viewer', title: NEXT_STEPS.map.title, why: NEXT_STEPS.map.why,
-      steps: ['Restart the Copilot app.', 'Open Canvas in this session, and select Map on the Workbench page.', 'Drag the map, zoom it, and select a feature.'] };
-    await showsCard(page, { ...tryIt, buttons: ['It works', 'Something is wrong', OWN] });
-    await click(page, inCard('Something is wrong'));
-    assert.equal(await evaluate(page, `(${inCard('Send')}).ariaDisabled`), 'true', 'nothing to send yet');
-    // The user answers in chat instead. The field is empty, so it doesn't keep Dude's next card away.
+      steps: ['Restart the Copilot app.', 'Open Canvas in this session, and select Map on the Workbench page.', 'Drag the map, zoom it, and select a feature.'],
+      choices: ['It works', 'Something is wrong', OWN], ...WAITS };
+    await showsCard(page, tryIt);
+    await click(page, line('Something is wrong'));
+    await showsCard(page, chosen(tryIt, 1, 'What is wrong?'));
+    // The user answers in chat instead. A choice without a text doesn't keep Dude's next card away.
     await passNext(fixture, NEXT_STEPS.rule);
     await showsCard(page, RULE);
+    await click(page, line('Leave it out'));
+    await showsCard(page, chosen(RULE, 1));
     await passNext(fixture, NEXT_STEPS.map);
-    await click(page, inCard('Something is wrong'));
+    await showsCard(page, tryIt);
+    await click(page, line('Something is wrong'));
     await fill(page, field('What is wrong?'), 'The map stays empty.');
     const { send } = fixture.session;
     fixture.session.send = async () => { throw new Error('offline'); };
-    await click(page, inCard('Send'));
-    await showsCard(page, { ...tryIt, buttons: ['Send', 'Cancel'], primary: ['Send'],
+    await click(page, inCard('Send answer'));
+    await showsCard(page, { ...chosen(tryIt, 1, 'What is wrong?', 'The map stays empty.'),
       warning: 'Canvas couldn\'t confirm that Dude got your answer. Check the chat before you send it again.' });
     fixture.session.send = send;
-    await answers('Send', 'Something is wrong: The map stays empty.');
+    await answers('Send answer', 'Something is wrong: The map stays empty.');
     assert.equal(answer(), '"Something is wrong"\nThe map stays empty.');
 
     // A form is on the page of its message in Inbox. Its buttons send it, and the text alone is an answer, too.
@@ -14509,9 +14557,10 @@ test('113 mockup status: only an open review asks for the approval, otherwise th
     assert.deepEqual(asked().at(-1), { action: 'mockup', target: waiting });
     idle();
     // The card of a next stage knows that the approval comes first.
-    await passNext(fixture, { kind: 'next_stage', title: '132 is defined', why: 'Its pages need a mockup first.', ideaPath: waiting.ideaPath, answers: [{ label: 'Ask for the mockup' }] });
+    await passNext(fixture, { kind: 'next_stage', title: '132 is defined', why: 'Its pages need a mockup first.', ideaPath: waiting.ideaPath, answers: [{ label: 'Ask for the mockup' }, { label: 'Leave it out' }] });
     await showsCard(page, { kind: 'Next stage 132 not up for review', title: '132 is defined', why: 'Its pages need a mockup first.',
-      track: ['Captured, Done', 'Defined, Done', 'Design approval Next', 'Execution 0/1, Upcoming', 'Completed, Upcoming'], buttons: ['Ask for the mockup', 'Ship', OWN], primary: ['Ask for the mockup'] });
+      track: ['Captured, Done', 'Defined, Done', 'Design approval Next', 'Execution 0/1, Upcoming', 'Completed, Upcoming'],
+      choices: ['Ask for the mockup', 'Leave it out', OWN], buttons: ['Send answer (waits)', 'Ship'], primary: ['Send answer'] });
     await passNext(fixture, null);
 
     // A mockup that is up for review. All other actions wait in the menu, which says why.

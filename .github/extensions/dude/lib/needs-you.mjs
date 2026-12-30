@@ -63,6 +63,7 @@ export const NEEDS_YOU_LIMITS = Object.freeze({
   bodyBytes: 128 * 1024,
   textBytes: 32 * 1024,
   titleChars: 60,
+  answerDetailChars: 120,
   records: 64,
   retainedBytes: 2 * 1024 * 1024,
   options: 12,
@@ -181,7 +182,7 @@ export const NEEDS_YOU_LIMITS = Object.freeze({
 /**
  * @typedef {object} NextCard
  * @property {string} id
- * @property {unknown} source What Dude sent. After a restart, it's read again like a new one.
+ * @property {unknown} source What Dude sent. After a restart, it's read again like a new one, but the `detail` of an answer can be longer.
  * @property {NextStep} step
  * @property {boolean} sending The answer is on its way.
  * @property {string} [messageId] The sent answer.
@@ -778,7 +779,7 @@ const NEXT_KINDS = freeze({
 });
 /**
  * How to check each field, and what a refusal says about it. The check of a form gives its own reason.
- * @type {Record<string,[(value:unknown)=>unknown,string]>}
+ * @type {Record<string,[(value:unknown,saved:boolean)=>unknown,string]>}
  */
 const NEXT_FIELDS = {
   title: [requestTitle, `one line of at most ${NEEDS_YOU_LIMITS.titleChars} characters`],
@@ -788,11 +789,13 @@ const NEXT_FIELDS = {
     requireInput(parseIdeaIdentity(ideaPath));
     return ideaPath;
   }, 'the path of an idea file, such as ".dude/ideas/001-example.md"'],
-  answers: [(value) => {
+  answers: [(value, saved) => {
     const answers = list(value, parseNextAnswer, 4, 1);
     requireInput(answers.filter((answer) => answer.suggested).length <= 1);
+    // A card that an earlier version saved can have a longer `detail`, and it still has to come back.
+    requireInput(saved || answers.every(({ detail = '' }) => [...detail].length <= NEEDS_YOU_LIMITS.answerDetailChars));
     return answers;
-  }, `a list of 1 to 4 answers, each with a "label" of at most ${NEEDS_YOU_LIMITS.titleChars} characters, and only one can be "suggested"`],
+  }, `a list of 1 to 4 answers, each with a "label" of at most ${NEEDS_YOU_LIMITS.titleChars} characters and, if needed, a "detail" of at most ${NEEDS_YOU_LIMITS.answerDetailChars} characters, and only one can be "suggested"`],
   steps: [(value) => list(value, (step) => text(step, 4_096), 12, 1), 'a list of 1 to 12 texts'],
   items: [(value) => list(value, parseNextItem, 12, 1), 'a list of 1 to 12 entries, each with a "text" and, if needed, a "detail"'],
   effect: [parseEffect, `one of these: ${EFFECTS.join(', ')}`],
@@ -811,8 +814,8 @@ function parseNextItem(value) {
   const record = object(value, ['text'], ['detail']);
   return { text: text(record.text, 2_048), ...(record.detail === undefined ? {} : { detail: text(record.detail, 2_048) }) };
 }
-/** @param {unknown} value @returns {NextStep} */
-function parseNextStep(value) {
+/** @param {unknown} value @param {boolean} saved Whether it's a saved card, after a restart. @returns {NextStep} */
+function parseNextStep(value, saved) {
   const record = isObject(value) ? value : {};
   const kind = /** @type {NextStep['kind']} */ (record.kind);
   if (!Object.hasOwn(NEXT_KINDS, kind)) throw refused(`"next" needs a "kind": ${Object.keys(NEXT_KINDS).join(', ')}.`);
@@ -825,7 +828,7 @@ function parseNextStep(value) {
   const fields = {};
   for (const [key, [parse, rule]] of Object.entries(NEXT_FIELDS)) {
     if (!Object.hasOwn(record, key)) continue;
-    try { fields[key] = parse(record[key]); }
+    try { fields[key] = parse(record[key], saved); }
     catch (error) {
       throw error instanceof NeedsYouError && !error.explanation ? refused(`"${key}" must be ${rule}.`) : error;
     }
@@ -1786,10 +1789,10 @@ const nextSchema = {
     why: { ...textSchema, description: 'Why you ask or what it means, in Markdown. Only a note can leave it out.' },
     ideaPath: { ...pathSchema, description: 'The idea file of the item that it belongs to. open_questions and next_stage need it.' },
     answers: { ...arraySchema(schemaObject({
-      label: { ...titleSchema, description: 'The text on the button.' },
-      detail: { ...textSchema, description: 'What the answer leads to, unless that is obvious.' },
+      label: { ...titleSchema, description: 'The text of the answer.' },
+      detail: { ...textSchema, maxLength: NEEDS_YOU_LIMITS.answerDetailChars, description: 'What the answer leads to, unless that is obvious.' },
       suggested: { type: 'boolean', description: 'True for the one answer that you suggest.' },
-    }, ['label']), 4, 1), description: 'Buttons for decision, new_work, and next_stage. Canvas adds all others itself, such as "Ship", "It works", and a field for the user\'s own answer.' },
+    }, ['label']), 4, 1), description: 'Answers to choose from, for decision, new_work, and next_stage. Canvas adds everything else itself, such as "Ship", "It works", and a field for the user\'s own answer.' },
     steps: { ...arraySchema(textSchema, 12, 1), description: 'For try: what to do, in order. For note and decision: the stages of something, starting with the current one.' },
     items: { ...arraySchema(schemaObject({
       text: { ...textSchema, description: 'What it is.' },
@@ -2324,13 +2327,13 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     card = value;
     publish('workspace');
   }
-  /** @param {unknown} source What Dude sent. Without it, the card goes away. */
-  function showNext(source) {
+  /** @param {unknown} source What Dude sent. Without it, the card goes away. @param {boolean} [saved] Whether it's a saved card, after a restart. */
+  function showNext(source, saved = false) {
     if (source === undefined || source === null) {
       if (card) setCard(null);
       return { status: 'removed' };
     }
-    const step = parseNextStep(source);
+    const step = parseNextStep(source, saved);
     const { kind, ideaPath } = step;
     if (ideaPath) {
       let idea;
@@ -4210,7 +4213,7 @@ export function createNeedsYou({ root, reviewAdapter, intakeStaging }) {
     }
     session = adapter;
     unavailable = '';
-    try { showNext(readNext(session.sessionId)); }
+    try { showNext(readNext(session.sessionId), true); }
     catch { /* Its idea has changed, or an earlier version saved it. */ }
     publish();
     void probeIdle();
