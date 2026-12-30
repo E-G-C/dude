@@ -26,6 +26,7 @@ import {
   NeedsYouError,
   createNeedsYou,
 } from './lib/needs-you.mjs';
+import { saveNext } from './lib/next-card.mjs';
 import { expandA2uiSurface, parseA2uiSurface } from './lib/a2ui.mjs';
 import { PACK_APP_LIMITS } from '../../skills/dude-engine/lib/pack-app.mjs';
 import { PackAppsRuntimeError, readInstalledPackApps } from './lib/pack-apps.mjs';
@@ -10254,7 +10255,10 @@ test('113 T001 Canvas shows every real next step with its content and its answer
 
 test('113 T001 a next step that does not fit its kind is refused with the reason, and the card stays', async (t) => {
   const f = nextFixture(t);
-  await f.show(NEXT_STEPS.councils);
+  // An emoji is one character here, as in a label.
+  const explained = (/** @type {number} */ length) => ({ ...NEXT_STEPS.councils, answers: [{ label: 'Split them off', detail: '🙂'.repeat(length) }] });
+  assert.deepEqual(await f.show(explained(120)), { status: 'shown' });
+  assert.equal(NEEDS_YOU_PARAMETERS.properties.next.properties.answers.items.properties.detail.maxLength, 120);
   const { steps, ...untold } = NEXT_STEPS.map;
   const { answers, ...undecided } = NEXT_STEPS.rule;
   const [{ createSurface }] = WRITING_RULES_FORM.messages;
@@ -10266,6 +10270,7 @@ test('113 T001 a next step that does not fit its kind is refused with the reason
     [untold, 'A "try" needs "steps".'],
     [undecided, 'A "decision" needs "answers" or a form in "a2ui".'],
     [{ ...NEXT_STEPS.rule, title: 'Add the rule that Dude offers every mockup in Review to the design pack?' }, '"title" must be one line of at most 60 characters.'],
+    [explained(121), '"answers" must be a list of 1 to 4 answers, each with a "label" of at most 60 characters and, if needed, a "detail" of at most 120 characters, and only one can be "suggested".'],
     [{ ...NEXT_STEPS.define, ideaPath: '.dude/ideas/121-express-shipping.md' }, 'Canvas can\'t read the idea file .dude/ideas/121-express-shipping.md.'],
     [{ ...NEXT_STEPS.rule, kind: 'question' }, '"next" needs a "kind": note, decision, new_work, open_questions, next_stage, try.'],
     [{ ...undecided, a2ui: buttonless }, 'The form of a next step needs a button with an event, because Canvas adds none.'],
@@ -10519,6 +10524,11 @@ test('113 T001 after a restart, the session has its unanswered card again (FR-02
     assert.deepEqual(again, card);
   }
   assert.equal(restart('another-session'), null);
+
+  // An earlier version also allowed explanations of more than 120 characters.
+  const answers = [{ label: 'Split them off', detail: 'x'.repeat(121) }];
+  saveNext('earlier-session', { ...NEXT_STEPS.councils, answers });
+  assert.deepEqual(restart('earlier-session')?.answers, answers);
 
   await f.answer({ answer: 'Use the recommendations' });
   assert.equal(restart(), null, 'an answered card is done');

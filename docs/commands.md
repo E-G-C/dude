@@ -1376,9 +1376,11 @@ why, names the work item that it belongs to, and starts with one of these:
 | Allow | Read in `Inbox` what Dude wants to do, and allow or decline it. |
 | Answer a question | Answer it in `Inbox`. |
 
-A card has up to four answers, and Dude can suggest one of them. Most cards
-also have a field for an answer of your own. If Dude needs several answers at
-once, `Choose in a form` opens a form in `Inbox`. `Got it` puts away a card that
+A card has up to four answers. If there is only one, it's a button. Otherwise,
+choose one and select `Send answer`. None is chosen at first, but Dude's
+suggestion is marked `Suggested`. On most cards, the last choice is your own
+answer, with a text field. If Dude needs several answers at once,
+`Choose in a form` opens a form in `Inbox`. `Got it` puts away a card that
 needs no answer, and sends nothing.
 
 Your answer reaches Dude at once, even while Dude is still working. The card

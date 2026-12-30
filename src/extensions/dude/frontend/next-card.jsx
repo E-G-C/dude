@@ -1,14 +1,16 @@
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import {
-  Check, CircleArrowRight, CircleDot, Coffee, CornerDownRight, Hourglass, Inbox, Info, MessageCircleQuestionMark, MessageSquare, MousePointerClick, Pencil,
-  Plus, ScanEye, ShieldAlert, Sparkles, Split, Trash2,
+  Check, CircleArrowRight, CircleDot, Coffee, Hourglass, Inbox, Info, MessageCircleQuestionMark, MessageSquare, MousePointerClick, Pencil,
+  Plus, ScanEye, Send, ShieldAlert, Sparkles, Split, Trash2,
 } from 'lucide-react';
 import { resolveRequestDisplay } from '../lib/request-display.mjs';
 import { Button } from './components/ui/button.jsx';
 import { Field, FieldLabel } from './components/ui/field.jsx';
 import { Notice } from './components/ui/notice.jsx';
+import { RadioGroup, RadioGroupItem } from './components/ui/radio-group.jsx';
 import { Textarea } from './components/ui/textarea.jsx';
 import { Ico, Track } from './diagrams.jsx';
+import { cn } from './lib/utils.js';
 import { Markdown } from './markdown.jsx';
 import { OUTDATED } from './use-canvas-data.js';
 
@@ -37,9 +39,12 @@ const TRACKS = { nothing: 'What happens now and next', decision: 'Where it stand
 // What happens to every entry of a list: its sign, and the same in words for a screen reader.
 const EFFECTS = { add: [Plus, 'To add'], change: [Pencil, 'To change'], delete: [Trash2, 'To delete'] };
 
+// The user's own answer. Like every answer with `ask`, it needs a text, and that is the label of the field.
+const OWN = { label: 'Write my own answer', ask: 'Your answer' };
+
 /**
  * The card for Dude's next step. `stages` says where its work item stands, and `ship` whether that item's page offers `Ship`.
- * A button with `go` opens that place, one with `ask` opens the text field, and all others answer. `main` is the main way on.
+ * An answer with `go` opens that place, one with `close` puts the card away, and all others go to Dude. `main` is the main way on.
  */
 export function stepCard(step, stages, ship) {
   const { kind, steps } = step, note = kind === 'note', stage = kind === 'next_stage', suggested = step.answers.some(answer => answer.suggested);
@@ -134,9 +139,10 @@ const focusOn = node => {
  * Sends an answer, and says why if nothing was sent, or if Dude has asked something else by now (`outdated`). `place` is what takes the place
  * of the pressed button: the line that says what Dude got, or that reason. Without either, it's the page's `heading`. The focus moves there
  * if its button is gone or disabled. On the page of a `form`, the reason also has to come into view, with the pressed button if both fit.
+ * `other` says that the reason is about the card before this one.
  */
 export function useAnswer({ card, outdated, form, onAnswer, heading }) {
-  const place = useRef(null), [result, setResult] = useState(null), replaced = form && outdated;
+  const place = useRef(null), [result, setResult] = useState(null), replaced = form && outdated, other = result?.problem && result.card.id !== card?.id;
   useLayoutEffect(() => {
     const node = (result || replaced) && (place.current ?? heading()), at = document.activeElement;
     if (!node) return;
@@ -148,22 +154,25 @@ export function useAnswer({ card, outdated, form, onAnswer, heading }) {
     const problem = await onAnswer(body);
     if (problem !== undefined) setResult({ card, problem });
   };
-  return { place, send, clear: () => setResult(null), problem: result?.problem ? <Notice intent="warning" focusRef={place}
-    title={result.card.id !== card?.id && <Coded title={result.card.title} />}>{' '}{result.problem}</Notice> : outdated && <Notice intent="warning" focusRef={place}>{OUTDATED}</Notice> };
+  return { place, send, other, clear: () => setResult(null), problem: result?.problem ? <Notice intent="warning" focusRef={place}
+    title={other && <Coded title={result.card.title} />}>{' '}{result.problem}</Notice> : outdated && <Notice intent="warning" focusRef={place}>{OUTDATED}</Notice> };
 }
 
+// Without this, the radio group around the text field would take its arrow keys, and select all of its text whenever the focus comes in.
+const keep = event => event.stopPropagation();
+
 /**
- * `writing` is the open text field: `{ from, label, answer, text }`. While it is open, its card stays, even if it is `outdated`. `onGo(place)` opens a
- * place, and `onAnswer(body)` returns why nothing was sent. Without a card, only that reason is left to say.
+ * `writing` is the user's answer before it is sent: `{ at, text }`, where `at` is its place in the choice. A card with a typed text stays, even if it
+ * is `outdated`. `onGo(place)` opens a place, and `onAnswer(body)` returns why nothing was sent. Without a card, only that reason is left to say.
  */
 export function NextCard(props) {
   const { card, row, page, outdated, writing, onWriting, onGo, onItem, heading } = props;
-  const id = useId(), field = useRef(null), back = useRef(null), { place, send, clear, problem } = useAnswer(props);
+  const id = useId(), field = useRef(null), back = useRef(null), { place, send, other, clear, problem } = useAnswer(props);
   // To the field that has just opened, or back to the button that opened it. If its question is outdated, to what comes next.
   useLayoutEffect(() => {
     if (back.current) focusOn(field.current ?? document.getElementById(back.current) ?? heading());
     back.current = null;
-  }, [writing?.from]);
+  }, [writing?.at]);
   if (!card) return problem || null;
   const { sent, track, picture, steps } = card;
   if (sent) return <section className="dude-next" data-sent="" aria-label="Your answer">
@@ -175,17 +184,21 @@ export function NextCard(props) {
     {problem}
   </section>;
   const leave = (to, writing) => { clear(); back.current = `${id}-${to}`; onWriting(writing); };
-  const write = (from, label, answer) => leave(from, { from, label, answer, text: '' });
-  const press = ({ label, go, ask, close }, at) => {
-    if (go) onGo(go);
-    else if (ask) write(at, ask, label);
-    else void send(close ? {} : { answer: label });
-  };
+  const press = ({ label, go, close }) => { if (go) onGo(go); else void send(close ? {} : { answer: label }); };
   // The keys change with the card, so that a key press meant for the old card can't answer the new one.
-  const buttons = (which, className, content) => card.answers.map((answer, at) => which(answer) && <Button key={`${card.id}-${at}`} id={`${id}-${at}`}
-    variant={answer.main ? 'default' : 'secondary'} className={className} data-way={answer.way && ''} data-review-entry={answer.go === 'review' ? card.id : undefined}
-    aria-description={answer.suggested && !answer.detail ? 'Suggested' : undefined} onClick={() => press(answer, at)}>{content(answer)}</Button>);
-  const ways = card.answers[0]?.way, tiles = card.answers.some(({ detail }) => detail), ready = !outdated && writing?.text.trim();
+  const buttons = (which, className, content) => card.answers.map((answer, at) => which(answer) && <Button key={`${card.id}-${at}`}
+    variant={answer.main ? 'default' : 'secondary'} className={className} data-review-entry={answer.go === 'review' ? card.id : undefined}
+    aria-description={answer.suggested ? 'Suggested' : undefined} aria-describedby={answer.detail && `${id}-d`} onClick={() => press(answer)}>{content(answer)}</Button>);
+  // Two or more answers for Dude are a choice, and the user's own is its last one. A single answer keeps its button.
+  const replies = card.answers.filter(({ go, close }) => !go && !close), choice = replies.length > 1, ways = card.answers[0]?.way;
+  const options = card.own ? [...replies, OWN] : replies, picked = options[writing?.at];
+  const ready = picked && !outdated && (!picked.ask || writing.text.trim());
+  // After a mouse click, the user can type at once. A click by key has a `detail` of 0, so the focus stays on the choice.
+  const toField = ({ detail }) => { if (detail) requestAnimationFrame(() => field.current?.focus()); };
+  const textField = picked?.ask && <Field className="dude-next-field" onFocus={keep} onKeyDown={keep}>
+    <FieldLabel htmlFor={`${id}-f`}>{picked.ask}</FieldLabel>
+    <Textarea ref={field} id={`${id}-f`} rows={3} value={writing.text} onChange={event => onWriting({ ...writing, text: event.target.value })} />
+  </Field>;
   return <section className="dude-next" data-tone={KINDS[card.kind][2]} aria-labelledby={`${id}-t`}>
     <Sign card={card} row={row} onItem={onItem} as={page ? 'h1' : 'h2'} titleId={`${id}-t`} />
     {card.why && <Markdown text={card.why} />}
@@ -193,27 +206,37 @@ export function NextCard(props) {
     {(card.items || card.questions || card.targets) && <List {...card} />}
     {picture && <Picture key={picture} src={picture} onClick={() => onGo('review')} />}
     {steps && <Steps steps={steps} />}
-    {writing ? <div className="dude-next-field">
-      <Field>
-        <FieldLabel htmlFor={`${id}-f`}>{writing.label}</FieldLabel>
-        <Textarea ref={field} id={`${id}-f`} rows={3} value={writing.text} onChange={event => onWriting({ ...writing, text: event.target.value })} />
-      </Field>
-      {problem}
-      <div className="dude-next-answers">
-        <Button variant="default" disabled={!ready} focusableWhenDisabled onClick={() => ready && void send({ answer: writing.answer, text: writing.text })}>Send</Button>
-        <Button onClick={() => leave(outdated ? 't' : writing.from, null)}>Cancel</Button>
-      </div>
-    </div> : <>
-      {problem}
-      {ways && <div className="dude-next-tiles">{buttons(({ way }) => way, 'dude-next-tile', way => <>{icon(way.icon)}<b>{way.label}</b></>)}</div>}
-      {tiles && <div className="dude-next-tiles">{buttons(({ detail }) => detail, 'dude-next-tile', ({ label, detail, suggested }) => <>
-        <span className="dude-next-tile-head"><b>{label}</b>{suggested && <span>Suggested</span>}</span>
-        <span className="dude-next-then"><CornerDownRight aria-hidden="true" /><Markdown text={detail} allowLinks={false} /></span>
-      </>)}</div>}
-      <div className="dude-next-answers">
-        {buttons(({ way, detail }) => !way && !detail, undefined, answer => <>{icon(answer.icon, 'inline-start')}{answer.label}</>)}
-        {card.own && <Button id={`${id}-own`} variant="ghost" className="dude-next-own" onClick={() => write('own', 'Your answer')}>Write my own answer</Button>}
-      </div>
-    </>}
+    {other && problem}
+    {ways && <div className="dude-next-tiles">{buttons(({ way }) => way, 'dude-next-tile', way => <>{icon(way.icon)}<b>{way.label}</b></>)}</div>}
+    {choice ? <RadioGroup key={card.id} className="dude-next-choice" aria-labelledby={`${id}-t`} value={writing?.at ?? null} onValueChange={at => onWriting({ text: '', ...writing, at })}>
+      {options.map(({ label, detail, suggested }, at) => <React.Fragment key={at}>
+        <label className={cn('dude-rqa-choice', at === writing?.at && 'dude-rqa-choice-sel')} onClick={toField}>
+          <RadioGroupItem value={at} aria-labelledby={`${id}-n${at}`} aria-describedby={detail && `${id}-d${at}`} />
+          <span className="dude-rqa-choice-copy pt-0.5">
+            <span id={`${id}-n${at}`} className="dude-rqa-choice-lbl-row items-center">
+              <span className="dude-rqa-choice-lbl">{label}</span>
+              {suggested && <span className="dude-rqa-rec-tag"><Sparkles aria-hidden="true" className="size-3.5 shrink-0" />Suggested</span>}
+            </span>
+            {detail && <span id={`${id}-d${at}`} className="dude-rqa-choice-desc"><Markdown text={detail} allowLinks={false} /></span>}
+          </span>
+        </label>
+        {at === writing?.at && textField}
+      </React.Fragment>)}
+    </RadioGroup> : textField || (replies[0]?.detail && <div id={`${id}-d`} className="dude-rqa-choice-desc">
+      {/* The button's `aria-describedby` replaces its `aria-description`, so the mark is here, too. */}
+      {replies[0].suggested && <span className="dude-visually-hidden">Suggested. </span>}<Markdown text={replies[0].detail} />
+    </div>)}
+    {!other && problem}
+    <div className="dude-next-answers">
+      {(choice || picked) && <Button key={`${card.id}-send`} variant="default" disabled={!ready} focusableWhenDisabled
+        onClick={() => ready && void send({ answer: picked === OWN ? undefined : picked.label, text: picked.ask && writing.text })}>
+        <Send data-icon="inline-start" aria-hidden="true" />Send answer
+      </Button>}
+      {/* The way back from a text field in place of the buttons, or from an outdated card that only a typed text holds. */}
+      {picked && (outdated || !choice) ? <Button onClick={() => leave(outdated ? 't' : 'own', null)}>Cancel</Button> : <>
+        {buttons(({ way, go }) => !way && (go || !choice), undefined, answer => <>{icon(answer.icon, 'inline-start')}{answer.label}</>)}
+        {card.own && !choice && <Button id={`${id}-own`} variant="ghost" className="dude-next-own" onClick={() => leave('own', { at: replies.length, text: '' })}>{OWN.label}</Button>}
+      </>}
+    </div>
   </section>;
 }
