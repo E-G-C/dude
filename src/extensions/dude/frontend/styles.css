@@ -9,6 +9,10 @@
  * Visual discipline (089 approved direction): flat 1px rules and plane changes,
  * flat opaque scrims, zero gradients, zero decorative pane/row/card shadows.
  * Only floating overlays use --dude-shadow-overlay (which Strata leaves at none).
+ *
+ * WebKit, the engine of the macOS app: a row of a grid keeps its height when the window
+ * gets narrower or wider if an item in it has a `min-height` other than `auto`, even 0.
+ * So the row has the minimum height (`grid-auto-rows`), or a flex container replaces the grid.
  */
 
 @theme inline {
@@ -1931,8 +1935,7 @@ body,
      5. Email-client Inbox, reserved response slot, and Notices
      ===================================================================== */
   .dude-mail {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    display: flex;
     align-items: center;
     padding-inline-end: 4px;
     border-bottom: 1px solid var(--dude-border-muted);
@@ -2115,7 +2118,8 @@ body,
   }
 
   .dude-a2ui-surface {
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: var(--d-gap, 12px);
     min-width: 0;
   }
@@ -2191,7 +2195,8 @@ body,
   }
 
   .dude-a2ui-card {
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: var(--d-gap, 12px);
     min-width: 0;
     padding: 10px 12px;
@@ -2367,12 +2372,13 @@ body,
   }
 
   .dude-a2ui-ruled {
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: 4px;
   }
 
   .dude-a2ui-row > .dude-a2ui-ruled {
-    justify-items: start;
+    align-items: flex-start;
   }
 
   .dude-a2ui-reason {
@@ -2423,7 +2429,6 @@ body,
     display: flex;
     align-items: flex-start;
     gap: 8px;
-    min-height: max(24px, calc(var(--d-row-h, 36px) - 6px));
     padding: var(--d-row-py, 5px) 8px;
     border: 1px solid transparent;
     border-radius: var(--dude-radius-md, 4px);
@@ -2523,9 +2528,10 @@ body,
     flex-shrink: 0;
   }
 
+  /* The corners in the theme Dude are so soft that this small square would look round. */
   .dude-a2ui-chip[aria-pressed="false"] .dude-a2ui-chip-mark {
     border: 1px solid var(--dude-border-control);
-    border-radius: var(--dude-radius-sm, 2px);
+    border-radius: min(var(--dude-radius-sm, 2px), 3px);
   }
 
   .dude-a2ui-chip[aria-pressed="true"] .dude-a2ui-chip-mark {
@@ -5368,7 +5374,6 @@ body,
     justify-items: center;
     align-content: start;
     gap: 7px;
-    min-height: 132px;
     padding: 14px 10px 12px;
     background-color: var(--dude-bg-raised);
     color: var(--dude-fg-default);
@@ -5679,6 +5684,8 @@ body,
   .dude-rqa-choice-rec { border-left: 2px dashed var(--dude-accent-emphasis); background-color: var(--dude-info-subtle); border-radius: 0 var(--dude-radius-md, 4px) var(--dude-radius-md, 4px) 0; }
   .dude-rqa-choice-sel { border-left: 2px solid var(--dude-accent-emphasis); background-color: var(--dude-accent-subtle); border-radius: 0 var(--dude-radius-md, 4px) var(--dude-radius-md, 4px) 0; }
   .dude-rqa-choice-rec.dude-rqa-choice-sel { border-left-style: solid; }
+  /* On these backgrounds, the accent color that radio buttons and checkboxes have elsewhere is too weak in dark Clearline. */
+  :is(.dude-rqa-choice-sel, .dude-a2ui-opt[data-checked]) > [data-slot] { --dude-accent-emphasis: var(--dude-accent-fg); }
   .dude-rqa-choice-copy { display: grid; gap: 2px; flex: 1 1 auto; min-width: 0; }
   .dude-rqa-choice-lbl-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
   .dude-rqa-choice-lbl { font-size: var(--dude-text-300, 14px); font-weight: var(--dude-font-weight-semibold, 600); color: var(--dude-fg-default); overflow-wrap: anywhere; }
@@ -6351,6 +6358,7 @@ body,
   flex-shrink: 1;
   max-width: 100%;
   min-width: 0;
+  min-height: auto; /* for WebKit, see the top */
   white-space: normal;
   text-align: start;
   overflow-wrap: anywhere;
@@ -6600,9 +6608,10 @@ body,
   color: var(--dude-accent-fg);
 }
 
-/* The three ways in New work. Each of these tiles is a button. */
+/* The three ways in New work. Each of these tiles is a button. The rows have the minimum height instead of the tiles, for WebKit (see the top). */
 .dude-next-tiles {
   display: grid;
+  grid-auto-rows: minmax(44px, auto);
   gap: 8px;
   margin-top: 14px;
 }
@@ -6610,7 +6619,7 @@ body,
 .dude-next-tile {
   justify-content: flex-start;
   gap: 10px;
-  min-height: 44px;
+  min-height: auto;
   padding: 9px 14px;
   text-align: start;
   white-space: normal;
@@ -6626,11 +6635,8 @@ body,
   height: 20px;
 }
 
-/* The answers as a choice, which looks like the one on the page with an idea's questions. It is no grid, because when the window gets
-   narrower, WebKit keeps the height of a grid's rows, and the text of a line runs into the next one. */
+/* The answers as a choice, which looks like the one on the page with an idea's questions. */
 .dude-next-choice {
-  display: flex;
-  flex-direction: column;
   gap: 0;
   margin-top: 10px;
 }
@@ -7164,6 +7170,10 @@ body,
     color: GrayText;
     border-color: GrayText;
     border-style: dashed;
+  }
+
+  .dude-a2ui-chip-mark {
+    color: inherit;
   }
 
   .dude-a2ui-opt[data-checked] {

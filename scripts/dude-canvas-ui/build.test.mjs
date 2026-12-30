@@ -44,7 +44,8 @@ const SCOPED_DEPENDENCY_SKIP = 'requires installed scoped dependencies; run `npm
 // and the status of a mockup on an item's page, with `Ask for mockup` and the way to the approval;
 // +8,962 B combined gzip -9 -n: 421,250 B -> 430,212 B, keeping 1,916 B >= 1,024 B). 106-lightweight-epic-authoring
 // keeps it: -118 B for the simpler `Epics` groups -> 430,094 B, keeping 2,034 B >= 1,024 B. 127-canvas-horizontal-answer-cards
-// keeps it, too: +191 B for the answers as a choice with one button -> 430,285 B, keeping 1,843 B >= 1,024 B.
+// keeps it, too: +191 B for the answers as a choice with one button -> 430,285 B, keeping 1,843 B >= 1,024 B. 126-canvas-small-fixes:
+// +42 B -> 430,327 B, keeping 1,801 B >= 1,024 B.
 // 413 KiB: raised from 407 KiB (+6 KiB) for 124-canvas-official-a2ui (official A2UI screens: lists from the data,
 // `justify`, `align`, and `weight`, names for screen readers, reasons on blocked buttons, and all 59 icon names;
 // +6,289 B combined gzip -9 -n: 414,961 B -> 421,250 B, keeping 1,662 B >= 1,024 B).
@@ -761,10 +762,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 173_043, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 173_102, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    'fcc5e9434433bf36f5ac92f1832c051c38c4940a5bfc14e369ce7165cd8097a5',
+    'd1007e760981a3eb57ece3f6fdac2085c8ffd25ed42336092797511115c1ceac',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);
@@ -784,10 +785,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_330_632, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_330_641, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    '018a5b8e716e91c7b1c95c6db8cd24f789f1d1a0a90ef4bb97d8b784bfb544bc',
+    '7cba1fc22794deddb7604c73926668a34ae5bdc19eabfdfa12ea28b9c9ea65b9',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');

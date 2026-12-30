@@ -21136,7 +21136,12 @@ const T085_KIT = `
   const ratio = (a, b) => { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
   const hex = c => '#' + c.slice(0, 3).map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
   const token = name => rgba(getComputedStyle(document.querySelector('[data-dude-canvas-root]')).getPropertyValue('--' + name).trim());
-  const kit = { rgba, over, surface, ratio, hex, token, done: () => probe.remove() };
+  // The lowest contrast of a selected radio button or checkbox: its edge on the highlighted line, and the dot or check mark in it.
+  const selected = line => {
+    const control = line.querySelector('[data-slot$="-control"]'), sign = getComputedStyle(control.querySelector('[data-slot$="-indicator"]')), dot = rgba(sign.backgroundColor);
+    return Math.round(100 * Math.min(ratio(rgba(getComputedStyle(control).borderTopColor), surface(line)), ratio(dot[3] ? dot : rgba(sign.color), surface(control)))) / 100;
+  };
+  const kit = { rgba, over, surface, ratio, hex, token, selected, done: () => probe.remove() };
 `;
 
 /**
@@ -26667,6 +26672,7 @@ test('098 T003: A2UI Inbox acceptance (4 eligible classes, 13 functions, 8 theme
       surfaceId: 'surf-t003-scope',
       dataModel: {
         mode: 'full',
+        areas: ['inbox'],
         checks: [],
         tag: '',
         limit: 40,
@@ -26684,7 +26690,11 @@ test('098 T003: A2UI Inbox acceptance (4 eligible classes, 13 functions, 8 theme
         },
         {
           id: 'tab-active', component: 'Column',
-          children: ['cp-mode', 'cp-checks', 'tf-tag', 'sl-limit', 'dt-due', 'bad-img', 'bad-url'],
+          children: ['cp-mode', 'cp-areas', 'cp-checks', 'tf-tag', 'sl-limit', 'dt-due', 'bad-img', 'bad-url'],
+        },
+        {
+          id: 'cp-areas', component: 'ChoicePicker', variant: 'checkboxes', label: 'Areas', value: { path: '/areas' },
+          options: [{ value: 'inbox', label: 'Inbox' }, { value: 'apps', label: 'Apps' }],
         },
         {
           id: 'cp-mode', component: 'ChoicePicker', variant: 'radio', label: 'Delivery scope',
@@ -27018,8 +27028,10 @@ test('098 T003: A2UI Inbox acceptance (4 eligible classes, 13 functions, 8 theme
           degradedText: Math.round(kit.ratio(degText, kit.surface(degEl)) * 100) / 100,
           focusRing: Math.round(kit.ratio(focusRing, sinputSurf) * 100) / 100,
         };
+        const controls = [...sinput.querySelectorAll('.dude-a2ui-opt[data-checked]')].map(kit.selected);
+        const chipCorner = parseFloat(getComputedStyle(document.querySelector('[data-chip-value="forced"] .dude-a2ui-chip-mark')).borderTopLeftRadius);
         kit.done();
-        return { sinputTextRuns, sinputTextFailures, ratios, gradients, blurs, badShadows, optShadows, sinputShadow: getComputedStyle(sinput).boxShadow, bannedTags, emoji };
+        return { sinputTextRuns, sinputTextFailures, ratios, gradients, blurs, badShadows, optShadows, controls, chipCorner, sinputShadow: getComputedStyle(sinput).boxShadow, bannedTags, emoji };
       })()`);
 
       assert.ok(a2uiAudit.sinputTextRuns >= 12, `${entry.label}: full A2UI subtree text sweep measured >= 12 runs (got ${a2uiAudit.sinputTextRuns})`);
@@ -27041,6 +27053,8 @@ test('098 T003: A2UI Inbox acceptance (4 eligible classes, 13 functions, 8 theme
       assert.deepEqual(a2uiAudit.blurs, [], `${entry.label}: zero backdrop-filter`);
       assert.equal(a2uiAudit.sinputShadow, 'none', `${entry.label}: zero shadow on .dude-sinput`);
       assert.equal(a2uiAudit.optShadows, 0, `${entry.label}: zero shadows on option rows`);
+      assert.ok(a2uiAudit.controls.length === 2 && Math.min(...a2uiAudit.controls) >= 3.0, `${entry.label}: selected radio button and checkbox on their highlighted lines >= 3.0 (${a2uiAudit.controls})`);
+      assert.ok(a2uiAudit.chipCorner <= 3, `${entry.label}: the 14px mark of a chip looks square when several can be picked (${a2uiAudit.chipCorner}px)`);
       assert.deepEqual(a2uiAudit.badShadows, [], `${entry.label}: zero decorative shadows inside .dude-sinput`);
       assert.equal(a2uiAudit.bannedTags, 0, `${entry.label}: zero img/video/audio/a[href] inside .dude-sinput`);
       assert.equal(a2uiAudit.emoji, false, `${entry.label}: zero emoji/sparkles`);
@@ -27187,6 +27201,7 @@ test('098 T003: A2UI Inbox acceptance (4 eligible classes, 13 functions, 8 theme
           boxShadow: pChipCs.boxShadow,
           bg: pChipCs.backgroundColor,
           color: pChipCs.color,
+          markColor: getComputedStyle(pressedChip.querySelector('.dude-a2ui-chip-mark')).color,
         },
         disabledChip: {
           disabled: Boolean(disabledChip.disabled),
@@ -27229,6 +27244,7 @@ test('098 T003: A2UI Inbox acceptance (4 eligible classes, 13 functions, 8 theme
     assert.equal(activeForced.pressedChip.forcedColorAdjust, 'none');
     assert.equal(activeForced.pressedChip.borderStyle, 'solid');
     assert.equal(activeForced.pressedChip.boxShadow, 'none');
+    assert.equal(activeForced.pressedChip.markColor, activeForced.pressedChip.color, 'the check mark has the color of the chip\'s text');
     assert.equal(activeForced.disabledChip.disabled, true);
     assert.equal(activeForced.disabledChip.ariaPressed, 'false');
     assert.equal(activeForced.disabledChip.hasCheckSvg, false, 'unpressed/disabled chip omits checkmark glyph');
@@ -27266,6 +27282,7 @@ test('098 T003: A2UI Inbox acceptance (4 eligible classes, 13 functions, 8 theme
     assert.equal(scopeResult.response.action, 'a2ui_submit');
     assert.deepEqual(scopeResult.response.dataModel, {
       mode: 'full',
+      areas: ['inbox'],
       checks: ['contrast', 'reflow'],
       tag: 'audit-098',
       limit: 40,
@@ -27322,7 +27339,9 @@ test('098 T003: A2UI Inbox acceptance (4 eligible classes, 13 functions, 8 theme
     const disabledForced = await evaluate(page, `(() => {
       const btn = [...document.querySelectorAll('#dude-panel-needs button[type="submit"]')].find(b => b.textContent.trim() === 'Send response');
       const cs = getComputedStyle(btn);
+      const chip = document.querySelector('.dude-a2ui-chip[aria-pressed="true"]:disabled');
       return {
+        chipColors: [chip, chip.querySelector('.dude-a2ui-chip-mark')].map(node => getComputedStyle(node).color),
         matches: window.matchMedia('(forced-colors: active)').matches,
         disabled: Boolean(btn.disabled),
         forcedColorAdjust: cs.forcedColorAdjust,
@@ -27337,6 +27356,7 @@ test('098 T003: A2UI Inbox acceptance (4 eligible classes, 13 functions, 8 theme
     assert.equal(disabledForced.borderStyle, 'dashed', 'disabled primary button uses dashed border in forced-colors');
     assert.notEqual(disabledForced.bg, activeForced.enabledPrimary.bg, 'disabled primary bg differs from enabled primary bg in forced-colors');
     assert.notEqual(disabledForced.color, activeForced.enabledPrimary.color, 'disabled primary color differs from enabled primary color in forced-colors');
+    assert.equal(disabledForced.chipColors[1], disabledForced.chipColors[0], 'the check mark has the color of the text in a disabled chip, too');
 
     await page.send('Emulation.setEmulatedMedia', {
       media: '',
@@ -36924,6 +36944,7 @@ test('119 T002: Brainstorming Questions multi-theme WCAG 2.2 AA (all 9 themes + 
           btnText: Math.round(kit.ratio(btnFg, btnBg) * 100) / 100,
           taBorder: Math.round(kit.ratio(taBorder, rqaBg) * 100) / 100,
           focusRing: Math.round(kit.ratio(focusRing, kit.surface(root)) * 100) / 100,
+          radio: kit.selected(rqa.querySelector('.dude-rqa-choice-sel')),
           gradients, blurs, shadows,
         };
         kit.done();
@@ -36933,6 +36954,7 @@ test('119 T002: Brainstorming Questions multi-theme WCAG 2.2 AA (all 9 themes + 
       assert.ok(audit.btnText >= 4.5, `119 (${entry.label}): primary CTA text >= 4.5 (${audit.btnText})`);
       assert.ok(audit.taBorder >= 3.0, `119 (${entry.label}): textarea border >= 3.0 (${audit.taBorder})`);
       assert.ok(audit.focusRing >= 3.0, `119 (${entry.label}): focus ring >= 3.0 (${audit.focusRing})`);
+      assert.ok(audit.radio >= 3.0, `119 (${entry.label}): selected radio button on its highlighted line >= 3.0 (${audit.radio})`);
       assert.deepEqual(audit.gradients, [], `119 (${entry.label}): zero gradients`);
       assert.deepEqual(audit.blurs, [], `119 (${entry.label}): zero backdrop-filter`);
       assert.deepEqual(audit.shadows, [], `119 (${entry.label}): zero decorative shadows`);
