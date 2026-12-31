@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "submissionId": "17d01dc2-1583-45dd-ab88-9461da2bfa6f",
+  "scope": {
+    "kind": "feature",
+    "ideaPath": ".dude/ideas/107-canvas-visual-epic-builder.md",
+    "specPath": ".dude/specs/107-canvas-visual-epic-builder/spec.md"
+  },
+  "preview": {
+    "artifact": {
+      "path": ".dude/specs/107-canvas-visual-epic-builder/design/epic-builder.html",
+      "revision": "sha256:7e322c3dc98ab6eeeb41f0479a7e812a1e177e674849ab7f3ffadd19455fbaf7"
+    },
+    "assets": [
+      {
+        "path": ".dude/specs/107-canvas-visual-epic-builder/design/screenshots/epic-builder.png",
+        "revision": "sha256:d8116b6b478a0131e8c353ae55591a8aca1d9478cbecfe94c559382607981d37"
+      }
+    ]
+  },
+  "requestRef": "idea-107:mockup-4",
+  "requestRevision": "r4",
+  "state": {
+    "snapshots": [],
+    "notes": "",
+    "palette": null,
+    "tool": "select",
+    "selectedId": null,
+    "caret": null
+  }
+}

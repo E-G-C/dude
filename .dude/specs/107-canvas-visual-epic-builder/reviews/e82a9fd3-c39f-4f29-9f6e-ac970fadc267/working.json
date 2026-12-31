@@ -1,0 +1,286 @@
+{
+  "version": 2,
+  "submissionId": "e82a9fd3-c39f-4f29-9f6e-ac970fadc267",
+  "scope": {
+    "kind": "feature",
+    "ideaPath": ".dude/ideas/107-canvas-visual-epic-builder.md",
+    "specPath": ".dude/specs/107-canvas-visual-epic-builder/spec.md"
+  },
+  "preview": {
+    "artifact": {
+      "path": ".dude/specs/107-canvas-visual-epic-builder/design/epic-builder.html",
+      "revision": "sha256:d99983f2cea6faf9f99369e195eba2794edf369be8ae749a743f003a75c7997d"
+    },
+    "assets": [
+      {
+        "path": ".dude/specs/107-canvas-visual-epic-builder/design/screenshots/epic-builder.png",
+        "revision": "sha256:d6251591ca01be2a51df1c48fb320a8685bddf95b8a49f931f4fb8415e8c7001"
+      }
+    ]
+  },
+  "requestRef": "idea-107:mockup-1",
+  "requestRevision": "r1",
+  "state": {
+    "snapshots": [
+      {
+        "id": "62e8ca34-6794-4665-aa86-356fac5af6ca",
+        "label": "Screen A",
+        "trace": [
+          {
+            "kind": "click",
+            "target": {
+              "selector": "#base-ui-_r_18_",
+              "tag": "button",
+              "type": "button",
+              "name": ""
+            },
+            "x": 0.7704326923076923,
+            "y": 0.5301339285714286
+          }
+        ],
+        "view": {
+          "viewport": {
+            "width": 1200,
+            "height": 713,
+            "scrollX": 0,
+            "scrollY": 0,
+            "deviceScale": 2,
+            "theme": "dark",
+            "documentWidth": 1200,
+            "documentHeight": 713
+          },
+          "scrolls": [
+            {
+              "selector": "#dude-tab-apps > span.dude-visually-hidden",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            },
+            {
+              "selector": "#dude-panel-new",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            },
+            {
+              "selector": "div.dude-flow-level:nth-of-type(2) > div.dude-dag-node > span.dude-visually-hidden:nth-of-type(3)",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            },
+            {
+              "selector": "div.dude-flow-level:nth-of-type(3) > div.dude-dag-node > span.dude-visually-hidden:nth-of-type(3)",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            }
+          ],
+          "signature": "sha256:131a63cee7f892d4c79d7defb62273e5f13435d79f3a0273ec8e5bfa80486e44"
+        },
+        "stateRevision": "sha256:269a51f004b020b8a90538e325bad1813e8199f3b9d90b63f71496edf45f233e",
+        "annotations": [
+          {
+            "id": "3b69f9cd-e5d2-4db0-b190-52274653ed43",
+            "tool": "box",
+            "x1": 830.33203125,
+            "y1": 544.39453125,
+            "x2": 445.79296875,
+            "y2": 432.74609375,
+            "comment": "What if it depends on more than one? ",
+            "replacement": "",
+            "styleNote": "",
+            "element": {
+              "selector": "#base-ui-_r_1l_ > span:nth-of-type(3)",
+              "selectorMatches": 1,
+              "tag": "span",
+              "text": "Dude Canvas Redesign",
+              "rect": {
+                "x": 519.33,
+                "y": 487,
+                "width": 154.61,
+                "height": 20
+              },
+              "styles": {
+                "color": "rgb(32, 31, 30)",
+                "background-color": "rgba(0, 0, 0, 0)",
+                "background-image": "none",
+                "font-family": "system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif",
+                "font-size": "14px",
+                "font-weight": "600",
+                "line-height": "20px",
+                "letter-spacing": "normal",
+                "text-align": "start",
+                "display": "block",
+                "position": "static",
+                "width": "154.609375px",
+                "height": "20px",
+                "margin": "0px",
+                "padding": "0px",
+                "gap": "normal",
+                "border": "0px solid rgb(32, 31, 30)",
+                "border-radius": "0px",
+                "opacity": "1",
+                "transform": "none",
+                "visibility": "visible",
+                "overflow": "visible",
+                "clip-path": "none",
+                "filter": "none",
+                "box-shadow": "none"
+              }
+            },
+            "scrollBasis": []
+          }
+        ]
+      },
+      {
+        "id": "c9654be0-7c36-4fce-8281-acc3dd649bb2",
+        "label": "Screen B",
+        "trace": [
+          {
+            "kind": "click",
+            "target": {
+              "selector": "#base-ui-_r_18_",
+              "tag": "button",
+              "type": "button",
+              "name": ""
+            },
+            "x": 0.7704326923076923,
+            "y": 0.5301339285714286
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "div.dude-pane-body:nth-of-type(3)",
+              "tag": "div",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.5878600117554859,
+            "y": 0.661279296875
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "#_r_m_-check",
+              "tag": "textarea",
+              "type": "textarea",
+              "name": ""
+            },
+            "x": 0.35688072253184716,
+            "y": 0.27413504464285715
+          }
+        ],
+        "view": {
+          "viewport": {
+            "width": 1200,
+            "height": 713,
+            "scrollX": 0,
+            "scrollY": 0,
+            "deviceScale": 2,
+            "theme": "dark",
+            "documentWidth": 1200,
+            "documentHeight": 713
+          },
+          "scrolls": [
+            {
+              "selector": "#dude-tab-apps > span.dude-visually-hidden",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            },
+            {
+              "selector": "#dude-panel-new",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            },
+            {
+              "selector": "div.dude-flow-level:nth-of-type(2) > div.dude-dag-node > span.dude-visually-hidden:nth-of-type(3)",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            },
+            {
+              "selector": "div.dude-flow-level:nth-of-type(3) > div.dude-dag-node > span.dude-visually-hidden:nth-of-type(3)",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            }
+          ],
+          "signature": "sha256:bca0914a056af2de9752c9de7d3df66e0b815dd5cde313cc6dac91f0fd7c2784"
+        },
+        "stateRevision": "sha256:c71e6ff7f7e53eac7ada11d8bf5a7b42e94f6ef523acdbca5724c6e2e1c9863f",
+        "annotations": [
+          {
+            "id": "fc0f7bbb-9d1b-4e5d-ba46-37719e4dda5a",
+            "tool": "box",
+            "x1": 229.6875,
+            "y1": 533.484375,
+            "x2": 868.56640625,
+            "y2": 650.48046875,
+            "comment": "What is this? It's not clear. What's the purpose? ",
+            "replacement": "",
+            "styleNote": "",
+            "element": {
+              "selector": "#_r_m_-check",
+              "selectorMatches": 1,
+              "tag": "textarea",
+              "text": "Export a list, print it, and compare both with the list in Workbench.",
+              "rect": {
+                "x": 238,
+                "y": 556,
+                "width": 628,
+                "height": 84
+              },
+              "styles": {
+                "color": "rgb(32, 31, 30)",
+                "background-color": "rgb(255, 255, 255)",
+                "background-image": "none",
+                "font-family": "system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif",
+                "font-size": "14px",
+                "font-weight": "400",
+                "line-height": "20px",
+                "letter-spacing": "normal",
+                "text-align": "start",
+                "display": "flex",
+                "position": "static",
+                "width": "628px",
+                "height": "84px",
+                "margin": "0px",
+                "padding": "6px 10px",
+                "gap": "normal",
+                "border": "1px solid rgb(118, 118, 118)",
+                "border-radius": "4px",
+                "opacity": "1",
+                "transform": "none",
+                "visibility": "visible",
+                "overflow": "auto",
+                "clip-path": "none",
+                "filter": "none",
+                "box-shadow": "none"
+              }
+            },
+            "scrollBasis": [
+              {
+                "selector": "#dude-panel-new",
+                "scrollLeft": 0,
+                "scrollTop": 0
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "notes": "",
+    "palette": {
+      "stroke": "rgb(209, 52, 56)",
+      "background": "rgb(45, 43, 85)",
+      "foreground": "rgb(255, 255, 255)",
+      "highlightFill": "rgb(69, 57, 26)",
+      "highlightStroke": "rgb(255, 185, 0)",
+      "selection": "rgb(163, 151, 230)",
+      "fontFamily": "-apple-system, BlinkMacSystemFont, Segoe UI, Noto Sans, Helvetica, Arial, sans-serif, Apple Color Emoji, Segoe UI Emoji"
+    },
+    "tool": "select",
+    "selectedId": "fc0f7bbb-9d1b-4e5d-ba46-37719e4dda5a",
+    "caret": {
+      "id": "fc0f7bbb-9d1b-4e5d-ba46-37719e4dda5a",
+      "field": "comment",
+      "start": 50,
+      "end": 50,
+      "direction": "none"
+    }
+  }
+}

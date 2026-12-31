@@ -1,0 +1,120 @@
+{
+  "version": 3,
+  "submissionId": "62f66162-51b0-4b35-b457-6f6c1443077a",
+  "scope": {
+    "kind": "feature",
+    "ideaPath": ".dude/ideas/107-canvas-visual-epic-builder.md",
+    "specPath": ".dude/specs/107-canvas-visual-epic-builder/spec.md"
+  },
+  "requestRef": "idea-107:mockup-2",
+  "requestRevision": "r2",
+  "preview": {
+    "artifact": {
+      "path": ".dude/specs/107-canvas-visual-epic-builder/design/epic-builder.html",
+      "revision": "sha256:b90b108faa4e7dbdfd079ff889350661b7d1e2391df1770c85b446afaaea7b4e"
+    },
+    "assets": [
+      {
+        "path": ".dude/specs/107-canvas-visual-epic-builder/design/screenshots/epic-builder.png",
+        "revision": "sha256:76d5414de47e0d21b74be9194314c53dd2b9de7e81b82468e21be5db7a119a94"
+      }
+    ]
+  },
+  "workingRevision": "sha256:b76be8bdfd6997b9bacc720b7c0447dc1a57c17ede25fbc77c13cda7368cb510",
+  "reportRevision": "sha256:767aa161dadd37dd7b14785d258940a37795254c2e9e382f6d1f81c86a5b9b5d",
+  "revisionText": null,
+  "snapshots": [
+    {
+      "id": "S1",
+      "label": "Screen A",
+      "filename": "snapshot-01.png",
+      "imageRevision": "sha256:2c645b57ea064a99f46cb30e766bbc9bbcdecee5ce3672df956991109ff06f9f",
+      "width": 2400,
+      "height": 1426,
+      "viewport": {
+        "width": 1200,
+        "height": 713,
+        "scrollX": 0,
+        "scrollY": 0,
+        "deviceScale": 2,
+        "theme": "dark",
+        "documentWidth": 1200,
+        "documentHeight": 713
+      },
+      "scrolls": [
+        {
+          "selector": "#dude-tab-apps > span.dude-visually-hidden",
+          "scrollLeft": 0,
+          "scrollTop": 0
+        },
+        {
+          "selector": "#dude-panel-new",
+          "scrollLeft": 0,
+          "scrollTop": 251
+        },
+        {
+          "selector": "div.dude-flow-level:nth-of-type(2) > div.dude-dag-node:nth-of-type(1) > span.dude-visually-hidden:nth-of-type(3)",
+          "scrollLeft": 0,
+          "scrollTop": 0
+        },
+        {
+          "selector": "div.dude-dag-node:nth-of-type(2) > span.dude-visually-hidden:nth-of-type(3)",
+          "scrollLeft": 0,
+          "scrollTop": 0
+        },
+        {
+          "selector": "div.dude-flow-level:nth-of-type(3) > div.dude-dag-node > span.dude-visually-hidden:nth-of-type(3)",
+          "scrollLeft": 0,
+          "scrollTop": 0
+        }
+      ],
+      "traceSummary": {
+        "steps": 9,
+        "clicks": 9,
+        "edits": 0,
+        "keys": 0
+      },
+      "traceRevision": "sha256:131a0c06f02271ea49e86054670abe39a453856431894f5b450480727da9a4f9",
+      "annotationRevision": "sha256:da1357dffbcb8dfbdf46a63c4e1bfb41fc58056e49a4031ea3207d88b088c603",
+      "capture": {
+        "mode": "fresh-viewport",
+        "browser": "Chrome/159.0.8154.112",
+        "colorSpace": "srgb",
+        "warnings": [
+          "This is a fresh source rendering, not a recording of native host pixels. For anchored marks, target identity, geometry, visibility, and clipping were checked against the reviewed viewport; computed styles are host observations, not cross-renderer proof."
+        ],
+        "width": 2400,
+        "height": 1426,
+        "viewport": {
+          "width": 1200,
+          "height": 713,
+          "scrollX": 0,
+          "scrollY": 0,
+          "deviceScale": 2,
+          "theme": "dark",
+          "documentWidth": 1200,
+          "documentHeight": 713
+        },
+        "beforeSignature": "sha256:2192e23a05300dcd706283d25a0dd9737882fc9e928db5d1c94d60157663d443",
+        "afterSignature": "sha256:2192e23a05300dcd706283d25a0dd9737882fc9e928db5d1c94d60157663d443",
+        "stateRevision": "sha256:1fddbc0d0a89a7e4097a6ad9a2dc37fb2966981170a891d8acb90df6f40dae06",
+        "sourceImageRevision": "sha256:4f1a532a5658fb1c405b0189cac148c237a7af895e321832dfd4ced290b148af",
+        "overlayRevision": "sha256:e21c880868fee517c996fb23ae56fd82c1475c782562ee701b5863d1385a5c88",
+        "selectors": [
+          {
+            "annotationId": "32012e94-220b-41e5-994e-45cb78bddebc",
+            "selector": "li:nth-of-type(2) > span.dude-pick-meta:nth-of-type(3)",
+            "matches": 1,
+            "rect": {
+              "x": 286.86,
+              "y": 243,
+              "width": 579.14,
+              "height": 28
+            },
+            "elementRevision": "sha256:203a580b7cb953647c410799e29cac136bf4fe6813726c2c008b75b8ffc3c241"
+          }
+        ]
+      }
+    }
+  ]
+}

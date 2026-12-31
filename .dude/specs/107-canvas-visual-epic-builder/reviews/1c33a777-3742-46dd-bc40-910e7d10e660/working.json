@@ -1,0 +1,460 @@
+{
+  "version": 2,
+  "submissionId": "1c33a777-3742-46dd-bc40-910e7d10e660",
+  "scope": {
+    "kind": "feature",
+    "ideaPath": ".dude/ideas/107-canvas-visual-epic-builder.md",
+    "specPath": ".dude/specs/107-canvas-visual-epic-builder/spec.md"
+  },
+  "preview": {
+    "artifact": {
+      "path": ".dude/specs/107-canvas-visual-epic-builder/design/epic-builder.html",
+      "revision": "sha256:3005631cca3b499e1abb8e1fdc17891ee44f42ebc7815ba6ffc6dd71379f7755"
+    },
+    "assets": [
+      {
+        "path": ".dude/specs/107-canvas-visual-epic-builder/design/screenshots/epic-builder.png",
+        "revision": "sha256:4e26e99955a2f25ea202b81d0bf57bafde3b1ef3133da2a61c33be827e977592"
+      }
+    ]
+  },
+  "requestRef": "idea-107:mockup-3",
+  "requestRevision": "r3",
+  "state": {
+    "snapshots": [
+      {
+        "id": "f0ae52d8-75bf-4e05-bd20-22dbac92d605",
+        "label": "Screen A",
+        "trace": [],
+        "view": {
+          "viewport": {
+            "width": 1200,
+            "height": 713,
+            "scrollX": 0,
+            "scrollY": 0,
+            "deviceScale": 2,
+            "theme": "dark",
+            "documentWidth": 1200,
+            "documentHeight": 713
+          },
+          "scrolls": [
+            {
+              "selector": "#dude-tab-apps > span.dude-visually-hidden",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            },
+            {
+              "selector": "#dude-panel-new",
+              "scrollLeft": 0,
+              "scrollTop": 285
+            },
+            {
+              "selector": "div.dude-flow-level:nth-of-type(2) > div.dude-dag-node:nth-of-type(1) > span.dude-visually-hidden:nth-of-type(3)",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            },
+            {
+              "selector": "div.dude-dag-node:nth-of-type(2) > span.dude-visually-hidden:nth-of-type(3)",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            },
+            {
+              "selector": "div.dude-flow-level:nth-of-type(3) > div.dude-dag-node > span.dude-visually-hidden:nth-of-type(3)",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            }
+          ],
+          "signature": "sha256:223980f7e920e302d227cb2467e3b7927419908fb23500d15ae1d96b3e1ca470"
+        },
+        "stateRevision": "sha256:1fcd808cc22c56d19bfa2412c3c298c4052e8578da4a9bb3901e065da053e743",
+        "annotations": [
+          {
+            "id": "fbac86c2-f053-4be6-8348-35d363a4d730",
+            "tool": "box",
+            "x1": 227.26171875,
+            "y1": 399.99609375,
+            "x2": 875.671875,
+            "y2": 564.94921875,
+            "comment": "Are these test cases? If so, we can call about that name like test scenario or test cases and checks or something because I guess we're gonna derive some tests out of this field, isn't it? ",
+            "replacement": "",
+            "styleNote": "",
+            "element": {
+              "selector": "#_r_m_-check",
+              "selectorMatches": 1,
+              "tag": "textarea",
+              "text": "Choose three columns, export a list, print it, and compare both with the list in Workbench.",
+              "rect": {
+                "x": 238,
+                "y": 449,
+                "width": 628,
+                "height": 84
+              },
+              "styles": {
+                "color": "rgb(32, 31, 30)",
+                "background-color": "rgb(255, 255, 255)",
+                "background-image": "none",
+                "font-family": "system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif",
+                "font-size": "14px",
+                "font-weight": "400",
+                "line-height": "20px",
+                "letter-spacing": "normal",
+                "text-align": "start",
+                "display": "flex",
+                "position": "static",
+                "width": "628px",
+                "height": "84px",
+                "margin": "0px",
+                "padding": "6px 10px",
+                "gap": "normal",
+                "border": "1px solid rgb(118, 118, 118)",
+                "border-radius": "4px",
+                "opacity": "1",
+                "transform": "none",
+                "visibility": "visible",
+                "overflow": "auto",
+                "clip-path": "none",
+                "filter": "none",
+                "box-shadow": "none"
+              }
+            },
+            "scrollBasis": [
+              {
+                "selector": "#dude-panel-new",
+                "scrollLeft": 0,
+                "scrollTop": 285
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "7933894c-584f-4c6f-8595-84a4ba54c782",
+        "label": "Screen B",
+        "trace": [
+          {
+            "kind": "click",
+            "target": {
+              "selector": "#base-ui-_r_v_",
+              "tag": "input",
+              "type": "search",
+              "name": ""
+            },
+            "x": 0.9673691281847133,
+            "y": 0.3055419921875
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "#_r_u_-\\.dude\\/ideas\\/108-lane-agnostic-epic-planning\\.md > span.inline-flex.size-4:nth-of-type(1)",
+              "tag": "span",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.681884765625,
+            "y": 0.634033203125
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "#_r_u_-\\.dude\\/ideas\\/102-canvas-interactive-workflows\\.md",
+              "tag": "div",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.04127477750809062,
+            "y": 0.49267578125
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "#dude-panel-new",
+              "tag": "div",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.9869295445884146,
+            "y": 0.18175020627062707
+          }
+        ],
+        "view": {
+          "viewport": {
+            "width": 1200,
+            "height": 713,
+            "scrollX": 0,
+            "scrollY": 0,
+            "deviceScale": 2,
+            "theme": "dark",
+            "documentWidth": 1200,
+            "documentHeight": 713
+          },
+          "scrolls": [
+            {
+              "selector": "#dude-tab-apps > span.dude-visually-hidden",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            },
+            {
+              "selector": "#dude-panel-new",
+              "scrollLeft": 0,
+              "scrollTop": 292
+            },
+            {
+              "selector": "div.dude-flow-level:nth-of-type(2) > div.dude-dag-node:nth-of-type(1) > span.dude-visually-hidden:nth-of-type(3)",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            },
+            {
+              "selector": "div.dude-dag-node:nth-of-type(2) > span.dude-visually-hidden:nth-of-type(3)",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            },
+            {
+              "selector": "div.dude-flow-level:nth-of-type(3) > div.dude-dag-node > span.dude-visually-hidden:nth-of-type(3)",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            }
+          ],
+          "signature": "sha256:1665ad0a25257c72e070fb9e78d401b85e7fe2d028ab36db9c19c63d6d0b41a5"
+        },
+        "stateRevision": "sha256:00b28a2016ee89e7d3ec61a89ac5b8b3c2a5c59d42aebbd46351ecd669a3dfa0",
+        "annotations": [
+          {
+            "id": "34e60bdf-b668-460b-85f0-a430209f68eb",
+            "tool": "highlight",
+            "x1": 284.453125,
+            "y1": 390.0859375,
+            "x2": 326.453125,
+            "y2": 407.13671875,
+            "comment": "",
+            "replacement": "",
+            "styleNote": "",
+            "element": {
+              "selector": "li:nth-of-type(5) > span.dude-pick-title:nth-of-type(2) > b",
+              "selectorMatches": 1,
+              "tag": "b",
+              "text": "Epic",
+              "rect": {
+                "x": 289.33,
+                "y": 387.76,
+                "width": 28.8,
+                "height": 16.49
+              },
+              "styles": {
+                "color": "rgb(32, 31, 30)",
+                "background-color": "rgba(0, 0, 0, 0)",
+                "background-image": "none",
+                "font-family": "system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif",
+                "font-size": "14px",
+                "font-weight": "600",
+                "line-height": "20px",
+                "letter-spacing": "normal",
+                "text-align": "left",
+                "display": "inline",
+                "position": "static",
+                "width": "auto",
+                "height": "auto",
+                "margin": "0px",
+                "padding": "0px",
+                "gap": "normal",
+                "border": "0px solid rgb(32, 31, 30)",
+                "border-radius": "0px",
+                "opacity": "1",
+                "transform": "none",
+                "visibility": "visible",
+                "overflow": "visible",
+                "clip-path": "none",
+                "filter": "none",
+                "box-shadow": "none"
+              }
+            },
+            "scrollBasis": [
+              {
+                "selector": "#dude-panel-new",
+                "scrollLeft": 0,
+                "scrollTop": 292
+              }
+            ]
+          },
+          {
+            "id": "5887c834-548f-4460-8347-0a81b67877ff",
+            "tool": "highlight",
+            "x1": 283.19921875,
+            "y1": 453.26171875,
+            "x2": 324.87890625,
+            "y2": 473.23828125,
+            "comment": "",
+            "replacement": "",
+            "styleNote": "",
+            "element": {
+              "selector": "li:nth-of-type(6) > span.dude-pick-title:nth-of-type(2) > b",
+              "selectorMatches": 1,
+              "tag": "b",
+              "text": "Epic",
+              "rect": {
+                "x": 289.33,
+                "y": 456.76,
+                "width": 28.8,
+                "height": 16.49
+              },
+              "styles": {
+                "color": "rgb(32, 31, 30)",
+                "background-color": "rgba(0, 0, 0, 0)",
+                "background-image": "none",
+                "font-family": "system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif",
+                "font-size": "14px",
+                "font-weight": "600",
+                "line-height": "20px",
+                "letter-spacing": "normal",
+                "text-align": "left",
+                "display": "inline",
+                "position": "static",
+                "width": "auto",
+                "height": "auto",
+                "margin": "0px",
+                "padding": "0px",
+                "gap": "normal",
+                "border": "0px solid rgb(32, 31, 30)",
+                "border-radius": "0px",
+                "opacity": "1",
+                "transform": "none",
+                "visibility": "visible",
+                "overflow": "visible",
+                "clip-path": "none",
+                "filter": "none",
+                "box-shadow": "none"
+              }
+            },
+            "scrollBasis": [
+              {
+                "selector": "#dude-panel-new",
+                "scrollLeft": 0,
+                "scrollTop": 292
+              }
+            ]
+          },
+          {
+            "id": "ac1e0651-187c-4e47-b02a-cf6589672246",
+            "tool": "highlight",
+            "x1": 920.625,
+            "y1": 270.69140625,
+            "x2": 945.765625,
+            "y2": 302.125,
+            "comment": "",
+            "replacement": "",
+            "styleNote": "",
+            "element": {
+              "selector": "div.dude-dag-node:nth-of-type(3) > svg.dude-ico > path",
+              "selectorMatches": 1,
+              "tag": "path",
+              "text": "",
+              "rect": {
+                "x": 926.53,
+                "y": 280.53,
+                "width": 12.94,
+                "height": 13.22
+              },
+              "styles": {
+                "color": "rgb(32, 31, 30)",
+                "background-color": "rgba(0, 0, 0, 0)",
+                "background-image": "none",
+                "font-family": "system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif",
+                "font-size": "12px",
+                "font-weight": "400",
+                "line-height": "16px",
+                "letter-spacing": "normal",
+                "text-align": "start",
+                "display": "inline",
+                "position": "static",
+                "width": "auto",
+                "height": "auto",
+                "margin": "0px",
+                "padding": "0px",
+                "gap": "normal",
+                "border": "0px solid rgb(32, 31, 30)",
+                "border-radius": "0px",
+                "opacity": "1",
+                "transform": "none",
+                "visibility": "visible",
+                "overflow": "visible",
+                "clip-path": "none",
+                "filter": "none",
+                "box-shadow": "none"
+              }
+            },
+            "scrollBasis": []
+          },
+          {
+            "id": "ee0f7f83-91c8-4a94-856c-6bb6bad6c513",
+            "tool": "highlight",
+            "x1": 919.0546875,
+            "y1": 197.31640625,
+            "x2": 945.45703125,
+            "y2": 226.04296875,
+            "comment": "Epics are visually distinguished by the word “Epic” or an icon, but features lack visual representation. If epics are already segregated, features should be too. For example, “Epic Interactive Canvas Workflow” clearly starts with “Epic,” but “Do Camera Redesign” lacks a feature label. Additionally, while epics have a dialer icon on the right rail, features have no visual indicator. ",
+            "replacement": "",
+            "styleNote": "",
+            "element": {
+              "selector": "div.dude-dag-node:nth-of-type(2) > svg.dude-ico",
+              "selectorMatches": 1,
+              "tag": "svg",
+              "text": "",
+              "rect": {
+                "x": 924,
+                "y": 206,
+                "width": 18,
+                "height": 18
+              },
+              "styles": {
+                "color": "rgb(32, 31, 30)",
+                "background-color": "rgba(0, 0, 0, 0)",
+                "background-image": "none",
+                "font-family": "system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif",
+                "font-size": "12px",
+                "font-weight": "400",
+                "line-height": "16px",
+                "letter-spacing": "normal",
+                "text-align": "start",
+                "display": "block",
+                "position": "static",
+                "width": "18px",
+                "height": "18px",
+                "margin": "0px",
+                "padding": "0px",
+                "gap": "normal",
+                "border": "0px solid rgb(32, 31, 30)",
+                "border-radius": "0px",
+                "opacity": "1",
+                "transform": "none",
+                "visibility": "visible",
+                "overflow": "hidden",
+                "clip-path": "none",
+                "filter": "none",
+                "box-shadow": "none"
+              }
+            },
+            "scrollBasis": []
+          }
+        ]
+      }
+    ],
+    "notes": "I’ve encountered the “screen cannot be locked” error like three times acress different screens when pausing to annotate; retrying usually works. Please investigate this when possible, though it’s a low priority. ",
+    "palette": {
+      "stroke": "rgb(209, 52, 56)",
+      "background": "rgb(45, 43, 85)",
+      "foreground": "rgb(255, 255, 255)",
+      "highlightFill": "rgb(69, 57, 26)",
+      "highlightStroke": "rgb(255, 185, 0)",
+      "selection": "rgb(163, 151, 230)",
+      "fontFamily": "-apple-system, BlinkMacSystemFont, Segoe UI, Noto Sans, Helvetica, Arial, sans-serif, Apple Color Emoji, Segoe UI Emoji"
+    },
+    "tool": "highlight",
+    "selectedId": "ee0f7f83-91c8-4a94-856c-6bb6bad6c513",
+    "caret": {
+      "id": "ee0f7f83-91c8-4a94-856c-6bb6bad6c513",
+      "field": "comment",
+      "start": 385,
+      "end": 385,
+      "direction": "none"
+    }
+  }
+}
