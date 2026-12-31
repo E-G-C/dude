@@ -1,0 +1,245 @@
+{
+  "version": 2,
+  "submissionId": "62f66162-51b0-4b35-b457-6f6c1443077a",
+  "scope": {
+    "kind": "feature",
+    "ideaPath": ".dude/ideas/107-canvas-visual-epic-builder.md",
+    "specPath": ".dude/specs/107-canvas-visual-epic-builder/spec.md"
+  },
+  "preview": {
+    "artifact": {
+      "path": ".dude/specs/107-canvas-visual-epic-builder/design/epic-builder.html",
+      "revision": "sha256:b90b108faa4e7dbdfd079ff889350661b7d1e2391df1770c85b446afaaea7b4e"
+    },
+    "assets": [
+      {
+        "path": ".dude/specs/107-canvas-visual-epic-builder/design/screenshots/epic-builder.png",
+        "revision": "sha256:76d5414de47e0d21b74be9194314c53dd2b9de7e81b82468e21be5db7a119a94"
+      }
+    ]
+  },
+  "requestRef": "idea-107:mockup-2",
+  "requestRevision": "r2",
+  "state": {
+    "snapshots": [
+      {
+        "id": "480860db-3468-4fc4-9175-a909c5f32af7",
+        "label": "Screen A",
+        "trace": [
+          {
+            "kind": "click",
+            "target": {
+              "selector": "#base-ui-_r_v_",
+              "tag": "input",
+              "type": "search",
+              "name": ""
+            },
+            "x": 0.9881381867038217,
+            "y": 0.50048828125
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "div.dude-pane-body:nth-of-type(3)",
+              "tag": "div",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.24081602664576804,
+            "y": 0.9187779017857143
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "#base-ui-_r_19_ > span",
+              "tag": "span",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.7159555815312683,
+            "y": 0.790771484375
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "div.dude-pane-body:nth-of-type(3)",
+              "tag": "div",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.3002914380877743,
+            "y": 0.7810128348214286
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "#base-ui-_r_1j_",
+              "tag": "button",
+              "type": "button",
+              "name": ""
+            },
+            "x": 0.9183329088130413,
+            "y": 0.5408761160714286
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "div.dude-pane-body:nth-of-type(3)",
+              "tag": "div",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.7116722178683386,
+            "y": 0.8182896205357143
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "#base-ui-_r_1j_ > span",
+              "tag": "span",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.9345049837071113,
+            "y": 0.970458984375
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "div.dude-pane-body:nth-of-type(3)",
+              "tag": "div",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.24598354231974923,
+            "y": 0.8030482700892857
+          },
+          {
+            "kind": "click",
+            "target": {
+              "selector": "div.dude-flow-level:nth-of-type(2) > div.dude-dag-node:nth-of-type(1) > span.dude-dag-label:nth-of-type(1)",
+              "tag": "span",
+              "type": "",
+              "name": ""
+            },
+            "x": 0.006036931818181818,
+            "y": 0.87744140625
+          }
+        ],
+        "view": {
+          "viewport": {
+            "width": 1200,
+            "height": 713,
+            "scrollX": 0,
+            "scrollY": 0,
+            "deviceScale": 2,
+            "theme": "dark",
+            "documentWidth": 1200,
+            "documentHeight": 713
+          },
+          "scrolls": [
+            {
+              "selector": "#dude-tab-apps > span.dude-visually-hidden",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            },
+            {
+              "selector": "#dude-panel-new",
+              "scrollLeft": 0,
+              "scrollTop": 251
+            },
+            {
+              "selector": "div.dude-flow-level:nth-of-type(2) > div.dude-dag-node:nth-of-type(1) > span.dude-visually-hidden:nth-of-type(3)",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            },
+            {
+              "selector": "div.dude-dag-node:nth-of-type(2) > span.dude-visually-hidden:nth-of-type(3)",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            },
+            {
+              "selector": "div.dude-flow-level:nth-of-type(3) > div.dude-dag-node > span.dude-visually-hidden:nth-of-type(3)",
+              "scrollLeft": 0,
+              "scrollTop": 0
+            }
+          ],
+          "signature": "sha256:c43c30b8fe9be9e5da282dacc6e2be0f6086044abd5ae8b2f2c0315b83e8bf78"
+        },
+        "stateRevision": "sha256:1fddbc0d0a89a7e4097a6ad9a2dc37fb2966981170a891d8acb90df6f40dae06",
+        "annotations": [
+          {
+            "id": "32012e94-220b-41e5-994e-45cb78bddebc",
+            "tool": "box",
+            "x1": 229.23828125,
+            "y1": 111.3515625,
+            "x2": 892.93359375,
+            "y2": 427.25,
+            "comment": "What if there is a large number of dependencies Will this be a scrollable area? \n",
+            "replacement": "",
+            "styleNote": "",
+            "element": {
+              "selector": "li:nth-of-type(2) > span.dude-pick-meta:nth-of-type(3)",
+              "selectorMatches": 1,
+              "tag": "span",
+              "text": "Waits for 089 Dude Canvas Redesign",
+              "rect": {
+                "x": 286.33,
+                "y": 243,
+                "width": 579.67,
+                "height": 28
+              },
+              "styles": {
+                "color": "rgb(32, 31, 30)",
+                "background-color": "rgba(0, 0, 0, 0)",
+                "background-image": "none",
+                "font-family": "system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif",
+                "font-size": "14px",
+                "font-weight": "400",
+                "line-height": "20px",
+                "letter-spacing": "normal",
+                "text-align": "left",
+                "display": "flex",
+                "position": "static",
+                "width": "579.671875px",
+                "height": "28px",
+                "margin": "0px",
+                "padding": "0px",
+                "gap": "0px 12px",
+                "border": "0px solid rgb(32, 31, 30)",
+                "border-radius": "0px",
+                "opacity": "1",
+                "transform": "none",
+                "visibility": "visible",
+                "overflow": "visible",
+                "clip-path": "none",
+                "filter": "none",
+                "box-shadow": "none"
+              }
+            },
+            "scrollBasis": [
+              {
+                "selector": "#dude-panel-new",
+                "scrollLeft": 0,
+                "scrollTop": 251
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "notes": "Is there a way to define relationships between epics or maybe even dependencies between epics or some sort of relationships for example is related to ",
+    "palette": {
+      "stroke": "rgb(209, 52, 56)",
+      "background": "rgb(45, 43, 85)",
+      "foreground": "rgb(255, 255, 255)",
+      "highlightFill": "rgb(69, 57, 26)",
+      "highlightStroke": "rgb(255, 185, 0)",
+      "selection": "rgb(163, 151, 230)",
+      "fontFamily": "-apple-system, BlinkMacSystemFont, Segoe UI, Noto Sans, Helvetica, Arial, sans-serif, Apple Color Emoji, Segoe UI Emoji"
+    },
+    "tool": "box",
+    "selectedId": null,
+    "caret": null
+  }
+}

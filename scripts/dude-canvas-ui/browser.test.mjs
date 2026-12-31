@@ -18822,11 +18822,11 @@ window.asked = () => late.length; window.answer = () => { window.slow = false; f
       await rig.mock('window.answer()');
     },
     settled: () => until(async () => { const now = await rig.state(); return now.ready && !now.busy ? now : null; }, 'the engine to be idle'),
-    /** The steps of the shown screen as they are saved, without the parts of a target that its selector already tells. */
+    /** The steps of the shown screen as they are saved, without how far the areas around a press were scrolled, and the parts of a target that its selector already tells. */
     async steps() {
       await harness.command({ type: 'save' });
       const { activeId } = await rig.state(), { trace } = harness.readWorking().state.snapshots.find(({ id }) => id === activeId);
-      return trace.map(({ kind, target, ...rest }) => [kind, target.selector, ...Object.values(rest).map((v) => (typeof v === 'number' ? Math.round(v * 10) / 10 : v))]);
+      return trace.map(({ kind, target, scrolled: _, ...rest }) => [kind, target.selector, ...Object.values(rest).map((v) => (typeof v === 'number' ? Math.round(v * 10) / 10 : v))]);
     },
     async box(from, to) { await harness.command({ type: 'tool', tool: 'box' }); const before = (await rig.state()).annotations.length; await rig.drag(from, to); return until(async () => { const now = await rig.settled(); return now.annotations.length > before ? now.annotations.at(-1) : null; }, 'the box'); },
   };
@@ -18952,6 +18952,110 @@ document.addEventListener('click', () => say('click')); $('save').onclick = () =
   // In Play the browser's own focus counts again.
   await rig.play(); await rig.press('#name'); await rig.key('Backspace'); await rig.type('y');
   assert.deepEqual(await rig.mock("[document.activeElement.id, document.querySelector('#name').value]"), ['name', 'y']);
+}));
+
+test('100 a list that closes when the focus goes to Review closes in the copy too, and that alone is no step', T100, (context) => inPlay(context, 'closing', `
+<input id="field"><div id="list"></div><p id="chosen">-</p><script>
+// Like the lists of mockup 107, this one closes when its field loses the focus, and has new IDs each time.
+let made = 0; field.onclick = () => { if (!list.firstChild) list.innerHTML = ['One', 'Two'].map((name) => '<p id="entry-' + (made += 1) + '">' + name + '</p>').join(''); };
+field.onblur = () => { list.innerHTML = ''; }; list.onmousedown = (e) => e.preventDefault(); list.onclick = (e) => { chosen.textContent = e.target.textContent; };</script>`, async (rig) => {
+  const pause = async () => {
+    assert.equal(await rig.pressButton({ type: 'pause' }), 'done');
+    const { activeId, snapshots } = await rig.settled();
+    return { activeId, screens: snapshots.length, steps: (await rig.steps()).map(([kind, target]) => `${kind} ${target}`) };
+  };
+  await rig.press('#field'); await pause();
+  await rig.play(); await rig.press('#field'); await rig.press('#entry-4');
+  const chosen = await pause();
+  assert.deepEqual([chosen.screens, chosen.steps, await rig.mock('chosen.textContent')], [2, ['click #field', 'change #field', 'click #field', 'click #entry-4'], 'Two']);
+  await rig.play();
+  assert.deepEqual(await pause(), chosen, 'nothing was done, so there is no new screen and no new step');
+}));
+
+test('100 a field that its page changes, renames, or removes while the focus goes to Review is left as it was, and nobody types that', T100, (context) => inPlay(context, 'leaving', `
+<input id="search" value="Alpha"><div id="list"></div><input id="amount"><input id="note"><input id="once"><button id="more">More</button><p id="n">0</p><p id="heard"></p><script>
+const $ = (id) => document.getElementById(id); more.onclick = () => { n.textContent = +n.textContent + 1; };
+for (const id of ['search', 'amount', 'note', 'once']) { const field = $(id); field.onclick = () => field.select(); field.addEventListener('input', () => { heard.textContent += id + ':' + field.value + ' '; }); }
+// Like the search field of mockup 052, the first one filters a list, and puts its old label back when it loses the focus.
+let at = -1; const draw = () => { list.innerHTML = ['Alpha', 'Beta'].filter((name) => name.includes(search.value.toUpperCase())).map((name, i) => '<p aria-selected="' + (i === at) + '">' + name + '</p>').join(''); };
+search.oninput = () => { at = -1; draw(); }; search.onkeydown = (e) => { if (e.key === 'ArrowDown') { at += 1; draw(); } }; search.onblur = () => { list.innerHTML = ''; search.value = 'Alpha'; };
+amount.onchange = () => { amount.value += '.00'; }; note.onblur = () => { note.id = 'noted'; }; once.onblur = () => once.remove();</script>`, async (rig) => {
+  const notes = () => rig.pressButton({ type: 'notes', text: 'Later' });
+  for (const id of ['search', 'amount', 'note', 'once']) {
+    await rig.press(`#${id}`); await rig.type('b'); await rig.key('ArrowDown');
+    if (id === 'search') assert.equal(await rig.mock("list.querySelector('[aria-selected=true]').textContent"), 'Beta');
+    await notes();
+    // The focus comes back as after a refused Pause, and goes again without a step.
+    await rig.top("document.querySelector('.dude-review-frame iframe').focus()"); await rig.mock(`document.getElementById('${id}')?.focus()`);
+    await notes();
+    await rig.press('#more');
+  }
+  const page = () => rig.mock("[search.value, list.innerHTML, amount.value, Boolean($('noted')), Boolean($('once')), n.textContent, heard.textContent]"), played = await page();
+  assert.deepEqual(played, ['Alpha', '', 'b.00', true, false, '4', 'search:b amount:b note:b once:b ']);
+  await rig.pause();
+  assert.deepEqual(await page(), played);
+  const steps = (await rig.steps()).map(([kind, target, value]) => [kind, target, ...(kind === 'click' ? [] : [value])].join(' '));
+  assert.deepEqual(steps, ['search', 'amount', 'note', 'once'].flatMap((id) => [`click #${id}`, `input #${id} b`, `key #${id} ArrowDown`, `change #${id} b`, 'click #more']));
+  await rig.box([200, 200], [300, 260]);
+  assert.equal((await rig.harness.command({ type: 'seal' }, 60_000)).status, 'sealed');
+}));
+
+test('100 a page does not hear that the reviewer goes away or comes back, neither in Play nor in a copy or a capture', T100, (context) => inPlay(context, 'away', `
+<button id="more">More</button><p id="n">0</p><p id="heard">-</p><script>more.onclick = () => { n.textContent = +n.textContent + 1; };
+// Like Canvas itself, this page does something each time.
+for (const [where, type] of [[window, 'focus'], [window, 'blur'], [document, 'visibilitychange']]) where.addEventListener(type, () => { heard.textContent += type; });</script>`, async (rig) => {
+  const visible = (state) => until(() => rig.top(`document.visibilityState === '${state}'`), `the page to be ${state}`);
+  for (const presses of ['1', '2']) {
+    await rig.press('#more');
+    // Another tab is in front for a moment.
+    const { targetId } = await rig.page.send('Target.createTarget', { url: 'about:blank' });
+    await visible('hidden');
+    await rig.page.send('Target.closeTarget', { targetId }); await rig.page.send('Page.bringToFront');
+    await visible('visible');
+    assert.equal(await rig.pressButton({ type: 'pause' }), 'done');
+    assert.deepEqual(await rig.mock('[n.textContent, heard.textContent]'), [presses, '-']);
+    await rig.box([200, 200], [300, 260]);
+    await rig.play();
+  }
+  assert.equal((await rig.harness.command({ type: 'seal' }, 60_000)).status, 'sealed');
+}));
+
+test('100 a press is repeated with the areas around it scrolled as they were, so a list opens on the same side', T100, (context) => inPlay(context, 'side', `
+<style>#area{height:300px;margin-top:100px;overflow:auto}#area p{height:400px;margin:0}</style><div id="area"><p></p><button id="wait">Waits for</button> <span id="list"></span><p></p></div><div style="height:900px"></div><script>
+// Like the lists of mockup 107, this one opens below its button only if there is room. In the middle of the window there is not.
+wait.onclick = () => { list.textContent = innerHeight - wait.getBoundingClientRect().bottom < 300 ? 'above' : 'below'; };</script>`, async (rig) => {
+  await rig.mock('area.scrollTop = 350; scrollTo(0, 110)');
+  await rig.press('#wait');
+  assert.equal(await rig.mock('list.textContent'), 'below');
+  await rig.pause();
+  assert.deepEqual(await rig.mock('[list.textContent, area.scrollTop, scrollY]'), ['below', 350, 110]);
+  await rig.box([200, 200], [300, 260]);
+  assert.equal((await rig.harness.command({ type: 'seal' }, 60_000)).status, 'sealed');
+}));
+
+test('100 a page from a server before an update records a press as that server knows it, and still locks', T100, (context) => inPlay(context, 'older', `
+<style>#area{height:100px;overflow:auto}#area p{height:300px}</style><div id="area"><p></p><button id="more">More</button><p></p></div><p id="n">0</p><script>more.onclick = () => { n.textContent = +n.textContent + 1; };</script>
+<script type="module">// Runs just before the bridge, and takes away the mark that such a server does not know.
+document.querySelector('[data-dude-review-bridge]').setAttribute('data-dude-review-bridge', '');</script>`, async (rig) => {
+  await rig.mock('area.scrollTop = 300');
+  await rig.press('#more');
+  await rig.pause();
+  assert.deepEqual([await rig.mock('[n.textContent, area.scrollTop]'), await rig.steps()], [['1', 300], [['click', '#more', 0.5, 0.5]]]);
+  assert.deepEqual(Object.keys(rig.harness.readWorking().state.snapshots[0].trace[0]), ['kind', 'target', 'x', 'y']);
+}));
+
+test('100 a page has time to remove what it closed before the next step is repeated', T100, (context) => inPlay(context, 'removing', `
+<button id="wait">Waits for</button><div id="host"></div><script>
+// Like the menus of mockup 107, this list is still there for two frames after it closed. Until it is gone, its button opens the same one again.
+let made = 0; wait.onclick = () => { const list = host.firstChild; if (!list) host.innerHTML = '<p id="list-' + (made += 1) + '">Entries</p>'; else if (list.hidden) list.hidden = false;
+  else { list.hidden = true; requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => { if (list.hidden) list.remove(); }))); } };</script>`, async (rig) => {
+  await rig.press('#wait'); await rig.press('#wait');
+  await until(() => rig.mock('!host.firstChild'), 'the list to be gone, which takes less time than a person needs');
+  await rig.press('#wait');
+  await rig.pause();
+  assert.equal(await rig.mock('host.firstChild.id'), 'list-2');
+  await rig.box([200, 200], [300, 260]);
+  assert.equal((await rig.harness.command({ type: 'seal' }, 60_000)).status, 'sealed');
 }));
 
 test('100 a shortcut or a held key is not recorded, and Pause names it if the screen looks different without it', T100, (context) => inPlay(context, 'shortcuts', `<input id="field"><p id="p">Text</p><script>

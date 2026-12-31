@@ -1,8 +1,8 @@
 ---
 title: Visual Epic and Dependency Builder in Canvas
 slug: canvas-visual-epic-builder
-status: draft
-spec_path:
+status: defined
+spec_path: .dude/specs/107-canvas-visual-epic-builder/spec.md
 depends-on: dude-canvas-redesign, lightweight-epic-authoring
 work_intent: create
 work_domain: code
@@ -83,3 +83,5 @@ State on 2026-12-29:
 - 2026-12-29T14:36:58Z - brainstorm: The user asked through Canvas for recommendations on all open questions. Questions 1 to 4 now each have one, and none of them is answered yet.
 - 2026-12-29T16:21:25Z - brainstorm: The user answered questions 1 to 4 in Canvas. Question 5 is new and open. It asks whether `Describe work` also gets the list of features, so that the user can select the ones an ordinary new item needs.
 - 2026-12-29T17:04:20Z - brainstorm: The user chose the recommendation for question 5 on the card in Canvas, so `Describe work` doesn't get the list of features. No question is open. The new note says that the list also has to show the links that an item already has, even to a feature that was closed later, because the user couldn't remove them otherwise.
+- 2026-12-30T23:43:41Z - define: The user chose Define in Canvas. First definition at .dude/specs/107-canvas-visual-epic-builder/spec.md with plan.md and tasks.md. The script and requests (T001@e74b19ac) can proceed without the mockup. The pages (T002@0bc51fd9) wait for the user's approval of it.
+- 2026-12-31T14:22:24Z - design: The user approved the fourth version of the mockup in Canvas (`.dude/specs/107-canvas-visual-epic-builder/design/epic-builder.html`, sha256 7e322c3dc98ab6eeeb41f0479a7e812a1e177e674849ab7f3ffadd19455fbaf7), so the direction is settled and approved. T002@0bc51fd9 no longer waits for it. The approval also decides that the saved Epic uses the label "Test scenarios" instead of "Combined check" from answer 4, which the request said. Earlier rounds are in `design/variants/`.

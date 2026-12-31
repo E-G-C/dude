@@ -136,10 +136,14 @@ export function validTrace(value) {
     if (!closed(target, ['selector', 'tag', 'type', 'name']) || !text(target.selector, 1024) || !target.selector.trim()
       || !text(target.tag, 40) || !target.tag || !text(target.type, 40) || !text(target.name, 256)) return false;
     const point = [step.x, step.y].every(n => Number.isFinite(n) && n >= 0 && n <= 1);
-    if (step.kind === 'click') return closed(step, ['kind', 'target', 'x', 'y']) && point;
+    const pixels = (...all) => all.every(n => Number.isFinite(n) && Math.abs(n) <= 1000000);
+    // A press in an older draft does not say how far the areas around it were scrolled.
+    const { scrolled = [], ...press } = step;
+    const around = Array.isArray(scrolled) && scrolled.length <= 100 && scrolled.every(s => Array.isArray(s) && s.length === 3
+      && Number.isSafeInteger(s[0]) && s[0] >= 0 && pixels(...s));
+    if (step.kind === 'click') return closed(press, ['kind', 'target', 'x', 'y']) && point && around;
     // The distance is in CSS pixels, and a drag can end outside the window.
-    if (step.kind === 'drag') return closed(step, ['kind', 'target', 'x', 'y', 'dx', 'dy']) && point
-      && [step.dx, step.dy].every(n => Number.isFinite(n) && Math.abs(n) <= 1000000);
+    if (step.kind === 'drag') return closed(press, ['kind', 'target', 'x', 'y', 'dx', 'dy']) && point && around && pixels(step.dx, step.dy);
     if (step.kind === 'key') return closed(step, ['kind', 'target', 'key', 'shift'])
       && TRACE_KEYS.includes(step.key) && typeof step.shift === 'boolean';
     // A password or chosen file never enters a trace, so it never reaches disk.
@@ -285,10 +289,14 @@ export function createInspector(doc, win, staticImage = imageIsStatic, checkScro
       rect: { x: round(rect.left + win.scrollX), y: round(rect.top + win.scrollY),
         width: round(rect.width), height: round(rect.height) }, styles };
   }
-  function inspect(element) {
-    const description = describeElement(element), parents = [];
+  /** What an element is in, from the page inward. */
+  function parentsOf(element) {
+    const parents = [];
     for (let p = element.parentElement; p; p = p.parentElement) parents.unshift(p);
-    const scrollBasis = parents.filter(scrollPort).map(scrollRecord);
+    return parents;
+  }
+  function inspect(element) {
+    const description = describeElement(element), scrollBasis = parentsOf(element).filter(scrollPort).map(scrollRecord);
     if (!checkScrolls(scrollBasis)) throw new Error('review_document_too_large');
     const clip = effectiveClip(element);
     return { element: description, scrollBasis, visible: visible(element, clip), clip };
@@ -490,7 +498,20 @@ export function createInspector(doc, win, staticImage = imageIsStatic, checkScro
     return doc.querySelector(selector);
   };
   return {
-    readView, restoreView, restingScrolls, assertReady, describeTarget, resolveTarget, stateRevision,
+    readView, restoreView, restingScrolls, assertReady, layoutReady, describeTarget, resolveTarget, stateRevision,
+    /** Each area around an element that is scrolled: how many levels below the page it is, then how far to the left and to the top. */
+    scrolledAround: element => parentsOf(element).flatMap(({ scrollLeft, scrollTop }, level) => (scrollLeft || scrollTop ? [[level, scrollLeft, scrollTop]] : [])),
+    /** Scrolls the areas around a pressed control to where they were, because a page can open a list on the side with more room. */
+    scrollAround(control, scrolled) {
+      let moved = false;
+      if (scrolled) for (const [level, area] of parentsOf(control).entries()) {
+        const { scrollLeft, scrollTop } = area, [, left, top] = scrolled.find(s => s[0] === level) ?? [level, 0, 0];
+        area.scrollTo({ left, top, behavior: 'instant' });
+        moved ||= area.scrollLeft !== scrollLeft || area.scrollTop !== scrollTop;
+      }
+      // The page hears of it in the next frame, and the press has to come after that.
+      if (moved) throw new Error('review_capture_mismatch');
+    },
     describeAt(x, y) {
       const element = doc.elementFromPoint(x - win.scrollX, y - win.scrollY);
       if (!element || !visible(element)) throw new Error('review_anchor_invalid');

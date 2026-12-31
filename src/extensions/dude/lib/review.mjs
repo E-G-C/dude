@@ -169,6 +169,14 @@ function allowBridgeInMetaCsp(html, origin) {
   return last === 0 ? html : out + html.slice(last);
 }
 
+/** Runs before every script of the mock and keeps from it that the reviewer goes away or comes back, because no copy hears that. */
+const FIRST_SCRIPT = `<script>for (const type of ['focus', 'blur', 'visibilitychange']) addEventListener(type, event => {
+  if (![window, document].includes(event.target) || !event.isTrusted) return;
+  event.stopImmediatePropagation();
+  if (type === 'blur') dispatchEvent(new Event('dude-review-blur'));
+}, true);
+document.currentScript.remove();</script>`;
+
 /** @param {{root:string}} options */
 export function createReview({ root }) {
   root = path.resolve(root);
@@ -353,7 +361,9 @@ export function createReview({ root }) {
     // The bridge has no file/parent authority. sandbox allow-scripts deliberately
     // omits allow-same-origin, both on the element and in the response CSP.
     const servedHtml = allowBridgeInMetaCsp(html, origin);
-    frame.bytes = Buffer.from(`${servedHtml}\n<script type="module" data-dude-review-bridge src="${origin}/review/bridge.mjs"></script>\n`);
+    // A script before the doctype would change the layout.
+    const start = /^(?:\s|<!--[^]*?-->|<\?[^>]*>)*<!doctype[^>]*>/i.exec(servedHtml)?.[0].length ?? 0;
+    frame.bytes = Buffer.from(`${servedHtml.slice(0, start)}${FIRST_SCRIPT}${servedHtml.slice(start)}\n<script type="module" data-dude-review-bridge="scrolled" src="${origin}/review/bridge.mjs"></script>\n`);
     frame.csp = csp;
     // The mock can open its other pages and its SVG files in the same frame, and their scripts run there too.
     for (const [route, file] of routes) if (route !== framePath && [MIME['.html'], MIME['.svg']].includes(file.mime)) file.csp = csp;

@@ -337,9 +337,10 @@ function createReplay(doc, win, inspector) {
   plain.replaceSync('* { user-select: none !important; -webkit-user-drag: none !important }');
   return {
     /** The recorded point on the exact target, in view and not covered. */
-    aim({ target, x, y }) {
+    aim({ target, x, y, scrolled }) {
       inspector.assertReady();
       const pressed = inspector.resolveTarget(target);
+      inspector.scrollAround(pressed, scrolled);
       const root = doc.scrollingElement ?? doc.documentElement;
       const point = () => { const r = pressed.getBoundingClientRect(); return { x: r.left + r.width * x, y: r.top + r.height * y }; };
       // As for a mark, another part of the same drawing will do: letters can start a little earlier in this browser.
@@ -419,6 +420,8 @@ async function replayTrace(trace, { ask, parent, send, sendFrame, signal, deadli
   await parent("(() => { const frame = document.querySelector('iframe'); frame.style.pointerEvents = 'auto'; frame.focus(); })()");
   for (const step of trace) {
     ahead -= 1;
+    // As in the app's copy, a page gets time to remove what it closed.
+    await ask('layoutReady');
     if (step.kind === 'click' || step.kind === 'drag') {
       // Input routing trails layout, so press only once the pointer has arrived.
       const point = await settled(async () => {
