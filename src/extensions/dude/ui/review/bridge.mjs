@@ -39,20 +39,44 @@ const listen = (type, run) => window.addEventListener(type, event => {
 }, { capture: true, passive: true, signal: lifetime.signal });
 const skip = kind => { skipped.add(kind); tell(); };
 // One step over the limit says that there were more. Nothing is dropped to make room.
-const record = step => { if (trace.length <= TRACE_STEPS) trace.push(step); tell(); };
+const add = step => { if (trace.length <= TRACE_STEPS) trace.push(step); };
+/** The text field that the focus left for Review, which a copy has to leave as well, because the page may have closed a list then. */
+let left = null;
+function record(step) {
+  // It counts only once a step follows, so an unchanged return stays one.
+  if (left && validTrace([left])) add(left);
+  left = null; add(step); tell();
+}
 const named = node => { try { return inspector.describeTarget(node); } catch { return null; } };
 const store = (step, value) => { if (validTrace([{ ...step, value }])) step.value = value; else skip('long-text'); };
 
 /** Before the page sees a new action, the field that was typed in still holds its final value. */
-function begin(node) {
+function finish() {
   if (typing) store(typing.step, typing.node.value);
+  typing = null;
+}
+function begin(node) {
+  finish();
   const list = node.closest?.('select');
-  press = typing = null;
+  press = null;
   choice = list?.type === 'select-one' ? list.value : null;
 }
+/** The step that leaves a text field as it is now. */
+const leaving = node => (TEXT.includes(node?.type) ? { kind: 'change', target: named(node), value: node.value } : null);
+function leave(step) {
+  // Until another step follows, the first time counts, because the page may have changed the field since.
+  if (left || !step?.target) return;
+  const last = trace.at(-1);
+  group = trace.length;
+  // A committed edit leaves its field anyway.
+  if (last?.kind !== 'change' || !same(last.target, step.target)) left = step;
+}
+/** Whether the server of this page can store how far the areas around a press were scrolled; one from before an update would refuse the whole draft. */
+const storesScrolled = document.querySelector('script[data-dude-review-bridge="scrolled"]') !== null;
 function clickOn(node, { clientX: x, clientY: y }) {
   const r = node.getBoundingClientRect(), part = (n, size) => (size ? Math.min(1, Math.max(0, n / size)) : 0.5);
-  return { kind: 'click', target: named(node), x: part(x - r.left, r.width), y: part(y - r.top, r.height) };
+  return { kind: 'click', target: named(node), x: part(x - r.left, r.width), y: part(y - r.top, r.height),
+    ...(storesScrolled && { scrolled: inspector.scrolledAround(node) }) };
 }
 function down(event) {
   const { target: node, clientX, clientY } = event;
@@ -130,10 +154,18 @@ listen('change', edited);
 listen('submit', () => { submitted = true; tell(); });
 // A press on Pause takes the focus away before Review can ask who had it: first from the field, then from the page.
 listen('focusin', () => { held = blurred = null; });
-listen('focusout', event => { blurred = { node: event.target, at: performance.now() }; });
-listen('blur', event => {
-  if (event.target === window) held = blurred && performance.now() - blurred.at < 100 ? blurred.node : null;
+// The first event of that counts, because the page may change, rename, or remove the field at each of them.
+for (const type of ['change', 'blur']) listen(type, ({ target: node }) => {
+  if (blurred?.node === node && performance.now() - blurred.at < 100) return;
+  finish();
+  blurred = { node, step: leaving(node), at: performance.now() };
 });
+// The first script of the page keeps this from it, and passes it on under another name.
+window.addEventListener('dude-review-blur', () => {
+  if (!playing) return;
+  held = blurred && performance.now() - blurred.at < 100 ? blurred.node : null;
+  if (held) leave(blurred.step);
+}, { signal: lifetime.signal });
 
 /** Tells Review how far this Play has come. It only guides the buttons; Pause asks for the facts. */
 let home = null, moved = false, settling = null;
@@ -207,8 +239,9 @@ async function settled(find) {
   throw refusal;
 }
 /** The recorded point on the exact target, in view and not covered. */
-function aim({ target, x, y }) {
+function aim({ target, x, y, scrolled }) {
   const control = inspector.resolveTarget(target), root = document.scrollingElement ?? document.documentElement;
+  inspector.scrollAround(control, scrolled);
   const point = () => { const r = control.getBoundingClientRect(); return { x: r.left + r.width * x, y: r.top + r.height * y }; };
   const hit = () => {
     const at = point(), node = document.elementFromPoint(at.x, at.y);
@@ -309,6 +342,7 @@ const REPEAT = { click: repeatPress, drag: repeatPress, key: repeatKey, input: r
 
 /** Every comparison is made without focus, because its ring and its scroll position are nobody's action. */
 async function look(view) {
+  leave(leaving(document.activeElement));
   document.activeElement?.blur();
   const seen = await (view ? inspector.restoreView(view) : inspector.readView());
   if (view) watch.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
@@ -334,7 +368,11 @@ const OPERATIONS = {
   },
   async replay({ trace: steps }) {
     keepFocus(); Object.assign(Element.prototype, ownCapture);
-    for (const step of steps) await REPEAT[step.kind](step);
+    for (const step of steps) {
+      // Nobody acts again at once, and a page can take some frames to remove what it closed.
+      await inspector.layoutReady();
+      await REPEAT[step.kind](step);
+    }
     trace = steps; repeated = group = steps.length;
   },
   view: () => look(),

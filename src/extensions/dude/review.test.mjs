@@ -2875,6 +2875,21 @@ test('085 App theme: the closed saved palette still refuses unresolved CSS color
   }
 });
 
+test('100 the first script of a served mock comes before all of its own, and after its doctype', { timeout: 30_000 }, async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-first-script-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const adapter = createReview({ root });
+  t.after(() => adapter.dispose());
+  const rest = '<html lang="en"><script>const own = "<!doctype html>";</script><p>Text</p></html>';
+  for (const [index, start] of ['', '<!doctype html>', '<?xml version="1.0"?>\n<!-- A > B -->\n<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "x">', '<!-- <!doctype html> -->'].entries()) {
+    const input = adapterInput(root, requestFor(createFeature(root, `87${index}`, `first-script-${index}`, { html: start + rest })));
+    const opened = await adapter.openReview(input), served = adapter.readResource({ ...input, resourcePath: opened.framePath }).bytes.toString('utf8');
+    const own = /doctype [^>]*>$/i.test(start) ? start : '';
+    assert.ok(served.startsWith(`${own}<script>`), `after ${JSON.stringify(own)} in ${JSON.stringify(start)}`);
+    assert.ok(served.includes(`</script>${start.slice(own.length)}${rest}`), 'the mock itself stays whole');
+  }
+});
+
 test('readResource permits only the injected bridge modules in offline mock meta Content-Security-Policy tags', { timeout: 30_000 }, async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dude-review-meta-csp-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
@@ -2971,6 +2986,9 @@ test('100 drafts hold every stated limit and refuse one more without shortening 
     ['screens', 8, 9, (size) => draft({ snapshots: Array.from({ length: size }, () => screen()) })],
     ['steps', 100, 101, (size) => traced(...Array.from({ length: size }, () => ({ kind: 'click', target: TARGET, x: 0, y: 1 })))],
     ['drag distance', 1000000, 1000001, (size) => traced({ kind: 'drag', target: TARGET, x: 0, y: 1, dx: -size, dy: 0.5 })],
+    ['scroll position around a press', 1000000, 1000001, (size) => traced({ kind: 'click', target: TARGET, x: 0, y: 1, scrolled: [[2, -size, 0.5]] },
+      { kind: 'drag', target: TARGET, x: 0, y: 1, scrolled: [], dx: 5, dy: 0 })],
+    ['scrolled areas around a press', 100, 101, (size) => traced({ kind: 'click', target: TARGET, x: 0, y: 1, scrolled: Array.from({ length: size }, (_, level) => [level, 0, 40]) })],
     ['marks across every screen', 300, 301, (size) => draft({ snapshots: [screen({ annotations: marks(150) }), screen({ annotations: marks(size - 150) })] })],
     ['label bytes in UTF-8, not characters', 80, 81, (size) => draft({ snapshots: [screen({ label: `${'界'.repeat(26)}${'a'.repeat(size - 78)}` })] })],
     ['selector bytes', 1024, 1025, (size) => traced(typed('', { selector: `#${'é'.repeat(511)}${'a'.repeat(size - 1023)}` }))],
@@ -3033,6 +3051,9 @@ test('100 drafts refuse foreign shapes, shared identities, secrets, and marks wi
     ['target with an extra key', withStep({ ...click, target: { ...TARGET, text: 'Save' } })],
     ['press outside its target', withStep({ ...click, x: 1.01 })],
     ['press at no position', withStep({ ...click, y: Number.NaN })],
+    ['scroll position without its level', withStep({ ...click, scrolled: [[0, 40]] })],
+    ['scroll position at no level', withStep({ ...click, scrolled: [[-1, 0, 40]] })],
+    ['scroll position around a key', withStep({ kind: 'key', target: TARGET, key: 'Enter', shift: false, scrolled: [] })],
     ['drag without its distance', withStep({ ...click, kind: 'drag' })],
     ['drag to no position', withStep({ ...click, kind: 'drag', dx: 0, dy: null })],
     ['click with a distance', withStep({ ...click, dx: 0, dy: 0 })],

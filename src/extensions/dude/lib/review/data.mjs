@@ -235,9 +235,10 @@ export function workingState(value) {
 }
 
 /** One fixed field order, so a trace has one serialization and one digest. */
-function step({ kind, target: { selector, tag, type, name }, x, y, dx, dy, value, key, shift }) {
+function step({ kind, target: { selector, tag, type, name }, x, y, scrolled, dx, dy, value, key, shift }) {
+  const press = { x, y, ...(scrolled && { scrolled }) };
   return { kind, target: { selector, tag, type, name },
-    ...(kind === 'click' ? { x, y } : kind === 'drag' ? { x, y, dx, dy } : kind === 'key' ? { key, shift } : { value }) };
+    ...(kind === 'click' ? press : kind === 'drag' ? { ...press, dx, dy } : kind === 'key' ? { key, shift } : { value }) };
 }
 /** A locked screen has its view and action state before it has its first mark. */
 function snapshot(value) {
