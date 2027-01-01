@@ -30494,6 +30494,7 @@ test('099 T004: attachment rejections, all 6 GitHub fallbacks + signInHelps, man
     }
 
     // Draft retention across mode switches and Cancel -> prior view -> reopen New work.
+    await switchMode('Plan an Epic', 'epic');
     await switchMode('Describe work', 'describe');
     assert.equal(await evaluate(page, `document.querySelector('[data-base-capture] textarea')?.value`), draftText);
     await clickSettingsControl(page, `[...document.querySelectorAll('[data-base-capture] button')].find(b => b.textContent.trim() === 'Cancel')`);
@@ -37141,5 +37142,585 @@ test('119 T002: Brainstorming Questions multi-theme WCAG 2.2 AA (all 9 themes + 
       }
     }
   }
+});
+
+/*
+ * 107: `Plan an Epic` in New work, and the dialog on an item's page for what it waits for. The tests play the user and Dude. The page, the
+ * server, the file that it writes for Dude, and the script that Dude runs on it are the real ones.
+ */
+const T107 = Object.freeze({ timeout: 180_000, concurrency: false });
+
+/**
+ * @typedef {{ number: string, title: string, slug?: string, stage?: 'Completed' | 'Closed', epic?: boolean, needs?: string[] }} Item107
+ *   Without a `slug`, it gets one from its title, and without a `stage`, it's Captured. `needs` has the numbers of what it waits for.
+ */
+/** @type {Item107[]} */
+const ITEMS_107 = [
+  { number: '078', title: 'Canvas Pack Sources', stage: 'Closed' },
+  { number: '087', title: 'Canvas Routing Map', stage: 'Completed' },
+  { number: '089', title: 'Dude Canvas Redesign', stage: 'Completed' },
+  { number: '102', title: 'Interactive Canvas Workflows', slug: 'canvas-interactive-workflows', epic: true, needs: ['112'] },
+  { number: '112', title: 'Workbench Pinned Items', needs: ['087'] },
+  { number: '120', title: 'Canvas Diagram Viewer', needs: ['102'] },
+  { number: '125', title: 'Pack Source Updates', needs: ['078', '089', '112'] },
+];
+
+/** The same items, after one of them has been closed. @param {string} number @returns {Item107[]} */
+const closed107 = number => ITEMS_107.map(item => (item.number === number ? { ...item, stage: 'Closed' } : item));
+
+/** Write a small project. It passes lint, which the script runs after it has saved. @param {string} root @param {Item107[]} items */
+function write107(root, items) {
+  const write = (file, text) => {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), text);
+  };
+  write('.dude/metadata/bundle-manifest.md', aboutManifest({ source_repo: 'x', source_ref: 'main' }));
+  write('.dude/metadata/profile.md', '# Install Profile\n\n```json\n{"installed":{}}\n```\n');
+  write('.github/skills/dude-engine/SKILL.md', '---\nname: dude-engine\ndescription: "fixture"\n---\n');
+  write('.github/skills/dude-engine/config/agent-models.json', fs.readFileSync(path.join(ROOT, 'src', 'config', 'agent-models.json')));
+  const slugs = new Map(items.map(({ number, title, slug = title.toLowerCase().replaceAll(' ', '-') }) => [number, slug]));
+  for (const { number, title, stage, epic, needs = [] } of items) {
+    const slug = slugs.get(number), idea = `.dude/ideas/${number}-${slug}.md`, spec = stage === 'Completed' ? `.dude/specs/${number}-${slug}/spec.md` : '';
+    if (spec) {
+      write(spec, `# ${title}\n`);
+      write(spec.replace('spec.md', 'tasks.md'), `<!-- audit log: ${idea}#coordinator-log -->\n# Tasks\n\n- [x] T001@${number}00000 [Shared] Build it\n`);
+    }
+    write(idea, [
+      '---', `title: ${title}`, `slug: ${slug}`, `status: ${spec ? 'defined' : stage ? 'resolved' : 'draft'}`, `spec_path: ${spec}`.trim(),
+      ...(needs.length ? [`depends-on: ${needs.map(other => slugs.get(other)).join(', ')}`] : []), ...(epic ? ['epic: true'] : []), '---', '',
+      '## Idea', '', `${title}.`, '', '## Coordinator Log', '', '- 2026-12-01T10:00:00Z - brainstorm: Captured.', '',
+    ].join('\n'));
+  }
+}
+
+/**
+ * One Canvas for a project of its own.
+ * @param {import('node:test').TestContext} context @param {Item107[]} items @param {(canvas: any) => Promise<void>} work
+ */
+async function with107(context, items, work) {
+  if (!t010BrowserReady(context)) return;
+  storeAppThemeChoice(null);
+  const { createNeedsYou, openInstance, closeInstance } = await load089Modules();
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dude-canvas-107-'))), id = `t107-${randomUUID()}`;
+  // What `bd` lists, the messages to Dude, what the page has sent, and its errors.
+  const beads = [], prompts = [], posts = [], errors = [];
+  const closeBd = trackedBoardFixture(root, beads), provider = createNeedsYou({ root });
+  const event = (type, data) => provider.onEvent({ id: randomUUID(), type, data });
+  const call = (args, { signal } = new AbortController()) => provider.tool.handler(args, { sessionId: id, toolName: 'dude_needs_you', toolCallId: randomUUID(), signal });
+  const dude = {
+    /** Whether the answer to a message gets lost. */
+    lost: false,
+    busy: () => event('assistant.turn_start', {}),
+    /** Dude's turn ends. Then the page reads the project again. */
+    idle: () => event('session.idle', { aborted: false }),
+    /** Do what the last message asks for: run the script once, on the file that it names. */
+    run() {
+      const { requestPath } = JSON.parse(prompts.at(-1).split('\n').at(-1));
+      const script = path.join(ROOT, 'src', 'skills', 'dude-feature-definition', 'set-dependencies.mjs');
+      const { status, stdout, stderr } = spawnSync(process.execPath, [script, '--root', root, '--request', requestPath], { encoding: 'utf8' });
+      assert.deepEqual([status, stderr], [0, '']);
+      return { request: JSON.parse(fs.readFileSync(requestPath, 'utf8')), saved: JSON.parse(stdout) };
+    },
+    /** Confirm that this file has the new Epic. */
+    async confirm(file, note) {
+      const { receiptId, owner, requestRef, scope, previousRevision } = provider.read().captures.at(-1).receipt;
+      const source = { kind: 'file', path: file, revision: `sha256:${sha256(fs.readFileSync(path.join(root, file)))}` };
+      const answer = await call({ op: 'acknowledge', acknowledgment: { receiptId, owner, requestRef, scope, previousRevision, recognizes: 'capture', outcome: 'applied', note, source } });
+      assert.equal(answer.resultType, 'success', answer.textResultForLlm);
+    },
+    /** Ask something in Inbox. The returned function takes it back. */
+    ask() {
+      const { a2ui: _, ...request } = request124('Which source comes first?'), waiting = new AbortController();
+      void call({ op: 'request', request }, waiting);
+      return () => { waiting.abort(); dude.idle(); };
+    },
+  };
+  provider.bindSession(/** @type {any} */ ({
+    sessionId: id,
+    rpc: { queue: { pendingItems: async () => ({ items: [], steeringMessages: [], inFlightSteeringCount: 0 }) } },
+    send: async ({ prompt }) => {
+      const messageId = `message-${prompts.push(prompt)}`;
+      if (dude.lost) throw new Error('the answer was lost');
+      event('user.message', { content: prompt, messageId, delivery: 'idle' });
+      return messageId;
+    },
+  }));
+  dude.idle();
+  let instance, driver;
+  try {
+    write107(root, items);
+    instance = await openInstance(id, () => {}, null, { root }, provider);
+    driver = await startBrowser();
+    const { page } = driver;
+    let reads = 0;
+    page.on('Runtime.exceptionThrown', ({ exceptionDetails }) => errors.push(exceptionDetails.exception?.description ?? exceptionDetails.text));
+    page.on('Network.requestWillBeSent', ({ request: { url } }) => { if (/\/(submit|lifecycle)$/.test(url)) posts.push(new URL(url).pathname); });
+    page.on('Network.responseReceived', ({ response: { url } }) => { if (/\/api\/(refresh|work-index)$/.test(url)) reads += 1; });
+    const q = expression => evaluate(page, expression), click = expression => clickSettingsControl(page, expression);
+    const keys = async (...names) => { for (const name of names) { await key(page, name); await settleBrowserWork(page); } };
+    const type = async text => { await page.send('Input.insertText', { text }); await settleBrowserWork(page); };
+    /** A button by its name. If a dialog is open, it's the one in there. */
+    const button = name => `[...document.querySelectorAll('button')].findLast(node => node.getClientRects().length
+      && [node.ariaLabel, node.textContent.trim()].includes(${JSON.stringify(name)}))`;
+    const texts = selector => q(`[...document.querySelectorAll(${JSON.stringify(selector)})].map(node => node.innerText.replace(/\\s+/g, ' ').trim())`);
+    /** The name of what has the focus. */
+    const focused = () => q(`(node => node === document.body ? 'nothing' : node.ariaLabel ?? document.getElementById(node.getAttribute('aria-labelledby'))?.textContent
+      ?? node.labels?.[0]?.textContent ?? node.textContent.trim())(document.activeElement)`);
+    await navigate(page, null, 1200, 'light', new URL(instance.url).origin);
+    const canvas = {
+      root, page, beads, dude, prompts, posts, q, click, keys, type, button, texts, focused,
+      /** Type something else into the field that has the focus. */
+      async fill(text) { await q('document.activeElement.select()'); await type(text); },
+      async tabTo(name) {
+        for (let i = 0; i < 60; i += 1) { await keys('Tab'); if (await focused() === name) return; }
+        assert.fail(`Tab doesn't reach “${name}”`);
+      },
+      async press(name) { await canvas.tabTo(name); await keys('Enter'); },
+      /** One Tab while the list of the search is open: it closes, and the focus goes on to the next control, which has this name. */
+      async tabNext(name) { await keys('Tab'); await canvas.shows(async () => [await focused(), await canvas.list()], [name, []], 'Tab closes the list and goes on'); },
+      /** Choose what each of these texts finds, or add it as a new title. */
+      async choose(...picks) { for (const pick of picks) { await canvas.fill(pick); await keys('Enter'); } },
+      /** Wait until the page shows this. */
+      async shows(read, expected, what) {
+        let seen;
+        await until(async () => JSON.stringify(seen = await read()) === JSON.stringify(expected), what).catch(() => {});
+        assert.deepEqual(seen, expected, what);
+      },
+      /** Let the page read everything again. */
+      async refresh() {
+        const before = reads;
+        await click(button('Refresh'));
+        await until(() => reads > before + 1, 'the answers');
+        await settleBrowserWork(page);
+      },
+      /** `Plan an Epic`, with the focus in `Name`. */
+      async openPlan() { await clickRailTab(page, 'new'); await click(button('Plan an Epic')); await canvas.tabTo('Name'); },
+      /** The page of an item, from Workbench. */
+      async openItem(number) {
+        await clickRailTab(page, 'overview');
+        await click(button('All'));
+        await click(`document.querySelector('[data-work-path*="/${number}-"]')`);
+        await until(async () => (await texts('#dude-panel-context h1'))[0]?.startsWith(number) && (await texts('#dude-panel-context h2')).includes('Declared prerequisites'), `the page of ${number}`);
+      },
+      /** What the page says about a send, and whether the user would have to scroll for it. */
+      notices: () => q(`[...document.querySelectorAll('[data-slot="notice-title"]')].map(node => {
+        const notice = node.closest('[data-slot="notice"]'), { left, right, top, bottom } = notice.getBoundingClientRect();
+        return node.innerText + ([top + 2, bottom - 2].every(y => notice.contains(document.elementFromPoint((left + right) / 2, y))) ? '' : ', out of view');
+      })`),
+      /** The chosen features or prerequisites. */
+      rows: () => texts('.dude-pick-rows > li'),
+      /** The open list, with its headings and reasons: ✓ is chosen, · isn't, and – can't be. */
+      list: () => q(`[...document.querySelectorAll('.dude-pick :is([role="group"] > p, [role="option"], [role="status"])')].map(node =>
+        (node.role !== 'option' ? '' : node.ariaDisabled ? '– ' : node.ariaSelected === 'true' ? '✓ ' : '· ') + node.innerText.replace(/\\s+/g, ' ').trim()).filter(Boolean)`),
+    };
+    await work(canvas);
+    assert.deepEqual(errors, [], 'no error in the page');
+  } finally {
+    storeAppThemeChoice(null);
+    if (driver) await cleanupBrowserDriver(driver);
+    if (instance) await closeInstance(id);
+    provider.dispose();
+    await closeBd();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+}
+
+test('107 T002: an Epic planned by keyboard goes from the page through the script into the ideas, is Saved once Dude confirms it, and has just its features in Workbench', T107, context => with107(context, ITEMS_107, async canvas => {
+  const { page, beads, dude, prompts, posts, q, click, keys, type, button, texts, focused, tabTo, press, tabNext, choose, shows, refresh, notices, rows } = canvas;
+  const goal = 'Show a work list to someone who doesn’t use Canvas.';
+  const scenarios = ['Choose three columns and check that the export contains only those columns.', 'Print the export and compare the printed rows with the file.'];
+  const waits = async (title, ...picks) => {
+    await press(`${title} waits for nothing`);
+    await shows(focused, 'Find other work or an Epic', 'the search in Waits for');
+    await choose(...picks);
+    await keys('Escape');
+    await until(async () => (await focused()).startsWith(`${title} waits for`), 'the focus on the button again');
+  };
+  await canvas.openPlan();
+  await type('Share a work list');
+  await tabTo('Goal (optional)');
+  await type(goal);
+  await tabTo('Features');
+  await choose('089', 'Export the list', 'Choose the columns', 'Print the export');
+  await tabNext('Remove 089 Dude Canvas Redesign');
+  await waits('Export the list', '089', '102');
+  await waits('Choose the columns', '089');
+  await waits('Print the export', 'Export', 'Choose');
+  await tabTo('Test scenarios (optional)');
+  await type(scenarios.join('\n'));
+  assert.deepEqual(await rows(), [
+    '089 Feature Dude Canvas Redesign Completed',
+    'New Feature Export the list Waits for 2 items: 089 Dude Canvas Redesign, 102 Interactive Canvas Workflows',
+    'New Feature Choose the columns Waits for 089 Dude Canvas Redesign',
+    'New Feature Print the export Waits for 2 items: Export the list, Choose the columns',
+  ]);
+  assert.deepEqual(await texts('#dude-context-pane .dude-flow [data-n]'), [
+    '089 Dude Canvas Redesign Feature · Completed',
+    '102 Interactive Canvas Workflows Epic · Captured · Not in this Epic',
+    'Export the list Feature · New Waits for 089 Dude Canvas Redesign and 102 Interactive Canvas Workflows.',
+    'Choose the columns Feature · New Waits for 089 Dude Canvas Redesign.',
+    'Print the export Feature · New Waits for Export the list and Choose the columns.',
+    'Share a work list Epic, with test scenarios',
+  ], 'the diagram, where a screen reader gets the arrows in words');
+  // The page doesn’t say which boxes an arrow connects, so these are the ones at its two ends.
+  assert.deepEqual(await q(`[...document.querySelectorAll('#dude-context-pane .dude-flow path[data-e]')].map(path => [0, path.getTotalLength()].map(length => {
+    const { x, y } = path.getPointAtLength(length).matrixTransform(path.getScreenCTM());
+    return [...document.querySelectorAll('#dude-context-pane .dude-flow [data-n]')].find(box => {
+      const { left, right, top, bottom } = box.getBoundingClientRect();
+      return x > left - 3 && x < right + 3 && y > top - 3 && y < bottom + 3;
+    })?.querySelector('.dude-dag-label').textContent;
+  }).join(' → ')).sort()`), [
+    '089 Dude Canvas Redesign → Choose the columns', '089 Dude Canvas Redesign → Export the list', '102 Interactive Canvas Workflows → Export the list',
+    'Choose the columns → Print the export', 'Export the list → Print the export', 'Print the export → Share a work list',
+  ], 'the arrows');
+
+  await press('Create Epic');
+  await shows(notices, ['Sent to Dude'], 'the send');
+  assert.deepEqual([posts, prompts.length], [['/api/new-work/submit'], 1]);
+  const { request, saved } = dude.run();
+  assert.deepEqual(request, {
+    mode: 'plan_epic', action: 'save', name: 'Share a work list', goal, testScenarios: scenarios.join('\n'),
+    features: [
+      { ideaPath: '.dude/ideas/089-dude-canvas-redesign.md' },
+      { title: 'Export the list', waitsFor: ['dude-canvas-redesign', 'canvas-interactive-workflows'] },
+      { title: 'Choose the columns', waitsFor: ['dude-canvas-redesign'] },
+      { title: 'Print the export', waitsFor: ['export-the-list', 'choose-the-columns'] },
+    ],
+  });
+  assert.deepEqual(saved.created, ['126-export-the-list', '127-choose-the-columns', '128-print-the-export', '129-share-a-work-list'].map(name => `.dude/ideas/${name}.md`));
+  assert.equal(Object.values(saved.added).flat().length, 9);
+  dude.idle();
+  await until(async () => (await rows())[1].startsWith('126 '), 'the new ideas');
+  assert.match((await notices()).join(), /^Sent to Dude/, 'the ideas alone don’t confirm the Epic');
+  await dude.confirm('.dude/ideas/129-share-a-work-list.md', 'Saved with four features and nine links.');
+  await shows(notices, ['Saved'], 'the confirmation');
+  assert.match((await texts('[data-slot="notice"]')).join(), /\.dude\/ideas\/129-share-a-work-list\.md Saved with four features and nine links\./);
+
+  await click(button('Open saved work'));
+  await shows(() => texts('#dude-panel-context h1'), ['129 Share a work list'], 'the page of the Epic');
+  await shows(() => q(`document.querySelector('.dude-intent-blocks')?.innerText.split('\\n').filter(Boolean)`),
+    ['Share a work list', 'Goal:', goal, 'Test scenarios:', ...scenarios], 'the goal and both scenarios, each on a line of its own');
+
+  const groupBy = async words => {
+    await click(`document.querySelector('[aria-labelledby$="-group"]')`);
+    await click(`[...document.querySelectorAll('[role="option"]')].find(node => node.textContent.trim() === ${JSON.stringify(words)})`);
+  };
+  const groups = () => q(`[...document.querySelectorAll('[aria-label="Recorded work"] section')].map(section =>
+    [section.querySelector('h3 span').textContent, ...[...section.querySelectorAll('[data-work-path] .dude-num')].map(node => node.textContent)])`);
+  const epics = [['Epic · Interactive Canvas Workflows', '102', '112'], ['Epic · Share a work list', '089', '126', '127', '128', '129'], ['Not in an epic']];
+  await clickRailTab(page, 'overview');
+  await click(button('All'));
+  await groupBy('Epics');
+  await shows(groups, epics, 'the Epic with just its four features, and 102 apart from them');
+  // Nothing changes there once Beads has the defined items.
+  for (const name of ['087-canvas-routing-map', '089-dude-canvas-redesign']) {
+    const issue = { title: name, status: 'closed', description: `spec: .dude/specs/${name}/spec.md` };
+    beads.push({ ...issue, id: `bd-${name}`, issue_type: 'epic' }, { ...issue, id: `bd-${name}-1`, issue_type: 'task', parent: `bd-${name}` });
+  }
+  await refresh();
+  await groupBy('Lane & Authority');
+  await shows(async () => (await groups())[0], ['Tracked · Beads (live)', '087', '089'], 'the lane of Beads');
+  await groupBy('Epics');
+  await shows(groups, epics, 'the same groups with Beads');
+}));
+
+test('107 T002: the search and Waits for offer what works, find a title in another spelling, and say why something can’t be chosen', T107, context => with107(context, [], async canvas => {
+  const { page, dude, posts, q, click, keys, type, fill, button, texts, focused, choose, shows, rows, list } = canvas;
+  const search = `document.querySelector('[data-new-work-epic] [role="combobox"]')`;
+  const entry = title => `[...document.querySelectorAll('.dude-pick [role="option"]')].find(node => node.textContent.includes(${JSON.stringify(title)}))`;
+  /** Open `Waits for` in the row that starts with this, and choose what fits these texts. */
+  const waits = async (row, ...picks) => {
+    await click(`document.querySelector('.dude-pick-waits[aria-label^="${row}"]')`);
+    await shows(focused, 'Find other work or an Epic', 'the search in Waits for');
+    await choose(...picks);
+    if (picks.length) await keys('Escape');
+  };
+  const problem = async () => [await texts('[data-new-work-epic] [data-slot="field-error"]'), await texts('[data-new-work-epic] .dude-why'), await q(`${button('Create Epic')}.ariaDisabled`)];
+  await canvas.openPlan();
+  await type('Share a work list');
+  await click(search);
+  assert.deepEqual(await list(), ['Nothing to choose from yet. Type a title to add a new feature.']);
+  write107(canvas.root, ITEMS_107);
+  dude.idle();
+  await shows(list, [
+    'Open', '· 125 Feature Pack Source Updates Captured', '· 120 Feature Canvas Diagram Viewer Captured', '· 112 Feature Workbench Pinned Items Captured',
+    '· 102 Epic Interactive Canvas Workflows Captured', 'Completed', '· 089 Feature Dude Canvas Redesign Completed', '· 087 Feature Canvas Routing Map Completed',
+  ], 'open items before completed ones, the newest first, and no closed one');
+
+  // 125 waits for 112. The user turns that around, but without 125 in the plan, its own link is back.
+  await choose('125', '112');
+  await keys('Escape');
+  await waits('125', '112');
+  await waits('112', '087', '125');
+  await click(button('Remove 125 Pack Source Updates'));
+  assert.deepEqual(await rows(), ['112 Feature Workbench Pinned Items Captured Waits for 125 Pack Source Updates']);
+  assert.deepEqual(await problem(), [[], ['112 Workbench Pinned Items would wait for itself. Change what it waits for.'], 'true']);
+  await waits('112', '125');
+  assert.deepEqual(await problem(), [[], [], null]);
+  await click(button('Remove 112 Workbench Pinned Items'));
+  await click(search);
+
+  await type('redesign');
+  assert.deepEqual(await list(), ['Completed', '· 089 Feature Dude Canvas Redesign Completed', '· Add “redesign” as a new feature']);
+  await click(entry('Dude Canvas Redesign'));
+  assert.deepEqual(await q(`[...document.querySelectorAll('[data-new-work-epic] input')].map(node => node.value)`), ['Share a work list', ''], 'a pick only clears the search');
+  assert.equal((await list())[6], '✓ 089 Feature Dude Canvas Redesign Completed', 'and its list stays open');
+  const closed = ['078 Canvas Pack Sources is closed, so it can’t be added.'];
+  for (const [text, expected] of [
+    ['Interactive Canvas Workflows', ['Open', '· 102 Epic Interactive Canvas Workflows Captured']],
+    ['workbench pinned-items', ['Open', '· 112 Feature Workbench Pinned Items Captured']], ['078', closed], ['canvas pack sources', closed],
+    ['Share a work-list', ['The Epic itself has this name.']], ['日本語', ['A new title needs a letter from A to Z or a digit.']],
+    ['x'.repeat(81), ['A title can have up to 80 characters. This one has 81.']],
+  ]) {
+    await fill(text);
+    assert.deepEqual(await list(), expected, text);
+  }
+  await choose('Print the export', '112', 'Export the list');
+  await keys('Escape');
+
+  await click(`document.querySelector('[data-new-work-epic] input')`);
+  for (const [name, reason] of [
+    ['dude canvas-redesign', '089 already has this name.'], ['export the list', 'One of the new features already has this name.'],
+    ['日本語', 'A name needs a letter from A to Z or a digit.'], ['x'.repeat(81), 'This name has 81 characters. The limit is 80.'],
+  ]) {
+    await fill(name);
+    assert.deepEqual(await problem(), [[reason], ['Fix the name first.'], 'true'], name);
+  }
+  await fill('Share a work list');
+  assert.deepEqual(await problem(), [[], [], null]);
+
+  await waits('Export the list');
+  assert.deepEqual(await list(), ['· 089 Feature Dude Canvas Redesign Completed', '· New Feature Print the export', '· 112 Feature Workbench Pinned Items Captured'], 'in the order of the rows');
+  await type('canvas');
+  assert.deepEqual(await list(), [
+    'This Epic', '· 089 Feature Dude Canvas Redesign Completed',
+    'Other work', '· 120 Feature Canvas Diagram Viewer Captured', '· 102 Epic Interactive Canvas Workflows Captured', '· 087 Feature Canvas Routing Map Completed',
+  ]);
+  await click(entry('Interactive Canvas Workflows'));
+  assert.deepEqual((await list()).slice(-2), ['Other work', '✓ 102 Epic Interactive Canvas Workflows Captured'], 'ticked outside work stays in the list');
+  await type('078');
+  assert.deepEqual(await list(), ['078 Canvas Pack Sources is closed, so nothing can wait for it.']);
+  await keys('Escape');
+  // The Epic 102 waits for 112 and isn't part of this one. So what waits for 102 also waits for 112.
+  await waits('112');
+  assert.deepEqual(await list(), [
+    'This Epic', '· 089 Feature Dude Canvas Redesign Completed', '· New Feature Print the export', '– New Feature Export the list waits for this one',
+    'Other work', '✓ 087 Feature Canvas Routing Map Completed',
+  ]);
+  await type('102');
+  assert.deepEqual(await list(), ['Other work', '– 102 Epic Interactive Canvas Workflows waits for this one Captured']);
+  await keys('ArrowDown', 'Enter');
+  await choose('087');
+  await keys('Escape');
+  const plan = [
+    '089 Feature Dude Canvas Redesign Completed', 'New Feature Print the export Waits for nothing',
+    '112 Feature Workbench Pinned Items Captured Waits for nothing', 'New Feature Export the list Waits for 102 Interactive Canvas Workflows',
+  ];
+  assert.deepEqual(await rows(), plan, '112 has lost its old link, and got none that would close a loop');
+
+  // The dialog goes by the saved links: 120 waits for 102, and 102 for 112.
+  await canvas.openItem('112');
+  await click(button('Edit prerequisites'));
+  await shows(focused, 'Prerequisites', 'the search in the dialog');
+  await keys('ArrowDown');
+  assert.deepEqual(await list(), [
+    'Open', '– 125 Feature Pack Source Updates waits for this one Captured', '– 120 Feature Canvas Diagram Viewer waits for this one Captured',
+    '– 102 Epic Interactive Canvas Workflows waits for this one Captured', 'Completed', '· 089 Feature Dude Canvas Redesign Completed', '✓ 087 Feature Canvas Routing Map Completed',
+  ]);
+  await type('120');
+  await keys('ArrowDown', 'Enter', 'Escape');
+  assert.deepEqual(await rows(), ['087 Feature Canvas Routing Map Completed']);
+  await click(button('Cancel'));
+  await clickRailTab(page, 'new');
+  await shows(rows, plan, 'the plan is still there');
+  await waits('Print the export', '112');
+  write107(canvas.root, closed107('112'));
+  dude.idle();
+  await shows(problem, [[], ['112 Workbench Pinned Items is closed. Remove it first.'], 'true'], 'the reason that 112 is closed');
+  await waits('Export the list');
+  assert.deepEqual(await list(), [
+    'This Epic', '· 089 Feature Dude Canvas Redesign Completed', '· New Feature Print the export', 'Other work', '✓ 102 Epic Interactive Canvas Workflows Captured',
+  ], '112 is closed, so nothing new can wait for it');
+  await keys('Escape');
+  // Only what waits for it already still has it in the list.
+  await waits('Print the export', '112');
+  await click(button('Remove 112 Workbench Pinned Items'));
+  assert.deepEqual(await problem(), [[], [], null]);
+  // Now the plan only has new titles. One waits for 102, whose file gets a merge conflict.
+  await click(button('Remove 089 Dude Canvas Redesign'));
+  fs.writeFileSync(path.join(canvas.root, '.dude/ideas/102-canvas-interactive-workflows.md'), '<<<<<<< HEAD\n');
+  dude.idle();
+  await shows(problem, [[], ['Canvas can’t read all links right now. Nothing is sent until it can.'], 'true'], '102 can’t be read');
+  assert.deepEqual(posts, []);
+}));
+
+test('107 T002: the dialog saves all links of an item or an Epic at once, and neither a busy Dude nor a lost answer costs input or sends anything twice', T107, context => with107(context, ITEMS_107, async canvas => {
+  const { beads, dude, prompts, posts, q, click, keys, type, button, texts, focused, tabTo, press, tabNext, choose, shows, refresh, notices, rows } = canvas;
+  const read = file => fs.readFileSync(path.join(canvas.root, file), 'utf8'), canSave = () => q(`${button('Save')}.ariaDisabled === null`);
+  const title = 'Ask the source before each update', kept = ['089 Feature Dude Canvas Redesign Completed', '112 Feature Workbench Pinned Items Captured'];
+  const recorded = ['078 Feature Canvas Pack Sources Closed', ...kept], swapped = [...kept, `New Feature ${title}`];
+  /** The new title takes the place of the closed item, and what `more` finds comes after it. */
+  const swap = async (...more) => {
+    await shows(focused, 'Prerequisites', 'the search in the dialog');
+    assert.deepEqual([await rows(), await canSave()], [recorded, false], 'Save waits for a change');
+    await choose(title, ...more);
+    await tabNext('Remove 078 Canvas Pack Sources');
+    await keys('Enter');
+    assert.deepEqual([(await rows()).slice(0, 3), await canSave()], [swapped, true]);
+  };
+  await canvas.openItem('125');
+  await refresh();
+  await press('Edit prerequisites');
+  await swap('120');
+  const takeBack = dude.ask();
+  await shows(canSave, false, 'a question in Inbox comes first');
+  await click(button('Open Inbox'));
+  await until(() => q(`Boolean(document.querySelector('#dude-panel-needs'))`), 'Inbox');
+  write107(canvas.root, closed107('120'));
+  takeBack();
+  await canvas.openItem('125');
+  await shows(async () => [await rows(), await texts('.dude-pick-dialog .dude-why'), await canSave()],
+    [[...swapped, '120 Feature Canvas Diagram Viewer Closed'], ['120 Canvas Diagram Viewer is closed. Remove it first.'], false], 'the edits are still there, and 120 is closed now');
+  await click(button('Remove 120 Canvas Diagram Viewer'));
+  assert.equal(await canSave(), true);
+  await press('Cancel');
+  await shows(focused, 'Edit prerequisites', 'the focus on the button again');
+  assert.deepEqual(posts, []);
+  await refresh();
+  await press('Edit prerequisites');
+  await swap();
+  // Dude has started something, and the page doesn't know it yet.
+  dude.busy();
+  await press('Save');
+  await shows(notices, ['Edit prerequisites was not sent'], 'the reason in the dialog');
+  assert.deepEqual([await rows(), prompts.length], [swapped, 0]);
+  dude.idle();
+  await until(canSave, 'Save to work again');
+  await keys('Enter');
+  await shows(focused, 'Edit prerequisites', 'the page again');
+  await refresh();
+  assert.deepEqual([await notices(), prompts.length], [['Edit prerequisites: sent to Dude'], 1], 'the item still has its old links');
+  const { request, saved } = dude.run();
+  assert.deepEqual(request, {
+    action: 'set-dependencies', target: { kind: 'idea', ideaPath: '.dude/ideas/125-pack-source-updates.md' },
+    prerequisites: [{ ideaPath: '.dude/ideas/089-dude-canvas-redesign.md' }, { ideaPath: '.dude/ideas/112-workbench-pinned-items.md' }, { title }],
+  });
+  assert.deepEqual(saved.created, ['.dude/ideas/126-ask-the-source-before-each-update.md']);
+  assert.match(read('.dude/ideas/125-pack-source-updates.md'), /^depends-on: dude-canvas-redesign, workbench-pinned-items, ask-the-source-before-each-update$/m);
+  assert.match(read('.dude/ideas/078-canvas-pack-sources.md'), /^status: resolved$/m);
+  dude.idle();
+  await shows(notices, ['Edit prerequisites: recorded update read back'], 'the new links');
+
+  await canvas.openItem('102');
+  await click(button('Edit features'));
+  await click(button('Remove 112 Workbench Pinned Items'));
+  assert.deepEqual(await texts('.dude-pick-dialog-list'), ['This Epic has no features.']);
+  await click(button('Save'));
+  await shows(notices, ['Edit features: sent to Dude'], 'the send');
+  assert.deepEqual(dude.run().request.prerequisites, []);
+  assert.match(read('.dude/ideas/102-canvas-interactive-workflows.md'), /^spec_path:\nepic: true\n---$/m);
+  dude.idle();
+  await shows(notices, ['Edit features: recorded update read back'], 'the empty list');
+
+  await canvas.openItem('078');
+  assert.equal(await q(`Boolean(${button('Edit prerequisites')} ?? ${button('Edit features')})`), false, 'the links of a closed item stay as they are');
+  // Beads has issues now, but none of 087. So nobody knows its stage, and it can be changed and chosen all the same.
+  beads.push({ id: 'bd-1', title: 'Dude Canvas Redesign', issue_type: 'epic', status: 'closed', description: 'spec: .dude/specs/089-dude-canvas-redesign/spec.md' });
+  await canvas.openItem('087');
+  await until(() => q(`document.querySelector('#dude-panel-context').innerText.includes('Stage unavailable') && Boolean(${button('Edit prerequisites')})`), 'the button of 087');
+
+  await canvas.openPlan();
+  await type('Share a work list');
+  await tabTo('Features');
+  await choose('087', 'Export the list');
+  await keys('Escape');
+  dude.lost = true;
+  const before = posts.length;
+  await press('Create Epic');
+  await shows(notices, ['Delivery uncertain'], 'the lost answer');
+  await keys('Enter');
+  await refresh();
+  assert.deepEqual([posts.length - before, prompts.length], [1, 3], 'a second try sends nothing');
+  assert.deepEqual([await q(`document.querySelector('[data-new-work-epic] input').value`), await texts('[data-new-work-epic] .dude-pick-title')], ['Share a work list', ['Canvas Routing Map', 'Export the list']]);
+}));
+
+test('107 T002: with 30 rows only the rows scroll, narrow windows leave nothing out of reach, and too much text or too many links stay in the page with the reason', T107, context => {
+  // Titles as long as Canvas takes them. Three items at a time wait for all before them. So the diagram has lines side by side, and 60 items are too much for one request.
+  const items = Array.from({ length: 60 }, (_, i) => ({ number: String(101 + i), title: `Export list ${101 + i} with the columns and the groups that our support team needs soon`,
+    needs: Array.from({ length: i - i % 3 }, (_, before) => String(101 + before)) }));
+  const epic = { number: '200', title: 'Share a work list', epic: true, needs: items.slice(0, 30).map(({ number }) => number) };
+  return with107(context, [...items, epic], async canvas => {
+    const { page, posts, q, click, keys, type, fill, button, texts, tabTo, choose, shows, notices, rows } = canvas;
+    const size = async (width, height) => {
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      await settleBrowserWork(page);
+      await settleBrowserWork(page);
+    };
+    /** Controls that nobody reaches by scrolling up and down alone. */
+    const outOfReach = selector => q(`[...document.querySelectorAll('${selector} :is(button, input, textarea, summary, [role="option"])')].filter(node => {
+      node.scrollIntoView({ block: 'center' });
+      const { left, right, top, height } = node.getBoundingClientRect();
+      return left < 0 || right > innerWidth || !node.contains(document.elementFromPoint((left + right) / 2, top + height / 2));
+    }).map(node => node.ariaLabel ?? node.textContent)`);
+    /** What scrolls sideways. Only the diagram may, in its own box. */
+    const sideways = selector => q(`[document.documentElement, ...document.querySelectorAll('${selector}, ${selector} *')].filter(node => {
+      const scrolls = node === document.documentElement || /auto|scroll/.test(getComputedStyle(node).overflowX);
+      return node.clientWidth && node.scrollWidth > node.clientWidth + 1 && scrolls !== node.matches('.dude-pick-flow');
+    }).map(node => node.id || node.className)`);
+    /** Check a page or dialog, and these lists in it, in narrow windows. */
+    const narrow = async (selector, ...lists) => {
+      for (const [width, height] of [[360, 900], [180, 450]]) {
+        await size(width, height);
+        assert.deepEqual([await outOfReach(selector), await sideways(selector)], [[], []], `${selector} at ${width} × ${height}`);
+        for (const list of lists) {
+          await click(list);
+          await until(() => q(`Boolean(document.querySelector('.dude-pick [role="option"]'))`), 'the list');
+          assert.deepEqual([await outOfReach('.dude-pick'), await sideways('.dude-pick')], [[], []], `${list} at ${width} × ${height}`);
+          await keys('Escape');
+        }
+      }
+      await size(1200, 900);
+    };
+    /** The height of a box, and of everything in it. */
+    const heights = selector => q(`(node => [node.clientHeight, node.scrollHeight])(document.querySelector(${JSON.stringify(selector)}))`);
+
+    await canvas.openItem('200');
+    await click(button('Edit features'));
+    await until(async () => (await rows()).length === 30, '30 rows in the dialog');
+    const [dialog, inDialog] = await heights('.dude-pick-dialog'), [box, inBox] = await heights('.dude-pick-rows');
+    assert.ok(inBox > 2 * box && inDialog === dialog, `only the rows scroll in the dialog: ${[box, inBox, dialog, inDialog]}`);
+    await narrow('[data-slot="dialog-viewport"]', `document.querySelector('.dude-pick-dialog [role="combobox"]')`);
+    await click(button('Cancel'));
+
+    await canvas.openPlan();
+    await type('Send a work list');
+    await tabTo('Features');
+    const pick = (from, to) => choose(...items.slice(from, to).map(({ number }) => number));
+    await pick(0, 10);
+    await type('export');
+    const [list, active] = await q(`['.dude-pick-list', '.dude-pick [data-active]'].map(selector => document.querySelector(selector).getBoundingClientRect().toJSON())`);
+    assert.ok(active.top >= list.top && active.bottom <= list.bottom, 'the active entry is in view, although the last pick was far down');
+    const [tenRows, inTenRows] = await heights('.dude-pick-rows'), withTen = await heights('#dude-panel-new');
+    await pick(10, 30);
+    const [thirtyRows, inThirtyRows] = await heights('.dude-pick-rows');
+    assert.ok(inTenRows > tenRows && inThirtyRows > 2 * inTenRows, `the rows scroll in the form: ${[tenRows, inTenRows, inThirtyRows]}`);
+    assert.deepEqual([thirtyRows, await heights('#dude-panel-new')], [tenRows, withTen], 'and more of them make nothing else longer');
+    await keys('Escape');
+    await narrow('#dude-panel-new', `document.querySelector('[data-new-work-epic] [role="combobox"]')`, `document.querySelectorAll('.dude-pick-waits')[15]`);
+
+    const goal = 'Everyone can read the list. '.repeat(150).slice(0, 4_000), length = () => q(`document.querySelector('[data-new-work-epic] textarea').value.length`);
+    await q(`document.querySelector('[data-new-work-epic] textarea').focus()`);
+    await fill(`${goal}!`);
+    assert.deepEqual([await texts('[data-new-work-epic] [data-slot="field-error"]'), await texts('[data-new-work-epic] .dude-why'), await length()],
+      [['This text has 4,001 characters. The limit is 4,000.'], ['Shorten the text first.'], 4_001]);
+    await fill(goal);
+    await tabTo('Features');
+    await pick(30, 60);
+    await keys('Escape');
+    await click(button('Create Epic'));
+    await shows(notices, ['Not sent'], 'the refusal');
+    assert.match((await texts('[data-slot="notice"]')).join(), /This is too much for one request\. Remove something, and try again\. Nothing was sent\.$/);
+    assert.deepEqual([posts, (await rows()).length, await length()], [[], 60, 4_000]);
+  });
 });
 }

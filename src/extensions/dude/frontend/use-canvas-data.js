@@ -899,7 +899,7 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
   };
   const postJson = b => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
 
-  const lifecycleAction = async ({ action, target, confirmed, note, brainstorm, express } = {}) => {
+  const lifecycleAction = async ({ action, target, confirmed, note, brainstorm, express, prerequisites } = {}) => {
     const out = (status, httpStatus, body = null, code = null, reason = null) => ({ status, httpStatus,
       receiptId: str(body?.receiptId), action: body?.action ?? action ?? null, target: body?.target ?? target ?? null,
       promptSummary: str(body?.promptSummary), applied: false,
@@ -910,7 +910,7 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
     locks.current.add('lifecycle');
     work.current.epoch += 1;
     try {
-      const r = await nwFetch('/api/actions/lifecycle', postJson({ action, target, confirmed, note, brainstorm, express }));
+      const r = await nwFetch('/api/actions/lifecycle', postJson({ action, target, confirmed, note, brainstorm, express, prerequisites }));
       return classifyPost(r.status, r.body, (st, hs, b, err, msg) => out(st, hs, b, err === 'uncertain' || err === 'connection_lost' ? null : err, msg));
     } finally { locks.current.delete('lifecycle'); queue(true); }
   };
@@ -938,6 +938,10 @@ export function useCanvasData(selection, { packsActive = false } = {}) {
   const nwFetch = async (url, init = {}, extra = null, key404 = null) => {
     const owner = lifetime.current;
     if (!owner || owner.signal.aborted) return { ok: false, status: 503, body: { error: 'intake_unavailable' } };
+    // 107: the server ends the connection at a request above its limit, and then Canvas couldn't tell whether it has arrived.
+    if (/lifecycle|submit/.test(url) && new TextEncoder().encode(init.body).length > current.current.needs?.limits?.bodyBytes) {
+      return { ok: false, status: 413, body: { error: 'invalid_input', message: 'This is too much for one request. Remove something, and try again. Nothing was sent.' } };
+    }
     const link = linkSig(owner, extra);
     try {
       const res = await fetch(url, { cache: 'no-store', ...init, signal: link.signal });

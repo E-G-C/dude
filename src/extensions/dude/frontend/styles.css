@@ -5728,6 +5728,96 @@ body,
   .dude-rqa-assump-id { font-family: var(--dude-font-mono); font-size: var(--dude-text-200, 12px); font-weight: 700; color: var(--dude-fg-muted); margin-inline-end: 8px; }
   .dude-rqa-empty { padding: 8px 0; min-width: 0; }
   .dude-rqa-raw { margin: 0; padding: 10px 12px; border: 1px solid var(--dude-border-default); border-radius: var(--dude-radius-md, 4px); background-color: var(--dude-bg-sunken); color: var(--dude-fg-default); font-size: var(--dude-text-200, 12px); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow-y: auto; overflow-x: hidden; max-width: 100%; }
+
+  /* 11. Plan an Epic, and the links of an item (Feature 107) */
+  .dude-pick-field { position: relative; display: flex; align-items: center; min-width: 0; }
+  .dude-pick-field > svg { position: absolute; inset-inline-start: 10px; width: 16px; height: 16px; color: var(--dude-fg-muted); pointer-events: none; }
+  .dude-pick-field > svg + svg { inset-inline: auto 10px; color: var(--dude-fg-default); }
+  /* If there isn't enough room, only the list gets lower. */
+  .dude-pick :is(.dude-pick-rest, [role="listbox"]) { display: flex; flex-direction: column; min-height: 0; }
+  .dude-pick :is(.dude-pick-ask, .dude-pick-field, .dude-pick-option, .dude-pick-why) { flex: none; }
+  .dude-pick-list { flex: 0 1 auto; min-height: 0; max-height: 328px; overflow-y: auto; overscroll-behavior: contain; position: relative; }
+  .dude-pick-ask, .dude-pick-order h2, .dude-pick-list [role="group"] > p { margin: 0; font-size: var(--dude-text-200, 12px); line-height: var(--dude-leading-200, 16px); font-weight: var(--dude-font-weight-semibold, 600); }
+  .dude-pick-ask { padding: 4px 8px 6px; }
+  .dude-pick-first .dude-pick-field { margin: 0 4px 4px; }
+  .dude-pick-list [role="group"] > p { position: sticky; top: 0; z-index: 1; padding: 6px 8px 4px; background-color: var(--dude-bg-raised); color: var(--dude-fg-muted); }
+  /* What an item is, with the same width for both, so that all titles start at the same place. */
+  .dude-kind, .dude-pick-note, .dude-pick-stage, .dude-pick-text { font-size: var(--dude-text-200, 12px); line-height: var(--dude-leading-200, 16px); }
+  .dude-pick-rows, .dude-pick-option { --kind: calc(20px + 3.2em); }
+  .dude-pick-option { display: grid; grid-template-columns: 16px 3.5ch var(--kind) minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; min-height: 32px; padding: 4px 8px; border-bottom: 1px solid var(--dude-border-muted); cursor: pointer; overflow-wrap: anywhere; scroll-margin-block: 27px 0; }
+  .dude-pick-add { grid-template-columns: 16px minmax(0, 1fr); }
+  .dude-pick-option > svg { width: 16px; height: 16px; color: var(--dude-accent-fg); }
+  .dude-pick-note { display: block; color: var(--dude-fg-muted); }
+  .dude-pick-option[data-active] { background-color: var(--dude-bg-selected); outline: 2px solid var(--dude-focus-ring); outline-offset: -2px; }
+  .dude-pick-option[aria-disabled], .dude-pick-option[aria-disabled] :not(.dude-pick-note) { color: var(--dude-fg-disabled); cursor: default; }
+  /* A new title is always in view, even below a long list. */
+  .dude-pick-list + .dude-pick-option { border-top: 1px solid var(--dude-border-default); }
+  .dude-pick-option:last-child { border-bottom: 0; }
+  /* Narrow: only the icon says the kind. At 200% zoom, the title gets the whole width. */
+  @container (max-width: 439px) {
+    .dude-pick-option { --kind: 16px; }
+    .dude-pick-option .dude-kind > span { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
+  }
+  @container (max-width: 259px) {
+    .dude-pick-option { grid-template-columns: 16px auto minmax(0, 1fr); }
+    .dude-pick-option > :nth-child(n + 4) { grid-column: 1 / -1; }
+    .dude-pick-add > :last-child { grid-column: 2 / -1; }
+  }
+  .dude-pick-why { margin: 0; color: var(--dude-fg-muted); overflow-wrap: anywhere; }
+  .dude-pick-why:not(:empty) { padding: 8px; }
+
+  /* An area of its own, with the border of a text field. `FeatureRows` ends it in the middle of a row. */
+  .dude-pick-scroll { position: relative; max-height: 520px; overflow-y: auto; min-width: 0; border: 1px solid var(--dude-border-control); border-radius: var(--dude-radius-md, 4px); background-color: var(--dude-bg-raised); }
+  /* The order of the features. In the pane, it has no frame of its own. */
+  .dude-pick-flow { border: 0; padding: 0; }
+  .dude-pick-flow.dude-pick-scroll { flex: none; border: 1px solid var(--dude-border-control); padding: 6px 8px 8px; }
+  .dude-pick-flow > * { flex: none; }
+  .dude-pick-flow > .dude-expand { margin: -8px -6px -32px 0; }
+  .dude-pick-rows { list-style: none; margin: 0; padding: 0; }
+  .dude-pick-rows > li { display: grid; grid-template: "num kind title stage remove" auto / 3.5ch var(--kind) minmax(0, 1fr) auto auto; align-items: start; column-gap: 10px; min-width: 0; padding: 4px 6px 4px 10px; border-bottom: 1px solid var(--dude-border-muted); }
+  .dude-pick-rows > li:last-child { border-bottom: 0; }
+  .dude-pick-rows :is(.dude-num, .dude-pick-title) { padding-block: 4px; }
+  .dude-pick-rows .dude-num { grid-area: num; font-size: var(--dude-text-200, 12px); line-height: var(--dude-leading-300, 20px); }
+  .dude-pick-rows .dude-kind { grid-area: kind; height: calc(var(--dude-leading-300, 20px) + 8px); }
+  .dude-pick-title { grid-area: title; overflow-wrap: anywhere; }
+  .dude-pick-meta { display: contents; }
+  .dude-pick-stage { display: flex; color: var(--dude-fg-muted); }
+  .dude-pick-rows .dude-pick-stage { grid-area: stage; line-height: 28px; }
+  .dude-pick-remove { grid-area: remove; }
+  /* A row with `Waits for`: the title gets the whole first line, and the button a second one. */
+  .dude-pick-rows > li[data-waits] { grid-template: "num kind title remove" auto ". meta meta meta" auto / 3.5ch var(--kind) minmax(0, 1fr) auto; padding-bottom: 8px; }
+  [data-waits] > .dude-pick-meta { grid-area: meta; display: flex; align-items: start; gap: 0 12px; min-width: 0; }
+  .dude-pick-text { min-width: 0; padding-block: 6px; overflow-wrap: anywhere; }
+  .dude-pick-order { display: flex; flex-direction: column; gap: 6px; max-width: 420px; padding-top: 12px; }
+
+  /* With many lines beside the boxes, a very narrow diagram scrolls sideways, so that the titles stay readable. */
+  .dude-flow { width: fit-content; min-width: 100%; }
+  .dude-flow .dude-dag-node { min-width: 114px; line-height: var(--dude-leading-200, 16px); }
+  .dude-flow .dude-stage-pill { vertical-align: top; }
+  .dude-flow-lines { display: flex; flex-direction: column; gap: 22px; }
+  .dude-flow-level { display: flex; flex-direction: column; gap: 8px; }
+
+  /* Room for the notice below the button, and for another line in the card above. */
+  .dude-edit-links { scroll-margin-block: 60px 160px; }
+  .dude-pick-dialog-search { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px 8px; }
+  .dude-pick-dialog-search > p { margin: 0; }
+  .dude-pick-dialog-list { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; padding: 0 16px 12px; container-type: inline-size; }
+  .dude-pick-dialog-list > ul { flex: 0 1 auto; min-height: 0; }
+
+  /* Narrow: only the icon says the kind. Very narrow: the stage stands below the title, and `Waits for` below the stage. */
+  @container (max-width: 519px) {
+    .dude-pick-rows { --kind: 16px; }
+    .dude-pick-rows .dude-kind > span { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
+  }
+  @container (max-width: 339px) {
+    .dude-pick-rows > li { grid-template: "num kind title remove" auto ". stage stage stage" auto / 3.5ch var(--kind) minmax(0, 1fr) auto; }
+    [data-waits] > .dude-pick-meta { flex-wrap: wrap; }
+  }
+  /* At 200% zoom, the title gets the whole width. */
+  @container (max-width: 219px) {
+    .dude-pick-rows > li { grid-template: "num kind remove" auto "title title title" auto "stage stage stage" auto / 3.5ch minmax(0, 1fr) auto; }
+    .dude-pick-rows > li[data-waits] { grid-template: "num kind remove" auto "title title title" auto "meta meta meta" auto / 3.5ch minmax(0, 1fr) auto; }
+  }
 }
 
 /* =====================================================================
@@ -6372,6 +6462,71 @@ body,
     white-space: normal;
     text-align: start;
     overflow-wrap: anywhere;
+  }
+}
+
+/* Feature 107 unlayered overrides (outranking Tailwind @layer utilities) */
+.dude-pick {
+  width: var(--anchor-width);
+  padding: 4px;
+  overflow: hidden;
+  container-type: inline-size;
+}
+
+.dude-pick:not([data-closed]) {
+  display: flex;
+  flex-direction: column;
+}
+
+.dude-pick-first {
+  width: min(520px, calc(100vw - 16px));
+}
+
+/* Above the button, the field comes last, so that it's next to the button there, too. */
+.dude-pick-first[data-side="top"] .dude-pick-field {
+  order: 1;
+  margin-block: 4px;
+}
+
+/* As wide as its text, and at most as wide as the row. */
+.dude-pick-rows .dude-pick-waits {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+}
+
+:is(.dude-pick-waits, .dude-pick-text) > span > .dude-ico {
+  display: inline-block;
+  vertical-align: -3px;
+}
+
+.dude-pick-waits > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* In a low window, the page or the dialog scrolls as a whole. The buttons of the dialog stay in view. */
+@media (max-height: 559px) {
+  .dude-pick-scroll {
+    max-height: none !important; /* `FeatureRows` sets one. */
+  }
+
+  .dude-pick-dialog {
+    overflow-y: auto;
+    scroll-padding-bottom: 96px;
+  }
+
+  .dude-pick-dialog > * {
+    flex: none;
+  }
+
+  .dude-pick-dialog > [data-slot="dialog-footer"] {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    background-color: var(--dude-bg-raised);
   }
 }
 
@@ -7341,7 +7496,8 @@ body,
     border: 2px solid Highlight;
   }
 
-  .dude-nw-picker-row:disabled {
+  .dude-nw-picker-row:disabled,
+  .dude-pick-option[aria-disabled] :not(.dude-pick-note) {
     color: GrayText;
   }
 
@@ -7403,7 +7559,8 @@ body,
   .dude-kanban-card[aria-current="true"],
   .dude-dag-node[aria-current="true"],
   .dude-pack-row[aria-selected="true"],
-  .dude-finder-option[aria-selected="true"] {
+  .dude-finder-option[aria-selected="true"],
+  .dude-pick-option[data-active] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }

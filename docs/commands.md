@@ -341,7 +341,9 @@ together, brainstorm an `invoice-roundtrip` feature whose idea records both as
 prerequisites with `depends-on: invoice-export, invoice-import` and is marked as
 an Epic with `epic: true`. Its goal is that exporting and then importing an
 invoice preserves its number, currency, and total. The `invoice-roundtrip` spec
-owns that condition, and its tasks verify it. Ship the target as usual:
+owns that condition, and its tasks verify it. You can also plan such an Epic in
+Canvas with [`Plan an Epic`](#capturing-new-work-new-work). Ship the target as
+usual:
 
 ```text
 @dude ship invoice-roundtrip
@@ -466,7 +468,10 @@ longer part of that Epic." Dude puts the slugs of the needed items into the
 idea's `depends-on:` line, marks an Epic with `epic: true`, and names in its
 reply every dependency and Epic that it recorded or removed. A new dependency is
 refused, with the reason, if the item doesn't exist or is Closed, or if an item
-would end up waiting for itself.
+would end up waiting for itself. Canvas can do this, too:
+[`Plan an Epic`](#capturing-new-work-new-work) plans a new Epic with its
+features, and [`Edit prerequisites`](#changing-what-an-item-waits-for) changes
+what an existing item waits for.
 
 A resolved ledger is valid only with exact `status: resolved`, an exactly empty
 unnormalized `spec_path:` scalar, no owner claim, and no owner or metadata
@@ -1209,7 +1214,8 @@ show nothing, and Canvas never prompts for classification during capture.
 Selecting a work item opens its five-tab workspace:
 
 - `Overview` shows the lifecycle timeline, the `Status` card with direct
-  lifecycle actions, declared prerequisite links, and the assembled read-only
+  lifecycle actions, declared prerequisite links, which you can
+  [change](#changing-what-an-item-waits-for), and the assembled read-only
   `Progress report` (stage, tasks, current phases, design status, and required
   gates). On tracked work, phases report
   `Not exposed: tracked work is authoritative (no Markdown backfill)`.
@@ -1252,22 +1258,25 @@ a mirror.
 #### Direct lifecycle actions
 
 Canvas stays read-only on workspace files. To advance work or request a memory
-edit, it sends one of nine bounded actions through `POST /api/actions/lifecycle`
+edit, it sends one of ten bounded actions through `POST /api/actions/lifecycle`
 to the joined Copilot session: eight item actions (`Define`, `Ship`, `Start
 work`/`Continue work`, `Ask for mockup`, `Flag`, `Reopen`, `Keep brainstorming`,
-`Track in Beads`) and `Save memory update` for `.dude/memory/guardrails.md`,
-`decisions.md`, `lessons.md`, and `context.md`.
+`Track in Beads`), `Edit prerequisites` or `Edit features` for
+[what an item waits for](#changing-what-an-item-waits-for), and `Save memory
+update` for `.dude/memory/guardrails.md`, `decisions.md`, `lessons.md`, and
+`context.md`.
 
 With `Ask for mockup`, Dude puts a new or existing mockup up for review and
 doesn't build the feature.
 
 `Ship`, `Reopen`, `Track in Beads`, and `Save memory update` open a native
 confirmation dialog first; Cancel sends nothing. `Flag` and `Keep
-brainstorming` accept an optional note sent as data, not as a command. Every
-action panel keeps a collapsed `Session prompt` disclosure showing the exact
-JSON payload. A sent action reports `Sent to Dude` and never claims applied
-until a later canonical reread finds a changed source identity. Uncertain
-delivery is reported plainly and never replayed automatically.
+brainstorming` accept an optional note sent as data, not as a command. The
+`Status` card, `Save memory update`, and every mode of `New work` keep a
+collapsed `Session prompt` disclosure showing the exact JSON payload. A sent
+action reports `Sent to Dude` and never claims applied until a later canonical
+reread finds a changed source identity. Uncertain delivery is reported plainly
+and never replayed automatically.
 
 In the `Ship` dialog, `Full path` is selected at first and works like
 `@dude ship`. With [`Express shipping`](#express-shipping), Dude ships the item
@@ -1279,14 +1288,32 @@ five-step order: disconnected session, unfinished artifact import, waiting
 Inbox request (with an `Open Inbox` shortcut), unconfirmed earlier send, and
 busy session. Disabled buttons stay focusable with their reason attached.
 
+#### Changing what an item waits for
+
+On the `Overview` of a work item, `Edit prerequisites` beside `Declared
+prerequisites` changes what has to be done before the item. On an Epic, the
+button is `Edit features` and changes what belongs to the Epic. A closed item
+has no such button.
+
+The dialog lists the current links. Find more items or add new titles as in
+[`Plan an Epic`](#capturing-new-work-new-work). The `X` beside an entry only
+takes it off the list; the item itself stays. `Save` works once the list has
+changed and sends all changes to Dude at once. Dude saves them and puts a draft
+for each new title under `Captured`. The new links are saved once the page says
+`recorded update read back`. `Cancel` sends nothing.
+
+An Epic without features stays an Epic. Only chat can turn an existing item into
+an Epic or back.
+
 #### Capturing new work (`New work`)
 
-`New work` has three intake modes with neutral capture wording and no
+`New work` has four intake modes with neutral capture wording and no
 classification or internal blocker-code prompts (`work_intent`, `work_domain`,
 `spec-gap`, `plan-gap`, `contract-mismatch`, `test-failure`, or
 `external-dependency`). Each mode pairs with a contextual right pane (`About
-New work`, `Issue preview`, or `Problem routing`), docked at `1080 px` and
-wider or opened through the context drawer below `1080 px`:
+New work`, `Issue preview`, `Problem routing`, or `Order of the features`),
+docked at `1080 px` and wider or opened through the context drawer below
+`1080 px`:
 
 - **`Describe work`:** sends your exact text unchanged to Dude. `Brainstorm
   with Dude` continues in chat; `Save for later` keeps the item under
@@ -1312,6 +1339,23 @@ wider or opened through the context drawer below `1080 px`:
   starting work. Selecting an existing work item switches to `Flag problem`
   (`@dude flag`) for diagnosis and routing only, with no writes to `spec.md`,
   `plan.md`, `tasks.md`, or user-controlled idea sections.
+- **`Plan an Epic`:** plans several features that reach one goal together. Only
+  the `Name` is required. Under `Features`, search by number or title and select
+  everything that belongs to the Epic, even other Epics. For a new feature, type
+  its title and select `Add “…” as a new feature`. In a feature's `Waits for`,
+  select what has to be done first: other features of this Epic or, once you
+  type, any other work. Completed features and other Epics have no `Waits for`,
+  and their links stay as they are. A closed item can't be selected, and neither
+  can one marked `waits for this one`, because the two would wait for each
+  other. The right pane, `Order of the features`, shows what can start first and
+  what comes next, with the Epic last. Without the pane, this diagram is below
+  the features. In `Goal`, say what the features should achieve together, and in
+  `Test scenarios`, what Dude should test once all of them are done. Dude keeps
+  both texts word for word in the Epic. When the Epic is defined, the scenarios
+  become the test that its features work together. `Create Epic` sends the whole
+  plan to Dude at once. The Epic and its new features are then under `Captured`.
+  Each new feature has one open question, what it should do, and no work has
+  started.
 
 `Describe work` and `Report a problem` accept up to `5` optional context
 attachments per submission (`10 MiB` uploaded total), mixing validated
@@ -3193,7 +3237,7 @@ all nine adopted Review static files, including the MIT `NOTICE.txt`. The Canvas
 frontend builds owned shadcn/ui components on `@base-ui/react`, `lucide-react`,
 and Tailwind CSS v4 (compiled to `/assets/app.css`) with zero Fluent UI,
 Griffel, Tabster, or Keyborg dependencies. The enforced combined `app.js` +
-`app.css` deterministic `gzip -9 -n` ceiling is 432,128 bytes (422 KiB); byte
+`app.css` deterministic `gzip -9 -n` ceiling is 441,344 bytes (431 KiB); byte
 comparison and complete license accounting matter more than a frozen raw size
 or package count.
 

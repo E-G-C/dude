@@ -24,7 +24,7 @@ Preserve required sections, exact identifiers, acceptance criteria, safety rules
 
 ## Cross-Feature Continuity
 
-When accepted intent calls for a shared outcome across declared prerequisites, represent it as an ordinary target feature, with no separate Epic record or identity. State the shared user outcome in the target's spec. Add an acceptance scenario that exercises the needed prerequisite outputs together, as the combined check. Derive a bounded verification task for the combined check, distinct from checking prerequisite completion, or include it in an existing bounded task when the same verification proves it. `epic: true` records this shared outcome, so the definition of an item with this mark gets the combined check. A feature with dependencies but no shared-outcome intent gets no Epic classification, extra stage, or mandatory combined check.
+When accepted intent calls for a shared outcome across declared prerequisites, represent it as an ordinary target feature, with no separate Epic record or identity. State the shared user outcome in the target's spec. Add an acceptance scenario that exercises the needed prerequisite outputs together, as the combined check. Derive a bounded verification task for the combined check, distinct from checking prerequisite completion, or include it in an existing bounded task when the same verification proves it. `epic: true` records this shared outcome, so the definition of an item with this mark gets the combined check: the `Test scenarios:` in its `## Idea`, or one you write if it has none. A feature with dependencies but no shared-outcome intent gets no Epic classification, extra stage, or mandatory combined check.
 
 Use only the target's explicitly declared prerequisites to select the features involved; relatedness, similar names, and lifecycle numbers supply no membership or execution order. Read the exact completed prerequisite packages supplied by the existing handoff in `dude-work-intake` `### Declared Prerequisites` as read-only context. Preserve exact ownership under `## Ownership`, and never rebuild a package path from a number, name, or directory. Do not follow a completed prerequisite's own declared prerequisites or sweep unrelated packages for more context.
 
@@ -110,9 +110,17 @@ node .github/skills/dude-feature-definition/set-dependencies.mjs --root . --idea
 
 Give at least one option; what you leave out stays as it is. `--depends-on` replaces the whole list, and an empty value removes the line. `--epic false` removes the mark. The script checks the change and writes its log event, so add none.
 
-A request in chat to change a dependency or an Epic counts as an explicit `brainstorm` of the idea it changes, whether that is a draft or defined. If the request is clear, make the change without another question.
+For a Canvas request with a `requestPath` (`plan_epic` or the lifecycle action `set-dependencies`), the coordinator runs once:
 
-The reply names every Epic and every dependency that was recorded or removed, and says why if a change was refused. Definition and re-definition preserve both lines byte for byte.
+```bash
+node .github/skills/dude-feature-definition/set-dependencies.mjs --root . --request <requestPath>
+```
+
+The script makes all the writes, including new drafts, or none. Do not copy or retype the request, match it with existing ideas, delegate to the Spec Lead, define, or execute. Acknowledge only `plan_epic`; after `set-dependencies`, Canvas rereads the dependencies itself.
+
+A request in chat or Canvas to change a dependency or an Epic counts as an explicit `brainstorm` of the idea it changes, whether that is a draft or defined. If the request is clear, make the change without another question.
+
+The reply names every Epic and every dependency that was recorded or removed, plus every new item, and says why if a change was refused. Definition and re-definition preserve both lines byte for byte.
 
 ## Guardrail And Spec Gates
 

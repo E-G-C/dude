@@ -6040,9 +6040,10 @@ const EPIC_CONTINUITY_RULES = [
     /distinct from checking prerequisite completion/,
     /or include it in an existing bounded task when the same verification proves it/,
   ]],
-  ['106 the Epic mark records the shared outcome and brings the combined check', 'records this shared outcome', [
+  ['106 the Epic mark records the shared outcome and brings the combined check, which 107 takes from the test scenarios', 'records this shared outcome', [
     /`epic: true`/,
     /the definition of an item with this mark gets the combined check/,
+    /the `Test scenarios:` in its `## Idea`, or one you write if it has none/,
   ]],
   ['no extra stage for dependent features without shared-outcome intent', 'A feature with dependencies', [
     /but no shared-outcome intent/,
@@ -13084,4 +13085,20 @@ test('106 the definition skill says when Dude records a dependency or an Epic, h
     ['definition keeps both lines', /re-definition preserve both lines byte for byte/],
   ])) assert.match(section, pattern, `${relative} ${heading}: ${label}`);
   assert.match(rawMarkdownSectionBody(source, heading), /set-dependencies\.mjs --root \. --idea/, `${relative} ${heading}: the script`);
+});
+
+test('107 T001 both skills say that one script run saves a request from Canvas, and what the reply and the acknowledgment say', () => {
+  const definition = 'src/skills/dude-feature-definition/SKILL.md', intake = 'src/skills/dude-work-intake/SKILL.md';
+  const dependencies = '### Dependencies And Epics', capture = '### Explicit Capture And Deferral';
+  for (const [relative, heading, label, pattern] of /** @type {Array<[string, string, string, RegExp]>} */ ([
+    [definition, dependencies, 'one run for both requests', /`requestPath` \(`plan_epic` or the lifecycle action `set-dependencies`\), the coordinator runs once:/],
+    [definition, dependencies, 'all or nothing', /makes all the writes, including new drafts, or none/],
+    [definition, dependencies, 'nothing else', /Do not copy or retype the request, match it with existing ideas, delegate to the Spec Lead, define, or execute/],
+    [definition, dependencies, 'the reply names every change, or why there is none', /reply names every Epic and every dependency that was recorded or removed, plus every new item, and says why if a change was refused/],
+    [definition, dependencies, 'only the Epic is acknowledged', /Acknowledge only `plan_epic`/],
+    [intake, capture, 'one run for a planned Epic', /`plan_epic` \(`action`: `save`\)[^.]* with one run of `set-dependencies\.mjs --request <requestPath>`/],
+    [intake, capture, 'the acknowledgment', /reread the Epic's file and acknowledge with [^.]*`outcome: 'applied'`, or, if nothing was saved, with `outcome: 'unavailable'` and the reason/],
+  ])) assert.match(normalizeMarkdownBlock(markdownSection(read(relative), heading)), pattern, `${relative} ${heading}: ${label}`);
+  const command = 'node .github/skills/dude-feature-definition/set-dependencies.mjs --root . --request <requestPath>';
+  assert.equal(fencedBlockContaining(rawMarkdownSectionBody(read(definition), dependencies), '--request'), `\`\`\`bash\n${command}\n\`\`\``);
 });

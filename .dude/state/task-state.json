@@ -908,6 +908,13 @@
     },
     "updated_at": "2026-12-30T03:01:03.000Z"
   },
+  ".dude/specs/107-canvas-visual-epic-builder/tasks.md": {
+    "glyphs": {
+      "T001@e74b19ac": "x",
+      "T002@0bc51fd9": "x"
+    },
+    "updated_at": "2027-01-01T00:08:22.000Z"
+  },
   ".dude/specs/110-shadcn-pack-managed-skill/tasks.md": {
     "glyphs": {
       "T001@8f3a2c71": "x",

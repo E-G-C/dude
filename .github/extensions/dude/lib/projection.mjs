@@ -16,6 +16,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 
 import { normalizeBeadsIssue } from '../../../skills/dude-engine/lib/beads-issue.mjs';
+import { MAX_TEXT, MAX_TITLE } from '../../../skills/dude-engine/lib/epic-links.mjs';
 import {
   CANONICAL_IDEA_KEYS,
   readDependencies,
@@ -47,6 +48,8 @@ const MAX_BD_BUFFER = 8 * 1024 * 1024;
 const DOCUMENT_EXCERPT_LIMIT = 64 * 1024;
 const EMPTY_TRACKED_IDENTITY = contentIdentity('[]');
 const INTENT_EXCERPT_LIMIT = 1_200;
+// The name, the goal, and the test scenarios at twice their limits, because an emoji has a length of 2, and 100 for labels and fences.
+const EPIC_INTENT_EXCERPT_LIMIT = 2 * (MAX_TITLE + 2 * MAX_TEXT) + 100;
 const DISPOSITION_EXCERPT_LIMIT = 4_000;
 const MAX_BRAINSTORM_QUESTIONS = 64;
 const MAX_BRAINSTORM_OPTIONS = 12;
@@ -1365,7 +1368,8 @@ function ideaDiscovery(bytes, ideaPath) {
       };
     };
     const ideaHeadings = headings.filter((heading) => heading.section === 'Idea');
-    if (ideaHeadings.length === 1) intent = excerpt(ideaHeadings[0], INTENT_EXCERPT_LIMIT);
+    const limit = readIdeaMetadata(bytes).epic ? EPIC_INTENT_EXCERPT_LIMIT : INTENT_EXCERPT_LIMIT;
+    if (ideaHeadings.length === 1) intent = excerpt(ideaHeadings[0], limit);
     if (!intent?.text) diagnose('PROJECTION_INTENT_UNAVAILABLE', 'The idea has no single nonempty Idea section.');
 
     for (const section of ['Definition Disposition', 'Re-definition Disposition']) {

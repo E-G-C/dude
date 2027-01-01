@@ -987,3 +987,25 @@ test('114 T001 replaceImageUpload atomically swaps staged bytes under same attac
     fs.rmSync(sandbox, { recursive: true, force: true });
   }
 });
+
+test('107 T001 writeRequest writes a private file of its own for each receipt, and dispose removes it', () => {
+  const root = makeTempDir();
+  const store = createIntakeStagingStore({ root });
+  try {
+    const receiptId = randomUUID();
+    const request = { name: 'A "quoted" name', goal: 'First line\r\n\tSecond line 🙂\n' };
+    const file = store.writeRequest(receiptId, request);
+    assert.equal(path.basename(file), `request-${receiptId}.json`);
+    assert.throws(
+      () => store.writeRequest(receiptId, {}),
+      (err) => err instanceof NewWorkIntakeError && err.code === 'intake_unavailable' && err.status === 503,
+    );
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), request);
+    if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    store.dispose();
+    assert.equal(fs.existsSync(path.dirname(file)), false);
+  } finally {
+    store.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

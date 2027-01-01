@@ -1083,7 +1083,7 @@ async function readBoundedBinaryBody(req, limit, kind) {
 /**
  * Return the session-shared `intakeStaging` store, or lazily create an
  * instance-owned store bound to `root` on first trusted `/api/new-work/*`
- * attachment/submit call (never reading `readInput.root` at startup).
+ * attachment/submit or lifecycle action call (never reading `readInput.root` at startup).
  * @param {CanvasInstance} instance
  * @param {string} root
  */
@@ -2623,7 +2623,10 @@ async function handleRequest(instance, req, res) {
     if (!provider.matchesRoot(root)) throw new NeedsYouError('identity_mismatch');
     const release = holdCommit();
     try {
-      const result = await provider.requestLifecycleAction(body, { signal: instance.signal });
+      const result = await provider.requestLifecycleAction(body, {
+        signal: instance.signal,
+        staging: ensureIntakeStaging(instance, root),
+      });
       if (!res.destroyed) {
         sendJson(res, /** @type {Record<string, number>} */ (LIFECYCLE_ACTION_STATUS)[result.status] ?? 503, result);
       }
