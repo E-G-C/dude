@@ -1,4 +1,4 @@
-import React, { useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'lucide-react';
 import { Button } from './components/ui/button.jsx';
 import { cn } from './lib/utils.js';
@@ -25,6 +25,8 @@ const ICONS = {
   flag: ['M3.5 14V2.5M3.5 3h8l-1.75 2.75L11.5 8.5h-8'],
   restore: ['M3.5 6.5A5 5 0 1 1 3 9M3.25 3v3.5h3.5'],
   epic: ['M8 2.25 13.75 5.25 8 8.25 2.25 5.25zM2.25 8.25 8 11.25l5.75-3M2.25 11 8 14l5.75-3'],
+  // One layer of the stack above, a bit higher, because the flat one looks like the sign for code.
+  feature: ['M8 4 13.75 8 8 12 2.25 8z'],
 };
 export function Ico({ n, 'data-icon': dataIcon }) {
   const [d, f] = ICONS[n];
@@ -38,6 +40,9 @@ export function Pill({ n, word }) {
 const STAGE_ICON = { Captured: 'captured', Defined: 'defined', 'In progress': 'progress', Blocked: 'blocked', Completed: 'done', Closed: 'closed' };
 /** The shared 067 stage; null is unavailable. */
 export const StagePill = ({ stage }) => <Pill n={STAGE_ICON[stage] || 'warn'} word={stage || 'Stage unavailable'} />;
+/** 107: what an item is, in the style of its stage: one layer is a feature, and a stack of layers is an Epic. */
+export const kindIcon = epic => (epic ? 'epic' : 'feature'), kindName = epic => (epic ? 'Epic' : 'Feature');
+export const KindPill = ({ epic }) => <span className="dude-stage-pill dude-kind"><Ico n={kindIcon(epic)} /><span>{kindName(epic)}</span></span>;
 /** A group of pressed-state buttons choosing one value: [key, word, icon, count]. */
 export function Segmented({ label, value, options, onChange }) {
   return <div role="group" aria-label={label} className="dude-seg">{options.map(([key, word, icon, count]) => <Button key={key} size="sm"
@@ -183,16 +188,18 @@ export function Track({ label, steps }) {
 }
 
 /** A diagram node: HTML, so text reflows and keeps contrast; arrows are drawn between nodes. */
-export function DagNode({ id, k, label, sub, name, onClick, selected, icon }) {
+export function DagNode({ id, k, label, sub, name, spoken, onClick, selected, icon }) {
   const Tag = onClick ? 'button' : 'div';
   return <Tag type={onClick ? 'button' : undefined} data-n={id} data-k={k} className="dude-dag-node" onClick={onClick}
     aria-label={onClick ? name : undefined} aria-current={selected ? 'true' : undefined}>
-    {icon || <Glyph k={k} />}<span className="dude-dag-label">{label}</span>{sub && <span className="dude-dag-sub">{sub}</span>}</Tag>;
+    {icon || <Glyph k={k} />}<span className="dude-dag-label">{label}</span>{sub && <span className="dude-dag-sub">{sub}</span>}
+    {spoken && <span className="dude-visually-hidden">{spoken}</span>}</Tag>;
 }
 /**
  * A directed diagram: HTML nodes laid out by CSS, and one SVG of arrows
  * measured from them after layout and again whenever the box resizes. Each
- * edge is [from, to, classes, label]; `loop` runs under, `down` leaves the bottom.
+ * edge is [from, to, classes, label]; `loop` runs under, `down` leaves the bottom, and
+ * `fork0`, `fork1`, and so on run on the left of a column of boxes, `join0` and so on on its right (`EpicFlow`).
  * Its corner button draws the same in the whole window, `down` from top to bottom.
  */
 export function Dag({ label, edges, className, down, children }) {
@@ -212,7 +219,9 @@ export function Dag({ label, edges, className, down, children }) {
       const A = at[from], B = at[to];
       if (!A || !B) continue;
       let d, lx = null, ly = null;
-      if (cls.includes('loop')) {
+      const beside = /(fork|join)(\d+)/.exec(cls), far = beside && 14 + 8 * beside[2];
+      if (beside) d = beside[1] === 'fork' ? `M${A.l} ${A.b - 9}H${A.l - far}V${B.t + 15}H${B.l - 2}` : `M${A.r} ${A.b - 9}H${A.r + far}V${B.t + 15}H${B.r + 2}`;
+      else if (cls.includes('loop')) {
         const y = Math.max(A.b, B.b) + 16;
         d = `M${A.x} ${A.b}V${y}H${B.x}V${B.b + 2}`; lx = (A.x + B.x) / 2; ly = y + 14;
       } else if (!cls.includes('down') && B.l >= A.r - 2) {
@@ -298,7 +307,7 @@ export function TaskFlowDiagram({ tasks, filter, selected, onSelect, title }) {
   </figure>;
 }
 
-const STAGE_K = { Completed: 'done', Closed: 'res', 'In progress': 'cur', Blocked: 'blk' };
+export const STAGE_K = { Completed: 'done', Closed: 'res', 'In progress': 'cur', Blocked: 'blk' };
 /** One work item as a box: its state, its words, its name for a screen reader, and the IDs of its declared prerequisites. */
 export function workBox(row, links) {
   const before = links.prereqs(row), label = `${row.number} ${row.title}`,
@@ -324,6 +333,83 @@ export function PrerequisiteGraph({ links, focus, onOpen, label }) {
     </Dag>
     <figcaption className="dude-eyebrow">{ARROWS}</figcaption>
   </figure>;
+}
+
+/**
+ * 107: how `EpicFlow` puts its boxes and arrows. The levels say what can start first and what comes then. An arrow is left out if a longer path
+ * already shows the same. One to the box right below is short, and the others are lines beside the boxes: `forks` go from a box to all that wait for it,
+ * and `joins` from all that a box waits for to that box.
+ * @param {{ id: string, after: string[] }[]} boxes `after` has the IDs of what a box waits for
+ */
+export function arrangeFlow(boxes) {
+  const box = new Map(boxes.map(item => [item.id, item])), above = new Map(), depth = new Map(), levels = [];
+  /** Everything that a box waits for, also through others. Each box is looked at once, so many links stay quick. */
+  const all = id => {
+    if (above.has(id)) return above.get(id);
+    const found = new Set();
+    above.set(id, found);
+    for (const one of box.get(id).after) { found.add(one); for (const other of all(one)) found.add(other); }
+    return found;
+  };
+  const before = new Map(boxes.map(({ id, after }) => [id, after.filter(one => !after.some(other => all(other).has(one) && !all(one).has(other)))]));
+  // The first value ends a loop. Canvas doesn't offer one, but links can change while someone plans.
+  const next = new Map(boxes.map(({ id }) => [id, []])), level = id => { if (!depth.has(id)) { depth.set(id, 0); depth.set(id, Math.max(-1, ...before.get(id).map(level)) + 1); } return depth.get(id); };
+  for (const { id } of boxes) { (levels[id === 'epic' ? levels.length : level(id)] ??= []).push(id); for (const one of before.get(id)) next.get(one).push(id); }
+  const lines = () => {
+    const order = levels.flat(), at = new Map(order.map((id, i) => [id, i])), forks = [], joins = [], short = [];
+    for (const id of order) {
+      const to = next.get(id), from = before.get(id).filter(one => next.get(one).length === 1), first = Math.min(...from.map(one => at.get(one)));
+      if (to.length > 1) forks.push({ from: at.get(id), to: Math.max(...to.map(other => at.get(other))), pairs: to.map(other => [id, other]) });
+      if (from.length === 1 && first === at.get(id) - 1) short.push([from[0], id]);
+      else if (from.length) (before.get(id).length > 1 ? joins : forks).push({ from: first, to: at.get(id), pairs: from.map(one => [one, id]) });
+    }
+    return { forks, joins, short, length: [...forks, ...joins].reduce((sum, line) => sum + line.to - line.from, 0) };
+  };
+  // At first, the boxes of a level stand in the order of the rows. They change places as long as that makes the lines shorter.
+  for (let best = lines().length, better = true; better;) {
+    better = false;
+    // A loop can leave a level without a box.
+    for (const list of levels.filter(Boolean)) for (let i = 1; i < list.length; i += 1) {
+      [list[i - 1], list[i]] = [list[i], list[i - 1]];
+      const { length } = lines();
+      if (length < best) { best = length; better = true; } else [list[i - 1], list[i]] = [list[i], list[i - 1]];
+    }
+  }
+  return { levels, ...lines() };
+}
+/**
+ * 107: the features of an Epic from top to bottom, one box per line, with the Epic last. Lines run beside the boxes, so that none crosses one: on the
+ * left, they fork, and on the right, they join. Other work that a feature waits for has a box, too, without an arrow to the Epic. The sign on the left
+ * of a box says whether it's a feature or an Epic, and its stage is on the second line.
+ * @param {{ epic: string, tests: boolean, boxes: { id: string, k: string, label: string, sub: any, epic: boolean, other: boolean, after: string[] }[] }} props
+ * `tests` says that there are test scenarios. In `boxes`, `epic` marks another Epic and `other` what doesn't belong to this one.
+ */
+export function EpicFlow({ epic, tests, boxes }) {
+  const all = [...boxes, { id: 'epic', after: boxes.filter(({ other }) => !other).map(({ id }) => id) }], key = JSON.stringify(all.map(({ id, after }) => [id, after]));
+  const { levels, forks, joins, short } = useMemo(() => arrangeFlow(all), [key]), box = new Map(boxes.map(item => [item.id, item])), word = id => (box.get(id).k === 'done' ? ' done' : '');
+  const edges = short.map(([one, other]) => [one, other, `down${word(one)}`]);
+  /** The lines on one side, the shortest closest to the boxes. Returns the space that they need. */
+  const lay = (lines, side) => {
+    const lanes = [];
+    for (const { from, to, pairs } of [...lines].sort((a, b) => (a.to - a.from) - (b.to - b.from))) {
+      let lane = 0;
+      while (lanes[lane]?.some(other => from < other.to && other.from < to)) lane += 1;
+      (lanes[lane] ??= []).push({ from, to });
+      edges.push(...pairs.map(([one, other]) => [one, other, `${side}${lane}${word(one)}`]));
+    }
+    return lanes.length ? 10 + 8 * lanes.length : undefined;
+  };
+  const style = { paddingInlineStart: lay(forks, 'fork'), paddingInlineEnd: lay(joins, 'join') };
+  return <Dag label={`${plural(boxes.filter(({ other }) => !other).length, 'feature')}, then the Epic`} edges={edges} className="dude-flow" down>
+    <div className="dude-flow-lines" style={style}>
+      {levels.map((list, i) => <div key={i} className="dude-flow-level">{list.map(id => {
+        if (id === 'epic') return <DagNode key={id} id={id} k="up" icon={<Ico n="epic" />} label={epic || 'This Epic'} sub={epic ? `Epic${tests ? ', with test scenarios' : ''}` : tests ? 'With test scenarios' : undefined} />;
+        const { k, label, sub, after, epic: other } = box.get(id);
+        return <DagNode key={id} id={id} k={k} label={label} sub={sub} icon={<Ico n={kindIcon(other)} />}
+          spoken={after.length ? `Waits for ${after.map(one => box.get(one).label).join(' and ')}.` : undefined} />;
+      })}</div>)}
+    </div>
+  </Dag>;
 }
 
 const DESIGN_STEPS = [['ex', 'Exploring', 'Mock loop, no gate'], ['pr', 'Proposed', 'Direction settled'],

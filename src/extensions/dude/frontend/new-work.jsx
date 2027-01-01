@@ -13,6 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs.j
 import { Textarea } from './components/ui/textarea.jsx';
 import { cn } from './lib/utils.js';
 import { GitHubLink } from './accounts.jsx';
+import { EMPTY_EPIC, EpicFields, EpicOrder, featuresFor, nameProblem, ORDER_TITLE, planOf, planProblem, textProblem } from './epic-builder.jsx';
 import { Markdown } from './markdown.jsx';
 import { Ico, plural, When } from './diagrams.jsx';
 import { authorityKey, LIFECYCLE_REASONS, lifecycleBlocker } from './use-canvas-data.js';
@@ -26,9 +27,10 @@ export const DEFAULT_NEW_WORK_DRAFT = Object.freeze({
   describe: { ...EMPTY_SCOPE },
   github: { q: '', sel: null, manual: '', attempt: null, gh: null, cm: {}, seq: 0 },
   problem: { ...EMPTY_SCOPE, targetKey: 'standalone' },
+  epic: EMPTY_EPIC,
 });
 
-export const newWorkContextTitle = m => ({ describe: 'About New work', github: 'Issue preview', problem: 'Problem routing' }[m] || 'About New work');
+export const newWorkContextTitle = m => ({ describe: 'About New work', github: 'Issue preview', problem: 'Problem routing', epic: ORDER_TITLE }[m] || 'About New work');
 
 const REF_HINT = 'Use #123, owner/repo#123, or https://github.com/owner/repo/issues/123.';
 const STANDALONE_NOTE = <><b>Submit to Dude</b> triages now (session-temp uploads delete on session end). <b>Save for later</b> captures an idea (uploads in <code>{ATT_DIR}</code>).</>;
@@ -97,13 +99,13 @@ const subFor = (a, f) => (a?.receiptId && !a.ack ? f?.newWorkSubmissions?.find(s
 const capUnc = c => !c || (!c.receipt?.acknowledgment && c.phase !== 'unavailable') || c.phase === 'uncertain';
 const subUnc = s => !s || s.phase === 'sending' || s.phase === 'uncertain';
 
+const isUnconfirmed = (a, f) => Boolean(a && a.auth === authorityKey(f) && LIVE_ST.includes(a.status))
+  && (a.status === 'sending' || (a.ack ? capUnc(capFor(a, f)) : a.status === 'uncertain' || subUnc(subFor(a, f))));
+
 function hasUnconfirmed(data, draft) {
-  const f = data.needs, auth = authorityKey(f);
-  return ['describe', 'github', 'problem'].some(k => {
-    const a = draft[k]?.attempt;
-    if (!a || a.auth !== auth || !LIVE_ST.includes(a.status)) return false;
-    return a.status === 'sending' || (a.ack ? capUnc(capFor(a, f)) : a.status === 'uncertain' || subUnc(subFor(a, f)));
-  }) || Boolean(f?.lifecycleActions?.some(subUnc) || f?.newWorkSubmissions?.some(subUnc) || f?.captures?.some(capUnc));
+  const f = data.needs;
+  return ['describe', 'github', 'problem', 'epic'].some(k => isUnconfirmed(draft[k]?.attempt, f))
+    || Boolean(f?.lifecycleActions?.some(subUnc) || f?.newWorkSubmissions?.some(subUnc) || f?.captures?.some(capUnc));
 }
 
 async function uploadFiles(st, locked, data, onPatch, list) {
@@ -302,7 +304,7 @@ function ModeFooter({ whyId, done, why, blocker, actions, attempt, data, rows, r
     } else if (ack || cap?.phase === 'unavailable') {
       const o = ack?.outcome || 'unavailable';
       fb = <Notice intent={o === 'accepted' || o === 'deferred' ? 'info' : 'warning'} title={o[0].toUpperCase() + o.slice(1)}>
-        <div className="flex flex-col gap-1 min-w-0"><span>{ack?.note || 'Not saved. Your draft stays here.'}</span><div>{rst}</div></div>
+        <div className="flex flex-col gap-1 min-w-0"><span>{ack?.note || 'Not saved. Your draft stays here.'}</span>{done && <div>{rst}</div>}</div>
       </Notice>;
     } else if ([attempt.status, cap?.phase, sub?.phase].includes('uncertain')) {
       fb = <Notice intent="warning" title="Delivery uncertain">{LIFECYCLE_REASONS.uncertain} Your draft stays here.</Notice>;
@@ -319,6 +321,13 @@ function ModeFooter({ whyId, done, why, blocker, actions, attempt, data, rows, r
       fb = <Notice intent="warning" title="Not sent">{attempt.message || attempt.reason || 'Nothing was sent. Your draft stays here.'}</Notice>;
     }
   }
+
+  // The notice comes into view when it appears or changes, but not when someone comes back to it.
+  const box = useRef(null), title = fb?.props.title, seen = useRef(title);
+  useEffect(() => {
+    if (seen.current !== title) box.current?.scrollIntoView({ block: 'nearest' });
+    seen.current = title;
+  }, [title]);
 
   return <>
     {!done && <div className="flex flex-wrap items-center gap-2 pt-2">{actions}<Button variant="ghost" onClick={onCancel}>Cancel</Button></div>}
@@ -338,7 +347,7 @@ function ModeFooter({ whyId, done, why, blocker, actions, attempt, data, rows, r
         })}
       </ol>}
     </div>}
-    {fb}
+    {fb && <div ref={box}>{fb}</div>}
     <details className="dude-disclosure">
       <summary>Session prompt</summary>
       <pre className="dude-markdown-code">{JSON.stringify(payload, null, 2)}</pre>
@@ -346,13 +355,13 @@ function ModeFooter({ whyId, done, why, blocker, actions, attempt, data, rows, r
   </>;
 }
 
-export function NewWork({ draft, onChange, rows, data, docked, onAccounts, onInbox, onCancel, onOpenContext, onOpenItem, onAnnotate }) {
+export function NewWork({ draft, onChange, rows, links, data, docked, contextShown, onAccounts, onInbox, onCancel, onOpenContext, onOpenItem, onAnnotate }) {
   const ids = useId(), dlgRef = useRef(null), listRef = useRef(null), seqRef = useRef(draft.github.seq || 0);
   const ghCtrl = useRef(null), cmCtrl = useRef(null);
   const [shipDlg, setShipDlg] = useState(false), [txErr, setTxErr] = useState('');
 
   const patch = useCallback((k, u) => onChange(p => ({ ...p, [k]: typeof u === 'function' ? u(p[k]) : { ...p[k], ...u } })), [onChange]);
-  const g = draft.github, signedIn = data.githubSession?.state === 'signed_in';
+  const g = draft.github, { epic } = draft, signedIn = data.githubSession?.state === 'signed_in';
   const login = signedIn ? data.githubSession?.login || null : null, authSig = signedIn ? `in:${login || ''}` : 'out';
 
   useEffect(() => () => {
@@ -415,7 +424,8 @@ export function NewWork({ draft, onChange, rows, data, docked, onAccounts, onInb
   const isDone = k => {
     const f = data.needs, a = draft[k].attempt;
     if (!a || a.auth !== authorityKey(f)) return false;
-    if (a.ack) return !capUnc(capFor(a, f));
+    // Dude's answer ends a draft. An Epic that Dude couldn't save stays open, so that the user can change it.
+    if (a.ack) return k === 'epic' ? capFor(a, f)?.receipt?.acknowledgment?.outcome === 'applied' : !capUnc(capFor(a, f));
     const s = a.status === 'sent' ? subFor(a, f) : null;
     return s?.phase === 'sent' || s?.phase === 'settled';
   };
@@ -428,6 +438,10 @@ export function NewWork({ draft, onChange, rows, data, docked, onAccounts, onInb
     const s = draft[k];
     if (s.attempt?.status === 'sending') return 'Sending…';
     if (blocker) return `${blocker.text} Your draft stays here.`;
+    if (k === 'epic') {
+      return !s.name.trim() ? 'Name the Epic first.' : nameProblem(s, rows) ? 'Fix the name first.' : textProblem(s.goal) || textProblem(s.scenarios) ? 'Shorten the text first.'
+        : planProblem(planOf(s.features, rows, links));
+    }
     if (k !== 'github' && s.up) return 'Uploading…';
     if (k === 'describe') return s.text.trim() ? '' : 'Describe the work first.';
     if (k === 'problem') return s.text.trim() ? '' : 'Describe the problem first.';
@@ -435,10 +449,15 @@ export function NewWork({ draft, onChange, rows, data, docked, onAccounts, onInb
     if (live) return selIssue ? '' : 'Choose an issue first.';
     return !g.manual.trim() ? 'Enter one issue reference first.' : man?.err ? 'Fix the issue reference first.' : '';
   };
-  const dwWhy = whyFor('describe'), ghWhy = whyFor('github'), prWhy = whyFor('problem');
+  const dwWhy = whyFor('describe'), ghWhy = whyFor('github'), prWhy = whyFor('problem'), epWhy = whyFor('epic');
 
   const payloadFor = (k, action) => {
     if (k === 'github') return { mode: 'github_issue', action: action || g.attempt?.action || 'brainstorm', issueRef };
+    if (k === 'epic') {
+      const { name, goal, scenarios, features } = epic;
+      return { mode: 'plan_epic', action: 'save', name: name.trim(), features: featuresFor(planOf(features, rows, links)),
+        ...(goal.trim() ? { goal } : {}), ...(scenarios.trim() ? { testScenarios: scenarios } : {}) };
+    }
     const s = draft[k], a = action || (s.attempt?.action === 'save' ? 'save' : null);
     const atts = s.att.map(x => (x.kind === 'upload' ? { kind: 'upload', attachmentId: x.id } : { kind: 'repo_path', path: x.path }));
     return {
@@ -461,11 +480,11 @@ export function NewWork({ draft, onChange, rows, data, docked, onAccounts, onInb
     const ack = body.mode === 'describe_work' || body.action === 'save', sendAuth = authorityKey(data.needs);
     patch(k, p => ({ ...p, attempt: { auth: sendAuth, status: 'sending', mode: body.mode, action: body.action, receiptId: null, ack } }));
     const r = await data.submitNewWork(body);
-    patch(k, p => ({ ...p, attempt: { ...r, auth: sendAuth, mode: r.mode || body.mode, action: r.action || body.action, ack } }));
+    patch(k, p => ({ ...p, attempt: { ...r, auth: sendAuth, mode: r.mode || body.mode, action: r.action || body.action, ack, body } }));
   };
 
   const reset = k => patch(k, k === 'github' ? p => ({ ...p, manual: '', attempt: null })
-    : k === 'problem' ? { ...EMPTY_SCOPE, targetKey: 'standalone' } : { ...EMPTY_SCOPE });
+    : k === 'problem' ? { ...EMPTY_SCOPE, targetKey: 'standalone' } : k === 'epic' ? EMPTY_EPIC : { ...EMPTY_SCOPE });
 
   const onOptKey = (e, idx) => {
     const last = visIssues.length - 1;
@@ -480,7 +499,9 @@ export function NewWork({ draft, onChange, rows, data, docked, onAccounts, onInb
 
   const fb = !live && res ? fbMeta(res, signedIn) : null;
   const ftr = { blocker, data, rows, onInbox, onCancel, onOpenItem };
-  const dwDone = isDone('describe'), ghDone = isDone('github'), prDone = isDone('problem');
+  const dwDone = isDone('describe'), ghDone = isDone('github'), prDone = isDone('problem'), epDone = isDone('epic');
+  // What Dude has got, or may have got, stays as it was sent.
+  const epSent = epDone || (epic.attempt?.status !== 'sending' && isUnconfirmed(epic.attempt, data.needs));
   const paste = (k, done) => e => pasteImages(e, draft[k], done, data, u => patch(k, u));
 
   const textMode = (k, done, why, label, rowN, ph, hint, capStore, resetLabel, actions) => {
@@ -510,6 +531,7 @@ export function NewWork({ draft, onChange, rows, data, docked, onAccounts, onInb
         <TabsTrigger value="describe"><Ico n="defined" data-icon="inline-start" />Describe work</TabsTrigger>
         <TabsTrigger value="github"><CircleDot data-icon="inline-start" aria-hidden="true" />GitHub issue</TabsTrigger>
         <TabsTrigger value="problem"><Ico n="flag" data-icon="inline-start" />Report a problem</TabsTrigger>
+        <TabsTrigger value="epic"><Ico n="epic" data-icon="inline-start" />Plan an Epic</TabsTrigger>
       </TabsList>
 
       <TabsContent value="describe" className="flex flex-col gap-4 min-w-0 pt-1" data-base-capture="" onPaste={paste('describe', dwDone)}>
@@ -652,11 +674,22 @@ export function NewWork({ draft, onChange, rows, data, docked, onAccounts, onInb
               <ActBtn why={prWhy} whyId={`${ids}-problemw`} I={Save} onClick={() => send('problem', 'save')}>Save for later</ActBtn>
             </>)}
       </TabsContent>
+
+      <TabsContent value="epic" className="flex flex-col gap-4 min-w-0 pt-1" data-new-work-epic="">
+        <EpicFields epic={epic} rows={rows} links={links} locked={epSent} shown={contextShown}
+          onChange={u => patch('epic', p => { const next = u(p); return { ...next, attempt: clearRef(next.attempt) }; })} />
+        {/* In the other tabs, the pane on the right says this. Here, it has the diagram. */}
+        {!epDone && <Eye>Dude saves the Epic and its new features under Captured, and no work starts yet.</Eye>}
+        <ModeFooter {...ftr} whyId={`${ids}-epicw`} done={epDone} why={epWhy} attempt={epic.attempt} resetLabel="Plan another Epic"
+          onReset={() => reset('epic')} payload={epSent ? epic.attempt.body : payloadFor('epic')}
+          actions={<ActBtn variant="default" why={epWhy} whyId={`${ids}-epicw`} ico="epic" onClick={() => send('epic', 'save')}>Create Epic</ActBtn>} />
+      </TabsContent>
     </Tabs>
   </div>;
 }
 
-export function NewWorkContext({ draft, rows, data, onAccounts }) {
+export function NewWorkContext({ draft, rows, links, data, onAccounts }) {
+  if (draft.mode === 'epic') return <EpicOrder epic={draft.epic} rows={rows} links={links} />;
   if (draft.mode === 'github') {
     const g = draft.github, res = g.gh?.data ?? null;
     if (g.gh?.loading || !res) return <Pane><Spinner size="xs" label="Loading preview…" /></Pane>;

@@ -1050,6 +1050,21 @@ test('T003 bounded excerpts disclose truncation and preserve the full source ide
   }
 });
 
+test('107 an Epic shows its name, goal, and test scenarios in full, even if they are all emoji, and any other item an excerpt', async () => {
+  const root = temporaryRoot();
+  try {
+    const intent = [`a${'🙂'.repeat(79)}`, `Goal:\n${'🙂'.repeat(4_000)}`, `Test scenarios:\n\`\`\`\n# ${'🙂'.repeat(3_998)}\n\`\`\``].join('\n\n');
+    for (const [ideaPath, lines] of [[draft(root, '001', 'long'), 'epic: true\n'], [draft(root, '002', 'other'), '']]) {
+      write(root, ideaPath, fs.readFileSync(path.join(root, ideaPath), 'utf8').replace('spec_path:\n', `spec_path:\n${lines}`).replace(/\w+ body\./, intent));
+    }
+    const { contexts } = await readNowProjection({ root }, emptyTrackedBoard);
+    assert.deepEqual(contexts.map((context) => [context.intent.text === intent, context.intent.text.length, context.intent.truncated]),
+      [[true, intent.length, false], [false, 1_200, true]]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('T003 incomplete inventory never auto-selects a sole healthy candidate or claims a live all-clear', async () => {
   // Arrange
   const root = temporaryRoot();

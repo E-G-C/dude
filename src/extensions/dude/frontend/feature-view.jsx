@@ -13,6 +13,7 @@ import { kindWord, requestCard } from './next-card.jsx';
 import { lifecycleBlocker } from './use-canvas-data.js';
 import { Markdown } from './markdown.jsx';
 import { BrainstormQuestions, EMPTY_BQ } from './brainstorm-questions.jsx';
+import { EditLinks, isUnread, UNREAD } from './epic-builder.jsx';
 import {
   BoardColumn, Glyph, Ico, LANE, LifecycleTimeline, phaseGroups, Pill, plural, PrerequisiteGraph, ProcessLoopDiagram, Segmented, SegmentedProgressBar,
   shortKey, StagePill, TASK_WORD, taskCounts, TaskFlowDiagram, When, Words,
@@ -146,11 +147,11 @@ function ShipChoice({ id, ship, onShip }) {
 }
 
 /** Sends the item's actions, for the status card and the Design tab: why Canvas can't send one now, and whether the last one was read back. */
-function actingOn({ data, row, p, mockup, view: { act }, onView }) {
+function actingOn({ data, row, p, mockup, view: { act, linked }, onView }) {
   const blocker = lifecycleBlocker(data), now = fingerprint(data, row, p);
   const applied = Boolean(act?.phase === 'sent' && act.before && now && now !== act.before);
   return {
-    why: act?.phase === 'sending' ? 'Sending…' : blocker?.text, inbox: blocker?.inbox, applied,
+    why: [act, linked].some(one => one?.phase === 'sending') ? 'Sending…' : blocker?.text, inbox: blocker?.inbox, applied,
     // What already says that Dude is busy with something from the user: the notice about the last action, or the headline.
     told: blocker?.step === 4 && (act?.phase === 'sent' && !applied ? 'told' : mockup === 'sent' && 'h'),
     send: async (action, note, express) => {
@@ -159,12 +160,19 @@ function actingOn({ data, row, p, mockup, view: { act }, onView }) {
       const result = await data.lifecycleAction(bodyFor(action, row, sent.note, express));
       onView({ act: { ...sent, phase: result.status, reason: result.reason, before: now } });
     },
+    // 107: all links of the item, from its dialog, which stays open if they weren't sent. `slugs` are the ones that a reread item has then.
+    saveLinks: async (prerequisites, slugs) => {
+      onView({ linked: { phase: 'sending' } });
+      const { status, reason } = await data.lifecycleAction({ ...bodyFor('set-dependencies', row), prerequisites });
+      onView({ linked: { phase: status, reason, slugs }, ...(status === 'sent' && { editing: false, edits: undefined }) });
+    },
+    // Read back even if the delivery was uncertain.
+    linksSaved: Boolean(linked?.slugs && !isUnread(row) && String([...linked.slugs].sort()) === String([...row.dependsOn].sort())),
   };
 }
 
 /** What became of an action. In the Design tab, it's `brief`. */
-function Outcome({ id, act, applied, brief }) {
-  const name = ACTIONS[act?.action];
+function Outcome({ id, act, name = ACTIONS[act?.action], applied, brief }) {
   return <div id={id} role="status" aria-live="polite">{act && (act.phase === 'sending' ? <Spinner size="xs" label={`Sending ${name} to your Dude session…`} />
     : act.phase !== 'sent' ? <Notice intent="warning" title={act.phase === 'uncertain' ? 'Delivery uncertain' : `${name} was not sent`}>{act.reason}</Notice>
       : brief ? <span className="dude-quiet">Sent to Dude.</span>
@@ -532,7 +540,7 @@ export function nextStages(row) {
 }
 
 /** The selected work item: header, Lifecycle Timeline, and five views. */
-export function FeatureView({ data, row, links, p, view, isReviewed, onView, onOpen, onInbox, onSelectRequest, onReview, onHistory, onHistoryReady }) {
+export function FeatureView({ data, row, rows, links, p, view, isReviewed, onView, onOpen, onInbox, onSelectRequest, onReview, onHistory, onHistoryReady }) {
   const id = useId();
   const itemKey = `${row.ideaPath}\0${row.specPath ?? ''}`;
   const bqByItemRef = useRef(new Map());
@@ -557,6 +565,9 @@ export function FeatureView({ data, row, links, p, view, isReviewed, onView, onO
   const tab = has[view.tab] ? view.tab : 'overview', events = p?.activity?.total;
   const badge = { tasks: c?.total ? `${c.done}/${c.total}` : '', design: design ? designWord(design.status) : 'Requested', activity: events || '' };
   const onTab = next => onView({ tab: next });
+  // 107: the links have a notice of their own, where the user edits them. As long as they aren't sent, it's in the dialog.
+  const { editing = false, edits, linked } = view, linkWord = row.epic ? 'Edit features' : 'Edit prerequisites', inside = editing && linked?.phase !== 'sent';
+  const told = linked && <Outcome act={acting.linksSaved ? { phase: 'sent' } : linked} name={linkWord} applied={acting.linksSaved} />;
   return <article className="flex flex-col gap-3 min-w-0">
     <header className="dude-section">
       <h1 className="dude-title" tabIndex={-1}><span className="dude-num">{row.number}</span> {row.title}</h1>
@@ -586,9 +597,16 @@ export function FeatureView({ data, row, links, p, view, isReviewed, onView, onO
         <section className="dude-section"><h2>Captured intent</h2>
           <IntentBlocks text={row.context.intent?.text || 'The captured intent could not be read.'} />
           {row.context.intent?.truncated && <span className="dude-quiet">Excerpt only. The work record holds the full text.</span>}</section>
-        <section className="dude-section"><h2>Declared prerequisites</h2>{links.prereqs(row).length || links.dependents(row).length
-          ? <PrerequisiteGraph focus={row} links={links} onOpen={other => onOpen(other.context)} label={`Prerequisite graph for ${row.number} ${row.title}`} />
-          : <p className="dude-quiet">No <code>depends-on:</code> prerequisites are declared for this work item.</p>}</section>
+        <section className="dude-section">
+          <div className="flex flex-wrap items-center justify-between gap-3"><h2>Declared prerequisites</h2>
+            {stage !== 'Closed' && <EditLinks word={linkWord} row={row} rows={rows} links={links} open={editing} edits={edits} onEdits={next => onView({ edits: next })}
+              onOpen={open => onView({ editing: open, edits: undefined, ...(!['sending', 'sent', 'uncertain'].includes(linked?.phase) && { linked: null }) })}
+              why={acting.why || (isUnread(row) && UNREAD)} busy={linked?.phase === 'sending'} inbox={acting.inbox} told={inside && told} onInbox={onInbox} onSave={acting.saveLinks} />}</div>
+          {!inside && told}
+          {links.prereqs(row).length || links.dependents(row).length
+            ? <PrerequisiteGraph focus={row} links={links} onOpen={other => onOpen(other.context)} label={`Prerequisite graph for ${row.number} ${row.title}`} />
+            : <p className="dude-quiet">No <code>depends-on:</code> prerequisites are declared for this work item.</p>}
+        </section>
       </> : tab === 'tasks' ? <Tasks p={p} row={row} view={view} onView={onView} />
         : tab === 'spec' ? <><Doc title="Spec" excerpt={p?.specExcerpt} /><Doc title="Plan" excerpt={p?.planExcerpt} /></>
           : tab === 'design' ? <Design data={data} row={row} design={design} mockup={mockup} preview={preview} reviewButtons={reviewButtons}

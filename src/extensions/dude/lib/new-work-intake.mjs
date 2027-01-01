@@ -9,8 +9,8 @@
  * - Single-issue reference parsing and multi-issue rejection
  * - Safe bounded workspace repository file listing (`resolveMutationPath` +
  *   `lstat`, zero symlink following, single-link regular files only)
- * - Session-scoped OS temp upload staging store with re-verification and
- *   `version: 1` `--attachments` manifest writing
+ * - Session-scoped OS temp upload staging store with re-verification,
+ *   `version: 1` `--attachments` manifest writing, and `--request` files
  *
  * Relative imports resolve identically from `src/extensions/dude/lib/` and
  * `.github/extensions/dude/lib/`.
@@ -1796,6 +1796,23 @@ export function createIntakeStagingStore({
     return { manifestPath, uploads, repoPaths };
   }
 
+  /**
+   * Write a checked request for `set-dependencies.mjs --request` into the
+   * session temp directory, where it stays until `dispose()`.
+   * @param {string} receiptId
+   * @param {unknown} request
+   * @returns {string}
+   */
+  function writeRequest(receiptId, request) {
+    const requestPath = path.join(ensureTempDir(), `request-${receiptId}.json`);
+    try {
+      fs.writeFileSync(requestPath, JSON.stringify(request), { flag: 'wx', mode: 0o600 });
+    } catch {
+      throw new NewWorkIntakeError('intake_unavailable', 503, 'Could not write the request file.');
+    }
+    return requestPath;
+  }
+
   /** Delete the session temp directory and release all staged state. */
   function dispose() {
     disposed = true;
@@ -1818,6 +1835,7 @@ export function createIntakeStagingStore({
     replaceImageUpload,
     removeUpload,
     resolveSubmissionAttachments,
+    writeRequest,
     dispose,
   };
 }

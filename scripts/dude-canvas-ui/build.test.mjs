@@ -39,6 +39,9 @@ const EXPECTED_REVIEW_STATIC = Object.freeze([
 const PACKAGE_SECTION_START = '----- BEGIN BUNDLED PACKAGE LICENSE -----';
 const PACKAGE_SECTION_END = '----- END BUNDLED PACKAGE LICENSE -----';
 const SCOPED_DEPENDENCY_SKIP = 'requires installed scoped dependencies; run `npm ci --prefix scripts/dude-canvas-ui` (intentionally outside recursive tests)';
+// 431 KiB: raised from 422 KiB (+9 KiB) for 107-canvas-visual-epic-builder (`Plan an Epic` in `New work` with one search for all its
+// lists, the rows with `Waits for`, and the diagram of the order, and the dialog that edits the links on an item's page;
+// +9,818 B combined gzip -9 -n: 430,327 B -> 440,145 B, keeping 1,199 B >= 1,024 B).
 // 422 KiB: raised from 413 KiB (+9 KiB) for 113-canvas-next-actions (the card with Dude's next step on every page: ten kinds
 // with their icons, track, tiles, lists, and picture, the answers, and the text field; the new page of a message in `Inbox`;
 // and the status of a mockup on an item's page, with `Ask for mockup` and the way to the approval;
@@ -58,7 +61,7 @@ const SCOPED_DEPENDENCY_SKIP = 'requires installed scoped dependencies; run `npm
 // keeps it: +1,224 B for the reader -> 413,963 B. Pele and the diagram viewer load on demand, so they don't
 // count. 120-canvas-diagram-viewer keeps it too: +358 B for the Workbench map and the button on Canvas's own
 // diagrams -> 414,321 B. 116-canvas-apps-single-click-open: +5 B -> 414,326 B, keeping 1,418 B >= 1,024 B.
-const APP_GZIP_BUDGET_BYTES = 432_128;
+const APP_GZIP_BUDGET_BYTES = 441_344;
 const LEGACY_FRAMEWORK_PATTERN = /@fluentui|@griffel|\btabster\b|\bkeyborg\b/i;
 
 /** @param {string} relative */
@@ -187,6 +190,12 @@ function buildFixture() {
       fs.readFileSync(path.join(ROOT, 'src', 'extensions', 'dude', 'lib', libFile)),
     );
   }
+  // 107: the page shares its rules for names and titles with the server and the script.
+  write(
+    repo,
+    'src/skills/dude-engine/lib/epic-links.mjs',
+    fs.readFileSync(path.join(ROOT, 'src', 'skills', 'dude-engine', 'lib', 'epic-links.mjs')),
+  );
   write(
     repo,
     'scripts/dude-canvas-ui/build.mjs',
@@ -762,10 +771,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   ]) assert.match(reviewNotice, new RegExp(required.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   assert.ok(cssBytes.length > 20_000, 'compiled app.css must contain the static stylesheet');
-  assert.equal(cssBytes.length, 173_102, 'committed app.css raw byte size');
+  assert.equal(cssBytes.length, 179_907, 'committed app.css raw byte size');
   assert.equal(
     sha256(cssBytes),
-    'd1007e760981a3eb57ece3f6fdac2085c8ffd25ed42336092797511115c1ceac',
+    'bb94aac5b7903d7d3c571991ce315fd52dca8dc1480f6cadda15e9b5a0ce7bd1',
     'committed app.css raw SHA-256',
   );
   assert.doesNotMatch(css, /sourceMappingURL/);
@@ -785,10 +794,10 @@ test('built runtime is a committed ESM bundle with static stylesheet, legal noti
   const repeatedAppGzip = gzipSync(applicationBytes, { level: 9 });
   const cssGzip = gzipSync(cssBytes, { level: 9 });
   const repeatedCssGzip = gzipSync(cssBytes, { level: 9 });
-  assert.equal(applicationBytes.length, 1_330_641, 'committed app.js raw byte size');
+  assert.equal(applicationBytes.length, 1_356_376, 'committed app.js raw byte size');
   assert.equal(
     sha256(applicationBytes),
-    '7cba1fc22794deddb7604c73926668a34ae5bdc19eabfdfa12ea28b9c9ea65b9',
+    '1eaef5fe7107ca3164a752cf0afb610327c9a7b3afa8ad9fdbc26cc65265ccd6',
     'committed app.js raw SHA-256',
   );
   assertPortableGzipStream(appGzip, repeatedAppGzip, applicationBytes, 'Node zlib level-9 app.js');

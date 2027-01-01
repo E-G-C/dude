@@ -1116,7 +1116,7 @@ function App() {
       and everything that Dude is waiting for.</p></section>
     <section className="dude-pane-section"><h3>Receipts</h3><p className="dude-eyebrow">Sent means delivered. Accepted means the owner
       recognized it. Applied appears only when the owner reports the change.</p></section>
-  </> : rightKind === 'new' ? <NewWorkContext draft={newWork} rows={rows} data={data} onAccounts={openAccounts} />
+  </> : rightKind === 'new' ? <NewWorkContext draft={newWork} rows={rows} links={links} data={data} onAccounts={openAccounts} />
     : rightKind === 'preview' ? <AppearanceLivePreview onBack={drawer === 'right' ? closeDrawer : null} />
     : rightKind === 'apps' ? <AppsInspector ctl={appsCtl} />
     : rightKind === 'context' ? (selectedRow ? <FeatureDetails data={data} row={selectedRow} p={orientation} links={links} view={itemView}
@@ -1226,7 +1226,7 @@ function App() {
                 <PackActionDialog action={appAction} shown={tab === 'apps' && !reviewActive && !history}
                   data={data} onClose={closeAppAction} onApplied={handleAppActionApplied} />
               </>
-              : value === 'context' ? (selectedRow ? <FeatureView key={data.rootKey} data={data} row={selectedRow} links={links} p={orientation}
+              : value === 'context' ? (selectedRow ? <FeatureView key={data.rootKey} data={data} row={selectedRow} rows={rows} links={links} p={orientation}
                 view={itemView} onView={onItemView} onOpen={openWork} onInbox={() => navigate('needs')}
                 isReviewed={record => requestKey(data.needs, record) === reviewed} onSelectRequest={record => selectRequest(record && requestKey(data.needs, record))}
                 onReview={reviewEntry} onHistory={openHistory} onHistoryReady={restoreReturnFocus} />
@@ -1247,7 +1247,7 @@ function App() {
                   returnLabel="Back to Add/import" />
                 {(notice || kept.length > 0) && <NeedsUpdates panel={needsPanel} notice={notice} kept={kept} onReview={openUpdate}
                   onLater={() => void later()} />}</>
-                : <NewWork draft={newWork} onChange={setNewWork} rows={rows} data={data} docked={docked}
+                : <NewWork draft={newWork} onChange={setNewWork} rows={rows} links={links} data={data} docked={docked} contextShown={rightDocked}
                   onAccounts={openAccounts} onInbox={() => navigate('needs')} onOpenContext={openNewWorkContext}
                   onOpenItem={openWork} onAnnotate={openAttachmentEditor}
                   onCancel={() => navigate(beforeNew.current, beforeNew.current === 'overview' ? 'row' : undefined)} />}

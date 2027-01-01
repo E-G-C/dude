@@ -23,7 +23,7 @@ import {
   isTrustedRequest,
   openInstance,
 } from './lib/canvas-server.mjs';
-import { readNowProjection } from './lib/projection.mjs';
+import { parseBrainstormLedger, readNowProjection } from './lib/projection.mjs';
 import { ReviewError } from './lib/review.mjs';
 import { readInstallationRecord } from './lib/about.mjs';
 import { createBundleUpgrade } from './lib/bundle-upgrade.mjs';
@@ -18105,5 +18105,110 @@ test('101 save as: the file chosen in macOS\'s dialog gets the bytes, Cancel wri
     syncBuiltinESMExports();
     await closeInstance('save-as');
     fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('107 T001 a planned Epic and a later edit go from the page through the file and the script into the ideas', async () => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'dude-canvas-107-'));
+  const write = (/** @type {string} */ relative, /** @type {string | Buffer} */ content) => {
+    fs.mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });
+    fs.writeFileSync(path.join(root, relative), content);
+  };
+  const read = (/** @type {string} */ relative) => fs.readFileSync(path.join(root, relative), 'utf8');
+  const redesign = '.dude/ideas/089-dude-canvas-redesign.md', workflows = '.dude/ideas/102-canvas-interactive-workflows.md';
+  const spec = '.dude/specs/089-dude-canvas-redesign/spec.md';
+  write('.dude/metadata/bundle-manifest.md', '# Bundle Manifest\n\n```json\n{"source_repo":"x","source_ref":"main"}\n```\n');
+  write('.dude/metadata/profile.md', serializeProfileDocument({ installed: {} }));
+  write('.github/skills/dude-engine/SKILL.md', '---\nname: dude-engine\ndescription: "fixture"\n---\n');
+  write('.github/skills/dude-engine/config/agent-models.json', fs.readFileSync(path.resolve(ENGINE_SOURCE_ROOT, '../../config/agent-models.json')));
+  write(spec, '# Spec\n');
+  for (const [ideaPath, lines] of [[redesign, `status: defined\nspec_path: ${spec}\n`], [workflows, 'status: draft\nspec_path:\nepic: true\n']]) {
+    const slug = path.basename(ideaPath, '.md').slice(4);
+    write(ideaPath, `---\ntitle: ${slug}\nslug: ${slug}\n${lines}---\n\n## Idea\n\nTest.\n\n## Coordinator Log\n\n- 2026-12-01T10:00:00Z - brainstorm: Captured.\n`);
+  }
+
+  /** @type {string[]} */
+  const sends = [];
+  const provider = createNeedsYou({ root }), instanceId = `107-${randomUUID()}`, sessionId = `session-${instanceId}`;
+  const idle = () => provider.onEvent(/** @type {any} */ ({ id: randomUUID(), type: 'session.idle', data: { aborted: false } }));
+  provider.bindSession(/** @type {any} */ ({
+    sessionId,
+    rpc: { queue: { pendingItems: async () => ({ items: [], steeringMessages: [], inFlightSteeringCount: 0 }) } },
+    send: async (/** @type {{ prompt: string }} */ { prompt }) => {
+      const messageId = `message-${sends.push(prompt)}`;
+      provider.onEvent(/** @type {any} */ ({ type: 'user.message', data: { content: prompt, messageId, delivery: 'idle' } }));
+      return messageId;
+    },
+  }));
+  const instance = await openInstance(instanceId, () => {}, Object.freeze({ complete: true }), { root }, provider);
+  /** Send a request as the page does, then run the script on the file that the prompt names, as Dude does. */
+  const save = async (/** @type {string} */ route, /** @type {object} */ body) => {
+    idle();
+    const response = await call(instance.url, {
+      path: route, method: 'POST', headers: { origin: new URL(instance.url).origin, 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const { status, applied } = await response.json();
+    assert.deepEqual([response.status, status, applied], [202, 'sent', false]);
+    const payload = JSON.parse(/** @type {string} */ (sends.at(-1)?.split('\n').at(-1)));
+    assert.equal(fs.readFileSync(payload.requestPath, 'utf8'), JSON.stringify(body));
+    const run = spawnSync(process.execPath, [
+      path.resolve(EXTENSION_SOURCE_ROOT, '../../skills/dude-feature-definition/set-dependencies.mjs'), '--root', root, '--request', payload.requestPath,
+    ], { encoding: 'utf8' });
+    assert.deepEqual([run.status, run.stderr], [0, '']);
+    return { payload, saved: JSON.parse(run.stdout) };
+  };
+
+  try {
+    const goal = 'Show a work list that people can "take along".';
+    const testScenarios = 'Choose three columns and check that the export contains only those columns.\nPrint the export and compare the printed rows with the file.';
+    const { payload, saved } = await save('/api/new-work/submit', {
+      mode: 'plan_epic', action: 'save', name: 'Share a work list', goal, testScenarios,
+      features: [
+        { ideaPath: redesign },
+        { title: 'Export the list', waitsFor: ['dude-canvas-redesign', 'canvas-interactive-workflows'] },
+        { title: 'Choose the columns', waitsFor: ['dude-canvas-redesign'] },
+        { title: 'Print the export', waitsFor: ['export-the-list', 'choose-the-columns'] },
+      ],
+    });
+    const [exported, columns, print, epic] = saved.created;
+    assert.deepEqual(saved.created, ['103-export-the-list', '104-choose-the-columns', '105-print-the-export', '106-share-a-work-list']
+      .map(name => `.dude/ideas/${name}.md`));
+    assert.equal(Object.values(saved.added).flat().length, 9);
+    const waitsFor = (/** @type {string} */ ideaPath) => /^depends-on: (.*)$/m.exec(read(ideaPath))?.[1];
+    assert.deepEqual([exported, columns, print, epic, redesign, workflows].map(waitsFor), [
+      'dude-canvas-redesign, canvas-interactive-workflows', 'dude-canvas-redesign', 'export-the-list, choose-the-columns',
+      'dude-canvas-redesign, export-the-list, choose-the-columns, print-the-export', undefined, undefined,
+    ]);
+    assert.ok(read(epic).includes(`\n## Idea\n\nShare a work list\n\nGoal:\n${goal}\n\nTest scenarios:\n${testScenarios}\n\n## Open Questions\n`));
+    assert.deepEqual([exported, epic].map(ideaPath => parseBrainstormLedger(Buffer.from(read(ideaPath)), ideaPath).questions.counts), [
+      { total: 1, answered: 0, unanswered: 1 }, { total: 0, answered: 0, unanswered: 0 },
+    ]);
+
+    const acknowledged = await provider.tool.handler({
+      op: 'acknowledge',
+      acknowledgment: {
+        receiptId: payload.receiptId, owner: payload.owner, requestRef: payload.requestRef, scope: payload.scope, previousRevision: payload.previousRevision,
+        recognizes: 'capture', outcome: 'applied', note: 'Saved.', source: { kind: 'file', path: epic, revision: packRevision(read(epic)) },
+      },
+    }, /** @type {any} */ ({ sessionId, toolName: 'dude_needs_you', toolCallId: randomUUID(), signal: new AbortController().signal }));
+    assert.equal(JSON.parse(acknowledged.textResultForLlm).saved, true);
+
+    const edit = await save('/api/actions/lifecycle', {
+      action: 'set-dependencies', target: { kind: 'idea', ideaPath: exported }, prerequisites: [{ ideaPath: redesign }, { title: 'Ask the source first' }],
+    });
+    assert.deepEqual(edit.saved, {
+      created: ['.dude/ideas/107-ask-the-source-first.md'],
+      added: { 'export-the-list': ['ask-the-source-first'] },
+      removed: { 'export-the-list': ['canvas-interactive-workflows'] },
+    });
+    assert.equal(waitsFor(exported), 'dude-canvas-redesign, ask-the-source-first');
+    assert.equal(provider.read().captures.length, 1, 'only the Epic has a capture receipt');
+
+    await closeInstance(instanceId);
+    assert.equal(fs.existsSync(path.dirname(payload.requestPath)), false, 'the files go away with the session');
+  } finally {
+    provider.dispose();
+    await closeInstance(instanceId);
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
